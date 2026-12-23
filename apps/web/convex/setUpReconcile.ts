@@ -570,6 +570,7 @@ async function baseChecksOf(
   ctx: ActionCtx,
   g: Gathered,
   scope: { bsc: readonly string[]; sportlots: readonly string[] },
+  budgetMs?: number,
 ): Promise<BaseChecks> {
   if (g.variantKind !== "parallel") return null;
   if (scope.bsc.length === 0 && scope.sportlots.length === 0) return null;
@@ -591,11 +592,18 @@ async function baseChecksOf(
       probeBsc: (ids) => ctx.runAction(api.baseMatchProbe.probeBscSets, { variantTypeId: g.variantTypeId, variantNameIds: ids }),
       probeSlFirstPage: (ids) => ctx.runAction(api.baseMatchProbe.probeSlFirstPage, { setIds: ids, variantTypeId: g.variantTypeId }),
       probeSlCount: (ids) => ctx.runAction(api.baseMatchProbe.probeSlCount, { setIds: ids, variantTypeId: g.variantTypeId }),
-    });
+    }, { budgetMs });
   } catch {
     return null;
   }
 }
+
+/**
+ * NEO-941: the Base check's wall-clock inside `save`, kept under `options`'s (the check's own default, 5
+ * minutes) so the store still has room before the action's 10-minute limit. Ids it does not reach get no
+ * verdict, and Keep all leaves them out.
+ */
+export const SAVE_CHECK_BUDGET_MS = 2 * 60_000;
 
 const isSetAside = (checks: BaseChecks, source: SourceKey, platformValue: string): boolean =>
   checks?.get(checkKey(source as "bsc" | "sportlots", platformValue))?.verdict === "mismatch";
@@ -984,16 +992,30 @@ function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Actio
     return item ? { source: ref.source, item } : null;
   };
   /**
-   * S1: an item an action PULLS (pairs, groups, solos, an attach) must be in Pending now, because the
-   * dialog only drags from Pending. A Ready item, a saved set's link, a SportLots candidate that is not
-   * a Pending row, or an item an earlier action of this save already moved, is not on offer: refused
-   * with the unknown-handle sentence, like a handle that was never given.
+   * S1: an item a solo or a Keep all PULLS must be in Pending now (the dialog's "Make its own set" and "Keep
+   * all" are on Pending rows only). A Ready item, a saved set's link, a SportLots candidate that is not a Pending
+   * row, or an item an earlier action of this save already moved, is not on offer: refused with the
+   * unknown-handle sentence, like a handle that was never given.
    */
   const inPending = (source: SourceKey, item: PlatformItem): boolean =>
     state.pending[source].some((p) => p.platformValue === item.platformValue);
   const pulledOf = (ref: { source: SourceKey; handle: string }): ItemRef | null => {
     const found = itemOf(ref);
     return found && inPending(found.source, found.item) ? found : null;
+  };
+  /**
+   * What the dialog's `resolveItem` finds for a drag (PAIR, GROUP, ATTACH): an item in Pending, or in a link of a
+   * current Ready set ("Show mapped" makes Ready links draggable, and one marketplace set backing two NB sets is
+   * production's own case). A twin or a SportLots candidate in neither is not on offer.
+   */
+  const draggedOf = (ref: { source: SourceKey; handle: string }): ItemRef | null => {
+    const found = itemOf(ref);
+    if (!found) return null;
+    if (inPending(found.source, found.item)) return found;
+    const inReady = state.ready.some((set) =>
+      set.links[found.source].some((i) => i.platformValue === found.item.platformValue),
+    );
+    return inReady ? found : null;
   };
   const setKeyOf = (ref: { handle?: string; newSet?: number }): { key: string } | { error: string } => {
     if ((ref.handle === undefined) === (ref.newSet === undefined)) return { error: UNKNOWN_SET_MESSAGE };
@@ -1023,15 +1045,15 @@ function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Actio
     const fail = (message: string) => void refusals.push({ index, message });
     switch (action.type) {
       case "PROMOTE_PAIR": {
-        const a = pulledOf(action.a);
-        const b = pulledOf(action.b);
+        const a = draggedOf(action.a);
+        const b = draggedOf(action.b);
         if (!a || !b) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "PROMOTE_PAIR", a, b });
         return;
       }
       case "PROMOTE_GROUP": {
         if (action.items.length > MAX_ITEMS_PER_ACTION) return fail(TOO_MANY_ACTIONS_MESSAGE);
-        const items = action.items.map(pulledOf);
+        const items = action.items.map(draggedOf);
         if (items.some((i) => i === null)) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "PROMOTE_GROUP", items: items as ItemRef[] });
         return;
@@ -1047,8 +1069,13 @@ function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Actio
         const items = action.handles.map((h) => pulledOf({ source: action.source, handle: h })?.item);
         if (items.some((i) => i === undefined)) return fail(UNKNOWN_HANDLE_MESSAGE);
         // NEO-325: "Keep all" never takes a set the Base check set aside (it is promoted only by its own
-        // "Make its own set", a PROMOTE_SOLO). Every probe here has answered, so none is "still checking".
-        const keepable = (items as PlatformItem[]).filter((i) => !isSetAside(checks, action.source, i.platformValue));
+        // "Make its own set", a PROMOTE_SOLO), and, while the check runs, only a row it has answered for
+        // (the dialog's `state === "done"`): one the time budget did not reach is "still checking" and is left out.
+        const keepable = (items as PlatformItem[]).filter((i) =>
+          checks !== null && action.source !== "checklist"
+            ? checks.has(checkKey(action.source, i.platformValue)) && !isSetAside(checks, action.source, i.platformValue)
+            : !isSetAside(checks, action.source, i.platformValue),
+        );
         dispatch(index, { type: "PROMOTE_SOLO_MANY", source: action.source, items: keepable });
         return;
       }
@@ -1056,7 +1083,7 @@ function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Actio
         const found = setKeyOf(action.set);
         if ("error" in found) return fail(found.error);
         const key = found.key;
-        const it = pulledOf(action.item);
+        const it = draggedOf(action.item);
         if (!it) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "ATTACH", key, source: it.source, item: it.item });
         return;
@@ -1331,12 +1358,11 @@ export const save = action({
       if (action.type !== "PROMOTE_SOLO_MANY" || action.source === "checklist" || action.handles.length > MAX_ITEMS_PER_ACTION) continue;
       for (const handle of action.handles) {
         const item = book.resolve(action.source, handle);
-        if (item && d.seed.state.pending[action.source].some((p) => p.platformValue === item.platformValue)) {
-          keepAllScope[action.source].push(item.platformValue);
-        }
+        // Every item a Keep all handle resolves to is probed; `pulledOf` still enforces Pending at replay.
+        if (item) keepAllScope[action.source].push(item.platformValue);
       }
     }
-    const checks = await baseChecksOf(ctx, g, keepAllScope);
+    const checks = await baseChecksOf(ctx, g, keepAllScope, SAVE_CHECK_BUDGET_MS);
     const replayed = replay(g, d, book, args.actions ?? [], checks);
     const refusals: Refused[] = [...replayed.refusals];
 
@@ -1431,8 +1457,11 @@ export const save = action({
         holds: holdsOf(stored),
       };
     } catch (e) {
+      // The main store refusing after the placed sets were committed leaves a partly saved save: say so,
+      // not "Nothing was saved" (the unlink sentence says it).
+      if (progress.placedCommitted) return refuse(PARTLY_SAVED_MESSAGE);
       if (errorCode(e) === RECONCILE_UNLINK_REFUSED) return refuse(UNLINK_REFUSED_MESSAGE);
-      return refuse(progress.placedCommitted ? PARTLY_SAVED_MESSAGE : SAVE_FAILED_MESSAGE);
+      return refuse(SAVE_FAILED_MESSAGE);
     }
   },
 });

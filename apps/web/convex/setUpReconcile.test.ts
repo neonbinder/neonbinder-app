@@ -16,6 +16,7 @@ import schema from "./schema";
 import { HANDLE_SHAPE } from "./lib/optionHandles";
 import { BSC_BATCH, SL_COUNT_BATCH, SL_FIRST_PAGE_BATCH } from "./lib/baseMatchProbeRun";
 import { RECONCILE_UNLINK_REFUSED } from "./setReconciliation";
+import { SERVER_CHECK_BUDGET_MS } from "./lib/baseMatchProbeRun";
 import {
   ACCEPT_NEEDS_OPEN_MESSAGE,
   ACTIONS_NEED_STORE_MESSAGE,
@@ -28,6 +29,7 @@ import {
   NO_PLACEMENT_MESSAGE,
   PARTLY_SAVED_MESSAGE,
   SAVED_SET_MESSAGE,
+  SAVE_CHECK_BUDGET_MS,
   TOO_MANY_ACTIONS_MESSAGE,
   UNKNOWN_HANDLE_MESSAGE,
   UNKNOWN_INSERT_MESSAGE,
@@ -75,6 +77,27 @@ vi.mock("./setReconciliation", async (importOriginal) => {
 });
 
 /**
+ * A link going stale between the preflight and the main store: when `afterPlaced` is set, the confirm's
+ * store answers the placed commit for real, then refuses any later call as the unlink refusal does.
+ */
+const confirmHook = vi.hoisted(() => ({ refuseMainStore: false }));
+vi.mock("./lib/reconcile/planVariantSync", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/reconcile/planVariantSync")>();
+  const { ConvexError } = await import("convex/values");
+  return {
+    ...actual,
+    runReconcileConfirm: ((store: Parameters<typeof actual.runReconcileConfirm>[0], plan: Parameters<typeof actual.runReconcileConfirm>[1], progress: Parameters<typeof actual.runReconcileConfirm>[2]) => {
+      if (!confirmHook.refuseMainStore) return actual.runReconcileConfirm(store, plan, progress);
+      const guarded: typeof store = async (args) => {
+        if (progress?.placedCommitted) throw new ConvexError({ code: "RECONCILE_UNLINK_REFUSED", total: 1, unlinked: [] });
+        return store(args);
+      };
+      return actual.runReconcileConfirm(guarded, plan, progress);
+    }) as typeof actual.runReconcileConfirm,
+  };
+});
+
+/**
  * NEO-325: the Base check's marketplace probes are faked the same way. `signature` is what the saved Base reads
  * as (`noBase`: the check is off, as for a set with no usable Base); `bsc` / `sl` answer per marketplace id.
  */
@@ -84,6 +107,9 @@ const probe = vi.hoisted(() => ({
   sets: new Map<string, { count: number; first: { cardNumber: string; cardName: string; players: string[] } }>(),
   /** id -> a failure kind (the probe could not answer). */
   failed: new Map<string, string>(),
+  /** Each SportLots first-page call moves the faked clock on by this much (0: it does not). */
+  jumpMs: 0,
+  offsetMs: 0,
   calls: { signature: 0, bsc: [] as string[][], slFirst: [] as string[][], slCount: [] as string[][] },
 }));
 
@@ -130,6 +156,7 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
       returns: v.any(),
       handler: async (_ctx, args) => {
         (args.mode === "firstPage" ? probe.calls.slFirst : probe.calls.slCount).push(args.setIds);
+        if (args.mode === "firstPage") probe.offsetMs += probe.jumpMs;
         return args.setIds.map((id) => {
           const kind = probe.failed.get(id);
           if (kind) return { id, status: "failed", kind };
@@ -249,6 +276,8 @@ beforeEach(() => {
   probe.signature = { status: "noBase" };
   probe.sets = new Map();
   probe.failed = new Map();
+  probe.jumpMs = 0;
+  probe.offsetMs = 0;
   probe.calls = { signature: 0, bsc: [], slFirst: [], slCount: [] };
   fake.result = ONE_SIDED();
   fake.calls = [];
@@ -586,8 +615,8 @@ describe("save: actions", () => {
       { index: 0, message: UNKNOWN_SET_MESSAGE },
       { index: 1, message: UNKNOWN_SET_MESSAGE },
       { index: 2, message: EMPTY_TITLE_MESSAGE },
-      // The item is a link the set already holds, not a Pending row: the dialog never drags it (S1).
-      { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
+      // The item is a link the set already holds: the dialog's resolveItem finds it, and the reducer changes nothing.
+      { index: 3, message: NO_CHANGE_MESSAGE },
     ]);
   });
 
@@ -900,33 +929,60 @@ describe("save: only what the dialog offers is replayed (S1)", () => {
     return { w, d, saved: d.sets.find((s) => s.title === "Refractor")! };
   }
 
-  test("a link a saved set holds is not a Pending row: PROMOTE_SOLO of it, and ATTACH of it onto another set, are refused", async () => {
+  test("a link a saved set holds is not a Pending row for a solo or a Keep all: both are refused", async () => {
     const t = convexTest(schema, modules);
-    const { w, d, saved } = await savedPair(t);
+    const { w, saved } = await savedPair(t);
     const held = { source: "sportlots", handle: saved.links.sportlots[0].handle };
-    const gold = { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") };
     const before = await everything(t);
     const out = await save(t, w.set, {
       dryRun: true,
       actions: [
         { type: "PROMOTE_SOLO", item: held },
-        { type: "PROMOTE_SOLO", item: gold },
-        { type: "ATTACH", set: { newSet: 1 }, item: held },
-        { type: "PROMOTE_PAIR", a: held, b: gold },
-        { type: "PROMOTE_GROUP", items: [held, gold] },
+        { type: "PROMOTE_SOLO_MANY", source: "sportlots", handles: [held.handle] },
       ],
     });
     if (!out.ok) throw new Error(out.message);
     expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([
       { index: 0, message: UNKNOWN_HANDLE_MESSAGE },
-      { index: 2, message: UNKNOWN_HANDLE_MESSAGE },
-      { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
-      { index: 4, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 1, message: UNKNOWN_HANDLE_MESSAGE },
     ]);
     expect(await everything(t)).toEqual(before);
   });
 
-  test("PROMOTE_SOLO_MANY and ATTACH take only Pending items too; an item an earlier action moved is gone from Pending", async () => {
+  test("a pair, a group and an attach resolve as the dialog's resolveItem: Pending, or a link of a current Ready set (Show mapped)", async () => {
+    const t = convexTest(schema, modules);
+    const { w, d, saved } = await savedPair(t);
+    const held = { source: "sportlots", handle: saved.links.sportlots[0].handle };
+    const gold = { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") };
+    const before = await everything(t);
+    // ATTACH of a Ready link onto another (new) set: one marketplace set backing two NB sets, the 1996 Score case.
+    const attach = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_SOLO", item: gold },
+        { type: "ATTACH", set: { newSet: 1 }, item: held },
+      ],
+    });
+    if (!attach.ok) throw new Error(attach.message);
+    expect(attach.refusals.filter((r) => r.index !== undefined)).toEqual([]);
+    expect(attach.sets.map((s) => [s.name, s.links.sportlots])).toEqual([
+      ["Refractor", 1],
+      ["Gold", 1],
+    ]);
+    // A pair and a group take a Ready link too (the reducer, not the handle, decides what that does).
+    const drags = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_PAIR", a: held, b: gold },
+        { type: "PROMOTE_GROUP", items: [held, gold] },
+      ],
+    });
+    if (!drags.ok) throw new Error(drags.message);
+    expect(drags.refusals.filter((r) => r.message === UNKNOWN_HANDLE_MESSAGE)).toEqual([]);
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("PROMOTE_SOLO_MANY takes only Pending items; an ATTACH onto the set that holds the link changes nothing; a solo of an item an earlier action moved is refused", async () => {
     const t = convexTest(schema, modules);
     const { w, d, saved } = await savedPair(t);
     const gold = handleOfName(d.pending.bsc, "Gold");
@@ -942,7 +998,7 @@ describe("save: only what the dialog offers is replayed (S1)", () => {
     if (!out.ok) throw new Error(out.message);
     expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([
       { index: 0, message: UNKNOWN_HANDLE_MESSAGE },
-      { index: 1, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 1, message: NO_CHANGE_MESSAGE },
       { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
     ]);
   });
@@ -1069,6 +1125,29 @@ describe("save: a would-unlink is found before the placed sets are committed (S3
     if (!out.ok) throw new Error(out.message);
     expect(out.message).not.toBe(PARTLY_SAVED_MESSAGE);
     expect(out).toMatchObject({ wrote: true, kind: "confirmed" });
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value)).toEqual(["Gold"]);
+  });
+
+  test("the main store refusing after the placed sets were committed says some were saved, not 'Nothing was saved'", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { parallelType: true });
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    confirmHook.refuseMainStore = true;
+    try {
+      const out = await save(t, w.set, {
+        which: "parallels",
+        actions: [
+          { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+          { type: "PLACE", set: { newSet: 1 }, placement: { kind: "newInsert" } },
+        ],
+      });
+      expect(out).toEqual({ ok: false, message: PARTLY_SAVED_MESSAGE });
+      expect(out.ok ? "" : out.message).not.toMatch(/Nothing was saved/);
+    } finally {
+      confirmHook.refuseMainStore = false;
+    }
+    // The placed insert is the part that was saved.
     expect((await rowsUnder(t, w.inserts)).map((r) => r.value)).toEqual(["Gold"]);
   });
 
@@ -1226,6 +1305,68 @@ describe("Reconcile Parallels: the Base check (NEO-325)", () => {
     });
     if (!onlyAside.ok) throw new Error(onlyAside.message);
     expect(onlyAside.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: NO_CHANGE_MESSAGE }]);
+  });
+
+  test("Keep all probes every item its handles resolve to, Pending or not; replay still refuses one that is not Pending", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const saved = await save(t, w.set, {
+      which: "parallels",
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: d.pending.bsc[0].handle } }],
+    });
+    if (!saved.ok) throw new Error(saved.message);
+    const after = dialogOf(await callOptions(t, w.set, "parallels"));
+    const held = after.sets.find((s) => s.title === "Gold")!.links.bsc[0].handle;
+    probe.calls = { signature: 0, bsc: [], slFirst: [], slCount: [] };
+    const out = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO_MANY", source: "bsc", handles: [held] }],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: UNKNOWN_HANDLE_MESSAGE }]);
+    expect(probe.calls.bsc.flat()).toEqual([IDS.bscGold]);
+  });
+
+  test("a save's check has its own, shorter budget: an item it does not reach has no verdict and Keep all leaves it out", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    // Options (5 minutes) reaches the SportLots count step; the save's 2 minutes does not, when the first-page
+    // call takes 3 minutes of the faked clock.
+    expect(SAVE_CHECK_BUDGET_MS).toBeLessThan(3 * 60_000);
+    expect(3 * 60_000).toBeLessThan(SERVER_CHECK_BUDGET_MS);
+    const real = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + probe.offsetMs);
+    probe.jumpMs = 3 * 60_000;
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    expect(d.pending.sportlots.map((i) => [i.name, i.baseCheck?.verdict])).toEqual([["Topps Chrome Purple", "match"]]);
+    const purple = d.pending.sportlots[0].handle;
+    const gold = d.pending.bsc[0].handle;
+
+    const out = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_SOLO_MANY", source: "sportlots", handles: [purple] },
+        { type: "PROMOTE_SOLO_MANY", source: "bsc", handles: [gold] },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    // The SportLots set the save's check did not reach has no verdict, so Keep all leaves it out (nothing to
+    // change); the BSC one it did reach is kept.
+    expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: NO_CHANGE_MESSAGE }]);
+    expect(out.sets.map((s) => s.name)).toEqual(["Gold"]);
+    // Asked again with the clock still, the same Keep all takes it.
+    probe.jumpMs = 0;
+    const again = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO_MANY", source: "sportlots", handles: [purple] }],
+    });
+    if (!again.ok) throw new Error(again.message);
+    expect(again.sets.map((s) => s.name)).toEqual(["Topps Chrome Purple"]);
+    clock.mockRestore();
   });
 
   test("a save with no Keep all makes no probe call", async () => {

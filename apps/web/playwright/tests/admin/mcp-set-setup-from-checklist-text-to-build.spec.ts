@@ -238,8 +238,8 @@ test(
 
       // ══ 4. FETCH: the set's first ask, started by set_fetch, settles ══
       // Nothing has asked yet: the wizard was never opened, so no run exists and no ask has answered
-      // (R2: a no-op set_fetch leaves settledAsk at -1), and the status says so (`notStarted`, b7a27599).
-      expect(stored).toMatchObject({ hasRun: false, fetch: { driver: { listsState: "notStarted", asks: 0, settledAsk: -1 } } });
+      // (R2: a no-op set_fetch leaves settledAsk at -1), and the status says so (`asks: 0`).
+      expect(stored).toMatchObject({ hasRun: false, fetch: { driver: { asks: 0, settledAsk: -1 } } });
       expect(await client.call("set_fetch", { setId })).toEqual({ requested: true });
       const asks = 0;
       await fetchSettles(asks);

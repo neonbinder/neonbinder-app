@@ -174,15 +174,15 @@ describe("setUpStatus.forSet", () => {
       ["Zeds", "parked", undefined, ["bsc", "checklist"]],
     ]);
     expect(status!.fetch.lines).toEqual([{ side: "bsc", kind: "checklist", status: "ok", label: "2024 Chrome", rowCount: 42 }]);
-    // The run was made by a build alone: no fetch was ever asked for, so none reads as running.
-    expect(status!.fetch.driver).toEqual({ listsState: "notStarted", asks: 0, settledAsk: -1, askAgain: false, retrying: false });
+    // The run was made by a build alone: no fetch was ever asked for, which the wizard's driver reads as 0 asks.
+    expect(status!.fetch.driver).toEqual({ listsState: "running", asks: 0, settledAsk: -1, askAgain: false, retrying: false });
   });
 
-  test("a set never opened reads its fetch as not started; one asked for reads running, then what it settled as", async () => {
+  test("a set never opened reads the driver's own state (0 asks, nothing settled); one asked for reads running, then what it settled as", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t);
     expect((await forSet(t, w.set))!.fetch.driver).toEqual({
-      listsState: "notStarted",
+      listsState: "running",
       asks: 0,
       settledAsk: -1,
       askAgain: false,

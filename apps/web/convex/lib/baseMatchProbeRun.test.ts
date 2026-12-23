@@ -99,10 +99,26 @@ describe("runBaseMatchCheck", () => {
     expect(asked.length).toBeLessThanOrEqual(2);
     const askedIds = new Set(asked.flat());
     for (const id of ids.filter((i) => !askedIds.has(i))) expect(out.get(checkKey("bsc", id))).toEqual(SIGN_IN_JUDGEMENT);
-    for (const id of askedIds) expect(out.get(checkKey("bsc", id))?.verdict).toBe("unverifiable");
+    // The batch that came back signed out settles with the sign-in reason too, as the dialog's `stopSide` does.
+    for (const id of askedIds) expect(out.get(checkKey("bsc", id))).toEqual(SIGN_IN_JUDGEMENT);
   });
 
-  test("past the budget no more calls are made; the ids not reached are unverifiable", async () => {
+  test("SportLots signed out, at the first page or the count, settles that batch with the sign-in reason", async () => {
+    const { c: first } = calls({
+      probeSlFirstPage: async (ids) => ids.map((id) => ({ id, status: "failed" as const, kind: "signed_out" as const })),
+    });
+    const sl = Array.from({ length: SL_FIRST_PAGE_BATCH * 3 }, (_, i) => String(1000 + i));
+    const out1 = await runBaseMatchCheck(SIG, { bsc: [], sportlots: sl }, first);
+    for (const id of sl) expect(out1.get(checkKey("sportlots", id))).toEqual(SIGN_IN_JUDGEMENT);
+
+    const { c: counted } = calls({
+      probeSlCount: async (ids) => ids.map((id) => ({ id, status: "failed" as const, kind: "no_sign_in" as const })),
+    });
+    const out2 = await runBaseMatchCheck(SIG, { bsc: [], sportlots: ["1001", "1002"] }, counted);
+    for (const id of ["1001", "1002"]) expect(out2.get(checkKey("sportlots", id))).toEqual(SIGN_IN_JUDGEMENT);
+  });
+
+  test("past the budget no more calls are made; the ids not reached get no verdict (the dialog's 'still checking')", async () => {
     let t = 0;
     const asked: string[][] = [];
     const { c } = calls({
@@ -115,7 +131,9 @@ describe("runBaseMatchCheck", () => {
     const ids = Array.from({ length: BSC_BATCH * 8 }, (_, i) => `b${i}`);
     const out = await runBaseMatchCheck(SIG, { bsc: ids, sportlots: [] }, c, { budgetMs: 15_000, now: () => t });
     expect(asked.length).toBeLessThan(8);
-    expect(out.size).toBe(ids.length);
-    expect(out.get(checkKey("bsc", ids[ids.length - 1]))?.verdict).toBe("unverifiable");
+    const askedIds = new Set(asked.flat());
+    expect(out.size).toBe(askedIds.size);
+    expect(out.get(checkKey("bsc", ids[ids.length - 1]))).toBeUndefined();
+    for (const id of askedIds) expect(out.get(checkKey("bsc", id))?.verdict).toBe("match");
   });
 });

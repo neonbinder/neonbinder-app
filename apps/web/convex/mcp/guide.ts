@@ -92,6 +92,10 @@ be more trusted than an uploaded checklist."
      sectionKeys (the preselected ones, or the sections you judge the Base
      uses), and no handles or the handles marked current. It writes the sections
      and moves no marketplace link.
+   - Sections are add-only. sectionKeys must hold every section the Base links
+     now (linked in the options) plus the ones to add; never send a subset or an
+     empty list. A section already linked can only be removed by the operator, on
+     the Set Up screen, and a call that leaves one out is refused.
    - Refused: a side that already holds a link is never given a different one
      ("This Base is already linked on SportLots, and only the operator can change
      it"). Never replace a link a side holds. Filling an empty side is allowed. A handle that is gone ("That choice
@@ -122,7 +126,9 @@ be more trusted than an uploaded checklist."
      PROMOTE_SOLO_MANY (Keep all) leaves the set-aside items out. A single
      PROMOTE_SOLO of a set-aside item still works: use it only when you are sure
      that set is a parallel of this one, and say so. An unverifiable item stays
-     listed.
+     listed. An item with no baseCheck was not reached by the check in time (the
+     dialog shows it as still checking): Keep all leaves it out; ask for the
+     options again, or keep it with its own PROMOTE_SOLO when you are sure.
    - set_reconcile_preview says what a save would store and every refusal at
      once. Preview, fix every refusal it lists, then save. An empty actions list
      saves the dialog as it opened.
@@ -169,8 +175,8 @@ Fetch and Build It
 - set_setup says where a set stands: whether it can be set up, the marketplace
   fetch and each build row's status. set_fetch and set_build only start work and
   return at once; set_setup is how you watch them. Call set_setup no faster than
-  once every 10 seconds. fetch.driver.listsState is notStarted for a set whose
-  fetch was never asked for; call set_fetch to start it.
+  once every 10 seconds. fetch.driver.asks is 0 for a set whose fetch was never
+  asked for; call set_fetch to start it.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the

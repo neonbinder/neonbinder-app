@@ -901,7 +901,7 @@ const setBaseMap = defineTool({
   name: "set_base_map",
   title: "Map Base: link the Base",
   description:
-    "Press Map Base's Next: link the Base to the marketplace sets and checklist sections you pick, then start the Base's fetch. Pass the `handle` of one SportLots and one BuySportsCards candidate from set_base_options (leave a side out to link nothing there) and, to use the set's checklist, `sectionKeys` it offered. A side that already holds a link is never replaced: changing one is the admin's. On an already-mapped Base, send only `sectionKeys` to link the checklist's sections. A handle that is not on a fresh list is refused. `ok` is false with a `message` for every refusal. Poll set_setup for the fetch.",
+    "Press Map Base's Next: link the Base to the marketplace sets and checklist sections you pick, then start the Base's fetch. Pass the `handle` of one SportLots and one BuySportsCards candidate from set_base_options (leave a side out to link nothing there) and, to use the set's checklist, `sectionKeys` it offered. A side that already holds a link is never replaced: changing one is the admin's. On an already-mapped Base, send only `sectionKeys` to link the checklist's sections. Sections are add-only: `sectionKeys` must hold every section the Base links now (its `linked` ones in set_base_options) plus the ones to add, never a subset; removing a linked section is the admin's, on the Set Up screen. A handle that is not on a fresh list is refused. `ok` is false with a `message` for every refusal. Poll set_setup for the fetch.",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -915,7 +915,7 @@ const setBaseMap = defineTool({
       .array(z.string().min(1).max(300))
       .max(1000)
       .optional()
-      .describe("The checklist sections the Base uses, their sectionKey from set_base_options. Leave out to keep the Base's links."),
+      .describe("The checklist sections the Base uses, their sectionKey from set_base_options: every one already `linked`, plus the ones to add. A list that leaves a linked section out is refused. Leave out to keep the Base's links."),
   },
   outputSchema: {
     ok: z.boolean(),

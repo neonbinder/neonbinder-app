@@ -41,7 +41,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { pausedPlatforms } from "./marketplacePause";
-import { BASE_LINK_REPLACE_REFUSED, readSelectorOptionRows } from "./selectorOptions";
+import { BASE_LINK_REPLACE_REFUSED, BASE_SECTION_REMOVE_REFUSED, readSelectorOptionRows } from "./selectorOptions";
 import { slotIds } from "./platformSlots";
 import type { SlotBearingRow } from "./platformSlots";
 import { baseIsMapped, variantTypeOfKind } from "./lib/setUpFacts";
@@ -93,6 +93,9 @@ export const PICK_A_SET_MESSAGE = "Pick a set to go on.";
 /** Invariant 5: a link the Base holds is the operator's to change, on the Set Up screen. */
 export const baseLinkedMessage = (side: Side): string =>
   `This Base is already linked on ${side === "bsc" ? "BuySportsCards" : "SportLots"}, and only the operator can change it. Open Map Base on the Set Up screen to change it.`;
+/** Invariant 5, for sections: a checklist section the Base links is the operator's to remove. */
+export const SECTIONS_ADD_ONLY_MESSAGE =
+  "A checklist section already linked to this Base can only be removed by the operator, on the Set Up screen. Send every section the Base links now, plus the ones to add.";
 export const NOT_A_SET_MESSAGE = "Map Base is for a set. Pick the set, then map its Base.";
 export const UNKNOWN_HANDLE_MESSAGE =
   "That choice isn't on the list any more. Ask for the Base options again and pick from them.";
@@ -469,6 +472,10 @@ export const map = action({
       if (!lists.checklist) return refuse(SECTIONS_NOT_OFFERED_MESSAGE);
       const offered = new Set(lists.checklist.sections.map((s) => s.sectionKey));
       if (keys.some((k) => !offered.has(k))) return refuse(UNKNOWN_SECTION_MESSAGE);
+      // Invariant 5, early (the write asks again, in its own transaction): sections are add-only, so
+      // the keys must hold every section the Base links now. Never a subset, never `[]` over a link.
+      const sent = new Set(keys);
+      if (lists.checklist.linkedKeys.some((k) => !sent.has(k))) return refuse(SECTIONS_ADD_ONLY_MESSAGE);
     }
 
     // `handlePickerConfirm`, in its order. Nothing picked is never a confirm (`doConfirm`'s guard).
@@ -508,6 +515,7 @@ export const map = action({
           const code = errorCode(e);
           if (code === "BASE_MAPPING_STALE") return refuse(STALE_MESSAGE);
           if (code === BASE_LINK_REPLACE_REFUSED) return refuse(baseLinkedMessage(errorSide(e) ?? "sportlots"));
+          if (code === BASE_SECTION_REMOVE_REFUSED) return refuse(SECTIONS_ADD_ONLY_MESSAGE);
           return refuse(WRITE_FAILED_MESSAGE);
         }
       }

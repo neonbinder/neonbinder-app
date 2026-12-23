@@ -2,7 +2,7 @@
 // Base and reconciles its BSC inserts and parallels over NeonBinder's remote MCP endpoint
 // (`POST <convex site>/mcp`), seeing only opaque handles, never a marketplace id, and the wizard's Map
 // Base and Reconcile Inserts screens then show what it saved. In order:
-//   1. `set_setup` before anything reads no run and `listsState: "notStarted"`; `set_checklist_import`
+//   1. `set_setup` before anything reads no run and `asks: 0`; `set_checklist_import`
 //      saves a three-section pasted checklist; `set_fetch` asks BSC's lists, and the fetch settles with
 //      one line per BSC insert and parallel.
 //   2. Map Base: `set_base_options` offers BSC's set listing ("Topps Now") as an `h_` handle,
@@ -172,11 +172,11 @@ test(
           .toEqual({ driver: { listsState: "done", asks, settledAsk: asks, askAgain: false, retrying: false }, unfetched: [] });
 
       // ══ 3. CHECKLIST AND FETCH ══
-      // R2: nothing has been asked yet (b7a27599: `notStarted`, not `running`).
+      // R2: nothing has been asked yet (`asks: 0`).
       expect(await setupNow()).toMatchObject({
         hasRun: false,
         checklistStored: false,
-        fetch: { driver: { listsState: "notStarted", asks: 0, settledAsk: -1 }, lines: [] },
+        fetch: { driver: { asks: 0, settledAsk: -1 }, lines: [] },
       });
       expect(
         await read("set_checklist_import", { setId, text: CHECKLIST_TEXT, fileName: `mbk${env.ATTEMPT_TOKEN} checklist` }),

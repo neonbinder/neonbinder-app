@@ -56,23 +56,13 @@ import {
   setUpJobStatusValidator,
 } from "./schema";
 
-/**
- * A fetch has started once the run holds an ask number or a lists state (`applyFetchRequest` writes
- * both together); a set never opened has no run, and a run made by a build alone has neither.
- */
-const fetchStarted = (run: Doc<"setUpRuns"> | null): boolean =>
-  run !== null && (run.fetchAsks !== undefined || run.fetchListsState !== undefined);
-
 /** Most open rows (failed, parked, building) listed; `openTruncated` says when there were more. */
 export const MAX_LISTED_JOBS = 100;
 
 const JOB_STATUSES = ["queued", "building", "parked", "failed", "built", "skipped"] as const;
 
 const driverStateValidator = v.object({
-  // `notStarted` is this status's own word (NEO-941): the wizard's driver query reads a run with no ask
-  // as "running" because the screen asks the moment it opens, but a status read over the MCP must not
-  // say a fetch is running when none has been asked for.
-  listsState: v.union(v.literal("notStarted"), v.literal("running"), v.literal("done"), v.literal("failed")),
+  listsState: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
   asks: v.number(),
   settledAsk: v.number(),
   askAgain: v.boolean(),
@@ -270,9 +260,7 @@ export const forSet = query({
       checklistStored,
       ...(readyChecklist ? { checklistSourceKind: readyChecklist.sourceKind ?? ("upload" as const) } : {}),
       fetch: {
-        driver: fetchStarted(run)
-          ? fetchDriverStateOf(run ?? {})
-          : { ...fetchDriverStateOf({}), listsState: "notStarted" as const },
+        driver: fetchDriverStateOf(run ?? {}),
         lines,
         linesTruncated: headers.length > MAX_STATUS_LINES,
       },

@@ -84,3 +84,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Vitest glob is cached with the test file](reference_vitest_glob_is_cached_with_the_test_file.md) — a new convex module is "Could not find module" in an unchanged test until you touch it; api.d.ts is tracked, hand-add
 - [vi.mock of an action module can miss one export](reference_vi_mock_of_an_action_module_can_miss_one_export.md) — mock the adapter underneath; SL ids are digits
 - [A React hook cannot move under convex/](reference_a_react_hook_cannot_move_under_convex.md) — extract pure settle/run fns, export-star stub at the old path
+- [Concurrent actions skip the vi.mock](reference_convex_test_concurrent_actions_skip_the_vi_mock.md) — two parallel runAction calls to a mocked module hit the real one; test budgets with one batch in flight

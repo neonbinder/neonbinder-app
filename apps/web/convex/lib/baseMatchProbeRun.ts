@@ -292,14 +292,17 @@ const chunks = <T>(list: readonly T[], size: number): T[][] => {
 
 /**
  * The most wall-clock a whole check may take on the server. The dialog has no such bound (the
- * operator closes it); an action cannot run forever, so the ids it has not reached by then settle
- * as `unverifiable` (the verdict of any probe that did not answer), never as a mismatch.
+ * operator closes it); an action cannot run forever, so the ids it has not reached by then get NO
+ * verdict: the dialog shows such a row as still being checked, and "Keep all" leaves it out
+ * (`state === "done"`). A side stopped for want of a sign-in is different: the dialog settles
+ * everything it had left with the sign-in reason, so those ids do have a verdict.
  */
 export const SERVER_CHECK_BUDGET_MS = 5 * 60_000;
 
 /**
  * Check every id in `scope` against the Base `sig`: the hook's queue run to the end. Returns a
- * verdict for every id (`checkKey(side, id)`), never throws. Every call is made through `calls`.
+ * verdict for every id it reached or settled by a sign-in stop (`checkKey(side, id)`), never throws;
+ * an id the budget did not reach has none. Every call is made through `calls`.
  */
 export async function runBaseMatchCheck(
   sig: BaseSignature,
@@ -310,7 +313,6 @@ export async function runBaseMatchCheck(
   const now = options.now ?? Date.now;
   const deadline = now() + (options.budgetMs ?? SERVER_CHECK_BUDGET_MS);
   const verdicts = new Map<string, BaseJudgement>();
-  const unreached: BaseJudgement = judgeAgainstBase(sig, "bsc", { status: "failed" });
   const settle = (side: BaseMatchSide, id: string, judgement: BaseJudgement) =>
     void verdicts.set(checkKey(side, id), judgement);
 
@@ -350,15 +352,19 @@ export async function runBaseMatchCheck(
         } catch {
           // A call that threw answered for none of its ids: each one is unverifiable.
         }
-        for (const [id, judgement] of settleBscBatch(sig, batch, results)) settle("bsc", id, judgement);
-        if (wholeBatchSignedOut(batch, results)) stopped.v = true;
+        // The dialog's `stopSide`: a batch that came back signed out settles with the sign-in reason.
+        const signedOut = wholeBatchSignedOut(batch, results);
+        for (const [id, judgement] of settleBscBatch(sig, batch, results)) {
+          settle("bsc", id, signedOut ? SIGN_IN_JUDGEMENT : judgement);
+        }
+        if (signedOut) stopped.v = true;
       },
       "bsc",
       stopped,
     );
-    for (const id of ids) {
-      if (verdicts.has(checkKey("bsc", id))) continue;
-      settle("bsc", id, stopped.v ? SIGN_IN_JUDGEMENT : unreached);
+    // A stopped side settles what it had left; past the budget an id is simply not reached (no verdict).
+    if (stopped.v) {
+      for (const id of ids) if (!verdicts.has(checkKey("bsc", id))) settle("bsc", id, SIGN_IN_JUDGEMENT);
     }
   };
 
@@ -376,14 +382,16 @@ export async function runBaseMatchCheck(
         } catch {
           // Unverifiable, below.
         }
+        const signedOut = wholeBatchSignedOut(batch, results);
         for (const [id, s] of settleSlFirstPageBatch(sig, batch, results)) {
-          if ("judgement" in s) settle("sportlots", id, s.judgement);
+          if (signedOut) settle("sportlots", id, SIGN_IN_JUDGEMENT);
+          else if ("judgement" in s) settle("sportlots", id, s.judgement);
           else {
             firsts.set(id, s.count);
             toCount.push(id);
           }
         }
-        if (wholeBatchSignedOut(batch, results)) stopped.v = true;
+        if (signedOut) stopped.v = true;
       },
       "sportlots",
       stopped,
@@ -398,18 +406,18 @@ export async function runBaseMatchCheck(
           } catch {
             // Unverifiable, below.
           }
+          const signedOut = wholeBatchSignedOut(batch, results);
           for (const [id, judgement] of settleSlCountBatch(sig, batch, firsts, results)) {
-            settle("sportlots", id, judgement);
+            settle("sportlots", id, signedOut ? SIGN_IN_JUDGEMENT : judgement);
           }
-          if (wholeBatchSignedOut(batch, results)) stopped.v = true;
+          if (signedOut) stopped.v = true;
         },
         "sportlots",
         stopped,
       );
     }
-    for (const id of ids) {
-      if (verdicts.has(checkKey("sportlots", id))) continue;
-      settle("sportlots", id, stopped.v ? SIGN_IN_JUDGEMENT : unreached);
+    if (stopped.v) {
+      for (const id of ids) if (!verdicts.has(checkKey("sportlots", id))) settle("sportlots", id, SIGN_IN_JUDGEMENT);
     }
   };
 

@@ -15,6 +15,7 @@ import {
   baseLinkedMessage,
   NO_BASE_MESSAGE,
   PICK_A_SET_MESSAGE,
+  SECTIONS_ADD_ONLY_MESSAGE,
   SECTIONS_NOT_OFFERED_MESSAGE,
   UNKNOWN_HANDLE_MESSAGE,
   UNKNOWN_SECTION_MESSAGE,
@@ -446,6 +447,93 @@ describe("map", () => {
     const after = await baseRow(t, w.base);
     expect(after?.platformData).toEqual(before?.platformData);
     expect(after?.platformLabels).toEqual(before?.platformLabels);
+  });
+
+  test("sections are add-only for the MCP: a subset of what the Base links is refused, both links stay, a superset passes", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE }, bsc: { b1: BSC_EXACT } } });
+    await storeChecklist(t, w.set);
+    await t.run(async (ctx) => {
+      for (const sectionKey of ["k1", "k2"]) {
+        await ctx.db.insert("publishedChecklistLinks", {
+          setId: w.set,
+          selectorOptionId: w.base,
+          sectionKey,
+          createdAt: NOW,
+          createdByUserId: ADMIN.subject,
+        });
+      }
+    });
+    const linkKeys = async () =>
+      (await t.run(async (ctx) => ctx.db.query("publishedChecklistLinks").collect())).map((l) => l.sectionKey).sort();
+    const baseBefore = await baseRow(t, w.base);
+    const linked = [
+      { sectionKey: "k1", name: "Base", rowCount: 5 },
+      { sectionKey: "k2", name: "Rookies", rowCount: 5 },
+    ];
+    // The early refusal: the fetch shows both links, the call names one.
+    fake.result = raw({
+      checklist: {
+        sections: [
+          { sectionKey: "k1", name: "Base", kind: "base", rowCount: 5 },
+          { sectionKey: "k2", name: "Rookies", kind: "other", rowCount: 5 },
+        ],
+        rowLinks: [{ rowId: w.base, sections: linked }],
+      },
+    });
+    expect(await asAdmin(t).action(api.setUpBase.map, { setId: w.set, sectionKeys: ["k1"] })).toEqual({
+      ok: false,
+      message: SECTIONS_ADD_ONLY_MESSAGE,
+    });
+    expect(await asAdmin(t).action(api.setUpBase.map, { setId: w.set, sectionKeys: [] })).toEqual({
+      ok: false,
+      message: SECTIONS_ADD_ONLY_MESSAGE,
+    });
+    expect(SECTIONS_ADD_ONLY_MESSAGE).toMatch(/already linked to this Base can only be removed by the operator.*Set Up screen/);
+    expect(await linkKeys()).toEqual(["k1", "k2"]);
+    // The write's own refusal, in its transaction (a fetch that saw no links cannot slip a subset past it).
+    fake.result = raw({
+      checklist: {
+        sections: [
+          { sectionKey: "k1", name: "Base", kind: "base", rowCount: 5 },
+          { sectionKey: "k2", name: "Rookies", kind: "other", rowCount: 5 },
+        ],
+        rowLinks: [],
+      },
+    });
+    expect(await asAdmin(t).action(api.setUpBase.map, { setId: w.set, sectionKeys: ["k1"] })).toEqual({
+      ok: false,
+      message: SECTIONS_ADD_ONLY_MESSAGE,
+    });
+    await expect(
+      asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, {
+        variantTypeId: w.base,
+        platformData: {},
+        checklistSectionKeys: ["K1 "],
+        refuseReplacingLinks: true,
+      }),
+    ).rejects.toMatchObject({ data: { code: "BASE_SECTION_REMOVE_REFUSED" } });
+    expect(await linkKeys()).toEqual(["k1", "k2"]);
+    expect(await baseRow(t, w.base)).toEqual(baseBefore);
+    // Add-only passes: the same links (a superset of themselves) and one more.
+    await t.run(async (ctx) => {
+      const k2 = (await ctx.db.query("publishedChecklistLinks").collect()).find((l) => l.sectionKey === "k2")!;
+      await ctx.db.delete(k2._id);
+    });
+    fake.result = raw({
+      checklist: {
+        sections: [
+          { sectionKey: "k1", name: "Base", kind: "base", rowCount: 5 },
+          { sectionKey: "k2", name: "Rookies", kind: "other", rowCount: 5 },
+        ],
+        rowLinks: [{ rowId: w.base, sections: [linked[0]] }],
+      },
+    });
+    expect(await asAdmin(t).action(api.setUpBase.map, { setId: w.set, sectionKeys: ["k1", "k2"] })).toMatchObject({
+      ok: true,
+      wrote: true,
+    });
+    expect(await linkKeys()).toEqual(["k1", "k2"]);
   });
 
   test("a fully mapped Base: handles that equal its current links, with sections, write the sections", async () => {
