@@ -6507,3 +6507,50 @@ describe("NEO-928: the MCP layer calls only public functions", () => {
     gate("leagues.ts", "export const list = query(", "getCurrentUserId(ctx)");
   });
 });
+
+describe("NEO-939: reference scans are the admins' to see and stop; the rest is internal", () => {
+  const firstPage = { numItems: 1, cursor: null };
+  const CALLS: Array<[string, (t: ReturnType<typeof convexTest>, id: Id<"selectorOptions">) => Promise<unknown>]> = [
+    [
+      "matchReferences.listChecklistReferences",
+      (t, id) => t.query(api.matchReferences.listChecklistReferences, { checklistId: id, paginationOpts: firstPage }),
+    ],
+    [
+      "matchReferences.checklistReferenceSummary",
+      (t, id) => t.query(api.matchReferences.checklistReferenceSummary, { checklistId: id }),
+    ],
+    [
+      "matchReferences.stopChecklistReferences",
+      (t, id) => t.mutation(api.matchReferences.stopChecklistReferences, { checklistId: id }),
+    ],
+    [
+      "matchReferences.resumeChecklistReferences",
+      (t, id) => t.mutation(api.matchReferences.resumeChecklistReferences, { checklistId: id }),
+    ],
+  ];
+
+  test.each(CALLS)("%s is admin only", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(call(t, id)).rejects.toThrow(/Not authenticated/);
+    await expect(call(t.withIdentity(SIGNED_IN), id)).rejects.toThrow(/Admin access required/);
+    await call(t.withIdentity(ADMIN), id);
+  });
+
+  // The hooks' tails, the byte readers and the backfill take ids or storage keys: never a client's.
+  test.each([
+    ["matchReferences.ts", "followMatchReferenceMoves", "internalMutation"],
+    ["matchReferences.ts", "borderTarget", "internalQuery"],
+    ["matchReferences.ts", "saveBorder", "internalMutation"],
+    ["matchReferences.ts", "backfillMatchReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "verifyMatchReferencesPage", "internalQuery"],
+    ["matchReferences.ts", "verifyMatchReferences", "internalAction"],
+    ["matchReferenceReads.ts", "referencesForCheck", "internalQuery"],
+    ["matchReferenceReads.ts", "baseBorders", "internalQuery"],
+    ["matchReferenceActions.ts", "computeMatchReferenceBorders", "internalAction"],
+    ["matchReferenceActions.ts", "backfillMatchReferences", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});
