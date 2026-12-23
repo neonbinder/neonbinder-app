@@ -223,3 +223,4 @@
 - [Neo925 save-door home redirect](patterns_neo925_save_door_home_redirect.md) — optional target home on a save door: owner vs run identity, shelves, strip price; cards x binders cost
 - [Logging remote error bodies](patterns_logging_remote_error_bodies.md) — cap raw before tag-strip regex (quadratic); strip Cc/Cf; upstream echoes query; 403 retry vs Retry-After
 - [Neo925 capped count + page pool](patterns_neo925_capped_count_and_page_pool.md) — count past cap on shared owner/public validator; concurrent deduped page writes
+- [Server executor minted session](patterns_server_executor_minted_session.md) — row-id not userId; settle via internal; reducer allowlist; URL allowlist
