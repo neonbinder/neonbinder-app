@@ -257,7 +257,7 @@ function Tab({
       className={({ isActive }) =>
         `binder-tab ${item.hueClass} flex items-center gap-3 rounded-l-xl cursor-pointer
         transition-[transform,background-color,color,box-shadow] duration-200 ease-out
-        motion-reduce:transition-colors focus-outline
+        motion-reduce:transition-colors focus-outline focus-visible:z-10
         py-4 pl-4 pr-5 w-[170px] ${tight}
         ${isActive ? "translate-x-0" : "translate-x-[10px] hover:translate-x-[4px]"}`
       }

@@ -82,6 +82,7 @@ describe("the old /admin URLs of the catalogue tools (NEO-944)", () => {
     ["/admin/set-builder/set%20up", "/catalog/set-builder/set%20up"],
     ["/admin/players/a%3Fb%23c?q=1#h", "/catalog/players/a%3Fb%23c?q=1#h"],
     ["/admin/players/100%25", "/catalog/players/100%25"],
+    ["/admin/players/%", "/catalog/players/%25"],
     ["/%61dmin/teams/Jos%C3%A9?review=%31#top%20row", "/catalog/teams/Jos%C3%A9?review=%31#top%20row"],
   ])("keeps a subpath with encoded characters encoded, with the query and hash: %s", (from, to) => {
     expect(landing(from)).toBe(`at ${to} by REPLACE`);
