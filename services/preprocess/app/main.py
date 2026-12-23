@@ -2412,7 +2412,9 @@ def _reread(response: RenderEditResponse, original: bytes, crop: bytes) -> Rende
 # Three additive routes over `app.identify`. The scanned pair arrives as a
 # storage reference (the same `{user_id, job_id, index}` as every batch route,
 # once for the front and once for the back) and both photos are read at the
-# listing size /process-entry stores: cropped, upright, at most 1600 px.
+# listing size /process-entry stores: cropped, upright, at most 1600 px. A side
+# the collector edited by hand is named by its edit version as well, and is read
+# at the listing size /render-edit stored for it.
 # Photos of other cards arrive as bytes. No route takes a path or a URL.
 
 MAX_VERSIONS = 150
@@ -2446,8 +2448,17 @@ _CHECK_VERSION_REQUEST_BODY = {
 }
 
 
+# `RenderEditScanRequest.version`, where naming one is optional.
+EditVersion = Annotated[int, Field(ge=1, le=layout.MAX_EDIT_VERSION, strict=True)]
+
+
 class CardPairRequest(BaseModel):
-    """A scanned front and back. Same no-path rule as `ExtractRequest`."""
+    """A scanned front and back. Same no-path rule as `ExtractRequest`.
+
+    `front_edit_version` and `back_edit_version` name a version `/render-edit`
+    stored for that side, which is then read instead of the automatic crop.
+    One that was never stored is a 404, never a read of the automatic crop.
+    """
 
     job_id: str = Field(description="The jobId minted by createPlaceholderUploadUrl (a UUID).")
     user_id: str = Field(description="The Clerk subject id that owns the job.")
@@ -2456,6 +2467,12 @@ class CardPairRequest(BaseModel):
     )
     back_index: int = Field(
         ge=0, le=zipsafe.MAX_ZIP_ENTRIES, description="The back's zip ordinal, from /extract."
+    )
+    front_edit_version: EditVersion | None = Field(
+        default=None, description="The front's hand edit to read, from /render-edit."
+    )
+    back_edit_version: EditVersion | None = Field(
+        default=None, description="The back's hand edit to read, from /render-edit."
     )
 
 
@@ -2603,10 +2620,13 @@ def _border_or_fail(image_bytes: bytes, what: str) -> list[float]:
         raise _identify_undecodable(what) from None
 
 
-def _read_listing_photo(bucket: str, request: CardPairRequest, index: int, side: str) -> bytes:
-    """One processed entry at its listing size.
+def _read_listing_photo(
+    bucket: str, request: CardPairRequest, index: int, edit_version: int | None, side: str
+) -> bytes:
+    """One processed entry, or the named hand edit of it, at its listing size.
 
-    An entry whose sizes were never stored gets them made here from its output,
+    An edit is stored with its sizes, so there is nothing to fall back to. An
+    entry whose sizes were never stored gets them made here from its output,
     the way /derive-copy-photos does. Nothing is written.
     """
 
@@ -2622,8 +2642,11 @@ def _read_listing_photo(bucket: str, request: CardPairRequest, index: int, side:
     owner = (request.user_id, request.job_id, index)
     output: bytes | None = None
     try:
-        photo = read(layout.copy_photo_image_object(*owner))
-        if photo is None:
+        if edit_version is None:
+            photo = read(layout.copy_photo_image_object(*owner))
+        else:
+            photo = read(layout.edit_copy_photo_object(*owner, edit_version, "image"))
+        if photo is None and edit_version is None:
             for extension in _EXTRACTED_EXTENSIONS:
                 output = read(layout.output_image_object(*owner, extension))
                 if output is not None:
@@ -2666,8 +2689,12 @@ def _read_card_photos(request: CardPairRequest, timings: IdentifyTimings) -> tup
     bucket = os.environ[layout.BUCKET_ENV]
     with timings.measure("gcs_ms"):
         return (
-            _read_listing_photo(bucket, request, request.front_index, "front"),
-            _read_listing_photo(bucket, request, request.back_index, "back"),
+            _read_listing_photo(
+                bucket, request, request.front_index, request.front_edit_version, "front"
+            ),
+            _read_listing_photo(
+                bucket, request, request.back_index, request.back_edit_version, "back"
+            ),
         )
 
 

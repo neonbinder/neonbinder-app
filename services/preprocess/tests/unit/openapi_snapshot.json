@@ -131,14 +131,42 @@
         "type": "object"
       },
       "CardPairRequest": {
-        "description": "A scanned front and back. Same no-path rule as `ExtractRequest`.",
+        "description": "A scanned front and back. Same no-path rule as `ExtractRequest`.\n\n`front_edit_version` and `back_edit_version` name a version `/render-edit`\nstored for that side, which is then read instead of the automatic crop.\nOne that was never stored is a 404, never a read of the automatic crop.",
         "properties": {
+          "back_edit_version": {
+            "anyOf": [
+              {
+                "maximum": 9999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The back's hand edit to read, from /render-edit.",
+            "title": "Back Edit Version"
+          },
           "back_index": {
             "description": "The back's zip ordinal, from /extract.",
             "maximum": 1000.0,
             "minimum": 0.0,
             "title": "Back Index",
             "type": "integer"
+          },
+          "front_edit_version": {
+            "anyOf": [
+              {
+                "maximum": 9999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The front's hand edit to read, from /render-edit.",
+            "title": "Front Edit Version"
           },
           "front_index": {
             "description": "The front's zip ordinal, from /extract.",
@@ -170,12 +198,42 @@
       "CheckVersionRequest": {
         "description": "The `request` field of POST /check-version, as JSON.\n\nVersions are listed to the model in the order given, so the caller shuffles\nthem. `reference_keys[i]` is the version the i-th `references` file is a\nconfirmed example of.",
         "properties": {
+          "back_edit_version": {
+            "anyOf": [
+              {
+                "maximum": 9999,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The back's hand edit to read, from /render-edit.",
+            "title": "Back Edit Version"
+          },
           "back_index": {
             "description": "The back's zip ordinal, from /extract.",
             "maximum": 1000,
             "minimum": 0,
             "title": "Back Index",
             "type": "integer"
+          },
+          "front_edit_version": {
+            "anyOf": [
+              {
+                "maximum": 9999,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The front's hand edit to read, from /render-edit.",
+            "title": "Front Edit Version"
           },
           "front_index": {
             "description": "The front's zip ordinal, from /extract.",

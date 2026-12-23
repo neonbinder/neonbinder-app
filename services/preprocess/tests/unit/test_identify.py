@@ -21,6 +21,7 @@ from PIL import Image
 from app import identify
 from app.copy_photos import derive_copy_photos
 from app.jobs.gcs import ObjectStore
+from app.jobs.layout import MAX_EDIT_VERSION
 from app.main import app
 from app.timing import timing_logger
 from tests.unit._fake_anthropic import Canned, Failure, real_client, refusal, thinking_then_text
@@ -84,6 +85,8 @@ def _encoded(size=(1143, 1600), color="navy", fmt="JPEG") -> bytes:
 
 FRONT = _encoded(color="navy")
 BACK = _encoded(color="maroon")
+FRONT_EDIT = _encoded((1200, 1600), "gold")
+BACK_EDIT = _encoded((1200, 1600), "purple")
 
 
 @pytest.fixture(autouse=True)
@@ -455,6 +458,69 @@ class TestSharedFailures:
         model(Failure(529))
         call()
         assert [line["error_code"] for line in timing_lines] == ["MODEL_UNAVAILABLE"]
+
+
+@pytest.mark.parametrize("call", [_read, _check])
+class TestEditedSides:
+    """A side read from a hand edit `/render-edit` stored."""
+
+    @pytest.fixture(autouse=True)
+    def _edits(self, gcs):
+        gcs.seed(BUCKET, f"{PREFIX}edits/0003/2/image.jpg", FRONT_EDIT, "image/jpeg")
+        gcs.seed(BUCKET, f"{PREFIX}edits/0004/5/image.jpg", BACK_EDIT, "image/jpeg")
+
+    @pytest.mark.parametrize(
+        ("edits", "front", "back"),
+        [
+            ({}, FRONT, BACK),
+            ({"front_edit_version": None, "back_edit_version": None}, FRONT, BACK),
+            ({"front_edit_version": 2}, FRONT_EDIT, BACK),
+            ({"back_edit_version": 5}, FRONT, BACK_EDIT),
+            ({"front_edit_version": 2, "back_edit_version": 5}, FRONT_EDIT, BACK_EDIT),
+        ],
+    )
+    def test_each_side_is_read_from_its_own_photo(
+        self, gcs, model, monkeypatch, call, edits, front, back
+    ):
+        for name, value in edits.items():
+            monkeypatch.setitem(PAIR, name, value)
+        transport = model(READ_REPLY | VERSION_REPLY)
+        res = call()
+        assert res.status_code == 200
+        content = transport.bodies[0]["messages"][0]["content"]
+        sent = [_image_bytes(b) for b in content if b["type"] == "image"]
+        if call is _read:
+            assert sent == [front, back]
+            assert res.json()["border"] == identify.border_values(front)
+        else:
+            assert sent == [identify.model_jpeg(front, 1600), identify.model_jpeg(back, 1600)]
+        assert gcs.writes == []
+
+    @pytest.mark.parametrize(
+        ("field", "version"),
+        # Version 5 exists for the back only, and 2 for the front only.
+        [("front_edit_version", 5), ("back_edit_version", 2)],
+    )
+    def test_a_missing_edit_is_404_though_the_crop_exists(
+        self, gcs, model, monkeypatch, call, field, version
+    ):
+        gcs.seed(BUCKET, f"{PREFIX}images/0003.jpg", FRONT, "image/jpeg")
+        gcs.seed(BUCKET, f"{PREFIX}images/0004.jpg", BACK, "image/jpeg")
+        monkeypatch.setitem(PAIR, field, version)
+        transport = model()
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (404, "OUTPUT_NOT_FOUND")
+        assert transport.requests == []
+
+    @pytest.mark.parametrize("field", ["front_edit_version", "back_edit_version"])
+    @pytest.mark.parametrize("version", [0, -1, MAX_EDIT_VERSION + 1, "2", 2.0, True, "../0004/5"])
+    def test_a_bad_version_is_refused(self, gcs, model, monkeypatch, call, field, version):
+        monkeypatch.setitem(PAIR, field, version)
+        transport = model()
+        res = call()
+        assert res.status_code == 422
+        assert field in res.text
+        assert transport.requests == []
 
 
 def _framed() -> Image.Image:

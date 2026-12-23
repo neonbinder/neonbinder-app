@@ -402,12 +402,16 @@ it measured, and thresholds, version order and label wording are the caller's.
 
 | Route | Request | Returns |
 |---|---|---|
-| `/read-card-pair` | JSON: `user_id`, `job_id`, `front_index`, `back_index` | `card_number`, `names`, `copyright_year`, `set_text`, `insert_title`, `serial`, `border`, `usage` |
-| `/check-version` | multipart: `request` (the same four fields plus `tier`, `versions`, `reference_keys`, as JSON) and up to 8 `references` files | `version` (a supplied key or `"unsure"`), `sure` (0-100), `runner_up`, `card_number`, `names`, `copyright_year`, `set_text`, `serial`, `printed_parallel_word`, `look`, `usage` |
+| `/read-card-pair` | JSON: `user_id`, `job_id`, `front_index`, `back_index`, and optionally `front_edit_version`, `back_edit_version` | `card_number`, `names`, `copyright_year`, `set_text`, `insert_title`, `serial`, `border`, `usage` |
+| `/check-version` | multipart: `request` (the same fields plus `tier`, `versions`, `reference_keys`, as JSON) and up to 8 `references` files | `version` (a supplied key or `"unsure"`), `sure` (0-100), `runner_up`, `card_number`, `names`, `copyright_year`, `set_text`, `serial`, `printed_parallel_word`, `look`, `usage` |
 | `/border-values` | multipart: `image` | `border` |
 
 - **Photos.** The pair is read from storage at the listing size `/process-entry`
-  stores, or made from the entry's output when it has none. References are other
+  stores, or made from the entry's output when it has none. For a side the
+  collector edited by hand, send the edit's `version` from `/render-edit` as
+  `front_edit_version` or `back_edit_version` and that edit is read instead. A
+  version that was never stored is `404 OUTPUT_NOT_FOUND`; the unedited crop is
+  never read in its place. References are other
   cards' fronts, sent as bytes; `reference_keys[i]` names the version the i-th
   file is a confirmed example of. No route takes a path or a URL.
 - **Versions.** 2 to 150 of `{key, label}`, listed to the model in the order
