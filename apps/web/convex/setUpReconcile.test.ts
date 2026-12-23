@@ -1,0 +1,816 @@
+/**
+ * NEO-941 (P2-C2) — `setUpReconcile.options` and `setUpReconcile.save`: the MCP's Reconcile Inserts and
+ * Reconcile Parallels.
+ *
+ * The marketplace fetch (`setReconciliation.fetchRawOptions`) is the one thing faked: it answers what the
+ * test sets and records what it was asked. Everything else is the real thing: the reads, the dialog's
+ * own seed and reducer, and the real `storeReconciledOptions` (so `refuseUnlink` is proved inside the
+ * transaction, not beside it).
+ */
+import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { HANDLE_SHAPE } from "./lib/optionHandles";
+import { RECONCILE_UNLINK_REFUSED } from "./setReconciliation";
+import {
+  ACCEPT_NEEDS_OPEN_MESSAGE,
+  ACTIONS_NEED_STORE_MESSAGE,
+  BOTH_ASKED_MESSAGE,
+  EMPTY_TITLE_MESSAGE,
+  NOTHING_ASKED_MESSAGE,
+  NOTHING_TO_SAVE_MESSAGE,
+  NOT_A_SET_MESSAGE,
+  NO_CHANGE_MESSAGE,
+  NO_PLACEMENT_MESSAGE,
+  SAVED_SET_MESSAGE,
+  TOO_MANY_ACTIONS_MESSAGE,
+  UNKNOWN_HANDLE_MESSAGE,
+  UNKNOWN_INSERT_MESSAGE,
+  UNKNOWN_SET_MESSAGE,
+  UNLINK_REFUSED_MESSAGE,
+  noTypeMessage,
+} from "./setUpReconcile";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "admin_neo941_reconcile", role: "admin" };
+const NOW = 1_700_000_000_000;
+
+const fake = vi.hoisted(() => ({
+  result: null as unknown,
+  calls: [] as unknown[],
+  throws: false,
+}));
+
+/** The marketplace fetch is not under test: it answers what the test says and records what it was asked. */
+vi.mock("./setReconciliation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./setReconciliation")>();
+  const { action } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    fetchRawOptions: action({
+      args: {
+        level: v.any(),
+        parentId: v.optional(v.any()),
+        parentFilters: v.optional(v.any()),
+        baseSlPrefix: v.optional(v.any()),
+        waitKey: v.optional(v.any()),
+      },
+      returns: v.any(),
+      handler: async (_ctx, args) => {
+        fake.calls.push(args);
+        if (fake.throws) throw new Error("https://bsc.example/secret-path failed with token abc123");
+        return fake.result;
+      },
+    }),
+  };
+});
+
+type T = ReturnType<typeof convexTest>;
+type SO = Id<"selectorOptions">;
+type Item = { value: string; platformValue: string };
+
+// Every marketplace id in the fixtures. None may appear in anything an agent reads.
+const IDS = {
+  bscRefractor: "bsc-id-refractor-7731",
+  bscGold: "bsc-id-gold-7732",
+  bscPurple: "bsc-id-purple-7733",
+  slRefractor: "sl-id-refractor-5521",
+  slPurple: "sl-id-purple-5522",
+};
+const BSC_REFRACTOR: Item = { value: "Refractor", platformValue: IDS.bscRefractor };
+const BSC_GOLD: Item = { value: "Gold", platformValue: IDS.bscGold };
+const BSC_PURPLE: Item = { value: "Purple", platformValue: IDS.bscPurple };
+const SL_REFRACTOR: Item = { value: "Topps Chrome Refractor", platformValue: IDS.slRefractor };
+const SL_PURPLE: Item = { value: "Topps Chrome Purple", platformValue: IDS.slPurple };
+
+function raw(overrides: Record<string, unknown> = {}) {
+  return {
+    success: true,
+    bscOptions: [],
+    slOptions: [],
+    autoMatched: [],
+    unmatchedBsc: [],
+    unmatchedSl: [],
+    slCandidates: [],
+    errors: [],
+    message: "",
+    skippedSides: [],
+    pausedSides: [],
+    twinIds: { bsc: [], sportlots: [] },
+    ...overrides,
+  };
+}
+
+/** Both sides answer: Refractor is paired by the reconciler, Gold (BSC) and Purple (SL) are not. */
+const TWO_SIDED = () =>
+  raw({
+    bscOptions: [BSC_REFRACTOR, BSC_GOLD],
+    slOptions: [SL_REFRACTOR, SL_PURPLE],
+    autoMatched: [{ displayName: "Refractor", bsc: BSC_REFRACTOR, sl: SL_REFRACTOR, confidence: 0.92 }],
+    unmatchedBsc: [BSC_GOLD],
+    unmatchedSl: [SL_PURPLE],
+  });
+
+/** BSC answers, SportLots answers empty and was reached: the form stores this by itself. */
+const ONE_SIDED = (items: Item[] = [BSC_REFRACTOR, BSC_GOLD]) =>
+  raw({ bscOptions: items, unmatchedBsc: items });
+
+async function seed(t: T, { insertType = true, parallelType = false } = {}) {
+  return t.run(async (ctx) => {
+    const row = async (
+      level: "sport" | "year" | "manufacturer" | "setName" | "variantType" | "insert",
+      value: string,
+      parentId?: SO,
+      extra: Record<string, unknown> = {},
+    ) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+        ...extra,
+      });
+    // Both marketplaces can be asked about this chain, so the store may unlink on either side.
+    const sport = await row("sport", "Baseball", undefined, {
+      platformData: { bsc: { b0: "baseball" }, sportlots: { s0: "BB" } },
+    });
+    const year = await row("year", "2026", sport, {
+      platformData: { bsc: { b0: "2026" }, sportlots: { s0: "2026" } },
+    });
+    const mfr = await row("manufacturer", "Topps", year, { platformData: { sportlots: { s0: "topps" } } });
+    const set = await row("setName", "Topps Chrome", mfr, {
+      subtreeCardCount: 0,
+      platformData: { bsc: { b0: "topps-chrome" } },
+    });
+    const base = await row("variantType", "Base", set);
+    const variantAxis = (id: string) => ({
+      platformData: { bsc: { b0: id } },
+      platformFacets: { bsc: { b0: "variant" } },
+    });
+    const inserts = insertType ? await row("variantType", "Inserts", set, variantAxis("insert")) : undefined;
+    const parallels = parallelType ? await row("variantType", "Parallels", set, variantAxis("parallel")) : undefined;
+    await ctx.db.patch(set, {
+      children: [base, ...(inserts ? [inserts] : []), ...(parallels ? [parallels] : [])],
+    });
+    return { set, base, inserts: inserts as SO, parallels: parallels as SO };
+  });
+}
+
+const rowsUnder = (t: T, parentId: SO) =>
+  t.run(async (ctx) =>
+    ctx.db
+      .query("selectorOptions")
+      .withIndex("by_parent", (q) => q.eq("parentId", parentId))
+      .collect(),
+  );
+
+const everything = (t: T) => t.run(async (ctx) => ctx.db.query("selectorOptions").collect());
+
+beforeEach(() => {
+  fake.result = ONE_SIDED();
+  fake.calls = [];
+  fake.throws = false;
+  vi.spyOn(console, "log").mockImplementation(() => {});
+});
+
+const asAdmin = (t: T) => t.withIdentity(ADMIN);
+
+/** B4: nothing an agent reads carries a marketplace id. */
+function expectNoMarketplaceId(out: unknown) {
+  const text = JSON.stringify(out);
+  for (const id of Object.values(IDS)) expect(text).not.toContain(id);
+}
+
+type Opts = Awaited<ReturnType<typeof callOptions>>;
+async function callOptions(t: T, setId: SO, which: "inserts" | "parallels" = "inserts", showAll?: boolean) {
+  const out = await asAdmin(t).action(api.setUpReconcile.options, { setId, which, ...(showAll ? { showAll } : {}) });
+  expectNoMarketplaceId(out);
+  return out;
+}
+const dialogOf = (out: Opts) => {
+  if (!out.ok || !("dialog" in out) || !out.dialog) throw new Error(`no dialog: ${JSON.stringify(out)}`);
+  return out.dialog;
+};
+const handleOfName = (items: Array<{ name: string; handle: string }>, name: string) => {
+  const hit = items.find((i) => i.name === name);
+  if (!hit) throw new Error(`no ${name} in ${JSON.stringify(items)}`);
+  return hit.handle;
+};
+
+async function save(
+  t: T,
+  setId: SO,
+  rest: {
+    which?: "inserts" | "parallels";
+    accept?: boolean;
+    actions?: Array<Record<string, unknown>>;
+    dryRun?: boolean;
+  },
+) {
+  const out = await asAdmin(t).action(api.setUpReconcile.save, {
+    setId,
+    which: rest.which ?? "inserts",
+    ...(rest.accept !== undefined ? { accept: rest.accept } : {}),
+    ...(rest.actions !== undefined ? { actions: rest.actions as never } : {}),
+    ...(rest.dryRun !== undefined ? { dryRun: rest.dryRun } : {}),
+  });
+  expectNoMarketplaceId(out);
+  return out;
+}
+
+describe("options", () => {
+  test("asks the marketplaces as VariantForm does: the Inserts type, its chain, no wait key", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    await callOptions(t, w.set);
+    expect(fake.calls).toEqual([
+      {
+        level: "insert",
+        parentId: w.inserts,
+        parentFilters: {
+          sport: "Baseball",
+          year: "2026",
+          manufacturer: "Topps",
+          setName: "Topps Chrome",
+          variantType: "Inserts",
+        },
+      },
+    ]);
+  });
+
+  test("two sides: the dialog opens on the reconciler's pair, with the rest pending, all as handles", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const out = await callOptions(t, w.set);
+    if (!out.ok || out.kind !== "open") throw new Error(JSON.stringify(out));
+    const d = out.dialog;
+    expect(d.reason).toBe("bothSides");
+    expect(d.sets.map((s) => [s.title, s.saved, s.links.bsc.map((i) => i.name), s.links.sportlots.map((i) => i.name)])).toEqual([
+      ["Refractor", false, ["Refractor"], ["Topps Chrome Refractor"]],
+    ]);
+    expect(d.pending.bsc.map((i) => i.name)).toEqual(["Gold"]);
+    // SportLots lists every variant type's sets: only names that open with this set's are listed.
+    expect(d.pending.sportlots.map((i) => i.name)).toEqual(["Topps Chrome Purple"]);
+    for (const h of [
+      d.sets[0].handle,
+      d.sets[0].links.bsc[0].handle,
+      d.pending.bsc[0].handle,
+      d.pending.sportlots[0].handle,
+    ]) {
+      expect(h).toMatch(HANDLE_SHAPE);
+    }
+    expect(d.hiddenSources).toEqual([]);
+  });
+
+  test("showAll lists the SportLots names of other sets, as the dialog's Show all does", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw({
+      ...TWO_SIDED(),
+      slOptions: [SL_REFRACTOR, SL_PURPLE, { value: "1999 Pinnacle Museum", platformValue: "sl-id-other-1" }],
+      unmatchedSl: [SL_PURPLE, { value: "1999 Pinnacle Museum", platformValue: "sl-id-other-1" }],
+    });
+    const normal = dialogOf(await callOptions(t, w.set));
+    expect(normal.pending.sportlots.map((i) => i.name)).toEqual(["Topps Chrome Purple"]);
+    expect(normal.notListed.sportlots).toBe(1);
+    const all = dialogOf(await callOptions(t, w.set, "inserts", true));
+    expect(all.pending.sportlots.map((i) => i.name).sort()).toEqual(["1999 Pinnacle Museum", "Topps Chrome Purple"]);
+  });
+
+  test("one side: the form stores it as it is, so options says so and lists what it would store", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const out = await callOptions(t, w.set);
+    if (!out.ok || out.kind !== "store") throw new Error(JSON.stringify(out));
+    expect(out.items.map((i) => [i.name, i.source])).toEqual([
+      ["Refractor", "bsc"],
+      ["Gold", "bsc"],
+    ]);
+    expect(out.stored).toBe(false);
+    expect(out.dialog).toBeUndefined();
+    // options never writes.
+    expect(await rowsUnder(t, w.inserts)).toEqual([]);
+  });
+
+  test("a failed side blocks with our words, never the adapter's", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw({ success: false, errors: [{ platform: "bsc", message: "boom https://bsc.example/x token=zzz" }] });
+    const out = await callOptions(t, w.set);
+    if (!out.ok || out.kind !== "blocked") throw new Error(JSON.stringify(out));
+    expect(out.message).toMatch(/^Sync failed: could not load variants/);
+    expect(JSON.stringify(out)).not.toMatch(/bsc\.example|token=zzz/);
+  });
+
+  test("a fetch that throws is refused without its text", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.throws = true;
+    const out = await callOptions(t, w.set);
+    expect(out).toEqual({ ok: false, message: "Sync failed: could not load variants. Nothing was changed." });
+  });
+
+  test("nothing came back and nothing failed: idle", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw();
+    const out = await callOptions(t, w.set);
+    expect(out).toMatchObject({ ok: true, kind: "idle" });
+  });
+
+  test("a set that is not a set, and a set with no such type, are refused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { insertType: false });
+    expect(await callOptions(t, w.base)).toEqual({ ok: false, message: NOT_A_SET_MESSAGE });
+    expect(await callOptions(t, w.set)).toEqual({ ok: false, message: noTypeMessage("inserts") });
+    expect(await callOptions(t, w.set, "parallels")).toEqual({ ok: false, message: noTypeMessage("parallels") });
+  });
+
+  test("once stored, a clean one-sided fetch shows the saved rows in the dialog, as the wizard does", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const first = await save(t, w.set, { accept: true });
+    expect(first).toMatchObject({ ok: true, wrote: true, kind: "stored" });
+    const out = await callOptions(t, w.set);
+    if (!out.ok || out.kind !== "store") throw new Error(JSON.stringify(out));
+    expect(out.stored).toBe(true);
+    const d = dialogOf(out);
+    expect(d.reason).toBe("afterStore");
+    expect(d.sets.map((s) => [s.title, s.saved])).toEqual([
+      ["Refractor", true],
+      ["Gold", true],
+    ]);
+  });
+});
+
+describe("save: accept", () => {
+  test("stores the fetch as it is, through the real store, and says what it stored", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const out = await save(t, w.set, { accept: true });
+    if (!out.ok) throw new Error(out.message);
+    expect(out).toMatchObject({ dryRun: false, wrote: true, kind: "stored", unfinished: false, storedCount: 2 });
+    expect(out.sets.map((s) => s.name).sort()).toEqual(["Gold", "Refractor"]);
+    const rows = await rowsUnder(t, w.inserts);
+    expect(rows.map((r) => r.value).sort()).toEqual(["Gold", "Refractor"]);
+    // Again: the same list re-matches by id and writes nothing new.
+    const again = await save(t, w.set, { accept: true });
+    expect(again).toMatchObject({ ok: true, wrote: true, storedCount: 2 });
+    expect((await rowsUnder(t, w.inserts)).length).toBe(2);
+  });
+
+  test("a dry run says what would be stored and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const before = await everything(t);
+    const out = await save(t, w.set, { accept: true, dryRun: true });
+    if (!out.ok) throw new Error(out.message);
+    expect(out).toMatchObject({ dryRun: true, wrote: false, kind: "stored" });
+    expect(out.sets.map((s) => s.name).sort()).toEqual(["Gold", "Refractor"]);
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("a fetch that needs the operator's choices is not stored by accept", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    expect(await save(t, w.set, { accept: true })).toEqual({ ok: false, message: ACCEPT_NEEDS_OPEN_MESSAGE });
+  });
+
+  test("a fetch with nothing to store writes nothing and says so", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw();
+    expect(await save(t, w.set, { accept: true })).toMatchObject({ ok: true, wrote: false, kind: "idle" });
+  });
+});
+
+describe("save: actions", () => {
+  test("an empty list saves the dialog as it opens: the reconciler's pair, nothing else", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const out = await save(t, w.set, { actions: [] });
+    if (!out.ok) throw new Error(out.message);
+    expect(out).toMatchObject({ wrote: true, kind: "confirmed", unfinished: false });
+    expect(out.sets).toEqual([{ name: "Refractor", saved: false, links: { bsc: 1, sportlots: 1, checklist: 0 } }]);
+    const rows = await rowsUnder(t, w.inserts);
+    expect(rows.map((r) => r.value)).toEqual(["Refractor"]);
+    const platformData = rows[0].platformData as { bsc?: Record<string, string>; sportlots?: Record<string, string> };
+    expect(Object.values(platformData.bsc ?? {})).toEqual([IDS.bscRefractor]);
+    expect(Object.values(platformData.sportlots ?? {})).toEqual([IDS.slRefractor]);
+  });
+
+  test("promotes, pairs and renames through handles; a set an earlier action made is named newSet", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set));
+    const gold = { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") };
+    const purple = { source: "sportlots", handle: handleOfName(d.pending.sportlots, "Topps Chrome Purple") };
+    const out = await save(t, w.set, {
+      actions: [
+        { type: "PROMOTE_PAIR", a: gold, b: purple },
+        { type: "RENAME", set: { newSet: 1 }, title: "  Gold​ Purple  " },
+        { type: "UPDATE_METADATA", set: { newSet: 1 }, cardNumberPrefix: "GP-" },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.sets.map((s) => s.name)).toEqual(["Refractor", "Gold Purple"]);
+    const rows = await rowsUnder(t, w.inserts);
+    expect(rows.map((r) => r.value).sort()).toEqual(["Gold Purple", "Refractor"]);
+    const made = rows.find((r) => r.value === "Gold Purple");
+    expect(made?.metadata).toEqual({ cardNumberPrefix: "GP-" });
+  });
+
+  test("ATTACH joins a pending item to a set; DISBAND of a set made here returns its items", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set));
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "ATTACH", set: { handle: d.sets[0].handle }, item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+        { type: "PROMOTE_SOLO", item: { source: "sportlots", handle: handleOfName(d.pending.sportlots, "Topps Chrome Purple") } },
+        { type: "DISBAND", set: { newSet: 1 } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([]);
+    expect(out.sets).toEqual([{ name: "Refractor", saved: false, links: { bsc: 2, sportlots: 1, checklist: 0 } }]);
+  });
+
+  test("an unknown handle is refused and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const before = await everything(t);
+    const out = await save(t, w.set, {
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: "h_0123456789ab" } }],
+    });
+    expect(out).toEqual({
+      ok: false,
+      message: `Nothing was saved. Action 1: ${UNKNOWN_HANDLE_MESSAGE}`,
+    });
+    expect(await everything(t)).toEqual(before);
+    expect(fake.calls.length).toBe(1);
+  });
+
+  test("a handle for one source is not a handle for another, and not one from another set", async () => {
+    const t = convexTest(schema, modules);
+    const a = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, a.set));
+    const gold = handleOfName(d.pending.bsc, "Gold");
+    const wrongSource = await save(t, a.set, {
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "sportlots", handle: gold } }],
+    });
+    if (!wrongSource.ok) throw new Error(wrongSource.message);
+    expect(wrongSource.refusals).toEqual([{ index: 0, message: UNKNOWN_HANDLE_MESSAGE }]);
+    // The same marketplace data under a second set hashes to different handles.
+    const b = await seed(t);
+    const d2 = dialogOf(await callOptions(t, b.set));
+    expect(handleOfName(d2.pending.bsc, "Gold")).not.toBe(gold);
+    const other = await save(t, b.set, {
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: gold } }],
+    });
+    if (!other.ok) throw new Error(other.message);
+    expect(other.refusals).toEqual([{ index: 0, message: UNKNOWN_HANDLE_MESSAGE }]);
+  });
+
+  test("an unknown set, an empty title and an action that changes nothing are refused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set));
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "RENAME", set: { handle: "h_0123456789ab" }, title: "X" },
+        { type: "RENAME", set: { newSet: 1 }, title: "X" },
+        { type: "RENAME", set: { handle: d.sets[0].handle }, title: " ​ " },
+        // Refractor already holds its BSC item.
+        { type: "ATTACH", set: { handle: d.sets[0].handle }, item: { source: "bsc", handle: d.sets[0].links.bsc[0].handle } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([
+      { index: 0, message: UNKNOWN_SET_MESSAGE },
+      { index: 1, message: UNKNOWN_SET_MESSAGE },
+      { index: 2, message: EMPTY_TITLE_MESSAGE },
+      { index: 3, message: NO_CHANGE_MESSAGE },
+    ]);
+  });
+
+  test("a dry run reports every refusal at once and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const before = await everything(t);
+    const d = dialogOf(await callOptions(t, w.set));
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: "h_0123456789ab" } },
+        // Two sets both called Refractor: the dialog blocks Save on it.
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+        { type: "RENAME", set: { newSet: 1 }, title: "Refractor" },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out).toMatchObject({ dryRun: true, wrote: false });
+    expect(out.refusals.map((r) => r.index)).toEqual([0, undefined]);
+    expect(out.refusals[1].message).toMatch(/Two sets are both named “Refractor”/);
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("saving with no set ready is refused, as the dialog's Save is disabled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw({ bscOptions: [BSC_GOLD], slOptions: [SL_PURPLE], unmatchedBsc: [BSC_GOLD], unmatchedSl: [SL_PURPLE] });
+    const out = await save(t, w.set, { actions: [] });
+    expect(out).toEqual({ ok: false, message: `Nothing was saved. ${NOTHING_TO_SAVE_MESSAGE}` });
+  });
+
+  test("only one of accept and actions, and not too many actions", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    expect(await save(t, w.set, { accept: true, actions: [] })).toEqual({ ok: false, message: BOTH_ASKED_MESSAGE });
+    expect(await save(t, w.set, {})).toEqual({ ok: false, message: NOTHING_ASKED_MESSAGE });
+    const many = Array.from({ length: 201 }, () => ({ type: "DISBAND", set: { newSet: 1 } }));
+    expect(await save(t, w.set, { actions: many })).toEqual({ ok: false, message: TOO_MANY_ACTIONS_MESSAGE });
+    // None of these asked a marketplace anything.
+    expect(fake.calls.length).toBe(0);
+  });
+
+  test("a fetch the form stores by itself has no dialog to replay before it is stored", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    expect(await save(t, w.set, { actions: [] })).toEqual({ ok: false, message: ACTIONS_NEED_STORE_MESSAGE });
+  });
+
+  test("a stored one-sided fetch can be edited in the dialog the wizard shows: a rename keeps the row", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await save(t, w.set, { accept: true });
+    const before = await rowsUnder(t, w.inserts);
+    const d = dialogOf(await callOptions(t, w.set));
+    const refractor = d.sets.find((s) => s.title === "Refractor");
+    const out = await save(t, w.set, {
+      actions: [{ type: "RENAME", set: { handle: refractor?.handle }, title: "Refractors" }],
+    });
+    if (!out.ok) throw new Error(out.message);
+    const rows = await rowsUnder(t, w.inserts);
+    expect(rows.map((r) => r.value).sort()).toEqual(["Gold", "Refractors"]);
+    // The same row, renamed: its id survives.
+    expect(rows.find((r) => r.value === "Refractors")?._id).toBe(before.find((r) => r.value === "Refractor")?._id);
+  });
+});
+
+describe("typed values and hidden columns", () => {
+  test("a title and a card prefix are cleaned and capped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set));
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "RENAME", set: { handle: d.sets[0].handle }, title: "x".repeat(201) },
+        { type: "UPDATE_METADATA", set: { handle: d.sets[0].handle }, cardNumberPrefix: "p".repeat(41) },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals.map((r) => r.index)).toEqual([0, 1]);
+  });
+
+  test("a paused SportLots hides its Pending column, as the dialog does while it is paused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    try {
+      const d = dialogOf(await callOptions(t, w.set));
+      expect(d.hiddenSources).toEqual(["sportlots"]);
+      expect(d.pending.sportlots).toEqual([]);
+      expect(d.pending.bsc.map((i) => i.name)).toEqual(["Gold"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("save: nothing is detached (D7, invariant 5)", () => {
+  /** A saved set holding both ids, and Gold and Purple still pending. */
+  async function savedPair(t: T) {
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    await save(t, w.set, { actions: [] });
+    const d = dialogOf(await callOptions(t, w.set));
+    return { w, d, saved: d.sets.find((s) => s.title === "Refractor")! };
+  }
+
+  test("a saved set comes back as saved, and DETACH and DISBAND on it are refused", async () => {
+    const t = convexTest(schema, modules);
+    const { w, saved } = await savedPair(t);
+    expect(saved.saved).toBe(true);
+    const before = await everything(t);
+    const out = await save(t, w.set, {
+      actions: [
+        { type: "DETACH", set: { handle: saved.handle }, item: { source: "sportlots", handle: saved.links.sportlots[0].handle } },
+        { type: "DISBAND", set: { handle: saved.handle } },
+      ],
+    });
+    expect(out).toEqual({
+      ok: false,
+      message: `Nothing was saved. Action 1: ${SAVED_SET_MESSAGE} Action 2: ${SAVED_SET_MESSAGE}`,
+    });
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("a set made in this save can be taken apart: nothing saved is detached", async () => {
+    const t = convexTest(schema, modules);
+    const { w, d } = await savedPair(t);
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_PAIR", a: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") }, b: { source: "sportlots", handle: handleOfName(d.pending.sportlots, "Topps Chrome Purple") } },
+        { type: "DETACH", set: { newSet: 1 }, item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([]);
+    // The pair kept the BSC name it started with; only its SportLots link is left.
+    expect(out.sets.map((s) => [s.name, s.links.bsc, s.links.sportlots])).toEqual([
+      ["Refractor", 1, 1],
+      ["Gold", 0, 1],
+    ]);
+  });
+
+  /** The saved row holds Gold; the marketplace has stopped listing it and lists a new one. */
+  async function goldGone(t: T) {
+    const w = await seed(t);
+    await save(t, w.set, { accept: true });
+    fake.result = ONE_SIDED([BSC_REFRACTOR, BSC_PURPLE]);
+    return w;
+  }
+
+  test("an accept that would take a stale link off a saved row is refused, and the new row is not written either", async () => {
+    const t = convexTest(schema, modules);
+    const w = await goldGone(t);
+    const before = await everything(t);
+    const out = await save(t, w.set, { accept: true });
+    expect(out).toEqual({ ok: false, message: UNLINK_REFUSED_MESSAGE });
+    // Purple would have been inserted on the same page: the refusal rolled it back.
+    expect(await everything(t)).toEqual(before);
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value).sort()).toEqual(["Gold", "Refractor"]);
+  });
+
+  test("a dialog save is refused the same way", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    await save(t, w.set, { actions: [] });
+    // SportLots stops listing Refractor and lists nothing in its place.
+    fake.result = raw({
+      bscOptions: [BSC_REFRACTOR, BSC_GOLD],
+      slOptions: [SL_PURPLE],
+      unmatchedBsc: [BSC_REFRACTOR, BSC_GOLD],
+      unmatchedSl: [SL_PURPLE],
+    });
+    const before = await everything(t);
+    const out = await save(t, w.set, { actions: [] });
+    expect(out).toEqual({ ok: false, message: UNLINK_REFUSED_MESSAGE });
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("storeReconciledOptions with refuseUnlink throws before the write pass; without it the same call unlinks", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await save(t, w.set, { accept: true });
+    const before = await everything(t);
+    const call = (refuseUnlink: boolean) =>
+      asAdmin(t).mutation(api.setReconciliation.storeReconciledOptions, {
+        level: "insert",
+        parentId: w.inserts,
+        // A new item beside the saved Refractor, and Gold missing from what the marketplace returned.
+        reconciledItems: [
+          { value: "Refractor", platformData: { bsc: [IDS.bscRefractor] }, metadata: undefined },
+          { value: "Purple", platformData: { bsc: [IDS.bscPurple] }, metadata: undefined },
+        ],
+        coveredSides: ["bsc", "sportlots"],
+        returnedIds: { bsc: [IDS.bscRefractor, IDS.bscPurple], sportlots: [] },
+        ...(refuseUnlink ? { refuseUnlink: true } : {}),
+      });
+    const error = await call(true).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConvexError);
+    const data = (error as ConvexError<{ code: string; total: number; unlinked: Array<{ value: string; side: string }> }>).data;
+    expect(data).toEqual({ code: RECONCILE_UNLINK_REFUSED, total: 1, unlinked: [{ value: "Gold", side: "bsc" }] });
+    expect(await everything(t)).toEqual(before);
+
+    const result = await call(false);
+    expect(result.unlinked.map((u) => u.value)).toEqual(["Gold"]);
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value).sort()).toEqual(["Gold", "Purple", "Refractor"]);
+  });
+
+  test("refuseUnlink lets a call with nothing stale through", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const result = await asAdmin(t).mutation(api.setReconciliation.storeReconciledOptions, {
+      level: "insert",
+      parentId: w.inserts,
+      reconciledItems: [{ value: "Gold", platformData: { bsc: [IDS.bscGold] }, metadata: undefined }],
+      coveredSides: ["bsc", "sportlots"],
+      returnedIds: { bsc: [IDS.bscGold], sportlots: [] },
+      refuseUnlink: true,
+    });
+    expect(result.success).toBe(true);
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value)).toEqual(["Gold"]);
+  });
+});
+
+describe("save: placement (Parallels, with an Insert type)", () => {
+  async function parallelsWorld(t: T) {
+    const w = await seed(t, { parallelType: true });
+    const joinable = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Autographs",
+        parentId: w.inserts,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      }),
+    );
+    fake.result = TWO_SIDED();
+    return { ...w, joinable };
+  }
+
+  test("options offers the inserts a parallel can join", async () => {
+    const t = convexTest(schema, modules);
+    const w = await parallelsWorld(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    expect(d.placement).toEqual({ inserts: [{ insertId: w.joinable, title: "Autographs" }] });
+    // Inserts have no such control.
+    const inserts = dialogOf(await callOptions(t, w.set, "inserts"));
+    expect(inserts.placement).toBeUndefined();
+  });
+
+  test("an unsaved set can be filed as a new insert or into an offered insert", async () => {
+    const t = convexTest(schema, modules);
+    const w = await parallelsWorld(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const out = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [
+        { type: "PLACE", set: { handle: d.sets[0].handle }, placement: { kind: "joinInsert", insertId: w.joinable } },
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+        { type: "PLACE", set: { newSet: 1 }, placement: { kind: "newInsert" } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([]);
+    expect(out.sets.map((s) => [s.name, s.placement])).toEqual([
+      ["Refractor", "joinInsert"],
+      ["Gold", "newInsert"],
+    ]);
+  });
+
+  test("an insert the control does not offer, and a placement where there is no control, are refused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await parallelsWorld(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const out = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PLACE", set: { handle: d.sets[0].handle }, placement: { kind: "joinInsert", insertId: w.base } }],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([{ index: 0, message: UNKNOWN_INSERT_MESSAGE }]);
+
+    const noControl = await seed(t);
+    fake.result = TWO_SIDED();
+    const d2 = dialogOf(await callOptions(t, noControl.set, "inserts"));
+    const refused = await save(t, noControl.set, {
+      dryRun: true,
+      actions: [{ type: "PLACE", set: { handle: d2.sets[0].handle }, placement: { kind: "newInsert" } }],
+    });
+    if (!refused.ok) throw new Error(refused.message);
+    expect(refused.refusals).toEqual([{ index: 0, message: NO_PLACEMENT_MESSAGE }]);
+  });
+});

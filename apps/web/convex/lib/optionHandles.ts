@@ -10,8 +10,20 @@
  * hold (made up, from another set, or gone since) is refused.
  */
 
-/** Which list a handle was made for. The set listing is the Base picker's own extra BSC row. */
-export type HandleSide = "sportlots" | "bsc" | "bscSetListing";
+/**
+ * Which list a handle was made for. The set listing is the Base picker's own extra BSC row. The
+ * `reconcile*` sides (NEO-941 P2-C2) are Reconcile's own: an item of one source, or a set the dialog
+ * is holding, always scoped to one variant type (its id leads the hashed text), so a marketplace id
+ * that shows in both the Inserts and the Parallels list has a handle for each.
+ */
+export type HandleSide =
+  | "sportlots"
+  | "bsc"
+  | "bscSetListing"
+  | "reconcileSportlots"
+  | "reconcileBsc"
+  | "reconcileChecklist"
+  | "reconcileSet";
 
 export const HANDLE_SHAPE = /^h_[0-9a-f]{12}$/;
 

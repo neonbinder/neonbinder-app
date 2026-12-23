@@ -1995,10 +1995,11 @@ describe("NEO-940: setUpStatus and setUpTotals each expose one admin-gated call"
 // NEO-941 — the MCP's Map Base, Group Parallels and Attributes: each file's public surface is exactly
 // the listed calls, and each calls requireAdmin first, so a function added by copying a neighbour
 // cannot ship without an entry here.
-describe("NEO-941: setUpBase, setUpGroup and setUpAttributes expose only their admin-gated calls", () => {
+describe("NEO-941: setUpBase, setUpGroup, setUpReconcile and setUpAttributes expose only their admin-gated calls", () => {
   test.each([
     ["setUpBase.ts", [["options", "action"], ["map", "action"]]],
     ["setUpGroup.ts", [["options", "query"], ["save", "action"]]],
+    ["setUpReconcile.ts", [["options", "action"], ["save", "action"]]],
     ["setUpAttributes.ts", [["grid", "query"], ["save", "action"]]],
   ] as const)("%s", (file, fns) => {
     const src = readFileSync(join(__dirname, file), "utf8");
@@ -2106,6 +2107,10 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
     ["setUpTotals.fillOfferedTotals", (t, w) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: w.setId })],
     ["setUpBase.map", (t, w) => t.action(api.setUpBase.map, { setId: w.setId, sportlots: "h_000000000000" })],
     ["setUpGroup.save", (t, w) => t.action(api.setUpGroup.save, { setId: w.setId, acceptSuggested: true })],
+    [
+      "setUpReconcile.save",
+      (t, w) => t.action(api.setUpReconcile.save, { setId: w.setId, which: "inserts", accept: true }),
+    ],
     [
       "setUpAttributes.save",
       (t, w) =>

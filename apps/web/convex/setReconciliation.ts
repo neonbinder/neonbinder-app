@@ -2421,6 +2421,13 @@ function platformLabelMaps(
 }
 
 /**
+ * NEO-941 — the `ConvexError` code `storeReconciledOptions` throws under
+ * `refuseUnlink` when its unlink pass would detach a link. The error's data is
+ * `{ code, total, unlinked: [{ value, side }] }` (NB names only).
+ */
+export const RECONCILE_UNLINK_REFUSED = "RECONCILE_UNLINK_REFUSED";
+
+/**
  * NEO-211 — additive, id-keyed store for the reconciled levels.
  *
  * Same rewrite as `storeSelectorOptions`, plus the two things only the
@@ -2515,6 +2522,18 @@ export const storeReconciledOptions = mutation({
      * already holds a BSC id is withheld, never rewritten.
      */
     bscAxisFrom: v.optional(v.id("selectorOptions")),
+    /**
+     * NEO-941 (plan B5, D7) — refuse, inside this transaction, any call that
+     * would detach a marketplace link. The MCP's Reconcile sets it: "The agent
+     * never replaces or removes a checklist, re-maps a mapped Base, deletes
+     * rows, or detaches links", and invariant 5 — "Every attached marketplace id
+     * stays attached unless the operator detaches it". When the unlink pass
+     * finds a stale id to detach, the call throws `RECONCILE_UNLINK_REFUSED`
+     * before the write pass, so nothing it inserted is kept. The pass reads the
+     * same rows on every page of a replay, so the first page refuses and
+     * nothing is written. Absent: the store behaves exactly as it always has.
+     */
+    refuseUnlink: v.optional(v.boolean()),
   },
   returns: v.object({
     success: v.boolean(),
@@ -3625,6 +3644,18 @@ export const storeReconciledOptions = mutation({
           unlinkedAll.push({ id: row._id, value: w.value, side });
         }
       }
+    }
+
+    // NEO-941 (B5): an agent's save refuses an unlink; nothing below has run, and
+    // the throw rolls back every insert above, so nothing is written.
+    if (args.refuseUnlink === true && unlinkedAll.length > 0) {
+      throw new ConvexError({
+        code: RECONCILE_UNLINK_REFUSED,
+        total: unlinkedAll.length,
+        unlinked: unlinkedAll
+          .slice(0, UNLINK_NOTICE_LIMIT)
+          .map((entry) => ({ value: entry.value, side: entry.side })),
+      });
     }
 
     // ── Write pass ────────────────────────────────────────────────────────
