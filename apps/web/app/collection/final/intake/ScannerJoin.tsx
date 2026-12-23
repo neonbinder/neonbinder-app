@@ -6,6 +6,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { isCommonPriceRefusal, writeErrorMessage } from "../data/store";
+import type { PickScope } from "./heldIntake";
 import { RING } from "./ui";
 
 /**
@@ -19,10 +20,12 @@ export const SCANNER_DOWNLOADS = {
 } as const;
 const DOWNLOAD_LINK = "text-neon-blue-text underline underline-offset-2 hover:decoration-2 focus-outline rounded-sm";
 
-/** NEO-452: `variantId` is optional on the wire only for a stale tab's sake; every new run has one. */
-type NewRun = Omit<FunctionArgs<typeof api.intakeRuns.createIntakeRun>, "jobId" | "variantId"> & {
-  variantId: Id<"selectorOptions">;
-};
+/**
+ * NEO-452: `variantId` is optional on the wire only for a stale tab's sake; every
+ * new run has a set. NEO-939: that set is one checklist, or a wider `scope`.
+ */
+type NewRun = Omit<FunctionArgs<typeof api.intakeRuns.createIntakeRun>, "jobId" | "variantId" | "scope"> &
+  ({ variantId: Id<"selectorOptions">; scope?: undefined } | { scope: PickScope; variantId?: undefined });
 
 /** The server's refusal at the active-batch cap, in this screen's words. */
 export function startRefusal(reason: string | undefined): string {

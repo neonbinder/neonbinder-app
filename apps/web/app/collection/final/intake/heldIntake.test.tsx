@@ -8,6 +8,8 @@ import {
   heldIntakeKey,
   holdFiles,
   keepHeldFor,
+  pickArgs,
+  pickKeyOf,
   readHeld,
   releaseForNewRun,
   removeHeld,
@@ -490,5 +492,21 @@ describe("keepHeldFor: whoever is signed in is the only one with a pile", () => 
     const before = readHeld(A);
     keepHeldFor("u1");
     expect(readHeld(A)).toBe(before);
+  });
+});
+
+describe("NEO-939: a run's pick", () => {
+  const rowId = "row1" as Id<"selectorOptions">;
+
+  it("tells a checklist, a wider row and Any sport apart, the same row included", () => {
+    expect(pickKeyOf({ variantId: rowId })).toBe("row1");
+    expect(pickKeyOf({ scope: { kind: "row", rowId } })).toBe("scope:row1");
+    expect(pickKeyOf({ scope: { kind: "any" } })).toBe("any");
+    expect(pickKeyOf({})).toBeNull();
+  });
+
+  it("sends the server one checklist or a scope, never both", () => {
+    expect(pickArgs({ variantId: rowId, title: "2001 Acme Base" })).toEqual({ variantId: "row1" });
+    expect(pickArgs({ scope: { kind: "any" }, title: "Any sport" })).toEqual({ scope: { kind: "any" } });
   });
 });

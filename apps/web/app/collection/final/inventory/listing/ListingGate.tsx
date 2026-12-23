@@ -79,6 +79,11 @@ export interface IntakeRunLock extends IntakeRunReadiness {
  *
  * A set with no cards is never ready, and asks for nothing else: a price wouldn't
  * get those photos anywhere, so the next move is another set.
+ *
+ * NEO-939: a wide pick (`wide`, above one checklist) has no one common price to
+ * ask for, so it starts without one and each save holds the saved card's. A
+ * condition is still asked for. As `createIntakeRun` does, a price of 0 stands
+ * in for the price.
  */
 export function useIntakeRunLock(input: {
   homeId: ContainerId | null;
@@ -86,9 +91,11 @@ export function useIntakeRunLock(input: {
   condition: string | undefined;
   ownPriceCents?: number;
   graded?: boolean;
+  wide?: boolean;
 }): IntakeRunLock {
+  const wide = input.wide === true;
   const gate = useListingGate(input.homeId, input.variantId);
-  const hasVariant = input.variantId !== null;
+  const hasVariant = wide || input.variantId !== null;
   if (!gate) {
     return {
       ready: false,
@@ -115,10 +122,10 @@ export function useIntakeRunLock(input: {
   }
   const readiness = intakeRunReadiness({
     applies: gate.applies,
-    commonPriceRequired: gate.commonPriceRequired,
+    commonPriceRequired: wide ? false : gate.commonPriceRequired,
     graded: input.graded,
     condition: input.condition,
-    ownPriceCents: input.ownPriceCents,
+    ownPriceCents: wide ? 0 : input.ownPriceCents,
     commonPriceCents: gate.commonPriceCents,
     hasVariant,
   });

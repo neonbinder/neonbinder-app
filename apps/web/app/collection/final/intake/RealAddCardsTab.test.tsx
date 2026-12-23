@@ -181,6 +181,15 @@ vi.mock("./AddCardsChecklist", () => ({
     </section>
   ),
 }));
+// NEO-939 — a wide pick's checklist and Prices needed list have their own tests.
+vi.mock("./WidePickChecklist", () => ({
+  default: ({ title, homeKind }: { title: string | null; homeKind: string }) => (
+    <section aria-label="Wide checklist stand-in" data-kind={homeKind}>
+      {title}
+    </section>
+  ),
+}));
+vi.mock("./PricesNeeded", () => ({ default: () => <section aria-label="Prices needed stand-in" /> }));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
 // NEO-925 — the Fits suggestions are read on the one-off lane (plain HTTP); here a spy answers.
 vi.mock("@/src/hooks/useOneOffQuery", () => ({
@@ -3917,6 +3926,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -4664,6 +4674,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -4692,7 +4703,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   describe("a first card with no card picked has no Count yet", () => {
     /** Card `n` with nothing picked: its Count is disabled until a card is. */
-    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", reason: "noMatch", confidence: 0 });
+    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", bulkGroup: undefined, reason: "noMatch", confidence: 0 });
     const review = (n: number) => document.querySelector<HTMLElement>(`[data-intake-tile="pair${n}"] button[aria-label^="Review "]`);
     const onReview = (n: number) => waitFor(() => expect(document.activeElement).toBe(review(n)));
     /** A lane whose rows come from `rowFor`, repainted on demand. */
@@ -4835,7 +4846,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     const runId = freshRunId();
     setRun(runId, { images: imagesOf([1, 2]) });
     mocks.data.pairs = pairsOf([1, 2]);
-    mocks.data.matches = [rowOf(1, { band: "unsure", confidence: 40, reason: "player" }), rowOf(2)];
+    mocks.data.matches = [rowOf(1, { band: "check", bulkGroup: undefined, confidence: 40, reason: "playerOnly" }), rowOf(2)];
     render(<Tab runId={runId} />);
     fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
     await onCount(1);
@@ -5560,6 +5571,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -7042,5 +7054,142 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     expect(screen.getByRole("alert").textContent).toBe(PICK_LINE);
     await pickHome("rainbow");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("NEO-939: a run whose pick is wider than one checklist", () => {
+  const card = (n: number) => ({ _id: `card${n}`, cardNumber: String(n), cardName: `Player ${n}` });
+  const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({
+    _id: `match${n}`,
+    pairId: `pair${n}`,
+    frontIndex: n * 2,
+    backIndex: n * 2 + 1,
+    cardId: `card${n}`,
+    card: card(n),
+    candidates: [],
+    variations: [],
+    band: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    checkState: "done",
+    versionBand: "matched",
+    bulkGroup: "matched",
+    checklistId: "list1",
+    cardTitle: "2001 Acme Base",
+    ...extra,
+  });
+  const checkThis = (n: number, extra: Record<string, unknown> = {}) =>
+    rowOf(n, { band: "check", versionBand: "checkThis", versionReason: "unsure", bulkGroup: undefined, ...extra });
+  const likely = (n: number) => rowOf(n, { band: "check", versionBand: "likelyBase", versionReason: "baseLessSure", bulkGroup: "likelyBase" });
+
+  const show = (rows: ReturnType<typeof rowOf>[], { homeKind = "binder" }: { homeKind?: "binder" | "box" } = {}) => {
+    const runId = freshRunId();
+    const images = rows.flatMap((r) => [photo(r.frontIndex), photo(r.backIndex)]);
+    setRun(runId, { images, homeKind, variantId: null });
+    mocks.data.run = { ...(mocks.data.run as object), scope: { kind: "any" }, pickTitle: "Any sport" };
+    mocks.data.pairs = rows.map((r) => ({ frontIndex: r.frontIndex, backIndex: r.backIndex }));
+    mocks.data.matches = rows;
+    const view = render(<Tab runId={runId} />);
+    return { ...view, again: () => view.rerender(<Tab runId={runId} />) };
+  };
+  const save = () => mocks.mutation("intakeRuns.saveIntakeMatch");
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("holds a card being checked in Pairing & matching", () => {
+    show([rowOf(1), rowOf(2, { checkState: "pending", versionBand: undefined, bulkGroup: undefined })]);
+    expect(button("Save #1 Player 1")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save #2 Player 2" })).toBeNull();
+    expect(screen.getByText("Matching…")).toBeDefined();
+  });
+
+  it("saves Matched and Likely Base in bulk, each from its own button, without percentages", async () => {
+    const view = show([rowOf(1), likely(2)]);
+    expect(screen.getByText("Matched")).toBeDefined();
+    expect(screen.getByText("Likely Base")).toBeDefined();
+    expect(screen.getAllByText("2001 Acme Base")).toHaveLength(2);
+    await expectAccessibleInBothModes(view.container, { label: "Intake, a wide pick", rerender: view.again });
+    fireEvent.click(button("Save 1 Likely Base"));
+    expect(save()).toHaveBeenCalledTimes(1);
+    expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair2", quantity: 1 }));
+    fireEvent.click(button("Save 1 matched"));
+    expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair1" }));
+  });
+
+  it("draws Save 0 Likely Base disabled, so the cards don't shift", () => {
+    show([rowOf(1)]);
+    expect((button("Save 0 Likely Base") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says why a card is Check this, and offers Try again and a wider look", async () => {
+    show([checkThis(1, { versionReason: "lookupFailed", lookWider: { title: "Baseball", anySport: false } })]);
+    expect(screen.getByText("Check this")).toBeDefined();
+    expect(screen.getByText("Couldn't finish looking this one up.")).toBeDefined();
+    mocks.mutation("intakeRuns.retryIntakeMatchCheck").mockResolvedValueOnce("capped");
+    fireEvent.click(button("Try again on #1 Player 1"));
+    await waitFor(() =>
+      expect(pageApi.inform).toHaveBeenCalledWith("The daily card-check limit is used up. Try again tomorrow."),
+    );
+    mocks.mutation("intakeRuns.lookInAllForIntakeMatch").mockResolvedValueOnce("queued");
+    fireEvent.click(button("Look in all Baseball for #1 Player 1"));
+    await waitFor(() => expect(pageApi.inform).toHaveBeenCalledWith("Checking #1 Player 1 again…"));
+    expect(mocks.mutation("intakeRuns.lookInAllForIntakeMatch")).toHaveBeenCalledWith({
+      runId: (mocks.data.run as { _id: string })._id,
+      pairId: "pair1",
+    });
+  });
+
+  it("sends a serial number typed just before Save, as one copy", () => {
+    show([rowOf(1, { haveHere: 2 })]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
+    fireEvent.change(serial, { target: { value: "12/99" } });
+    const count = document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    expect(count.value).toBe("3");
+    expect(count.readOnly).toBe(true);
+    fireEvent.click(button("Save #1 Player 1"));
+    expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1, serialNumber: "12/99" }));
+  });
+
+  it("keeps a typed serial number when the field is left, and lets it be cleared", () => {
+    show([rowOf(1, { serialNumber: "3/50" })]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" }) as HTMLInputElement;
+    expect(serial.value).toBe("3/50");
+    fireEvent.change(serial, { target: { value: "" } });
+    fireEvent.blur(serial);
+    expect(mocks.mutation("intakeRuns.setIntakeMatchSerial")).toHaveBeenCalledWith({
+      runId: (mocks.data.run as { _id: string })._id,
+      pairId: "pair1",
+      serialNumber: "",
+    });
+  });
+
+  it("asks a group's version once and answers it for every card, a batch at a time", async () => {
+    mocks.oneOff.mockImplementation((ref: string) =>
+      Promise.resolve(
+        ref === "intakeRuns.intakeVersionChoices"
+          ? { versions: [{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }], tiedSets: [], truncated: false }
+          : [],
+      ),
+    );
+    const answer = mocks.mutation("intakeRuns.answerIntakeVersionGroup");
+    answer.mockResolvedValueOnce({ answered: 1, left: 0, next: 2 }).mockResolvedValueOnce({ answered: 0, left: 1, next: null });
+    show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+    const picker = screen.getByRole("combobox", { name: "Version for #1 Player 1 and 1 more" });
+    expect(screen.getByText("Which version are #1 Player 1 and 1 more?")).toBeDefined();
+    fireEvent.focus(picker);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: "Acme Gold" }));
+    await waitFor(() => expect(pageApi.inform).toHaveBeenCalledWith("Set 1 card to Acme Gold. 1 still needs you."));
+    const runId = (mocks.data.run as { _id: string })._id;
+    expect(answer.mock.calls).toEqual([
+      [{ runId, groupKey: "g1", versionId: "list2" }],
+      [{ runId, groupKey: "g1", versionId: "list2", after: 2 }],
+    ]);
+  });
+
+  it("shows the wide checklist, and on a box run the sets that still need a price", () => {
+    show([rowOf(1)], { homeKind: "box" });
+    expect(screen.getByRole("region", { name: "Wide checklist stand-in" }).textContent).toBe("Any sport");
+    expect(screen.getByRole("region", { name: "Prices needed stand-in" })).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import {
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 import { asPendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import type { CopyPhotos, PhotoUrls } from "../data/types";
+import type { Band } from "./sim";
 
 /**
  * NEO-382 — the signed-in intake screen's lanes, worked out from the three
@@ -21,7 +22,8 @@ import type { CopyPhotos, PhotoUrls } from "../data/types";
  *
  *   Reading:  uploaded, not cropped and read yet;
  *   Pairing:  read (or failed) and not in a pair: the loose pile;
- *   Matching: in a pair the matcher has not answered yet;
+ *   Matching: in a pair the matcher has not answered yet (NEO-939: or, on a wide
+ *             pick, one whose card check has not come back);
  *   Needs you: matched (or not), waiting for the collector;
  *   Saved:    saved by the collector. A pair or loose photo set aside sits apart.
  */
@@ -52,13 +54,15 @@ export const EMPTY_LANES: Lanes = { reading: [], loose: [], matching: [], review
 
 const pairKey = (frontIndex: number, backIndex: number) => `${frontIndex}-${backIndex}`;
 
-export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: IntakeMatchRow[]): Lanes {
+export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: IntakeMatchRow[], wide = false): Lanes {
   const paired = new Set<number>();
   for (const p of pairs) {
     paired.add(p.frontIndex);
     paired.add(p.backIndex);
   }
-  const answered = new Set(matches.map((m) => pairKey(m.frontIndex, m.backIndex)));
+  // NEO-939: a wide pick's card is not answered until its check is.
+  const checking = (m: IntakeMatchRow) => wide && m.checkState === "pending" && m.savedAt === undefined && !m.setAside;
+  const answered = new Set(matches.filter((m) => !checking(m)).map((m) => pairKey(m.frontIndex, m.backIndex)));
   const byIndex = (a: IntakeImage, b: IntakeImage) => a.entryIndex - b.entryIndex;
   const unpaired = images.filter((i) => (i.status === "done" || i.status === "failed") && !paired.has(i.entryIndex));
   return {
@@ -68,7 +72,7 @@ export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: Inta
     matching: pairs
       .filter((p) => !answered.has(pairKey(p.frontIndex, p.backIndex)))
       .sort((a, b) => a.frontIndex - b.frontIndex),
-    review: matches.filter((m) => m.savedAt === undefined && !m.setAside),
+    review: matches.filter((m) => m.savedAt === undefined && !m.setAside && !checking(m)),
     saved: matches.filter((m) => m.savedAt !== undefined).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)),
     setAside: matches.filter((m) => m.savedAt === undefined && m.setAside),
   };
@@ -159,6 +163,67 @@ export function reasonText(row: Pick<IntakeMatchRow, "reason" | "candidates">, r
     byUser: "You picked this card.",
   };
   return reasons[row.reason];
+}
+
+/** NEO-939: the pill a row wears. A wide pick's comes from its card check. */
+export function bandOfRow(row: Pick<IntakeMatchRow, "band" | "versionBand">): Band {
+  if (!row.versionBand) return row.band;
+  return row.versionBand === "checkThis" ? "check" : row.versionBand;
+}
+
+type VersionReason = NonNullable<IntakeMatchRow["versionReason"]>;
+
+const UNSURE = "Not sure which one this is.";
+
+const VERSION_REASONS: Record<VersionReason, string> = {
+  lookupFailed: "Couldn't finish looking this one up.",
+  notFound: "Couldn't find this card.",
+  tie: "More than one set has this card.",
+  serialDisagrees: "The serial number doesn't fit any version here.",
+  serialUnconfirmed: "Our best guess. We don't have a print run to check the serial against.",
+  serial: UNSURE,
+  singleVersion: UNSURE,
+  printedName: UNSURE,
+  confident: UNSURE,
+  baseLessSure: UNSURE,
+  unsure: UNSURE,
+};
+
+/**
+ * The line under a row's band that says why. A single checklist's is the
+ * matcher's. NEO-939: a wide pick's says why it is Check this, from the card
+ * check; its Matched and Likely Base rows say nothing more.
+ */
+export function rowReason(
+  row: Pick<IntakeMatchRow, "reason" | "candidates" | "byUser" | "band" | "versionBand" | "versionReason" | "checkState">,
+  read: PairRead,
+  wide: boolean,
+): string {
+  if (!wide || row.byUser) return reasonText(row, read);
+  if (bandOfRow(row) !== "check") return "";
+  if (row.versionReason) return VERSION_REASONS[row.versionReason];
+  return row.checkState === "capped" ? "We hit the card-check limit, so this one wasn't checked." : "";
+}
+
+/**
+ * NEO-939: a wide pick reaches across sets, so two waiting cards can read the
+ * same. Those also say which checklist, so no two tiles share a name.
+ */
+export function wideNames(rows: readonly IntakeMatchRow[], images: Map<number, IntakeImage>): Map<string, string> {
+  const titles = new Map<string, Set<string>>();
+  const labelOf = (row: IntakeMatchRow) => tileLabel(row, readOf(images, row.frontIndex, row.backIndex));
+  for (const row of rows) {
+    if (!row.card || !row.cardTitle) continue;
+    const label = labelOf(row);
+    titles.set(label, (titles.get(label) ?? new Set()).add(row.cardTitle));
+  }
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    if (row.card && row.cardTitle && (titles.get(labelOf(row))?.size ?? 0) > 1) {
+      names.set(row.pairId, `${labelOf(row)}, ${row.cardTitle}`);
+    }
+  }
+  return names;
 }
 
 /** NEO-427 — the words on a Saved tile for where its photos are. Nothing for a pair saved before photos came along. */

@@ -43,6 +43,9 @@ import {
   savedPhotoTarget,
   type RawLinePhotos,
   tilePrice,
+  bandOfRow,
+  rowReason,
+  wideNames,
 } from "./realLanes";
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 
@@ -866,5 +869,63 @@ describe("NEO-484: a photo that is not an image", () => {
     expect(PHOTO_WONT_OPEN_LINE).toBe(line);
     expect(failedText({ errorCode: "ENTRY_UNDECODABLE" }, false)).toBe(line);
     expect(failedText({ errorCode: "ENTRY_UNDECODABLE" }, true)).toBe(line);
+  });
+});
+
+describe("NEO-939: a wide pick's rows", () => {
+  const read = { number: "7", players: ["Sam Sample"] };
+  const card = { _id: "c1", cardNumber: "7", cardName: "Sam Sample" } as IntakeMatchRow["card"];
+
+  test("a card being checked stays in matching on a wide pick only", () => {
+    const pairs = [pair(0, 1), pair(2, 3)];
+    const matches = [match(0, 1, { checkState: "pending" }), match(2, 3, { checkState: "done" })];
+    const wide = laneOf([], pairs, matches, true);
+    expect(wide.matching.map((p) => p.frontIndex)).toEqual([0]);
+    expect(wide.review.map((m) => m.frontIndex)).toEqual([2]);
+    const single = laneOf([], pairs, matches);
+    expect(single.matching).toEqual([]);
+    expect(single.review.map((m) => m.frontIndex)).toEqual([0, 2]);
+  });
+
+  test("a saved or set-aside card never goes back to matching", () => {
+    const matches = [match(0, 1, { checkState: "pending", savedAt: 1 }), match(2, 3, { checkState: "pending", setAside: true })];
+    const lanes = laneOf([], [pair(0, 1), pair(2, 3)], matches, true);
+    expect(lanes.matching).toEqual([]);
+    expect(lanes.saved).toHaveLength(1);
+    expect(lanes.setAside).toHaveLength(1);
+  });
+
+  test("the pill comes from the card check when there is one", () => {
+    expect(bandOfRow(match(0, 1, { versionBand: "checkThis" }))).toBe("check");
+    expect(bandOfRow(match(0, 1, { band: "check", versionBand: "likelyBase" }))).toBe("likelyBase");
+    expect(bandOfRow(match(0, 1, { band: "none" }))).toBe("none");
+  });
+
+  test("Check this says why in plain words, and nothing else adds a line", () => {
+    const why = (extra: Partial<IntakeMatchRow>) => rowReason(match(0, 1, extra), read, true);
+    expect(why({ versionBand: "checkThis", versionReason: "tie" })).toBe("More than one set has this card.");
+    expect(why({ versionBand: "checkThis", versionReason: "serialDisagrees" })).toBe(
+      "The serial number doesn't fit any version here.",
+    );
+    expect(why({ versionBand: "checkThis", checkState: "capped" })).toBe(
+      "We hit the card-check limit, so this one wasn't checked.",
+    );
+    expect(why({ versionBand: "likelyBase", versionReason: "baseLessSure" })).toBe("");
+    expect(why({ byUser: true, reason: "byUser" })).toBe("You picked this card.");
+    expect(rowReason(match(0, 1), read, false)).toBe("The number and the player both match.");
+  });
+
+  test("only cards that read the same across checklists also say which checklist", () => {
+    const rows = [
+      match(0, 1, { card, cardTitle: "2001 Acme" }),
+      match(2, 3, { card, cardTitle: "2001 Acme Gold" }),
+      match(4, 5, { card: { ...card!, cardNumber: "8" }, cardTitle: "2001 Acme" }),
+    ];
+    expect([...wideNames(rows, new Map())]).toEqual([
+      ["p0", "#7 Sam Sample, 2001 Acme"],
+      ["p2", "#7 Sam Sample, 2001 Acme Gold"],
+    ]);
+    // A second copy of one card is the same card: nothing to tell apart.
+    expect(wideNames([rows[0], { ...rows[0], pairId: rows[1].pairId }], new Map()).size).toBe(0);
   });
 });
