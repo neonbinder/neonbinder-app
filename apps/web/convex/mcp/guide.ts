@@ -175,8 +175,8 @@ Fetch and Build It
 - set_setup says where a set stands: whether it can be set up, the marketplace
   fetch and each build row's status. set_fetch and set_build only start work and
   return at once; set_setup is how you watch them. Call set_setup no faster than
-  once every 10 seconds. fetch.driver.asks is 0 for a set whose fetch was never
-  asked for; call set_fetch to start it.
+  once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1 until
+  the first ask settles; call set_fetch once, then poll.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the

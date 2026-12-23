@@ -536,6 +536,43 @@ describe("map", () => {
     expect(await linkKeys()).toEqual(["k1", "k2"]);
   });
 
+  test("sections are add-only whichever set wrote the link: a held link under another set is refused too", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE }, bsc: { b1: BSC_EXACT } } });
+    await storeChecklist(t, w.set);
+    await t.run(async (ctx) => {
+      // A link the Base holds that was written under another set row: `setRowChecklistSections` deletes
+      // every link that is not wanted, so the guard counts it as held.
+      const otherSet = await ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Another set",
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.insert("publishedChecklistLinks", {
+        setId: otherSet,
+        selectorOptionId: w.base,
+        sectionKey: "k9",
+        createdAt: NOW,
+        createdByUserId: ADMIN.subject,
+      });
+    });
+    const linkKeys = async () =>
+      (await t.run(async (ctx) => ctx.db.query("publishedChecklistLinks").collect())).map((l) => l.sectionKey).sort();
+    const baseBefore = await baseRow(t, w.base);
+    await expect(
+      asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, {
+        variantTypeId: w.base,
+        platformData: {},
+        checklistSectionKeys: ["k1"],
+        refuseReplacingLinks: true,
+      }),
+    ).rejects.toMatchObject({ data: { code: "BASE_SECTION_REMOVE_REFUSED" } });
+    expect(await linkKeys()).toEqual(["k9"]);
+    expect(await baseRow(t, w.base)).toEqual(baseBefore);
+  });
+
   test("a fully mapped Base: handles that equal its current links, with sections, write the sections", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { platformData: { sportlots: { s1: SL_EXACT }, bsc: { b1: BSC_EXACT } } });

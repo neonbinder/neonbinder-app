@@ -982,6 +982,54 @@ describe("save: only what the dialog offers is replayed (S1)", () => {
     expect(await everything(t)).toEqual(before);
   });
 
+  test("a real save of a pair that takes a saved set's Ready link is held back by the store: the saved row's links are unchanged", async () => {
+    const t = convexTest(schema, modules);
+    const { w, d, saved } = await savedPair(t);
+    const held = { source: "sportlots", handle: saved.links.sportlots[0].handle };
+    const gold = { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") };
+    // The saved set also links a publisher checklist section, so "its checklist links" is a real assertion.
+    const refractor = (await rowsUnder(t, w.inserts)).find((r) => r.value === "Refractor")!;
+    await t.run(async (ctx) => {
+      await ctx.db.insert("publishedChecklistLinks", {
+        setId: w.set,
+        selectorOptionId: refractor._id,
+        sectionKey: "base",
+        createdAt: NOW,
+        createdByUserId: ADMIN.subject,
+      });
+    });
+    const linksOf = (id: SO) =>
+      t.run(async (ctx) =>
+        ctx.db
+          .query("publishedChecklistLinks")
+          .withIndex("by_selector_option_and_key", (q) => q.eq("selectorOptionId", id))
+          .collect(),
+      );
+    const rowBefore = (await rowsUnder(t, w.inserts)).find((r) => r.value === "Refractor")!;
+    const linksBefore = await linksOf(refractor._id);
+    const everythingBefore = await everything(t);
+    expect(linksBefore).toHaveLength(1);
+
+    // Not a dry run: this runs through to the real store, whose match pass sees the saved row first.
+    const out = await save(t, w.set, { actions: [{ type: "PROMOTE_PAIR", a: held, b: gold }] });
+    if (!out.ok) throw new Error(out.message);
+
+    // The pair (named Gold, from the pending BSC item) is withheld: the saved Refractor row is already claimed by its own item.
+    expect(out.holds?.withheldSiblings).toEqual([{ label: "Gold", reason: "idClaimedTwice" }]);
+    expect(out.holds?.withheldSiblingsTotal).toBe(1);
+
+    // The saved row is exactly as it was: platformData, primaryPlatformId and its checklist section links.
+    const rowAfter = (await rowsUnder(t, w.inserts)).find((r) => r._id === refractor._id)!;
+    expect(rowAfter.platformData).toEqual(rowBefore.platformData);
+    expect(rowAfter.primaryPlatformId).toEqual(rowBefore.primaryPlatformId);
+    expect(await linksOf(refractor._id)).toEqual(linksBefore);
+    // And the pair wrote no row of its own: Gold was not created.
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value)).toEqual(["Refractor"]);
+    expect((await everything(t)).filter((r) => r.level === "insert")).toEqual(
+      everythingBefore.filter((r) => r.level === "insert"),
+    );
+  });
+
   test("PROMOTE_SOLO_MANY takes only Pending items; an ATTACH onto the set that holds the link changes nothing; a solo of an item an earlier action moved is refused", async () => {
     const t = convexTest(schema, modules);
     const { w, d, saved } = await savedPair(t);

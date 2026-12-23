@@ -11459,11 +11459,12 @@ export const setVariantTypePlatformData = mutation({
       });
       if (replaced) throw new ConvexError({ code: BASE_LINK_REPLACE_REFUSED, side: replaced });
       // Sections are add-only too: `checklistSectionKeys` REPLACES the row's links, so a set of keys
-      // that leaves out a section the Base links in its own set would detach it.
+      // that leaves out a section the Base links would detach it. Every held link counts, whichever set
+      // wrote it: `setRowChecklistSections` deletes every link that is not wanted.
       if (args.checklistSectionKeys !== undefined) {
         const wanted = new Set(args.checklistSectionKeys.map(sectionKeyOf));
         const held = await linksForRow(ctx.db, row._id);
-        if (held.some((l) => l.setId === row.parentId && !wanted.has(l.sectionKey))) {
+        if (held.some((l) => !wanted.has(l.sectionKey))) {
           throw new ConvexError({ code: BASE_SECTION_REMOVE_REFUSED });
         }
       }
