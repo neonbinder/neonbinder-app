@@ -16,6 +16,7 @@ import schema from "../schema";
 import { MAX_PRESENTED_KEY_CHARS } from "../lib/clerkMachine";
 import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import { MCP_TOOLS } from "./registry";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
 import {
   REPORT_WAIT_CAP_MS,
@@ -48,10 +49,14 @@ const INIT = {
   clientInfo: { name: "test", version: "1" },
 };
 
-const WRITE_TOOLS = ["set_autolink", "set_answer"];
+const WRITE_TOOLS = ["set_fetch", "set_build", "set_build_job", "set_autolink", "set_answer"];
 const ALL_TOOLS = [
   "guide",
   "sets_to_build",
+  "set_setup",
+  "set_fetch",
+  "set_build",
+  "set_build_job",
   "set_autolink",
   "set_questions",
   "set_answer_preview",
@@ -131,6 +136,7 @@ type FakeDeps = McpDeps & {
   clients: string[];
   query: ReturnType<typeof vi.fn>;
   action: ReturnType<typeof vi.fn>;
+  mutation: ReturnType<typeof vi.fn>;
   /** Every `[function name, args]` the loopback client was asked to run, in order. */
   ran: Array<[string, Record<string, unknown>]>;
   usage: Array<{ subject: string; event: McpUsageEvent }>;
@@ -179,10 +185,12 @@ function fakeDeps(
   };
   const query = vi.fn(run);
   const action = vi.fn(run);
+  const mutation = vi.fn(run);
   return {
     clients,
     query,
     action,
+    mutation,
     ran,
     usage,
     taken,
@@ -192,7 +200,7 @@ function fakeDeps(
     },
     makeConvexClient: (jwt: string) => {
       clients.push(jwt);
-      return { query, action } as unknown as ReturnType<McpDeps["makeConvexClient"]>;
+      return { query, action, mutation } as unknown as ReturnType<McpDeps["makeConvexClient"]>;
     },
     takeCall: async (who, budget) => {
       taken.push({ who, budget });
@@ -792,6 +800,7 @@ describe("the route table", () => {
 
 const SET = "k1set0000000000000000000000000";
 const CARD = "k1card000000000000000000000000";
+const JOB = "k1job0000000000000000000000000";
 const PLAYER = "k1player0000000000000000000000";
 
 function keyWith(scopes: string[]) {
@@ -825,13 +834,45 @@ const HAPPY: Array<{
   args: Record<string, unknown>;
   fn: string;
   expectArgs: Record<string, unknown>;
+  /** The Convex functions the tool calls after `fn`, in order. */
+  after?: Array<[string, Record<string, unknown>]>;
   result: Record<string, unknown>;
 }> = [
+  {
+    tool: "set_setup",
+    args: { setId: SET },
+    fn: "setUpStatus:forSet",
+    expectArgs: { setId: SET },
+    result: { eligible: true, hasRun: false, linking: false, paused: false, title: "2026 Topps" },
+  },
+  {
+    tool: "set_fetch",
+    args: { setId: SET },
+    fn: "setUpFetch:start",
+    expectArgs: { setId: SET },
+    result: null as unknown as Record<string, unknown>,
+  },
+  {
+    tool: "set_build",
+    args: { setId: SET },
+    fn: "setUpTotals:fillOfferedTotals",
+    expectArgs: { setId: SET },
+    after: [["setUp:go", { setId: SET }]],
+    result: { runId: "k1run0000000000000000000000000", created: 3, hasMore: false },
+  },
+  {
+    tool: "set_build_job",
+    args: { jobId: JOB, action: "retry" },
+    fn: "setUp:retry",
+    expectArgs: { jobId: JOB },
+    result: { ok: true },
+  },
   {
     tool: "set_autolink",
     args: { setId: SET, cursor: "leaf1" },
     fn: "tidyOpenPass:runSet",
     expectArgs: { setId: SET, cursor: "leaf1", budgetMs: 20_000 },
+    after: [["setUp:kick", { setId: SET }]],
     result: { complete: true, continueCursor: null, leaves: [] },
   },
   {
@@ -853,6 +894,7 @@ const HAPPY: Array<{
     args: { setId: SET, answers: [NAME_ANSWER] },
     fn: "tidyAnswers:answer",
     expectArgs: { setId: SET, answers: [NAME_ANSWER] },
+    after: [["setUp:kick", { setId: SET }]],
     result: { dryRun: false, results: [{ key: NAME_ANSWER.key, status: "applied" }] },
   },
   {
@@ -900,13 +942,13 @@ function worklistResult(questions: Array<{ key: string; kind: string }>, over: R
 }
 
 describe("every set-building tool runs its public Convex function under the caller's session", () => {
-  test.each(HAPPY)("$tool reaches $fn", async ({ tool, args, fn, expectArgs, result }) => {
+  test.each(HAPPY)("$tool reaches $fn", async ({ tool, args, fn, expectArgs, after, result }) => {
     stubClerk();
     const deps = fakeDeps(async () => result);
     const { res, json } = await callTool(tool, args, deps);
     expect(res.status).toBe(200);
     expect(json?.result.isError).toBeUndefined();
-    expect(deps.ran).toEqual([[fn, expectArgs]]);
+    expect(deps.ran).toEqual([[fn, expectArgs], ...(after ?? [])]);
     // One session: the caller's own minted JWT.
     expect(deps.clients).toEqual([JWT]);
     // Structured JSON plus a compact text form of the same thing.
@@ -928,6 +970,148 @@ describe("every set-building tool runs its public Convex function under the call
     const deps = fakeDeps(async () => []);
     await callTool("player_search", { query: "Smith" }, deps);
     expect(deps.ran[0][1]).toEqual({ query: "Smith" });
+  });
+});
+
+describe("the Set Up tools (NEO-940)", () => {
+  const PARALLEL_TYPE = "k1ptype00000000000000000000000";
+  const SOURCE = "k1source0000000000000000000000";
+
+  test("S6: every write row takes the writes budget and carries no readOnlyHint; every read row takes none and carries it", async () => {
+    stubClerk();
+    for (const tool of MCP_TOOLS) {
+      const happy = HAPPY.find((h) => h.tool === tool.name);
+      const deps = fakeDeps(async () => happy?.result ?? SETS_RESULT);
+      await callTool(tool.name, happy?.args ?? {}, deps);
+      // Every request takes a `calls` token; only a writing tool takes `writes` on top.
+      const budgets = deps.taken.map((t) => t.budget);
+      if (tool.writes) {
+        expect(happy, `${tool.name} needs a HAPPY row`).toBeDefined();
+        expect(budgets, tool.name).toEqual(["calls", "writes"]);
+        expect(tool.annotations.readOnlyHint, tool.name).toBeUndefined();
+      } else {
+        expect(budgets, tool.name).toEqual(["calls"]);
+        expect(tool.annotations.readOnlyHint, tool.name).toBe(true);
+        // A read row's client is never asked for a mutation.
+        expect(deps.mutation, tool.name).not.toHaveBeenCalled();
+      }
+    }
+    // The ones the brief names are in the registry as writes, and `sets:build` is what lets them in.
+    expect(MCP_TOOLS.filter((t) => t.writes).map((t) => [t.name, t.scope]).sort()).toEqual(
+      WRITE_TOOLS.map((name) => [name, "sets:build"]).sort(),
+    );
+  });
+
+  test("set_fetch passes retryFailed through only when it is true", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => null);
+    await callTool("set_fetch", { setId: SET, retryFailed: true }, deps);
+    await callTool("set_fetch", { setId: SET, retryFailed: false }, deps);
+    expect(deps.ran).toEqual([
+      ["setUpFetch:start", { setId: SET, retryFailed: true }],
+      ["setUpFetch:start", { setId: SET }],
+    ]);
+  });
+
+  test("set_build with a parallel to copy from picks it first, as the Build step does, then fills totals, then goes", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "selectorOptions:getSelectorOptionById") return { _id: SOURCE, parentId: PARALLEL_TYPE };
+      if (name === "setUp:go") return { runId: "r1", created: 2, hasMore: false };
+      return null;
+    });
+    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    expect(deps.ran).toEqual([
+      ["selectorOptions:getSelectorOptionById", { id: SOURCE }],
+      ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
+      ["setUpTotals:fillOfferedTotals", { setId: SET }],
+      ["setUp:go", { setId: SET }],
+    ]);
+    expect(json?.result.structuredContent).toEqual({ runId: "r1", created: 2, hasMore: false });
+  });
+
+  test("set_build with a parallel that is gone writes nothing and answers the constant tool error", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => null);
+    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    expect(json?.result.isError).toBe(true);
+    expect(deps.ran.map(([name]) => name)).toEqual(["selectorOptions:getSelectorOptionById"]);
+  });
+
+  test("set_build presses on when the totals fill does not save, as the Attributes step's Next does", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUpTotals:fillOfferedTotals") throw new Error("a row did not save");
+      return { runId: "r1", created: 1, hasMore: false };
+    });
+    const { json } = await callTool("set_build", { setId: SET }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUpTotals:fillOfferedTotals", "setUp:go"]);
+  });
+
+  test("set_build answers the constant tool error when Build it is refused, and says nothing of why", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:go") throw new Error("There is nothing to build: SENTINEL_REFUSAL");
+      return null;
+    });
+    const { json } = await callTool("set_build", { setId: SET }, deps);
+    expect(json?.result.isError).toBe(true);
+    expect(JSON.stringify(json)).not.toContain("SENTINEL_REFUSAL");
+  });
+
+  test.each([
+    ["retry", "setUp:retry"],
+    ["skip", "setUp:skip"],
+  ])("set_build_job %s reaches %s and hands back the refusal as data", async (action, fn) => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ ok: false, reason: "notFailed" }));
+    const { json } = await callTool("set_build_job", { jobId: JOB, action }, deps);
+    expect(deps.ran).toEqual([[fn, { jobId: JOB }]]);
+    expect(json?.result.structuredContent).toEqual({ ok: false, reason: "notFailed" });
+  });
+
+  test("set_build_job refuses any other action before a call", async () => {
+    stubClerk();
+    const deps = fakeDeps();
+    const { json } = await callTool("set_build_job", { jobId: JOB, action: "delete" }, deps);
+    expect(json?.result?.isError ?? json?.error).toBeTruthy();
+    expect(deps.ran).toEqual([]);
+  });
+
+  test.each([
+    ["set_autolink", { setId: SET }, { complete: true, continueCursor: null, leaves: [] }],
+    ["set_answer", { setId: SET, answers: [NAME_ANSWER] }, { dryRun: false, results: [] }],
+  ])("%s wakes the build after its own call, and a kick that fails never fails it", async (tool, args, result) => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:kick") throw new Error("kick refused: SENTINEL_KICK");
+      return result;
+    });
+    const { json } = await callTool(tool, args, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual(result);
+    expect(deps.ran.at(-1)).toEqual(["setUp:kick", { setId: SET }]);
+    expect(JSON.stringify(json)).not.toContain("SENTINEL_KICK");
+  });
+
+  test("a call that fails is not followed by a kick, and the preview never kicks", async () => {
+    stubClerk();
+    const failing = fakeDeps(async () => {
+      throw new Error("no");
+    });
+    await callTool("set_answer", { setId: SET, answers: [NAME_ANSWER] }, failing);
+    expect(failing.ran.map(([name]) => name)).toEqual(["tidyAnswers:answer"]);
+    const preview = fakeDeps(async () => ({ dryRun: true, results: [] }));
+    await callTool("set_answer_preview", { setId: SET, answers: [NAME_ANSWER] }, preview);
+    expect(preview.ran.map(([name]) => name)).toEqual(["tidyAnswers:answer"]);
+  });
+
+  test("set_setup answers null for an id that is not a set", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => null);
+    const { json } = await callTool("set_setup", { setId: SET }, deps);
+    expect(json?.result.structuredContent).toEqual({ setup: null });
   });
 });
 
