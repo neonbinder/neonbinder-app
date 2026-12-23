@@ -182,7 +182,7 @@ export const pump = internalMutation({
 // ---------------------------------------------------------------------------
 
 /** An error the loopback raises when the token's account may not do the call (`requireAdmin`'s own texts). */
-function isActorRefusalText(text: string): boolean {
+export function isActorRefusalText(text: string): boolean {
   return /Not authenticated|Admin access required/.test(text);
 }
 

@@ -15,6 +15,9 @@ const hoisted = vi.hoisted(() => ({
   paused: [] as string[],
   lines: [] as unknown[],
   fetchLine: vi.fn((_cacheId: string) => Promise.resolve()),
+  /** What the server's fetch driver keeps on the run (`setUpFetch.driverState`). */
+  driver: { listsState: "done", asks: 0, settledAsk: 0, retrying: false } as unknown,
+  start: vi.fn((_options?: unknown) => Promise.resolve()),
 }));
 
 vi.mock("convex/react", () => ({
@@ -28,15 +31,16 @@ vi.mock("@/convex/_generated/api", () => ({
   },
 }));
 
-// One stable pair of actions, like the real hook's memoised ones.
+// One stable action, like the real hook's memoised one.
 const actions = vi.hoisted(() => ({
-  fetchOptions: () => Promise.resolve(),
   fetchLine: (cacheId: string) => hoisted.fetchLine(cacheId),
 }));
 
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => ({ lines: hoisted.lines }),
   useFetchActions: () => actions,
+  useFetchDriverState: () => hoisted.driver,
+  useStartFetch: () => hoisted.start,
 }));
 
 vi.mock("@/components/SetUp/footer-host", () => ({
@@ -55,7 +59,7 @@ const id = (s: string) => s as Id<"selectorOptions">;
 
 /** The wizard's driver (NEO-691) beside the step, as `page.tsx` has them. */
 function Wired({ facts }: { facts: never }) {
-  const driver = useSetUpFetchDriver({ setId: id("set1"), status: { lines: hoisted.lines } as never, enabled: true });
+  const driver = useSetUpFetchDriver({ setId: id("set1"), enabled: true });
   return <FetchStep setId={id("set1")} facts={facts} go={go} driver={driver} />;
 }
 
@@ -73,6 +77,8 @@ beforeEach(() => {
   hoisted.paused = [];
   hoisted.lines = [];
   hoisted.fetchLine.mockClear();
+  hoisted.driver = { listsState: "done", asks: 0, settledAsk: 0, retrying: false };
+  hoisted.start.mockClear();
   go.next.mockClear();
 });
 
@@ -148,26 +154,38 @@ describe("Fetch step: lines that did not load", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("turns Next into Retry all, which asks every failed line again and does not go on", async () => {
+  it("turns Next into Retry all, which asks the server to ask every failed line again and does not go on", async () => {
     hoisted.lines = [line("a", "Rookies", "ok"), line("b", "Gold", "failed"), line("c", "Blue", "failed", "sportlots")];
     renderStep(true);
     const retryAll = await screen.findByRole("button", { name: "Retry all" });
     expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    hoisted.start.mockClear(); // the arrival's own call
     fireEvent.click(retryAll);
-    await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(2));
-    expect(hoisted.fetchLine.mock.calls.map(([id]) => id)).toEqual(["b", "c"]);
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledWith({ retryFailed: true }));
+    // The lines are the server's to ask; this tab asks none of them.
+    expect(hoisted.fetchLine).not.toHaveBeenCalled();
     expect(go.next).not.toHaveBeenCalled();
   });
 
-  it("holds the footer while Retry all is under way", async () => {
+  it("holds the footer while Retry all is under way, from the press until the server says it is done", async () => {
     hoisted.lines = [line("b", "Gold", "failed")];
-    let finish: () => void = () => {};
-    hoisted.fetchLine.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    let landed: () => void = () => {};
     renderStep(true);
-    fireEvent.click(await screen.findByRole("button", { name: "Retry all" }));
+    const retryAll = await screen.findByRole("button", { name: "Retry all" });
+    hoisted.start.mockImplementationOnce(() => new Promise<void>((resolve) => (landed = resolve)));
+    fireEvent.click(retryAll);
     expect(await screen.findByText("Fetching from the marketplaces…")).toBeTruthy();
-    finish();
-    await waitFor(() => expect(screen.queryByText("Fetching from the marketplaces…")).toBeNull());
+    hoisted.driver = { listsState: "done", asks: 0, settledAsk: 0, retrying: true };
+    landed();
+    // The server's flag keeps it held after the call has landed.
+    expect(await screen.findByText("Fetching from the marketplaces…")).toBeTruthy();
+  });
+
+  it("a line's own Retry asks that one line, as this admin", async () => {
+    hoisted.lines = [line("b", "Gold", "failed")];
+    renderStep(true);
+    fireEvent.click(await screen.findByRole("button", { name: /Retry/, hidden: true }));
+    await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledWith("b"));
   });
 
   it("reads Next again, and goes on, only when every line has loaded", async () => {

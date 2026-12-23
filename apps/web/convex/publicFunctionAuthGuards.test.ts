@@ -2064,6 +2064,7 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
     ["setUp.kick", (t, w) => t.mutation(api.setUp.kick, { setId: w.setId })],
     ["setUpTotals.fillOfferedTotals", (t, w) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: w.setId })],
     ["setUpFetch.fetchOptions", (t, w) => t.action(api.setUpFetch.fetchOptions, { setId: w.setId })],
+    ["setUpFetch.start", (t, w) => t.mutation(api.setUpFetch.start, { setId: w.setId })],
   ];
 
   test.each(calls)("%s refuses a signed-out caller and writes nothing", async (_name, call) => {

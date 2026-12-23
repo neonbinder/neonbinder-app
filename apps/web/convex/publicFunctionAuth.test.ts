@@ -5469,6 +5469,8 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
   const calls: Array<[string, (t: Caller, s: SetUpWorld) => Promise<unknown>]> = [
     ["marketplaceFetchCache.statusForSet", (t, s) => t.query(api.marketplaceFetchCache.statusForSet, { setId: s.setId })],
     ["setUpFetch.fetchOptions", (t, s) => t.action(api.setUpFetch.fetchOptions, { setId: s.setId })],
+    ["setUpFetch.start", (t, s) => t.mutation(api.setUpFetch.start, { setId: s.setId })],
+    ["setUpFetch.driverState", (t, s) => t.query(api.setUpFetch.driverState, { setId: s.setId })],
     [
       "setUpFetch.fetchLine",
       (t, s) => t.action(api.setUpFetch.fetchLine, { setId: s.setId, cacheId: s.cacheId }),

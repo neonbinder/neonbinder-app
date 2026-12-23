@@ -37,6 +37,8 @@ import {
   action,
   internalMutation,
   internalQuery,
+  mutation,
+  query,
 } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -52,8 +54,11 @@ import { bscLineFilters, bscRequestFilterSets } from "./lib/bscChecklistRequests
 import { fetchCacheKey, type FetchCacheSide } from "./lib/fetchCacheKey";
 import { baseRequestsOf } from "./lib/setUpBaseRequests";
 import { SL_CACHE_DOMAIN, slChecklistCacheKey } from "./lib/slChecklistRequests";
-import { fetchFailureKindValidator, type FetchFailureKind } from "./lib/marketplaceFetchFailure";
-import { ensureRun } from "./setUp";
+import { fetchLineFailureKindValidator, type FetchFailureKind } from "./lib/marketplaceFetchFailure";
+import { ensureRunState } from "./setUp";
+import { applyFetchRequest } from "./lib/setUpFetchRun";
+import { executorPaused, fetchDriverStateOf, stampActor } from "./lib/setUpRunState";
+import type { MutationCtx } from "./_generated/server";
 import { addChecklistVariantTypes } from "./selectorOptions";
 import { fetchCacheStatusValidator } from "./schema";
 import { MAX_DECLARE_LINES_PER_CALL } from "./marketplaceFetchCache";
@@ -113,6 +118,34 @@ export function bscRequestOfKey(requestKey: string): Record<string, string[]> | 
 // ---------------------------------------------------------------------------
 
 /**
+ * `ensureRun`, without its re-arm's reset of the fetch driver's state. `ensureRunState` resets that
+ * state every time it is called on a finished run that may still be linked (`go` needs that: its re-arm
+ * is a fresh start), but this door is called on every lists ask and on every `start`, so the reset would
+ * wipe the driver's own ask numbers mid-fetch. The fields the run had are put back.
+ */
+async function ensureRunKeepingFetchState(
+  ctx: MutationCtx,
+  set: Doc<"selectorOptions">,
+  userId: string,
+  now: number,
+): Promise<Doc<"setUpRuns">> {
+  const before = await ctx.db
+    .query("setUpRuns")
+    .withIndex("by_set", (q) => q.eq("setId", set._id))
+    .first();
+  const { run, rearm } = await ensureRunState(ctx, set, userId, now);
+  if (!rearm || !before) return run;
+  await ctx.db.patch(run._id, {
+    fetchAsks: before.fetchAsks,
+    fetchSettledAsk: before.fetchSettledAsk,
+    fetchListsState: before.fetchListsState,
+    fetchAskAgain: before.fetchAskAgain,
+    fetchRetrying: before.fetchRetrying,
+  });
+  return (await ctx.db.get(run._id))!;
+}
+
+/**
  * Start the set's run (or keep it alive): the cache is written only under one.
  * On a set with cards a marketplace could still link, the run it starts is latched
  * `linking` (and a finished run on such a set is latched too), so the wizard reads
@@ -124,7 +157,7 @@ export const startRun = internalMutation({
   handler: async (ctx, args) => {
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") throw new ConvexError("Set Up is for a set.");
-    const run = await ensureRun(ctx, set, args.userId, Date.now());
+    const run = await ensureRunKeepingFetchState(ctx, set, args.userId, Date.now());
     return { linking: run.linking === true };
   },
 });
@@ -182,11 +215,12 @@ export const lineContext = internalQuery({
 
 /**
  * A line whose attempt never reached the cache (no sign-in, a refusal before
- * any request): `waiting` becomes `failed`, so the ledger can offer Retry.
+ * any request, or, from the fetch driver, a `fetchLine` call that threw: `unanswered`):
+ * `waiting` becomes `failed`, so the ledger can offer Retry.
  * A line the seam already settled (`ok`, `failed`, `fetching`) is left alone.
  */
 export const markLineFailed = internalMutation({
-  args: { cacheId: v.id("marketplaceFetchCache"), failureKind: v.optional(fetchFailureKindValidator) },
+  args: { cacheId: v.id("marketplaceFetchCache"), failureKind: v.optional(fetchLineFailureKindValidator) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const header = await ctx.db.get(args.cacheId);
@@ -196,6 +230,81 @@ export const markLineFailed = internalMutation({
       ...(args.failureKind ? { failureKind: args.failureKind } : {}),
     });
     return null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// start: the wizard's fetch, on the server (NEO-940)
+// ---------------------------------------------------------------------------
+
+/**
+ * Starts (or asks again of) the set's marketplace fetch. The fetch used to be driven by the open
+ * wizard (`useSetUpFetchDriver`); the server driver (`setUpFetchDriver.drive`) now runs it as the admin
+ * who called this, so it goes on with the tab closed. The caller becomes the run's actor
+ * (`stampActor`, from `requireAdmin`'s own userId, never an argument).
+ *
+ * With no argument this is the hook's `enter()` (the wizard opening, or arriving at the Fetch step):
+ * the lists are asked again and the lines that did not answer are asked again; while the lists call is
+ * out it is remembered and runs once when that call settles (NEO-718). `listsOnly` is `askAgain()` (Try
+ * again, Map Base's save, Link remaining cards). `retryFailed` is Retry all. The call returns at once:
+ * `driverState` and `marketplaceFetchCache.statusForSet` are what to watch.
+ */
+export const start = mutation({
+  args: {
+    setId: v.id("selectorOptions"),
+    retryFailed: v.optional(v.boolean()),
+    listsOnly: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    const set = await ctx.db.get(args.setId);
+    if (!set || set.level !== "setName") throw new ConvexError("Set Up is for a set.");
+    const now = Date.now();
+    const run = await ensureRunKeepingFetchState(ctx, set, userId, now);
+    await stampActor(ctx, run, userId);
+    // The kill switch: nothing is scheduled, and the run's fetch state is left as it was.
+    if (executorPaused()) return null;
+    const request = args.retryFailed ? "retryFailed" : args.listsOnly ? "listsOnly" : "arrive";
+    const fresh = (await ctx.db.get(run._id))!;
+    const applied = await applyFetchRequest(ctx, fresh, request, now);
+    if (applied.schedule) {
+      await ctx.scheduler.runAfter(0, internal.setUpFetchDriver.drive, {
+        runId: run._id,
+        gen: applied.gen,
+        lap: 0,
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * What the wizard reads of the server fetch: the lists ask's state and numbers (`asks` is the latest
+ * ask started, `settledAsk` the highest that answered, -1 for none) and whether Retry all is under
+ * way. No session, no actor, no marketplace id.
+ */
+export const driverState = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({
+    listsState: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    asks: v.number(),
+    settledAsk: v.number(),
+    retrying: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const run = await ctx.db
+      .query("setUpRuns")
+      .withIndex("by_set", (q) => q.eq("setId", args.setId))
+      .first();
+    const state = fetchDriverStateOf(run ?? {});
+    return {
+      listsState: state.listsState,
+      asks: state.asks,
+      settledAsk: state.settledAsk,
+      retrying: state.retrying,
+    };
   },
 });
 

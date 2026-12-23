@@ -341,6 +341,7 @@ import type * as lib_setLevelTeamWrite from "../lib/setLevelTeamWrite.js";
 import type * as lib_setTeamFromName from "../lib/setTeamFromName.js";
 import type * as lib_setUp_checklistConflict from "../lib/setUp/checklistConflict.js";
 import type * as lib_setUp_checklistMatchApply from "../lib/setUp/checklistMatchApply.js";
+import type * as lib_setUp_fetchDriverLoop from "../lib/setUp/fetchDriverLoop.js";
 import type * as lib_setUp_httpDeps from "../lib/setUp/httpDeps.js";
 import type * as lib_setUp_leafBuild from "../lib/setUp/leafBuild.js";
 import type * as lib_setUp_matchCardsNeeded from "../lib/setUp/matchCardsNeeded.js";
@@ -348,6 +349,7 @@ import type * as lib_setUp_pairingCards from "../lib/setUp/pairingCards.js";
 import type * as lib_setUp_sentences from "../lib/setUp/sentences.js";
 import type * as lib_setUpBaseRequests from "../lib/setUpBaseRequests.js";
 import type * as lib_setUpFacts from "../lib/setUpFacts.js";
+import type * as lib_setUpFetchRun from "../lib/setUpFetchRun.js";
 import type * as lib_setUpLinkable from "../lib/setUpLinkable.js";
 import type * as lib_setUpRunState from "../lib/setUpRunState.js";
 import type * as lib_settleWaiting from "../lib/settleWaiting.js";
@@ -470,6 +472,7 @@ import type * as setSportManagingStintLabel from "../setSportManagingStintLabel.
 import type * as setUp from "../setUp.js";
 import type * as setUpExecutor from "../setUpExecutor.js";
 import type * as setUpFetch from "../setUpFetch.js";
+import type * as setUpFetchDriver from "../setUpFetchDriver.js";
 import type * as setUpStatus from "../setUpStatus.js";
 import type * as setUpTeamFill from "../setUpTeamFill.js";
 import type * as setUpTotals from "../setUpTotals.js";
@@ -853,6 +856,7 @@ declare const fullApi: ApiFromModules<{
   "lib/setTeamFromName": typeof lib_setTeamFromName;
   "lib/setUp/checklistConflict": typeof lib_setUp_checklistConflict;
   "lib/setUp/checklistMatchApply": typeof lib_setUp_checklistMatchApply;
+  "lib/setUp/fetchDriverLoop": typeof lib_setUp_fetchDriverLoop;
   "lib/setUp/httpDeps": typeof lib_setUp_httpDeps;
   "lib/setUp/leafBuild": typeof lib_setUp_leafBuild;
   "lib/setUp/matchCardsNeeded": typeof lib_setUp_matchCardsNeeded;
@@ -860,6 +864,7 @@ declare const fullApi: ApiFromModules<{
   "lib/setUp/sentences": typeof lib_setUp_sentences;
   "lib/setUpBaseRequests": typeof lib_setUpBaseRequests;
   "lib/setUpFacts": typeof lib_setUpFacts;
+  "lib/setUpFetchRun": typeof lib_setUpFetchRun;
   "lib/setUpLinkable": typeof lib_setUpLinkable;
   "lib/setUpRunState": typeof lib_setUpRunState;
   "lib/settleWaiting": typeof lib_settleWaiting;
@@ -982,6 +987,7 @@ declare const fullApi: ApiFromModules<{
   setUp: typeof setUp;
   setUpExecutor: typeof setUpExecutor;
   setUpFetch: typeof setUpFetch;
+  setUpFetchDriver: typeof setUpFetchDriver;
   setUpStatus: typeof setUpStatus;
   setUpTeamFill: typeof setUpTeamFill;
   setUpTotals: typeof setUpTotals;

@@ -79,3 +79,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [New required generator arg: wrap in tests](reference_new_required_generator_arg_wrap_in_tests.md) — local default-table wrapper, forward ...args in vi.mock, optional builder param
 - [Instant mock rejection races the landing frame](reference_instant_mock_rejection_races_the_landing_frame.md) — refused-save focus tests: reject after a setTimeout, not instantly; read-once cache forget bumps a round
 - [Executor tests: stateful Clerk stub + source pins](reference_executor_tests_stub_clerk_and_pin_sources.md) — awaited override hook drives races; test identities are not Clerk ids; grep-pin sole writers
+- [Server port of a tab driver](reference_server_port_of_a_tab_driver.md) — pure loop + leased action; gen checks; re-arm reset wipes driver state; scheduled args are arrays

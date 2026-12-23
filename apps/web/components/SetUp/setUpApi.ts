@@ -109,27 +109,50 @@ export function useSetUpJobStatuses(setId: SetId | undefined): SetUpJobView[] | 
 }
 
 export interface FetchActions {
-  /** Asks each marketplace for its lists and writes the lines (`Base` too once it is mapped). */
-  fetchOptions: () => Promise<void>;
   /** One request, through the cache. On a failed line this is Retry. */
   fetchLine: (cacheId: FetchCacheId) => Promise<void>;
 }
 
+/** The per-row Retry: one line again, as the admin. (The lists and the other lines are the server's driver's.) */
 export function useFetchActions(setId: SetId): FetchActions {
-  const fetchOptionsAction = useAction(api.setUpFetch.fetchOptions);
   const fetchLineAction = useAction(api.setUpFetch.fetchLine);
-
-  const fetchOptions = useCallback(async () => {
-    await fetchOptionsAction({ setId });
-  }, [fetchOptionsAction, setId]);
   const fetchLine = useCallback(
     async (cacheId: FetchCacheId) => {
       await fetchLineAction({ setId, cacheId });
     },
     [fetchLineAction, setId],
   );
+  return useMemo(() => ({ fetchLine }), [fetchLine]);
+}
 
-  return useMemo(() => ({ fetchOptions, fetchLine }), [fetchOptions, fetchLine]);
+/** NEO-940: what the server's fetch driver keeps on the set's run (`setUpFetch.driverState`). */
+export interface FetchDriverStateView {
+  listsState: "running" | "done" | "failed";
+  asks: number;
+  settledAsk: number;
+  retrying: boolean;
+}
+
+/** The server fetch's state. Undefined while loading or skipped. */
+export function useFetchDriverState(setId: SetId, enabled: boolean): FetchDriverStateView | undefined {
+  return useQuery(api.setUpFetch.driverState, enabled ? { setId } : "skip");
+}
+
+/** What the wizard may ask of the server fetch (`setUpFetch.start`): see that function. */
+export interface StartFetchOptions {
+  retryFailed?: boolean;
+  listsOnly?: boolean;
+}
+
+/** Starts, or asks again of, the server's fetch. */
+export function useStartFetch(setId: SetId): (options?: StartFetchOptions) => Promise<void> {
+  const start = useMutation(api.setUpFetch.start);
+  return useCallback(
+    async (options?: StartFetchOptions) => {
+      await start({ setId, ...options });
+    },
+    [start, setId],
+  );
 }
 
 /**

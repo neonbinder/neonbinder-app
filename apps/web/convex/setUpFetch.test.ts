@@ -1051,9 +1051,9 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
 describe("the public surface", () => {
   const src = readFileSync(join(__dirname, "setUpFetch.ts"), "utf8");
 
-  test("exactly fetchOptions and fetchLine are public, and each calls requireAdmin first", () => {
+  test("exactly fetchOptions, fetchLine, start and driverState are public, and each calls requireAdmin first", () => {
     const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
-    expect(publicFns.sort()).toEqual(["fetchLine", "fetchOptions"]);
+    expect(publicFns.sort()).toEqual(["driverState", "fetchLine", "fetchOptions", "start"]);
     for (const name of publicFns) {
       const at = src.indexOf(`export const ${name} = `);
       const handler = src.indexOf("handler: async (ctx", at);

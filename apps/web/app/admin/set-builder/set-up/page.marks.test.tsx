@@ -50,7 +50,9 @@ vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
 }));
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => undefined,
-  useFetchActions: () => ({ fetchOptions: vi.fn(() => Promise.resolve()), fetchLine: vi.fn(() => Promise.resolve()) }),
+  useFetchActions: () => ({ fetchLine: vi.fn(() => Promise.resolve()) }),
+  useFetchDriverState: () => undefined,
+  useStartFetch: () => vi.fn(() => Promise.resolve()),
   useSetUpJobStatuses: () => undefined,
   useSetUpEligibility: () => ({ eligible: true, hasRun: false }),
 }));

@@ -95,8 +95,9 @@ describe("B1: the actor is written in exactly the places the plan names", () => 
     const hits = SOURCES.filter(({ text }) => /actorUserId\s*:\s*undefined/.test(text)).map((s) => s.file);
     expect(hits).toEqual(["lib/setUpRunState.ts"]);
     const clears = SOURCES.filter(({ text }) => /\bclearActor\(/.test(text)).map((s) => s.file).sort();
-    // The definition and its one caller: settle's actorRefused branch.
-    expect(clears).toEqual(["lib/setUpRunState.ts", "setUpExecutor.ts"]);
+    // The definition and its two callers: settle's actorRefused branch, and the fetch driver's end
+    // when its actor was refused (the same account check, the same tombstone).
+    expect(clears).toEqual(["lib/setUpRunState.ts", "setUpExecutor.ts", "setUpFetchDriver.ts"]);
   });
 
   test("stampActor is called only from go, retry and the fetch's start (by a requireAdmin userId)", () => {
