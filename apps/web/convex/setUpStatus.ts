@@ -1,0 +1,227 @@
+/**
+ * NEO-940 — one read of where a set stands in Set Up, for the MCP's `set_setup` (the web wizard keeps
+ * its own subscriptions; they are not replaced). A plain status, never a run or a job document:
+ *
+ *   - `eligible` / `hasRun` / `linking`  `setUp.eligibility`'s answer (the same function);
+ *   - `paused`                           the executor's kill switch is on: queued jobs wait and nothing
+ *                                        builds until it is lifted;
+ *   - `facts`                            what the wizard's own steps read off the set's rows: its
+ *                                        title, which variant types it has, whether the Base is mapped
+ *                                        (`lib/setUpFacts`, the wizard's own rule);
+ *   - `checklistStored`                  a ready published checklist exists;
+ *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
+ *                                        ledger's lines (side, kind, status, label, counts);
+ *   - `jobs`                             counts by status (an expired lease reads as queued) and the
+ *                                        rows that need someone: failed, parked and building, with the
+ *                                        failure sentence.
+ *
+ * What it never returns, by construction (each field is named, nothing is spread): a marketplace id
+ * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, its Clerk session or
+ * `startedByUserId`. Every public function gates on `requireAdmin`.
+ */
+
+import { v } from "convex/values";
+import { query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireAdmin } from "./auth";
+import { MAX_STATUS_LINES, effectiveStatus } from "./marketplaceFetchCache";
+import { pausedPlatforms } from "./marketplacePause";
+import { readSelectorOptionRows } from "./selectorOptions";
+import { MAX_JOBS_PER_RUN, displayStatus, eligibilityOf, runOfSet } from "./setUp";
+import { fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
+import { executorPaused, fetchDriverStateOf } from "./lib/setUpRunState";
+import { baseIsMapped, setUpTitle, variantTypeOfKind } from "./lib/setUpFacts";
+import { readyChecklistForSet } from "./lib/publishedChecklistSections";
+import {
+  fetchCacheKindValidator,
+  fetchCacheSideValidator,
+  fetchCacheStatusValidator,
+  setUpFetchSourceValidator,
+  setUpJobKindValidator,
+  setUpJobStatusValidator,
+} from "./schema";
+
+/** Most open rows (failed, parked, building) listed; `openTruncated` says when there were more. */
+export const MAX_LISTED_JOBS = 100;
+
+const JOB_STATUSES = ["queued", "building", "parked", "failed", "built", "skipped"] as const;
+
+const driverStateValidator = v.object({
+  listsState: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+  asks: v.number(),
+  settledAsk: v.number(),
+  askAgain: v.boolean(),
+  retrying: v.boolean(),
+});
+
+const fetchLineValidator = v.object({
+  side: fetchCacheSideValidator,
+  kind: fetchCacheKindValidator,
+  status: fetchCacheStatusValidator,
+  failureKind: v.optional(fetchLineFailureKindValidator),
+  label: v.optional(v.string()),
+  rowCount: v.optional(v.number()),
+  nonVariationCount: v.optional(v.number()),
+});
+
+const openJobValidator = v.object({
+  jobId: v.id("setUpJobs"),
+  name: v.string(),
+  level: v.union(v.literal("variantType"), v.literal("insert"), v.literal("parallel")),
+  kind: setUpJobKindValidator,
+  status: setUpJobStatusValidator,
+  failure: v.optional(v.string()),
+  sources: v.optional(v.array(setUpFetchSourceValidator)),
+  attempts: v.number(),
+});
+
+const countsValidator = v.object({
+  queued: v.number(),
+  building: v.number(),
+  parked: v.number(),
+  failed: v.number(),
+  built: v.number(),
+  skipped: v.number(),
+});
+
+/** The year row's value above the set ("2026"), or null. The wizard reads it off the ancestor chain. */
+async function yearValueOf(
+  ctx: { db: { get: (id: Id<"selectorOptions">) => Promise<Doc<"selectorOptions"> | null> } },
+  set: Doc<"selectorOptions">,
+): Promise<string | null> {
+  let cursor = set.parentId;
+  for (let depth = 0; cursor && depth < 16; depth++) {
+    const node = await ctx.db.get(cursor);
+    if (!node) return null;
+    if (node.level === "year") return node.value;
+    cursor = node.parentId;
+  }
+  return null;
+}
+
+export const forSet = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      eligible: v.boolean(),
+      hasRun: v.boolean(),
+      linking: v.boolean(),
+      paused: v.boolean(),
+      title: v.string(),
+      facts: v.object({
+        setName: v.string(),
+        year: v.union(v.string(), v.null()),
+        hasBase: v.boolean(),
+        hasInsertType: v.boolean(),
+        hasParallelType: v.boolean(),
+        baseMapped: v.boolean(),
+      }),
+      checklistStored: v.boolean(),
+      fetch: v.object({
+        driver: driverStateValidator,
+        lines: v.array(fetchLineValidator),
+        linesTruncated: v.boolean(),
+      }),
+      jobs: v.object({
+        counts: countsValidator,
+        open: v.array(openJobValidator),
+        openTruncated: v.boolean(),
+      }),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const set = await ctx.db.get(args.setId);
+    // Not a set (gone, or another level's row): there is nothing to set up.
+    if (!set || set.level !== "setName") return null;
+    const now = Date.now();
+    const eligibility = await eligibilityOf(ctx, args.setId);
+    const run = await runOfSet(ctx, args.setId);
+
+    const types = await readSelectorOptionRows(ctx, { level: "variantType", parentId: args.setId });
+    const base = variantTypeOfKind(types, "base");
+    const year = await yearValueOf(ctx, set);
+    const facts = {
+      setName: set.value,
+      year,
+      hasBase: base !== undefined,
+      hasInsertType: variantTypeOfKind(types, "insert") !== undefined,
+      hasParallelType: variantTypeOfKind(types, "parallel") !== undefined,
+      baseMapped: baseIsMapped(base, [...pausedPlatforms()]),
+    };
+
+    const checklistStored = (await readyChecklistForSet(ctx.db, args.setId)) !== null;
+
+    const headers = await ctx.db
+      .query("marketplaceFetchCache")
+      .withIndex("by_set_side_key", (q) => q.eq("setId", args.setId))
+      .take(MAX_STATUS_LINES + 1);
+    const lines = headers.slice(0, MAX_STATUS_LINES).map((header) => ({
+      side: header.side,
+      kind: header.kind,
+      status: effectiveStatus(header, now),
+      ...(header.failureKind ? { failureKind: header.failureKind } : {}),
+      ...(header.label !== undefined ? { label: header.label } : {}),
+      ...(header.rowCount !== undefined ? { rowCount: header.rowCount } : {}),
+      ...(header.nonVariationCount !== undefined ? { nonVariationCount: header.nonVariationCount } : {}),
+    }));
+
+    const counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
+    const needing: Array<{ job: Doc<"setUpJobs">; status: Doc<"setUpJobs">["status"] }> = [];
+    if (run) {
+      for (const status of JOB_STATUSES) {
+        const stored = await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+          .take(MAX_JOBS_PER_RUN);
+        for (const job of stored) {
+          const shown = displayStatus(job, now);
+          counts[shown]++;
+          if (shown === "failed" || shown === "parked" || shown === "building") {
+            needing.push({ job, status: shown });
+          }
+        }
+      }
+    }
+    const rank = { failed: 0, parked: 1, building: 2 } as const;
+    needing.sort(
+      (a, b) =>
+        rank[a.status as keyof typeof rank] - rank[b.status as keyof typeof rank] ||
+        a.job._creationTime - b.job._creationTime,
+    );
+    const open = [];
+    for (const { job, status } of needing.slice(0, MAX_LISTED_JOBS)) {
+      const leaf = await ctx.db.get(job.leafId);
+      // A job whose leaf is gone is left out, as `setUp.jobs` leaves it out.
+      if (!leaf) continue;
+      if (leaf.level !== "variantType" && leaf.level !== "insert" && leaf.level !== "parallel") continue;
+      open.push({
+        jobId: job._id,
+        name: leaf.value,
+        level: leaf.level,
+        kind: job.kind,
+        status,
+        ...(job.failure !== undefined ? { failure: job.failure } : {}),
+        ...(status === "parked" && job.sources !== undefined ? { sources: job.sources } : {}),
+        attempts: job.attempts,
+      });
+    }
+
+    return {
+      eligible: eligibility.eligible,
+      hasRun: eligibility.hasRun,
+      linking: eligibility.linking,
+      paused: executorPaused(),
+      title: setUpTitle(year, set.value),
+      facts,
+      checklistStored,
+      fetch: {
+        driver: fetchDriverStateOf(run ?? {}),
+        lines,
+        linesTruncated: headers.length > MAX_STATUS_LINES,
+      },
+      jobs: { counts, open, openTruncated: needing.length > MAX_LISTED_JOBS },
+    };
+  },
+});

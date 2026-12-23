@@ -33,28 +33,16 @@ const state = vi.hoisted(() => ({
   tree: [] as unknown[],
   mutations: [] as Array<{ name: string; args: unknown }>,
   fail: false,
-  /** `publishedChecklists.getForSet`: a ready checklist, or null. */
-  checklist: null as unknown,
-  /** `marketplaceFetchCache.statusForSet`'s lines. */
-  fetchLines: [] as unknown[],
-  /** `leafChecklistSummary`'s row count per selector option (absent: no linked sections). */
-  checklistRows: {} as Record<string, number>,
+  /** Every query the grid subscribed to, by name. */
+  queried: [] as string[],
 }));
 
 vi.mock("convex/react", async () => {
   const { getFunctionName: nameOf } = await import("convex/server");
-  // One client for the life of the test, as the real hook returns.
-  const convexClient = {
-    query: async (_ref: never, args: { selectorOptionId: string }) => {
-      const rowCount = state.checklistRows[args.selectorOptionId];
-      return rowCount === undefined
-        ? { kind: "none", linkedKeys: [] }
-        : { kind: "rows", checklistId: "cl1", linkedKeys: [], sections: [], rowCount, byteSize: 1 };
-    },
-  };
   return {
     useQuery: (ref: never, args: Record<string, unknown> | "skip") => {
       if (args === "skip") return undefined;
+      state.queried.push(nameOf(ref));
       switch (nameOf(ref)) {
         case "selectorOptions:getSelectorOptionById":
           return { set1: SET, base1: BASE, ins1: INSERT_TYPE, par1: PARALLEL_TYPE }[args.id as string];
@@ -64,15 +52,10 @@ vi.mock("convex/react", async () => {
           return state.tree;
         case "selectorOptions:getSelectorOptions":
           return [BASE_PARALLEL];
-        case "publishedChecklists:getForSet":
-          return state.checklist;
-        case "marketplaceFetchCache:statusForSet":
-          return { lines: state.fetchLines };
         default:
           return undefined;
       }
     },
-    useConvex: () => convexClient,
     useMutation: (ref: never) => {
       const name = nameOf(ref);
       return (args: unknown) => {
@@ -92,7 +75,7 @@ vi.mock("@/components/SetSelector/SetAttributesPanel", async (importOriginal) =>
 
 function renderGrid(props: Partial<React.ComponentProps<typeof AttributesGrid>> = {}) {
   return render(
-    <AttributesGrid setId={"set1" as never} baseId={"base1" as never} insertTypeId={"ins1" as never} parallelTypeId={"par1" as never} suggestTotals {...props} />,
+    <AttributesGrid setId={"set1" as never} baseId={"base1" as never} insertTypeId={"ins1" as never} parallelTypeId={"par1" as never} {...props} />,
   );
 }
 
@@ -105,9 +88,7 @@ beforeEach(() => {
   state.mutations = [];
   state.fail = false;
   state.tree = [{ insert: INSERT, parallels: [REFRACTOR] }];
-  state.checklist = null;
-  state.fetchLines = [];
-  state.checklistRows = {};
+  state.queried = [];
 });
 
 describe("Attributes grid", () => {
@@ -236,32 +217,10 @@ describe("Attributes grid", () => {
     expect(input.value).toBe("RK");
   });
 
-  it("writes every offered Total Cards that is still empty when the step asks, and never over a value", async () => {
-    state.checklist = { checklistId: "cl1" };
-    state.checklistRows = { i1: 24, p1: 24 };
-    const REF10 = { ...REFRACTOR, features: { totalCardCount: "10" } };
-    state.tree = [{ insert: INSERT, parallels: [REF10] }];
-    const fillTotalsRef = { current: null as (() => void) | null };
-    renderGrid({ fillTotalsRef });
-    // The counts load asynchronously; the fill is a no-op until the Rookies' 24 has landed.
-    await waitFor(() => {
-      state.mutations = [];
-      fillTotalsRef.current?.();
-      expect(state.mutations).toHaveLength(1);
-    });
-    expect(state.mutations).toEqual([
-      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "totalCardCount", value: "24", onlyIfEmpty: true } },
-    ]);
-  });
-
-  it("writes nothing unless the step asks for it", async () => {
-    state.checklist = { checklistId: "cl1" };
-    state.checklistRows = { i1: 24 };
-    const fillTotalsRef = { current: null as (() => void) | null };
-    renderGrid({ suggestTotals: false, fillTotalsRef });
-    await act(async () => {
-      fillTotalsRef.current?.();
-    });
+  it("reads no card counts: Total Cards is filled on the server by Build it (NEO-940)", () => {
+    renderGrid();
+    expect(state.queried).not.toContain("publishedChecklists:getForSet");
+    expect(state.queried).not.toContain("marketplaceFetchCache:statusForSet");
     expect(state.mutations).toEqual([]);
   });
 

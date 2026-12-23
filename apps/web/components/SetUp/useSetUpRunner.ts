@@ -1,57 +1,40 @@
 /**
- * NEO-681 (D4-D6) — the admin's open wizard is the executor of Set Up's build
- * queue.
+ * NEO-681 (D4-D6), NEO-940 — Set Up's build queue, and what is left of the browser side of it.
  *
- * The queue, the leases, the order and the throttle are the server's
- * (`setUp.*`); this tab only asks: it picks the next queued job in the
- * server's build order (Base, inserts, parallels), `claim`s it, runs it through
- * `leaf-build` (a checklist job) or `buildParallelChecklist` (a parallel job),
- * and `report`s what happened. A claim the server refuses is not an error:
+ * The queue is run by the SERVER since NEO-940 (`convex/setUpExecutor.ts`: a pump claims, a worker
+ * action builds as the admin who pressed Build it and settles). The open tab no longer claims, runs or
+ * reports a job, no longer renews a lease, and no longer asks before it is closed (the tab-closing
+ * prompt and "Keep this tab open while it builds." went with it, Jason's flow-required change); the
+ * Build step only asks the server to look again (`setUp.kick`).
  *
- *   throttled          two jobs are building (or one checklist): wait
- *   waitingOnSource    the parallel's source is not built yet: the jobs query
- *                      moves when it is, and the next pick tries again
- *   tidyUpFirst /      a source card is pink / still looking up its team:
- *   lookingUpTeams     the source's own cards are subscribed (`getCardChecklist`)
- *                      and the pick tries again the moment none holds the build
- *                      back (`blocksParallelBuild`, the rule the build's own
- *                      refusal reads), so a parallel starts by itself once its
- *                      Tidy Up is done
+ * What stays here:
  *
- * What the runner never does: decide a rule. Whether a job parks, commits or is
- * held back is `leaf-build`'s (production's functions) and the server's.
- *
- * ## Lifetime
- *
- * The runner runs while its hook is mounted and `enabled`. Unmounting stops it
- * taking new work and abandons waits; a job that had not written anything is
- * reported `held` (back to queued, no 10-minute lease wait), and a commit that
- * is already under way finishes and reports. While a job runs, its lease is
- * renewed every `RENEW_MS`; a renew the server refuses (another claim holds the
- * job) stops that job's remaining writes and its report is not sent. While a job runs, closing the tab
- * asks first (`beforeunload`, as the parallel runner does).
+ *   `useMatchCardsSession`  the web's Match Cards dialog on a parked row (D8, below): it commits the
+ *                           admin's own confirmed pairs, in the admin's own session.
+ *   `createRunnerEngine`    the browser picker, kept ONLY for the cases `setUpExecutor.test.ts` does not
+ *                           have a counterpart for yet (the work action's run/report/heartbeat paths,
+ *                           which need a Clerk session and a loopback client). It runs nowhere in the
+ *                           app. DELETE IT, `useSetUpRunner.test.tsx` and the pinned numbers' "kept in
+ *                           step by hand" comments in `lib/setUpRunState.ts` once those cases are covered.
  *
  * ## For the Build step (S6)
  *
- *   const runner = useSetUpRunner(setId, { enabled: jobs.length > 0 });
- *   runner.inFlight            ids of jobs THIS tab is running right now
  *   const mc = useMatchCardsSession(parkedJob);   // parkedJob.status === "parked"
  *   <CardPairingModal initialData={mc.initialData} sources={mc.sources}
  *     resolveChecklistPairs={mc.resolveChecklistPairs}
  *     isOpen onClose={close}   // close only: the row stays parked (Q6)
  *     onConfirm={async (r) => { await mc.confirm(r); close(); }} streamSettled />
  *
- * Try again is `setUp.retry({ jobId })`; the runner picks the job up again.
+ * Try again is `setUp.retry({ jobId })`; the server's pump picks the job up again.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { blocksParallelBuild } from "../SetSelector/card-attention";
 import type { PairingResult } from "../SetSelector/CardPairingModal";
 import type { FetchSource } from "../SetSelector/match-cards-needed";
-import { useSetUpJobStatuses, type SetUpJobView } from "./setUpApi";
+import type { SetUpJobView } from "./setUpApi";
 import {
   buildChecklistLeaf,
   buildParallelLeaf,
@@ -290,88 +273,6 @@ export function createRunnerEngine(io: RunnerIo, onChange: () => void = () => un
       }
     },
   };
-}
-
-// ---------------------------------------------------------------------------
-// The hook
-// ---------------------------------------------------------------------------
-
-export interface SetUpRunner {
-  /** This tab is running at least one job. */
-  running: boolean;
-  /** The jobs this tab is running right now. */
-  inFlight: ReadonlySet<JobId>;
-}
-
-/** Runs the set's queue while mounted and `enabled` (a run exists). */
-export function useSetUpRunner(setId: SetId, options: { enabled?: boolean } = {}): SetUpRunner {
-  const enabled = options.enabled ?? true;
-  const convex = useConvex();
-  const jobs = useSetUpJobStatuses(setId);
-  const deps = useMemo(() => convexLeafBuildDeps(convex), [convex]);
-  const [inFlight, setInFlight] = useState<ReadonlySet<JobId>>(() => new Set());
-  const engineRef = useRef<RunnerEngine | null>(null);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const io: RunnerIo = {
-      claim: (jobId) => convex.mutation(api.setUp.claim, { jobId }),
-      renew: (jobId, attempt) => convex.mutation(api.setUp.renew, { jobId, attempt }),
-      report: (jobId, attempt, outcome) =>
-        convex.mutation(api.setUp.report, {
-          jobId,
-          ...(attempt !== undefined ? { attempt } : {}),
-          outcome,
-        }),
-      runChecklist: (leafId, abandoned) => buildChecklistLeaf(deps, leafId, { abandoned }),
-      // NEO-779: the wizard always says "this is a wizard call"; the server
-      // honours it only for a run it has latched `linking`, so no client state
-      // decides whether a parallel's cards are safe.
-      runParallel: (leafId) => buildParallelLeaf(deps, leafId, { linking: true }),
-      watchHold: (sourceLeafId, onBlocking) => {
-        const watch = convex.watchQuery(api.selectorOptions.getCardChecklist, {
-          selectorOptionId: sourceLeafId,
-        });
-        const read = () => {
-          let cards: ReturnType<typeof watch.localQueryResult>;
-          try {
-            cards = watch.localQueryResult();
-          } catch {
-            return;
-          }
-          if (cards === undefined) return;
-          onBlocking(cards.some((c) => blocksParallelBuild(c)));
-        };
-        const unsubscribe = watch.onUpdate(read);
-        read();
-        return unsubscribe;
-      },
-    };
-    const engine = createRunnerEngine(io, () => setInFlight(engineRef.current?.inFlight() ?? new Set()));
-    engineRef.current = engine;
-    return () => {
-      engine.stop();
-      if (engineRef.current === engine) engineRef.current = null;
-    };
-  }, [convex, deps, enabled]);
-
-  useEffect(() => {
-    if (jobs) engineRef.current?.onJobs(jobs);
-  }, [jobs, enabled, convex, deps]);
-
-  const running = inFlight.size > 0;
-  // A closed tab strands the job on its lease; ask first, as the parallel runner does.
-  useEffect(() => {
-    if (!running) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [running]);
-
-  return useMemo(() => ({ running, inFlight }), [running, inFlight]);
 }
 
 // ---------------------------------------------------------------------------

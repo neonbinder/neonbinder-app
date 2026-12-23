@@ -937,6 +937,39 @@ describe("work: the action's exits that need no build", () => {
   });
 });
 
+describe("the browser runner's remaining picks and reports, on the server (NEO-940 P1-D)", () => {
+  test("a skipped job is never claimed, and a parallel whose source was skipped never starts", async () => {
+    const t = convexTest(schema, modules);
+    const { w, run } = await started(t);
+    const jobs = await nameToJob(t, w);
+    await patchJob(t, jobs.Base, { status: "built" });
+    await patchJob(t, jobs.Aces, { status: "skipped" });
+    await patchJob(t, jobs["Silver Wave"], { status: "skipped" });
+    await pump(t, run._id);
+    // Zeds (a checklist row) and Bronze Wave (off the built Base) start; Gold waits on the skipped Aces.
+    expect(await statusOf(t, w)).toMatchObject({
+      Aces: "skipped",
+      "Silver Wave": "skipped",
+      Zeds: "building",
+      Gold: "queued",
+    });
+  });
+
+  test("a failed outcome is stored as the leaf said it, unchanged", async () => {
+    const t = convexTest(schema, modules);
+    const { w, run } = await started(t);
+    await pump(t, run._id);
+    const jobs = await nameToJob(t, w);
+    const settled = await t.mutation(internal.setUpExecutor.settle, {
+      jobId: jobs.Base,
+      attempt: 1,
+      outcome: { kind: "failed", failure: "Blocked — this set has no Base yet" },
+    });
+    expect(settled).toEqual({ ok: true });
+    expect(await jobDoc(t, jobs.Base)).toMatchObject({ status: "failed", failure: "Blocked — this set has no Base yet" });
+  });
+});
+
 describe("no executor session leaves the server", () => {
   test("no public return carries executorSession, actorUserId or a session id", async () => {
     const t = convexTest(schema, modules);

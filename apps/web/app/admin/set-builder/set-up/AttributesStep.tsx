@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import AttributesGrid from "@/components/SetUp/AttributesGrid";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
@@ -11,6 +13,10 @@ import type { SetUpStepProps } from "./step-types";
  * the real panel in a drawer. **Build it** opens the Build step at once; that
  * step starts the run (`setUp.go`) and shows its rows as Waiting meanwhile, so
  * there is no pause here for a second press.
+ *
+ * Jason, 2026-11-26: Total Cards "should be filled in for us". Build it asks the server to write each
+ * row's offered Total Cards where the cell is still empty (`setUpTotals.fillOfferedTotals`, NEO-940:
+ * the rule moved to Convex so the MCP's build does the same), fire and forget as it always was.
  */
 
 export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
@@ -20,12 +26,12 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
   const [editing, setEditing] = useState(false);
   // A second press (Enter held, a double click) must not push the Build step twice.
   const pressed = useRef(false);
-  // Build it also writes each row's offered Total Cards where the cell is still empty.
-  const fillTotals = useRef<(() => void) | null>(null);
+  const fillTotals = useMutation(api.setUpTotals.fillOfferedTotals);
   const onNext = () => {
     if (pressed.current) return;
     pressed.current = true;
-    if (!buildDone) fillTotals.current?.();
+    // Fire and forget: the Build step is already open by the time this lands, and a row that did not save stays empty.
+    if (!buildDone) void fillTotals({ setId }).catch(() => undefined);
     go.next();
   };
 
@@ -40,8 +46,6 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
         insertTypeId={facts.insertType?._id}
         parallelTypeId={facts.parallelType?._id}
         onEditingChange={setEditing}
-        suggestTotals
-        fillTotalsRef={fillTotals}
       />
       <StepFooter
         nextLabel={buildDone ? "Next" : "Build it"}

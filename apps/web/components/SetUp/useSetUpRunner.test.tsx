@@ -1,13 +1,29 @@
 /**
- * NEO-681 (D5, D6) — the runner's picker.
+ * NEO-681 (D5, D6), NEO-940 — what is left of the browser runner's picker.
  *
- * `createRunnerEngine` is React-free; the fakes stand in for the server's
- * `claim` / `report` and for the two things a job runs. The server's own rules
- * (throttle, holds) are pinned in `convex/setUp.test.ts`; what is pinned here
- * is how the tab reacts to them.
+ * The server runs the queue now (`convex/setUpExecutor.ts`), and each case of this file that has a
+ * counterpart there was retired with the browser run. What stays pins `createRunnerEngine` where the
+ * executor's test has no case yet: the worker's run/report/heartbeat paths, which need a Clerk session
+ * and a loopback client, and the engine's own stop(). Delete this file and the engine together once
+ * `setUpExecutor.test.ts` covers those (see the header of `useSetUpRunner.ts`).
+ *
+ * Retired, and where each is pinned now (`convex/setUpExecutor.test.ts` unless named):
+ *   claimed/run/reported built with the claim's attempt  pump "claims the Base first ... {jobId, attempt}"; settle "built is a report"
+ *   two at a time, one checklist                         pump "two jobs at most, one checklist ..."
+ *   a throttled claim stops the pass                     pump "a running pair is never joined by a third"
+ *   a job not queued is never claimed                    pump claims `queued` rows only; setUp.test.ts claim "notQueued"
+ *   a skipped job / a parallel on a skipped source       "a skipped job is never claimed, and a parallel whose source was skipped never starts"
+ *   a parallel waits for its source                      pump "two jobs at most ..." (Gold waits on Aces); setUp.test.ts "waitingOnSource"
+ *   a pink source holds, then starts once it clears      pump "a parallel whose source has a pink card is left queued and re-checked ..."
+ *   the lookups refusal is held the same way             pump treats tidyUpFirst and lookingUpTeams alike; setUp.test.ts claim "lookingUpTeams"
+ *   held outcome / held waits HELD_RETRY_MS              settle "held does not stamp the window and asks for the re-check HELD_RETRY_MS out"
+ *   any other refusal is the failure the leaf reported   "a failed outcome is stored as the leaf said it, unchanged"
+ *   a stale report is dropped                            settle "a stale or missing claim changes nothing"
+ *   a parked job carries its batch and sources           setUp.test.ts report "parked" cases (settle is reportJob)
+ *   an abandoned run goes back to queued                 settle "aborted goes back to queued at once"
+ *   the beforeunload warning                             removed on purpose (Jason, flow-required): BuildStep.test.tsx "never runs a job itself"
  */
 
-import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { SetUpJobView } from "./setUpApi";
@@ -95,208 +111,7 @@ function makeIo(
 
 afterEach(() => vi.useRealTimers());
 
-describe("picking in the server's order", () => {
-  test("a queued leaf is claimed, run and reported built, with the attempt the claim returned", async () => {
-    const t = makeIo({ claim: () => ({ claimed: true, attempt: 3, kind: "checklist", leafId: leaf("base") }) });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("base", { level: "variantType" })]);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("base")]);
-    expect(t.reports).toEqual([{ jobId: jobId("base"), attempt: 3, outcome: { kind: "built" } }]);
-    expect(engine.inFlight().size).toBe(0);
-  });
-
-  test("it runs at most two at a time and one checklist, then picks up the rest as they finish", async () => {
-    const t = makeIo({
-      claim: (jobIdValue) => ({
-        claimed: true,
-        attempt: 1,
-        kind: jobIdValue.startsWith("job-p") ? "parallel" : "checklist",
-        leafId: leaf("x"),
-      }),
-      outcomeOf: async (_leaf, gate) => {
-        await gate;
-        return { kind: "built" };
-      },
-    });
-    const engine = createRunnerEngine(t.io);
-    // Order as the server sends it: checklist rows, then parallels (sources already built or absent).
-    engine.onJobs([job("a"), job("b"), parallel("p1", "none"), parallel("p2", "none")]);
-    await vi.waitFor(() => expect(t.started).toHaveLength(2));
-    // `a` (the one checklist) and `p1`; `b` waits for the checklist slot, `p2` for a free place.
-    expect(t.started).toEqual([leaf("a"), leaf("p1")]);
-    t.open();
-    await engine.idle();
-    expect(t.started).toEqual(expect.arrayContaining([leaf("a"), leaf("b"), leaf("p1"), leaf("p2")]));
-    expect(t.reports).toHaveLength(4);
-  });
-
-  test("a throttled claim stops the pass: nothing else is tried until the jobs move", async () => {
-    const t = makeIo({ claim: () => ({ claimed: false, reason: "throttled" }) });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("a"), job("b")]);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("a")]);
-    engine.onJobs([job("a"), job("b")]);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("a"), jobId("a")]);
-  });
-
-  test("a job already building elsewhere (not queued) is never claimed", async () => {
-    const t = makeIo();
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("a", { status: "building" }), job("b", { status: "parked" }), job("c", { status: "built" })]);
-    await engine.idle();
-    expect(t.claims).toEqual([]);
-  });
-});
-
-describe("a skipped job (NEO-681, Jason 2026-11-28)", () => {
-  test("is never claimed, and a parallel on a skipped source never starts", async () => {
-    const t = makeIo();
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([
-      job("aces", { status: "skipped" }),
-      parallel("gold", "aces", { status: "skipped" }),
-      parallel("silver", "aces", { status: "queued" }),
-      job("zeds"),
-    ]);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("zeds")]);
-    expect(t.started).toHaveLength(1);
-  });
-});
-
-describe("a parallel waits for its source, then builds", () => {
-  test("it is not claimed while the source's job is unbuilt; the jobs moving to built starts it", async () => {
-    const t = makeIo({
-      claim: (jobIdValue) => ({
-        claimed: true,
-        attempt: 1,
-        kind: jobIdValue === jobId("src") ? "checklist" : "parallel",
-        leafId: leaf("x"),
-      }),
-    });
-    const engine = createRunnerEngine(t.io);
-    const source = job("src", { status: "building" });
-    engine.onJobs([source, parallel("child", "src")]);
-    await engine.idle();
-    expect(t.claims).toEqual([]);
-
-    engine.onJobs([{ ...source, status: "built" }, parallel("child", "src")]);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("child")]);
-    expect(t.reports).toEqual([{ jobId: jobId("child"), attempt: 1, outcome: { kind: "built" } }]);
-  });
-
-  test("a claim the server refuses for a pink source subscribes to the source and starts the moment it clears", async () => {
-    let answer: ClaimResult = { claimed: false, reason: "tidyUpFirst" };
-    const t = makeIo({ claim: () => answer });
-    const engine = createRunnerEngine(t.io);
-    const jobs = [job("src", { status: "built" }), parallel("child", "src")];
-    engine.onJobs(jobs);
-    await engine.idle();
-    expect(t.claims).toEqual([jobId("child")]);
-    expect([...t.holds.keys()]).toEqual([leaf("src")]);
-
-    // More jobs-query noise does not retry a held source.
-    engine.onJobs(jobs);
-    await engine.idle();
-    expect(t.claims).toHaveLength(1);
-
-    // The operator's Tidy Up clears the last pink card.
-    answer = { claimed: true, attempt: 1, kind: "parallel", leafId: leaf("child") };
-    t.holds.get(leaf("src"))?.(true);
-    await engine.idle();
-    expect(t.claims).toHaveLength(1);
-    t.holds.get(leaf("src"))?.(false);
-    await engine.idle();
-    expect(t.claims).toHaveLength(2);
-    expect(t.reports.at(-1)).toMatchObject({ jobId: jobId("child"), outcome: { kind: "built" } });
-    expect(t.unsubscribed).toEqual([leaf("src")]);
-  });
-
-  test("the lookups refusal is held the same way", async () => {
-    const t = makeIo({ claim: () => ({ claimed: false, reason: "lookingUpTeams" }) });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("src", { status: "built" }), parallel("child", "src")]);
-    await engine.idle();
-    expect([...t.holds.keys()]).toEqual([leaf("src")]);
-  });
-});
-
-describe("a refusal from the build itself", () => {
-  test("held: reported held, the source is watched, and the build is tried again once it clears", async () => {
-    vi.useFakeTimers();
-    let n = 0;
-    const t = makeIo({
-      claim: () => ({ claimed: true, attempt: ++n, kind: "parallel", leafId: leaf("child") }),
-      outcomeOf: async () => (n === 1 ? { kind: "held" } : { kind: "built" }),
-    });
-    const engine = createRunnerEngine(t.io);
-    const jobs = [job("src", { status: "built" }), parallel("child", "src")];
-    engine.onJobs(jobs);
-    await vi.advanceTimersByTimeAsync(0);
-    await engine.idle();
-    expect(t.reports).toEqual([{ jobId: jobId("child"), attempt: 1, outcome: { kind: "held" } }]);
-    expect([...t.holds.keys()]).toEqual([leaf("src")]);
-
-    // The cards read pink here too; nothing to retry yet.
-    t.holds.get(leaf("src"))?.(true);
-    await vi.advanceTimersByTimeAsync(HELD_RETRY_MS * 2);
-    expect(t.claims).toHaveLength(1);
-
-    // They clear: the next pick builds it. The server put the job back to queued.
-    t.holds.get(leaf("src"))?.(false);
-    await vi.advanceTimersByTimeAsync(0);
-    await engine.idle();
-    expect(t.reports.at(-1)).toEqual({ jobId: jobId("child"), attempt: 2, outcome: { kind: "built" } });
-  });
-
-  test("held while the cards already read clear waits HELD_RETRY_MS rather than spinning", async () => {
-    vi.useFakeTimers();
-    let n = 0;
-    const t = makeIo({
-      claim: () => ({ claimed: true, attempt: ++n, kind: "parallel", leafId: leaf("child") }),
-      outcomeOf: async () => (n === 1 ? { kind: "held" } : { kind: "built" }),
-    });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("src", { status: "built" }), parallel("child", "src")]);
-    await vi.advanceTimersByTimeAsync(0);
-    t.holds.get(leaf("src"))?.(false);
-    await vi.advanceTimersByTimeAsync(HELD_RETRY_MS - 1);
-    expect(t.claims).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
-    await engine.idle();
-    expect(t.claims).toHaveLength(2);
-  });
-
-  test("any other refusal is the failure the leaf reported, unchanged", async () => {
-    const t = makeIo({
-      claim: () => ({ claimed: true, attempt: 1, kind: "parallel", leafId: leaf("child") }),
-      outcomeOf: async () => ({ kind: "failed", failure: "Blocked — this set has no Base yet" }),
-    });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([parallel("child", "none")]);
-    await engine.idle();
-    expect(t.reports).toEqual([
-      { jobId: jobId("child"), attempt: 1, outcome: { kind: "failed", failure: "Blocked — this set has no Base yet" } },
-    ]);
-    expect(t.holds.size).toBe(0);
-  });
-});
-
-describe("what a report can say back", () => {
-  test("a stale report (a later claim took the job) is dropped without a fuss", async () => {
-    const t = makeIo();
-    (t.io.report as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, reason: "stale" });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("a")]);
-    await engine.idle();
-    expect(engine.inFlight().size).toBe(0);
-    expect(t.claims).toEqual([jobId("a")]);
-  });
-
+describe("what the browser engine still pins (no counterpart in setUpExecutor.test.ts yet)", () => {
   test("a report that throws leaves the job to its lease and the tab carries on", async () => {
     const t = makeIo();
     (t.io.report as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("offline"));
@@ -316,15 +131,6 @@ describe("what a report can say back", () => {
     engine.onJobs([job("a")]);
     await engine.idle();
     expect(t.reports[0].outcome).toEqual({ kind: "failed", failure: "Error: kaput" });
-  });
-
-  test("a parked job is reported with its batch and sources", async () => {
-    const parked: JobOutcome = { kind: "parked", batchId: "b9", sources: ["bsc", "checklist"] };
-    const t = makeIo({ outcomeOf: async () => parked });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("a")]);
-    await engine.idle();
-    expect(t.reports[0].outcome).toEqual(parked);
   });
 });
 
@@ -391,14 +197,6 @@ describe("the lease heartbeat", () => {
 });
 
 describe("stopping", () => {
-  test("a run abandoned mid-way goes back to queued (held), not out to its lease", async () => {
-    const t = makeIo({ outcomeOf: async () => ({ kind: "aborted" }) });
-    const engine = createRunnerEngine(t.io);
-    engine.onJobs([job("a")]);
-    await engine.idle();
-    expect(t.reports[0].outcome).toEqual({ kind: "held" });
-  });
-
   test("after stop() nothing new is claimed, and a claim that lands after it is handed back", async () => {
     let resolveClaim: (c: ClaimResult) => void = () => undefined;
     const t = makeIo({ claim: () => new Promise<ClaimResult>((r) => (resolveClaim = r)) });
@@ -422,56 +220,5 @@ describe("stopping", () => {
     await engine.idle();
     engine.stop();
     expect(t.unsubscribed).toEqual([leaf("src")]);
-  });
-});
-
-describe("the beforeunload warning", () => {
-  test("is on while a job of this tab runs and off when it ends or the page unmounts", async () => {
-    vi.resetModules();
-    let jobs: SetUpJobView[] | undefined = [job("a")];
-    let finish: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => (finish = resolve));
-    vi.doMock("convex/react", () => ({
-      useConvex: () => convexStub,
-    }));
-    vi.doMock("./setUpApi", () => ({ useSetUpJobStatuses: () => jobs }));
-    vi.doMock("./leaf-build", async (original) => ({
-      ...(await original<typeof import("./leaf-build")>()),
-      convexLeafBuildDeps: () => ({}),
-      buildChecklistLeaf: async () => {
-        await gate;
-        return { kind: "built" };
-      },
-    }));
-    const convexStub = {
-      mutation: vi.fn(async (_ref: unknown, args: Record<string, unknown>) =>
-        "outcome" in args ? { ok: true } : { claimed: true, attempt: 1, kind: "checklist", leafId: leaf("a") },
-      ),
-      watchQuery: vi.fn(),
-    };
-    const { useSetUpRunner } = await import("./useSetUpRunner");
-    const added = vi.spyOn(window, "addEventListener");
-    const removed = vi.spyOn(window, "removeEventListener");
-    function Host() {
-      useSetUpRunner("set1" as Id<"selectorOptions">);
-      return null;
-    }
-    const view = render(<Host />);
-    await vi.waitFor(() => expect(added.mock.calls.some(([type]) => type === "beforeunload")).toBe(true));
-    const warn = added.mock.calls.find(([type]) => type === "beforeunload")?.[1] as (e: BeforeUnloadEvent) => void;
-    const event = new Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
-    warn(event);
-    expect(event.defaultPrevented).toBe(true);
-
-    await act(async () => {
-      finish();
-      jobs = [{ ...job("a"), status: "built" }];
-    });
-    await vi.waitFor(() => expect(removed.mock.calls.some(([type]) => type === "beforeunload")).toBe(true));
-    view.unmount();
-    vi.doUnmock("convex/react");
-    vi.doUnmock("./setUpApi");
-    vi.doUnmock("./leaf-build");
-    void id;
   });
 });

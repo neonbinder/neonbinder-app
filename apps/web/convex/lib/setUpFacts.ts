@@ -1,0 +1,50 @@
+/**
+ * NEO-940 — the pure rules the Set Up wizard reads off a set's own rows, moved out of
+ * `app/admin/set-builder/set-up/set-up-facts.ts` so the server (`setUpStatus.forSet`, the MCP's
+ * `set_setup`) and the wizard (which re-imports them) read one definition. Nothing here is stored.
+ *
+ * `setBuilderPath` stays in the wizard: it is the SPA's own address, built from the drill-URL
+ * helpers the browser owns.
+ */
+
+import type { Doc } from "../_generated/dataModel";
+import { slotIds, type PlatformSide } from "../platformSlots";
+import { variantTypeKind, type VariantKindRow } from "../variantRole";
+import { CHECKLIST_SITES, SITE_TO_SIDE } from "./marketplacePause";
+
+/**
+ * NEO-681 — "the Base has been mapped": a slot id on EVERY marketplace side
+ * that is not paused (Jason, 2026-11-26: "if a platform is paused it doesn't
+ * count in that rule"). Every side paused: not mapped. `paused` is
+ * `marketplacePause.getPausedPlatforms` (site keys); undefined while loading.
+ * Not production's `baseHasMapping`, which SetSelector keeps as it is.
+ */
+export function baseIsMapped(
+  base: Pick<Doc<"selectorOptions">, "platformData"> | undefined,
+  paused: ReadonlyArray<string> | undefined,
+): boolean {
+  if (!base || !paused) return false;
+  const sides: PlatformSide[] = [];
+  for (const site of CHECKLIST_SITES) {
+    const side = SITE_TO_SIDE[site];
+    if (side !== undefined && !paused.includes(site)) sides.push(side);
+  }
+  return sides.length > 0 && sides.every((side) => slotIds(base, side).length > 0);
+}
+
+/** "Set up 2026 Bowman Chrome": the year, unless the set's own name already opens with it. */
+export function setUpTitle(year: string | null, setName: string): string {
+  const name = setName.trim();
+  const y = year?.trim() ?? "";
+  const opensWithYear = y !== "" && (name === y || name.startsWith(`${y} `));
+  const parts = [opensWithYear ? "" : y, name].filter((p) => p !== "");
+  return parts.length > 0 ? `Set up ${parts.join(" ")}` : "Set up this set";
+}
+
+/** The set's variant type of a kind (its title is its kind, NEO-334); the first one when several. */
+export function variantTypeOfKind<T extends VariantKindRow>(
+  types: readonly T[] | undefined,
+  kind: "base" | "insert" | "parallel",
+): T | undefined {
+  return types?.find((row) => variantTypeKind(row) === kind);
+}

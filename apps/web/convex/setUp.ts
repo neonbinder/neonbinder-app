@@ -270,7 +270,7 @@ export async function schedulePump(
   await ctx.db.patch(runId, { pumpId });
 }
 
-async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
+export async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
   return ctx.db
     .query("setUpRuns")
     .withIndex("by_set", (q) => q.eq("setId", setId))
@@ -488,6 +488,25 @@ async function purgeIfRunFinished(
 // eligibility
 // ---------------------------------------------------------------------------
 
+/**
+ * `eligibility`'s answer without its admin gate: `setUpStatus.forSet` (NEO-940) reports the same
+ * three facts beside the rest of a set's Set Up state.
+ */
+export async function eligibilityOf(
+  ctx: QueryCtx,
+  setId: Id<"selectorOptions">,
+): Promise<{ eligible: boolean; hasRun: boolean; linking: boolean }> {
+  const set = await ctx.db.get(setId);
+  if (!set || set.level !== "setName") return { eligible: false, hasRun: false, linking: false };
+  const run = await runOfSet(ctx, setId);
+  const state = await setUpStateOf(ctx, set);
+  const linking =
+    run === null
+      ? state.linking
+      : run.linking === true || (state.linking && (await runIsFinished(ctx, run)));
+  return { eligible: state.eligible, hasRun: run !== null, linking };
+}
+
 export const eligibility = query({
   args: { setId: v.id("selectorOptions") },
   returns: v.object({
@@ -502,15 +521,7 @@ export const eligibility = query({
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const set = await ctx.db.get(args.setId);
-    if (!set || set.level !== "setName") return { eligible: false, hasRun: false, linking: false };
-    const run = await runOfSet(ctx, args.setId);
-    const state = await setUpStateOf(ctx, set);
-    const linking =
-      run === null
-        ? state.linking
-        : run.linking === true || (state.linking && (await runIsFinished(ctx, run)));
-    return { eligible: state.eligible, hasRun: run !== null, linking };
+    return await eligibilityOf(ctx, args.setId);
   },
 });
 

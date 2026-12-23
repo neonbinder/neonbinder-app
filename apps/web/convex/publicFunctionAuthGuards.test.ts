@@ -1956,6 +1956,22 @@ describe("NEO-681: setUp's public surface is the nine admin-gated calls (NEO-940
   });
 });
 
+// NEO-940 — the Set Up status read and the Total Cards fill: each file's public surface is the one
+// admin-gated call, so a function added by copying a neighbour cannot ship without an entry here.
+describe("NEO-940: setUpStatus and setUpTotals each expose one admin-gated call", () => {
+  test.each([
+    ["setUpStatus.ts", "forSet", "query"],
+    ["setUpTotals.ts", "fillOfferedTotals", "mutation"],
+  ])("%s's public surface is exactly %s, and it calls requireAdmin first", (file, name, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns).toEqual([name]);
+    const at = src.indexOf(`export const ${name} = ${kind}(`);
+    const handler = src.indexOf("handler: async (ctx", at);
+    expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+  });
+});
+
 // NEO-681 — a refused Set Up write persists nothing. The gate sits first in each
 // handler (pinned above); this pins the property that survives however the
 // refusal is reported: the queue, the run, the fetch cache, the staged candidates
@@ -2046,6 +2062,7 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
     ["setUp.retry", (t, w) => t.mutation(api.setUp.retry, { jobId: w.failed })],
     ["setUp.skip", (t, w) => t.mutation(api.setUp.skip, { jobId: w.failed })],
     ["setUp.kick", (t, w) => t.mutation(api.setUp.kick, { setId: w.setId })],
+    ["setUpTotals.fillOfferedTotals", (t, w) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: w.setId })],
     ["setUpFetch.fetchOptions", (t, w) => t.action(api.setUpFetch.fetchOptions, { setId: w.setId })],
   ];
 

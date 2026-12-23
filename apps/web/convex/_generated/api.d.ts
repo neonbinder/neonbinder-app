@@ -166,6 +166,7 @@ import type * as leagues from "../leagues.js";
 import type * as lib_attributeTagStore from "../lib/attributeTagStore.js";
 import type * as lib_attributeTagValidators from "../lib/attributeTagValidators.js";
 import type * as lib_attributeTags from "../lib/attributeTags.js";
+import type * as lib_attributesRows from "../lib/attributesRows.js";
 import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
 import type * as lib_basketballSync_bothFiles from "../lib/basketballSync/bothFiles.js";
 import type * as lib_basketballSync_college from "../lib/basketballSync/college.js";
@@ -327,6 +328,7 @@ import type * as lib_publishedChecklistSections from "../lib/publishedChecklistS
 import type * as lib_r2 from "../lib/r2.js";
 import type * as lib_redactMarketplaceText from "../lib/redactMarketplaceText.js";
 import type * as lib_refusalDetail from "../lib/refusalDetail.js";
+import type * as lib_rowCardCounts from "../lib/rowCardCounts.js";
 import type * as lib_saleGroups from "../lib/saleGroups.js";
 import type * as lib_saleShipments from "../lib/saleShipments.js";
 import type * as lib_saleStickerResolve from "../lib/saleStickerResolve.js";
@@ -345,6 +347,7 @@ import type * as lib_setUp_matchCardsNeeded from "../lib/setUp/matchCardsNeeded.
 import type * as lib_setUp_pairingCards from "../lib/setUp/pairingCards.js";
 import type * as lib_setUp_sentences from "../lib/setUp/sentences.js";
 import type * as lib_setUpBaseRequests from "../lib/setUpBaseRequests.js";
+import type * as lib_setUpFacts from "../lib/setUpFacts.js";
 import type * as lib_setUpLinkable from "../lib/setUpLinkable.js";
 import type * as lib_setUpRunState from "../lib/setUpRunState.js";
 import type * as lib_settleWaiting from "../lib/settleWaiting.js";
@@ -467,7 +470,9 @@ import type * as setSportManagingStintLabel from "../setSportManagingStintLabel.
 import type * as setUp from "../setUp.js";
 import type * as setUpExecutor from "../setUpExecutor.js";
 import type * as setUpFetch from "../setUpFetch.js";
+import type * as setUpStatus from "../setUpStatus.js";
 import type * as setUpTeamFill from "../setUpTeamFill.js";
+import type * as setUpTotals from "../setUpTotals.js";
 import type * as setsToBuild from "../setsToBuild.js";
 import type * as shipmentTracking from "../shipmentTracking.js";
 import type * as shipping from "../shipping.js";
@@ -673,6 +678,7 @@ declare const fullApi: ApiFromModules<{
   "lib/attributeTagStore": typeof lib_attributeTagStore;
   "lib/attributeTagValidators": typeof lib_attributeTagValidators;
   "lib/attributeTags": typeof lib_attributeTags;
+  "lib/attributesRows": typeof lib_attributesRows;
   "lib/baseMatchProbe": typeof lib_baseMatchProbe;
   "lib/basketballSync/bothFiles": typeof lib_basketballSync_bothFiles;
   "lib/basketballSync/college": typeof lib_basketballSync_college;
@@ -834,6 +840,7 @@ declare const fullApi: ApiFromModules<{
   "lib/r2": typeof lib_r2;
   "lib/redactMarketplaceText": typeof lib_redactMarketplaceText;
   "lib/refusalDetail": typeof lib_refusalDetail;
+  "lib/rowCardCounts": typeof lib_rowCardCounts;
   "lib/saleGroups": typeof lib_saleGroups;
   "lib/saleShipments": typeof lib_saleShipments;
   "lib/saleStickerResolve": typeof lib_saleStickerResolve;
@@ -852,6 +859,7 @@ declare const fullApi: ApiFromModules<{
   "lib/setUp/pairingCards": typeof lib_setUp_pairingCards;
   "lib/setUp/sentences": typeof lib_setUp_sentences;
   "lib/setUpBaseRequests": typeof lib_setUpBaseRequests;
+  "lib/setUpFacts": typeof lib_setUpFacts;
   "lib/setUpLinkable": typeof lib_setUpLinkable;
   "lib/setUpRunState": typeof lib_setUpRunState;
   "lib/settleWaiting": typeof lib_settleWaiting;
@@ -974,7 +982,9 @@ declare const fullApi: ApiFromModules<{
   setUp: typeof setUp;
   setUpExecutor: typeof setUpExecutor;
   setUpFetch: typeof setUpFetch;
+  setUpStatus: typeof setUpStatus;
   setUpTeamFill: typeof setUpTeamFill;
+  setUpTotals: typeof setUpTotals;
   setsToBuild: typeof setsToBuild;
   shipmentTracking: typeof shipmentTracking;
   shipping: typeof shipping;
