@@ -12,7 +12,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { HANDLE_SHAPE, optionHandle } from "./lib/optionHandles";
 import {
-  BASE_MAPPED_MESSAGE,
+  baseLinkedMessage,
   NO_BASE_MESSAGE,
   PICK_A_SET_MESSAGE,
   SECTIONS_NOT_OFFERED_MESSAGE,
@@ -326,39 +326,145 @@ describe("map", () => {
     });
   });
 
-  test("a mapped Base is refused before anything is fetched (D7)", async () => {
+  test("invariant 5: a side that holds a link is never given a different one, and nothing is written", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE }, bsc: { b1: BSC_EXACT } } });
-    const out = await asAdmin(t).action(api.setUpBase.map, {
+    const before = await baseRow(t, w.base);
+    const replaceSl = await asAdmin(t).action(api.setUpBase.map, {
       setId: w.set,
       sportlots: await optionHandle(w.set, "sportlots", SL_EXACT),
     });
-    expect(out).toEqual({ ok: false, message: BASE_MAPPED_MESSAGE });
-    expect(fake.calls).toHaveLength(0);
+    expect(replaceSl).toEqual({ ok: false, message: baseLinkedMessage("sportlots") });
+    expect(baseLinkedMessage("sportlots")).toMatch(/already linked on SportLots.*only the operator can change it.*Set Up screen/);
+    // BSC: the slot the Base holds is the b1 one (untagged), so a different BSC pick replaces it.
+    fake.result = raw({ bscOptions: [{ value: "Topps Chrome", platformValue: BSC_EXACT }, { value: "Other", platformValue: "bsc-other" }] });
+    const replaceBsc = await asAdmin(t).action(api.setUpBase.map, {
+      setId: w.set,
+      bsc: await optionHandle(w.set, "bsc", "bsc-other"),
+    });
+    expect(replaceBsc).toEqual({ ok: false, message: baseLinkedMessage("bsc") });
+    expect(await baseRow(t, w.base)).toEqual(before);
   });
 
-  test("B5: the mutation itself refuses a mapped Base with refuseIfMapped, and only then", async () => {
+  test("B5: the mutation itself refuses to replace a held link with refuseReplacingLinks, and only then", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE }, bsc: { b1: BSC_EXACT } } });
     const args = { variantTypeId: w.base, platformData: { sportlots: SL_EXACT } };
-    await expect(asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, { ...args, refuseIfMapped: true })).rejects.toMatchObject({
-      data: { code: "BASE_ALREADY_MAPPED" },
-    });
+    await expect(
+      asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, { ...args, refuseReplacingLinks: true }),
+    ).rejects.toMatchObject({ data: { code: "BASE_LINK_REPLACE_REFUSED", side: "sportlots" } });
+    await expect(
+      asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, {
+        variantTypeId: w.base,
+        platformData: { bsc: "bsc-other" },
+        refuseReplacingLinks: true,
+      }),
+    ).rejects.toMatchObject({ data: { code: "BASE_LINK_REPLACE_REFUSED", side: "bsc" } });
     expect(Object.values((await baseRow(t, w.base))?.platformData.sportlots ?? {})).toEqual([SL_BASE]);
-    // The web never sends it: re-mapping a mapped Base is still the operator's.
+    // The web never sends it: changing a link stays possible on the operator's own screen.
     await asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, args);
     expect(Object.values((await baseRow(t, w.base))?.platformData.sportlots ?? {})).toEqual([SL_EXACT]);
   });
 
-  test("B5: a Base that is mapped on one side only is not 'mapped': the flag lets the write through", async () => {
+  test("B5: filling an empty side, and the id a side already holds, pass the flag", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE } } });
     await asAdmin(t).mutation(api.selectorOptions.setVariantTypePlatformData, {
       variantTypeId: w.base,
-      platformData: { bsc: BSC_EXACT },
-      refuseIfMapped: true,
+      platformData: { bsc: BSC_EXACT, sportlots: SL_BASE },
+      refuseReplacingLinks: true,
     });
-    expect(Object.values((await baseRow(t, w.base))?.platformData.bsc ?? {})).toEqual([BSC_EXACT]);
+    const row = await baseRow(t, w.base);
+    expect(Object.values(row?.platformData.bsc ?? {})).toEqual([BSC_EXACT]);
+    expect(Object.values(row?.platformData.sportlots ?? {})).toEqual([SL_BASE]);
+  });
+
+  test("filling the empty side of a half-mapped Base through map writes, and keeps the held side", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE } } });
+    const out = await asAdmin(t).action(api.setUpBase.map, {
+      setId: w.set,
+      bsc: await optionHandle(w.set, "bsc", BSC_EXACT),
+    });
+    expect(out).toMatchObject({ ok: true, wrote: true, mapped: true });
+    const row = await baseRow(t, w.base);
+    expect(Object.values(row?.platformData.bsc ?? {})).toEqual([BSC_EXACT]);
+    expect(Object.values(row?.platformData.sportlots ?? {})).toEqual([SL_BASE]);
+  });
+
+  /** A stored, ready checklist with sections k1 (Base) and k2 (Rookies), as `publishedChecklists` keeps one. */
+  async function storeChecklist(t: T, setId: SO) {
+    await t.run(async (ctx) => {
+      const checklistId = await ctx.db.insert("publishedChecklists", {
+        setId,
+        status: "ready",
+        fileName: "c.csv",
+        format: "csv",
+        createdByUserId: ADMIN.subject,
+        startedAt: NOW,
+        lastActivityAt: NOW,
+        finishedAt: NOW,
+        sectionCount: 2,
+        rowCount: 9,
+        byteSize: 1,
+      });
+      for (const [ordinal, sectionKey, name] of [
+        [0, "k1", "Base"],
+        [1, "k2", "Rookies"],
+      ] as const) {
+        await ctx.db.insert("publishedChecklistSections", {
+          checklistId,
+          ordinal,
+          name,
+          sectionKey,
+          rowCount: 5,
+          byteSize: 1,
+          chunkCount: 0,
+        });
+      }
+    });
+    fake.result = raw({
+      checklist: {
+        sections: [
+          { sectionKey: "k1", name: "Base", kind: "base", rowCount: 5 },
+          { sectionKey: "k2", name: "Rookies", kind: "other", rowCount: 5 },
+        ],
+        rowLinks: [],
+      },
+    });
+  }
+
+  test("a fully mapped Base: sections alone are written, and no marketplace link moves (the wizard skips Map Base there)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { platformData: { sportlots: { s1: SL_BASE }, bsc: { b1: BSC_EXACT } } });
+    await storeChecklist(t, w.set);
+    const before = await baseRow(t, w.base);
+    const out = await asAdmin(t).action(api.setUpBase.map, { setId: w.set, sectionKeys: ["k1"] });
+    expect(out).toEqual({ ok: true, wrote: true, mapped: true, fetchStarted: true });
+    const links = await t.run(async (ctx) => ctx.db.query("publishedChecklistLinks").collect());
+    expect(links.map((l) => [l.selectorOptionId, l.sectionKey])).toEqual([[w.base, "k1"]]);
+    const after = await baseRow(t, w.base);
+    expect(after?.platformData).toEqual(before?.platformData);
+    expect(after?.platformLabels).toEqual(before?.platformLabels);
+  });
+
+  test("a fully mapped Base: handles that equal its current links, with sections, write the sections", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { platformData: { sportlots: { s1: SL_EXACT }, bsc: { b1: BSC_EXACT } } });
+    await storeChecklist(t, w.set);
+    const opts = await handlesOf(t, w.set);
+    const out = await asAdmin(t).action(api.setUpBase.map, {
+      setId: w.set,
+      sportlots: opts.sportlots.find((o) => o.current)!.handle,
+      bsc: opts.bsc.find((o) => o.current)!.handle,
+      sectionKeys: ["k1", "k2"],
+    });
+    expect(out).toMatchObject({ ok: true, wrote: true });
+    const links = await t.run(async (ctx) => ctx.db.query("publishedChecklistLinks").collect());
+    expect(links.map((l) => l.sectionKey).sort()).toEqual(["k1", "k2"]);
+    const row = await baseRow(t, w.base);
+    expect(Object.values(row?.platformData.sportlots ?? {})).toEqual([SL_EXACT]);
+    expect(Object.values(row?.platformData.bsc ?? {})).toEqual([BSC_EXACT]);
   });
 
   test("picks the Base already holds write nothing, and say so", async () => {

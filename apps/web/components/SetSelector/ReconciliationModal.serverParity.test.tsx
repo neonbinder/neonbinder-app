@@ -232,12 +232,20 @@ describe("the dialog's Pending columns equal the server's", () => {
 });
 
 describe("Save as the dialog opens sends the items the server builds", () => {
-  it.each(CASES.filter((c) => c.initialData.autoMatched.length > 0 || c.existingRows || c.checklist))(
+  // Only the cases whose seed leaves a Ready set: with none, the dialog has nothing to save and the
+  // comparison below would be vacuous.
+  it.each(
+    CASES.filter(
+      (c) =>
+        (c.initialData.autoMatched.length > 0 || c.existingRows || c.checklist) &&
+        serverSide(c).seed.state.ready.length > 0,
+    ),
+  )(
     "$name",
     async (c) => {
       const { onConfirm } = renderDialog(c);
       const { seed, itemsOf } = serverSide(c);
-      if (seed.state.ready.length === 0) return;
+      expect(seed.state.ready.length).toBeGreaterThan(0);
       expect(await savedByDialog(onConfirm)).toEqual(itemsOf(seed.state));
     },
   );

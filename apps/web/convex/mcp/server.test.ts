@@ -946,14 +946,14 @@ const HAPPY: Array<{
     args: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
     fn: "setUpReconcile:save",
     expectArgs: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION], dryRun: true },
-    result: { ok: true, dryRun: true, wrote: false, kind: "confirmed", message: "Would save 1 sets.", sets: [], refusals: [], unfinished: false },
+    result: { ok: true, dryRun: true, wrote: false, kind: "confirmed", message: "Would save 1 set.", sets: [], refusals: [], unfinished: false },
   },
   {
     tool: "set_reconcile_save",
     args: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
     fn: "setUpReconcile:save",
     expectArgs: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
-    result: { ok: true, dryRun: false, wrote: true, kind: "confirmed", message: "Saved 1 sets.", sets: [], refusals: [], unfinished: false },
+    result: { ok: true, dryRun: false, wrote: true, kind: "confirmed", message: "Saved 1 set.", sets: [], refusals: [], unfinished: false },
   },
   {
     tool: "set_group_options",

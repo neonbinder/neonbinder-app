@@ -172,6 +172,7 @@ import type * as lib_attributeTags from "../lib/attributeTags.js";
 import type * as lib_attributesRows from "../lib/attributesRows.js";
 import type * as lib_baseChecklist from "../lib/baseChecklist.js";
 import type * as lib_baseMatchProbe from "../lib/baseMatchProbe.js";
+import type * as lib_baseMatchProbeRun from "../lib/baseMatchProbeRun.js";
 import type * as lib_baseSetPicks from "../lib/baseSetPicks.js";
 import type * as lib_baseSetScore from "../lib/baseSetScore.js";
 import type * as lib_basketballSync_bothFiles from "../lib/basketballSync/bothFiles.js";
@@ -722,6 +723,7 @@ declare const fullApi: ApiFromModules<{
   "lib/attributesRows": typeof lib_attributesRows;
   "lib/baseChecklist": typeof lib_baseChecklist;
   "lib/baseMatchProbe": typeof lib_baseMatchProbe;
+  "lib/baseMatchProbeRun": typeof lib_baseMatchProbeRun;
   "lib/baseSetPicks": typeof lib_baseSetPicks;
   "lib/baseSetScore": typeof lib_baseSetScore;
   "lib/basketballSync/bothFiles": typeof lib_basketballSync_bothFiles;

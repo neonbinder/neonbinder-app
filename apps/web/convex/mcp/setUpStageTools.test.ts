@@ -33,7 +33,7 @@ import {
   UNKNOWN_HANDLE_MESSAGE as RECONCILE_UNKNOWN_HANDLE_MESSAGE,
 } from "../setUpReconcile";
 import {
-  BASE_MAPPED_MESSAGE,
+  baseLinkedMessage,
   NO_BASE_MESSAGE,
   PICK_A_SET_MESSAGE,
   UNKNOWN_HANDLE_MESSAGE as BASE_UNKNOWN_HANDLE_MESSAGE,
@@ -698,7 +698,7 @@ describe("the guide covers every Set Up stage before Build", () => {
       "Another checklist is still being read for you",
       "50,000 characters",
       // map base
-      "This Base is already mapped",
+      "This Base is already linked on",
       "That choice isn't on the list any more",
       "Pick a set to go on",
       // reconcile
@@ -716,7 +716,7 @@ describe("the guide covers every Set Up stage before Build", () => {
     // And those sentences are the functions' own, so a reworded refusal cannot leave the guide stale.
     expect(SAVED_SET_MESSAGE).toContain("taking links off a saved set is for the operator");
     expect(UNLINK_REFUSED_MESSAGE).toContain("Taking a link off is for the operator");
-    expect(BASE_MAPPED_MESSAGE).toContain("This Base is already mapped");
+    expect(baseLinkedMessage("sportlots")).toContain("This Base is already linked on SportLots");
     expect(BASE_UNKNOWN_HANDLE_MESSAGE).toContain("That choice isn't on the list any more");
     expect(RECONCILE_UNKNOWN_HANDLE_MESSAGE).toContain("That choice isn't in the dialog any more");
     expect(PICK_A_SET_MESSAGE).toBe("Pick a set to go on.");
@@ -726,14 +726,15 @@ describe("the guide covers every Set Up stage before Build", () => {
 
   test("never replace, re-map, detach or ungroup: the guide says so and no tool offers it", () => {
     expect(guide).toMatch(/Never replace or remove one/);
-    expect(guide).toMatch(/Never re-map one/);
+    expect(guide).toMatch(/Never replace a link a side holds/);
     expect(guide).toMatch(/Never ungroup a parallel that is already grouped/);
     for (const row of MCP_TOOLS) expect(row.name, "no delete or remove tool").not.toMatch(/delete|remove|detach|ungroup|replace/);
   });
 
-  test("the dialog's Base check is not ported, and the guide says so", () => {
+  test("the dialog's Base check is in the answers, and the guide says how to read it", () => {
     expect(guide).toContain("doesn't match the Base");
-    expect(guide).toMatch(/leave it Pending and say so/);
+    expect(guide).toMatch(/dialog\.setAside/);
+    expect(guide).toMatch(/PROMOTE_SOLO_MANY \(Keep all\) leaves the set-aside items out/);
   });
 
   test("Match Cards is still the admin's, in the screen", () => {

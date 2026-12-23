@@ -173,7 +173,7 @@ export function titleClashSignature(clashes: ReadonlyArray<TitleClash>): string 
  * Names are quoted with curly quotes, the house style for a quoted name.
  *
  * Jason accepted the two-set sentence (NEO-325; the quotes were straight
- * then); the other two are DRAFT, pending his sign-off.
+ * then).
  */
 export function titleClashMessage(clash: TitleClash, scope?: string): string {
   const total = clash.readyKeys.length + clash.existingCount;
@@ -191,13 +191,11 @@ export function titleClashMessage(clash: TitleClash, scope?: string): string {
  * NEO-325 — the short line under a clashing title or name field, so the clash
  * is not marked by the field's pink border alone. The footer sentence still
  * says which name and why Save waits; this says which FIELDS.
- * DRAFT, pending Jason's sign-off.
  */
 export const TITLE_CLASH_ROW_LINE = "Same name as another set.";
 
 /**
  * NEO-325 — the hint beside a rename that has to tell twins apart. A tip,
  * never a prefill: the name is the operator's to choose.
- * DRAFT, pending Jason's sign-off.
  */
 export const RENAME_TIP = "Tip: add the release, like “Series 1” or “Update”.";

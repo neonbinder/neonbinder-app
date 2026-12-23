@@ -538,8 +538,6 @@ export function totalsBySideFor(
  * result reports that count as `slPendingReview`, and the server's own summary
  * line ("… 3 SportLots sets to sort") uses these exact words, so the Sets
  * column's pill and the sync's summary cannot drift apart.
- *
- * DRAFT copy (NEO-306), accepted for now; Jason signs off on local Vite.
  */
 export function slSetsToSortText(count: number): string {
   return `${count} SportLots set${count === 1 ? "" : "s"} to sort`;
@@ -551,8 +549,6 @@ export function slSetsToSortText(count: number): string {
  * lines for their name leaves `partial` false: those lines stay in the review
  * and the dialog says, on each, why and what to rename; the pill still counts
  * them as "to sort".
- *
- * DRAFT copy (NEO-306), accepted for now; Jason signs off on local Vite.
  */
 export function slSetsLeftText(count: number): string {
   return `${count} SportLots set${count === 1 ? "" : "s"} left — save again`;
@@ -610,7 +606,7 @@ export function storeItemsHitTwins(
 /**
  * The line Reconcile's header carries when it opened because of twins rather
  * than because both marketplaces answered. Names the side when only one has
- * them. DRAFT copy (NEO-325), pending Jason's sign-off.
+ * them.
  */
 export function twinReconcileNotice(twinIds: TwinIds): string {
   const sides = ALL_SIDES.filter((s) => twinIds[s].length > 0);
@@ -632,7 +628,7 @@ export const TWIN_LINES_SHOWN = 3;
 /**
  * The opening sentence of the column's twin notice. Counts `total` (the
  * server's true count; the list is capped). Names the marketplace when every
- * listed twin is on one side. DRAFT copy (NEO-325), pending Jason's sign-off.
+ * listed twin is on one side.
  */
 export function twinsLeftSummary(
   entries: ReadonlyArray<TwinLeftEntry>,
@@ -666,7 +662,6 @@ export function twinLeftIdsText(entry: TwinLeftEntry): string {
  * inserts) — the summary alone says it was not attached. Control names come
  * from `control-labels`, so a renamed button moves this copy with it; the
  * verbs are the controls' own (Attach more…, Pair in Reconcile), never "link".
- * DRAFT copy (NEO-325), pending Jason's sign-off.
  */
 export function twinsLeftGuidance(level: SelectorLevel | undefined): string | null {
   switch (level) {

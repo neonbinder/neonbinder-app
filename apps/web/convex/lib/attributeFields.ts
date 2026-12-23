@@ -2,8 +2,9 @@
  * NEO-941 (P2-B2) — which attributes the Set Up Attributes screen lets an operator set, on which
  * rows, and what a value may be, as pure rules for the MCP's `setUpAttributes`.
  *
- * Ported from `components/SetUp/AttributesGrid.tsx` (`applies`, its columns) and the Attributes
- * panel's feature list (`EXPECTED_FEATURES`); nothing here is new. The plan's S5 caps are what is
+ * The single source for `components/SetUp/AttributesGrid.tsx` (its `applies` and its feature columns
+ * import `fieldApplies` and `ATTRIBUTE_FEATURES` from here) and the Attributes panel's feature list
+ * (`EXPECTED_FEATURES`); the grid and the server share one rule. The plan's S5 caps are what is
  * added: "field enum per tool; values capped (short name 80, totals 0-99999, team ids exist)".
  */
 import { EXPECTED_FEATURES, type ExpectedFeature } from "../features/expectedFeatures";

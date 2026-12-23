@@ -128,6 +128,13 @@ export async function fetchChecklistFile(
         signal,
         headers: { Accept: "application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain,*/*;q=0.1" },
       });
+      // N1 (security audit): the fetch is asked not to follow a redirect, so a
+      // response that says it did, or that came from another address than the
+      // one just checked, was never vetted: refuse it unread.
+      if (answeredFromElsewhere(res, checked.url)) {
+        await res.body?.cancel().catch(() => undefined);
+        return refuse("redirects", `That link was answered from somewhere else. ${PASTE_THE_TEXT}`);
+      }
       if (res.status >= 300 && res.status < 400) {
         await res.body?.cancel().catch(() => undefined);
         const location = res.headers.get("location");
@@ -159,6 +166,19 @@ export async function fetchChecklistFile(
     }
     return refuse("unreachable", `Couldn't reach that address. ${PASTE_THE_TEXT}`);
   }
+}
+
+/**
+ * True when the response followed a redirect, or names a URL (`res.url`, which
+ * never carries a fragment) other than the one that was checked and asked for.
+ * An empty `url` (a stand-in response) names nothing.
+ */
+function answeredFromElsewhere(res: Response, asked: URL): boolean {
+  if (res.redirected) return true;
+  if (!res.url) return false;
+  const expected = new URL(asked);
+  expected.hash = "";
+  return res.url !== expected.toString();
 }
 
 /** Read the body under the byte cap, declared length or not. */

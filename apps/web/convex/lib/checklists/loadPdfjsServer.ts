@@ -65,5 +65,5 @@ export async function withoutTransferList<T>(work: () => Promise<T>): Promise<T>
 /** The readers an action hands `readChecklistFile`: the PDF reader with the server's pdf.js. */
 export const serverChecklistReaders: ChecklistFileReaders = {
   readPdf: (bytes) =>
-    withoutTransferList(async () => readPdfLines(bytes, { pdfjs: await loadPdfjsServer() })),
+    withoutTransferList(async () => readPdfLines(bytes, { pdfjs: loadPdfjsServer })),
 };

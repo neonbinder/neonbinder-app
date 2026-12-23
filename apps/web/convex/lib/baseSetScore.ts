@@ -6,6 +6,7 @@
  * Convex functions (the MCP's Map Base tools) run the same code the dialog
  * does. The dialog imports and re-exports them.
  */
+import { primaryId, slotEntries, slotFacet, type SlotBearingRow } from "../platformSlots";
 import type { PlatformItem } from "./reconcile/reconciliationSources";
 
 /** Same members, any order. */
@@ -20,6 +21,33 @@ export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
  * the BSC set (the slot a confirm refreshes in place).
  */
 export type BaseCurrentLinks = { slId?: string; bscId?: string };
+
+/**
+ * What the Base row holds now, by marketplace id: the SportLots primary, and the BSC slot a confirm
+ * refreshes in place (the setName slot, else a row written before facets existed, its untagged one).
+ * `BaseMappingForm`'s read, shared by the Map Base action and the mutation that refuses a replace.
+ */
+export function baseCurrentLinksOf(row: SlotBearingRow): BaseCurrentLinks {
+  const bscSlots = slotEntries(row, "bsc");
+  const bscSlot =
+    bscSlots.find((e) => slotFacet(row, "bsc", e.slot) === "setName") ??
+    bscSlots.find((e) => slotFacet(row, "bsc", e.slot) === undefined);
+  return { slId: primaryId(row, "sportlots"), bscId: bscSlot?.id };
+}
+
+/**
+ * NEO-941 (invariant 5: only the operator detaches): the side an incoming pick would REPLACE, or
+ * null. A side whose slot holds an id may not be given a different one; an empty side may be filled,
+ * and the same id again is no change.
+ */
+export function replacedLinkSide(
+  current: BaseCurrentLinks,
+  incoming: { slId?: string; bscId?: string },
+): "sportlots" | "bsc" | null {
+  if (incoming.slId !== undefined && current.slId !== undefined && incoming.slId !== current.slId) return "sportlots";
+  if (incoming.bscId !== undefined && current.bscId !== undefined && incoming.bscId !== current.bscId) return "bsc";
+  return null;
+}
 
 /**
  * NEO-708 — true when a confirm would change nothing: something is picked,

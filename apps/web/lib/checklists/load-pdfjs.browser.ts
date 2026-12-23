@@ -26,7 +26,9 @@ export async function loadPdfjs(): Promise<PdfjsModule> {
  */
 export const browserChecklistReaders: ChecklistFileReaders = {
   readPdf: async (bytes) => {
-    const [{ readPdfLines }, pdfjs] = await Promise.all([import("./read-pdf-lines"), loadPdfjs()]);
-    return readPdfLines(bytes, { pdfjs });
+    // The loader goes in as a function: `readPdfLines` awaits it inside its
+    // own try and timer, so a failed chunk load reads as "malformed".
+    const { readPdfLines } = await import("./read-pdf-lines");
+    return readPdfLines(bytes, { pdfjs: loadPdfjs });
   },
 };

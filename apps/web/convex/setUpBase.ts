@@ -19,8 +19,12 @@
  *  - D5 "Ports move code, they never re-derive it": the lists, scores and pre-picks are the picker's
  *    own functions; the write is the form's own call.
  *  - D7 "The agent never replaces or removes a checklist, re-maps a mapped Base, deletes rows, or
- *    detaches links": a mapped Base (`baseIsMapped`, the wizard's rule) is refused here and again
- *    inside the mutation (`refuseIfMapped`, B5), where it cannot race.
+ *    detaches links", as Jason's invariant 5 has it (only the operator detaches): a marketplace side
+ *    whose slot already holds an id is never given a different one. It is refused here against the
+ *    Base's current links and again inside the mutation (`refuseReplacingLinks`, B5), where it cannot
+ *    race. Filling an empty side and linking checklist sections are allowed on a mapped Base: the
+ *    wizard skips Map Base once the variant-type sync has mapped the Base, so a pasted checklist's
+ *    sections would otherwise never be linked.
  *  - B4 "No marketplace id in any MCP input, output or new public return: options carry opaque
  *    handles (`h_` + 12 hex of SHA-256 over setId, side and id), and a save re-fetches (the fetch
  *    cache answers) and resolves each handle against that list; an unknown handle is refused."
@@ -37,8 +41,8 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { pausedPlatforms } from "./marketplacePause";
-import { BASE_ALREADY_MAPPED, readSelectorOptionRows } from "./selectorOptions";
-import { primaryId, slotEntries, slotFacet, slotIds } from "./platformSlots";
+import { BASE_LINK_REPLACE_REFUSED, readSelectorOptionRows } from "./selectorOptions";
+import { slotIds } from "./platformSlots";
 import type { SlotBearingRow } from "./platformSlots";
 import { baseIsMapped, variantTypeOfKind } from "./lib/setUpFacts";
 import { HANDLE_SHAPE, optionHandle, type HandleSide } from "./lib/optionHandles";
@@ -52,7 +56,9 @@ import {
 } from "./lib/baseSetPicks";
 import {
   LIKELY_MATCH_SCORE,
+  baseCurrentLinksOf,
   picksUnchanged,
+  replacedLinkSide,
   preselectedChecklistKeys,
   sameKeys,
   type BaseChecklistSection,
@@ -67,7 +73,7 @@ import { MAX_SECTIONS } from "./lib/publishedChecklistSections";
 
 // ---------------------------------------------------------------------------
 // Sentences. The first four are `BaseMappingForm`'s own (kept in step by hand: the form holds them
-// as private constants); the rest are new, for the agent, DRAFT copy pending sign-off.
+// as private constants); the rest are new, for the agent.
 // ---------------------------------------------------------------------------
 
 /** `BaseMappingForm` SYNC_FAILED_PREFIX. */
@@ -84,9 +90,9 @@ export const NO_BASE_MESSAGE = "This set has no Base yet.";
 /** `BaseStep`'s footer reason when nothing is picked. */
 export const PICK_A_SET_MESSAGE = "Pick a set to go on.";
 
-/** D7: a mapped Base is the operator's to change. */
-export const BASE_MAPPED_MESSAGE =
-  "This Base is already mapped, and changing a mapped Base is for the operator. Open Map Base in the app to change it.";
+/** Invariant 5: a link the Base holds is the operator's to change, on the Set Up screen. */
+export const baseLinkedMessage = (side: Side): string =>
+  `This Base is already linked on ${side === "bsc" ? "BuySportsCards" : "SportLots"}, and only the operator can change it. Open Map Base on the Set Up screen to change it.`;
 export const NOT_A_SET_MESSAGE = "Map Base is for a set. Pick the set, then map its Base.";
 export const UNKNOWN_HANDLE_MESSAGE =
   "That choice isn't on the list any more. Ask for the Base options again and pick from them.";
@@ -137,7 +143,7 @@ const sectionValidator = v.object({
 const optionsResultValidator = v.union(
   v.object({
     ok: v.literal(true),
-    /** The Base is mapped on every marketplace that is not paused: `map` refuses it (D7). */
+    /** The Base is mapped on every marketplace that is not paused: `map` still links checklist sections, and fills an empty side, but never replaces a link. */
     mapped: v.boolean(),
     sportlots: v.array(optionValidator),
     bsc: v.array(optionValidator),
@@ -228,19 +234,11 @@ async function baseFactsOf(ctx: ActionCtx, setId: Id<"selectorOptions">): Promis
   const setListing: PlatformItem | undefined =
     setListingSlug && setNameValue ? { value: setNameValue, platformValue: setListingSlug } : undefined;
 
-  // What the Base holds now, by marketplace id: the SportLots primary, and the BSC slot a confirm
-  // refreshes in place (the setName slot, else a row written before facets existed, its untagged one).
-  const slotRow = row as unknown as SlotBearingRow;
-  const bscSlots = slotEntries(slotRow, "bsc");
-  const bscSlot =
-    bscSlots.find((e) => slotFacet(slotRow, "bsc", e.slot) === "setName") ??
-    bscSlots.find((e) => slotFacet(slotRow, "bsc", e.slot) === undefined);
-
   return {
     baseId,
     row,
     mapped: baseIsMapped(row, [...pausedPlatforms()]),
-    currentLinks: { slId: primaryId(slotRow, "sportlots"), bscId: bscSlot?.id },
+    currentLinks: baseCurrentLinksOf(row as unknown as SlotBearingRow),
     setName: setNameValue,
     manufacturer: valueOf("manufacturer") ?? "",
     setListing,
@@ -414,6 +412,14 @@ function errorCode(e: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/** The `data.side` of a `BASE_LINK_REPLACE_REFUSED` refusal. */
+function errorSide(e: unknown): Side | null {
+  if (!(e instanceof ConvexError)) return null;
+  const data: unknown = e.data;
+  const side = typeof data === "object" && data !== null ? (data as { side?: unknown }).side : undefined;
+  return side === "bsc" || side === "sportlots" ? side : null;
+}
+
 export const map = action({
   args: {
     setId: v.id("selectorOptions"),
@@ -437,9 +443,6 @@ export const map = action({
 
     const facts = await baseFactsOf(ctx, args.setId);
     if ("ok" in facts) return facts;
-    // D7, early (the write asks again, in its own transaction).
-    if (facts.mapped) return refuse(BASE_MAPPED_MESSAGE);
-
     // B4: resolve each handle against a fresh list of this set's options.
     const lists = await baseListsOf(ctx, args.setId, facts);
     if ("ok" in lists) return lists;
@@ -455,6 +458,10 @@ export const map = action({
       if (at < 0) return refuse(UNKNOWN_HANDLE_MESSAGE);
       bsc = lists.bsc[at].item;
     }
+    // Invariant 5, early (the write asks again, in its own transaction): a side that holds a link is
+    // never given a different one. Filling an empty side, the same pick again and sections alone pass.
+    const replaced = replacedLinkSide(facts.currentLinks, { slId: sl?.platformValue, bscId: bsc?.platformValue });
+    if (replaced) return refuse(baseLinkedMessage(replaced));
     // S5: a section must be one this Base's own list offered; a list the picker never showed
     // (`checklist` null) is never written, because its links are unknown.
     const keys = args.sectionKeys;
@@ -494,13 +501,13 @@ export const map = action({
             ...(bsc?.value ? { bscLabel: bsc.value } : {}),
             ...(checklistSectionKeys !== undefined ? { checklistSectionKeys } : {}),
             baseVersion: facts.row.lastUpdated,
-            refuseIfMapped: true,
+            refuseReplacingLinks: true,
           });
           wrote = true;
         } catch (e) {
           const code = errorCode(e);
           if (code === "BASE_MAPPING_STALE") return refuse(STALE_MESSAGE);
-          if (code === BASE_ALREADY_MAPPED) return refuse(BASE_MAPPED_MESSAGE);
+          if (code === BASE_LINK_REPLACE_REFUSED) return refuse(baseLinkedMessage(errorSide(e) ?? "sportlots"));
           return refuse(WRITE_FAILED_MESSAGE);
         }
       }

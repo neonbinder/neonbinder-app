@@ -192,6 +192,30 @@ describe("readPdfLines — with pdf.js stood in", () => {
     expect(slow.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses as malformed, and does not throw, when the pdf.js loader rejects", async () => {
+    const loader = vi.fn(async () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    expect(await readPdfLines(new Uint8Array(1), { pdfjs: loader })).toEqual({ ok: false, reason: "malformed" });
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("awaits a pdf.js loader inside the time limit: a loader that never answers is refused as malformed", async () => {
+    const loader = () => new Promise<never>(() => undefined);
+    expect(await readPdfLines(new Uint8Array(1), { pdfjs: loader, timeoutMs: 30 })).toEqual({
+      ok: false,
+      reason: "malformed",
+    });
+  });
+
+  it("reads through a loader the same as through the module", async () => {
+    const page = { getTextContent: async () => ({ items: [item("1", 53, 700), item("Shohei Ohtani", 132.6, 700)] }) };
+    const fake = fakePdfjs({ numPages: 1, getPage: async () => page });
+    const viaModule = await readPdfLines(new Uint8Array([1]), { pdfjs: fake.pdfjs });
+    const viaLoader = await readPdfLines(new Uint8Array([1]), { pdfjs: async () => fake.pdfjs });
+    expect(viaLoader).toEqual(viaModule);
+  });
+
   it("groups only the first 50,000 items of a page and stops reading there", async () => {
     expect(PDF_MAX_PAGE_ITEMS).toBe(50_000);
     // One item per line, top to bottom, and more of them than the cap.

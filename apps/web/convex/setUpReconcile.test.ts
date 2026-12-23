@@ -14,6 +14,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { HANDLE_SHAPE } from "./lib/optionHandles";
+import { BSC_BATCH, SL_COUNT_BATCH, SL_FIRST_PAGE_BATCH } from "./lib/baseMatchProbeRun";
 import { RECONCILE_UNLINK_REFUSED } from "./setReconciliation";
 import {
   ACCEPT_NEEDS_OPEN_MESSAGE,
@@ -25,6 +26,7 @@ import {
   NOT_A_SET_MESSAGE,
   NO_CHANGE_MESSAGE,
   NO_PLACEMENT_MESSAGE,
+  PARTLY_SAVED_MESSAGE,
   SAVED_SET_MESSAGE,
   TOO_MANY_ACTIONS_MESSAGE,
   UNKNOWN_HANDLE_MESSAGE,
@@ -72,6 +74,74 @@ vi.mock("./setReconciliation", async (importOriginal) => {
   };
 });
 
+/**
+ * NEO-325: the Base check's marketplace probes are faked the same way. `signature` is what the saved Base reads
+ * as (`noBase`: the check is off, as for a set with no usable Base); `bsc` / `sl` answer per marketplace id.
+ */
+const probe = vi.hoisted(() => ({
+  signature: { status: "noBase" } as unknown,
+  /** id -> the set's non-variation card count and first card. */
+  sets: new Map<string, { count: number; first: { cardNumber: string; cardName: string; players: string[] } }>(),
+  /** id -> a failure kind (the probe could not answer). */
+  failed: new Map<string, string>(),
+  calls: { signature: 0, bsc: [] as string[][], slFirst: [] as string[][], slCount: [] as string[][] },
+}));
+
+vi.mock("./baseMatchProbe", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./baseMatchProbe")>();
+  const { action, query } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  const answer = (id: string) => {
+    const kind = probe.failed.get(id);
+    if (kind) return { id, status: "failed" as const, kind };
+    const set = probe.sets.get(id);
+    return set ? { id, status: "ok" as const, ...set } : { id, status: "failed" as const, kind: "unknown" };
+  };
+  return {
+    ...actual,
+    getBaseSignatureForVariantType: query({
+      args: { variantTypeId: v.any() },
+      returns: v.any(),
+      handler: async () => {
+        probe.calls.signature++;
+        return probe.signature;
+      },
+    }),
+    probeBscSets: action({
+      args: { variantTypeId: v.any(), variantNameIds: v.array(v.string()), waitKey: v.optional(v.string()) },
+      returns: v.any(),
+      handler: async (_ctx, args) => {
+        probe.calls.bsc.push(args.variantNameIds);
+        return args.variantNameIds.map(answer);
+      },
+    }),
+  };
+});
+
+/** SportLots' own pages are the other marketplace call: `probeSlListcardsBatch` answers per id from `probe.sets`. */
+vi.mock("./adapters/sportlots", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./adapters/sportlots")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    probeSlListcardsBatch: internalAction({
+      args: { setIds: v.array(v.string()), mode: v.union(v.literal("firstPage"), v.literal("count")), cacheSetId: v.optional(v.any()) },
+      returns: v.any(),
+      handler: async (_ctx, args) => {
+        (args.mode === "firstPage" ? probe.calls.slFirst : probe.calls.slCount).push(args.setIds);
+        return args.setIds.map((id) => {
+          const kind = probe.failed.get(id);
+          if (kind) return { id, status: "failed", kind };
+          const set = probe.sets.get(id);
+          if (!set) return { id, status: "failed", kind: "unknown" };
+          return { id, status: "ok", first: set.first, rows: set.count, nonVariationRows: set.count, pages: 1 };
+        });
+      },
+    }),
+  };
+});
+
 type T = ReturnType<typeof convexTest>;
 type SO = Id<"selectorOptions">;
 type Item = { value: string; platformValue: string };
@@ -81,8 +151,8 @@ const IDS = {
   bscRefractor: "bsc-id-refractor-7731",
   bscGold: "bsc-id-gold-7732",
   bscPurple: "bsc-id-purple-7733",
-  slRefractor: "sl-id-refractor-5521",
-  slPurple: "sl-id-purple-5522",
+  slRefractor: "9005521001",
+  slPurple: "9005522002",
 };
 const BSC_REFRACTOR: Item = { value: "Refractor", platformValue: IDS.bscRefractor };
 const BSC_GOLD: Item = { value: "Gold", platformValue: IDS.bscGold };
@@ -176,6 +246,10 @@ const rowsUnder = (t: T, parentId: SO) =>
 const everything = (t: T) => t.run(async (ctx) => ctx.db.query("selectorOptions").collect());
 
 beforeEach(() => {
+  probe.signature = { status: "noBase" };
+  probe.sets = new Map();
+  probe.failed = new Map();
+  probe.calls = { signature: 0, bsc: [], slFirst: [], slCount: [] };
   fake.result = ONE_SIDED();
   fake.calls = [];
   fake.throws = false;
@@ -512,7 +586,8 @@ describe("save: actions", () => {
       { index: 0, message: UNKNOWN_SET_MESSAGE },
       { index: 1, message: UNKNOWN_SET_MESSAGE },
       { index: 2, message: EMPTY_TITLE_MESSAGE },
-      { index: 3, message: NO_CHANGE_MESSAGE },
+      // The item is a link the set already holds, not a Pending row: the dialog never drags it (S1).
+      { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
     ]);
   });
 
@@ -812,5 +887,357 @@ describe("save: placement (Parallels, with an Insert type)", () => {
     });
     if (!refused.ok) throw new Error(refused.message);
     expect(refused.refusals).toEqual([{ index: 0, message: NO_PLACEMENT_MESSAGE }]);
+  });
+});
+
+describe("save: only what the dialog offers is replayed (S1)", () => {
+  /** Refractor is saved (both ids); Gold (BSC) and Purple (SL) are pending. */
+  async function savedPair(t: T) {
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    await save(t, w.set, { actions: [] });
+    const d = dialogOf(await callOptions(t, w.set));
+    return { w, d, saved: d.sets.find((s) => s.title === "Refractor")! };
+  }
+
+  test("a link a saved set holds is not a Pending row: PROMOTE_SOLO of it, and ATTACH of it onto another set, are refused", async () => {
+    const t = convexTest(schema, modules);
+    const { w, d, saved } = await savedPair(t);
+    const held = { source: "sportlots", handle: saved.links.sportlots[0].handle };
+    const gold = { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") };
+    const before = await everything(t);
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_SOLO", item: held },
+        { type: "PROMOTE_SOLO", item: gold },
+        { type: "ATTACH", set: { newSet: 1 }, item: held },
+        { type: "PROMOTE_PAIR", a: held, b: gold },
+        { type: "PROMOTE_GROUP", items: [held, gold] },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([
+      { index: 0, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 2, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 4, message: UNKNOWN_HANDLE_MESSAGE },
+    ]);
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("PROMOTE_SOLO_MANY and ATTACH take only Pending items too; an item an earlier action moved is gone from Pending", async () => {
+    const t = convexTest(schema, modules);
+    const { w, d, saved } = await savedPair(t);
+    const gold = handleOfName(d.pending.bsc, "Gold");
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "PROMOTE_SOLO_MANY", source: "sportlots", handles: [saved.links.sportlots[0].handle] },
+        { type: "ATTACH", set: { handle: saved.handle }, item: { source: "sportlots", handle: saved.links.sportlots[0].handle } },
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: gold } },
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: gold } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([
+      { index: 0, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 1, message: UNKNOWN_HANDLE_MESSAGE },
+      { index: 3, message: UNKNOWN_HANDLE_MESSAGE },
+    ]);
+  });
+
+  test("DETACH of an item the named set does not hold changes nothing and is said so", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set));
+    const out = await save(t, w.set, {
+      dryRun: true,
+      actions: [
+        { type: "DETACH", set: { handle: d.sets[0].handle }, item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: NO_CHANGE_MESSAGE }]);
+  });
+
+  test("a twin the dialog never lists gets no handle, and nothing resolves to one", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    // Two BSC sets share a name; both ids are in the fetch's full lists, one is already a Ready pair's link and
+    // the other id is named only as a twin, listed nowhere else.
+    fake.result = raw({
+      ...TWO_SIDED(),
+      twinIds: { bsc: [IDS.bscRefractor, "bsc-id-twin-only-9"], sportlots: ["sl-id-twin-only-9"] },
+    });
+    const out = await callOptions(t, w.set);
+    const d = dialogOf(out);
+    // Only the twin the dialog holds (Refractor's own link) has a handle; the twin-only ids have none.
+    expect(d.twins.bsc).toHaveLength(1);
+    expect(d.twins.sportlots).toHaveLength(0);
+    expect(d.twins.bsc[0]).toBe(d.sets[0].links.bsc[0].handle);
+    // And no handle the agent could invent resolves to a twin-only id.
+    const { optionHandle } = await import("./lib/optionHandles");
+    const forged = await optionHandle(String(w.set), "reconcileBsc", `${w.inserts}|bsc-id-twin-only-9`);
+    const refused = await save(t, w.set, {
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: forged } }],
+    });
+    if (!refused.ok) throw new Error(refused.message);
+    expect(refused.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: UNKNOWN_HANDLE_MESSAGE }]);
+  });
+
+  test("no output carries a raw marketplace id: options, preview and save, refusals included", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    fake.result = raw({ ...TWO_SIDED(), twinIds: { bsc: [IDS.bscRefractor, "bsc-id-twin-only-9"], sportlots: [] } });
+    const opened = await callOptions(t, w.set);
+    const d = dialogOf(opened);
+    const actions = [
+      { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+      { type: "PROMOTE_SOLO", item: { source: "sportlots", handle: handleOfName(d.pending.sportlots, "Topps Chrome Purple") } },
+      { type: "PROMOTE_SOLO", item: { source: "bsc", handle: "h_0123456789ab" } },
+    ];
+    const preview = await save(t, w.set, { dryRun: true, actions });
+    const refused = await save(t, w.set, { actions });
+    const saved = await save(t, w.set, { actions: actions.slice(0, 2) });
+    for (const out of [opened, preview, refused, saved]) {
+      const text = JSON.stringify(out);
+      for (const id of [...Object.values(IDS), "bsc-id-twin-only-9"]) expect(text).not.toContain(id);
+    }
+    expect(saved).toMatchObject({ ok: true, wrote: true });
+  });
+});
+
+describe("save: a would-unlink is found before the placed sets are committed (S3)", () => {
+  /** Parallels saved from a one-sided fetch (Refractor, Gold); then the marketplace stops listing Gold. */
+  async function goldGoneWithPending(t: T) {
+    const w = await seed(t, { parallelType: true });
+    fake.result = ONE_SIDED([BSC_REFRACTOR, BSC_GOLD]);
+    await save(t, w.set, { which: "parallels", accept: true });
+    fake.result = raw({
+      bscOptions: [BSC_REFRACTOR, BSC_PURPLE],
+      slOptions: [SL_PURPLE],
+      unmatchedBsc: [BSC_REFRACTOR, BSC_PURPLE],
+      unmatchedSl: [SL_PURPLE],
+    });
+    return w;
+  }
+
+  const placeActions = (d: ReturnType<typeof dialogOf>) => [
+    { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Purple") } },
+    { type: "PLACE", set: { newSet: 1 }, placement: { kind: "newInsert" } },
+  ];
+
+  test("PLACE plus a stale id: the save is refused with nothing committed, not 'Nothing was saved' after a placed commit", async () => {
+    const t = convexTest(schema, modules);
+    const w = await goldGoneWithPending(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const before = await everything(t);
+    const out = await save(t, w.set, { which: "parallels", actions: placeActions(d) });
+    expect(out).toEqual({ ok: false, message: `Nothing was saved. ${UNLINK_REFUSED_MESSAGE}` });
+    // The placed insert (Purple, filed under Inserts) was never committed.
+    expect(await everything(t)).toEqual(before);
+    expect(await rowsUnder(t, w.inserts)).toEqual([]);
+  });
+
+  test("a dry run reports the same refusal, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await goldGoneWithPending(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const before = await everything(t);
+    const out = await save(t, w.set, { which: "parallels", dryRun: true, actions: placeActions(d) });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([{ index: undefined, message: UNLINK_REFUSED_MESSAGE }]);
+    expect(out.message).toBe("Would refuse: 1 thing to fix.");
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("with nothing stale, the same placement saves, and the partly-saved sentence is never used", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { parallelType: true });
+    fake.result = TWO_SIDED();
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const out = await save(t, w.set, {
+      which: "parallels",
+      actions: [
+        { type: "PROMOTE_SOLO", item: { source: "bsc", handle: handleOfName(d.pending.bsc, "Gold") } },
+        { type: "PLACE", set: { newSet: 1 }, placement: { kind: "newInsert" } },
+      ],
+    });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.message).not.toBe(PARTLY_SAVED_MESSAGE);
+    expect(out).toMatchObject({ wrote: true, kind: "confirmed" });
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value)).toEqual(["Gold"]);
+  });
+
+  test("storeReconciledOptions with unlinkCheckOnly never writes: UNLINK_REFUSED when stale, CHECKED when not", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    await save(t, w.set, { accept: true });
+    const before = await everything(t);
+    const call = (returned: string[]) =>
+      asAdmin(t)
+        .mutation(api.setReconciliation.storeReconciledOptions, {
+          level: "insert",
+          parentId: w.inserts,
+          reconciledItems: [
+            { value: "Refractor", platformData: { bsc: [IDS.bscRefractor] }, metadata: undefined },
+            { value: "Purple", platformData: { bsc: [IDS.bscPurple] }, metadata: undefined },
+          ],
+          coveredSides: ["bsc", "sportlots"],
+          returnedIds: { bsc: returned, sportlots: [] },
+          refuseUnlink: true,
+          unlinkCheckOnly: true,
+        })
+        .catch((e: unknown) => (e as ConvexError<{ code: string }>).data.code);
+    expect(await call([IDS.bscRefractor, IDS.bscPurple])).toBe("RECONCILE_UNLINK_REFUSED");
+    expect(await call([IDS.bscRefractor, IDS.bscPurple, IDS.bscGold])).toBe("RECONCILE_UNLINK_CHECKED");
+    expect(await everything(t)).toEqual(before);
+  });
+});
+
+describe("Reconcile Parallels: the Base check (NEO-325)", () => {
+  const FIRST = { cardNumber: "1", cardName: "Mike Trout", players: ["Mike Trout"] };
+  const SIGNATURE = {
+    status: "ok",
+    baseId: "base1",
+    baseName: "Base",
+    first: { cardNumber: "1", cardName: "Mike Trout", namesOnCard: ["Mike Trout"], isTeamCard: false },
+    perSide: { bsc: 100, sportlots: 100 },
+    cards: [],
+  };
+
+  /** Gold (BSC) matches the Base; Purple (BSC) is a different product; SL Purple matches. */
+  async function world(t: T) {
+    const w = await seed(t, { parallelType: true });
+    fake.result = raw({
+      bscOptions: [BSC_GOLD, BSC_PURPLE],
+      slOptions: [SL_PURPLE, SL_REFRACTOR],
+      unmatchedBsc: [BSC_GOLD, BSC_PURPLE],
+      unmatchedSl: [SL_PURPLE, SL_REFRACTOR],
+    });
+    probe.signature = SIGNATURE;
+    probe.sets.set(IDS.bscGold, { count: 100, first: FIRST });
+    probe.sets.set(IDS.bscPurple, { count: 40, first: { cardNumber: "7", cardName: "Other Player", players: ["Other Player"] } });
+    probe.sets.set(IDS.slPurple, { count: 100, first: FIRST });
+    probe.sets.set(IDS.slRefractor, { count: 12, first: { cardNumber: "9", cardName: "Third Player", players: ["Third Player"] } });
+    return w;
+  }
+
+  test("each pending marketplace set carries the dialog's verdict and reason; the mismatches are set aside, not listed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    expect(d.pending.bsc.map((i) => [i.name, i.baseCheck?.verdict])).toEqual([["Gold", "match"]]);
+    expect(d.pending.sportlots.map((i) => [i.name, i.baseCheck?.verdict])).toEqual([["Topps Chrome Purple", "match"]]);
+    expect(d.setAside?.bsc.map((i) => [i.name, i.baseCheck?.verdict])).toEqual([["Purple", "mismatch"]]);
+    expect(d.setAside?.sportlots.map((i) => [i.name, i.baseCheck?.verdict])).toEqual([["Topps Chrome Refractor", "mismatch"]]);
+    // The reason is the dialog's own sentence for it.
+    const { BASE_MATCH_COPY } = await import("../lib/cards/base-match");
+    expect(d.setAside?.bsc[0].baseCheck?.reason).toContain(BASE_MATCH_COPY.mismatch("", "").slice(0, 6));
+    expect(d.setAside?.bsc[0].baseCheck?.reason).toMatch(/Other Player/);
+  });
+
+  test("the verdicts equal the dialog's: the same data judged by lib/cards/base-match.ts", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const { judgeAgainstBase } = await import("../lib/cards/base-match");
+    const sig = SIGNATURE as Parameters<typeof judgeAgainstBase>[0];
+    const bscMismatch = judgeAgainstBase(sig, "bsc", { status: "ok", first: { cardNumber: "7", cardName: "Other Player", players: ["Other Player"] }, count: 40 });
+    const slMismatch = judgeAgainstBase(sig, "sportlots", { status: "ok", first: { cardNumber: "9", cardName: "Third Player", players: ["Third Player"] } });
+    expect(d.setAside?.bsc[0].baseCheck).toEqual(bscMismatch);
+    expect(d.setAside?.sportlots[0].baseCheck).toEqual(slMismatch);
+    expect(d.pending.bsc[0].baseCheck).toEqual(judgeAgainstBase(sig, "bsc", { status: "ok", first: FIRST, count: 100 }));
+  });
+
+  test("a set that could not be probed is unverifiable and stays listed, never a mismatch", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    probe.failed.set(IDS.bscPurple, "timeout");
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    expect(d.pending.bsc.map((i) => [i.name, i.baseCheck?.verdict]).sort()).toEqual([
+      ["Gold", "match"],
+      ["Purple", "unverifiable"],
+    ]);
+    expect(d.setAside?.bsc).toEqual([]);
+  });
+
+  test("the check is off for Inserts, and off when the Base gives nothing to check against: nothing set aside, no probe", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const inserts = dialogOf(await callOptions(t, w.set, "inserts"));
+    expect(inserts.setAside).toBeUndefined();
+    expect(inserts.pending.bsc.every((i) => i.baseCheck === undefined)).toBe(true);
+    expect([probe.calls.bsc, probe.calls.slFirst, probe.calls.slCount]).toEqual([[], [], []]);
+    probe.signature = { status: "noBase" };
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    expect(d.setAside).toBeUndefined();
+    expect(d.pending.bsc.map((i) => i.name).sort()).toEqual(["Gold", "Purple"]);
+    expect(d.pending.bsc.every((i) => i.baseCheck === undefined)).toBe(true);
+    expect([probe.calls.bsc, probe.calls.slFirst, probe.calls.slCount]).toEqual([[], [], []]);
+  });
+
+  test("batches as the dialog's queue does, and counts only the SportLots sets whose first card agreed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    await callOptions(t, w.set, "parallels");
+    // 2 BSC ids in one batch of at most 4; 2 SportLots ids in one first-page call of at most 32.
+    expect(BSC_BATCH).toBe(4);
+    expect(SL_FIRST_PAGE_BATCH).toBe(32);
+    expect(SL_COUNT_BATCH).toBe(8);
+    expect(probe.calls.bsc.map((b) => b.sort())).toEqual([[IDS.bscGold, IDS.bscPurple].sort()]);
+    expect(probe.calls.slFirst.map((b) => b.sort())).toEqual([[IDS.slPurple, IDS.slRefractor].sort()]);
+    // Only the SportLots set whose first card matched is counted (a wrong first card costs no count).
+    expect(probe.calls.slCount).toEqual([[IDS.slPurple]]);
+  });
+
+  test("Keep all (PROMOTE_SOLO_MANY) leaves out the set-aside rows; a single PROMOTE_SOLO of one is still allowed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    const gold = d.pending.bsc[0].handle;
+    const purple = d.setAside!.bsc[0].handle;
+    const keepAll = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO_MANY", source: "bsc", handles: [gold, purple] }],
+    });
+    if (!keepAll.ok) throw new Error(keepAll.message);
+    expect(keepAll.refusals).toEqual([]);
+    expect(keepAll.sets.map((s) => s.name)).toEqual(["Gold"]);
+
+    const solo = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: purple } }],
+    });
+    if (!solo.ok) throw new Error(solo.message);
+    expect(solo.refusals).toEqual([]);
+    expect(solo.sets.map((s) => s.name)).toEqual(["Purple"]);
+
+    // Keep all of only set-aside rows changes nothing.
+    const onlyAside = await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO_MANY", source: "bsc", handles: [purple] }],
+    });
+    if (!onlyAside.ok) throw new Error(onlyAside.message);
+    expect(onlyAside.refusals.filter((r) => r.index !== undefined)).toEqual([{ index: 0, message: NO_CHANGE_MESSAGE }]);
+  });
+
+  test("a save with no Keep all makes no probe call", async () => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const d = dialogOf(await callOptions(t, w.set, "parallels"));
+    probe.calls = { signature: 0, bsc: [], slFirst: [], slCount: [] };
+    await save(t, w.set, {
+      which: "parallels",
+      dryRun: true,
+      actions: [{ type: "PROMOTE_SOLO", item: { source: "bsc", handle: d.pending.bsc[0].handle } }],
+    });
+    expect(probe.calls).toEqual({ signature: 0, bsc: [], slFirst: [], slCount: [] });
   });
 });

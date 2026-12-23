@@ -2,22 +2,40 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConvexReactClient } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import type {
-  BscProbeResult,
-  SlCountResult,
-  SlFirstPageResult,
-} from "../../convex/lib/baseMatchProbe";
+import type { BscProbeResult, SlCountResult, SlFirstPageResult } from "../../convex/lib/baseMatchProbe";
 import {
   BASE_MATCH_COPY,
   judgeAgainstBase,
-  judgeFirstCard,
-  needsCount,
   type BaseJudgement,
   type BaseMatchSide,
   type BaseSignature,
   type ObservedCard,
 } from "@/lib/cards/base-match";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
+import {
+  BSC_BATCH,
+  BSC_CALLS_PER_WAIT_KEY,
+  MAX_IN_FLIGHT_PER_SIDE,
+  SIDES,
+  SIGN_IN_JUDGEMENT,
+  SL_COUNT_BATCH,
+  SL_FIRST_PAGE_BATCH,
+  checkKey,
+  freshAnnounce,
+  nextAnnouncement,
+  settleBscBatch,
+  settleSlCountBatch,
+  settleSlFirstPageBatch,
+  wholeBatchSignedOut,
+  type AnnounceState,
+  type BaseSignatureResult,
+  type RowCheck,
+  type SideIds,
+} from "../../convex/lib/baseMatchProbeRun";
+
+// NEO-941: the probe's batching, judging and sign-in stop moved to `convex/lib/baseMatchProbeRun.ts`
+// so the MCP's Reconcile Parallels runs the same check; everything that was exported from here still is.
+export * from "../../convex/lib/baseMatchProbeRun";
 
 /**
  * NEO-325 — the Reconcile dialog's check of every pending parallel against
@@ -81,24 +99,6 @@ import { mintWaitKey } from "@/lib/marketplace/wait-key";
 /** The two calls the probe makes — a `ConvexReactClient`, as `useConvex()` returns it. */
 export type BaseMatchClient = Pick<ConvexReactClient, "query" | "action">;
 
-/** What `getBaseSignatureForVariantType` answers. Anything but `ok` means skip. */
-export type BaseSignatureResult =
-  | BaseSignature
-  | {
-      status:
-        | "notParallelType"
-        | "noBase"
-        | "manyBases"
-        | "tooManyCards";
-    }
-  | { status: "noCards"; setUpRun?: true };
-
-/** One pending set's check, as the dialog renders it. */
-export type RowCheck =
-  | { state: "queued" }
-  | { state: "checking" }
-  | ({ state: "done" } & BaseJudgement);
-
 /**
  * `off`: no check (no client, not a parallel, or a Base the server said to
  * skip) — the dialog shows no chrome at all. `loading`: the signature is
@@ -121,27 +121,6 @@ export type BaseMatchProbe = {
    */
   bscWait: { runKey: string | null; active: boolean };
 };
-
-export const checkKey = (side: BaseMatchSide, id: string) => `${side}:${id}`;
-
-/** Ids per side, in the order the column lists them. */
-export type SideIds = { bsc: readonly string[]; sportlots: readonly string[] };
-
-const SIDES: readonly BaseMatchSide[] = ["sportlots", "bsc"];
-
-/** Calls in flight per side. */
-export const MAX_IN_FLIGHT_PER_SIDE = 2;
-/** Ids per call, by step. Matches the server's bounds (`convex/lib/baseMatchProbe.ts`). */
-export const SL_FIRST_PAGE_BATCH = 32;
-export const SL_COUNT_BATCH = 8;
-export const BSC_BATCH = 4;
-/**
- * PR 451 (NEO-487) — BSC calls per wait run key. The server keeps one wait
- * row per call and `marketplaceWaits.forRun` reads at most 50 rows of a key,
- * so a long check moves to a fresh key before the reader would stop seeing
- * new calls.
- */
-export const BSC_CALLS_PER_WAIT_KEY = 40;
 
 type Stage = "first" | "count";
 
@@ -170,112 +149,6 @@ function snapshotOf(entries: Map<string, Entry>): Map<string, RowCheck> {
     );
   }
   return out;
-}
-
-/** How a set settled by a sign-in stop reads: never a mismatch. */
-const SIGN_IN_JUDGEMENT: BaseJudgement = {
-  verdict: "unverifiable",
-  reason: BASE_MATCH_COPY.unverifiableSignIn,
-};
-
-/** The failure kinds that mean "sign in again" — asking more cannot help. */
-const SIGN_IN_KINDS: ReadonlySet<string> = new Set(["signed_out", "no_sign_in"]);
-
-/** Did every id in the batch come back failed for want of a sign-in? */
-export function wholeBatchSignedOut(
-  ids: readonly string[],
-  results: readonly { id: string; status: string; kind?: string }[] | undefined,
-): boolean {
-  if (ids.length === 0) return false;
-  const got = byId(results);
-  return ids.every((id) => {
-    const r = got.get(id);
-    return r !== undefined && r.status === "failed" && SIGN_IN_KINDS.has(r.kind ?? "");
-  });
-}
-
-export type AnnounceState = {
-  started: boolean;
-  quarter: number;
-  done: boolean;
-  stoppedSaid: Set<BaseMatchSide>;
-};
-
-export const freshAnnounce = (): AnnounceState => ({
-  started: false,
-  quarter: 0,
-  done: false,
-  stoppedSaid: new Set(),
-});
-
-/**
- * The live line's next text, or null when nothing new is to be said. Moves
- * `state` forward; every milestone is said at most once per sitting.
- */
-export function nextAnnouncement({
-  state,
-  startKeys,
-  entries,
-  inScope,
-  stopped,
-}: {
-  state: AnnounceState;
-  startKeys: ReadonlySet<string>;
-  entries: ReadonlyMap<string, Pick<Entry, "status" | "judgement">>;
-  inScope: ReadonlySet<string>;
-  stopped: Record<BaseMatchSide, boolean>;
-}): string | null {
-  const parts: string[] = [];
-  for (const side of SIDES) {
-    if (stopped[side] && !state.stoppedSaid.has(side)) {
-      state.stoppedSaid.add(side);
-      parts.push(BASE_MATCH_COPY.liveStopped(side));
-    }
-  }
-  const total = startKeys.size;
-  if (total > 0 && !state.done) {
-    let accounted = 0;
-    let checked = 0;
-    let match = 0;
-    let mismatch = 0;
-    let unverifiable = 0;
-    for (const key of startKeys) {
-      const e = entries.get(key);
-      if (e?.status === "done" && e.judgement) {
-        accounted++;
-        checked++;
-        if (e.judgement.verdict === "match") match++;
-        else if (e.judgement.verdict === "mismatch") mismatch++;
-        else unverifiable++;
-      } else if (!inScope.has(key)) {
-        // Left the columns (made a set, attached) before it was checked.
-        accounted++;
-      }
-    }
-    const quarter = Math.floor((accounted * 4) / total);
-    if (!state.started) {
-      state.started = true;
-      state.quarter = quarter;
-      if (accounted < total) parts.push(BASE_MATCH_COPY.liveStart(total));
-    }
-    if (accounted >= total) {
-      state.done = true;
-      // Nothing was actually checked: no closing sentence to say.
-      if (checked > 0) {
-        parts.push(BASE_MATCH_COPY.liveDone(checked, match, mismatch, unverifiable));
-      }
-    } else if (quarter > state.quarter) {
-      state.quarter = quarter;
-      parts.push(BASE_MATCH_COPY.liveQuarter(quarter * 25));
-    }
-  }
-  return parts.length > 0 ? parts.join(" ") : null;
-}
-
-function byId<T extends { id: string }>(results: readonly T[] | undefined): Map<string, T> {
-  const map = new Map<string, T>();
-  for (const r of results ?? []) map.set(r.id, r);
-  return map;
 }
 
 /** A side-ids pair as one string, for content-keyed effects. */
@@ -461,27 +334,9 @@ export function useBaseMatchProbe({
             api.baseMatchProbe.probeBscSets,
             { variantTypeId: variantTypeIdNow, variantNameIds: ids, ...(waitKey ? { waitKey } : {}) },
           );
-          const got = byId(results);
           const signedOut = wholeBatchSignedOut(ids, results);
-          for (const e of batch) {
-            const r = got.get(e.id);
-            // `failed` (a paused marketplace answers `refused` as its kind)
-            // and `refused` (a chain that cannot scope the id) are both
-            // unverifiable, never a mismatch.
-            if (!r || r.status !== "ok") unverifiable(e);
-            else {
-              finish(
-                e,
-                judgeAgainstBase(sig, side, {
-                  status: "ok",
-                  first: r.first ?? null,
-                  // BSC's count is non-variation cards, so a set with none
-                  // is judged on that count (0); BSC's rows say nothing more.
-                  count: r.count,
-                }),
-              );
-            }
-          }
+          const settled = settleBscBatch(sig, ids, results);
+          for (const e of batch) finish(e, settled.get(e.id) ?? judgeAgainstBase(sig, side, { status: "failed" }));
           if (signedOut) stopSide(side, batch);
           return;
         }
@@ -490,36 +345,16 @@ export function useBaseMatchProbe({
             api.baseMatchProbe.probeSlFirstPage,
             { setIds: ids, variantTypeId: variantTypeIdNow },
           );
-          const got = byId(results);
           const signedOut = wholeBatchSignedOut(ids, results);
+          const settled = settleSlFirstPageBatch(sig, ids, results);
           for (const e of batch) {
-            const r = got.get(e.id);
-            if (!r || r.status !== "ok") {
-              unverifiable(e);
-              continue;
-            }
-            const first = r.first ?? null;
-            if (!r.pageHadRows) {
-              // An empty set: its count is known to be 0 without a walk.
-              finish(e, judgeAgainstBase(sig, side, { status: "ok", first, count: 0 }));
-              continue;
-            }
-            if (!first) {
-              // Rows, but every one a variation: no first card to compare,
-              // which `base-match.ts` sets aside as a first-card mismatch.
-              finish(
-                e,
-                judgeAgainstBase(sig, side, { status: "ok", first, onlyVariations: true }),
-              );
-              continue;
-            }
-            const outcome = judgeFirstCard(sig, first);
-            if (needsCount(sig, side, outcome)) {
+            const s = settled.get(e.id);
+            if (s && "count" in s) {
               e.stage = "count";
               e.status = "queued";
-              e.first = first;
+              e.first = s.count;
             } else {
-              finish(e, judgeAgainstBase(sig, side, { status: "ok", first }));
+              finish(e, s?.judgement ?? judgeAgainstBase(sig, side, { status: "failed" }));
             }
           }
           if (signedOut) stopSide(side, batch);
@@ -529,22 +364,10 @@ export function useBaseMatchProbe({
           api.baseMatchProbe.probeSlCount,
           { setIds: ids, variantTypeId: variantTypeIdNow },
         );
-        const got = byId(results);
         const signedOut = wholeBatchSignedOut(ids, results);
-        for (const e of batch) {
-          const r = got.get(e.id);
-          if (!r || r.status !== "ok") unverifiable(e);
-          else {
-            finish(
-              e,
-              judgeAgainstBase(sig, side, {
-                status: "ok",
-                first: e.first ?? null,
-                count: r.count,
-              }),
-            );
-          }
-        }
+        const firsts = new Map(batch.map((e) => [e.id, e.first] as const));
+        const settled = settleSlCountBatch(sig, ids, firsts, results);
+        for (const e of batch) finish(e, settled.get(e.id) ?? judgeAgainstBase(sig, side, { status: "failed" }));
         if (signedOut) stopSide(side, batch);
       };
 

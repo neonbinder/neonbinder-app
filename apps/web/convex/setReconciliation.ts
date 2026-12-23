@@ -2426,6 +2426,11 @@ function platformLabelMaps(
  * `{ code, total, unlinked: [{ value, side }] }` (NB names only).
  */
 export const RECONCILE_UNLINK_REFUSED = "RECONCILE_UNLINK_REFUSED";
+/**
+ * NEO-941 — what `storeReconciledOptions` throws under `unlinkCheckOnly` when the unlink pass found nothing to
+ * detach: a clean answer that is also a rollback, so the check keeps none of the inserts it made on the way.
+ */
+export const RECONCILE_UNLINK_CHECKED = "RECONCILE_UNLINK_CHECKED";
 
 /**
  * NEO-211 — additive, id-keyed store for the reconciled levels.
@@ -2534,6 +2539,13 @@ export const storeReconciledOptions = mutation({
      * nothing is written. Absent: the store behaves exactly as it always has.
      */
     refuseUnlink: v.optional(v.boolean()),
+    /**
+     * NEO-941 — a preflight for a save that stores in two steps (a placed store, then this one): run the same
+     * reads and the unlink pass, then ALWAYS throw, so nothing is written. `RECONCILE_UNLINK_REFUSED` when the
+     * pass would detach a link (needs `refuseUnlink`), `RECONCILE_UNLINK_CHECKED` when it would not. The save
+     * asks first, so a refusal arrives before the placed sets are committed.
+     */
+    unlinkCheckOnly: v.optional(v.literal(true)),
   },
   returns: v.object({
     success: v.boolean(),
@@ -3657,6 +3669,9 @@ export const storeReconciledOptions = mutation({
           .map((entry) => ({ value: entry.value, side: entry.side })),
       });
     }
+
+    // NEO-941: a preflight ends here, and the throw rolls back the inserts above.
+    if (args.unlinkCheckOnly === true) throw new ConvexError({ code: RECONCILE_UNLINK_CHECKED });
 
     // ── Write pass ────────────────────────────────────────────────────────
     //

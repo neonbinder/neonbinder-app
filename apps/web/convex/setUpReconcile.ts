@@ -51,6 +51,7 @@ import { pausedPlatforms } from "./marketplacePause";
 import { primarySlot, slotEntries, slotIds, slotLabel } from "./platformSlots";
 import { variantTypeKind } from "./variantRole";
 import { RECONCILE_UNLINK_REFUSED } from "./setReconciliation";
+import { MAX_CARD_NUMBER_PREFIX_LENGTH } from "./cardNumberPrefix";
 import { variantTypeOfKind } from "./lib/setUpFacts";
 import { optionHandle, type HandleSide } from "./lib/optionHandles";
 import { stripInvisible } from "./lib/stripInvisible";
@@ -91,6 +92,8 @@ import {
   type ReconciliationSeed,
 } from "./lib/reconcile/seedReconciliation";
 import { scopedPendingOf } from "./lib/reconcile/pendingView";
+import { checkKey, runBaseMatchCheck, type BaseSignatureResult } from "./lib/baseMatchProbeRun";
+import type { BaseJudgement } from "../lib/cards/base-match";
 import { readyTitleClashes, titleClashMessage } from "./lib/reconcile/readyTitleClashes";
 import { storeReconciledUntilDone } from "./lib/reconcile/storeReconciledUntilDone";
 import type {
@@ -104,7 +107,7 @@ import type {
 } from "./lib/reconcile/reconcileTypes";
 
 // ---------------------------------------------------------------------------
-// Sentences. Every one is DRAFT copy for the agent, pending sign-off, except the two that are the form's
+// Sentences, written for the agent, except the two that are the form's
 // own (`SYNC_FAILED_PREFIX`, "No new … to add.") and the title-clash sentences, which are the dialog's.
 // ---------------------------------------------------------------------------
 
@@ -146,7 +149,8 @@ export const MAX_ACTIONS = 200;
 export const MAX_ITEMS_PER_ACTION = 200;
 /** S5: a typed set title / card prefix is capped. */
 export const MAX_TITLE_LENGTH = 200;
-export const MAX_PREFIX_LENGTH = 40;
+/** The ONE prefix ceiling (NEO-291): the attributes panel and the dialog's store both use it. */
+export const MAX_PREFIX_LENGTH = MAX_CARD_NUMBER_PREFIX_LENGTH;
 
 // ---------------------------------------------------------------------------
 // Validators
@@ -162,10 +166,19 @@ const refusalValidator = v.object({ ok: v.literal(false), message: v.string() })
 type Refusal = { ok: false; message: string };
 const refuse = (message: string): Refusal => ({ ok: false, message });
 
+/** NEO-325: one pending marketplace set's check against the saved Base (Reconcile Parallels only). */
+const baseCheckValidator = v.object({
+  verdict: v.union(v.literal("match"), v.literal("mismatch"), v.literal("unverifiable")),
+  /** The dialog's own reason sentence for the verdict. */
+  reason: v.string(),
+});
+
 const itemOutValidator = v.object({
   /** Opaque (B4): what an action takes back. */
   handle: v.string(),
   name: v.string(),
+  /** Parallels only, a marketplace set the Base check ran on: its verdict and reason (no marketplace id in it). */
+  baseCheck: v.optional(baseCheckValidator),
   /** A checklist section only: its card count and kind. */
   rowCount: v.optional(v.number()),
   kind: v.optional(v.string()),
@@ -206,6 +219,14 @@ const dialogValidator = v.object({
     sportlots: v.array(itemOutValidator),
     checklist: v.array(itemOutValidator),
   }),
+  /**
+   * Parallels only, when the Base check ran (NEO-325, `VariantForm` `baseCheck`): the pending marketplace sets
+   * whose card count or first card disagree with the saved Base. The dialog sets them aside behind "Show N that
+   * don't match the Base" and `pending` leaves them out; each carries its reason. A handle here still works for
+   * PROMOTE_SOLO (a set-aside row is promoted by its own "Make its own set"); PROMOTE_SOLO_MANY (Keep all) leaves
+   * them out.
+   */
+  setAside: v.optional(v.object({ bsc: v.array(itemOutValidator), sportlots: v.array(itemOutValidator) })),
   /** Pending rows the default view leaves out (SportLots names that don't open with this set's; sections of the other kind). */
   notListed: v.object({ sportlots: v.number(), checklist: v.number() }),
   /** Columns the dialog hides (SportLots, while it is paused). */
@@ -529,6 +550,57 @@ async function gather(ctx: ActionCtx, setId: Id<"selectorOptions">, which: Which
 }
 
 // ---------------------------------------------------------------------------
+// The Base check (NEO-325), for Reconcile Parallels
+// ---------------------------------------------------------------------------
+
+/** Verdicts by `checkKey(side, platformValue)`; null when the check is off (not a Parallels step, or no usable Base). */
+type BaseChecks = ReadonlyMap<string, BaseJudgement> | null;
+
+/**
+ * `VariantForm` passes `baseCheck` for the PARALLEL variant type only (a parallel is the Base's checklist
+ * in another colour, an insert is not), and the dialog's probe hook then reads the Base's signature and checks
+ * each pending marketplace set against it. This is that hook's run on the server (`runBaseMatchCheck`, the same
+ * batching, judging and sign-in stop; `lib/cards/base-match.ts` decides): same calls, `api.baseMatchProbe.*`.
+ *
+ * Off (null) exactly where the dialog's check is off: not a parallel type, a signature that is not `ok` (a Base
+ * with no cards and no Set Up run included), or a call that threw. A set that could not be probed is
+ * `unverifiable`, never a mismatch, so it stays listed.
+ */
+async function baseChecksOf(
+  ctx: ActionCtx,
+  g: Gathered,
+  scope: { bsc: readonly string[]; sportlots: readonly string[] },
+): Promise<BaseChecks> {
+  if (g.variantKind !== "parallel") return null;
+  if (scope.bsc.length === 0 && scope.sportlots.length === 0) return null;
+  try {
+    let signature: BaseSignatureResult = await ctx.runQuery(api.baseMatchProbe.getBaseSignatureForVariantType, {
+      variantTypeId: g.variantTypeId,
+    });
+    // NEO-681: a Base with no cards yet, in a set with a Set Up run, is checked against the Base's cached
+    // marketplace cards; a failed call is the same `noCards`: no check.
+    if (signature.status === "noCards" && signature.setUpRun) {
+      try {
+        signature = await ctx.runAction(api.baseMatchProbe.baseSignatureFromCache, { variantTypeId: g.variantTypeId });
+      } catch {
+        // stays `noCards`
+      }
+    }
+    if (signature.status !== "ok") return null;
+    return await runBaseMatchCheck(signature, scope, {
+      probeBsc: (ids) => ctx.runAction(api.baseMatchProbe.probeBscSets, { variantTypeId: g.variantTypeId, variantNameIds: ids }),
+      probeSlFirstPage: (ids) => ctx.runAction(api.baseMatchProbe.probeSlFirstPage, { setIds: ids, variantTypeId: g.variantTypeId }),
+      probeSlCount: (ids) => ctx.runAction(api.baseMatchProbe.probeSlCount, { setIds: ids, variantTypeId: g.variantTypeId }),
+    });
+  } catch {
+    return null;
+  }
+}
+
+const isSetAside = (checks: BaseChecks, source: SourceKey, platformValue: string): boolean =>
+  checks?.get(checkKey(source as "bsc" | "sportlots", platformValue))?.verdict === "mismatch";
+
+// ---------------------------------------------------------------------------
 // The dialog, as `VariantForm` hands it to `ReconciliationModal`
 // ---------------------------------------------------------------------------
 
@@ -605,6 +677,17 @@ function scopedPendingFor(g: Gathered, d: DialogProps, state: ReconciliationStat
   });
 }
 
+/** The Base check over what the dialog's columns list before any search (`probeScope` in the dialog). */
+function baseChecksOfDialog(ctx: ActionCtx, g: Gathered, d: DialogProps, showAll: boolean): Promise<BaseChecks> {
+  if (g.variantKind !== "parallel") return Promise.resolve(null);
+  const scoped = scopedPendingFor(g, d, d.seed.state, showAll);
+  const hidden = g.hiddenSources;
+  return baseChecksOf(ctx, g, {
+    bsc: hidden.includes("bsc") ? [] : scoped.bsc.map((i) => i.platformValue),
+    sportlots: hidden.includes("sportlots") ? [] : scoped.sportlots.map((i) => i.platformValue),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Handles
 // ---------------------------------------------------------------------------
@@ -655,10 +738,8 @@ async function bookOf(g: Gathered, state: ReconciliationState, slCandidates: SlC
     await add("bsc", group.bsc);
     for (const c of group.candidates) await add("sportlots", c.sl);
   }
-  // Twin ids name sets of the fetch's full lists: handled too, so they can be listed.
-  for (const side of ["bsc", "sportlots"] as const) {
-    for (const id of g.result.twinIds?.[side] ?? []) await add(side, { value: id, platformValue: id });
-  }
+  // Twin ids are NOT added: a twin the lists above never held has no entry here, so it gets no handle
+  // in the options and nothing can resolve to it (S1: the replay takes only what the dialog offers).
 
   const setHandles = new Map<string, string>();
   const keysByHandle = new Map<string, string[]>();
@@ -698,6 +779,7 @@ function dialogOut(
   book: Book,
   reason: DialogOut["reason"],
   showAll: boolean,
+  checks: BaseChecks,
 ): DialogOut {
   const sectionOf = new Map((d.checklist?.sections ?? []).map((s) => [s.sectionKey, s]));
   const rowCounts = new Map<string, number>();
@@ -705,7 +787,12 @@ function dialogOut(
     for (const s of link.sections) if (s.rowCount !== undefined) rowCounts.set(s.sectionKey, s.rowCount);
   }
   const itemOut = (source: SourceKey, item: PlatformItem): ItemOut => {
-    const base: ItemOut = { handle: book.handleOf(source, item.platformValue), name: item.value };
+    const verdict = source === "checklist" ? undefined : checks?.get(checkKey(source, item.platformValue));
+    const base: ItemOut = {
+      handle: book.handleOf(source, item.platformValue),
+      name: item.value,
+      ...(verdict ? { baseCheck: { verdict: verdict.verdict, reason: verdict.reason } } : {}),
+    };
     if (source !== "checklist") return base;
     const section = sectionOf.get(item.platformValue);
     const rowCount = section?.rowCount ?? rowCounts.get(item.platformValue);
@@ -717,7 +804,16 @@ function dialogOut(
   };
   const scoped = scopedPendingFor(g, d, state, showAll);
   const hidden = g.hiddenSources;
-  const listed = (source: SourceKey) => (hidden.includes(source) ? [] : scoped[source].map((i) => itemOut(source, i)));
+  // NEO-325: the dialog lists a pending set the Base check set aside behind "Show N that don't match the Base",
+  // not in the column; `setAside` is that group, each with its reason.
+  const listed = (source: SourceKey) =>
+    hidden.includes(source)
+      ? []
+      : scoped[source].filter((i) => !isSetAside(checks, source, i.platformValue)).map((i) => itemOut(source, i));
+  const setAsideOf = (source: "bsc" | "sportlots") =>
+    hidden.includes(source)
+      ? []
+      : scoped[source].filter((i) => isSetAside(checks, source, i.platformValue)).map((i) => itemOut(source, i));
   const handlesOf = (side: "bsc" | "sportlots") =>
     (d.twinIds?.[side] ?? []).map((id) => book.handleOf(side, id)).filter((h) => h !== "");
   return {
@@ -737,6 +833,7 @@ function dialogOut(
       },
     })),
     pending: { bsc: listed("bsc"), sportlots: listed("sportlots"), checklist: listed("checklist") },
+    ...(checks ? { setAside: { bsc: setAsideOf("bsc"), sportlots: setAsideOf("sportlots") } } : {}),
     notListed: {
       sportlots: hidden.includes("sportlots") ? 0 : state.pending.sportlots.length - scoped.sportlots.length,
       checklist: state.pending.checklist.length - scoped.checklist.length,
@@ -809,7 +906,8 @@ export const options = action({
     if (plan.kind === "open") {
       const d = dialogOf(g);
       const book = await bookOf(g, d.seed.state, d.slCandidates);
-      return { ok: true, which, kind: "open", dialog: dialogOut(g, d, d.seed.state, book, plan.reason, showAll) };
+      const checks = await baseChecksOfDialog(ctx, g, d, showAll);
+      return { ok: true, which, kind: "open", dialog: dialogOut(g, d, d.seed.state, book, plan.reason, showAll, checks) };
     }
 
     // plan.kind === "store": the form stores it, then (wizard, a clean store) opens the dialog on the rows.
@@ -823,7 +921,8 @@ export const options = action({
     if (stored && cleanStore) {
       const d = dialogOf(g);
       const book = await bookOf(g, d.seed.state, d.slCandidates);
-      dialog = dialogOut(g, d, d.seed.state, book, "afterStore", showAll);
+      const checks = await baseChecksOfDialog(ctx, g, d, showAll);
+      dialog = dialogOut(g, d, d.seed.state, book, "afterStore", showAll, checks);
     }
     return {
       ok: true,
@@ -873,15 +972,28 @@ function clean(text: string, max: number): string | null {
  * dispatched; an action the reducer leaves unchanged is refused, as an action the dialog's controls would
  * not have sent. A refused action is left out and the replay goes on, so every refusal is reported.
  */
-function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Action[]): Replayed {
+function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Action[], checks: BaseChecks): Replayed {
   let state = d.seed.state;
   let placements: Record<string, Placement> = {};
   const refusals: Refused[] = [];
   const made: string[] = [];
 
+  /** An item the handle names, wherever the dialog holds it (a set's link, a Pending row, a candidate). */
   const itemOf = (ref: { source: SourceKey; handle: string }): ItemRef | null => {
     const item = book.resolve(ref.source, ref.handle);
     return item ? { source: ref.source, item } : null;
+  };
+  /**
+   * S1: an item an action PULLS (pairs, groups, solos, an attach) must be in Pending now, because the
+   * dialog only drags from Pending. A Ready item, a saved set's link, a SportLots candidate that is not
+   * a Pending row, or an item an earlier action of this save already moved, is not on offer: refused
+   * with the unknown-handle sentence, like a handle that was never given.
+   */
+  const inPending = (source: SourceKey, item: PlatformItem): boolean =>
+    state.pending[source].some((p) => p.platformValue === item.platformValue);
+  const pulledOf = (ref: { source: SourceKey; handle: string }): ItemRef | null => {
+    const found = itemOf(ref);
+    return found && inPending(found.source, found.item) ? found : null;
   };
   const setKeyOf = (ref: { handle?: string; newSet?: number }): { key: string } | { error: string } => {
     if ((ref.handle === undefined) === (ref.newSet === undefined)) return { error: UNKNOWN_SET_MESSAGE };
@@ -911,37 +1023,40 @@ function replay(g: Gathered, d: DialogProps, book: Book, actions: readonly Actio
     const fail = (message: string) => void refusals.push({ index, message });
     switch (action.type) {
       case "PROMOTE_PAIR": {
-        const a = itemOf(action.a);
-        const b = itemOf(action.b);
+        const a = pulledOf(action.a);
+        const b = pulledOf(action.b);
         if (!a || !b) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "PROMOTE_PAIR", a, b });
         return;
       }
       case "PROMOTE_GROUP": {
         if (action.items.length > MAX_ITEMS_PER_ACTION) return fail(TOO_MANY_ACTIONS_MESSAGE);
-        const items = action.items.map(itemOf);
+        const items = action.items.map(pulledOf);
         if (items.some((i) => i === null)) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "PROMOTE_GROUP", items: items as ItemRef[] });
         return;
       }
       case "PROMOTE_SOLO": {
-        const it = itemOf(action.item);
+        const it = pulledOf(action.item);
         if (!it) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "PROMOTE_SOLO", source: it.source, item: it.item });
         return;
       }
       case "PROMOTE_SOLO_MANY": {
         if (action.handles.length > MAX_ITEMS_PER_ACTION) return fail(TOO_MANY_ACTIONS_MESSAGE);
-        const items = action.handles.map((h) => book.resolve(action.source, h));
+        const items = action.handles.map((h) => pulledOf({ source: action.source, handle: h })?.item);
         if (items.some((i) => i === undefined)) return fail(UNKNOWN_HANDLE_MESSAGE);
-        dispatch(index, { type: "PROMOTE_SOLO_MANY", source: action.source, items: items as PlatformItem[] });
+        // NEO-325: "Keep all" never takes a set the Base check set aside (it is promoted only by its own
+        // "Make its own set", a PROMOTE_SOLO). Every probe here has answered, so none is "still checking".
+        const keepable = (items as PlatformItem[]).filter((i) => !isSetAside(checks, action.source, i.platformValue));
+        dispatch(index, { type: "PROMOTE_SOLO_MANY", source: action.source, items: keepable });
         return;
       }
       case "ATTACH": {
         const found = setKeyOf(action.set);
         if ("error" in found) return fail(found.error);
         const key = found.key;
-        const it = itemOf(action.item);
+        const it = pulledOf(action.item);
         if (!it) return fail(UNKNOWN_HANDLE_MESSAGE);
         dispatch(index, { type: "ATTACH", key, source: it.source, item: it.item });
         return;
@@ -1069,6 +1184,27 @@ function errorCode(e: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+/**
+ * S3: would the main store take a link off a set? Asks `storeReconciledOptions` for its own unlink pass with
+ * `unlinkCheckOnly`, which always rolls back, so nothing is written either way.
+ */
+async function unlinkRefusedBy(
+  ctx: ActionCtx,
+  mainArgs: Omit<FunctionArgs<typeof api.setReconciliation.storeReconciledOptions>, "refuseUnlink" | "unlinkCheckOnly">,
+): Promise<boolean> {
+  try {
+    await ctx.runMutation(api.setReconciliation.storeReconciledOptions, {
+      ...mainArgs,
+      refuseUnlink: true,
+      unlinkCheckOnly: true,
+    });
+    return false;
+  } catch (e) {
+    // `RECONCILE_UNLINK_CHECKED` is the clean answer; any other failure is left to the real store to report.
+    return errorCode(e) === RECONCILE_UNLINK_REFUSED;
+  }
+}
+
 export const save = action({
   args: {
     setId: v.id("selectorOptions"),
@@ -1095,7 +1231,9 @@ export const save = action({
     const { plan } = g;
 
     // `refuseUnlink` (B5): the store refuses, in its own transaction, any call that would detach a link.
-    const store = (storeArgs: Omit<FunctionArgs<typeof api.setReconciliation.storeReconciledOptions>, "refuseUnlink">) =>
+    const store = (
+      storeArgs: Omit<FunctionArgs<typeof api.setReconciliation.storeReconciledOptions>, "refuseUnlink" | "unlinkCheckOnly">,
+    ) =>
       ctx.runMutation(api.setReconciliation.storeReconciledOptions, { ...storeArgs, refuseUnlink: true });
 
     // ----- accept: `VariantForm.doSync`'s own store of a one-sided fetch -----
@@ -1186,7 +1324,20 @@ export const save = action({
 
     const d = dialogOf(g);
     const book = await bookOf(g, d.seed.state, d.slCandidates);
-    const replayed = replay(g, d, book, args.actions ?? []);
+    // NEO-325: the Base check is needed only to leave set-aside rows out of a "Keep all": probe just the
+    // marketplace sets those actions name, as the dialog's check would have judged them.
+    const keepAllScope = { bsc: [] as string[], sportlots: [] as string[] };
+    for (const action of args.actions ?? []) {
+      if (action.type !== "PROMOTE_SOLO_MANY" || action.source === "checklist" || action.handles.length > MAX_ITEMS_PER_ACTION) continue;
+      for (const handle of action.handles) {
+        const item = book.resolve(action.source, handle);
+        if (item && d.seed.state.pending[action.source].some((p) => p.platformValue === item.platformValue)) {
+          keepAllScope[action.source].push(item.platformValue);
+        }
+      }
+    }
+    const checks = await baseChecksOf(ctx, g, keepAllScope);
+    const replayed = replay(g, d, book, args.actions ?? [], checks);
     const refusals: Refused[] = [...replayed.refusals];
 
     // The dialog's Save: disabled with nothing Ready, blocked while two sets would save under one name.
@@ -1213,13 +1364,37 @@ export const save = action({
     });
     const sets = setsOf(items);
 
+    // S3 (NEO-941): would the store take a link off a set? Asked BEFORE anything is committed, because a save
+    // with placed sets commits those first and would then refuse at the main store with part of it saved. The
+    // preflight runs the main store's own unlink pass and rolls everything back. A dry run reports it as a refusal.
+    let confirmPlan: ReturnType<typeof planReconcileConfirm> | undefined;
+    const covered = coveredSidesFromFetch(g.result.errors, skippedSidesOf(g.result));
+    const returnedIds = returnedIdsFromFetch(g.result);
+    if (refusals.length === 0 || dryRun) {
+      try {
+        confirmPlan = planReconcileConfirm(
+          { items },
+          { variantTypeId: g.variantTypeId, insertPlacement: g.insertPlacement, covered, returnedIds },
+        );
+      } catch {
+        confirmPlan = undefined;
+      }
+      if (confirmPlan && (dryRun || confirmPlan.placed) && confirmPlan.main.items.length > 0) {
+        const wouldUnlink = await unlinkRefusedBy(ctx, confirmPlan.main.args);
+        if (wouldUnlink) refusals.push({ index: undefined, message: UNLINK_REFUSED_MESSAGE });
+      }
+    }
+
     if (dryRun) {
       return {
         ok: true,
         dryRun,
         wrote: false,
         kind: "confirmed",
-        message: refusals.length === 0 ? `Would save ${sets.length} sets.` : `Would refuse: ${refusals.length} things to fix.`,
+        message:
+          refusals.length === 0
+            ? `Would save ${sets.length} ${sets.length === 1 ? "set" : "sets"}.`
+            : `Would refuse: ${refusals.length} ${refusals.length === 1 ? "thing" : "things"} to fix.`,
         sets,
         refusals,
         unfinished: false,
@@ -1230,15 +1405,15 @@ export const save = action({
     }
 
     // `VariantForm.handleReconciliationConfirm`, in its order.
-    const covered = coveredSidesFromFetch(g.result.errors, skippedSidesOf(g.result));
-    const returnedIds = returnedIdsFromFetch(g.result);
     const progress = { placedCommitted: false };
     try {
-      const confirmPlan = planReconcileConfirm(
-        { items },
-        { variantTypeId: g.variantTypeId, insertPlacement: g.insertPlacement, covered, returnedIds },
-      );
-      const run = await runReconcileConfirm(store, confirmPlan, progress);
+      const plannedConfirm =
+        confirmPlan ??
+        planReconcileConfirm(
+          { items },
+          { variantTypeId: g.variantTypeId, insertPlacement: g.insertPlacement, covered, returnedIds },
+        );
+      const run = await runReconcileConfirm(store, plannedConfirm, progress);
       if (run.kind === "placedUnfinished") {
         return { ok: true, dryRun, wrote: true, kind: "confirmed", message: run.message ?? UNFINISHED_MESSAGE, sets, refusals: [], unfinished: true };
       }
@@ -1248,7 +1423,7 @@ export const save = action({
         dryRun,
         wrote: true,
         kind: "confirmed",
-        message: converged ? `Saved ${sets.length} sets.` : (stored.message ?? UNFINISHED_MESSAGE),
+        message: converged ? `Saved ${sets.length} ${sets.length === 1 ? "set" : "sets"}.` : (stored.message ?? UNFINISHED_MESSAGE),
         sets,
         refusals: [],
         storedCount: stored.optionsCount,

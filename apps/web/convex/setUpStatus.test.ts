@@ -174,7 +174,33 @@ describe("setUpStatus.forSet", () => {
       ["Zeds", "parked", undefined, ["bsc", "checklist"]],
     ]);
     expect(status!.fetch.lines).toEqual([{ side: "bsc", kind: "checklist", status: "ok", label: "2024 Chrome", rowCount: 42 }]);
-    expect(status!.fetch.driver).toEqual({ listsState: "running", asks: 0, settledAsk: -1, askAgain: false, retrying: false });
+    // The run was made by a build alone: no fetch was ever asked for, so none reads as running.
+    expect(status!.fetch.driver).toEqual({ listsState: "notStarted", asks: 0, settledAsk: -1, askAgain: false, retrying: false });
+  });
+
+  test("a set never opened reads its fetch as not started; one asked for reads running, then what it settled as", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    expect((await forSet(t, w.set))!.fetch.driver).toEqual({
+      listsState: "notStarted",
+      asks: 0,
+      settledAsk: -1,
+      askAgain: false,
+      retrying: false,
+    });
+    const runId = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: STARTER_SENTINEL,
+        startedAt: 1,
+        lastActivityAt: 1,
+        fetchAsks: 0,
+        fetchListsState: "running",
+      }),
+    );
+    expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "running", asks: 0 });
+    await t.run(async (ctx) => ctx.db.patch(runId, { fetchListsState: "done", fetchSettledAsk: 0 }));
+    expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "done", settledAsk: 0 });
   });
 
   test("an expired lease reads as queued, not building", async () => {

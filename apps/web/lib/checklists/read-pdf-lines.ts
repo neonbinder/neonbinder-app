@@ -186,12 +186,14 @@ export type PdfjsModule = Pick<typeof Pdfjs, "getDocument">;
  * Read every page's lines. Never throws: a file it cannot read comes back
  * `{ ok: false, reason }`, and a read that runs past `timeoutMs` (default
  * `PDF_READ_TIMEOUT_MS`) is stopped, its task destroyed, and refused as
- * `malformed`. `pdfjs` is injected: the browser hands in
- * `load-pdfjs.browser.ts`'s module, a server or a Node probe its own.
+ * `malformed`. `pdfjs` is injected, as the module or as a loader for it: the
+ * browser hands in `load-pdfjs.browser.ts`'s `loadPdfjs` (awaited inside the
+ * read, so a failed load is refused like any other), a server or a Node probe
+ * its own module.
  */
 export async function readPdfLines(
   input: Uint8Array | ArrayBuffer,
-  options: { pdfjs: PdfjsModule; timeoutMs?: number },
+  options: { pdfjs: PdfjsModule | (() => Promise<PdfjsModule>); timeoutMs?: number },
 ): Promise<PdfRead> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (bytes.length > PDF_MAX_FILE_BYTES) return { ok: false, reason: "too-big" };
@@ -222,7 +224,9 @@ export async function readPdfLines(
 
   async function readAll(): Promise<PdfRead> {
     try {
-      const pdfjs = options.pdfjs;
+      // A loader runs here, inside the try and the timer: a chunk that fails
+      // to load is a "malformed" read, never a throw out of this function.
+      const pdfjs = typeof options.pdfjs === "function" ? await options.pdfjs() : options.pdfjs;
       if (stopped) return { ok: false, reason: "malformed" };
       task = pdfjs.getDocument({
         // pdf.js may transfer the buffer to its worker: hand it a copy.

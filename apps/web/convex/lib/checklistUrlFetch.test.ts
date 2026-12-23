@@ -117,6 +117,31 @@ describe("redirects", () => {
     expect(out.ok).toBe(true);
   });
 
+  test("a response that followed a redirect, or came from another address than the one checked, is refused unread", async () => {
+    const withUrl = (res: Response, props: { url?: string; redirected?: boolean }) => {
+      Object.defineProperty(res, "url", { value: props.url ?? "" });
+      Object.defineProperty(res, "redirected", { value: props.redirected ?? false });
+      return res;
+    };
+    const redirected = await fetchChecklistFile(OK_URL, {
+      fetchImpl: stub(() => withUrl(reply(CSV), { url: OK_URL, redirected: true })),
+      hosts: HOSTS,
+    });
+    expect(redirected).toMatchObject({ ok: false, reason: "redirects" });
+    const elsewhere = await fetchChecklistFile(OK_URL, {
+      fetchImpl: stub(() => withUrl(reply(CSV), { url: "https://evil.example.test/x.csv" })),
+      hosts: HOSTS,
+    });
+    expect(elsewhere).toMatchObject({ ok: false, reason: "redirects" });
+    // The same address (a fragment never reaches `res.url`) and a blank url both pass.
+    const same = await fetchChecklistFile(`${OK_URL}#top`, {
+      fetchImpl: stub(() => withUrl(reply(CSV), { url: OK_URL })),
+      hosts: HOSTS,
+    });
+    expect(same.ok).toBe(true);
+    expect((await fetchChecklistFile(OK_URL, { fetchImpl: stub(() => reply(CSV)), hosts: HOSTS })).ok).toBe(true);
+  });
+
   test("one hop too many is refused", async () => {
     const fetchImpl = stub(() => new Response(null, { status: 302, headers: { location: "/again.csv" } }));
     const out = await fetchChecklistFile(OK_URL, { fetchImpl, hosts: HOSTS });

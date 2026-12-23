@@ -52,7 +52,6 @@ import { userFacingMessage } from "../lib/errors/user-facing-message";
 /** `GroupStep`'s message for a set with no Insert type. */
 export const NO_INSERTS_MESSAGE = "This set has no Inserts to group parallels under.";
 export const NOT_A_SET_MESSAGE = "Group Parallels is for a set. Pick the set, then group its parallels.";
-// DRAFT copy, pending sign-off.
 export const NOTHING_ASKED_MESSAGE =
   "Say what to save: acceptSuggested to save the suggested groupings, or placements for the ones you choose.";
 export const TOO_MANY_PLACEMENTS_MESSAGE = `That's more than ${MAX_PARALLEL_GROUPING_ENTRIES} placements in one save. Save in smaller batches.`;

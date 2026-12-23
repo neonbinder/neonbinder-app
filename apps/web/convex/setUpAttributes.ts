@@ -53,7 +53,6 @@ import { userFacingMessage } from "../lib/errors/user-facing-message";
 export const GRID_PAGE_ROWS = 100;
 
 export const NOT_A_SET_MESSAGE = "Attributes are set on a set. Pick the set, then set its attributes.";
-// DRAFT copy, pending sign-off.
 export const NOT_A_ROW_MESSAGE = "That row isn't one of this set's rows. Ask for the attributes again.";
 export const DOES_NOT_APPLY_MESSAGE = "That attribute doesn't apply to that row.";
 export const TOO_MANY_CHANGES_MESSAGE = `That's more than ${MAX_ATTRIBUTE_CHANGES} changes in one save. Save in smaller batches.`;

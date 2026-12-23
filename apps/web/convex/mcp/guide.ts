@@ -85,12 +85,20 @@ be more trusted than an uploaded checklist."
      preselected sectionKeys. A side with nothing preselected, or a pick you would
      change, is for the admin unless a source or your instructions say which.
    - set_base_map links them and starts the Base's fetch: poll set_setup.
-   - Refused: a Base that is already mapped (mapped is true in the options; "This
-     Base is already mapped, and changing a mapped Base is for the operator").
-     Never re-map one. A handle that is gone ("That choice isn't on the list any
-     more"), a section the Base did not offer, nothing picked ("Pick a set to go
-     on"), a set with no Base, and a mapping that changed somewhere else meanwhile
-     ("Nothing was written"): ask for the options again.
+   - A Base the variant-type sync has already mapped (mapped is true in the
+     options) is still yours to finish when a checklist was imported: the screen
+     skips Map Base there, so nothing else links the checklist's sections, and
+     those checklist cards would be dropped. Call set_base_map with only
+     sectionKeys (the preselected ones, or the sections you judge the Base
+     uses), and no handles or the handles marked current. It writes the sections
+     and moves no marketplace link.
+   - Refused: a side that already holds a link is never given a different one
+     ("This Base is already linked on SportLots, and only the operator can change
+     it"). Never replace a link a side holds. Filling an empty side is allowed. A handle that is gone ("That choice
+     isn't on the list any more"), a section the Base did not offer, nothing
+     picked ("Pick a set to go on"), a set with no Base, and a mapping that
+     changed somewhere else meanwhile ("Nothing was written"): ask for the
+     options again.
 4. Reconcile Inserts, then Reconcile Parallels: set_reconcile_options with
    which inserts or parallels, then set_reconcile_preview, then
    set_reconcile_save. Do each of the two the set has.
@@ -107,9 +115,14 @@ be more trusted than an uploaded checklist."
      RENAME, UPDATE_METADATA and PLACE. Pair on names first; numbers confirm. Two
      items you are not sure are one set stay Pending: an item left Pending is not
      saved.
-   - The dialog's own check that a parallel's marketplace set does not belong to
-     the Base ("doesn't match the Base") is not in these answers. When a
-     marketplace set looks like another product's, leave it Pending and say so.
+   - For parallels the dialog's Base check is in the answers: each Pending
+     marketplace item carries baseCheck (verdict match, mismatch or unverifiable,
+     and the reason in the dialog's own words). A mismatch is not listed in
+     pending: it is in dialog.setAside ("doesn't match the Base"), by source.
+     PROMOTE_SOLO_MANY (Keep all) leaves the set-aside items out. A single
+     PROMOTE_SOLO of a set-aside item still works: use it only when you are sure
+     that set is a parallel of this one, and say so. An unverifiable item stays
+     listed.
    - set_reconcile_preview says what a save would store and every refusal at
      once. Preview, fix every refusal it lists, then save. An empty actions list
      saves the dialog as it opened.
@@ -156,7 +169,8 @@ Fetch and Build It
 - set_setup says where a set stands: whether it can be set up, the marketplace
   fetch and each build row's status. set_fetch and set_build only start work and
   return at once; set_setup is how you watch them. Call set_setup no faster than
-  once every 10 seconds.
+  once every 10 seconds. fetch.driver.listsState is notStarted for a set whose
+  fetch was never asked for; call set_fetch to start it.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the
