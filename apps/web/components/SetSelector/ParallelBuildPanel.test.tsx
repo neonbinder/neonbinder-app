@@ -1241,6 +1241,37 @@ describe("ParallelBuildPanel — the running count beside the heading (NEO-933)"
     expect(asked.at(-1)).toBe(150);
   });
 
+  test("the count stays up while the window after a full one is unanswered, then goes on rising", () => {
+    const answers = mockUseQuery.getMockImplementation()!;
+    // Live, `useQuery` returns undefined for a moment each time the window moves.
+    let nextWindowAnswered = false;
+    mockUseQuery.mockImplementation((ref: unknown, args: unknown) => {
+      if (
+        ref === "countParallelCardsSince" &&
+        !nextWindowAnswered &&
+        (args as { after: number }).after > 0
+      ) {
+        return undefined;
+      }
+      return answers(ref, args);
+    });
+    try {
+      savedCards = { [B_BLOCKED]: at(1, 60) };
+      const { rerender } = render(panel(buildingRun()));
+      expect(mockUseQuery).toHaveBeenLastCalledWith("countParallelCardsSince", {
+        parallelId: B_BLOCKED,
+        after: 50,
+      });
+      expect(screen.getByText("50 cards so far")).toBeTruthy();
+
+      nextWindowAnswered = true;
+      rerender(panel(buildingRun()));
+      expect(screen.getByText("60 cards so far")).toBeTruthy();
+    } finally {
+      mockUseQuery.mockImplementation(answers);
+    }
+  });
+
   test("cards the parallel already held are left out", () => {
     savedCards = { [B_BLOCKED]: [...at(1, 48), ...at(1000, 10)] };
     render(panel(buildingRun({}, 48)));
@@ -1385,5 +1416,42 @@ describe("ParallelBuildPanel — the running count beside the heading (NEO-933)"
     });
     expect(lineOf(D)?.kind).toBe("built");
     expect(result.current.run?.phase).toBe("finished");
+  });
+
+  test("a count start answered after a newer run has begun leaves the newer run's lines alone", async () => {
+    const OTHER_SOURCE = "insert-2" as unknown as Id<"selectorOptions">;
+    const OTHER_PARALLEL = "parallel-e" as unknown as Id<"selectorOptions">;
+    const otherPlan: ParallelBuildPlan = {
+      truncated: false,
+      parallels: [{ ...plan().parallels[0], _id: OTHER_PARALLEL, value: "Manga Gold" }],
+    };
+    const starts = new Map<unknown, ReturnType<typeof deferred<{ after: number }>>>();
+    mockQuery.mockImplementation(
+      (ref: unknown, args: { parallelId?: unknown; sourceId?: unknown }) => {
+        if (ref !== "getParallelCountStart") {
+          return Promise.resolve(args.sourceId === OTHER_SOURCE ? otherPlan : plan());
+        }
+        const d = deferred<{ after: number }>();
+        starts.set(args.parallelId, d);
+        return d.promise;
+      },
+    );
+    mockActionFn.mockImplementation(() => new Promise<ParallelBuildResult>(() => {}));
+    const { result } = renderHook(() => useParallelBuildRun());
+
+    act(() => {
+      void result.current.start({ id: INSERT_ID, value: "Anime" });
+    });
+    await waitFor(() => expect(starts.has(A)).toBe(true));
+    act(() => {
+      void result.current.start({ id: OTHER_SOURCE, value: "Manga" });
+    });
+    await waitFor(() => expect(starts.has(OTHER_PARALLEL)).toBe(true));
+    const newer = [{ id: OTHER_PARALLEL, value: "Manga Gold", line: { kind: "building" } }];
+    expect(result.current.run?.entries).toEqual(newer);
+
+    await act(async () => starts.get(A)!.resolve({ after: 7 }));
+    expect(result.current.run?.sourceId).toBe(OTHER_SOURCE);
+    expect(result.current.run?.entries).toEqual(newer);
   });
 });
