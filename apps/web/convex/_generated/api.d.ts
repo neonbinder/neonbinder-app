@@ -123,6 +123,7 @@ import type * as collegeSyncWrites from "../collegeSyncWrites.js";
 import type * as combinedNamesReport from "../combinedNamesReport.js";
 import type * as commonPrices from "../commonPrices.js";
 import type * as copyPhotos from "../copyPhotos.js";
+import type * as copyVersion from "../copyVersion.js";
 import type * as credentials from "../credentials.js";
 import type * as crewDesk from "../crewDesk.js";
 import type * as crons from "../crons.js";
@@ -605,6 +606,7 @@ declare const fullApi: ApiFromModules<{
   combinedNamesReport: typeof combinedNamesReport;
   commonPrices: typeof commonPrices;
   copyPhotos: typeof copyPhotos;
+  copyVersion: typeof copyVersion;
   credentials: typeof credentials;
   crewDesk: typeof crewDesk;
   crons: typeof crons;

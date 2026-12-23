@@ -294,6 +294,31 @@ function node(row: Row | undefined): PathNode | null {
   return row ? { _id: row._id, name: row.value } : null;
 }
 
+/**
+ * A card-bearing row as a `VariantRef`, from the rows above it: for a caller
+ * that already holds them (a set walk), `CatalogReader.variantRef` otherwise.
+ */
+export function variantRefOf(
+  self: Row,
+  above: { variantType: Row | undefined; insert: Row | undefined; parallel: Row | undefined },
+): VariantRef {
+  const displayName = typedDisplayName(self);
+  const insertDisplayName = self.level === "parallel" ? typedDisplayName(above.insert) : undefined;
+  return {
+    _id: self._id,
+    level: self.level,
+    name: self.value,
+    kind: variantTypeKind(above.variantType) ?? null,
+    variantType: node(above.variantType),
+    insert: node(above.insert),
+    parallel: node(above.parallel),
+    cardCount: self.cardCount ?? null,
+    baseCardCount: self.nonVariationCardCount ?? null,
+    ...(displayName ? { displayName } : {}),
+    ...(insertDisplayName ? { insertDisplayName } : {}),
+  };
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // The reader
 // ───────────────────────────────────────────────────────────────────────────
@@ -385,23 +410,11 @@ export class CatalogReader {
     ) {
       return null;
     }
-    const variantType = chain.get("variantType");
-    const displayName = typedDisplayName(self);
-    const insertDisplayName =
-      self.level === "parallel" ? typedDisplayName(chain.get("insert")) : undefined;
-    return {
-      _id: self._id,
-      level: self.level,
-      name: self.value,
-      kind: variantTypeKind(variantType) ?? null,
-      variantType: node(variantType),
-      insert: node(chain.get("insert")),
-      parallel: node(chain.get("parallel")),
-      cardCount: self.cardCount ?? null,
-      baseCardCount: self.nonVariationCardCount ?? null,
-      ...(displayName ? { displayName } : {}),
-      ...(insertDisplayName ? { insertDisplayName } : {}),
-    };
+    return variantRefOf(self, {
+      variantType: chain.get("variantType"),
+      insert: chain.get("insert"),
+      parallel: chain.get("parallel"),
+    });
   }
 
   private async player(id: Id<"players">): Promise<Doc<"players"> | null> {

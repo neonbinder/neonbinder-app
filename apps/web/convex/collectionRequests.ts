@@ -441,47 +441,68 @@ export async function moveOntoCatalogCard(
   const changes: CountChange[] = [];
   const now = Date.now();
   for (const row of rows) {
-    const mine = foldShape(row);
-    // Same rule as an add (`arrivingPocket`): a twin in the same pocketed
-    // binder takes the copy into its own pocket, freeing the copy's pocket.
-    const twin = await foldTargetOf(
-      ctx,
-      target,
-      (t) =>
-        foldsInto(foldShape(t), samePocketAs(t, row, mine)) &&
-        t.quantity + row.quantity <= MAX_COPY_QUANTITY,
-    );
-    if (twin) {
-      const quantity = twin.quantity + row.quantity;
-      await ctx.db.patch(twin._id, { quantity, lastUpdated: now });
-      changes.push(changeOf(twin, counted(twin), counted({ ...twin, quantity })));
-      twin.quantity = quantity;
-      await ctx.db.delete(row._id);
-      changes.push(changeOf(row, counted(row), null));
-      continue;
-    }
-    if (target.length >= MAX_LINES_PER_CARD) {
-      refuse(
-        COLLECTION_ERRORS.limit,
-        `They already have ${MAX_LINES_PER_CARD} lines of that card, so these can't join it. They need to stack some first.`,
-      );
-    }
-    await ctx.db.patch(row._id, {
-      cardId,
-      variantId: place.variantId,
-      setId: place.setId,
-      lastUpdated: now,
+    await repointCopyLine(ctx, row, { cardId, ...place }, target, changes, {
+      now,
+      fullMessage: `They already have ${MAX_LINES_PER_CARD} lines of that card, so these can't join it. They need to stack some first.`,
     });
-    // The line leaves the private card and joins the NB one, in place.
-    changes.push(changeOf(row, counted(row), null));
-    // The AFTER side is the line as patched: it now has the NB card's set and variant.
-    changes.push(
-      changeOf({ cardId, setId: place.setId }, null, counted({ ...row, variantId: place.variantId, setId: place.setId })),
-    );
-    target.push({ ...row, cardId, variantId: place.variantId, setId: place.setId });
   }
   await applyCopyChanges(ctx, ownerId, changes);
   return rows.length;
+}
+
+/**
+ * Put one copy line onto another card, in place: it keeps its id, home,
+ * pocket, trade flag, photos and details, or folds into an identical line of
+ * that card (the one fold rule, `foldsInto`), which deletes it. Shared by a
+ * private card's filing (`moveOntoCatalogCard`) and NEO-946's Change version
+ * (`copyVersion.changeVersion`).
+ *
+ * `target` is the owner's lines of the destination card and is kept up to
+ * date; the row writes are pushed onto `changes` for the caller's one
+ * `applyCopyChanges`. `keepsLine` stops the fold for a line that must stay
+ * itself. `fullMessage` is the refusal when the destination card has no room
+ * for another line. Returns the line it folded into, or null when it moved.
+ */
+export async function repointCopyLine(
+  ctx: MutationCtx,
+  row: Doc<"collectionCopies">,
+  to: { cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions">; setId: Id<"selectorOptions"> },
+  target: Array<Doc<"collectionCopies">>,
+  changes: CountChange[],
+  { now, fullMessage, keepsLine = false }: { now: number; fullMessage: string; keepsLine?: boolean },
+): Promise<Id<"collectionCopies"> | null> {
+  const { cardId, variantId, setId } = to;
+  const mine = foldShape(row);
+  // Same rule as an add (`arrivingPocket`): a twin in the same pocketed
+  // binder takes the copy into its own pocket, freeing the copy's pocket.
+  const twin = keepsLine
+    ? undefined
+    : await foldTargetOf(
+        ctx,
+        target,
+        (t) =>
+          foldsInto(foldShape(t), samePocketAs(t, row, mine)) &&
+          t.quantity + row.quantity <= MAX_COPY_QUANTITY,
+      );
+  if (twin) {
+    const quantity = twin.quantity + row.quantity;
+    await ctx.db.patch(twin._id, { quantity, lastUpdated: now });
+    changes.push(changeOf(twin, counted(twin), counted({ ...twin, quantity })));
+    twin.quantity = quantity;
+    await ctx.db.delete(row._id);
+    changes.push(changeOf(row, counted(row), null));
+    return twin._id;
+  }
+  if (target.length >= MAX_LINES_PER_CARD) {
+    refuse(COLLECTION_ERRORS.limit, fullMessage);
+  }
+  await ctx.db.patch(row._id, { cardId, variantId, setId, lastUpdated: now });
+  // The line leaves its old card and joins the new one, in place.
+  changes.push(changeOf(row, counted(row), null));
+  // The AFTER side is the line as patched: it now has the new card's set and variant.
+  changes.push(changeOf({ cardId, setId }, null, counted({ ...row, variantId, setId })));
+  target.push({ ...row, cardId, variantId, setId });
+  return null;
 }
 
 /** `mine`, read as if it sat in `twin`'s pocket when both hold pockets of one binder. */
@@ -890,9 +911,23 @@ async function requireCommonPriceForBoxedLines(
   privateCardId: Id<"privateCards">,
   variantId: Id<"selectorOptions">,
 ): Promise<void> {
+  await requireCommonPriceForBoxed(ctx, ownerId, await linesOf(ctx, ownerId, privateCardId), variantId);
+}
+
+/**
+ * `requireCommonPriceForBoxedLines` for lines already read: those in one of
+ * the owner's boxes need the common price for `variantId`, the variant they
+ * are about to be a copy of (NEO-946: Change version asks for its one line).
+ */
+export async function requireCommonPriceForBoxed(
+  ctx: MutationCtx,
+  ownerId: string,
+  lines: ReadonlyArray<Pick<Doc<"collectionCopies">, "quantity" | "homeId">>,
+  variantId: Id<"selectorOptions">,
+): Promise<void> {
   const gate = new ListingGate(ctx, ownerId);
   const seen = new Set<Id<"collectionContainers">>();
-  for (const line of await linesOf(ctx, ownerId, privateCardId)) {
+  for (const line of lines) {
     if (line.quantity <= 0 || seen.has(line.homeId)) continue;
     seen.add(line.homeId);
     const home = await ctx.db.get(line.homeId);
