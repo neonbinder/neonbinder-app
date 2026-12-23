@@ -13,6 +13,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import { MAX_COPY_QUANTITY, MAX_LINES_PER_CARD, TOO_MANY_LINES } from "./collection";
 import { MAX_VERSION_SEARCH_HITS } from "./copyVersion";
+import { MAX_SAME_NUMBER } from "./collectionRequests";
 import { expectSectionsMatchRecount } from "./collectionBoxSections.test-helpers";
 import { insertTestCard } from "../lib/testing/card-row";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
@@ -381,6 +382,38 @@ describe("changeVersion folds as production does", () => {
     );
   });
 
+  describe("a graded copy with a cert", () => {
+    const grading = (cert?: string) => ({ grading: { grader: "PSA", grade: "9", ...(cert ? { cert } : {}) } });
+    const slabs = async (moving?: string, twinCert?: string) => {
+      const s = await setup();
+      const twin = await add(s, s.fx.gold1, { homeId: s.box, slot: 0, ...grading(twinCert) });
+      const { copyId } = await add(s, s.fx.gooden1, { homeId: s.box, slot: 0, ...grading(moving) });
+      const moved = await move(s, copyId, s.fx.gold1);
+      return { s, copyId, twinId: twin.copyId, moved };
+    };
+
+    test("control: the same grade with no cert on either folds", async () => {
+      const { twinId, moved } = await slabs();
+      expect(moved).toEqual({ copyId: twinId, merged: true });
+    });
+
+    test.each([
+      ["only the moving copy has one", "11111111", undefined],
+      ["only the line already there has one", undefined, "11111111"],
+      ["both have their own", "11111111", "22222222"],
+      ["both carry the same number", "11111111", "11111111"],
+    ])("never folds when %s", async (_why, moving, twinCert) => {
+      const { s, copyId, moved } = await slabs(moving, twinCert);
+      expect(moved).toEqual({ copyId, merged: false });
+      const after = await lines(s);
+      expect(after.map((c) => [c.cardId, c.quantity])).toEqual([
+        [s.fx.gold1, 1],
+        [s.fx.gold1, 1],
+      ]);
+      expect((await rowOf(s, copyId))?.grading?.cert).toBe(moving);
+    });
+  });
+
   test("a stack that would pass the copy limit stays its own line", async () => {
     await stays(async () => {}, "twin", { quantity: MAX_COPY_QUANTITY });
   });
@@ -453,6 +486,18 @@ describe("changeVersion refuses", () => {
     await s.me.mutation(api.collection.removeCopy, { copyId });
     await expect(move(s, copyId, s.fx.gold1)).rejects.toThrow(/That copy isn't in your collection\./);
     expect(await s.me.query(api.copyVersion.versions, { copyId })).toBeNull();
+  });
+
+  test("a copy whose card has left the catalog: no reads, and the move says so", async () => {
+    const s = await setup();
+    const source = await goldCard(s, "1", "Soon Gone");
+    const { copyId } = await add(s, source);
+    await s.t.run((ctx) => ctx.db.delete(source));
+    expect(await s.me.query(api.copyVersion.versions, { copyId })).toBeNull();
+    expect(await s.me.query(api.copyVersion.targetCard, { copyId, variantId: s.fx.goldId })).toBeNull();
+    expect(await s.me.query(api.copyVersion.searchCards, { copyId, variantId: s.fx.goldId, q: "" })).toBeNull();
+    await expect(move(s, copyId, s.fx.gold1)).rejects.toThrow(/That card isn't in the catalog anymore\./);
+    expect(await rowOf(s, copyId)).toMatchObject({ cardId: source });
   });
 
   test("a copy of the collector's own private card", async () => {
@@ -549,6 +594,76 @@ describe("the picker", () => {
       expect(await s.me.query(api.copyVersion.targetCard, { copyId, variantId })).toBeNull();
       expect(await s.me.query(api.copyVersion.searchCards, { copyId, variantId, q: "" })).toBeNull();
     }
+  });
+
+  test("a card-bearing checklist of another set is refused, even holding the same number", async () => {
+    const s = await setup();
+    const { copyId } = await add(s, s.fx.gooden1);
+    // A real checklist with cards, so only the set it belongs to can turn it away.
+    const otherBaseId = await s.t.run(async (ctx) => {
+      const baseId = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Base",
+        parentId: s.fx.set86Id,
+        platformData: {},
+        children: [],
+        cardCount: 1,
+        lastUpdated: 0,
+      });
+      await insertTestCard(ctx, {
+        selectorOptionId: baseId,
+        cardNumber: "1",
+        cardName: "Dwight Gooden",
+        sortOrder: 0,
+        platformData: {},
+        lastUpdated: 0,
+      });
+      return baseId;
+    });
+    const args = { copyId, variantId: otherBaseId };
+    expect(await s.me.query(api.copyVersion.targetCard, args)).toBeNull();
+    expect(await s.me.query(api.copyVersion.searchCards, { ...args, q: "" })).toBeNull();
+  });
+
+  test.each([
+    [MAX_SAME_NUMBER, false],
+    [MAX_SAME_NUMBER + 1, true],
+  ])("with %i cards at the number, preselects none and says whether more were left out", async (total, more) => {
+    const s = await setup();
+    // The fixture's Gold checklist already holds one #1.
+    for (let i = 1; i < total; i++) await goldCard(s, "1", `Player ${i}`, i);
+    const got = await target(s, s.fx.gooden1, s.fx.goldId);
+    expect(got?.match).toBeNull();
+    expect(got?.sameNumber).toHaveLength(MAX_SAME_NUMBER);
+    expect(got?.moreSameNumber).toBe(more);
+  });
+
+  test("lists a parallel of an insert with both names and both Display Names", async () => {
+    const s = await setup();
+    const parallelId = await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.fx.futureStarsId, { metadata: { displayName: "Stars" } });
+      return await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Gold",
+        parentId: s.fx.futureStarsId,
+        metadata: { displayName: "Gold Foil" },
+        platformData: {},
+        children: [],
+        cardCount: 1,
+        lastUpdated: 0,
+      });
+    });
+    const { copyId } = await add(s, s.fx.gooden1);
+    const got = await s.me.query(api.copyVersion.versions, { copyId });
+    expect(got?.variants.find((v) => v._id === parallelId)).toMatchObject({
+      level: "parallel",
+      name: "Gold",
+      displayName: "Gold Foil",
+      insert: { _id: s.fx.futureStarsId, name: "Future Stars" },
+      parallel: { _id: parallelId, name: "Gold" },
+      insertDisplayName: "Stars",
+      current: false,
+    });
   });
 
   test("searches a checklist by number then name, and lists it in order when blank", async () => {

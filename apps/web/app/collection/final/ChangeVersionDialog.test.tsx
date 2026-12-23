@@ -7,6 +7,7 @@ import {
   type ChangeVersionExtension,
   type CollectionData,
   type CollectionStoreValue,
+  type CopyVersions,
   type VersionCard,
   type VersionSearch,
   type VersionTarget,
@@ -77,11 +78,25 @@ const copy = (over: Partial<Copy> = {}): Copy => ({
 });
 
 interface Stub {
-  target?: Record<string, VersionTarget | null | Error>;
-  search?: (variantId: string, q: string) => VersionSearch;
+  /** What the versions read answers, in place of the two-version set; `undefined` is loading. */
+  versions?: CopyVersions | null | Error | undefined;
+  /** A version listed here with `undefined` is still loading. */
+  target?: Record<string, VersionTarget | null | Error | undefined>;
+  search?: (variantId: string, q: string) => VersionSearch | null | Error | undefined;
   needsPrice?: boolean;
+  /** The listing gate hasn't answered yet. */
+  priceLoading?: boolean;
   change?: ChangeVersionExtension["change"];
 }
+
+const VERSIONS: CopyVersions = {
+  currentCardId: "cur",
+  versions: [
+    { variant: BASE, current: true },
+    { variant: GOLD, current: false },
+  ],
+  truncated: false,
+};
 
 const NOTHING: VersionTarget = { match: null, sameNumber: [], moreSameNumber: false };
 
@@ -94,22 +109,15 @@ function setup(
   const searched = vi.fn();
   const change = vi.fn(stub.change ?? (async () => ({ copyId: "copy1", merged: false })));
   const ext: ChangeVersionExtension = {
-    useVersions: () => ({
-      currentCardId: "cur",
-      versions: [
-        { variant: BASE, current: true },
-        { variant: GOLD, current: false },
-      ],
-      truncated: false,
-    }),
+    useVersions: () => ("versions" in stub ? stub.versions : VERSIONS),
     useTargetCard: (_copy, _set, v) =>
       !v ? undefined : stub.target && v.id in stub.target ? stub.target[v.id] : NOTHING,
     useSearchCards: (_copy, _set, v, q) => {
       if (!v) return undefined;
       searched(v.id, q);
-      return stub.search?.(v.id, q) ?? { cards: [], truncated: false };
+      return stub.search ? stub.search(v.id, q) : { cards: [], truncated: false };
     },
-    useNeedsCommonPrice: (homeId) => homeId !== null && !!stub.needsPrice,
+    useNeedsCommonPrice: (homeId) => (homeId === null ? false : stub.priceLoading ? undefined : !!stub.needsPrice),
     change,
   };
   const ticket: WriteTicket = { done: vi.fn(), refused: vi.fn(), refusedElsewhere: vi.fn() };
@@ -475,6 +483,126 @@ describe("ChangeVersionDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => land({ copyId: "copy1", merged: false }));
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("says the versions are loading, with no confirm yet, and can still be closed", () => {
+    const { dialog, onClose } = setup({ versions: undefined });
+    expect(dialog.textContent).toContain("Loading versions…");
+    expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Change/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a copy with no versions", null, "This copy can't switch versions."],
+    [
+      "a refused versions read",
+      Object.assign(new Error("x"), { data: { code: "INVALID", message: "Sign in again." } }),
+      "Sign in again.",
+    ],
+  ])("says why for %s, and offers only Cancel", (_why, versions, words) => {
+    const { dialog } = setup({ versions }, { quantity: 3 });
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toContain(words);
+    expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /^Change/ })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    // Nothing moves, so nothing is said about the line's copies moving together.
+    expect(dialog.textContent).not.toContain("move together");
+  });
+
+  it("says when the set has more versions than are listed", () => {
+    const { dialog } = setup({ versions: { ...VERSIONS, truncated: true } });
+    expect(dialog.textContent).toContain("This set has more versions than fit here.");
+  });
+
+  it("waits on the picked version's card without offering one", () => {
+    const { change } = setup({ target: { gold: undefined } });
+    pickVersion(/^Gold/);
+    expect(statuses()).toContain("Finding your card…");
+    expect(screen.queryByRole("group", { name: "Which card is yours?" })).toBeNull();
+    expect(result()).toBeNull();
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["is still loading", () => undefined, "Searching…"],
+    ["has no cards", () => ({ cards: [], truncated: false }), "No cards on that checklist yet."],
+    ["can't be searched", () => null, "That checklist can't be searched for this copy."],
+    [
+      "is refused",
+      () => Object.assign(new Error("x"), { data: { code: "INVALID", message: "Search is off." } }),
+      "Search is off.",
+    ],
+  ])("says so in the picker when the checklist %s", (_why, search, words) => {
+    setup({ search });
+    pickVersion(/^Gold/);
+    const picker = screen.getByRole("group", { name: "Which card is yours?" });
+    expect(within(picker).getByRole("status").textContent).toBe(words);
+    expect(within(picker).queryAllByRole("radio")).toHaveLength(0);
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("says more cards share the number than are listed", () => {
+    const a = card("g13a", "13", "Elly De La Cruz");
+    const b = card("g13b", "13", "Jackson Holliday");
+    setup({ target: { gold: { match: null, sameNumber: [a, b], moreSameNumber: true } } });
+    pickVersion(/^Gold/);
+    const picker = screen.getByRole("group", { name: "Which card is yours?" });
+    expect(picker.textContent).toContain("There are more #13 cards. Search to find yours.");
+    expect((within(picker).getAllByRole("radio") as HTMLInputElement[]).map((r) => r.checked)).toEqual([false, false]);
+  });
+
+  it("holds a boxed copy while the price gate is still loading, without saying a price is missing", () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { change } = setup(
+      { target: { gold: { match, sameNumber: [match], moreSameNumber: false } }, priceLoading: true },
+      { homeKind: "box", homeId: "box1" },
+    );
+    pickVersion(/^Gold/);
+    expect(screen.queryByRole("group", { name: "Price tag first" })).toBeNull();
+    expect(statuses().join(" ")).not.toMatch(/Set a common price|Price set/);
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  describe("an answer arriving after the dialog is gone", () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const pressThenClose = () => {
+      let land!: (r: { copyId: string; merged: boolean }) => void;
+      let refuse!: (e: unknown) => void;
+      const made = setup({
+        target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+        change: () =>
+          new Promise((resolve, reject) => {
+            land = resolve;
+            refuse = reject;
+          }),
+      });
+      pickVersion(/^Gold/);
+      fireEvent.click(confirm());
+      made.view.unmount();
+      return { ...made, land, refuse };
+    };
+
+    it("says a refusal on the page's status line", async () => {
+      const { refuse, ticket } = pressThenClose();
+      await act(async () =>
+        refuse(Object.assign(new Error("x"), { data: { code: "INVALID", message: "Pick a card from that set." } })),
+      );
+      expect(ticket.refused).toHaveBeenCalledWith("Pick a card from that set.");
+      expect(ticket.refusedElsewhere).not.toHaveBeenCalled();
+    });
+
+    it("still says the move landed, and reopens nothing", async () => {
+      const { land, ticket, onChanged } = pressThenClose();
+      await act(async () => land({ copyId: "copy1", merged: false }));
+      expect(ticket.done).toHaveBeenCalledWith("Changed to 2024 Topps Chrome Gold #13.");
+      expect(onChanged).not.toHaveBeenCalled();
+    });
   });
 
   it("closes on Cancel and Escape", () => {

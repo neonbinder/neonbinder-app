@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "./PublicCollectionDemo";
 import { demoOps, initialCollectionState, PUBLIC_STORAGE_KEY, type CollectionState } from "./store";
@@ -14,14 +14,18 @@ import { demoOps, initialCollectionState, PUBLIC_STORAGE_KEY, type CollectionSta
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: false }) }));
 vi.mock("convex/react", () => ({}));
-/** Draws the open card as the collector's own (a private card): the demo's store has none. */
-const own = vi.hoisted(() => ({ card: false }));
+/**
+ * Draws the open card as the collector's own (a private card), or as one the
+ * catalog no longer holds: the demo's store has neither.
+ */
+const own = vi.hoisted(() => ({ card: false, gone: false }));
 vi.mock("./data/store", async (importOriginal) => {
   const real = await importOriginal<typeof import("./data/store")>();
   return {
     ...real,
     useCard: (id: string | null) => {
       const card = real.useCard(id);
+      if (own.gone) return null;
       return own.card && card ? { ...card, own: { status: "waiting" as const, nbSet: true } } : card;
     },
   };
@@ -33,12 +37,15 @@ const SHOW_BOX_COPY = initialCollectionState().copies.find((c) => c.quantity ===
 const RED_MAHOMES = initialCollectionState().copies.find((c) => c.cardId === "2024-score-football:red:1")!;
 
 let search = "";
-const seen = (next: string) => {
+let navigate: NavigateFunction;
+const seen = (next: string, go: NavigateFunction) => {
   search = next;
+  navigate = go;
 };
 function Where() {
   const at = useLocation().search;
-  useEffect(() => seen(at), [at]);
+  const go = useNavigate();
+  useEffect(() => seen(at, go), [at, go]);
   return null;
 }
 
@@ -71,6 +78,7 @@ const said = (re: RegExp) => screen.getAllByRole("status").some((s) => re.test(s
 beforeEach(() => window.sessionStorage.clear());
 afterEach(() => {
   own.card = false;
+  own.gone = false;
   cleanup();
   window.sessionStorage.clear();
 });
@@ -161,6 +169,35 @@ describe("the drawer's Change version", () => {
     const mine = renderDrawer(SHOW_BOX_COPY.cardId);
     expect(within(mine).getAllByRole("button", { name: /^Remove / }).length).toBeGreaterThan(0);
     expect(lineButtons(mine)).toHaveLength(0);
+  });
+
+  it("drops the dialog when the drawer steps to another card, and never brings it back", async () => {
+    const drawer = renderDrawer(RED_MAHOMES.cardId);
+    fireEvent.click(buttonFor(drawer, RED_MAHOMES.id));
+    pickVersion(/^Lava/);
+    // Forward and back as the browser does it, under the open dialog.
+    act(() => {
+      void navigate(`${DEMO}&tab=cards&detail=2024-score-football:lava:1`);
+    });
+    await waitFor(() => expect(search).toMatch(/lava(%3A|:)1/));
+    expect(screen.queryByRole("dialog", { name: "Change version" })).toBeNull();
+    act(() => {
+      void navigate(`${DEMO}&tab=cards&detail=${RED_MAHOMES.cardId}`);
+    });
+    await waitFor(() => expect(search).toMatch(/red(%3A|:)1/));
+    expect(screen.queryByRole("dialog", { name: "Change version" })).toBeNull();
+    // Opened again, it starts over.
+    fireEvent.click(buttonFor(screen.getByRole("dialog"), RED_MAHOMES.id));
+    expect(within(dialog()).getByRole("combobox", { name: "Version" })).toHaveProperty("value", "");
+    expect(within(dialog()).queryByRole("group", { name: "Will be filed as" })).toBeNull();
+  });
+
+  it("offers no version change on a copy whose card has left the catalog", () => {
+    own.gone = true;
+    const drawer = renderDrawer(SHOW_BOX_COPY.cardId);
+    expect(drawer.textContent).toContain("This card is no longer in the catalog.");
+    expect(within(drawer).getAllByRole("button", { name: /^Remove / }).length).toBeGreaterThan(0);
+    expect(lineButtons(drawer)).toHaveLength(0);
   });
 
   it("leaves the card as it was on Escape, the keyboard back on the action", async () => {

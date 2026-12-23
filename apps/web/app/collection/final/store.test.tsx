@@ -927,6 +927,25 @@ describe("changeVersion (NEO-946)", () => {
     expect(demoOps.changeVersion(two, copy.id, FLYERS_FAVRE).result).toEqual({ copyId: copy.id, merged: false });
   });
 
+  it("never folds a graded copy that has a cert, on either line", () => {
+    const slab = (cert?: string): Partial<CopyDetails> => ({
+      homeId: SLAB,
+      condition: undefined,
+      graded: { grader: "PSA", grade: "9", ...(cert ? { cert } : {}) },
+    });
+    const move = (there?: string, mine?: string) => {
+      const [one] = filed(initialCollectionState(), FLYERS_FAVRE, slab(there));
+      const [two, copy] = filed(one, BASE_FAVRE, slab(mine));
+      return { copy, ...demoOps.changeVersion(two, copy.id, FLYERS_FAVRE).result };
+    };
+    // Control: the same grade with no cert folds, so the cert is what holds these apart.
+    expect(move().merged).toBe(true);
+    for (const [there, mine] of [["1", undefined], [undefined, "1"], ["1", "1"]] as const) {
+      const got = move(there, mine);
+      expect(got).toMatchObject({ copyId: got.copy.id, merged: false });
+    }
+  });
+
   it("refuses the card it is on, a card of another set and a copy that has gone, in the server's words", () => {
     const [state, copy] = filed(initialCollectionState(), BASE_FAVRE, { homeId: SLAB });
     expect(() => demoOps.changeVersion(state, copy.id, BASE_FAVRE)).toThrow(

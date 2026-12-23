@@ -35,7 +35,9 @@ import {
   useVariantCompletion,
   useWants,
   writeErrorMessage,
+  type CopyVersions,
 } from "./store";
+import { variantLabel } from "./labels";
 import { installFakeXhr } from "@/lib/testing/fake-xhr";
 import { REAL_CAPABILITIES, type Card, type Copy } from "./types";
 
@@ -3340,5 +3342,123 @@ describe("Change version (NEO-946)", () => {
     const change = ext();
     await expect(change.change(COPY, { ...CARD, id: "card9" })).resolves.toEqual({ copyId: "copy2", merged: true });
     expect(calls.list).toContainEqual({ name: "copyVersion:changeVersion", args: { copyId: "copy1", cardId: "card9" } });
+  });
+
+  it("hydrates a searched checklist's cards, keeping the truncated flag and each name warning", () => {
+    loaded.set("copyVersion:searchCards", { cards: [{ ...rawCard, nameMismatch: null }], truncated: true });
+    const change = ext();
+    const { result } = renderHook(() => change.useSearchCards("copy1", CARD.set, CARD.variant, ""), { wrapper });
+    expect(result.current).toMatchObject({
+      cards: [{ id: "card9", set: { id: "set1" }, variant: { id: "base1" }, nameMismatch: null }],
+      truncated: true,
+    });
+  });
+
+  it("tells loading (undefined) apart from no answer for this copy (null)", () => {
+    const change = ext();
+    const read = () =>
+      renderHook(
+        () => ({
+          versions: change.useVersions("copy1"),
+          target: change.useTargetCard("copy1", CARD.set, CARD.variant),
+          search: change.useSearchCards("copy1", CARD.set, CARD.variant, ""),
+        }),
+        { wrapper },
+      ).result.current;
+    expect(read()).toEqual({ versions: undefined, target: undefined, search: undefined });
+    for (const name of ["versions", "targetCard", "searchCards"]) loaded.set(`copyVersion:${name}`, null);
+    expect(read()).toEqual({ versions: null, target: null, search: null });
+  });
+
+  it("names a parallel of an insert by both, with its place under the insert", () => {
+    loaded.set("copyVersion:versions", {
+      set: {},
+      card: rawCard,
+      variants: [
+        {
+          ...rawVariant("par1", "parallel", "Gold", {
+            variantType: { _id: "type1", name: "Inserts" },
+            insert: { _id: "ins1", name: "Future Stars" },
+            parallel: { _id: "par1", name: "Gold" },
+          }),
+          current: false,
+        },
+      ],
+      truncated: false,
+    });
+    const change = ext();
+    const { result } = renderHook(() => change.useVersions("copy1"), { wrapper });
+    const { variant } = (result.current as CopyVersions).versions[0];
+    expect(variant).toMatchObject({
+      kind: "parallel",
+      name: "Gold",
+      insertName: "Future Stars",
+      path: { typeId: "type1", variantId: "ins1", subVariantId: "par1" },
+    });
+    expect(variantLabel(variant)).toBe("Future Stars Gold");
+  });
+
+  it("answers the gate: unknown while it loads, no once the checklist has a price", () => {
+    const change = ext();
+    const ask = () => renderHook(() => change.useNeedsCommonPrice("box1", "gold1"), { wrapper }).result.current;
+    expect(ask()).toBeUndefined();
+    loaded.set("listingGate:forHome", { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true });
+    expect(ask()).toBe(false);
+  });
+
+  it("asks nothing about a line that only has its placeholder id", () => {
+    for (const name of ["versions", "targetCard", "searchCards"]) loaded.set(`copyVersion:${name}`, null);
+    const change = ext();
+    const drawn = `${OPTIMISTIC_ID_PREFIX}1`;
+    const { result } = renderHook(
+      () => ({
+        versions: change.useVersions(drawn),
+        target: change.useTargetCard(drawn, CARD.set, CARD.variant),
+        search: change.useSearchCards(drawn, CARD.set, CARD.variant, ""),
+      }),
+      { wrapper },
+    );
+    expect(result.current).toEqual({ versions: undefined, target: undefined, search: undefined });
+  });
+
+  /** An add still unanswered, so its line is on screen under a placeholder id. */
+  function drawnLine() {
+    local.set("collection:copiesOf", { cardId: "card1" }, []);
+    let land!: (r: unknown) => void;
+    let refuse!: (e: Error) => void;
+    const answer = new Promise((resolve, reject) => {
+      land = resolve;
+      refuse = reject;
+    });
+    calls.answers.set("collection:addHave", () => answer);
+    const { result } = renderHook(() => ({ actions: useCollectionActions(), change: useChangeVersion()! }), { wrapper });
+    const pressed = result.current.actions.addHave(CARD);
+    const [row] = local.get("collection:copiesOf", { cardId: "card1" }) as { _id: string }[];
+    expect(isOptimisticId(row._id)).toBe(true);
+    return { change: result.current.change, line: { ...COPY, id: row._id }, pressed, land, refuse };
+  }
+  const moves = () => calls.list.filter((c) => c.name === "copyVersion:changeVersion");
+
+  it("waits for a drawn line to be saved, then moves the server's line", async () => {
+    calls.answers.set("copyVersion:changeVersion", { copyId: "new1", merged: false });
+    const { change, line, pressed, land } = drawnLine();
+    const moving = change.change(line, { ...CARD, id: "card9" });
+    await act(async () => {});
+    expect(moves()).toEqual([]);
+    land({ copyId: "new1", merged: false });
+    await act(async () => {
+      await pressed;
+      await moving;
+    });
+    expect(moves()).toEqual([{ name: "copyVersion:changeVersion", args: { copyId: "new1", cardId: "card9" } }]);
+  });
+
+  it("sends no move for a drawn line whose save was refused, and says it wasn't saved", async () => {
+    const { change, line, pressed, refuse } = drawnLine();
+    const moving = change.change(line, { ...CARD, id: "card9" }).catch((e: unknown) => e);
+    refuse(new Error("refused"));
+    await pressed.catch(() => {});
+    expect(await moving).toMatchObject({ message: UNSAVED_LINE_MESSAGE });
+    expect(moves()).toEqual([]);
   });
 });
