@@ -140,6 +140,65 @@ describe("what the Set Up tools hand an agent", () => {
     expect(wire).not.toMatch(/executorSession|actorUserId|startedByUserId|platformValue|candidateBatchId/);
   });
 
+  test("set_setup lists the parallels a set with no Base can pick from, by id and name, and set_build takes one", async () => {
+    const t = convexTest(schema, modules);
+    const w = await t.run(async (ctx) => {
+      const row = (
+        level: "sport" | "year" | "setName" | "variantType" | "insert",
+        value: string,
+        parentId?: SO,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+          ...extra,
+        });
+      const sport = await row("sport", "Baseball");
+      const year = await row("year", "2024", sport);
+      const set = await row("setName", "Pulse", year, { subtreeCardCount: 0 });
+      const type = await row("variantType", "Parallels", set);
+      const silver = await row("insert", "Silver", type, { platformData: { bsc: { b1: PLATFORM_SENTINEL } } });
+      const gold = await row("insert", "Gold", type, { platformData: { sportlots: { s1: PLATFORM_SENTINEL } } });
+      await ctx.db.patch(type, { children: [silver, gold] });
+      await ctx.db.insert("setUpRuns", {
+        setId: set,
+        startedByUserId: STARTER_SENTINEL,
+        startedAt: 1,
+        lastActivityAt: 1,
+        actorUserId: ACTOR_SENTINEL,
+        executorSession: { sessionId: SESSION_SENTINEL, userId: ACTOR_SENTINEL, createdAt: NOW },
+      });
+      return { set, type, silver, gold };
+    });
+    const before = await runTool(t, "set_setup", { setId: w.set });
+    expect(before.structured).toMatchObject({
+      setup: {
+        parallelSource: {
+          parallelTypeId: w.type,
+          pickOwed: true,
+          source: null,
+          options: [
+            { id: w.silver, name: "Silver" },
+            { id: w.gold, name: "Gold" },
+          ],
+        },
+      },
+    });
+    await runTool(t, "set_build", { setId: w.set, parallelSourceId: w.gold }).catch(() => undefined);
+    const after = await runTool(t, "set_setup", { setId: w.set });
+    expect(after.structured).toMatchObject({
+      setup: { parallelSource: { pickOwed: false, source: { id: w.gold, name: "Gold" }, options: [] } },
+    });
+    const wire = [before.text, after.text, JSON.stringify(before.structured), JSON.stringify(after.structured)].join("\n");
+    for (const sentinel of [...SENTINELS, ADMIN.subject]) expect(wire, sentinel).not.toContain(sentinel);
+    expect(wire).not.toMatch(/platformData|platformValue/);
+  });
+
   test("set_build_job hands back a refusal as data: a row that is not failed, and a row that is gone", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t);

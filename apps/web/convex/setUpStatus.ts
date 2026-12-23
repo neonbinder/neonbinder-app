@@ -8,6 +8,13 @@
  *   - `facts`                            what the wizard's own steps read off the set's rows: its
  *                                        title, which variant types it has, whether the Base is mapped
  *                                        (`lib/setUpFacts`, the wizard's own rule);
+ *   - `parallelSource`                  a set with no Base builds its Parallel type from one of that
+ *                                        type's own parallels the admin picks: null when the set has a
+ *                                        Base (or no Parallel type rows), else whether a pick is owed
+ *                                        (`pickOwed`, the Build step's `pickNeeded` and `setUp.go`'s
+ *                                        refusal), the Parallel type's NB id, the current pick and, while
+ *                                        one is owed, the parallels it can be (NB id and name, in the
+ *                                        picker's order; `parallelSourcePickOf`);
  *   - `checklistStored`                  a ready published checklist exists;
  *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
  *                                        ledger's lines (side, kind, status, label, counts);
@@ -26,6 +33,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { MAX_STATUS_LINES, effectiveStatus } from "./marketplaceFetchCache";
 import { pausedPlatforms } from "./marketplacePause";
+import { parallelSourcePickOf } from "./parallelChecklistBuild";
 import { readSelectorOptionRows } from "./selectorOptions";
 import { MAX_JOBS_PER_RUN, displayStatus, eligibilityOf, runOfSet } from "./setUp";
 import { fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
@@ -75,6 +83,8 @@ const openJobValidator = v.object({
   attempts: v.number(),
 });
 
+const parallelChoiceValidator = v.object({ id: v.id("selectorOptions"), name: v.string() });
+
 const countsValidator = v.object({
   queued: v.number(),
   building: v.number(),
@@ -117,6 +127,15 @@ export const forSet = query({
         hasParallelType: v.boolean(),
         baseMapped: v.boolean(),
       }),
+      parallelSource: v.union(
+        v.null(),
+        v.object({
+          parallelTypeId: v.id("selectorOptions"),
+          pickOwed: v.boolean(),
+          source: v.union(v.null(), parallelChoiceValidator),
+          options: v.array(parallelChoiceValidator),
+        }),
+      ),
       checklistStored: v.boolean(),
       fetch: v.object({
         driver: driverStateValidator,
@@ -150,6 +169,19 @@ export const forSet = query({
       hasParallelType: variantTypeOfKind(types, "parallel") !== undefined,
       baseMapped: baseIsMapped(base, [...pausedPlatforms()]),
     };
+
+    // The Build step's picker, read the way it reads it (`getParallelsForBuild`): only a set with no Base.
+    const parallelType = variantTypeOfKind(types, "parallel");
+    const pick = parallelType ? await parallelSourcePickOf(ctx, parallelType) : undefined;
+    const parallelSource =
+      parallelType && pick?.pickable
+        ? {
+            parallelTypeId: parallelType._id,
+            pickOwed: pick.pickOwed,
+            source: pick.source ? { id: pick.source._id, name: pick.source.value } : null,
+            options: pick.options.map((row) => ({ id: row._id, name: row.value })),
+          }
+        : null;
 
     const checklistStored = (await readyChecklistForSet(ctx.db, args.setId)) !== null;
 
@@ -215,6 +247,7 @@ export const forSet = query({
       paused: executorPaused(),
       title: setUpTitle(year, set.value),
       facts,
+      parallelSource,
       checklistStored,
       fetch: {
         driver: fetchDriverStateOf(run ?? {}),

@@ -48,3 +48,13 @@ export function variantTypeOfKind<T extends VariantKindRow>(
 ): T | undefined {
   return types?.find((row) => variantTypeKind(row) === kind);
 }
+
+/**
+ * A finished build (NEO-940): the set has build rows and every one is built or skipped. The wizard's
+ * Attributes step reads it to say Next instead of Build it (and to skip the Total Cards fill), and the
+ * MCP's `set_build` reads it to skip the same fill. `statuses` are the rows `setUp.jobs` shows (an
+ * expired lease already reads as queued). Undefined (still loading) is not finished.
+ */
+export function buildIsFinished(statuses: ReadonlyArray<string> | undefined): boolean {
+  return statuses !== undefined && statuses.length > 0 && statuses.every((status) => status === "built" || status === "skipped");
+}

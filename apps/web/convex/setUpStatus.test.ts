@@ -178,6 +178,118 @@ describe("setUpStatus.forSet", () => {
   });
 });
 
+/** A set with no Base: a Parallel type with `names` parallels (each holds a marketplace id), no run. */
+async function seedNoBase(t: T, names: string[], opts: { pickAt?: number } = {}) {
+  return t.run(async (ctx) => {
+    const row = (
+      level: "sport" | "year" | "setName" | "variantType" | "insert",
+      value: string,
+      parentId?: SO,
+      extra: Record<string, unknown> = {},
+    ) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+        ...extra,
+      });
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", "2024", sport);
+    const set = await row("setName", "Pulse", year, { subtreeCardCount: 0 });
+    const parallelType = await row("variantType", "Parallels", set);
+    const ids: SO[] = [];
+    for (const name of names) {
+      ids.push(await row("insert", name, parallelType, { platformData: { bsc: { b1: PLATFORM_SENTINEL } } }));
+    }
+    // The type's own child order, which the picker lists in (the last row first, to prove it is read).
+    await ctx.db.patch(parallelType, {
+      children: [...ids].reverse(),
+      ...(opts.pickAt !== undefined ? { parallelSourceId: ids[opts.pickAt] } : {}),
+    });
+    await ctx.db.patch(set, { children: [parallelType] });
+    return { set, parallelType, ids };
+  });
+}
+
+describe("setUpStatus.forSet: the Build step's parallel pick (NEO-940)", () => {
+  test("a set with no Base owes a pick: the Parallel type and its parallels, in the picker's order, by id and name", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedNoBase(t, ["Silver", "Gold", "Red"]);
+    const status = await forSet(t, w.set);
+    expect(status!.parallelSource).toEqual({
+      parallelTypeId: w.parallelType,
+      pickOwed: true,
+      source: null,
+      options: [
+        { id: w.ids[2], name: "Red" },
+        { id: w.ids[1], name: "Gold" },
+        { id: w.ids[0], name: "Silver" },
+      ],
+    });
+    // The same list, in the same order, the Build step's own query gives the web.
+    const plan = await t.withIdentity(ADMIN).query(api.parallelChecklistBuild.getParallelsForBuild, { sourceId: w.parallelType });
+    expect(plan.sourcePickable).toBe(true);
+    expect(status!.parallelSource!.options.map((o) => [o.id, o.name])).toEqual(plan.parallels.map((p) => [p._id, p.value]));
+    expect(JSON.stringify(status)).not.toContain(PLATFORM_SENTINEL);
+  });
+
+  test("a pick that is made is no longer owed and names the choice; the list is left out", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedNoBase(t, ["Silver", "Gold"], { pickAt: 0 });
+    const status = await forSet(t, w.set);
+    expect(status!.parallelSource).toEqual({
+      parallelTypeId: w.parallelType,
+      pickOwed: false,
+      source: { id: w.ids[0], name: "Silver" },
+      options: [],
+    });
+  });
+
+  test("a pick that sits elsewhere reads as no pick, as the build reads it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedNoBase(t, ["Silver"]);
+    const other = await seedNoBase(t, ["Gold"]);
+    await t.run((ctx) => ctx.db.patch(w.parallelType, { parallelSourceId: other.ids[0] }));
+    expect((await forSet(t, w.set))!.parallelSource).toMatchObject({ pickOwed: true, source: null });
+  });
+
+  test("a Parallel type with no rows owes nothing; a set with a Base, or with no Parallel type, has no pick", async () => {
+    const t = convexTest(schema, modules);
+    const empty = await seedNoBase(t, []);
+    expect((await forSet(t, empty.set))!.parallelSource).toBeNull();
+    const withBase = await seed(t);
+    expect((await forSet(t, withBase.set))!.parallelSource).toBeNull();
+    await t.run(async (ctx) => {
+      const type = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Parallels",
+        parentId: withBase.set,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.insert("selectorOptions", { level: "insert", value: "Gold", parentId: type, platformData: {}, children: [], lastUpdated: NOW });
+    });
+    expect((await forSet(t, withBase.set))!.parallelSource).toBeNull();
+  });
+
+  /**
+   * A Parallel type at `MAX_PARALLELS_PER_INSERT` (500): the whole list is the read. Measured
+   * (2026-12-22) at 509 documents against a ceiling of 520; a set with its pick made reads none of the
+   * list, and the same status without a Parallel type read about ten rows before this field.
+   */
+  test("the answer for a full Parallel type reads the list once and stays inside Convex's limits", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 520 } });
+    const names = Array.from({ length: 500 }, (_, i) => `Parallel ${i}`);
+    const w = await seedNoBase(t, names);
+    const status = await t.withIdentity(ADMIN).query(api.setUpStatus.forSet, { setId: w.set });
+    expect(status!.parallelSource!.options).toHaveLength(500);
+  });
+});
+
 describe("who may read", () => {
   test("a signed-out caller and a member are refused", async () => {
     const t = convexTest(schema, modules);

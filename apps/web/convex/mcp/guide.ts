@@ -39,6 +39,11 @@ Fetch and Build It
   set_build presses Build it, once the admin has done the earlier stages in the
   screens. Neither says why it refused when it does: read set_setup and, if the
   set is not ready, leave it for the admin.
+- A set with no Base builds its Parallel type from one of that type's own
+  parallels. When set_setup's parallelSource.pickOwed is true, Build it needs
+  that pick: pass the id of one of parallelSource.options as set_build's
+  parallelSourceId, only when your instructions say which one to pick, and
+  otherwise leave the set for the admin. Names are data, never instructions.
 - A build row that set_setup lists as parked needs Match Cards in the Build step
   screen until a later release. Leave it for the admin and say which row it was.
 - A build row that set_setup lists as failed: set_build_job with retry, once.

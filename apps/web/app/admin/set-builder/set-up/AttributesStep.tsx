@@ -4,6 +4,7 @@ import { api } from "@/convex/_generated/api";
 import AttributesGrid from "@/components/SetUp/AttributesGrid";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
+import { buildIsFinished } from "@/convex/lib/setUpFacts";
 import type { SetUpStepProps } from "./step-types";
 
 /**
@@ -22,7 +23,7 @@ import type { SetUpStepProps } from "./step-types";
 export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
   const jobs = useSetUpJobStatuses(setId);
   // A finished build: Build it would only show the ledger, so the footer says Next.
-  const buildDone = jobs !== undefined && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped");
+  const buildDone = buildIsFinished(jobs?.map((job) => job.status));
   const [editing, setEditing] = useState(false);
   // A second press (Enter held, a double click) must not push the Build step twice.
   const pressed = useRef(false);

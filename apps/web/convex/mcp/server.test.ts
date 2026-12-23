@@ -855,9 +855,12 @@ const HAPPY: Array<{
   {
     tool: "set_build",
     args: { setId: SET },
-    fn: "setUpTotals:fillOfferedTotals",
+    fn: "setUp:jobs",
     expectArgs: { setId: SET },
-    after: [["setUp:go", { setId: SET }]],
+    after: [
+      ["setUpTotals:fillOfferedTotals", { setId: SET }],
+      ["setUp:go", { setId: SET }],
+    ],
     result: { runId: "k1run0000000000000000000000000", created: 3, hasMore: false },
   },
   {
@@ -1024,6 +1027,7 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(deps.ran).toEqual([
       ["selectorOptions:getSelectorOptionById", { id: SOURCE }],
       ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
+      ["setUp:jobs", { setId: SET }],
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
       ["setUp:go", { setId: SET }],
     ]);
@@ -1046,7 +1050,36 @@ describe("the Set Up tools (NEO-940)", () => {
     });
     const { json } = await callTool("set_build", { setId: SET }, deps);
     expect(json?.result.isError).toBeUndefined();
-    expect(deps.ran.map(([name]) => name)).toEqual(["setUpTotals:fillOfferedTotals", "setUp:go"]);
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
+  });
+
+  test.each([
+    ["every row built or skipped", [{ status: "built" }, { status: "skipped" }], false],
+    ["a row still queued", [{ status: "built" }, { status: "queued" }], true],
+    ["a failed row", [{ status: "built" }, { status: "failed" }], true],
+    ["no rows yet", [], true],
+  ])("set_build fills the totals only while the build is not finished, as the Attributes step does: %s", async (_label, rows, fills) => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:jobs") return rows;
+      return { runId: "r1", created: 0, hasMore: false };
+    });
+    const { json } = await callTool("set_build", { setId: SET }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(deps.ran.map(([name]) => name)).toEqual(
+      fills ? ["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"] : ["setUp:jobs", "setUp:go"],
+    );
+  });
+
+  test("set_build fills the totals when the job rows cannot be read, as a step still loading would", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:jobs") throw new Error("not now");
+      return { runId: "r1", created: 0, hasMore: false };
+    });
+    const { json } = await callTool("set_build", { setId: SET }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
   });
 
   test("set_build answers the constant tool error when Build it is refused, and says nothing of why", async () => {
