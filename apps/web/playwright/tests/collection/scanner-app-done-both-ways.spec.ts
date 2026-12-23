@@ -24,7 +24,7 @@
 // and never retries, so each page's tile says "Can't open this file. Save it
 // again as a JPEG or PNG and send that." and offers no Try again. The spec waits for that line, the
 // one wait past 7 s (R5, `COLD_REFUSAL`), and then closes the run from the app.
-// The failed pages stay in the Pairing pile, so the run is not clear and leaving
+// The failed pages stay in Pairing & matching, so the run is not clear and leaving
 // the page asks first (`useLeaveGuard`).
 //
 // R7: writes only the account's own two runs and one API key. The key expires in
@@ -117,11 +117,11 @@ test(
       await withCard.said("Card 1 sent.");
       // Both sides of the card are in the run, in the lane they are being read in
       // (or, once the read refuses a page that is not an image, in the pile).
-      await expect(page.getByRole("region", { name: /^(Cropping & reading|Pairing), 2$/ })).toBeVisible();
+      await expect(page.getByRole("region", { name: /^(Cropping & reading|Pairing & matching), 2$/ })).toBeVisible();
 
       // Neither page is an image: each tile says so, and there is nothing to try again.
       await test.step("refusal: card sent to the not-a-photo line on both tiles", async () => {
-        const pairing = page.getByRole("region", { name: "Pairing, 2", exact: true });
+        const pairing = page.getByRole("region", { name: "Pairing & matching, 2", exact: true });
         await expect(pairing.getByText(NOT_A_PHOTO, { exact: true })).toHaveCount(2, { timeout: COLD_REFUSAL });
         await expect(pairing.getByRole("button", { name: /^Try again: / })).toHaveCount(0);
       });

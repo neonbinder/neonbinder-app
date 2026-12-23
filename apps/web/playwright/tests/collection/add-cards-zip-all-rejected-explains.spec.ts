@@ -23,7 +23,7 @@
 //
 // NEO-452: a drop waits in the browser until the run has a set, so the run is set
 // up first (Main, then the seed's 2024 Topps Chrome Base through `pickIntakeSet`)
-// and the zip then goes up at once. Nothing in it reaches Matching, so the set is
+// and the zip then goes up at once. Nothing in it reaches the lanes, so the set is
 // only the run's home, never read against.
 //
 // R7/R7a: reads the seed's 2024 Topps Chrome Base only to pick it as the run's set
@@ -111,7 +111,7 @@ test(
     await expect(page.getByText("This run's photos are all in")).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: /^Sent / })).toHaveCount(0);
     await expect(
-      page.getByRole("region", { name: /^(Cropping & reading|Pairing|Matching|Needs you|Saved), \d+$/ }),
+      page.getByRole("region", { name: /^(Cropping & reading|Pairing & matching|Needs you|Saved), \d+$/ }),
     ).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, a zip nothing in it could be used" });
 

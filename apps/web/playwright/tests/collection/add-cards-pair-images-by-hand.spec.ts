@@ -1,11 +1,16 @@
 // NEO-441 (R1): Add cards from photos, signed in. The button at the foot of the
-// Pairing column tells the collector what it still needs and is only pressable
+// loose photos tells the collector what it still needs and is only pressable
 // once it has it: nothing picked reads "Select 2 to Pair" (disabled), one photo
 // picked reads "Select Partner" (disabled), two picked reads "Pair Images"
 // (enabled), and the label follows the picks up AND back down. Pressing "Pair
-// Images" pairs the two: they leave the Pairing column for Matching (or, once
-// matched, Needs you), the picks clear, and the button goes with the last
-// photos.
+// Images" pairs the two: they stop being offered as loose photos and become one
+// card, the picks clear, and the button goes with the last photos.
+//
+// NEO-943: pairing and matching are one column, "Pairing & matching, <n>", where
+// n is the loose photos plus the pairs being matched. Pairing two of four loose
+// photos makes it 3 while the pair is matched and 2 once the card is in Needs
+// you. The matching takes moments, so the 3 is never waited for: the pair is
+// asserted to be in exactly one of the two places, then the settled counts are.
 //
 // The loose photos are seeded (/testing/seed-placeholder-run?loosePhotos=1,
 // `seedMyTestLoosePhotosRun`): real photos pair themselves, so a spec cannot keep
@@ -19,7 +24,7 @@
 // name, which is why a tile's name match is not anchored to the file name.
 //
 // What is not asserted: that the FIRST photo picked is the front. A pair's
-// sides are only named while it sits in Matching (its front scan's alt text),
+// sides are only named while it is being matched (its front scan's alt text),
 // which the sync leaves within moments, and no later column names the file.
 // manuallyPairPlaceholderImages' unit tests own that order.
 //
@@ -47,21 +52,36 @@ test(
   "Add cards from photos: the pair button follows the picks, and Pair Images moves the two photos on",
   { tag: ["@collection"] },
   async ({ page, signIn }) => {
-    const pairing = page.getByRole("region", { name: /^Pairing, \d+$/ });
+    const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
     // The pile's button, whichever of its three labels it wears.
     const pairButton = pairing.getByRole("button", { name: /^(Select 2 to Pair|Select Partner|Pair Images)$/ });
     // The photo's pick, not its "Set aside loose-N.jpg" (NEO-446), "Try again:", or
     // NEO-481's "Open photo loose-N.jpg" (the thumbnail, which opens the viewer) and
-    // "Crop by hand: loose-N.jpg", which name the photo too and count as not pressed.
+    // "Crop by hand: loose-N.jpg", which name the photo too and count as not pressed. Nor a pair
+    // being matched in the same column (NEO-943), whose "Open front of loose-N.jpg" is not a pick.
     const photo = (n: number, pressed?: boolean) =>
-      pairing.getByRole("button", { name: new RegExp(`^(?!Set aside |Try again: |Open photo |Crop by hand: |Keep the old photo: ).*loose-${n}\\.jpg`), pressed });
-    const matching = (n: number) => page.getByRole("region", { name: `Matching, ${n}`, exact: true });
-    const needsYou = (n: number) => page.getByRole("region", { name: `Needs you, ${n}`, exact: true });
+      pairing.getByRole("button", { name: new RegExp(`^(?!Set aside |Try again: |Open photo |Open front of |Crop by hand: |Keep the old photo: ).*loose-${n}\\.jpg`), pressed });
+    const needsYou = page.getByRole("region", { name: /^Needs you, \d+$/ });
+    // The card photos `a` and `b` became, wherever it is: a tile that says "Matching…", or, once matched,
+    // a card in Needs you. `toBeVisible` on it is strict, so it holds only while there is exactly one.
+    const cardOf = (a: number, b: number) =>
+      pairing
+        .getByRole("listitem")
+        .filter({ hasText: "Matching…" })
+        .filter({ has: page.getByRole("button", { name: new RegExp(`^Open front of loose-[${a}${b}]\\.jpg$`) }) })
+        .or(needsYou.getByRole("article", { name: new RegExp(`^Unmatched photo [${a}${b}]$`) }));
 
     await signIn("/testing/seed-placeholder-run%3FloosePhotos%3D1");
     // The launch gate: sign-in, the seed hop and the run screen's first load.
-    await expect(pairing).toHaveAccessibleName("Pairing, 4", { timeout: LAUNCH_GATE });
+    await expect(pairing).toHaveAccessibleName("Pairing & matching, 4", { timeout: LAUNCH_GATE });
     await expect(page).toHaveURL(/\/collection\?tab=add&run=/);
+    await expect(needsYou).toHaveAccessibleName("Needs you, 0");
+
+    // --- NEO-943: one column for both, in the heading and in the count strip ------------
+    await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
+    await expect(page.getByRole("term").filter({ hasText: /^Pairing & matching$/ })).toBeVisible();
+    await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
+    await expect(page.getByRole("term").filter({ hasText: /^(Pairing|Matching)$/ })).toHaveCount(0);
 
     // --- Nothing picked ----------------------------------------------------------
     for (const n of [1, 2, 3, 4]) await expect(photo(n, false)).toBeVisible();
@@ -112,22 +132,26 @@ test(
     await expect(pairButton).toHaveAccessibleName("Select 2 to Pair");
     await expect(pairButton).toBeDisabled();
 
-    // --- Pair two: they leave Pairing for Matching or Needs you ------------------------
+    // --- Pair two: they are no longer loose, and are one card ---------------------------
     await photo(1).click();
     await photo(2).click();
     await expect(pairButton).toHaveAccessibleName("Pair Images");
     await expect(pairButton).toBeEnabled();
     await pairButton.click();
-    await expect(pairing).toHaveAccessibleName("Pairing, 2");
     await expect(photo(1)).toHaveCount(0);
     await expect(photo(2)).toHaveCount(0);
-    // They arrive further along, as one card: Matching while it is read, Needs you once matched.
-    await expect(matching(1).or(needsYou(1))).toBeVisible();
+    // One card, in one place: still being matched, or already in Needs you.
+    await expect(cardOf(1, 2)).toBeVisible();
+    // Settled: matched, so the column is down to the two loose photos and Needs you holds the card.
+    await expect(needsYou).toHaveAccessibleName("Needs you, 1");
+    await expect(pairing).toHaveAccessibleName("Pairing & matching, 2");
+    await expect(cardOf(1, 2)).toBeVisible();
     // The picks cleared with the press; the two left are untouched and need a pair.
     await expect(photo(3, false)).toBeVisible();
     await expect(photo(4, false)).toBeVisible();
     await expect(pairButton).toHaveAccessibleName("Select 2 to Pair");
     await expect(pairButton).toBeDisabled();
+    await expectAccessible(page, { label: "Add cards, two loose photos left and one card in Needs you" });
 
     // --- Pair the last two: the pile is empty and its button is gone ----------------------
     await photo(4).click();
@@ -135,10 +159,15 @@ test(
     await expect(pairButton).toHaveAccessibleName("Pair Images");
     await expect(pairButton).toBeEnabled();
     await pairButton.click();
-    await expect(pairing).toHaveAccessibleName("Pairing, 0");
+    await expect(photo(3)).toHaveCount(0);
+    await expect(photo(4)).toHaveCount(0);
     await expect(pairButton).toHaveCount(0);
-    // Both cards have moved on: two in Matching while they are read, two in Needs you once matched.
-    await expect(matching(2).or(needsYou(2))).toBeVisible();
+    await expect(cardOf(3, 4)).toBeVisible();
+    // Settled: both cards are in Needs you, and nothing is loose or being matched.
+    await expect(needsYou).toHaveAccessibleName("Needs you, 2");
+    await expect(pairing).toHaveAccessibleName("Pairing & matching, 0");
+    await expect(cardOf(1, 2)).toBeVisible();
+    await expect(cardOf(3, 4)).toBeVisible();
     await expectAccessible(page, { label: "Add cards, every loose photo paired" });
   },
 );

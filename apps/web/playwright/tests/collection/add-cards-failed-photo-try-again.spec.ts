@@ -11,8 +11,8 @@
 // at once: the photo leaves the failed state, is read again, and ends failed a
 // second time. That second end is the property under test: it ends.
 //
-// NEO-370: the closed run still holds the failed photo, so its Pairing column
-// is not clear and leaving the page asks first (`useLeaveGuard`, a confirm).
+// NEO-370: the closed run still holds the failed photo, so its Pairing &
+// matching column is not clear and leaving the page asks first (`useLeaveGuard`, a confirm).
 // The spec answers Stay on an in-app tab link (the URL and the run stay), then
 // Leave on the same link (the page moves). Back after that returns to the run.
 //
@@ -45,7 +45,7 @@ test(
 
     // The photo sits in the pairing pile, failed, with the reason in words and
     // the run's status saying it was not read.
-    const pairing = page.getByRole("region", { name: /^Pairing, \d+$/ });
+    const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
     const retry = pairing.getByRole("button", { name: /^Try again: never-read-.*\.jpg$/ });
     // The launch gate: sign-in, the seed hop and the run screen's first load.
     await expect(retry).toBeVisible({ timeout: LAUNCH_GATE });
@@ -61,7 +61,7 @@ test(
     await expect(page.getByRole("status").filter({ hasText: `Trying ${name} again.` })).toBeVisible();
     // The pressed button leaves with the photo; focus lands on the pile's heading,
     // not the page.
-    const pairingHeading = page.getByRole("heading", { name: "Pairing" });
+    const pairingHeading = page.getByRole("heading", { name: "Pairing & matching", exact: true });
     await expect(pairingHeading).toBeFocused();
 
     // ...and it ends: read again, it fails again (there is no photo behind it),
