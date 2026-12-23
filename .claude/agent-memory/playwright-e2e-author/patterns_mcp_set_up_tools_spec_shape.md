@@ -55,5 +55,26 @@ child call at 25–360 ms. Report it as measured (see
 - Rail marks for Group Parallels and Attributes read "not done" unless the admin passed them in the
   page; only checklist, inserts, parallels, build (and a marketplace-mapped base) are data marks.
 
+**NEO-941 BSC-linked fixture (`mcp-set-setup-maps-base-and-reconciles-bsc-sets`, 2026 Topps Now):**
+- `fetch.driver` settles (settledAsk = asks) BEFORE the card-list lines finish: poll the driver AND
+  `fetch.lines.every(status === "ok")`. Base lines carry no `label`.
+- The Variant Types sync gives the Base BSC's `base` variant slot, so the Base reads `mapped: true`
+  before any Map Base; `set_base_options` still offers the set listing (`isSetListing`, current
+  false). Every recorded Base on the fake has ONE BSC candidate (base facet lists no variant names):
+  a "different BSC handle" refusal is unreachable live.
+- After the listing is linked the Base's BSC reads send `variant=[base, <set slug>]`: a new shape the
+  fake needed recording (`fake-bsc.sh record <deployment>- --yes --max N`, background, kill the node
+  child after).
+- Production's Set Builder opens "Select Base Set" on every Base with no SportLots slot (so every
+  Base while SL is paused): read the link there (options aria-selected), then Cancel.
+- Reconcile Inserts' Pending (N) counts a base-child checklist section the column hides
+  ("Checklist (0 of 1)"); the MCP's `pending.checklist` leaves it out.
+- Group: a `parentRowId: null` drop is per save; the Group screen re-derives the suggestion
+  ("<row> Suggested", "1 promotion"). A 1-card insert placed under a 2-card insert builds 2 cards
+  (copies of the source; a name-paired line keeps its own number).
+- Plants in convex/lib: `if (props) throw` narrows the rest to never and tsc fails the push; use
+  `if (Date.now() > 0) throw`. `baseSetPicks` is server-only (BaseSetPicker keeps its own copy) and the
+  checklist-step drop spec drops PNG/CSV only; plant those against an MCP spec and a PDF spec.
+
 **Why:** NEO-940, NEO-941, 2026-12-23. **How to apply:** any spec driving `/mcp` tools that
 poll server work. Related: [[patterns-e2e-run-tool-in-practice]], [[reference-planted-break-on-convex-code]].

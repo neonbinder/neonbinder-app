@@ -12,14 +12,19 @@
 //      the checklist sections Pending), `set_reconcile_preview` (what a save would store, nothing
 //      refused), `set_reconcile_save`: STARS and STARS GOLD become the inserts `Stars` and `Stars
 //      Gold`, BASE CARDS RED the Base parallel `Base Cards Red`.
-//   5. Group Parallels: `set_group_options` suggests Stars Gold under Stars (equal counts);
-//      `set_group_save` with `acceptSuggested` groups it.
-//   6. Attributes: `set_attributes`, then `set_attributes_save` sets Stars' autograph format On Card,
-//      which carries down to Stars Gold.
+//   5. Group Parallels: `set_group_options` suggests Stars Gold and Stars Red under Stars (equal
+//      counts) and nothing for Icons (1 card); `set_group_save` accepts the suggestions, places Icons
+//      under Stars by hand (`placements`) and drops Stars Red's suggestion (`parentRowId: null`), so
+//      Stars holds Gold and Icons and Stars Red stays a top-level insert.
+//   6. Attributes: `set_attributes`, then one `set_attributes_save` of five changes, each answered on
+//      its own in `results`: the whole set's Set name in titles, Stars' autograph format On Card
+//      (carried down to its parallels), Stars' Relic trait, the whole set's team (found with
+//      `team_search`), and a bad Relic value, refused with its sentence while the rest apply.
 //   7. Build: `set_build`, polled one row at a time until every row is built.
 // Then the screens: the Checklist step names the saved checklist; Map Base has BASE CARDS ticked;
 // Reconcile inserts and parallels hold the stored sets; Group Parallels shows Stars Gold inside
-// Stars; the Attributes grid's autograph cells read On Card; the Build step's ledger and the Set
+// Stars with Icons, Stars Red at the top level; the Attributes grid shows the set name in titles,
+// the Relic trait and the autograph cells On Card; the Build step's ledger and the Set
 // Builder show the built cards. Back steps through the wizard's views (navigation lives in the URL).
 //
 // R2: every stage is read before it is written (the preview writes nothing; the Base reads
@@ -44,10 +49,11 @@
 // the REAL `Baseball` › 2024 › `Topps` (the cards link catalogue players, as `msu`'s do), with an
 // empty `Insert` type, an empty `Parallel` type and then a `Base` type made by hand, no marketplace
 // id anywhere beneath it. The checklist is pasted over the MCP and KEPT: `BASE CARDS` and `BASE
-// CARDS RED` (#1 Gunnar Henderson, #2 Colt Keith), `STARS` and `STARS GOLD` (#SC-1 Gunnar Henderson,
-// #SC-2 Colt Keith), each `No Team` (a claim, so no card is asked anything and every row builds
-// clean; the seed holds each name once, read only). `set_build` COMMITS the eight cards, which are
-// DELETED at the end so no catalogue player keeps a card here. The set, its rows, their attributes,
+// CARDS RED` (#1 Gunnar Henderson, #2 Colt Keith), `STARS`, `STARS GOLD` and `STARS RED` (#SC-1
+// Gunnar Henderson, #SC-2 Colt Keith) and `ICONS` (#IC-1 Gunnar Henderson), each `No Team` (a claim, so no card is asked anything and every row builds
+// clean; the seed holds each name once, read only). `set_build` COMMITS twelve cards (Icons gets two, below), which are
+// DELETED at the end so no catalogue player keeps a card here. The whole set's team is the reference
+// catalogue's Baltimore Orioles (read, never written). The set, its rows, their attributes,
 // its checklist and its finished run stand (per attempt, read by no other spec). Re-runnable
 // without a re-seed.
 import type { APIRequestContext } from "@playwright/test";
@@ -70,16 +76,26 @@ const STARS: Card[] = [
   { number: "SC-1", player: "Gunnar Henderson" },
   { number: "SC-2", player: "Colt Keith" },
 ];
+const ICONS: Card[] = [{ number: "IC-1", player: "Gunnar Henderson" }];
 /** Each checklist section, the NB row it becomes, and its cards. */
 const SECTIONS = {
   base: { section: "BASE CARDS", row: "Base", cards: BASE },
   red: { section: "BASE CARDS RED", row: "Base Cards Red", cards: BASE },
   stars: { section: "STARS", row: "Stars", cards: STARS },
   gold: { section: "STARS GOLD", row: "Stars Gold", cards: STARS },
+  starsRed: { section: "STARS RED", row: "Stars Red", cards: STARS },
+  // A parallel of an insert is built from its source: Icons, placed under Stars by hand, gets a copy
+  // of each of Stars' two cards. Its own section's #IC-1 Gunnar Henderson pairs by name with #SC-1,
+  // so that copy keeps the parallel's own number (IC-1); #SC-2 Colt Keith has no line and keeps SC-2.
+  icons: { section: "ICONS", row: "Icons", cards: ICONS, built: [ICONS[0], STARS[1]] },
 } as const;
-const ORDER = [SECTIONS.base, SECTIONS.red, SECTIONS.stars, SECTIONS.gold];
+const ORDER = [SECTIONS.base, SECTIONS.red, SECTIONS.stars, SECTIONS.gold, SECTIONS.starsRed, SECTIONS.icons];
 const CARD_TOTAL = ORDER.reduce((n, s) => n + s.cards.length, 0);
+/** The cards a row's build makes. */
+const builtOf = (s: (typeof ORDER)[number]): readonly Card[] => ("built" in s ? s.built : s.cards);
 const GRID = "Attributes by insert and parallel";
+/** The whole set's team: the reference catalogue's, read only. */
+const TEAM = "Baltimore Orioles";
 
 type Counts = { queued: number; building: number; parked: number; failed: number; built: number; skipped: number };
 type Driver = { listsState: string; asks: number; settledAsk: number; askAgain: boolean; retrying: boolean };
@@ -107,7 +123,15 @@ type ReconcileOptions = {
   dialog?: { sets: Array<{ title: string; saved: boolean }>; pending: { checklist: Item[]; bsc: Item[]; sportlots: Item[] } };
 };
 type GroupInsert = { rowId: string; name: string; cardCount?: number; parallels: Array<{ name: string }>; suggestedParentRowId?: string };
-type AttrRow = { rowId: string; name: string } & Json;
+type AttrRow = {
+  rowId: string;
+  name: string;
+  role: string;
+  shortName: string;
+  autographFormat?: string;
+  features: Record<string, string>;
+  teams?: { teams: Array<{ teamId: string; name: string }>; noTeam: boolean };
+};
 
 const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
 const line = (c: Card) => `${c.number} ${c.player} - No Team`;
@@ -121,6 +145,7 @@ test(
     const FILE = `mst${env.ATTEMPT_TOKEN} checklist`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
     const keyName = `mst${env.ATTEMPT_TOKEN}`;
+    const SHORT_NAME = `msn${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
     let api: APIRequestContext | undefined;
     try {
@@ -193,7 +218,7 @@ test(
       expect(preview).toMatchObject({
         ok: true,
         alreadyHasChecklist: false,
-        preview: { fileName: FILE, sourceKind: "agentText", sectionCount: 4, cardCount: CARD_TOTAL, canSave: true },
+        preview: { fileName: FILE, sourceKind: "agentText", sectionCount: ORDER.length, cardCount: CARD_TOTAL, canSave: true },
       });
       expect(preview.preview.sections.map((s) => [s.name, s.cards])).toEqual(ORDER.map((s) => [s.section, s.cards.length]));
       expect((await setupNow()).checklistStored, "the preview wrote nothing").toBe(false);
@@ -205,7 +230,7 @@ test(
       });
       expect((await setupNow()).checklistStored, "the refused link stored nothing").toBe(false);
       const imported = await client.call("set_checklist_import", { setId, text: CHECKLIST_TEXT, fileName: FILE });
-      expect(imported).toMatchObject({ ok: true, fileName: FILE, sourceKind: "agentText", sectionCount: 4, rowCount: CARD_TOTAL });
+      expect(imported).toMatchObject({ ok: true, fileName: FILE, sourceKind: "agentText", sectionCount: ORDER.length, rowCount: CARD_TOTAL });
       const again = (await client.call("set_checklist_import", { setId, text: CHECKLIST_TEXT })) as { ok: boolean; message: string };
       expect(again).toEqual({ ok: false, message: expect.stringMatching(/already has a checklist/) });
       const stored = await setupNow();
@@ -213,8 +238,8 @@ test(
 
       // ══ 4. FETCH: the set's first ask, started by set_fetch, settles ══
       // Nothing has asked yet: the wizard was never opened, so no run exists and no ask has answered
-      // (R2: a no-op set_fetch leaves settledAsk at -1).
-      expect(stored).toMatchObject({ hasRun: false, fetch: { driver: { asks: 0, settledAsk: -1 } } });
+      // (R2: a no-op set_fetch leaves settledAsk at -1), and the status says so (`notStarted`, b7a27599).
+      expect(stored).toMatchObject({ hasRun: false, fetch: { driver: { listsState: "notStarted", asks: 0, settledAsk: -1 } } });
       expect(await client.call("set_fetch", { setId })).toEqual({ requested: true });
       const asks = 0;
       await fetchSettles(asks);
@@ -264,50 +289,103 @@ test(
         const reread = (await client.call("set_reconcile_options", { setId, which })) as ReconcileOptions;
         expect(reread.dialog?.pending.checklist ?? [], `nothing of ${which} is Pending now`).toEqual([]);
       };
-      await reconcile("inserts", [SECTIONS.stars, SECTIONS.gold]);
+      await reconcile("inserts", [SECTIONS.stars, SECTIONS.gold, SECTIONS.starsRed, SECTIONS.icons]);
       await reconcile("parallels", [SECTIONS.red]);
 
-      // ══ 7. GROUP PARALLELS: the suggestion, accepted ══
+      // ══ 7. GROUP PARALLELS: the suggestions accepted, one insert placed by hand, one suggestion dropped ══
       const groupOptions = async () => {
         const g = (await client.call("set_group_options", { setId })) as { ok: boolean; inserts: GroupInsert[] };
         expect(g.ok, JSON.stringify(g)).toBe(true);
         return g.inserts;
       };
       const ungrouped = await groupOptions();
-      const starsRow = ungrouped.find((i) => i.name === SECTIONS.stars.row);
-      expect(starsRow, "Stars is an insert").toMatchObject({ cardCount: 2, parallels: [] });
-      expect(ungrouped.find((i) => i.name === SECTIONS.gold.row), "Stars Gold is suggested under Stars").toMatchObject({
-        cardCount: 2,
-        suggestedParentRowId: starsRow!.rowId,
+      const insertRow = (rows: GroupInsert[], name: string) => {
+        const r = rows.find((i) => i.name === name);
+        expect(r, `${name} is an insert`).toBeTruthy();
+        return r!;
+      };
+      const starsRow = insertRow(ungrouped, SECTIONS.stars.row);
+      expect(starsRow).toMatchObject({ cardCount: 2, parallels: [] });
+      for (const s of [SECTIONS.gold, SECTIONS.starsRed]) {
+        expect(insertRow(ungrouped, s.row), `${s.row} is suggested under Stars`).toMatchObject({
+          cardCount: 2,
+          suggestedParentRowId: starsRow.rowId,
+        });
+      }
+      const iconsRow = insertRow(ungrouped, SECTIONS.icons.row);
+      expect(iconsRow, "Icons' count fits no insert: no suggestion").toMatchObject({ cardCount: 1 });
+      expect(iconsRow).not.toHaveProperty("suggestedParentRowId");
+      const redRow = insertRow(ungrouped, SECTIONS.starsRed.row);
+      const grouped = await client.call("set_group_save", {
+        setId,
+        acceptSuggested: true,
+        placements: [
+          { rowId: iconsRow.rowId, parentRowId: starsRow.rowId },
+          { rowId: redRow.rowId, parentRowId: null },
+        ],
       });
-      const grouped = await client.call("set_group_save", { setId, acceptSuggested: true });
-      expect(grouped).toMatchObject({ ok: true, promoted: 1 });
+      expect(grouped, "Stars Gold (suggested) and Icons (by hand) move; Stars Red stays").toMatchObject({ ok: true, promoted: 2, skipped: [] });
       const regrouped = await groupOptions();
-      expect(regrouped.map((i) => i.name), "Stars Gold left the top level").toEqual([SECTIONS.stars.row]);
-      expect(regrouped[0].parallels.map((p) => p.name)).toEqual([SECTIONS.gold.row]);
+      expect(regrouped.map((i) => i.name).sort(), "Stars Gold and Icons left the top level").toEqual(
+        [SECTIONS.stars.row, SECTIONS.starsRed.row].sort(),
+      );
+      expect(insertRow(regrouped, SECTIONS.stars.row).parallels.map((p) => p.name).sort()).toEqual(
+        [SECTIONS.gold.row, SECTIONS.icons.row].sort(),
+      );
+      expect(insertRow(regrouped, SECTIONS.starsRed.row).parallels, "Stars Red holds nothing").toEqual([]);
 
-      // ══ 8. ATTRIBUTES: Stars' autograph format, carried down to Stars Gold ══
+      // ══ 8. ATTRIBUTES: five changes in one save, each answered on its own ══
       const grid = async () => {
-        const a = (await client.call("set_attributes", { setId })) as { ok: boolean; rows: AttrRow[]; autographFormats: string[]; nextCursor: string | null };
+        const a = (await client.call("set_attributes", { setId })) as { ok: boolean; rows: AttrRow[]; autographFormats: string[]; catalog: Array<{ key: string; kind: string }>; nextCursor: string | null };
         expect(a.ok, JSON.stringify(a).slice(0, 500)).toBe(true);
         return a;
       };
       const unset = await grid();
       expect(unset.autographFormats).toContain("On Card");
+      expect(unset.catalog, "Relic is a yes/no attribute the grid sets").toContainEqual(expect.objectContaining({ key: "isRelic", kind: "yesNo" }));
       const rowOf = (rows: AttrRow[], name: string) => {
         const r = rows.find((x) => x.name === name);
         expect(r, `the grid has ${name}`).toBeTruthy();
         return r!;
       };
-      expect(rowOf(unset.rows, SECTIONS.stars.row).autographFormat ?? "", "no format yet").toBe("");
-      const saveFormat = await client.call("set_attributes_save", {
+      const wholeSet = unset.rows.find((r) => r.role === "set");
+      expect(wholeSet, "the grid's first row is the whole set").toBe(unset.rows[0]);
+      const stars = rowOf(unset.rows, SECTIONS.stars.row);
+      // R2: nothing set yet.
+      expect(wholeSet).toMatchObject({ shortName: "", teams: { teams: [], noTeam: false } });
+      expect(stars.autographFormat ?? "", "no format yet").toBe("");
+      expect(stars.features).not.toHaveProperty("isRelic");
+      const { teams: found } = (await client.call("team_search", { query: TEAM })) as { teams: Array<{ _id: string; name: string }> };
+      expect(found.length, `team_search finds ${TEAM}`).toBeGreaterThan(0);
+      const team = found[0];
+      const saved = await client.call("set_attributes_save", {
         setId,
-        changes: [{ rowId: rowOf(unset.rows, SECTIONS.stars.row).rowId, field: "autographFormat", value: "On Card" }],
+        changes: [
+          { rowId: wholeSet!.rowId, field: "shortName", value: SHORT_NAME },
+          { rowId: stars.rowId, field: "autographFormat", value: "On Card" },
+          { rowId: stars.rowId, field: "feature", key: "isRelic", value: "true" },
+          { rowId: wholeSet!.rowId, field: "teams", teamIds: [team._id] },
+          { rowId: stars.rowId, field: "feature", key: "isRelic", value: "yes" },
+        ],
       });
-      expect(saveFormat).toMatchObject({ ok: true, applied: 1, results: [{ index: 0, ok: true }] });
+      expect(saved).toEqual({
+        ok: true,
+        applied: 4,
+        results: [
+          { index: 0, ok: true },
+          { index: 1, ok: true },
+          { index: 2, ok: true },
+          { index: 3, ok: true },
+          { index: 4, ok: false, message: 'This is a yes/no switch: send "true", or "" to clear it.' },
+        ],
+      });
       const set = await grid();
-      expect(rowOf(set.rows, SECTIONS.stars.row).autographFormat).toBe("On Card");
+      const setRow = set.rows[0];
+      expect(setRow).toMatchObject({ role: "set", shortName: SHORT_NAME, teams: { teams: [{ teamId: team._id }], noTeam: false } });
+      expect(setRow.teams!.teams[0].name).toMatch(/Orioles/);
+      expect(rowOf(set.rows, SECTIONS.stars.row)).toMatchObject({ autographFormat: "On Card", features: { isRelic: "true" } });
       expect(rowOf(set.rows, SECTIONS.gold.row).autographFormat, "carried down to the parallel").toBe("On Card");
+      expect(rowOf(set.rows, SECTIONS.icons.row).autographFormat, "carried down to the hand-placed parallel").toBe("On Card");
 
       // ══ 9. BUILD: every row, one at a time ══
       const started = (await client.call("set_build", { setId })) as { built: boolean; created: number };
@@ -316,9 +394,10 @@ test(
       // R5: the server builds the rows one at a time, so each row is its own 7 s step (NEO-940's
       // measure: about 3 s a checklist row with no marketplace id); a failed row stops the poll.
       for (let k = 1; k <= ORDER.length; k++) {
+        // The poll reads the whole counts, so a red names where the build stood (row k of the total).
         await expect
-          .poll(async () => { const c = await counts(); return c.built >= k || c.failed > 0 || c.parked > 0; }, poll)
-          .toBe(true);
+          .poll(async () => { const c = await counts(); return c.built >= k || c.failed > 0 || c.parked > 0 ? "moved" : c; }, poll)
+          .toBe("moved");
       }
       await expect.poll(counts, poll).toEqual({ ...NONE, built: ORDER.length });
 
@@ -331,7 +410,7 @@ test(
       await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
       const panel = setChecklistPanel(page);
       await expect(panel.getByText(FILE, { exact: true })).toBeVisible();
-      await expect(panel.getByText(/^4 sections, 8 cards\. Saved /)).toBeVisible();
+      await expect(panel.getByText(new RegExp(`^${ORDER.length} sections, ${CARD_TOTAL} cards\\. Saved `))).toBeVisible();
       await expect(railStep("Checklist", "done")).toBeVisible();
 
       await railStep("Map Base", "not done").click();
@@ -357,9 +436,11 @@ test(
         }
         await expect(step.getByRole("heading", { name: "Pending (0)", level: 3 })).toBeVisible();
       };
-      // Stars Gold left the inserts' Ready list when Group Parallels put it under Stars.
-      await reconcileScreen("Reconcile inserts", "Reconcile Inserts", [SECTIONS.stars]);
-      await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${SECTIONS.gold.row}`, exact: true })).toHaveCount(0);
+      // Stars Gold and Icons left the inserts' Ready list when Group Parallels put them under Stars.
+      await reconcileScreen("Reconcile inserts", "Reconcile Inserts", [SECTIONS.stars, SECTIONS.starsRed]);
+      for (const moved of [SECTIONS.gold, SECTIONS.icons]) {
+        await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${moved.row}`, exact: true })).toHaveCount(0);
+      }
       await reconcileScreen("Reconcile parallels", "Reconcile Parallels", [SECTIONS.red]);
 
       await rail.getByRole("link", { name: /^Group Parallels\s*, / }).click();
@@ -372,9 +453,22 @@ test(
       const goldInStars = starsBox.getByRole("group", { name: SECTIONS.gold.row, exact: true });
       await expect(goldInStars.getByRole("checkbox", { name: `Select ${SECTIONS.gold.row}`, exact: true })).toBeVisible();
       await expect(goldInStars.getByText("2 cards", { exact: true })).toBeVisible();
+      const iconsInStars = starsBox.getByRole("group", { name: SECTIONS.icons.row, exact: true });
+      await expect(iconsInStars.getByRole("checkbox", { name: `Select ${SECTIONS.icons.row}`, exact: true })).toBeVisible();
+      await expect(iconsInStars.getByText("1 card", { exact: true })).toBeVisible();
+      // Saved, so not suggested: their buttons read the bare name.
+      await expect(goldInStars.getByRole("button", { name: SECTIONS.gold.row, exact: true })).toBeVisible();
+      await expect(iconsInStars.getByRole("button", { name: SECTIONS.icons.row, exact: true })).toBeVisible();
       await expect(topLevel.getByRole("group", { name: SECTIONS.stars.row, exact: true })).toBeVisible();
-      await expect(topLevel.getByRole("group", { name: SECTIONS.gold.row, exact: true })).toHaveCount(0);
-      await expect(groupStep.getByText("Suggested", { exact: true })).toHaveCount(0);
+      for (const moved of [SECTIONS.gold, SECTIONS.icons, SECTIONS.starsRed]) {
+        await expect(topLevel.getByRole("group", { name: moved.row, exact: true })).toHaveCount(0);
+      }
+      // The dropped suggestion was the save's alone (nothing stores an answer, invariant 9): the
+      // screen derives it again and offers Stars Red under Stars as "Suggested", unsaved, as the one
+      // promotion its Save would make. Stars Red's own row is still top-level (set_group_options above).
+      const redInStars = starsBox.getByRole("group", { name: SECTIONS.starsRed.row, exact: true });
+      await expect(redInStars.getByRole("button", { name: `${SECTIONS.starsRed.row} Suggested`, exact: true })).toBeVisible();
+      await expect(groupStep.getByText("1 promotion, 0 demotions", { exact: true })).toBeVisible();
 
       await rail.getByRole("link", { name: /^Attributes\s*, / }).click();
       await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
@@ -384,6 +478,10 @@ test(
           .getByRole("radiogroup", { name: `Autograph format for ${row}`, exact: true })
           .getByRole("radio", { name: `Autograph format On Card for ${row}`, exact: true });
       await expect(format(SECTIONS.stars.row)).toHaveAttribute("aria-checked", "true");
+      await expect(attrGrid.getByRole("textbox", { name: "Set name in titles for the whole set", exact: true })).toHaveValue(SHORT_NAME);
+      await expect(attrGrid.getByRole("button", { name: `Relic for ${SECTIONS.stars.row}`, exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(attrGrid.getByRole("button", { name: "Relic for the whole set", exact: true })).toHaveAttribute("aria-pressed", "false");
+      // The grid has no team column: the whole set's team is proven by the set_attributes read above.
       await attrGrid.getByRole("button", { name: "Show all parallels", exact: true }).click();
       await expect(format(SECTIONS.gold.row)).toHaveAttribute("aria-checked", "true");
       await expect(format("Base")).toHaveAttribute("aria-checked", "false");
@@ -393,7 +491,7 @@ test(
       const ledger = buildResults(page);
       for (const s of ORDER) {
         await expect(ledger.getByRole("listitem").filter({ hasText: new RegExp(`^${s.row}: `) })).toHaveText(
-          `${s.row}: Built ${s.cards.length} cards`,
+          `${s.row}: Built ${builtOf(s).length} cards`,
         );
       }
       await expect(page.getByText(`Built ${ORDER.length} of ${ORDER.length}`, { exact: true }).first()).toBeVisible();
@@ -411,7 +509,7 @@ test(
       keyLive = false;
 
       // ══ 12. THE SET BUILDER: the built cards, then TIDY (they name catalogue players) ══
-      const tidy = async (cards: Card[]) => {
+      const tidy = async (cards: readonly Card[]) => {
         for (const card of cards) {
           await expect(editCardButton(page, card.number)).toBeVisible();
           await deleteCardButton(page, card.number).click();
@@ -419,9 +517,13 @@ test(
           await expect(editCardButton(page, card.number)).toHaveCount(0);
         }
       };
-      await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.stars.row });
-      await columnOption(page, "Parallels", SECTIONS.gold.row).click();
-      await tidy(SECTIONS.gold.cards);
+      for (const parallel of [SECTIONS.gold, SECTIONS.icons]) {
+        await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.stars.row });
+        await columnOption(page, "Parallels", parallel.row).click();
+        await tidy(builtOf(parallel));
+      }
+      await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.starsRed.row });
+      await tidy(SECTIONS.starsRed.cards);
       await drillToCustom(page, { ...target, variantType: "Insert", variant: SECTIONS.stars.row });
       await tidy(SECTIONS.stars.cards);
       await drillToCustom(page, { ...target, variantType: "Parallel", variant: SECTIONS.red.row });

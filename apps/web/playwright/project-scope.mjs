@@ -40,12 +40,16 @@ export const PROJECT_IGNORE = {
   // set_attributes*) are driven through the request API, and the screens the
   // spec reads afterwards (each wizard step, the Set Builder, Profile -> API
   // Keys) are checked on the phone by the Set Up wizard specs and
-  // profile/api-keys. The phone run adds no UI coverage.
+  // profile/api-keys. The phone run adds no UI coverage. The same holds for
+  // the BSC-linked set's Map Base and Reconcile over the MCP (its screens are
+  // the wizard's Map Base and Reconcile Inserts, checked on the phone by their
+  // own specs).
   "e2e-mobile": [
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-setup-from-checklist-text-to-build.spec.ts",
+    "admin/mcp-set-setup-maps-base-and-reconciles-bsc-sets.spec.ts",
   ],
 };
 
