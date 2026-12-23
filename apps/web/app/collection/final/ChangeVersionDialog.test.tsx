@@ -205,7 +205,7 @@ describe("ChangeVersionDialog", () => {
     expect(said).toContain("Will be filed as #13 Jackson Holliday, 2024 Topps Chrome Gold. Different name from yours.");
     fireEvent.click(screen.getByRole("button", { name: "Pick a different card" }));
     const picker = screen.getByRole("group", { name: "Which card is yours?" });
-    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Find a card" }));
+    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Search for your card" }));
     fireEvent.click(within(picker).getByRole("radio", { name: /^#77 Elly De La Cruz/ }));
     expect(result()!.textContent).toContain("#77 Elly De La Cruz");
     expect(result()!.textContent).not.toContain("Different name");
@@ -230,7 +230,7 @@ describe("ChangeVersionDialog", () => {
     expect(confirm().getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(confirm());
     expect(change).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Find a card" }));
+    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Search for your card" }));
     fireEvent.click(radios[1]);
     expect(result()!.textContent).toContain("#13 Elly De La Cruz, Sliding variation");
     expect(confirm().getAttribute("aria-disabled")).toBeNull();
@@ -248,7 +248,7 @@ describe("ChangeVersionDialog", () => {
     expect(picker.textContent).toContain("More cards than fit. Type a number or name.");
     expect(within(picker).getAllByRole("radio")).toHaveLength(2);
     expect((within(picker).getAllByRole("radio") as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
-    const search = within(picker).getByRole("searchbox", { name: "Find a card" });
+    const search = within(picker).getByRole("searchbox", { name: "Search for your card" });
     fireEvent.change(search, { target: { value: "judge" } });
     expect(searched).toHaveBeenLastCalledWith("gold", "judge");
     expect(within(picker).getAllByRole("radio")).toHaveLength(1);
@@ -264,7 +264,7 @@ describe("ChangeVersionDialog", () => {
       const { searched } = setup({ search: () => ({ cards: [], truncated: false }) }, {}, "convex");
       pickVersion(/^Gold/);
       searched.mockClear();
-      const search = screen.getByRole("searchbox", { name: "Find a card" });
+      const search = screen.getByRole("searchbox", { name: "Search for your card" });
       for (const value of ["j", "ju", "jud"]) fireEvent.change(search, { target: { value } });
       expect(searched.mock.calls.map((c) => c[1])).not.toContain("j");
       expect(searched.mock.calls.map((c) => c[1])).not.toContain("jud");

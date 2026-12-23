@@ -134,7 +134,7 @@ describe("the drawer's Change version", () => {
     const picker = within(dialog()).getByRole("group", { name: "Which card is yours?" });
     expect(picker.textContent).toContain("No #2 on that checklist. Find your card.");
     const before = within(picker).getAllByRole("radio").length;
-    fireEvent.change(within(picker).getByRole("searchbox", { name: "Find a card" }), { target: { value: "skenes" } });
+    fireEvent.change(within(picker).getByRole("searchbox", { name: "Search for your card" }), { target: { value: "skenes" } });
     const hits = within(picker).getAllByRole("radio");
     expect(hits.length).toBeLessThan(before);
     expect(within(picker).getByRole("radio", { name: /^#25 Paul Skenes/ })).toBeTruthy();

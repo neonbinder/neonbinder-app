@@ -476,7 +476,7 @@ function CardPicker({
       <p className="text-sm text-ink-2">{intro}</p>
       <Input
         ref={searchRef}
-        label="Find a card"
+        label="Search for your card"
         data-card-search
         type="search"
         autoComplete="off"
