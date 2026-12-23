@@ -442,6 +442,12 @@ export const resetMyTestStateRows = internalMutation({
       if (batch.length === 0) break;
       for (const row of batch) await ctx.db.delete(row._id);
     }
+    // NEO-939 — their reference scans, which name those copies and the photos below.
+    const matchReferences = await ctx.db
+      .query("matchReferences")
+      .withIndex("by_owner", (q) => q.eq("ownerId", userId))
+      .collect();
+    for (const row of matchReferences) await ctx.db.delete(row._id);
     // NEO-377 — their photos and files, live or waiting on an Undo.
     await dropOwnerPhotos(ctx, userId);
     // NEO-481 — their photo edit render tickets, so a rerun inside the hour

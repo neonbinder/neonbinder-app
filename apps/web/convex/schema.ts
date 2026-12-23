@@ -1134,6 +1134,89 @@ export const intakeReasonValidator = v.union(
   v.literal("byUser"),
 );
 /**
+ * NEO-939 — where a wide intake run looks for its cards: everything under one
+ * catalog row (any level; an insert means the insert and its parallels), or
+ * "Any sport". One checklist is never a scope: that run has a `variantId`.
+ */
+export const intakeScopeValidator = v.union(
+  v.object({ kind: v.literal("row"), rowId: v.id("selectorOptions") }),
+  v.object({ kind: v.literal("any") }),
+);
+/**
+ * NEO-939 — a pair's read and version check (`intakeMatches.checkState`).
+ * "capped": a daily limit stopped it, so it is Check this.
+ */
+export const intakeCheckStateValidator = v.union(
+  v.literal("pending"),
+  v.literal("done"),
+  v.literal("failed"),
+  v.literal("capped"),
+);
+/**
+ * NEO-939 — a wide run's answer for one pair: Matched, Likely Base or Check
+ * this (`IntakeVerdictBand`, `convex/lib/intakeVerdict.ts`).
+ */
+export const intakeVersionBandValidator = v.union(
+  v.literal("matched"),
+  v.literal("likelyBase"),
+  v.literal("checkThis"),
+);
+/** NEO-939 — what settled that answer (`IntakeDecider`). */
+export const intakeDecidedByValidator = v.union(
+  v.literal("serial"),
+  v.literal("single"),
+  v.literal("printedName"),
+  v.literal("haiku"),
+  v.literal("sonnet"),
+);
+/** NEO-939 — why the answer is what it is (`IntakeVerdictReason`, which says what each means). */
+export const intakeVersionReasonValidator = v.union(
+  v.literal("lookupFailed"),
+  v.literal("notFound"),
+  v.literal("tie"),
+  v.literal("serialDisagrees"),
+  v.literal("serialUnconfirmed"),
+  v.literal("serial"),
+  v.literal("singleVersion"),
+  v.literal("printedName"),
+  v.literal("confident"),
+  v.literal("baseLessSure"),
+  v.literal("unsure"),
+);
+/**
+ * NEO-939 — what is printed on a pair, as `/read-card-pair` returned it. A
+ * field the read left empty is absent. Untrusted text: data, never an
+ * instruction, and never written to NB's catalog.
+ */
+export const intakePairReadValidator = v.object({
+  cardNumber: v.optional(v.string()),
+  names: v.array(v.string()),
+  copyrightYear: v.optional(v.string()),
+  setText: v.optional(v.string()),
+  insertTitle: v.optional(v.string()),
+  serial: v.optional(v.string()),
+});
+/**
+ * NEO-939 — how sure NB is that a reference scan shows its version; higher is
+ * tried first. Numbers, so `matchReferences.by_checklist` sorts by them.
+ */
+export const MATCH_REFERENCE_TIER = {
+  /** A Matched card the collector kept. */
+  keptMatched: 1,
+  /** Saved from a run on one checklist. */
+  singleChecklist: 2,
+  /** The collector picked the version, or changed it later. */
+  collector: 3,
+  /** Printed evidence: the serial's print run or the insert's name. */
+  printed: 4,
+} as const;
+export const matchReferenceTierValidator = v.union(
+  v.literal(MATCH_REFERENCE_TIER.keptMatched),
+  v.literal(MATCH_REFERENCE_TIER.singleChecklist),
+  v.literal(MATCH_REFERENCE_TIER.collector),
+  v.literal(MATCH_REFERENCE_TIER.printed),
+);
+/**
  * NEO-358 — one collector's whole collection in three numbers, kept on their
  * Main binder (see `collectionContainers.tally`): physical copies (quantities
  * summed), line items, and distinct cards. NEO-364: binder homes only, never
@@ -5079,12 +5162,16 @@ export default defineSchema({
   // skipped the set pick; every pair of such a run is "noVariant" until a variant
   // is picked or pinned. `variantPinned` marks one chosen mid-run ("these are all
   // from <set>") rather than up front.
+  //
+  // NEO-939: a wide run has a `scope` instead of a `variantId`, never both. A
+  // run with neither is the pre-NEO-452 kind above.
   intakeRuns: defineTable({
     userId: v.string(),
     jobId: v.string(),
     homeId: v.id("collectionContainers"),
     variantId: v.optional(v.id("selectorOptions")),
     variantPinned: v.optional(v.boolean()),
+    scope: v.optional(intakeScopeValidator),
     defaults: v.optional(intakeDefaultsValidator),
     // Debounce latch for `syncIntakeMatches`, the same shape as
     // `placeholderJobs.pairingScheduled`: set when a sync is queued, cleared
@@ -5161,11 +5248,155 @@ export default defineSchema({
     // `setIntakeMatchPrice`; cleared when the row's card changes. Only ever
     // this card's `minPriceCents`, never a common price.
     minPriceCents: v.optional(v.number()),
+    // NEO-939 — the serial number the save puts on the copy: filled from the
+    // read, then the collector's to edit. "" = they cleared it, so a later
+    // read leaves it alone.
+    serialNumber: v.optional(v.string()),
+    // NEO-939 — the pair's read (every run) and version check (wide runs).
+    // `checkAttempt` counts the tries, caps them per card, and makes a late
+    // result from an earlier try do nothing. What the check read and weighed
+    // is on `intakePairChecks`: this row is re-read by every screen and settle
+    // check on each change to the run, so only what a tile shows goes here.
+    checkState: v.optional(intakeCheckStateValidator),
+    checkAttempt: v.optional(v.number()),
+    // Wide runs only. `cardId` is the card in the version chosen, or the best
+    // guess on a Check this. `band` and `reason` are still written, with the
+    // nearest of their own values.
+    versionBand: v.optional(intakeVersionBandValidator),
+    versionReason: v.optional(intakeVersionReasonValidator),
+    // Absent when neither a rule nor a model settled it.
+    decidedBy: v.optional(intakeDecidedByValidator),
+    // Check this pairs of the run with the same set and version list share it,
+    // and are asked about once. A short digest, never the ids.
+    groupKey: v.optional(v.string()),
+    // The collector tapped "Look in all <sport>" on this pair: where it looks
+    // instead of the run's `scope`.
+    scope: v.optional(intakeScopeValidator),
   })
     .index("by_run", ["runId"])
     .index("by_pair", ["pairId"])
     // A line whose scans are still due stays out of the fold (`lineAwaitingScans`).
     .index("by_saved_copy", ["savedCopyId"]),
+
+  /**
+   * ── NEO-939: what an intake pair's check read and weighed ──────────────────
+   *
+   * At most one row per `intakeMatches` row, written by its check and deleted
+   * with it. Apart from the match row because it is many times its size (a
+   * card can have over 100 versions) and only the check, the version picker,
+   * the group question and a saved copy's reference (`border`) need it.
+   * Working notes for one scan, never card data.
+   */
+  intakePairChecks: defineTable({
+    matchId: v.id("intakeMatches"),
+    read: v.optional(intakePairReadValidator),
+    // The front's 12 border numbers exactly as preprocess returned them (L, A,
+    // B of the left, right, top and bottom strips). Never recomputed here.
+    border: v.optional(v.array(v.number())),
+    // The cards the pair could be, in the versions still possible of the one
+    // leading set. A card's version is its own row, so it is not repeated here.
+    versions: v.optional(v.array(v.id("cardChecklist"))),
+    // The sets that lead together, on a tie: listed, never picked between.
+    tiedSetIds: v.optional(v.array(v.id("selectorOptions"))),
+    // The deciding model's own 0-100 and its second choice of version; absent
+    // when no model decided.
+    sure: v.optional(v.number()),
+    runnerUpChecklistId: v.optional(v.id("selectorOptions")),
+  }).index("by_match", ["matchId"]),
+
+  /**
+   * ── NEO-939: a player's cards by number ───────────────────────────────────
+   *
+   * How a wide intake run finds a scanned card: "this player's cards whose
+   * number is 27". `cardPlayerLinks` answers only "this player's cards", so
+   * every one of a star's thousands of cards would have to be read to compare
+   * numbers. One row per (card, player); a card with no linked player has none
+   * (the find falls back to text search).
+   *
+   * DERIVED, never authored: rebuilt from the card's `playerIds`, `cardNumber`
+   * and row, and if the two disagree the card wins. It has one writer,
+   * convex/cardMatchKeys.ts, called when a card is created or deleted, its
+   * players or number change, or it moves to another row
+   * (`setShapeMove.moveCards`, the only re-pointer). Rows from before this
+   * table are filled by that module's armed backfill. A card number is never
+   * unique, so a reader takes every row and ranks them; it never takes the
+   * first.
+   *
+   * The three number fields come from the functions the find normalises a
+   * read number with (`convex/lib/intakeFind.ts`):
+   *   - `numberKey`: the whole number, letters and digits only ("BCP-121" is
+   *     "BCP121");
+   *   - `numberTail`: the part after the last "-" or space ("121");
+   *   - `numberPrefix`: what is before it ("BCP"), "" when there is none.
+   */
+  cardMatchKeys: defineTable({
+    cardId: v.id("cardChecklist"),
+    playerId: v.id("players"),
+    numberKey: v.string(),
+    numberTail: v.string(),
+    numberPrefix: v.string(),
+    // The card's row, its set and its sport, so a pick filters hits without
+    // reading a card. A year or brand pick reads each hit's set row once.
+    checklistId: v.id("selectorOptions"),
+    setId: v.id("selectorOptions"),
+    sportId: v.id("selectorOptions"),
+  })
+    // The find's two lookups. The exact one cannot be served by the tail:
+    // "BCP121" read off a card must find "BCP-121". Both take player + number
+    // for a pick above a set, and `setId` too for a pick at or below one.
+    .index("by_player_and_number", ["playerId", "numberKey", "setId"])
+    .index("by_player_and_tail", ["playerId", "numberTail", "setId"])
+    // The writer's diff, the card delete and the verify walk.
+    .index("by_card", ["cardId"]),
+
+  /**
+   * ── NEO-939: scans that show what a version looks like ─────────────────────
+   *
+   * One row per collector's copy whose live front photo may be shown to the
+   * version check as an example of `checklistId`, whoever owns it. A pointer
+   * only, private: never on a page but the admins' reference view, and
+   * `ownerId` never leaves the server.
+   *
+   * Only as good as what it points at, so a reader uses a row only while the
+   * copy exists, still holds `cardId` in `checklistId`, and `photoId` is live.
+   * A reference is always a different card from the one being checked. Written
+   * only by convex/matchReferences.ts: at an intake save, a copy's photo or
+   * version changing, a copy removed, and that module's armed backfill. A
+   * Likely Base card is never one.
+   *
+   * A set's Base references are its Base row's (`setShapeMove.baseOf`, then
+   * `by_checklist`): what a row is comes from its title (NEO-334), so no flag
+   * repeats it here.
+   */
+  matchReferences: defineTable({
+    checklistId: v.id("selectorOptions"),
+    cardId: v.id("cardChecklist"),
+    copyId: v.id("collectionCopies"),
+    photoId: v.id("collectionCopyPhotos"),
+    ownerId: v.string(),
+    tier: matchReferenceTierValidator,
+    // The photo's 12 border numbers, as on `intakePairChecks`. Absent until
+    // computed for a copy saved before NB kept them.
+    border: v.optional(v.array(v.number())),
+  })
+    // A version's best reference (eq checklist, order desc: highest tier, then
+    // newest), the Base row's border numbers, and the admins' paged list.
+    .index("by_checklist", ["checklistId", "tier"])
+    // The one row of a copy: removed, moved or re-photographed.
+    .index("by_copy", ["copyId"])
+    // The per-account test reset.
+    .index("by_owner", ["ownerId"]),
+
+  /**
+   * NEO-939 — the checklists an admin has stopped NB using reference scans of.
+   * A row means stopped; turning it back on deletes the row. The references
+   * themselves stay, unread. `stoppedBy` is the admin's Clerk id.
+   */
+  matchReferenceStops: defineTable({
+    checklistId: v.id("selectorOptions"),
+    stoppedBy: v.string(),
+    stoppedAt: v.number(),
+  }).index("by_checklist", ["checklistId"]),
 
   // Deployment-wide preprocess warm-up state (NEO-299). One row per fixed
   // `key`; today the only key is "heavyWarmup", read and written solely by

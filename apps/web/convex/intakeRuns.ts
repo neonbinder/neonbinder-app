@@ -820,6 +820,9 @@ async function requireRunRow(
  * gate never applies. NEO-931: the same holds for the run's own binder: only a
  * save into a box carries a price, whatever the run's defaults or `details` say. The row remembers where the card went
  * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
+ *
+ * NEO-939 — a serial number (blank = none) goes on the copy. It is one of a
+ * kind, so with one the quantity must be 1 (`collection.cleanDetails` refuses).
  */
 export const saveIntakeMatch = mutation({
   args: {
@@ -827,6 +830,8 @@ export const saveIntakeMatch = mutation({
     pairId: v.id("placeholderPairs"),
     quantity: v.number(),
     details: v.optional(intakeDefaultsValidator),
+    /** NEO-939 — this card's serial number; left out, the row's own. */
+    serialNumber: v.optional(v.string()),
     homeId: v.optional(v.id("collectionContainers")),
   },
   returns: v.object({ copyId: v.id("collectionCopies"), alreadySaved: v.boolean() }),
@@ -889,6 +894,7 @@ export const saveIntakeMatch = mutation({
         acquiredOn: d.acquiredOn,
         location: d.location,
         notes: d.notes,
+        serialNumber: args.serialNumber ?? row.serialNumber,
         ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
         homeId: targetId,
       },

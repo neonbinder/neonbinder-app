@@ -11597,6 +11597,8 @@ type SetBuilderResetResult = {
   slSetReviewsDeleted: number;
   /** NEO-358 — the transient per-column sync notices, drained before the rows they name. */
   selectorSyncStatusDeleted: number;
+  /** NEO-939 — reference scans and the admins' per-checklist stops, drained before the copies and rows they name. */
+  matchReferencesDeleted: number;
   /** NEO-358 — collectors' copies, drained before the cards they name. */
   collectionCopiesDeleted: number;
   /** NEO-359 — collectors' Want Lists, drained before the cards and containers they name. */
@@ -11648,6 +11650,8 @@ type SetBuilderResetResult = {
   cardPlayerLinksDeleted: number;
   /** NEO-358 — the derived team → cards index, drained before the cards. */
   cardTeamLinksDeleted: number;
+  /** NEO-939 — the derived player-and-number → cards index, drained before the cards. */
+  cardMatchKeysDeleted: number;
   /** NEO-528 — the derived also-pictured player → cards index, drained before the cards. */
   cardSecondaryPlayerLinksDeleted: number;
   cardChecklistDeleted: number;
@@ -11784,6 +11788,7 @@ async function runSetBuilderReset(
     marketplaceWaitsDeleted: 0,
     slSetReviewsDeleted: 0,
     selectorSyncStatusDeleted: 0,
+    matchReferencesDeleted: 0,
     collectionCopiesDeleted: 0,
     collectionWantsDeleted: 0,
     catalogCardPhotosDeleted: 0,
@@ -11802,6 +11807,7 @@ async function runSetBuilderReset(
     selectorOptionsDeleted: 0,
     cardPlayerLinksDeleted: 0,
     cardTeamLinksDeleted: 0,
+    cardMatchKeysDeleted: 0,
     cardSecondaryPlayerLinksDeleted: 0,
     cardChecklistDeleted: 0,
     crossListingsDeleted: 0,
@@ -11826,8 +11832,8 @@ async function runSetBuilderReset(
   // reorders the rest, so every ordering note below still holds for the
   // tables it does drain — and every table that points INTO the skipped
   // eight (slSetReviews, selectorSyncStatus, collectionCopies, collectionWants,
-  // collectionContainers, collectionBuildingSets, variantCommonPrices,
-  // the NEO-370 listing tables, cardPlayerLinks, cardTeamLinks, cardSecondaryPlayerLinks,
+  // collectionContainers, collectionBuildingSets, variantCommonPrices, matchReferences,
+  // the NEO-370 listing tables, cardPlayerLinks, cardTeamLinks, cardMatchKeys, cardSecondaryPlayerLinks,
   // cardChecklist, cardCrossListings,
   // checklistCandidates) is among them.
   const allSteps: Array<[keyof typeof counts, ResetBatchRef]> = [
@@ -11861,6 +11867,13 @@ async function runSetBuilderReset(
     [
       "selectorSyncStatusDeleted",
       internal.selectorOptions.resetSelectorSyncStatusBatch,
+    ],
+    // NEO-939 — a reference scan points at a copy, its photo, its card and its
+    // variant, and an admin's stop at a variant, so both go BEFORE all of
+    // them. Not reference-seed tables: every scope drains them.
+    [
+      "matchReferencesDeleted",
+      internal.selectorOptions.resetMatchReferencesBatch,
     ],
     // NEO-358 — collectors' copies point at a card, its variant and its set;
     // "Sets I'm building" at a set. Both go BEFORE the selector rows and the
@@ -11988,6 +12001,11 @@ async function runSetBuilderReset(
     [
       "cardTeamLinksDeleted",
       internal.selectorOptions.resetCardTeamLinksBatch,
+    ],
+    // NEO-939 — the player-and-number → cards index, likewise before the cards.
+    [
+      "cardMatchKeysDeleted",
+      internal.selectorOptions.resetCardMatchKeysBatch,
     ],
     // NEO-528 — the also-pictured player → cards index, likewise before the cards.
     [
@@ -12218,6 +12236,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     selectorSyncStatusDeleted: v.number(),
     // NEO-358 — collectors' copies, their binders and boxes, and "Sets I'm
     // building".
+    // NEO-939 — reference scans and the admins' stops, drained before them.
+    matchReferencesDeleted: v.number(),
     collectionCopiesDeleted: v.number(),
     // NEO-359 — collectors' Want Lists.
     collectionWantsDeleted: v.number(),
@@ -12245,6 +12265,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     cardPlayerLinksDeleted: v.number(),
     // NEO-358 — the derived team → cards index.
     cardTeamLinksDeleted: v.number(),
+    // NEO-939 — the derived player-and-number → cards index.
+    cardMatchKeysDeleted: v.number(),
     // NEO-528 — the derived also-pictured player → cards index.
     cardSecondaryPlayerLinksDeleted: v.number(),
     cardChecklistDeleted: v.number(),
@@ -12824,10 +12846,58 @@ export const resetCardSecondaryPlayerLinksBatch = internalMutation({
 });
 
 /**
- * Internal: drain `intakeMatches`, then `intakeRuns`, looped by
- * `runSetBuilderReset` before the containers, selector rows and cards they
- * name. NEO-379. Every collector's, across every account; armed like every
- * batch here. Matches first, so a run never outlives its matches.
+ * Internal: drain `cardMatchKeys`, looped by `runSetBuilderReset` BEFORE the
+ * cards. NEO-939. The derived player-and-number → cards index; a row that
+ * outlived its card would keep naming it to a wide intake run's find. The
+ * writer is convex/cardMatchKeys.ts.
+ */
+export const resetCardMatchKeysBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const rows = await ctx.db.query("cardMatchKeys").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: drain `matchReferences`, then `matchReferenceStops`, looped by
+ * `runSetBuilderReset` before the copies, cards and selector rows they name.
+ * NEO-939. Every collector's, across every account; armed like every batch
+ * here.
+ */
+export const resetMatchReferencesBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    let room = RESET_BATCH_SIZE;
+    for (const table of ["matchReferences", "matchReferenceStops"] as const) {
+      if (room <= 0) break;
+      const rows = await ctx.db.query(table).take(room);
+      for (const row of rows) await ctx.db.delete(row._id);
+      room -= rows.length;
+    }
+    return { deleted: RESET_BATCH_SIZE - room, hasMore: room <= 0 };
+  },
+});
+
+/**
+ * Internal: drain `intakePairChecks` (NEO-939), `intakeMatches`, then
+ * `intakeRuns`, looped by `runSetBuilderReset` before the containers, selector
+ * rows and cards they name. NEO-379. Every collector's, across every account;
+ * armed like every batch here. In that order, so a check never outlives its
+ * match and a match never outlives its run.
  */
 export const resetIntakeRunsBatch = internalMutation({
   args: {},
@@ -12837,17 +12907,14 @@ export const resetIntakeRunsBatch = internalMutation({
   }),
   handler: async (ctx) => {
     assertResetArmed();
-    const matches = await ctx.db.query("intakeMatches").take(RESET_BATCH_SIZE);
-    for (const row of matches) {
-      await ctx.db.delete(row._id);
+    let room = RESET_BATCH_SIZE;
+    for (const table of ["intakePairChecks", "intakeMatches", "intakeRuns"] as const) {
+      if (room <= 0) break;
+      const rows = await ctx.db.query(table).take(room);
+      for (const row of rows) await ctx.db.delete(row._id);
+      room -= rows.length;
     }
-    const room = RESET_BATCH_SIZE - matches.length;
-    const runs = room > 0 ? await ctx.db.query("intakeRuns").take(room) : [];
-    for (const row of runs) {
-      await ctx.db.delete(row._id);
-    }
-    const deleted = matches.length + runs.length;
-    return { deleted, hasMore: deleted === RESET_BATCH_SIZE };
+    return { deleted: RESET_BATCH_SIZE - room, hasMore: room <= 0 };
   },
 });
 

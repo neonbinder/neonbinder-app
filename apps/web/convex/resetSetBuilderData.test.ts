@@ -593,6 +593,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 2,
       selectorSyncStatusDeleted: 3,
+      matchReferencesDeleted: 0,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 0,
@@ -612,6 +613,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       selectorOptionsDeleted: 3,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 9,
+      cardMatchKeysDeleted: 0,
       cardSecondaryPlayerLinksDeleted: 0,
       cardChecklistDeleted: 5,
       crossListingsDeleted: 6,
@@ -740,6 +742,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 0,
       selectorSyncStatusDeleted: 0,
+      matchReferencesDeleted: 0,
       collectionCopiesDeleted: 0,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 0,
@@ -758,6 +761,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 0,
+      cardMatchKeysDeleted: 0,
       cardSecondaryPlayerLinksDeleted: 0,
       cardChecklistDeleted: 0,
       crossListingsDeleted: 0,
@@ -830,6 +834,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 0,
       selectorSyncStatusDeleted: 0,
+      matchReferencesDeleted: 0,
       collectionCopiesDeleted: 0,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 0,
@@ -848,6 +853,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 0,
+      cardMatchKeysDeleted: 0,
       cardSecondaryPlayerLinksDeleted: 0,
       cardChecklistDeleted: 0,
       crossListingsDeleted: 0,
@@ -884,6 +890,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 2,
       selectorSyncStatusDeleted: 3,
+      matchReferencesDeleted: 0,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 0,
@@ -903,6 +910,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       selectorOptionsDeleted: 3,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 9,
+      cardMatchKeysDeleted: 0,
       cardSecondaryPlayerLinksDeleted: 0,
       cardChecklistDeleted: 5,
       crossListingsDeleted: 6,
@@ -1378,8 +1386,14 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     "requests",
     // NEO-378 — a collector's common price names a variant row.
     "variantCommonPrices",
-    // NEO-379 — an intake run names the variant it matches in.
+    // NEO-379 — an intake run names the variant it matches in; NEO-939 — a
+    // wide run, or one pair looking wider, names a row (scope.rowId).
     "intakeRuns",
+    "intakeMatches",
+    "intakePairChecks",
+    // NEO-939 — a reference scan and an admin's stop name a checklist row.
+    "matchReferences",
+    "matchReferenceStops",
     // NEO-370 — the listing outbox and per-variant sync records name a variant.
     "listingOutbox",
     "marketplaceListingSyncs",
@@ -1388,6 +1402,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-509 — a sale line's description names a sport row (listed.sportId).
     "marketplaceSales",
     "cardPlayerLinks",
+    // NEO-939 — the player-and-number index (checklistId, setId, sportId).
+    "cardMatchKeys",
     // NEO-528 — the also-pictured player index (sportId, the card's sport).
     "cardSecondaryPlayerLinks",
     "cardChecklist",
@@ -1550,7 +1566,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         mechanism: "manual",
         score: 0,
       });
-      await ctx.db.insert("intakeMatches", {
+      const matchId = await ctx.db.insert("intakeMatches", {
         runId,
         userId: "user",
         pairId,
@@ -1563,6 +1579,46 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         reason: "numberAndPlayer",
         candidates: [card._id],
         variations: [],
+      });
+      // NEO-939 — what that pair's check weighed, the card's find row, and a
+      // reference scan and stop on its checklist (the photo row itself is not
+      // needed: only its id is stored).
+      await ctx.db.insert("intakePairChecks", { matchId, versions: [card._id] });
+      await ctx.db.insert("cardMatchKeys", {
+        cardId: card._id,
+        playerId: player._id,
+        numberKey: "BCP121",
+        numberTail: "121",
+        numberPrefix: "BCP",
+        checklistId: card.selectorOptionId,
+        setId: card.selectorOptionId,
+        sportId,
+      });
+      const copy = (await ctx.db.query("collectionCopies").first())!;
+      const photoId = await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: "user",
+        copyId: copy._id,
+        side: "front",
+        token: "reference",
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 0,
+      });
+      await ctx.db.delete(photoId);
+      await ctx.db.insert("matchReferences", {
+        checklistId: card.selectorOptionId,
+        cardId: card._id,
+        copyId: copy._id,
+        photoId,
+        ownerId: "user",
+        tier: 4,
+      });
+      await ctx.db.insert("matchReferenceStops", {
+        checklistId: card.selectorOptionId,
+        stoppedBy: "admin",
+        stoppedAt: 0,
       });
       // NEO-427 — a photo job left collecting, with an image and a pair.
       await ctx.db.insert("placeholderJobs", {
@@ -1795,6 +1851,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 2,
       selectorSyncStatusDeleted: 3,
+      matchReferencesDeleted: 2, // NEO-939: a reference scan and an admin's stop
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 0,
@@ -1804,7 +1861,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       collectionContainersDeleted: 5,
       collectionBuildingSetsDeleted: 11,
       variantCommonPricesDeleted: 2,
-      intakeRunsDeleted: 2,
+      intakeRunsDeleted: 3, // NEO-939: the run, its match and the match's check
       // NEO-427: the job, its image, its pair, and the pair the intake match names.
       placeholderJobsDeleted: 4,
       // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row; NEO-759: the listed total.
@@ -1817,6 +1874,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 1,
       cardTeamLinksDeleted: 9,
+      cardMatchKeysDeleted: 1,
       cardSecondaryPlayerLinksDeleted: 1,
       cardChecklistDeleted: 5,
       crossListingsDeleted: 6,
@@ -1879,7 +1937,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
 
     let complete = false;
     let passes = 0;
-    while (!complete && passes < 30) {
+    while (!complete && passes < 40) {
       passes += 1;
       complete = (await runScoped(t, "exceptReferenceSeed")).complete;
     }
@@ -1899,7 +1957,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     await seedAll(t);
 
     const results = [];
-    for (let i = 0; i < 30; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       const r = await runScoped(t, "exceptReferenceSeed");
       results.push(r);
       if (r.complete) break;

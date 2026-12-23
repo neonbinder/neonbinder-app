@@ -227,14 +227,34 @@ export const SUBTREE_REFERENCE_GRAPH = {
       "NEO-378 a collector's common price for one variant. Never refuses the wipe and is untouched: every read starts from a variant the page shows, so a price for a gone variant is never read",
   },
   intakeRuns: {
-    fields: ["variantId"],
+    fields: ["variantId", "scope.rowId"],
     handling:
-      "NEO-379 the variant an intake run matches in. Never refuses the wipe and is untouched: a gone variant matches nothing and the run shows no variant name",
+      "NEO-379 the variant an intake run matches in, or (NEO-939) the row a wide run looks under. Never refuses the wipe and is untouched: a gone row matches nothing and the run shows no name for it",
   },
   intakeMatches: {
-    fields: ["cardId", "candidates[]", "variations[]"],
+    fields: ["cardId", "candidates[]", "variations[]", "scope.rowId"],
     handling:
       "NEO-379 the matcher's proposal for one scanned pair. Never refuses the wipe and is untouched: listIntakeMatches skips a card that is gone, and the next sync re-matches the pair",
+  },
+  intakePairChecks: {
+    fields: ["versions[]", "tiedSetIds[]", "runnerUpChecklistId"],
+    handling:
+      "NEO-939 the cards one scanned pair could be. Never refuses the wipe and is untouched: a reader skips a card or row that is gone, and the row goes with its intakeMatches row",
+  },
+  cardMatchKeys: {
+    fields: ["cardId", "checklistId", "setId", "sportId"],
+    handling:
+      "NEO-939 derived index of a player's cards by number: a wiped card's rows are deleted with it, in the same transaction (removeCardRow). setId and sportId are above the subtree",
+  },
+  matchReferences: {
+    fields: ["cardId", "checklistId"],
+    handling:
+      "NEO-939 a collector's front scan used as an example of its version. Untouched: a card with a copy already refuses the wipe (collectionCopies), and a reference goes with its copy, so a wiped card has none that a reader would use",
+  },
+  matchReferenceStops: {
+    fields: ["checklistId"],
+    handling:
+      "NEO-939 a checklist whose reference scans an admin stopped. Never refuses the wipe and is untouched: read only by a live checklist's id",
   },
   listingOutbox: {
     fields: ["cardId", "variantId"],

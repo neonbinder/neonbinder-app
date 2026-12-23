@@ -112,10 +112,17 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // NEO-378 — a collector's common price per variant (variantId). Drained by
   // the reset (`resetVariantCommonPricesBatch`), before the selector rows.
   "variantCommonPrices",
-  // NEO-379 — intake runs (variantId); their matches hold no selector id.
-  // Both drained by the reset (`resetIntakeRunsBatch`), before the
-  // containers, the selector rows and the cards.
+  // NEO-379 — intake runs (variantId, NEO-939 scope.rowId), their matches
+  // (scope.rowId) and the matches' checks (tiedSetIds, runnerUpChecklistId).
+  // All drained by the reset (`resetIntakeRunsBatch`), before
+  // the containers, the selector rows and the cards.
   "intakeRuns",
+  "intakeMatches",
+  "intakePairChecks",
+  // NEO-939 — reference scans and the admins' stops (checklistId). Drained by
+  // the reset (`resetMatchReferencesBatch`), before the copies they name.
+  "matchReferences",
+  "matchReferenceStops",
   // NEO-370 — the listing outbox (variantId) and per-variant sync records
   // (variantId). Both drained by the reset (`resetMarketplaceListingBatch`),
   // before the selector rows and the cards.
@@ -128,6 +135,9 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // (`items[].listed.sportId`). Drained by the same reset batch.
   "marketplaceSales",
   "cardPlayerLinks",
+  // NEO-939 — the player-and-number index (checklistId, setId, sportId).
+  // Drained by the reset (`resetCardMatchKeysBatch`), before the cards.
+  "cardMatchKeys",
   // NEO-528 — the also-pictured player index (sportId, the card's sport).
   // Drained by the reset (`resetCardSecondaryPlayerLinksBatch`), before the cards.
   "cardSecondaryPlayerLinks",

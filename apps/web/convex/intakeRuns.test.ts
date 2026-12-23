@@ -479,6 +479,44 @@ describe("the collector's answers (NEO-382)", () => {
     ).rejects.toThrow(/already saved/);
   });
 
+  describe("NEO-939: a save puts the serial number on the copy", () => {
+    test("the row's own, or the one the save names", async () => {
+      const w = await world([
+        { number: "1", players: ["Doc Gooden"] },
+        { number: "2", players: ["Darryl Strawberry"] },
+      ]);
+      const runId = await startRun(w, w.fx.baseId);
+      const rows = await byPair(w, runId);
+      await w.t.run(async (ctx) => {
+        for (const pairId of w.pairIds) await ctx.db.patch(rows.get(pairId)!._id, { serialNumber: "57/299" });
+      });
+      const save = async (pairId: Id<"placeholderPairs">, serialNumber?: string) => {
+        const { copyId } = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+          runId,
+          pairId,
+          quantity: 1,
+          ...(serialNumber !== undefined ? { serialNumber } : {}),
+        });
+        return await w.t.run(async (ctx) => (await ctx.db.get(copyId))!.serialNumber);
+      };
+      expect(await save(w.pairIds[0])).toBe("57/299");
+      expect(await save(w.pairIds[1], "58/299")).toBe("58/299");
+    });
+
+    test("one the collector cleared is not saved, and a serial is for one copy", async () => {
+      const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+      const runId = await startRun(w, w.fx.baseId);
+      const row = (await byPair(w, runId)).get(w.pairIds[0])!;
+      await w.t.run((ctx) => ctx.db.patch(row._id, { serialNumber: "57/299" }));
+      const args = { runId, pairId: w.pairIds[0], quantity: 2 };
+      await expect(w.me.mutation(api.intakeRuns.saveIntakeMatch, args)).rejects.toThrow(/one of a kind/);
+      const { copyId } = await w.me.mutation(api.intakeRuns.saveIntakeMatch, { ...args, serialNumber: "" });
+      const copy = await w.t.run(async (ctx) => (await ctx.db.get(copyId))!);
+      expect(copy.quantity).toBe(2);
+      expect(copy).not.toHaveProperty("serialNumber");
+    });
+  });
+
   test("NEO-427: a scanned save keeps its own line beside an identical one", async () => {
     const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
     const twin = await w.t.run((ctx) =>
