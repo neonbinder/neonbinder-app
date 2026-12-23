@@ -794,6 +794,8 @@ describe("ChangeVersionDialog", () => {
       expect(describedBy(confirm())).toEqual([words]);
       expect(statuses()).toContain("Will be filed as #13 Elly De La Cruz, 2024 Topps Chrome Gold.");
       expect(statuses().filter((said) => said === words)).toHaveLength(1);
+      // In the dialog once, so reading through it says it once.
+      expect(screen.getByRole("dialog").textContent!.split(words)).toHaveLength(2);
     });
 
     it("says only the price when it arrives after the card was said", () => {
@@ -942,6 +944,25 @@ describe("ChangeVersionDialog", () => {
       observer.fire();
       act(() => radios()[0].focus());
       block(200, "static");
+      observer.fire();
+      expect(seen).toHaveLength(1);
+    });
+
+    it("brings the button in hand back when an unpinned block grows above it, and leaves other controls alone", () => {
+      const measuring = observers();
+      const seen = scrolls();
+      setup();
+      const [observer] = measuring();
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      act(() => cancel.focus());
+      block(60, "static");
+      observer.fire();
+      expect(seen.map((s) => s.el)).toEqual([cancel]);
+      expect(seen[0].how).toEqual({ block: "nearest" });
+      // Not grown, or the focus is elsewhere: left alone.
+      observer.fire();
+      act(() => field().focus());
+      block(120, "static");
       observer.fire();
       expect(seen).toHaveLength(1);
     });

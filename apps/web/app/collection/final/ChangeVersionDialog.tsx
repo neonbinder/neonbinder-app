@@ -110,7 +110,10 @@ export default function ChangeVersionDialog({
       const grew = foot.offsetHeight > height;
       height = foot.offsetHeight;
       // A block that grew may now lie over the control in hand.
-      if (pinned && grew) showFocused(foot, dialog);
+      const active = document.activeElement;
+      if (grew && pinned) showFocused(foot, dialog);
+      // Unpinned on a short screen, a refusal above the buttons can push the one in hand off it.
+      else if (grew && active instanceof HTMLElement && foot.contains(active)) active.scrollIntoView({ block: "nearest" });
     });
     observer.observe(foot);
     observer.observe(dialog);
@@ -235,7 +238,7 @@ export default function ChangeVersionDialog({
     copy.homeKind === "box" && copy.minPrice !== undefined
       ? `Your price of $${copy.minPrice.toFixed(2)} stays on ${copy.quantity > 1 ? "these copies" : "this copy"}.`
       : "";
-  const aboutMove = [moving, ownPrice, sellsAt].filter(Boolean).join(" ");
+  const aboutMove = [moving, ownPrice].filter(Boolean).join(" ");
 
   return (
     // scroll-pb: a control the keyboard lands on is never scrolled under the pinned block (measured above).
@@ -365,11 +368,13 @@ export default function ChangeVersionDialog({
           </div>
         )}
 
-        {usable && aboutMove && (
-          <p id={moveId} className="text-sm text-ink-2">
-            {aboutMove}
-          </p>
-        )}
+        {/* Always mounted: its status must exist before the price arrives. The price has a status
+            of its own, since it can come after the card is said, which would be said again. */}
+        <p id={moveId} className={usable && (aboutMove || sellsAt) ? "text-sm text-ink-2" : "sr-only"}>
+          {usable && aboutMove}
+          {usable && aboutMove && sellsAt ? " " : ""}
+          <span role="status">{usable ? sellsAt : ""}</span>
+        </p>
 
         {usable && version && held && (
           <CommonPriceHold
@@ -384,10 +389,6 @@ export default function ChangeVersionDialog({
 
         <p role="status" className="sr-only">
           {said}
-        </p>
-        {/* Its own status: the price can arrive after the card is said, which would be said again. */}
-        <p role="status" className="sr-only">
-          {sellsAt}
         </p>
         <div ref={footRef} className="bottom-0 z-10 [@media(min-height:30rem)]:sticky -mx-5 -mb-5 space-y-3 border-t border-rule bg-sheet px-5 py-3">
           {mismatch && (
