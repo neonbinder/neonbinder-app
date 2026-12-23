@@ -24,6 +24,8 @@ import base64
 import json
 import logging
 import statistics
+import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from io import BytesIO
@@ -60,6 +62,22 @@ REFERENCE_LONG_EDGE = 700
 MODEL_JPEG_QUALITY = 90
 
 MAX_REFERENCES = 8
+
+# One HTTP request may be silent this long, and the SDK sends a failed one again
+# this many times. The slowest of 3,000 measured calls took 15 s.
+MODEL_TIMEOUT_SECONDS = 45
+MODEL_SDK_RETRIES = 1
+# An unreadable reply is not asked for again once this long has passed since the
+# first call started. README "Card identification" states the worst case.
+REPEAT_WINDOW_SECONDS = 60
+
+# What this service stores and accepts. Pillow tries every decoder it has unless
+# told which to use.
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+
+# The most text kept from one field of a reply, and the most names.
+MAX_TEXT_CHARS = 300
+MAX_NAMES = 50
 
 # What a version check answers when no supplied version was chosen.
 UNSURE = "unsure"
@@ -166,11 +184,15 @@ class ModelUnavailableError(IdentifyError):
 
 
 class ModelRejectedError(IdentifyError):
-    """The API refused the request; the same request is refused every time."""
+    """The API or the model refused; the same request is refused every time."""
+
+
+class ModelNotConfiguredError(IdentifyError):
+    """The API refused this service's key. The card is fine, so worth a retry."""
 
 
 class ModelUnparseableError(IdentifyError):
-    """Two replies in a row held no JSON object."""
+    """No reply held a whole JSON object."""
 
 
 # ── Images ──────────────────────────────────────────────────────────────────
@@ -178,7 +200,7 @@ class ModelUnparseableError(IdentifyError):
 
 def model_jpeg(image_bytes: bytes, long_edge: int) -> bytes:
     """The JPEG a version check sends for one photo. Never enlarges."""
-    with Image.open(BytesIO(image_bytes)) as source:
+    with Image.open(BytesIO(image_bytes), formats=IMAGE_FORMATS) as source:
         image = source.convert("RGB")
     image.thumbnail((long_edge, long_edge))
     out = BytesIO()
@@ -193,7 +215,7 @@ def border_values(image_bytes: bytes) -> list[float]:
     they are returned unrounded and the operations and their order must not
     change: values already stored would stop being comparable.
     """
-    with Image.open(BytesIO(image_bytes)) as source:
+    with Image.open(BytesIO(image_bytes), formats=IMAGE_FORMATS) as source:
         image = source.convert("RGB").resize(BORDER_SIZE).convert("LAB")
     pixels = image.load()
     values: list[float] = []
@@ -259,19 +281,35 @@ def build_version_content(
 
 def _parse_object(text: str) -> dict[str, Any]:
     """The JSON object in a reply, ignoring anything around it. ValueError if none."""
-    return json.loads(text[text.index("{") : text.rindex("}") + 1])
+    try:
+        return json.loads(text[text.index("{") : text.rindex("}") + 1])
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
 
 
 def _text(value: object) -> str | None:
+    """One clean line of at most `MAX_TEXT_CHARS`, or None.
+
+    JSON can carry characters no response can be encoded with (a lone surrogate)
+    and ones a reader never sees, so line breaks and controls become spaces and
+    format characters and surrogates are dropped.
+    """
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
-    return str(value).strip() or None
+    kept: list[str] = []
+    for char in str(value):
+        category = unicodedata.category(char)
+        if category in ("Cc", "Zl", "Zp"):
+            kept.append(" ")
+        elif category not in ("Cf", "Cs"):
+            kept.append(char)
+    return " ".join("".join(kept).split())[:MAX_TEXT_CHARS].rstrip() or None
 
 
 def _names(value: object) -> list[str]:
     if not isinstance(value, list):
         value = [value]
-    return [name for name in map(_text, value) if name]
+    return [name for name in map(_text, value) if name][:MAX_NAMES]
 
 
 def _sure(value: object) -> float:
@@ -311,11 +349,16 @@ def _version_check(raw: dict[str, Any], keys: dict[str, str]) -> VersionCheck:
     )
 
 
-def _is_retryable(exc: Exception) -> bool:
-    """The SDK's own retry rule, applied once its retries are spent."""
-    if isinstance(exc, anthropic_sdk().APIStatusError):
-        return exc.status_code in (408, 409, 429) or exc.status_code >= 500
-    return True
+def _call_failure(exc: Exception, usage: Usage) -> IdentifyError:
+    """The error for a failed call, by the SDK's own retry rule once it has retried."""
+    # The class and status only: an API message can quote the request.
+    status = getattr(exc, "status_code", None)
+    logger.warning("identify: model call failed (%s, status=%s)", type(exc).__name__, status)
+    if status in (401, 403):
+        return ModelNotConfiguredError("model key refused", usage)
+    if status is None or status in (408, 409, 429) or status >= 500:
+        return ModelUnavailableError("model call failed", usage)
+    return ModelRejectedError("model call refused", usage)
 
 
 def _ask[T](
@@ -325,9 +368,19 @@ def _ask[T](
     content: list[dict[str, Any]],
     interpret: Callable[[dict[str, Any]], T],
 ) -> tuple[T, Usage]:
-    """Call the model, repeating the same request once if the reply isn't JSON."""
+    """Call the model, repeating the same request once if the reply isn't JSON.
+
+    A refusal or a reply cut off at the token ceiling would only be billed
+    again, so neither is repeated. Anything the SDK raises that isn't about the
+    call itself (a TypeError, say) is a bug here and is left to surface.
+    """
+    client = client.with_options(timeout=MODEL_TIMEOUT_SECONDS, max_retries=MODEL_SDK_RETRIES)
     usage = Usage(model=tier.model)
+    started = time.monotonic()
     for attempt in (1, 2):
+        if attempt == 2 and time.monotonic() - started >= REPEAT_WINDOW_SECONDS:
+            logger.warning("identify: no time left to repeat the call")
+            break
         try:
             response = client.messages.create(
                 model=tier.model,
@@ -335,22 +388,20 @@ def _ask[T](
                 output_config={"effort": tier.effort},
                 messages=[{"role": "user", "content": content}],
             )
-        except Exception as exc:
-            # The class and status only: an API message can quote the request.
-            retryable = _is_retryable(exc)
-            logger.warning(
-                "identify: model call failed (%s, status=%s, retryable=%s)",
-                type(exc).__name__,
-                getattr(exc, "status_code", None),
-                retryable,
-            )
-            failure = ModelUnavailableError if retryable else ModelRejectedError
-            raise failure("model call failed", usage) from None
+        except (anthropic_sdk().APIError, json.JSONDecodeError) as exc:
+            # A JSONDecodeError here is a garbled API response, not a model reply.
+            raise _call_failure(exc, usage) from None
         usage = Usage(
             model=tier.model,
             input_tokens=usage.input_tokens + response.usage.input_tokens,
             output_tokens=usage.output_tokens + response.usage.output_tokens,
         )
+        if response.stop_reason == "refusal":
+            logger.warning("identify: the model refused")
+            raise ModelRejectedError("model refused", usage)
+        if response.stop_reason == "max_tokens":
+            logger.warning("identify: reply %d was cut off", attempt)
+            break
         try:
             return interpret(_parse_object(response_text(response))), usage
         except ValueError:

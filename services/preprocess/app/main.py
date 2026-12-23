@@ -2420,6 +2420,8 @@ def _reread(response: RenderEditResponse, original: bytes, crop: bytes) -> Rende
 MAX_VERSIONS = 150
 MAX_VERSION_KEY_CHARS = 128
 MAX_VERSION_LABEL_CHARS = 300
+# All of a check's reference photos together.
+MAX_REFERENCES_TOTAL_BYTES = 24 * 1024 * 1024
 
 # The form a version check's JSON travels in, beside its reference photos.
 _CHECK_VERSION_REQUEST_BODY = {
@@ -2442,6 +2444,19 @@ _CHECK_VERSION_REQUEST_BODY = {
                         "description": "Reference fronts, in the order of `reference_keys`.",
                     },
                 },
+            },
+        },
+    },
+}
+
+_BORDER_VALUES_REQUEST_BODY = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["image"],
+                "properties": {"image": {"type": "string", "format": "binary"}},
             },
         },
     },
@@ -2480,7 +2495,8 @@ class VersionOption(BaseModel):
     """One version the card could be.
 
     `key` is opaque and never reaches the model. `label` does, as one line of a
-    list, so it may not hold a line break or any other control character.
+    list, so it may not hold a line break, any other control character or an
+    invisible one.
     """
 
     key: str = Field(min_length=1, max_length=MAX_VERSION_KEY_CHARS)
@@ -2496,7 +2512,8 @@ class VersionOption(BaseModel):
     @field_validator("label")
     @classmethod
     def _label_is_one_line(cls, value: str) -> str:
-        if not value.strip() or any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in value):
+        refused = ("Cc", "Cf", "Cs", "Zl", "Zp")
+        if not value.strip() or any(unicodedata.category(c) in refused for c in value):
             raise ValueError("must be one line of text")
         return value
 
@@ -2651,8 +2668,14 @@ def _read_listing_photo(
                 output = read(layout.output_image_object(*owner, extension))
                 if output is not None:
                     break
-    except Exception:
-        logger.exception("identify: processed image read failed")
+    except Exception as exc:
+        # No message or traceback: both can hold the object's path, which
+        # carries the user and job ids.
+        logger.warning(
+            "identify: processed image read failed (%s, status=%s)",
+            type(exc).__name__,
+            getattr(exc, "code", None),
+        )
         raise _IdentifyFailedError(
             status.HTTP_502_BAD_GATEWAY, "STORAGE_UNAVAILABLE", "placeholder storage unavailable"
         ) from None
@@ -2720,7 +2743,7 @@ def _model_usage(usage: identify.Usage, timings: IdentifyTimings) -> ModelUsage:
 
 
 def _model_failure(exc: identify.IdentifyError, timings: IdentifyTimings) -> JSONResponse:
-    """502 for a failure worth retrying, 422 for one that will repeat.
+    """502 or 503 for a failure worth retrying, 422 for one that will repeat.
 
     The body carries `usage` beside the usual two fields: an unreadable reply
     is billed like any other.
@@ -2728,6 +2751,9 @@ def _model_failure(exc: identify.IdentifyError, timings: IdentifyTimings) -> JSO
     if isinstance(exc, identify.ModelRejectedError):
         code, error_code = status.HTTP_422_UNPROCESSABLE_CONTENT, "MODEL_REJECTED"
         detail = "the model refused the request"
+    elif isinstance(exc, identify.ModelNotConfiguredError):
+        code, error_code = status.HTTP_503_SERVICE_UNAVAILABLE, "MODEL_NOT_CONFIGURED"
+        detail = "model access is not configured"
     elif isinstance(exc, identify.ModelUnparseableError):
         code, error_code = status.HTTP_502_BAD_GATEWAY, "MODEL_UNPARSEABLE"
         detail = "model response unparseable"
@@ -2752,14 +2778,16 @@ def read_card_pair(
 ) -> ReadCardPairResponse | JSONResponse:
     """Read what is printed on a scanned front and back, and the front's border.
 
-    One Anthropic call on both photos, repeated once if the reply is not JSON.
+    One Anthropic call on both photos, repeated once if the reply is not JSON
+    and there is time. The README gives the longest this can take.
     Writes nothing. Runs on either role.
 
     Failure codes: `INVALID_IDENTIFIER` (400), `OUTPUT_NOT_FOUND` (404,
     terminal), `OUTPUT_TOO_MANY_PIXELS` (413, terminal), `IMAGE_UNDECODABLE`,
     `PHOTO_TOO_LARGE` and `MODEL_REJECTED` (422, terminal), and the retryable
-    `EXTRACT_NOT_CONFIGURED` (503), `STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE`
-    and `MODEL_UNPARSEABLE` (502). Every `MODEL_*` body also carries `usage`.
+    `EXTRACT_NOT_CONFIGURED` and `MODEL_NOT_CONFIGURED` (503),
+    `STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE` and `MODEL_UNPARSEABLE` (502).
+    Every `MODEL_*` body also carries `usage`.
     """
     _verify_internal_key(x_internal_key)
     try:
@@ -2806,8 +2834,8 @@ async def check_version(
     back as `"unsure"`. Writes nothing. Runs on either role.
 
     Failure codes: `/read-card-pair`'s, plus `INVALID_REQUEST` (422, terminal),
-    and for a reference photo `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413)
-    and `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.
+    and for the reference photos `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413,
+    more than 24 MB in all) and `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.
     """
     _verify_internal_key(x_internal_key)
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
@@ -2820,35 +2848,43 @@ async def check_version(
     try:
         form = await request.form(max_files=identify.MAX_REFERENCES, max_fields=1)
     except StarletteHTTPException:  # the form parser's own, not FastAPI's subclass
-        return _invalid_check_request("malformed form, or too many parts")
+        return _invalid_form_request("malformed form, or too many parts")
     try:
         raw_request = form.get("request")
         if not isinstance(raw_request, str):
-            return _invalid_check_request("request is required")
+            return _invalid_form_request("request is required")
         try:
             body = CheckVersionRequest.model_validate(json.loads(raw_request))
         except ValidationError as exc:
-            return _invalid_check_request(_validation_summary(exc))
-        except ValueError:
-            return _invalid_check_request("request is not JSON")
+            return _invalid_form_request(_validation_summary(exc))
+        except (ValueError, RecursionError):
+            return _invalid_form_request("request is not JSON")
         uploads = form.getlist("references")
         if len(uploads) != len(body.reference_keys):
-            return _invalid_check_request("references and reference_keys differ in length")
+            return _invalid_form_request("references and reference_keys differ in length")
         references: list[identify.Reference] = []
+        total_bytes = 0
         for key, upload in zip(body.reference_keys, uploads, strict=True):
             if not isinstance(upload, FormFile):
-                return _invalid_check_request("references must be files")
+                return _invalid_form_request("references must be files")
             try:
                 image = await _read_upload(upload, field="references")
             except HTTPException as exc:
                 return _upload_error(exc)
+            total_bytes += len(image)
+            if total_bytes > MAX_REFERENCES_TOTAL_BYTES:
+                return _error(
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    "IMAGE_TOO_LARGE",
+                    f"references exceed {MAX_REFERENCES_TOTAL_BYTES} bytes in total",
+                )
             references.append(identify.Reference(key=key, image=image))
     finally:
         await form.close()
     return await run_in_threadpool(_check_version, body, references)
 
 
-def _invalid_check_request(detail: str) -> JSONResponse:
+def _invalid_form_request(detail: str) -> JSONResponse:
     return _error(status.HTTP_422_UNPROCESSABLE_CONTENT, "INVALID_REQUEST", detail)
 
 
@@ -2903,9 +2939,13 @@ def _check_version(
         return _error(failure.status_code, failure.error_code, failure.detail)
 
 
-@app.post("/border-values", response_model=BorderValuesResponse)
+@app.post(
+    "/border-values",
+    response_model=BorderValuesResponse,
+    openapi_extra={"requestBody": _BORDER_VALUES_REQUEST_BODY},
+)
 async def border_values(
-    image: Annotated[UploadFile | None, File()] = None,
+    request: Request,
     x_internal_key: Annotated[str | None, Header()] = None,
 ) -> BorderValuesResponse | JSONResponse:
     """The 12 border numbers of one front, sent as bytes. No model, no storage.
@@ -2914,16 +2954,25 @@ async def border_values(
     same numbers on both routes when it is sent at its listing size.
 
     Failure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),
-    `IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415),
-    `IMAGE_UNDECODABLE` (422).
+    `IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_REQUEST`
+    and `IMAGE_UNDECODABLE` (422).
     """
+    # The form is read by hand so the key is checked before the upload is.
     _verify_internal_key(x_internal_key)
-    if image is None:
-        return _error(status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required")
     try:
-        image_bytes = await _read_upload(image, field="image")
-    except HTTPException as exc:
-        return _upload_error(exc)
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:  # the form parser's own, not FastAPI's subclass
+        return _invalid_form_request("malformed form, or too many parts")
+    try:
+        image = form.get("image")
+        if not isinstance(image, FormFile):
+            return _error(status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required")
+        try:
+            image_bytes = await _read_upload(image, field="image")
+        except HTTPException as exc:
+            return _upload_error(exc)
+    finally:
+        await form.close()
     return await run_in_threadpool(_border_values, image_bytes)
 
 

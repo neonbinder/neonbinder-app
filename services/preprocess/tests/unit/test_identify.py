@@ -13,16 +13,20 @@ import base64
 import io
 import json
 import logging
+from types import SimpleNamespace
 
+import anthropic
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from google.api_core import exceptions as gcs_exceptions
 from PIL import Image
 
 from app import identify
-from app.copy_photos import derive_copy_photos
+from app.copy_photos import CopyPhotoTooLargeError, derive_copy_photos
 from app.jobs.gcs import ObjectStore
 from app.jobs.layout import MAX_EDIT_VERSION
-from app.main import app
+from app.main import DEFAULT_LOG_LEVEL, MAX_REFERENCES_TOTAL_BYTES, app
 from app.timing import timing_logger
 from tests.unit._fake_anthropic import Canned, Failure, real_client, refusal, thinking_then_text
 from tests.unit._fake_gcs import FakeStorageClient
@@ -77,9 +81,28 @@ VERSION_REPLY = {
 }
 
 
+# Valid JSON, nested past what the parser will follow.
+DEEP_JSON = '{"names":' + "[" * 20_000 + "]" * 20_000 + "}"
+
+
 def _encoded(size=(1143, 1600), color="navy", fmt="JPEG") -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size, color=color).save(out, format=fmt)
+    return out.getvalue()
+
+
+def _textured() -> bytes:
+    """No two neighbouring pixels alike, so a changed resample or crop shows."""
+    image = Image.new("RGB", (1143, 1600))
+    image.putdata(
+        [
+            ((x * 7 + y * 3) % 256, (x * x + y * 5) % 256, ((x // 3) ^ (y // 5)) % 256)
+            for y in range(1600)
+            for x in range(1143)
+        ]
+    )
+    out = io.BytesIO()
+    image.save(out, format="PNG")
     return out.getvalue()
 
 
@@ -93,6 +116,8 @@ BACK_EDIT = _encoded((1200, 1600), "purple")
 def _env(monkeypatch):
     monkeypatch.setenv("INTERNAL_API_KEY", "test-key")
     monkeypatch.setenv("GCS_PLACEHOLDER_BUCKET", BUCKET)
+    # The SDK's one retry still happens; only its pause before it is skipped.
+    monkeypatch.setattr(anthropic.Anthropic, "_sleep_for_retry", lambda self, **_: None)
 
 
 @pytest.fixture()
@@ -142,6 +167,11 @@ def _check(references=(), headers=HEADERS, **overrides):
     return client.post(
         "/check-version", files=[("request", (None, json.dumps(body))), *files], headers=headers
     )
+
+
+def _usage(tokens: int) -> dict:
+    """Each canned reply bills one token in and one out."""
+    return {"model": "claude-haiku-5-5", "input_tokens": tokens, "output_tokens": tokens}
 
 
 def _image_bytes(block: dict) -> bytes:
@@ -232,12 +262,20 @@ class TestCheckVersion:
         assert "id-" not in json.dumps([b for b in content if b["type"] == "text"])
 
     def test_photos_are_encoded_at_quality_90(self):
-        source = _encoded((900, 1260), "olive", "PNG")
+        source = _textured()
         expected = io.BytesIO()
         image = Image.open(io.BytesIO(source)).convert("RGB")
-        image.thumbnail((700, 700))
+        image.thumbnail((700, 700), Image.Resampling.BICUBIC)
+        assert max(image.size) == 700
         image.save(expected, "JPEG", quality=90)
         assert identify.model_jpeg(source, 700) == expected.getvalue()
+
+    def test_a_small_reference_is_not_enlarged(self, gcs, model):
+        transport = model(VERSION_REPLY)
+        res = _check([_encoded((250, 350), "red")], reference_keys=["id-gold"])
+        assert res.status_code == 200
+        content = transport.bodies[0]["messages"][0]["content"]
+        assert _image(content[5]).size == (250, 350)
 
     @pytest.mark.parametrize(
         ("tier", "model_id", "effort"),
@@ -298,6 +336,10 @@ class TestCheckVersionValidation:
             ({"versions": [VERSIONS[0], {"key": "k", "label": "x" * 301}]}, "versions.1.label"),
             ({"versions": [VERSIONS[0], {"key": "k", "label": "x\nV9: y"}]}, "versions.1.label"),
             ({"versions": [VERSIONS[0], {"key": "k", "label": "x\u2028y"}]}, "versions.1.label"),
+            ({"versions": [VERSIONS[0], {"key": "k", "label": "x\u200by"}]}, "versions.1.label"),
+            ({"versions": [VERSIONS[0], {"key": "k", "label": "x\u202ey"}]}, "versions.1.label"),
+            ({"versions": [VERSIONS[0], {"key": "k", "label": "x\ud800y"}]}, "versions.1.label"),
+            ({"versions": [VERSIONS[0], {"key": "\ud800", "label": "x"}]}, "versions.1.key"),
             ({"reference_keys": ["id-other"]}, "reference_keys"),
             ({"reference_keys": ["id-gold"] * 9}, "reference_keys"),
             ({"front_index": -1}, "front_index"),
@@ -320,7 +362,7 @@ class TestCheckVersionValidation:
         res = _check([b"x"] * 9)
         assert (res.status_code, res.json()["error_code"]) == (422, "INVALID_REQUEST")
 
-    @pytest.mark.parametrize("payload", ["not json", "[]"])
+    @pytest.mark.parametrize("payload", ["not json", "[]", DEEP_JSON])
     def test_a_request_that_is_not_an_object(self, gcs, payload):
         res = client.post("/check-version", files=[("request", (None, payload))], headers=HEADERS)
         assert (res.status_code, res.json()["error_code"]) == (422, "INVALID_REQUEST")
@@ -348,6 +390,8 @@ class TestCheckVersionValidation:
             (FRONT, "image/gif", 415, "UNSUPPORTED_MEDIA_TYPE"),
             (b"", "image/jpeg", 400, "INVALID_IMAGE"),
             (b"not an image", "image/jpeg", 422, "IMAGE_UNDECODABLE"),
+            # A real image, of a kind the service never stores or accepts.
+            (_encoded(fmt="GIF"), "image/jpeg", 422, "IMAGE_UNDECODABLE"),
         ],
     )
     def test_bad_reference_photos(self, gcs, model, data, content_type, status_code, error_code):
@@ -369,6 +413,19 @@ class TestCheckVersionValidation:
         monkeypatch.setattr("app.main.MAX_IMAGE_BYTES", 10)
         res = _check([FRONT], reference_keys=["id-gold"])
         assert (res.status_code, res.json()["error_code"]) == (413, "IMAGE_TOO_LARGE")
+
+    def test_the_total_reference_limit_is_24_mb(self):
+        assert MAX_REFERENCES_TOTAL_BYTES == 24 * 1024 * 1024
+
+    @pytest.mark.parametrize(("spare", "status_code"), [(0, 200), (-1, 413)])
+    def test_references_are_limited_together(self, gcs, model, monkeypatch, spare, status_code):
+        transport = model(VERSION_REPLY)
+        monkeypatch.setattr("app.main.MAX_REFERENCES_TOTAL_BYTES", len(FRONT) * 2 + spare)
+        res = _check([FRONT, FRONT], reference_keys=["id-gold", "id-base"])
+        assert res.status_code == status_code
+        assert len(transport.requests) == (1 if status_code == 200 else 0)
+        if status_code == 413:
+            assert res.json()["error_code"] == "IMAGE_TOO_LARGE"
 
 
 @pytest.mark.parametrize("call", [_read, _check])
@@ -400,6 +457,57 @@ class TestSharedFailures:
         res = call()
         assert (res.status_code, res.json()["error_code"]) == (502, "STORAGE_UNAVAILABLE")
 
+    def test_a_storage_failure_logs_no_path(self, gcs, monkeypatch, call, caplog):
+        caplog.set_level(logging.INFO)
+        # The real store's own refusal, whose message is the object's gs:// path.
+        monkeypatch.setattr("app.jobs.zipsafe.MAX_ENTRY_UNCOMPRESSED_BYTES", 10)
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (502, "STORAGE_UNAVAILABLE")
+        assert "processed image read failed (ObjectTooLargeError, status=None)" in caplog.text
+        for private in (USER, JOB, "gs://", "Traceback"):
+            assert private not in caplog.text
+
+    def test_a_storage_failure_logs_the_status(self, gcs, monkeypatch, call, caplog):
+        def boom(*_args, **_kwargs):
+            raise gcs_exceptions.ServiceUnavailable(f"GET {PREFIX}")
+
+        monkeypatch.setattr("app.main._object_store.stat", boom)
+        assert call().status_code == 502
+        assert "read failed (ServiceUnavailable, status=503)" in caplog.text
+        assert USER not in caplog.text
+
+    def test_a_photo_that_cannot_be_made_small_enough(self, gcs, model, monkeypatch, call):
+        def too_large(_image):
+            raise CopyPhotoTooLargeError("no JPEG quality fits")
+
+        monkeypatch.setattr("app.main.derive_copy_photos", too_large)
+        del gcs.buckets[BUCKET][f"{PREFIX}copy-photos/image/0003.jpg"]
+        gcs.seed(BUCKET, f"{PREFIX}images/0003.png", _encoded(fmt="PNG"), "image/png")
+        transport = model()
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (422, "PHOTO_TOO_LARGE")
+        assert transport.requests == []
+
+    def test_a_truncated_entry_without_a_stored_size(self, gcs, model, call):
+        whole = _textured()
+        del gcs.buckets[BUCKET][f"{PREFIX}copy-photos/image/0003.jpg"]
+        gcs.seed(BUCKET, f"{PREFIX}images/0003.png", whole[: len(whole) // 2], "image/png")
+        transport = model()
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (422, "IMAGE_UNDECODABLE")
+        assert transport.requests == []
+
+    def test_the_front_is_sent_first(self, gcs, model, call):
+        gcs.seed(BUCKET, f"{PREFIX}copy-photos/image/0003.jpg", _encoded(color=(250, 0, 0)))
+        gcs.seed(BUCKET, f"{PREFIX}copy-photos/image/0004.jpg", _encoded(color=(0, 0, 250)))
+        transport = model(READ_REPLY | VERSION_REPLY)
+        assert call().status_code == 200
+        content = transport.bodies[0]["messages"][0]["content"]
+        images = [_image(b).getpixel((50, 50)) for b in content if b["type"] == "image"]
+        assert len(images) == 2
+        assert images[0][0] > 200 and images[0][2] < 50  # the front: red
+        assert images[1][2] > 200 and images[1][0] < 50  # the back: blue
+
     def test_undecodable_photo_costs_no_model_call(self, gcs, model, call):
         transport = model()
         gcs.seed(BUCKET, f"{PREFIX}copy-photos/image/0004.jpg", b"junk", "image/jpeg")
@@ -414,24 +522,90 @@ class TestSharedFailures:
 
     @pytest.mark.parametrize("status", [408, 409, 429, 500, 503, 529, None])
     def test_retryable_model_failures(self, gcs, model, call, status):
-        model(Failure(status))
+        transport = model(Failure(status), Failure(status))
         res = call()
-        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+        assert res.status_code == 502
+        assert res.json() == {
+            "error_code": "MODEL_UNAVAILABLE",
+            "detail": "model unavailable",
+            "usage": _usage(0),
+        }
+        assert len(transport.requests) == 2  # the SDK's one retry
 
-    @pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+    @pytest.mark.parametrize("status", [400, 404, 413, 422])
     def test_permanent_model_failures(self, gcs, model, call, status):
-        model(Failure(status))
+        transport = model(Failure(status))
         res = call()
-        assert (res.status_code, res.json()["error_code"]) == (422, "MODEL_REJECTED")
+        assert res.status_code == 422
+        assert res.json() == {
+            "error_code": "MODEL_REJECTED",
+            "detail": "the model refused the request",
+            "usage": _usage(0),
+        }
+        assert len(transport.requests) == 1
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_service_key_is_not_the_cards_fault(self, gcs, model, call, status):
+        transport = model(Failure(status))
+        res = call()
+        assert res.status_code == 503
+        assert res.json() == {
+            "error_code": "MODEL_NOT_CONFIGURED",
+            "detail": "model access is not configured",
+            "usage": _usage(0),
+        }
+        assert len(transport.requests) == 1
+
+    def test_a_failure_the_sdk_retry_recovers_from(self, gcs, model, call):
+        model(Failure(529), READ_REPLY | VERSION_REPLY)
+        res = call()
+        assert (res.status_code, res.json()["usage"]) == (200, _usage(1))
+
+    @pytest.mark.parametrize(
+        ("failures", "status_code", "error_code"),
+        [
+            ([Failure(529)] * 2, 502, "MODEL_UNAVAILABLE"),
+            ([Failure(400)], 422, "MODEL_REJECTED"),
+            ([Failure(401)], 503, "MODEL_NOT_CONFIGURED"),
+            ([refusal()], 422, "MODEL_REJECTED"),
+        ],
+    )
+    def test_a_failed_repeat_still_reports_the_first_call(
+        self, gcs, model, call, failures, status_code, error_code
+    ):
+        model("no json here", *failures)
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (status_code, error_code)
+        # A refusal is itself a billed reply.
+        assert res.json()["usage"] == _usage(2 if failures == [refusal()] else 1)
+
+    def test_timeout_and_retries_on_the_wire(self, gcs, model, call):
+        transport = model(Failure(None), Failure(None))
+        call()
+        assert identify.MODEL_TIMEOUT_SECONDS == 45
+        assert identify.MODEL_SDK_RETRIES == 1
+        assert [set(r.extensions["timeout"].values()) for r in transport.requests] == [{45}, {45}]
+
+    @pytest.mark.parametrize(("elapsed", "calls"), [(59.9, 2), (60, 1)])
+    def test_no_repeat_once_60_seconds_have_passed(
+        self, gcs, model, monkeypatch, call, elapsed, calls
+    ):
+        times = iter([1000.0, 1000.0 + elapsed])
+        monkeypatch.setattr("app.identify.time", SimpleNamespace(monotonic=lambda: next(times)))
+        transport = model(*["no json here"] * 2)
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNPARSEABLE")
+        assert res.json()["usage"] == _usage(calls)
+        assert len(transport.requests) == calls
 
     def test_malformed_json_repeats_the_same_request_once(self, gcs, model, call):
         transport = model('{"names": [', READ_REPLY | VERSION_REPLY)
         res = call()
         assert res.status_code == 200
         assert transport.bodies[0] == transport.bodies[1]
-        assert res.json()["usage"]["input_tokens"] == 2
+        assert res.json()["usage"] == _usage(2)
 
-    @pytest.mark.parametrize("reply", ["no json here", "{nope}", refusal(), Canned([])])
+    @pytest.mark.parametrize("reply", ["no json here", "{nope}", DEEP_JSON, Canned([])])
     def test_two_malformed_replies_are_retryable_and_report_usage(self, gcs, model, call, reply):
         model(reply, reply)
         res = call()
@@ -439,25 +613,210 @@ class TestSharedFailures:
         assert res.json() == {
             "error_code": "MODEL_UNPARSEABLE",
             "detail": "model response unparseable",
-            "usage": {"model": "claude-haiku-5-5", "input_tokens": 2, "output_tokens": 2},
+            "usage": _usage(2),
         }
 
-    def test_logs_carry_numbers_only(self, gcs, model, call, caplog, timing_lines):
-        caplog.set_level(logging.DEBUG)
-        model("Test Player {", READ_REPLY | VERSION_REPLY)
-        assert call().status_code == 200
-        [line] = timing_lines
-        assert line["msg"] == "identify_timing"
-        assert (line["input_tokens"], line["output_tokens"], line["error_code"]) == (2, 2, None)
-        ours = [r.getMessage() for r in caplog.records if r.name.startswith("app")]
-        text = json.dumps([line, ours])
-        for private in ("Test Player", "US-25", "Example", "Gold", "id-gold", USER, JOB):
+    @pytest.mark.parametrize("content", [[], [{"type": "text", "text": json.dumps(READ_REPLY)}]])
+    @pytest.mark.parametrize(
+        ("stop_reason", "status_code", "error_code"),
+        [("refusal", 422, "MODEL_REJECTED"), ("max_tokens", 502, "MODEL_UNPARSEABLE")],
+    )
+    def test_a_refusal_or_cut_off_reply_is_not_repeated(
+        self, gcs, model, call, content, stop_reason, status_code, error_code
+    ):
+        transport = model(Canned(content, stop_reason))
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (status_code, error_code)
+        assert res.json()["usage"] == _usage(1)
+        assert len(transport.requests) == 1
+
+    def test_a_lone_surrogate_in_a_reply_is_dropped(self, gcs, model, call):
+        model({**READ_REPLY, **VERSION_REPLY, "set_text": "Ex\ud800ample", "names": ["\ud800"]})
+        res = call()
+        assert res.status_code == 200
+        assert (res.json()["set_text"], res.json()["names"]) == ("Example", [])
+
+    def test_a_garbled_api_response_is_retryable(self, gcs, monkeypatch, call):
+        def garbled(_request):
+            return httpx2.Response(200, text="{", headers={"content-type": "application/json"})
+
+        fake = anthropic.Anthropic(
+            api_key="test-key",
+            http_client=httpx2.Client(transport=httpx2.MockTransport(garbled)),
+        )
+        monkeypatch.setattr("app.identify.get_anthropic_client", lambda: fake)
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+
+    def test_a_programming_error_in_the_sdk_call_surfaces(
+        self, gcs, model, monkeypatch, call, timing_lines
+    ):
+        def broken(*_args, **_kwargs):
+            raise TypeError("unexpected keyword")
+
+        model()
+        monkeypatch.setattr("anthropic.resources.messages.Messages.create", broken)
+        with pytest.raises(TypeError):
+            call()
+        assert [line["error_code"] for line in timing_lines] == ["INTERNAL_ERROR"]
+
+    @pytest.mark.parametrize(
+        ("replies", "status_code"),
+        [
+            (["Test Player {", READ_REPLY | VERSION_REPLY], 200),
+            ([Failure(400)], 422),
+            ([Failure(529)] * 2, 502),
+            (["Test Player {"] * 2, 502),
+        ],
+    )
+    def test_logs_carry_numbers_only(
+        self, gcs, model, call, caplog, timing_lines, replies, status_code
+    ):
+        # Every logger, at the level the service runs at. Below it the SDK logs
+        # whole requests.
+        assert DEFAULT_LOG_LEVEL == "INFO"
+        caplog.set_level(logging.INFO)
+        model(*replies)
+        assert call().status_code == status_code
+        assert len(timing_lines) == 1
+        assert [r for r in caplog.records if r.name == "app.identify"]
+        text = caplog.text + json.dumps(timing_lines)
+        for private in (
+            "canned failure",
+            "Test Player",
+            "US-25",
+            "Example",
+            "Gold",
+            "id-gold",
+            USER,
+            JOB,
+        ):
             assert private not in text
 
-    def test_a_failure_is_labelled_on_the_timing_line(self, gcs, model, call, timing_lines):
-        model(Failure(529))
-        call()
-        assert [line["error_code"] for line in timing_lines] == ["MODEL_UNAVAILABLE"]
+
+class TestTimingLine:
+    KEYS = {
+        "msg",
+        "route",
+        "gcs_ms",
+        "image_ms",
+        "model_ms",
+        "model",
+        "input_tokens",
+        "output_tokens",
+        "versions",
+        "references",
+        "error_code",
+        "total_ms",
+    }
+
+    def _assert_line(self, lines, **expected):
+        [line] = lines
+        assert set(line) == self.KEYS
+        for name in ("gcs_ms", "image_ms", "model_ms", "total_ms"):
+            assert isinstance(line.pop(name), int)
+        assert line == {
+            "msg": "identify_timing",
+            "model": None,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "versions": 0,
+            "references": 0,
+            "error_code": None,
+            **expected,
+        }
+
+    def test_read_card_pair(self, gcs, model, timing_lines):
+        model(READ_REPLY)
+        assert _read().status_code == 200
+        self._assert_line(
+            timing_lines,
+            route="read_card_pair",
+            model="claude-haiku-5-5",
+            input_tokens=1,
+            output_tokens=1,
+        )
+
+    def test_check_version(self, gcs, model, timing_lines):
+        model("no json here", VERSION_REPLY)
+        res = _check([FRONT, BACK], reference_keys=["id-gold", "id-gold"], tier="sonnet")
+        assert res.status_code == 200
+        self._assert_line(
+            timing_lines,
+            route="check_version",
+            model="claude-sonnet-5-6",
+            input_tokens=2,
+            output_tokens=2,
+            versions=3,
+            references=2,
+        )
+
+    def test_border_values(self, timing_lines):
+        res = client.post(
+            "/border-values", files={"image": ("f", FRONT, "image/jpeg")}, headers=HEADERS
+        )
+        assert res.status_code == 200
+        self._assert_line(timing_lines, route="border_values")
+
+    def test_a_model_failure_is_labelled(self, gcs, model, timing_lines):
+        model(Failure(529), Failure(529))
+        _read()
+        self._assert_line(
+            timing_lines,
+            route="read_card_pair",
+            model="claude-haiku-5-5",
+            error_code="MODEL_UNAVAILABLE",
+        )
+
+    def test_an_image_failure_is_labelled(self, timing_lines):
+        client.post(
+            "/border-values", files={"image": ("f", b"junk", "image/jpeg")}, headers=HEADERS
+        )
+        self._assert_line(timing_lines, route="border_values", error_code="IMAGE_UNDECODABLE")
+
+    def test_an_unexpected_error_is_internal(self, gcs, monkeypatch, timing_lines):
+        def broken(*_args, **_kwargs):
+            raise KeyError("x")
+
+        monkeypatch.setattr("app.identify.read_pair", broken)
+        with pytest.raises(KeyError):
+            _read()
+        self._assert_line(timing_lines, route="read_card_pair", error_code="INTERNAL_ERROR")
+
+
+class TestReplyText:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (True, None),
+            ({"a": 1}, None),
+            (["a"], None),
+            (None, None),
+            (" \n ", None),
+            ("\u200b", None),
+            (7, "7"),
+            ("O\u2019Neil Jos\u00e9", "O\u2019Neil Jos\u00e9"),
+            ("a\nb\u2028c\u2029d\x00e", "a b c d e"),
+            ("a\u200bb\u202ec\ud800d", "abcd"),
+            ("a  \t b", "a b"),
+            ("x" * 301, "x" * 300),
+            ("x" * 299 + " yz", "x" * 299),
+        ],
+    )
+    def test_text(self, value, expected):
+        assert identify._text(value) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (None, []),
+            ("Solo", ["Solo"]),
+            (["A", None, True, {"n": "B"}, ["C"], " ", 5, "D"], ["A", "5", "D"]),
+            ([f"n{i}" for i in range(51)], [f"n{i}" for i in range(50)]),
+        ],
+    )
+    def test_names(self, value, expected):
+        assert identify._names(value) == expected
 
 
 @pytest.mark.parametrize("call", [_read, _check])
@@ -523,29 +882,35 @@ class TestEditedSides:
         assert transport.requests == []
 
 
-def _framed() -> Image.Image:
+def _png(image: Image.Image) -> bytes:
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
+def _framed() -> bytes:
     """A different colour along each side."""
     image = Image.new("RGB", (200, 280), (90, 90, 90))
     image.paste((200, 30, 40), (0, 0, 12, 280))
     image.paste((30, 160, 60), (188, 0, 200, 280))
     image.paste((240, 240, 240), (12, 0, 188, 14))
     image.paste((20, 40, 150), (12, 266, 188, 280))
-    return image
+    return _png(image)
 
 
-def _split() -> Image.Image:
+def _split() -> bytes:
     """Strips half one shade and half another, so the medians fall between."""
     image = Image.new("RGB", (400, 560), (0, 0, 0))
     image.paste((255, 255, 255), (0, 280, 400, 560))
     image.paste((10, 10, 10), (200, 0, 400, 560))
     image.paste((13, 13, 13), (200, 281, 400, 560))
-    return image
+    return _png(image)
 
 
-def _gradient() -> Image.Image:
+def _gradient() -> bytes:
     image = Image.new("RGB", (100, 140))
     image.putdata([(x * 2, y, (x + y) % 256) for y in range(140) for x in range(100)])
-    return image
+    return _png(image)
 
 
 class TestBorderValues:
@@ -555,16 +920,19 @@ class TestBorderValues:
         (_framed, [112, 192, 170, 147, 77, 169, 242, 128, 128, 56, 156, 65]),
         (_split, [127.5, 128, 128, 8.5, 128, 128, 3.5, 128, 128, 132.5, 128, 128]),
         (_gradient, [66.5, 109, 121, 128, 186, 101, 51, 170, 127, 141, 125, 97.5]),
+        (
+            _textured,
+            [145.0, 134.0, 131.5, 139.0, 136.0, 129.0, 139.5, 134.0, 135.5, 140.0, 136.0, 131.0],
+        ),
     ]
 
     @pytest.mark.parametrize(("make", "expected"), GOLDEN)
     def test_golden_values(self, make, expected):
-        out = io.BytesIO()
-        make().save(out, "PNG")
-        assert identify.border_values(out.getvalue()) == expected
+        png = make()
+        assert identify.border_values(png) == expected
         res = client.post(
             "/border-values",
-            files={"image": ("f.png", out.getvalue(), "image/png")},
+            files={"image": ("f.png", png, "image/png")},
             headers=HEADERS,
         )
         assert (res.status_code, res.json()) == (200, {"border": expected})
@@ -576,12 +944,33 @@ class TestBorderValues:
             ({"image": ("f", b"", "image/jpeg")}, 400, "INVALID_IMAGE"),
             ({"image": ("f", FRONT, "text/plain")}, 415, "UNSUPPORTED_MEDIA_TYPE"),
             ({"image": ("f", b"junk", "image/jpeg")}, 422, "IMAGE_UNDECODABLE"),
+            ({"image": ("f", _encoded(fmt="GIF"), "image/jpeg")}, 422, "IMAGE_UNDECODABLE"),
+            ({"image": (None, "https://x.test/a.jpg")}, 400, "MISSING_IMAGE"),
+            ({"image": ("f", FRONT, "image/jpeg"), "b": ("b", b"x")}, 422, "INVALID_REQUEST"),
         ],
     )
     def test_rejections(self, files, status_code, error_code):
         res = client.post("/border-values", files=files, headers=HEADERS)
         assert (res.status_code, res.json()["error_code"]) == (status_code, error_code)
 
-    def test_auth(self):
-        res = client.post("/border-values", files={"image": ("f", FRONT, "image/jpeg")})
+    @pytest.mark.parametrize(
+        ("limit", "value"),
+        [("app.main.MAX_IMAGE_BYTES", 10), ("app.imaging.MAX_IMAGE_PIXELS", 100)],
+    )
+    def test_too_large(self, monkeypatch, limit, value):
+        monkeypatch.setattr(limit, value)
+        res = client.post(
+            "/border-values", files={"image": ("f", FRONT, "image/jpeg")}, headers=HEADERS
+        )
+        assert (res.status_code, res.json()["error_code"]) == (413, "IMAGE_TOO_LARGE")
+
+    @pytest.mark.parametrize("headers", [{}, {"x-internal-key": "wrong"}])
+    def test_the_key_is_checked_before_the_upload_is_read(self, monkeypatch, headers):
+        async def unread(*_args, **_kwargs):
+            raise AssertionError("the form was read before the key was checked")
+
+        monkeypatch.setattr("starlette.requests.Request.form", unread)
+        res = client.post(
+            "/border-values", files={"image": ("f", FRONT, "image/jpeg")}, headers=headers
+        )
         assert res.status_code == 401

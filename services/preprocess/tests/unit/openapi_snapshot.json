@@ -35,24 +35,6 @@
         "title": "BaselineOrientation",
         "type": "object"
       },
-      "Body_border_values_border_values_post": {
-        "properties": {
-          "image": {
-            "anyOf": [
-              {
-                "contentMediaType": "application/octet-stream",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image"
-          }
-        },
-        "title": "Body_border_values_border_values_post",
-        "type": "object"
-      },
       "Body_crop_alternatives_crop_post": {
         "properties": {
           "image": {
@@ -1396,7 +1378,7 @@
         "type": "object"
       },
       "VersionOption": {
-        "description": "One version the card could be.\n\n`key` is opaque and never reaches the model. `label` does, as one line of a\nlist, so it may not hold a line break or any other control character.",
+        "description": "One version the card could be.\n\n`key` is opaque and never reaches the model. `label` does, as one line of a\nlist, so it may not hold a line break, any other control character or an\ninvisible one.",
         "properties": {
           "key": {
             "maxLength": 128,
@@ -1447,7 +1429,7 @@
   "paths": {
     "/border-values": {
       "post": {
-        "description": "The 12 border numbers of one front, sent as bytes. No model, no storage.\n\nFor photos saved before `/read-card-pair` existed. The same photo gives the\nsame numbers on both routes when it is sent at its listing size.\n\nFailure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),\n`IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415),\n`IMAGE_UNDECODABLE` (422).",
+        "description": "The 12 border numbers of one front, sent as bytes. No model, no storage.\n\nFor photos saved before `/read-card-pair` existed. The same photo gives the\nsame numbers on both routes when it is sent at its listing size.\n\nFailure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),\n`IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_REQUEST`\nand `IMAGE_UNDECODABLE` (422).",
         "operationId": "border_values_border_values_post",
         "parameters": [
           {
@@ -1471,10 +1453,20 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_border_values_border_values_post"
+                "properties": {
+                  "image": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image"
+                ],
+                "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -1503,7 +1495,7 @@
     },
     "/check-version": {
       "post": {
-        "description": "Work out which of the listed versions a scanned card is.\n\nMultipart: `request` (a `CheckVersionRequest` as JSON) and up to 8\n`references` files, one per `reference_keys` entry and in that order.\n`tier` picks the model. A reply naming anything but a listed version comes\nback as `\"unsure\"`. Writes nothing. Runs on either role.\n\nFailure codes: `/read-card-pair`'s, plus `INVALID_REQUEST` (422, terminal),\nand for a reference photo `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413)\nand `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.",
+        "description": "Work out which of the listed versions a scanned card is.\n\nMultipart: `request` (a `CheckVersionRequest` as JSON) and up to 8\n`references` files, one per `reference_keys` entry and in that order.\n`tier` picks the model. A reply naming anything but a listed version comes\nback as `\"unsure\"`. Writes nothing. Runs on either role.\n\nFailure codes: `/read-card-pair`'s, plus `INVALID_REQUEST` (422, terminal),\nand for the reference photos `INVALID_IMAGE` (400), `IMAGE_TOO_LARGE` (413,\nmore than 24 MB in all) and `UNSUPPORTED_MEDIA_TYPE` (415), all terminal.",
         "operationId": "check_version_check_version_post",
         "parameters": [
           {
@@ -1888,7 +1880,7 @@
     },
     "/read-card-pair": {
       "post": {
-        "description": "Read what is printed on a scanned front and back, and the front's border.\n\nOne Anthropic call on both photos, repeated once if the reply is not JSON.\nWrites nothing. Runs on either role.\n\nFailure codes: `INVALID_IDENTIFIER` (400), `OUTPUT_NOT_FOUND` (404,\nterminal), `OUTPUT_TOO_MANY_PIXELS` (413, terminal), `IMAGE_UNDECODABLE`,\n`PHOTO_TOO_LARGE` and `MODEL_REJECTED` (422, terminal), and the retryable\n`EXTRACT_NOT_CONFIGURED` (503), `STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE`\nand `MODEL_UNPARSEABLE` (502). Every `MODEL_*` body also carries `usage`.",
+        "description": "Read what is printed on a scanned front and back, and the front's border.\n\nOne Anthropic call on both photos, repeated once if the reply is not JSON\nand there is time. The README gives the longest this can take.\nWrites nothing. Runs on either role.\n\nFailure codes: `INVALID_IDENTIFIER` (400), `OUTPUT_NOT_FOUND` (404,\nterminal), `OUTPUT_TOO_MANY_PIXELS` (413, terminal), `IMAGE_UNDECODABLE`,\n`PHOTO_TOO_LARGE` and `MODEL_REJECTED` (422, terminal), and the retryable\n`EXTRACT_NOT_CONFIGURED` and `MODEL_NOT_CONFIGURED` (503),\n`STORAGE_UNAVAILABLE`, `MODEL_UNAVAILABLE` and `MODEL_UNPARSEABLE` (502).\nEvery `MODEL_*` body also carries `usage`.",
         "operationId": "read_card_pair_read_card_pair_post",
         "parameters": [
           {

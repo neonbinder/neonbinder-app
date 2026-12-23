@@ -153,3 +153,20 @@ guarantee its URL env is always the base URL. Classical crop path is stateless
 concurrency is data-leak-safe, availability-only.
 
 Related: [[feedback-reviewing-a-live-worktree]], [[patterns-neo170-workpool-pipeline]]
+
+## Update 2026-12 (NEO-945 identify routes)
+
+The decoded-pixel gap above is CLOSED: `app/imaging.py` caps at 65 MP and
+`_read_upload` / every first full decode calls `check_raster_size`.
+
+Checks worth re-running on any route that parses an LLM reply here:
+- `json.loads` accepts `\ud800` (lone surrogate). The response model then fails
+  to serialise: bare 500 after the call was billed. Sanitise reply text.
+- `json.loads` on ~20k nested brackets raises RecursionError, not ValueError.
+- `anthropic.Anthropic()` defaults: 600 s read timeout, 2 SDK retries, which is
+  longer than the Cloud Run request timeout. Multiply by any in-route repeat.
+- A refusal or `max_tokens` stop reaches the "unparseable" path, so it is
+  repeated and then retried by the caller.
+- `logger.exception` around `ObjectStore` prints `gs://` keys, which hold the
+  user and job ids. `/check-version`'s hand-parsed form authenticates before
+  reading the body; `File()` params do not.

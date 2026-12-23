@@ -416,18 +416,52 @@ it measured, and thresholds, version order and label wording are the caller's.
   file is a confirmed example of. No route takes a path or a URL.
 - **Versions.** 2 to 150 of `{key, label}`, listed to the model in the order
   given, so the caller shuffles them. The model sees `V1`, `V2`, ... and never
-  the caller's keys. A label is one line of at most 300 characters.
+  the caller's keys. A label is one line of at most 300 characters, with no
+  control or invisible characters.
+- **Limits.** The references of one check total at most 24 MB. JPEG, PNG and WebP
+  only.
+- **Text.** Each text field comes back as one line of at most 300 characters,
+  without control or invisible characters, and `names` holds at most 50.
 - **Tiers.** `haiku` (Haiku 5.5, high effort) or `sonnet` (Sonnet 5.6, medium).
 - **Border.** The front at 400x560 in LAB, and the median L, A, B of a strip
   along the left, right, top and bottom edges: 12 unrounded numbers. They are
   only comparable with values from the same calculation, so don't recompute them
   with another library.
-- **Failures.** 4xx is terminal; 502 and 503 are worth a retry. A rate limit,
-  overload or timeout is `502 MODEL_UNAVAILABLE`, a request the API refuses is
-  `422 MODEL_REJECTED`, and two replies without JSON are `502
-  MODEL_UNPARSEABLE`. Those three bodies also carry `usage`.
+- **Time.** One model request is given up after 45 s without an answer and the SDK
+  sends a failed one again once, so a call takes at most about 91 s. An
+  unreadable reply is asked for again only within 60 s of the first call
+  starting, so the model part of a request takes at most about 151 s. Reading and
+  resizing the photos comes on top; a caller's timeout should be 180 s or more.
+  One exception: the SDK waits as long as a `Retry-After` header on a rate limit
+  or overload asks, and Cloud Run's own 300 s request limit is what ends that.
+  The slowest of 3,000 measured calls took 15 s.
+- **Failures.** 4xx is terminal; 502 and 503 are worth a retry. The `MODEL_*`
+  bodies also carry `usage`, because an unusable reply is billed like any other.
+
+  | Status | `error_code` | When |
+  |---|---|---|
+  | 400 | `INVALID_IDENTIFIER` | a malformed `user_id` or `job_id` |
+  | 400 | `MISSING_IMAGE`, `INVALID_IMAGE` | `/border-values` without a file; an empty file |
+  | 404 | `OUTPUT_NOT_FOUND` | no processed photo, or no such edit |
+  | 413 | `OUTPUT_TOO_MANY_PIXELS` | a stored photo over the pixel limit |
+  | 413 | `IMAGE_TOO_LARGE` | an uploaded photo over the byte or pixel limit, or references over 24 MB together |
+  | 415 | `UNSUPPORTED_MEDIA_TYPE` | an uploaded photo of another type, or a check that isn't multipart |
+  | 422 | `INVALID_REQUEST` | a form or `request` that doesn't validate |
+  | 422 | `IMAGE_UNDECODABLE` | a photo that can't be decoded |
+  | 422 | `PHOTO_TOO_LARGE` | a stored photo that can't be made small enough |
+  | 422 | `MODEL_REJECTED` | the API refused the request, or the model refused to answer |
+  | 502 | `STORAGE_UNAVAILABLE` | storage failed |
+  | 502 | `MODEL_UNAVAILABLE` | a rate limit, overload, timeout or connection failure |
+  | 502 | `MODEL_UNPARSEABLE` | no readable JSON after the one repeat, or a reply cut off at the token limit, which is not repeated |
+  | 503 | `EXTRACT_NOT_CONFIGURED` | no bucket configured |
+  | 503 | `MODEL_NOT_CONFIGURED` | the API refused the service's own key (401 or 403) |
+
+  Without the right `x-internal-key` the answer is a plain 401, before any upload
+  is read. `/read-card-pair`'s JSON body is validated by FastAPI, whose 422 has a
+  `detail` and no `error_code`.
 - **Logs.** One `identify_timing` JSON line per authenticated request that
-  passed validation: times, token counts and labels only.
+  passed validation: times, token counts and labels only. A storage or model
+  failure logs its exception type and status, never its message.
 
 The prompts, block order, image sizes and effort levels were evaluated together.
 Re-run `scripts/eval_identify.py` over a labelled folder before changing one.
