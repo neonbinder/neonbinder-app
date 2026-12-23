@@ -208,3 +208,25 @@ describe("CopyList through the id swap", () => {
     expect(within(editor()).getByRole("alert").textContent).toBe("");
   });
 });
+
+describe("CopyList's Change version on a line not yet saved (NEO-946)", () => {
+  it("is offered only once the server's id arrives", () => {
+    const list = (copies: Copy[]) => (
+      <MemoryRouter>
+        <CopyList
+          name="#1 Shohei Ohtani"
+          copies={copies}
+          names={copies.map((c) => c.homeName ?? "")}
+          onRemove={() => {}}
+          onChangeVersion={() => {}}
+        />
+      </MemoryRouter>
+    );
+    const offered = () =>
+      screen.queryAllByRole("button", { name: /^Change version of / }).map((b) => b.getAttribute("data-copy-version"));
+    const { rerender } = render(list([LINE, DRAWN]));
+    expect(offered()).toEqual(["copy-1"]);
+    act(() => rerender(list([LINE, LANDED])));
+    expect(offered()).toEqual(["copy-1", "copy-9"]);
+  });
+});

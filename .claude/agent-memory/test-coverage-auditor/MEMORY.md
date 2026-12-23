@@ -43,3 +43,4 @@
 - [Recognition fix at one caller](recognition-fix-tested-at-one-caller.md) — older-text helper tested via one caller; rewritten test file silently drops describes
 - [Setting/button plan misses twin surface](setting-plan-misses-second-surface-and-derived-count.md) — drawer twin, derived counts, per-side walk list skipped by E2E plans
 - [Browser-action hold goes stale on server move](browser-action-hold-spec-goes-stale-on-server-move.md) — grep holdConvexAction on moved udfPaths; ported worker needs own tests
+- [Guard test stops at an earlier check](guard-test-inputs-rejected-by-an-earlier-check.md) — wrong-level inputs never reach the set/owner comparison; want a same-kind foreign row

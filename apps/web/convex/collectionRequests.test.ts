@@ -375,6 +375,33 @@ describe("approveCard", () => {
     expect(await tallyOf(s)).toMatchObject({ copies: 0, lines: 0, distinctCards: 0 });
   });
 
+  test("lines folding into the collector's NB line keep the newer addedAt and listedAt", async () => {
+    const s = await setup();
+    const { requestId, privateCardId } = await askBase(s);
+    const { mainId } = await s.me.mutation(api.collectionContainers.ensureSystem, {});
+    const line = (cardId: string, stamps: { addedAt: number; listedAt: number }) =>
+      s.t.run((ctx) =>
+        ctx.db.insert("collectionCopies", {
+          ownerId: ME.subject,
+          cardId: cardId as Id<"cardChecklist">,
+          homeId: mainId as Id<"collectionContainers">,
+          quantity: 1,
+          lastUpdated: 0,
+          ...stamps,
+        }),
+      );
+    const held = await line(s.fx.gooden1, { addedAt: 100, listedAt: 100 });
+    // Two private lines: the second is older than the first but newer than the NB line.
+    await line(privateCardId, { addedAt: 300, listedAt: 100 });
+    await line(privateCardId, { addedAt: 200, listedAt: 250 });
+
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId: s.fx.gooden1 });
+
+    expect(await copies(s)).toEqual([
+      expect.objectContaining({ _id: held, quantity: 3, addedAt: 300, listedAt: 250 }),
+    ]);
+  });
+
   test("refuses a set request and an already added one", async () => {
     const s = await setup();
     const { requestId } = await askBase(s);

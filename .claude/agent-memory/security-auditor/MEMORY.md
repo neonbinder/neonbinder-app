@@ -226,3 +226,4 @@
 - [Neo925 capped count + page pool](patterns_neo925_capped_count_and_page_pool.md) — count past cap on shared owner/public validator; concurrent deduped page writes
 - [Server executor minted session](patterns_server_executor_minted_session.md) — row-id not userId; tombstone; detach-then-revoke; strict lookup; per-actor store; claim-token ABA; retiring cap evicts live
 - [Anchored refusal matcher](patterns_anchored_refusal_matcher.md) — anchoring an error classifier must admit every NB wrapper prefix; grep fix commits for planted throws
+- [Neo946 copy re-point in place](patterns_neo946_copy_repoint_in_place.md) — applyCopyChanges misses refreshPhotos and fold stamps; own price overrides the gate price

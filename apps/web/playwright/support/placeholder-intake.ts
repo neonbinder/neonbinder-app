@@ -17,11 +17,17 @@
  *   Measured 4.1-10.6 s on the real drop zone (the old seed page landed in
  *   5.4-16.5 s). Voided by: a different photo count or size, or an upload path
  *   that sends the photos in parallel.
- * - `HEAVY_CEILING`, 80 s, from the escalating state to "Finish the batch" on
- *   the heavy path (six cornered scans past the fast crop). Measured 6.4-73.2 s
- *   over 7 green runs: the heavy service answers a warm call in 2.0-3.5 s and a
- *   cold one in 25.6-27.6 s. Voided by: a heavy service that cold-starts for
- *   longer than that, or more escalated photos than six.
+ * - `HEAVY_CEILING`, 150 s, from the escalating state to "Finish the batch" on
+ *   the heavy path (six cornered scans past the fast crop). Sized for a PR that
+ *   changes `services/preprocess`: it runs on its own preview, with the dev
+ *   result cache off and 3 heavy instances, so the six photos are two rounds of
+ *   full model runs. Measured 84, 90, 93 and 128 s from the first heavy call to
+ *   the last over four batches (PR #757, every call 200). Other PRs share the
+ *   dev service, whose cache answers most photos in about 3 s: 6.4-73.2 s over
+ *   7 green runs, under the earlier 80 s. Approved by Jason, 2026-12-23
+ *   (NEO-784). It proves every photo finishes, NOT that the heavy path is quick.
+ *   Voided by: another preview heavy pool width, more escalated photos than six,
+ *   or a faster heavy path, which should lower it.
  * - `FAST_READ_CEILING`, 15 s, from "Uploaded 6 of 6 images." to "All 6 photos
  *   read." on the fast path. Alone the read takes about 3.2 s. The fast
  *   preprocess pool is 3 slots wide on a PR preview (convex/preprocessCapacity.json)
@@ -42,8 +48,8 @@ import { intakeDropzone } from "./collection";
 
 /** Drop to "Uploaded N of N images." Approved 18 s, see the header. */
 export const UPLOAD_CEILING = 18_000;
-/** Escalating state to "Finish the batch", heavy path. Approved 80 s, see the header. */
-export const HEAVY_CEILING = 80_000;
+/** Escalating state to "Finish the batch", heavy path. Approved 150 s, see the header. */
+export const HEAVY_CEILING = 150_000;
 /** "Uploaded N of N images." to "All N photos read.", fast path. Approved 15 s, see the header. */
 export const FAST_READ_CEILING = 15_000;
 
