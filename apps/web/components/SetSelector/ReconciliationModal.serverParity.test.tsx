@@ -373,6 +373,55 @@ describe("a replayed action sends the items the dialog sends", () => {
     expect(sent.map((i: { value: string }) => i.value)).toEqual(["Gold"]);
   });
 
+  it("PROMOTE_GROUP: the Keep button turns picks short of every column into one set", async () => {
+    const withChecklist: Case = {
+      ...WORLD,
+      checklist: { scope: "other", sections: [SECTION], matches: [] },
+    };
+    const { sent } = await run(
+      withChecklist,
+      () => {
+        pick("BSC", B_REF.value);
+        pick("SL", S_REF.value);
+        click("Keep picks as one set");
+      },
+      (s) => ({
+        state: reduce(s, {
+          type: "PROMOTE_GROUP",
+          items: [
+            { source: "bsc", item: B_REF },
+            { source: "sportlots", item: S_REF },
+          ],
+        }),
+      }),
+    );
+    expect(sent).toHaveLength(1);
+  });
+
+  it("DETACH: removing one mapping from a made set returns it to Pending and the set still saves", async () => {
+    const { sent } = await run(
+      WORLD,
+      () => {
+        pick("BSC", B_REF.value);
+        pick("SL", S_REF.value);
+        click(new RegExp(`^Remove ${S_REF.value} from `));
+      },
+      (s) => {
+        const made = reduce(s, {
+          type: "PROMOTE_GROUP",
+          items: [
+            { source: "bsc", item: B_REF },
+            { source: "sportlots", item: S_REF },
+          ],
+        });
+        return {
+          state: reduce(made, { type: "DETACH", key: made.ready[0].key, source: "sportlots", platformValue: S_REF.platformValue }),
+        };
+      },
+    );
+    expect(sent).toHaveLength(1);
+  });
+
   it("RENAME: the title field's commit", async () => {
     const { sent } = await run(
       WORLD,
