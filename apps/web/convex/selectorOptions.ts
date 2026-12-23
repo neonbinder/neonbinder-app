@@ -593,7 +593,8 @@ import {
 // NEO-287 — the operator switch. Read here (the only kind of module allowed to
 // read it) and threaded into `resolvableSides` as an argument, so a paused
 // marketplace is a side that is never asked and never covered.
-import { pausedSides } from "./marketplacePause";
+import { pausedPlatforms, pausedSides } from "./marketplacePause";
+import { baseIsMapped } from "./lib/setUpFacts";
 import { isUnnumberedPrintRun } from "../lib/cards/unnumbered-print-run";
 import { drainPhotos } from "./copyPhotos";
 import { drainCatalogPhotos } from "./lib/catalogPhotoRows";
@@ -11340,6 +11341,9 @@ export const applyParallelGroupings = mutation({
   },
 });
 
+/** NEO-941 (B5): the `data.code` of `setVariantTypePlatformData`'s refusal of a mapped Base (`refuseIfMapped`). */
+export const BASE_ALREADY_MAPPED = "BASE_ALREADY_MAPPED";
+
 // Patches platformData (and optional metadata) onto a Base variantType row.
 // Base is the terminal node in the cascade — its platform mapping lives on
 // the variantType row itself, not on a child insert. Asserts the target is
@@ -11400,6 +11404,15 @@ export const setVariantTypePlatformData = mutation({
      * ready checklist.
      */
     checklistSectionKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-941 (plan D7 and R-table B5: "The agent never replaces or removes a checklist, re-maps a
+     * mapped Base ..."; "Refusals inside the writing mutation's transaction ...
+     * `setVariantTypePlatformData` takes `refuseIfMapped: true` (reads `baseIsMapped`)"). The MCP's
+     * Map Base sends it: a Base that is mapped now (`baseIsMapped`, the wizard's own rule) is
+     * refused, read from the row in this transaction, so two racing calls cannot both land. The web
+     * never sends it: re-mapping a mapped Base stays the operator's.
+     */
+    refuseIfMapped: v.optional(v.literal(true)),
   },
   returns: v.object({
     success: v.boolean(),
@@ -11423,6 +11436,11 @@ export const setVariantTypePlatformData = mutation({
         `setVariantTypePlatformData only operates on the set's Base variantType; ` +
           `that row is not titled Base`,
       );
+    }
+    // NEO-941 (B5, D7): the Base is mapped already, so this caller may not re-map it. Read from the
+    // row inside this transaction, before anything is written.
+    if (args.refuseIfMapped && baseIsMapped(row, [...pausedPlatforms()])) {
+      throw new ConvexError({ code: BASE_ALREADY_MAPPED });
     }
     // Freshness check runs after the structural ones: a caller aimed at the
     // wrong row should hear that, not "stale".

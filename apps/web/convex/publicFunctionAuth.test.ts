@@ -5596,6 +5596,19 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
     ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
     ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
+    ["setUpBase.options", (t, s) => t.action(api.setUpBase.options, { setId: s.setId })],
+    ["setUpBase.map", (t, s) => t.action(api.setUpBase.map, { setId: s.setId })],
+    ["setUpGroup.options", (t, s) => t.query(api.setUpGroup.options, { setId: s.setId })],
+    ["setUpGroup.save", (t, s) => t.action(api.setUpGroup.save, { setId: s.setId, acceptSuggested: true })],
+    ["setUpAttributes.grid", (t, s) => t.query(api.setUpAttributes.grid, { setId: s.setId })],
+    [
+      "setUpAttributes.save",
+      (t, s) =>
+        t.action(api.setUpAttributes.save, {
+          setId: s.setId,
+          changes: [{ rowId: s.setId, field: "shortName", value: "x" }],
+        }),
+    ],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];
 

@@ -1992,6 +1992,27 @@ describe("NEO-940: setUpStatus and setUpTotals each expose one admin-gated call"
   });
 });
 
+// NEO-941 — the MCP's Map Base, Group Parallels and Attributes: each file's public surface is exactly
+// the listed calls, and each calls requireAdmin first, so a function added by copying a neighbour
+// cannot ship without an entry here.
+describe("NEO-941: setUpBase, setUpGroup and setUpAttributes expose only their admin-gated calls", () => {
+  test.each([
+    ["setUpBase.ts", [["options", "action"], ["map", "action"]]],
+    ["setUpGroup.ts", [["options", "query"], ["save", "action"]]],
+    ["setUpAttributes.ts", [["grid", "query"], ["save", "action"]]],
+  ] as const)("%s", (file, fns) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(fns.map(([name]) => name).sort());
+    for (const [name, kind] of fns) {
+      const at = src.indexOf(`export const ${name} = ${kind}(`);
+      expect(at).toBeGreaterThan(-1);
+      const handler = src.indexOf("handler: async (ctx", at);
+      expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+    }
+  });
+});
+
 // NEO-681 — a refused Set Up write persists nothing. The gate sits first in each
 // handler (pinned above); this pins the property that survives however the
 // refusal is reported: the queue, the run, the fetch cache, the staged candidates
@@ -2083,6 +2104,16 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
     ["setUp.skip", (t, w) => t.mutation(api.setUp.skip, { jobId: w.failed })],
     ["setUp.kick", (t, w) => t.mutation(api.setUp.kick, { setId: w.setId })],
     ["setUpTotals.fillOfferedTotals", (t, w) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: w.setId })],
+    ["setUpBase.map", (t, w) => t.action(api.setUpBase.map, { setId: w.setId, sportlots: "h_000000000000" })],
+    ["setUpGroup.save", (t, w) => t.action(api.setUpGroup.save, { setId: w.setId, acceptSuggested: true })],
+    [
+      "setUpAttributes.save",
+      (t, w) =>
+        t.action(api.setUpAttributes.save, {
+          setId: w.setId,
+          changes: [{ rowId: w.setId, field: "shortName", value: "x" }],
+        }),
+    ],
     ["setUpFetch.fetchOptions", (t, w) => t.action(api.setUpFetch.fetchOptions, { setId: w.setId })],
     ["setUpFetch.start", (t, w) => t.mutation(api.setUpFetch.start, { setId: w.setId })],
   ];
