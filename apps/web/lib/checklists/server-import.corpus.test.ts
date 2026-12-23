@@ -97,11 +97,12 @@ describe("the server's checklist read equals the panel's on every corpus fixture
       const checked = checkPastedChecklistText(text);
       const server = readImportText(text, undefined, { nameTags: STARTING_NAME_TAGS, setYear });
       if (!checked.ok) {
-        // A fixture holding an invisible character is refused whole, with the sentence that says so.
+        // A fixture the pasted-text rules refuse is refused whole, with the sentence that says so.
         expect(server).toEqual({ ok: false, message: checked.message });
         return;
       }
-      const box = readChecklistSections({ kind: "text", text }, { setYear, nameTags: STARTING_NAME_TAGS });
+      // The server reads the text with its invisible characters removed.
+      const box = readChecklistSections({ kind: "text", text: checked.text }, { setYear, nameTags: STARTING_NAME_TAGS });
       expect(server.ok).toBe(true);
       if (!server.ok) return;
       expect(server.parsed).toEqual(box);

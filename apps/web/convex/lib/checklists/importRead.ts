@@ -55,7 +55,7 @@ export type ImportReadDeps = {
   readers?: ChecklistFileReaders;
 };
 
-/** A paste. Refused before it is parsed when it holds hidden characters or is blank. */
+/** A paste. Its invisible characters are removed; refused before it is parsed when it is blank or too big. */
 export function readImportText(
   text: string,
   fileName: string | undefined,
@@ -66,7 +66,7 @@ export function readImportText(
   const checked = checkPastedChecklistText(text);
   if (!checked.ok) return checked;
   const parsed = readChecklistSections(
-    { kind: "text", text },
+    { kind: "text", text: checked.text },
     { setYear: deps.setYear, nameTags: deps.nameTags },
   );
   if (parsed.tooBig) return { ok: false, message: TEXT_TOO_BIG };

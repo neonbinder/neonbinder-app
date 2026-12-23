@@ -87,15 +87,14 @@ describe("preview", () => {
     expect(await sizes(t)).toEqual(NOTHING);
   });
 
-  test("a hidden character is refused with the sentence that says so", async () => {
+  test("a soft hyphen or zero-width space is stripped and the paste is accepted", async () => {
     const t = newT();
     const f = await seedTree(t);
     const out = await t.withIdentity(ADMIN).action(api.publishedChecklistImport.preview, {
       setId: f.set,
-      text: TEXT.replace("Soto", "So​to"),
+      text: TEXT.replace("Soto", "So\u200Bto").replace("Judge", "Jud\u00ADge"),
     });
-    expect(out).toMatchObject({ ok: false });
-    expect(out.ok === false && out.message).toContain("hidden");
+    expect(out).toMatchObject({ ok: true, preview: { summary: "2 sections, 5 cards", canSave: true } });
     expect(await sizes(t)).toEqual(NOTHING);
   });
 
@@ -204,7 +203,6 @@ describe("S3: a refused read writes nothing, and a user reads one thing at a tim
     const f = await seedTree(t);
     const who = t.withIdentity(ADMIN);
     for (const args of [
-      { text: "FS\n1\tA‮B\tC D" },
       { text: "   " },
       { text: "a".repeat(2 * 1024 * 1024 + 1) },
       { text: TEXT, fileName: "x​.csv" },

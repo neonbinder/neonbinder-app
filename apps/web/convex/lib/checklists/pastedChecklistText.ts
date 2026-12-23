@@ -5,12 +5,13 @@
  * paste box uses (Jason, 2026-12-22, J3: a checklist from any source the agent
  * judges reliable, pasted as printed).
  *
- * Text that reaches NB data is checked for what a reader cannot see. Control,
- * format, private-use, separator and variation characters (`stripInvisible`'s
- * set) hide direction changes, zero-width text and instructions inside names, so
- * a paste that holds any is refused whole, not quietly cleaned: a checklist is
- * saved as printed or not at all. Tabs and line breaks are the file's own shape
- * and stay.
+ * Plan R-table, "Pasted text": "`stripInvisible` then refuse remaining Cc/Cf
+ * characters". Text copied out of a PDF carries soft hyphens and zero-width
+ * spaces, so the characters `stripInvisible` names (control, format,
+ * private-use, separator and variation characters) are removed from each line,
+ * and the paste is accepted. Tabs and line breaks are the file's own shape and
+ * stay. Only a Cc/Cf character other than tab, CR or LF that is still there
+ * after that refuses the paste whole.
  */
 import { stripInvisible } from "../stripInvisible";
 import { hasHiddenNameChars } from "../publishedChecklistSections";
@@ -24,25 +25,39 @@ export const IMPORT_FILE_NAME_MAX = 80;
 export const TEXT_IS_BLANK = "There's no text to read. Paste the checklist as printed, section headings and all.";
 export const TEXT_TOO_BIG = "Whoa, that's a lot to paste. Over 2 MB? Paste just this set's checklist.";
 
-/** How many characters of `text` (other than tab and line breaks) a reader cannot see. */
-export function hiddenCharacterCount(text: string): number {
-  // A letter stands in for the file's own tabs and line breaks, which are not hidden.
-  const shown = text.replace(/[\t\n\r]/g, "A");
-  return shown.length - stripInvisible(shown).length;
+/**
+ * `text` with the invisible characters removed from each line. The tabs and the
+ * line breaks (CRLF, LF, CR) are the file's own shape and are kept as they are.
+ */
+export function stripInvisibleKeepingLines(text: string): string {
+  // Each run between a tab or a line break is one piece of a line.
+  return text.replace(/[^\t\r\n]+/g, (piece) => stripInvisible(piece));
 }
 
-/** `{ ok: true }` for text the parser may read, else the sentence that says why not. */
-export function checkPastedChecklistText(text: string): { ok: true } | { ok: false; message: string } {
+/** How many Cc/Cf characters in `text` are neither a tab nor a line break. */
+export function remainingHiddenCount(text: string): number {
+  return (text.match(/[^\P{Cc}\t\r\n]|\p{Cf}/gu) ?? []).length;
+}
+
+/**
+ * `{ ok: true, text }` with the text to read (invisible characters removed), else
+ * the sentence that says why the paste is refused.
+ */
+export function checkPastedChecklistText(
+  text: string,
+): { ok: true; text: string } | { ok: false; message: string } {
   if (text.trim() === "") return { ok: false, message: TEXT_IS_BLANK };
   if (text.length > PUBLISHED_CHECKLIST_MAX_TEXT) return { ok: false, message: TEXT_TOO_BIG };
-  const hidden = hiddenCharacterCount(text);
+  const cleaned = stripInvisibleKeepingLines(text);
+  const hidden = remainingHiddenCount(cleaned);
   if (hidden > 0) {
     return {
       ok: false,
-      message: `That text holds ${hidden} hidden ${hidden === 1 ? "character" : "characters"} (invisible direction or zero-width marks). Paste it again as plain text.`,
+      message: `That text holds ${hidden} hidden ${hidden === 1 ? "character" : "characters"} (control or format marks). Paste it again as plain text.`,
     };
   }
-  return { ok: true };
+  if (cleaned.trim() === "") return { ok: false, message: TEXT_IS_BLANK };
+  return { ok: true, text: cleaned };
 }
 
 /**

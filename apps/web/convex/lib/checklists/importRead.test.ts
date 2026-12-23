@@ -29,8 +29,11 @@ describe("text", () => {
     expect(out.parsed.sections.map((s) => s.name)).toEqual(["FUTURE STARS", "BASE SET"]);
   });
 
-  test("a hidden character or a hidden file name stops it before it is parsed", () => {
-    expect(readImportText("FS-1\tA​B\tC D", undefined, deps)).toMatchObject({ ok: false });
+  test("a hidden character is stripped and read; a hidden file name stops it before it is parsed", () => {
+    const out = readImportText("FS-1\tA\u200BB\u00AD\tC D", undefined, deps);
+    expect(out).toMatchObject({ ok: true });
+    if (out.ok) expect(JSON.stringify(out.parsed)).not.toMatch(/\u200B|\u00AD/);
+    expect(readImportText("   \u200B\n", undefined, deps)).toMatchObject({ ok: false });
     expect(readImportText(TEXT, "x‮.csv", deps)).toMatchObject({ ok: false });
   });
 });

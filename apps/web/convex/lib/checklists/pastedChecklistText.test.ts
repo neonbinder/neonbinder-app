@@ -10,47 +10,57 @@ import {
   checkPastedChecklistText,
   cleanImportFileName,
   fileNameFromUrl,
-  hiddenCharacterCount,
+  remainingHiddenCount,
+  stripInvisibleKeepingLines,
 } from "./pastedChecklistText";
 import { PASTED_FILE_NAME } from "./checklistPreview";
 
 describe("checkPastedChecklistText", () => {
-  test("a plain checklist passes, tabs and every kind of line break included", () => {
+  test("a plain checklist passes unchanged, tabs and every kind of line break included", () => {
     const text = "FUTURE STARS\r\n1\tJuan Soto\tNew York Mets\n2\tAaron Judge\tNew York Yankees\rNNO\tA B\tC D\n";
-    expect(hiddenCharacterCount(text)).toBe(0);
-    expect(checkPastedChecklistText(text)).toEqual({ ok: true });
+    expect(remainingHiddenCount(text)).toBe(0);
+    expect(checkPastedChecklistText(text)).toEqual({ ok: true, text });
   });
 
   test("accents, curly quotes and a non-breaking space are not hidden", () => {
-    expect(checkPastedChecklistText("1\tJosé Ramírez\tD’Backs AZ\n")).toEqual({ ok: true });
+    const text = "1\tJosé Ramírez\tD’Backs AZ\n";
+    expect(checkPastedChecklistText(text)).toEqual({ ok: true, text });
   });
 
   test.each([
-    ["a zero-width space", "1\tJuan​ Soto\tNew York Mets"],
-    ["a right-to-left override", "1\tJuan Soto‮\tNew York Mets"],
-    ["a bidi isolate", "⁦FUTURE STARS⁩\n1\tA B\tC D"],
-    ["a byte-order mark inside the text", "1\tA BÂ﻿\tC D"],
-    ["a soft hyphen", "1\tAar­on Judge\tNew York Yankees"],
-    ["a tag character", "1\tA B\u{E0041}\tC D"],
-    ["a NUL", "1\tA B\u0000\tC D"],
-    ["an escape", "1\tA B\u001b[0m\tC D"],
-    ["a line separator", "1\tA B C D"],
-    ["a variation selector", "1\tA B️\tC D"],
-  ])("refuses %s, and says how many", (_what, text) => {
-    const count = hiddenCharacterCount(text);
-    expect(count).toBeGreaterThan(0);
-    const out = checkPastedChecklistText(text);
-    expect(out.ok).toBe(false);
-    if (!out.ok) {
-      expect(out.message).toContain("hidden");
-      expect(out.message).toContain(String(count));
-    }
+    ["a soft hyphen", "1\tAar\u00ADon Judge\tNew York Yankees\n", "1\tAaron Judge\tNew York Yankees\n"],
+    ["a zero-width space", "1\tJuan\u200B Soto\tNew York Mets\r\n2\tA B\tC D", "1\tJuan Soto\tNew York Mets\r\n2\tA B\tC D"],
+    ["a zero-width joiner and word joiner", "1\tA\u200DB\u2060 C\tD E", "1\tAB C\tD E"],
+    ["a byte-order mark", "\uFEFFFUTURE STARS\n1\tA B\tC D", "FUTURE STARS\n1\tA B\tC D"],
+    ["a variation selector", "1\tA B\uFE0F\tC D", "1\tA B\tC D"],
+    ["a bidi override and isolate", "\u2066FUTURE STARS\u2069\n1\tA B\u202E\tC D", "FUTURE STARS\n1\tA B\tC D"],
+    ["a tag character", "1\tA B\u{E0041}\tC D", "1\tA B\tC D"],
+    ["a NUL and an escape", "1\tA B\u0000\tC\u001b D", "1\tA B\tC D"],
+  ])("%s is stripped and the paste is accepted, line breaks and tabs kept", (_what, text, cleaned) => {
+    expect(checkPastedChecklistText(text)).toEqual({ ok: true, text: cleaned });
+  });
+
+  test("the stripped text is what is read: the line breaks stay where they were", () => {
+    const out = checkPastedChecklistText("A\u200B\r\nB\u00AD\nC\r");
+    expect(out).toEqual({ ok: true, text: "A\r\nB\nC\r" });
+    expect(stripInvisibleKeepingLines("x\t\u200By\n")).toBe("x\ty\n");
+  });
+
+  test("text that is only invisible characters is blank", () => {
+    expect(checkPastedChecklistText("\u200B\u00AD\n\t")).toEqual({ ok: false, message: TEXT_IS_BLANK });
+  });
+
+  test("a Cc or Cf character other than a tab or line break counts as still hidden, and refuses", () => {
+    // Everything stripInvisible names is removed first, so the residual check is the plan's
+    // "refuse remaining Cc/Cf" guard: pinned on its own count here.
+    expect(remainingHiddenCount("a\tb\r\nc\n")).toBe(0);
+    expect(remainingHiddenCount("a\u0000b\u200Bc\u00ADd\u202Ee\u000B")).toBe(5);
   });
 
   test("blank text and a paste over the 2 MB limit are refused", () => {
     expect(checkPastedChecklistText("  \n\t \r\n")).toEqual({ ok: false, message: TEXT_IS_BLANK });
     expect(checkPastedChecklistText("a".repeat(2 * 1024 * 1024 + 1))).toEqual({ ok: false, message: TEXT_TOO_BIG });
-    expect(checkPastedChecklistText("a".repeat(2 * 1024 * 1024))).toEqual({ ok: true });
+    expect(checkPastedChecklistText("a".repeat(2 * 1024 * 1024))).toEqual({ ok: true, text: "a".repeat(2 * 1024 * 1024) });
   });
 });
 
