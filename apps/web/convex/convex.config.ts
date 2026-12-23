@@ -52,8 +52,13 @@ import workpool from "@convex-dev/workpool/convex.config";
  * an IP for minutes after a 429 and every deployment shares egress IPs, so the
  * lane is deliberately one wide; see convex/bscTeamPool.ts.
  *
+ * `intakeCheckPool` (NEO-939) is the queue in front of the FAST service's card
+ * identification routes, one model call a job; see convex/intakeCheckPool.ts
+ * for its width.
+ *
  * `rateLimiter` (NEO-928) is the component behind the MCP server's per-user and
- * per-credential call limits (convex/mcp/limits.ts). It keeps its own tables;
+ * per-credential call limits (convex/mcp/limits.ts) and the daily card check
+ * limits (convex/intakeCheckLimits.ts, NEO-939). It keeps its own tables;
  * nothing of ours stores a counter.
  *
  * NOTE: adding another pool means adding another `app.use(workpool, {...})`
@@ -69,6 +74,7 @@ app.use(workpool, { name: "heavyPreprocessPool" });
 app.use(workpool, { name: "wikidataPool" });
 app.use(workpool, { name: "intakePhotoPool" });
 app.use(workpool, { name: "bscTeamPool" });
+app.use(workpool, { name: "intakeCheckPool" });
 app.use(rateLimiter);
 
 export default app;

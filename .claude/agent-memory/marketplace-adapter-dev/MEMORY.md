@@ -145,3 +145,4 @@
 - [Node action memory: measure the footprint](reference_node_action_memory_measure_the_footprint.md) — /usr/bin/time -l, heap floor, staged NDJSON, split the load
 - [Widening a name reader: judge teams on the old text](reference_widening_a_name_reader_keeps_team_judgement_on_the_old_text.md) — "Mets TC" flips to a person; judge on what the old set left; bundle-both-trees diff
 - [Team-wide rules belong in the sender](reference_team_wide_rules_belong_in_the_sender.md) — chunk-split pairs pass in-call guards; compute ties in the sender, early shared read, loader-season age guard
+- [Rate limiter take quirks](reference_rate_limiter_take_quirks.md) — all-or-nothing; throws past ~2 shards; a new rate does not refill the window
