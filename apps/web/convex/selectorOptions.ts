@@ -12,7 +12,9 @@ import {
 import type { FunctionReference } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import {
+  CONFIRM_LEASE_LOST_REFUSAL,
   confirmLeaseValidator,
+  isRunActor,
   requireConfirmLease,
 } from "./lib/setUp/confirmLease";
 import { api, internal } from "./_generated/api";
@@ -22223,6 +22225,11 @@ export const commitCardChecklistPrelude = internalMutation({
     await requireAdmin(ctx);
     const userId = await getCurrentUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
+    // A lease is the row's actor's to present: another admin holding the exact live lease is refused, in the same
+    // words as a lost lease. A run with no actor admits any admin (`isRunActor`).
+    if (args.confirmLease && !(await isRunActor(ctx, args.confirmLease.jobId, userId))) {
+      throw new ConvexError(CONFIRM_LEASE_LOST_REFUSAL);
+    }
 
     // NEO-96: read the sport row ONCE for its SKU code rather than per card.
     // This is the same row addCustomCard reads, which is what finally makes the
@@ -29602,6 +29609,8 @@ export const commitCardChecklist = action({
         stintsSkipped: number;
       } = await phase("career new players", () =>
         ctx.runMutation(internal.players.createCareerNewPlayers, {
+          selectorOptionId: args.selectorOptionId,
+          ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
           sportId: newPlayerSportId,
           userId: operatorUserId,
           players: toMint,
@@ -29664,7 +29673,11 @@ export const commitCardChecklist = action({
       const appended: { added: number; existing: number; skipped: number } =
         toAppend.length > 0
           ? await phase("career stints", () =>
-              ctx.runMutation(internal.players.appendCareerStints, { stints: toAppend }),
+              ctx.runMutation(internal.players.appendCareerStints, {
+                selectorOptionId: args.selectorOptionId,
+                ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
+                stints: toAppend,
+              }),
             )
           : { added: 0, existing: 0, skipped: 0 };
       careerStintsResult = {

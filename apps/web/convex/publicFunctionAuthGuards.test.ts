@@ -2032,6 +2032,16 @@ describe("NEO-942: matchCards exposes admin-gated calls only; the commit tail is
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(handler.indexOf("reportJob("));
   });
+  test("the commit's prelude answers a presented lease only to the row's actor, after requireAdmin", () => {
+    const sel = readFileSync(join(__dirname, "selectorOptions.ts"), "utf8");
+    const at = sel.indexOf("export const commitCardChecklistPrelude = internalMutation(");
+    const handler = sel.slice(sel.indexOf("handler: async (ctx, args)", at), at + 40_000);
+    const admin = handler.indexOf("await requireAdmin(ctx)");
+    const owner = handler.indexOf("args.confirmLease && !(await isRunActor(ctx, args.confirmLease.jobId, userId))");
+    expect(admin).toBeGreaterThan(-1);
+    expect(owner).toBeGreaterThan(admin);
+    expect(owner).toBeLessThan(handler.indexOf("commitSportRow"));
+  });
   test("the browser's claim, renew and release carry no identity in their args", () => {
     for (const name of ["claimBrowserConfirm", "renewBrowserConfirm", "releaseBrowserConfirm"]) {
       const at = src.indexOf(`export const ${name} = mutation(`);

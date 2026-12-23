@@ -28,13 +28,17 @@ export type ConfirmLease = typeof confirmLeaseValidator.type;
 export const CONFIRM_LEASE_LOST_REFUSAL =
   "Match Cards no longer holds this row, so nothing more was saved.";
 
-/** A leaf has one job per run and a set has one run; the bound only keeps the read finite. */
-const JOBS_PER_LEAF_READ = 8;
+/**
+ * A leaf has one job per run and a set has one run; the bound only keeps the read finite. A read that fills it means
+ * that invariant is broken, so the check cannot say no job is live and refuses (it fails closed).
+ */
+export const JOBS_PER_LEAF_READ = 8;
 
 /**
  * Refuses (throws) unless the write may land on `selectorOptionId`'s row:
  *  - `held` present: the job it names is this leaf's, parked, holding exactly `held.lease`, still live;
- *  - `held` absent: no job of this leaf is parked with a live lease.
+ *  - `held` absent: no job of this leaf is parked with a live lease (newest first; a leaf with as many jobs as the
+ *    read takes is refused, since the read cannot then show that none is live).
  * Call it first in each writing mutation.
  */
 export async function requireConfirmLease(
@@ -59,7 +63,9 @@ export async function requireConfirmLease(
   const jobs = await ctx.db
     .query("setUpJobs")
     .withIndex("by_leaf", (q) => q.eq("leafId", selectorOptionId))
+    .order("desc")
     .take(JOBS_PER_LEAF_READ);
+  if (jobs.length === JOBS_PER_LEAF_READ) throw new ConvexError(CONFIRM_LEASE_LOST_REFUSAL);
   for (const job of jobs) {
     if (job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now) {
       throw new ConvexError(CONFIRM_LEASE_LOST_REFUSAL);

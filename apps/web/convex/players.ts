@@ -30,6 +30,7 @@ import {
   teamNameKey,
 } from "./lib/careerCoverage";
 import { findTeamsByFullName } from "./lib/teamRow";
+import { confirmLeaseValidator, requireConfirmLease } from "./lib/setUp/confirmLease";
 import { schedulePlayerLeagueRecompute } from "./cardLeague";
 import { teamFullName } from "../lib/teams/team-name";
 // NEO-861 — text that makes no team claim is not a team (rule 5a).
@@ -5214,6 +5215,9 @@ export async function appendCareerStintsImpl(
 
 export const appendCareerStints = internalMutation({
   args: {
+    /** NEO-942 — the commit's leaf and the lease it holds on it: the write lands only if `requireConfirmLease` allows. */
+    selectorOptionId: v.id("selectorOptions"),
+    confirmLease: v.optional(confirmLeaseValidator),
     stints: v.array(
       v.object({
         playerId: v.id("players"),
@@ -5228,7 +5232,10 @@ export const appendCareerStints = internalMutation({
     existing: v.number(),
     skipped: v.number(),
   }),
-  handler: async (ctx, args) => appendCareerStintsImpl(ctx, args.stints),
+  handler: async (ctx, args) => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
+    return appendCareerStintsImpl(ctx, args.stints);
+  },
 });
 
 /**
@@ -5351,6 +5358,9 @@ export const MAX_CREATION_REF_LENGTH = 32;
  */
 export const createCareerNewPlayers = internalMutation({
   args: {
+    /** NEO-942 — the commit's leaf and the lease it holds on it: the write lands only if `requireConfirmLease` allows. */
+    selectorOptionId: v.id("selectorOptions"),
+    confirmLease: v.optional(confirmLeaseValidator),
     sportId: v.id("selectorOptions"),
     userId: v.string(),
     players: v.array(
@@ -5380,6 +5390,7 @@ export const createCareerNewPlayers = internalMutation({
     stintsSkipped: v.number(),
   }),
   handler: async (ctx, args) => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     if (args.players.length > MAX_CAREER_NEW_PLAYERS) {
       throw new Error(
         `createCareerNewPlayers: ${args.players.length} players exceeds the ${MAX_CAREER_NEW_PLAYERS}-player limit`,
