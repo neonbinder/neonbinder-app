@@ -61,7 +61,7 @@ import {
   WRITE_CHUNKS_PER_MUTATION,
   MAX_ENTRY_CHUNKS,
 } from "./lib/fetchCacheKey";
-import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
+import { fetchFailureKindValidator, fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
@@ -728,7 +728,7 @@ export const statusForSet = query({
         side: fetchCacheSideValidator,
         kind: fetchCacheKindValidator,
         status: fetchCacheStatusValidator,
-        failureKind: v.optional(fetchFailureKindValidator),
+        failureKind: v.optional(fetchLineFailureKindValidator),
         label: v.optional(v.string()),
         platformValue: v.optional(v.string()),
         variantTypeId: v.optional(v.id("selectorOptions")),

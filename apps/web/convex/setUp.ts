@@ -610,6 +610,9 @@ export async function ensureRunState(
     startedByUserId: userId,
     startedAt: now,
     lastActivityAt: now,
+    // NEO-940 (F1): inserted with the tombstone, so a run with neither field is a row written before
+    // this deployed. Go / Retry / the fetch start stamp the actor and unset it.
+    actorCleared: true as const,
     ...(state.linking ? { linking: true as const } : {}),
   });
   const run = (await ctx.db.get(runId))!;

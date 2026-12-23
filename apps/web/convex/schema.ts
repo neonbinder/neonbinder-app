@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { rejectedSummaryValidator } from "./lib/extractRejections";
-import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
+import { fetchFailureKindValidator, fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
@@ -7173,7 +7173,7 @@ export default defineSchema({
     platformValue: v.optional(v.string()),
     variantTypeId: v.optional(v.id("selectorOptions")),
     status: fetchCacheStatusValidator,
-    failureKind: v.optional(fetchFailureKindValidator),
+    failureKind: v.optional(fetchLineFailureKindValidator),
     // failed only: answer over MAX_ENTRY_CHUNKS, not kept, used live. No Retry.
     skippedOverCap: v.optional(v.object({ rowCount: v.number(), byteSize: v.number() })),
     // Write generation: begin bumps; chunks carry it; writeChunks/finish refuse
@@ -7207,8 +7207,48 @@ export default defineSchema({
     lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
     linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
+    // ── NEO-940: the server executor (builds and the fetch run as the admin who started them) ──
+    // The actor is whoever last pressed Go / Retry or started the fetch: written ONLY from
+    // `requireAdmin`'s userId by setUp.go, setUp.retry and setUpFetch.start, never from args,
+    // and read ONLY through `effectiveActorOf` (lib/setUpRunState.ts). Cleared only by
+    // `clearActor`, which sets the tombstone in the same patch (absent = never stamped,
+    // `actorCleared` = deliberately revoked; a new run is inserted with the tombstone, so
+    // "neither" is a row written before this deployed and falls back to startedByUserId).
+    actorUserId: v.optional(v.string()),
+    actorCleared: v.optional(v.literal(true)),
+    // The ONE Clerk session this run's workers share, with its owner and birth time (an owner-
+    // checked revoke needs the owner beside the id). Internal only: never in a public return, never
+    // in a scheduler arg. Written by compare-and-set (setUpExecutor.sessionStore / sessionDetach).
+    executorSession: v.optional(
+      v.object({ sessionId: v.string(), userId: v.string(), createdAt: v.number() }),
+    ),
+    // The pending (or last) scheduled pump, so a second ask reuses or pulls it earlier
+    // (`schedulePump`, patterned on purgeCheckId / armIdleCheck).
+    pumpId: v.optional(v.id("_scheduled_functions")),
+    // Last time a job changed status for a reason other than a claim (report, retry, skip, go,
+    // kick): the 10-minute window a held parallel is re-checked in. Never stamped by renew.
+    lastMovedAt: v.optional(v.number()),
+    // The server fetch driver's own lease on the run and its generation (a driver whose lease
+    // lapsed but is still running loses its renew). Absent = no driver.
+    fetchDriverLeaseUntil: v.optional(v.number()),
+    fetchDriverGen: v.optional(v.number()),
+    // The hook's state, held on the run so the fetch survives a closed tab. Absent = the default
+    // `fetchDriverStateOf` names. Lists asks: number of the latest ask started (0 = the on-open
+    // ask) and the highest that answered (-1 = none).
+    fetchAsks: v.optional(v.number()),
+    fetchSettledAsk: v.optional(v.number()),
+    fetchListsState: v.optional(
+      v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    ),
+    // An arrival while the lists call ran, remembered for one follow-up (NEO-718).
+    fetchAskAgain: v.optional(v.boolean()),
+    // Retry all is under way.
+    fetchRetrying: v.optional(v.boolean()),
   })
-    .index("by_set", ["setId"]),
+    .index("by_set", ["setId"])
+    // The session sweep: runs holding an executor session (absent fields sort first, so
+    // `gt(path, "")` reads exactly the runs that hold one).
+    .index("by_executor_session", ["executorSession.sessionId"]),
 
   setUpJobs: defineTable({
     runId: v.id("setUpRuns"),
@@ -7221,6 +7261,9 @@ export default defineSchema({
     sources: v.optional(v.array(setUpFetchSourceValidator)), // parked only
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
     attempts: v.number(), // bumped per claim; claim generation for report/retry
+    // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third
+    // fails the job. Reset by report, retry and a re-arm. Absent = 0.
+    strandedLaps: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_run_and_status", ["runId", "status"])
