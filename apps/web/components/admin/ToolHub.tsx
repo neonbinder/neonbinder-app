@@ -39,25 +39,25 @@ const TOOL_DETAILS: Record<
     description:
       "Build set parameters from marketplace data, map them to NeonBinder sets, and reconcile card checklists.",
     icon: SquaresPlusIcon,
-    accent: "text-neon-orange-text group-hover:border-neon-orange/50",
+    accent: "text-neon-orange-text hover:border-neon-orange-text",
   },
   "/catalog/sets-to-build": {
     description:
       "This year's sets that still need building, each with a link to set it up or sync it.",
     icon: ClipboardDocumentListIcon,
-    accent: "text-neon-green-text group-hover:border-neon-green/50",
+    accent: "text-neon-green-text hover:border-neon-green-text",
   },
   "/catalog/players": {
     description:
       "Search every player we know, add one by hand, and correct names, Hall of Fame status and career history.",
     icon: UserIcon,
-    accent: "text-neon-blue-text group-hover:border-neon-blue/50",
+    accent: "text-neon-blue-text hover:border-neon-blue-text",
   },
   "/catalog/teams": {
     description:
       "Resolve team colors, confirm ambiguous matches, and correct team details by hand.",
     icon: UserGroupIcon,
-    accent: "text-neon-purple-text group-hover:border-neon-purple/50",
+    accent: "text-neon-purple-text hover:border-neon-purple-text",
   },
   "/catalog/franchises": {
     description:
@@ -65,43 +65,43 @@ const TOOL_DETAILS: Record<
     icon: BuildingOffice2Icon,
     // Deliberately the SAME accent as Teams. Franchises are not a fifth kind
     // of entity; they are a lens on team rows, and the shared colour says so.
-    accent: "text-neon-purple-text group-hover:border-neon-purple/50",
+    accent: "text-neon-purple-text hover:border-neon-purple-text",
   },
   "/catalog/leagues": {
     description:
       "Name the leagues teams play in, set abbreviations and eras, and fold duplicate spellings into one row.",
     icon: TrophyIcon,
-    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+    accent: "text-neon-teal-text hover:border-neon-teal-text",
   },
   "/catalog/tags": {
     description:
       "Rename the tags Tidy Up learned, give each a chip and a name, add one, or forget it so Tidy Up asks again.",
     icon: TagIcon,
-    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+    accent: "text-neon-magenta-text hover:border-neon-magenta-text",
   },
   "/catalog/caption-words": {
     description:
       "Set the abbreviations and droppable words that fit a sticker caption on its label.",
     icon: PencilSquareIcon,
-    accent: "text-neon-teal-text group-hover:border-neon-teal/50",
+    accent: "text-neon-yellow-text hover:border-neon-yellow-text",
   },
   "/admin/pipeline-runs": {
     description:
       "Watch every user's placeholder pipeline runs and abort the ones that are wedged.",
     icon: SignalIcon,
-    accent: "text-neon-green-text group-hover:border-neon-green/50",
+    accent: "text-neon-green-text hover:border-neon-green-text",
   },
   "/admin/card-requests": {
     description:
       "Everything collectors have open with us: the cards, sets and photos they asked us to add, and the held-back or failing sets they reported. Reply, approve, decline, or close with a note.",
     icon: InboxArrowDownIcon,
-    accent: "text-neon-blue-text group-hover:border-neon-blue/50",
+    accent: "text-neon-blue-text hover:border-neon-blue-text",
   },
   "/admin/sync-status": {
     description:
       "See every collector's marketplace sync: what's running, what's queued, and each set's last result. Read-only.",
     icon: ArrowPathIcon,
-    accent: "text-neon-yellow-text group-hover:border-neon-yellow/50",
+    accent: "text-neon-yellow-text hover:border-neon-yellow-text",
   },
 };
 
@@ -116,7 +116,7 @@ export default function ToolHub({ tools }: { tools: ToolLink[] }) {
           <li key={tool.path}>
             <Link
               to={tool.path}
-              className={`group flex h-full gap-4 rounded-lg border border-rule bg-raised-deep/40 shadow-offset p-5 transition-colors hover:bg-raised-deep focus-outline ${detail.accent}`}
+              className={`flex h-full gap-4 rounded-lg border border-panel-rule bg-panel p-5 shadow-offset transition-colors hover:bg-panel-hover focus-outline ${detail.accent}`}
             >
               <Icon className="w-8 h-8 shrink-0" aria-hidden="true" />
               <div>

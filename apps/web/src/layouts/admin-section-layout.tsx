@@ -133,7 +133,7 @@ function SectionShell({
         {/* Wraps rather than scrolls horizontally: a scrolling strip would hide
             tools off-screen, and you cannot use what you cannot see. One line
             on desktop (NEO-944); a phone may wrap it. */}
-        <ul className="flex flex-wrap gap-x-6 gap-y-2">
+        <ul className="flex flex-wrap gap-x-4 sm:gap-x-6 gap-y-2">
           {tools.map((tool) => (
             <li key={tool.path}>
               <SectionLink tool={tool} lit={lit} count={tool.path === count?.path ? count.text : null} />

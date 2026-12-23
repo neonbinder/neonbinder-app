@@ -117,6 +117,8 @@ describe.each(SECTIONS)("the $title section", ({ root, title, nav: navName, tool
     // Exactly one — two current tools is as wrong as none.
     expect(nav.querySelectorAll("[aria-current='page']").length).toBe(1);
     expect(screen.queryByText(`${label} tool`)).not.toBeNull();
+    const [other] = tools.find(([name]) => name !== label)!;
+    expect(screen.queryByText(`${other} tool`)).toBeNull();
   });
 
   it("heads the section with the one h1 on the page", () => {
