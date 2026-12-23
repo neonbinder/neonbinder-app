@@ -1,6 +1,6 @@
 /**
- * NEO-856 — what the sticker caption generator reads: Admin -> Caption Words (abbreviations and
- * droppable words), and the "Short caption name" on a player's own record (/admin/players).
+ * NEO-856 — what the sticker caption generator reads: Catalog -> Caption Words (abbreviations and
+ * droppable words), and the "Short caption name" on a player's own record (/catalog/players).
  *
  * The table is GLOBAL: one list for the whole deployment, at most 200 rows, with other workers'
  * rows coming and going in it. So a spec only ever names its own rows (every word holds its
@@ -36,10 +36,10 @@ export function captionRefusal(page: Page, section: CaptionWordSection, message:
   return captionSection(page, section).getByRole("alert").filter({ hasText: message });
 }
 
-/** From any admin screen: the "Caption Words" tab, with the two lists loaded. */
+/** From any Catalog screen: the "Caption Words" tab, with the two lists loaded. */
 export async function openCaptionWordsTab(page: Page): Promise<void> {
   await page
-    .getByRole("navigation", { name: "Admin sections" })
+    .getByRole("navigation", { name: "Catalog sections" })
     .getByRole("link", { name: "Caption Words", exact: true })
     .click();
   await expect(captionSection(page, "Abbreviations")).toBeVisible();
@@ -63,13 +63,13 @@ export async function addDroppableWord(page: Page, word: string): Promise<void> 
   await expect(captionRow(page, "Droppable Words", `droppable ${word}`)).toBeVisible();
 }
 
-/** The open player's "Short caption name" (/admin/players, his edit panel). */
+/** The open player's "Short caption name" (/catalog/players, his edit panel). */
 export function shortCaptionNameField(page: Page): Locator {
   return page.getByRole("textbox", { name: "Short caption name", exact: true });
 }
 
 /**
- * On /admin/players (loaded): open `name`, false when he is not on file. The search answers to any
+ * On /catalog/players (loaded): open `name`, false when he is not on file. The search answers to any
  * word of a name, so the filter is his last one, which holds the attempt's token: one row or none.
  */
 async function openPlayerIfOnFile(page: Page, name: string): Promise<boolean> {
@@ -83,9 +83,9 @@ async function openPlayerIfOnFile(page: Page, name: string): Promise<boolean> {
   return true;
 }
 
-/** Load /admin/players and open `name`'s panel: what it shows is what is stored, not a draft. */
+/** Load /catalog/players and open `name`'s panel: what it shows is what is stored, not a draft. */
 export async function openPlayerRecord(page: Page, name: string): Promise<void> {
-  await page.goto("/admin/players");
+  await page.goto("/catalog/players");
   await expectPlayersLoaded(page, LAUNCH_GATE);
   expect(await openPlayerIfOnFile(page, name), `${name} is on file`).toBe(true);
 }
@@ -99,7 +99,7 @@ export async function saveShortCaptionName(page: Page, name: string, short: stri
 
 /** Clear `name`'s short caption name if he was made and still has one. Loads the screen itself. */
 async function clearShortCaptionName(page: Page, name: string): Promise<void> {
-  await page.goto("/admin/players");
+  await page.goto("/catalog/players");
   await expectPlayersLoaded(page, LAUNCH_GATE);
   if (!(await openPlayerIfOnFile(page, name))) return;
   // The panel mounts with the stored value in the field, so it can be read at once.
@@ -112,7 +112,7 @@ const MAX_OWN_ROWS = 10;
 
 /** Take out every row whose name holds `token`, in both lists. Loads the screen itself. */
 async function removeOwnCaptionWords(page: Page, token: string): Promise<void> {
-  await page.goto("/admin/caption-words");
+  await page.goto("/catalog/caption-words");
   await expect(captionSection(page, "Abbreviations")).toBeVisible({ timeout: LAUNCH_GATE });
   // Not a longer token that starts with this one.
   const own = page.getByRole("button", { name: new RegExp(`^Remove .*${escapeRe(token)}(?!\\d)`) });

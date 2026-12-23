@@ -189,7 +189,7 @@ test(
     // count reaches 0 and review mode turns itself off (NEO-677).
 
     // ══ Team Management ══ (a real navigation: Back returns to Players)
-    await page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Teams", exact: true }).click();
+    await page.getByRole("navigation", { name: "Catalog sections" }).getByRole("link", { name: "Teams", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeHidden();

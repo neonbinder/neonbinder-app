@@ -9,7 +9,7 @@ test(
   "Team Management — filtering to a name nothing matches reports no matches",
   { tag: ["@smoke", "@admin"] },
   async ({ page, signIn }) => {
-    await signIn("/admin/teams");
+    await signIn("/catalog/teams");
     await expect(page.getByText("Team Management", { exact: true })).toBeVisible({
       timeout: LAUNCH_GATE,
     });
@@ -21,7 +21,7 @@ test(
     // NEO-628 (Jason approved): axe reads one league's list, not the 2,000-row window
     // (about 95 s a call on that window, every row the same markup). This spec owns the
     // whole-page check of Team Management; admin-section-navigation and
-    // drill-restores-from-url check only the "Admin sections" tabs there. The league's
+    // drill-restores-from-url check only the "Catalog sections" tabs there. The league's
     // list must still overflow its scroller, or axe's scrollable-region rule would stop
     // being exercised: with its last row scrolled into view, its first row is out of view.
     const league = page.getByRole("combobox", { name: "League" });

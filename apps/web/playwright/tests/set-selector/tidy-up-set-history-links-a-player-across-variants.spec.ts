@@ -16,7 +16,7 @@
 // ask makes no stop), in the card drawer and on the player page.
 //
 // Phases 0-5 are inside Baseball -> 2010 -> Topps -> Topps; 6 and 7 add the 2009 edition:
-//   0. FIXTURE, from the UI: a FOOTBALL player "Michael Brantley" on /admin/players (E2's case).
+//   0. FIXTURE, from the UI: a FOOTBALL player "Michael Brantley" on /catalog/players (E2's case).
 //   1. Team Bonus: its one unknown name, STAR, is moved to Football on his Player tile and added as
 //      a new player ("Also add Baseball to their sports" left unticked). Save for later.
 //   2. Silk Collection (rule A, cross-sport, and E2): STAR arrives linked, his Player row reads
@@ -56,7 +56,7 @@
 //      and a name, "Series Two", on a Relics card whose title prints SER2 (typing writes nothing;
 //      Save does): the walk shows "Saved SER2.", the title has S2 where it had SER2, the description
 //      gains "Series Two (SER2).", and the drawer shows an S2 toggle pressed with no SER2 pill. Then
-//      Admin → Tags (reached by its link on /admin) lists both; a name of "<x>" is refused on the
+//      Catalog → Tags (reached by its link on /catalog) lists both; a name of "<x>" is refused on the
 //      row and the field stays open; Discard, then the new name lands; both of SER2's fields cleared
 //      leave it out of listings (the Relics card's drawer then shows SER2 struck out and no S2 toggle,
 //      and Regenerate drops S2 from the title and the Series Two line); Forget MANU
@@ -314,19 +314,19 @@ async function expectCardText(
 }
 
 /**
- * Open Admin → Tags the way an admin does, by its link on the /admin hub, and wait for its
+ * Open Catalog → Tags the way an admin does, by its link on the /catalog hub, and wait for its
  * list (never empty: the starting tags are always on it, NEO-915). `afterSignIn`: the page is already on its way to the hub
- * (`signIn("/admin")` returns mid-hop, so no navigation here), and the link waits LAUNCH_GATE (R4).
+ * (`signIn("/catalog")` returns mid-hop, so no navigation here), and the link waits LAUNCH_GATE (R4).
  */
-async function openAdminTags(page: Page, { afterSignIn = false }: { afterSignIn?: boolean } = {}): Promise<void> {
-  if (!afterSignIn) await page.goto("/admin");
+async function openCatalogTags(page: Page, { afterSignIn = false }: { afterSignIn?: boolean } = {}): Promise<void> {
+  if (!afterSignIn) await page.goto("/catalog");
   const timeout = afterSignIn ? LAUNCH_GATE : undefined;
   // The hub's card: its heading, then its one-line description.
   const link = page.getByRole("link", { name: /^Tags\b.*\bRename the tags Tidy Up learned\b/ });
   await expect(link).toBeVisible({ timeout });
   await link.click();
-  await expect(page).toHaveURL(/\/admin\/tags$/);
-  await expect(tagsList(page), "Admin → Tags loaded").toBeVisible();
+  await expect(page).toHaveURL(/\/catalog\/tags$/);
+  await expect(tagsList(page), "Catalog → Tags loaded").toBeVisible();
 }
 
 /** The Player tile's row for `name` on the open card. Contract: a locator, nothing waited for. */
@@ -456,7 +456,7 @@ async function expectCardTeam(page: Page, number: string, player: string, team: 
   await expect(drawer).toBeHidden();
 }
 
-/** On /admin/players: open the player row whose accessible name matches `row`. */
+/** On /catalog/players: open the player row whose accessible name matches `row`. */
 async function openPlayer(page: Page, filter: string, row: RegExp | string): Promise<void> {
   await page.getByRole("textbox", { name: "Filter players" }).fill(filter);
   await expect(playersCounter(page, PLAYERS_MATCHES)).toBeVisible();
@@ -469,15 +469,15 @@ test(
   async ({ page, signIn, env }) => {
     // NEO-743: the tags table is global. A crashed run may have left MANU or SER2 answered,
     // which would hide this run's checks: forget them first (a fresh seed has none).
-    await signIn("/admin");
-    await openAdminTags(page, { afterSignIn: true });
+    await signIn("/catalog");
+    await openCatalogTags(page, { afterSignIn: true });
     for (const token of [MANU, SER2]) if ((await tagRow(page, token).count()) > 0) await forgetTag(page, token);
     /** The tags this run answered and has not forgotten yet: `finally` forgets them. */
     const leftTags = new Set<string>();
     let bodyPassed = false;
     try {
       // ── PHASE 0: the fixture, from the UI: a FOOTBALL Michael Brantley ──
-      await page.goto("/admin/players");
+      await page.goto("/catalog/players");
       await expectPlayersLoaded(page);
       await addPlayerByHand(page, BRANTLEY, "Football");
 
@@ -631,7 +631,7 @@ test(
       // The Hall of Famers: the 1943 Joe Morgan's page lists THIRD's card; the other BASEBALL Joe
       // Morgan's does not. The catalogue also files a Football Joe Morgan (b. 1928, 49ers), so every
       // row is named by sport as well as born year: a row's name reads "<name> <sport> b. <year> <team>".
-      await page.goto("/admin/players");
+      await page.goto("/catalog/players");
       await expectPlayersLoaded(page);
       await openPlayer(page, MORGAN, /^Joe Morgan Baseball\b.*\bb\. 1943\b/);
       await expect(page.getByRole("list", { name: `Cards for ${MORGAN}` })).toContainText(THIRD);
@@ -740,7 +740,7 @@ test(
       await expectCardText(page, ser2Card, SER2, { description: SER2_LINE, chip: SER2_CHIP });
 
       // ── PHASE 7: Weeks's page lists both cards as Baseball GUEST cards ──
-      await page.goto("/admin/players");
+      await page.goto("/catalog/players");
       await expectPlayersLoaded(page);
       // Exact: the filter is a substring and lists the catalogue's "Rickie Weeks Jr." beside him.
       await openPlayer(page, WEEKS, `${WEEKS} Football`);
@@ -751,12 +751,12 @@ test(
       await expect(weeksCards).toContainText(SIXTH);
       await expect(weeksCards.getByText(TARGET.sport, { exact: true })).toHaveCount(2);
 
-      // ── PHASE 8 (NEO-743, NEO-915): Admin → Tags lists what the walk wrote; rename, clear, Forget ──
-      await openAdminTags(page);
+      // ── PHASE 8 (NEO-743, NEO-915): Catalog → Tags lists what the walk wrote; rename, clear, Forget ──
+      await openCatalogTags(page);
       await expect(page.getByText("Changes reach a card's title and description the next time it's rebuilt.", { exact: true })).toBeVisible();
       await expect(tagSays(page, MANU, `No chip · ${MANU_NAME}`)).toBeVisible();
       await expect(tagSays(page, SER2, `${SER2_CHIP} · ${SER2_NAME}`)).toBeVisible();
-      await expectAccessible(page, { label: "Admin → Tags, a tag with a name and a tag with a chip and a name" });
+      await expectAccessible(page, { label: "Catalog → Tags, a tag with a name and a tag with a chip and a name" });
       // A refused name: the row says why, under the field, and the field stays open.
       const manuRow = tagRow(page, MANU);
       await openTagEdit(page, MANU);
@@ -771,7 +771,7 @@ test(
       const boxAt = await manuBox.boundingBox();
       const alertAt = await refusal.boundingBox();
       expect(boxAt !== null && alertAt !== null && alertAt.y >= boxAt.y + boxAt.height, "the refusal sits under the field").toBe(true);
-      await expectAccessible(page, { label: "Admin → Tags, the Name field open with its refusal" });
+      await expectAccessible(page, { label: "Catalog → Tags, the Name field open with its refusal" });
       // Discard closes the fields and keeps the name; then the new name lands.
       await manuRow.getByRole("button", { name: `Discard changes to tag ${MANU}`, exact: true, disabled: false }).click();
       await expect(manuBox).toHaveCount(0);
@@ -779,7 +779,7 @@ test(
       await setTag(page, MANU, { chip: "", name: MANU_RENAMED });
       // No chip and no name leaves SER2 out of listings.
       await setTag(page, SER2, { chip: "", name: "" });
-      await forgetTag(page, MANU, "Admin → Tags, the Forget dialog open");
+      await forgetTag(page, MANU, "Catalog → Tags, the Forget dialog open");
       leftTags.delete(MANU);
       await expect(tagSays(page, SER2, LEFT_OUT)).toBeVisible();
       // MANU is unknown again, so the Silk cards are worth a check once more (read live, rule 9).
@@ -818,12 +818,12 @@ test(
       await expect(title, `and ${SER2} is not back in it`).not.toHaveValue(word(SER2));
       await closeCardDrawer(page, drawer);
       // Forget SER2 too: nothing this run wrote is left, and only its own tags went.
-      await openAdminTags(page);
+      await openCatalogTags(page);
       await forgetTag(page, SER2);
       leftTags.delete(SER2);
       await expect(tagRow(page, MANU)).toHaveCount(0);
       await expect(tagSays(page, "HC", LEFT_OUT), "the starting tags stand").toBeVisible();
-      await expectAccessible(page, { label: "Admin → Tags, both tags forgotten" });
+      await expectAccessible(page, { label: "Catalog → Tags, both tags forgotten" });
       bodyPassed = true;
     } finally {
       // Forget whatever this run answered and did not forget itself (none on a green run).
@@ -831,7 +831,7 @@ test(
       const leftovers: string[] = [];
       if (leftTags.size > 0) {
         try {
-          await openAdminTags(page);
+          await openCatalogTags(page);
           for (const token of leftTags) if ((await tagRow(page, token).count()) > 0) await forgetTag(page, token);
         } catch (e) {
           leftovers.push(e instanceof Error ? e.message : String(e));

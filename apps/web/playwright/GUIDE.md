@@ -407,14 +407,14 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `isVisible()` branch, a `boundingBox()`, or leaving a page whose visit must have
   been stamped. `holdOneOffReads(page)` holds the page's one-off reads
   (`POST /api/query`) until `release()`, to stand in the loading state on cue.
-- `support/caption-words.ts` (NEO-856): Admin -> Caption Words (`openCaptionWordsTab`,
+- `support/caption-words.ts` (NEO-856): Catalog -> Caption Words (`openCaptionWordsTab`,
   `addAbbreviation`, `addDroppableWord`, the section, row and refusal locators), and
   a player's "Short caption name" on his own record (`openPlayerRecord`,
   `shortCaptionNameField`, `saveShortCaptionName`). The table is global: name only your
   own rows, and wrap the body in
   `withCaptionWordCleanup(page, env.ATTEMPT_TOKEN, body, { player? })`, `player` being
   one your spec made and gave a short name (SET-REGISTRY.md, "Caption words").
-- `support/tags.ts` (NEO-915): Admin -> Tags (`openTagsTab`, `addTag`, `setTag` for a tag's
+- `support/tags.ts` (NEO-915): Catalog -> Tags (`openTagsTab`, `addTag`, `setTag` for a tag's
   chip and name in one Save, `forgetTag`, `tagSays` for what a row reads, the list, row,
   field and notice locators) and a card drawer's two readings of a stored tag: `subsetChip`,
   the toggle of a tag with a chip, and `cardTagPill`, the pill of a tag without one. The list
@@ -459,7 +459,7 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   "saved" state, so a spec that reloads or navigates after a pull first reads
   the list in a second tab (`inventory-pick-list`'s `fromServer`).
 - `support/placeholder-intake.ts`: the placeholder tool's real intake at `/print/placeholders` (NEO-529); the `placeholders/pipeline-*`, `flip-edge` and join-and-refusal specs drop the committed scans (`public/placeholder-fixtures{,-corner,-fullbleed}/`, order from each `manifest.json`) on the drop zone: `placeholderScans(set, { backFirst })` (absolute paths; back-first swaps each adjacent pair in one `setInputFiles` call), `startPlaceholderBatch(page, files)` (drop, then the run view or the active-batch cap alert; on the cap it discards the running batches through "Recent runs" and drops again; any other refusal, the 12-starts-an-hour limit included, fails by name), `discardRunningBatches`, `finishPlaceholderBatch(page, pairs)` (axe on the dialog, "N pairs ready to print."), and `discardIfStillOpen(page, testInfo, { all })` for each spec's `afterEach` (works on a second page so the red run's screenshot stays whole; `all` discards every running batch, for a spec that starts runs on more than one page). Three Jason-approved ceilings, recorded with their measurements in the file (2026-11-13, and the fast read 2026-11-15): `UPLOAD_CEILING` 18 s (drop to "Uploaded 6 of 6 images.", measured 4.1-10.6 s), `HEAVY_CEILING` 80 s (escalating state to "Finish the batch" on the heavy path, measured 6.4-73.2 s; a heavy call is 2.0-3.5 s warm, 25.6-27.6 s cold), and `FAST_READ_CEILING` 15 s ("Uploaded 6 of 6 images." to "All 6 photos read." on the fast path: about 3.2 s alone, 7.9 s observed with 2 of the preview's 3 fast slots held by another shard, about 10.5 s worst case; void if the preview's fast pool width changes). Everything else a placeholder spec waits for is 7 s. No placeholder spec proves fast versus heavy; that split is covered by the preprocess service's pytest. The batch-level cold-start notice is proven by unit tests, not E2E (the escalating state outlasts the upload by only 3-4 s on a warm pool).
-- `support/players.ts`: `/admin/players` (`expectPlayersLoaded`,
+- `support/players.ts`: `/catalog/players` (`expectPlayersLoaded`,
   `emptyListAndPickSport`, `addPlayerByHand`, `addPlayerWithStint`).
 - `support/profile.ts`: `fillPublicProfile`.
 - `support/recorded-names.ts`: `recordedNoMatchPlayer(env, pool)`, a real
@@ -1268,7 +1268,7 @@ assert, by name.
 **What the pause changes on screen** (so you recognise it in a failure
 screenshot). Paused-specific UI exists at exactly three places: the Profile
 SportLots tab shows the amber "SportLots is on pause" card instead of the
-connected/re-auth card; `/admin/set-builder` opens for a BSC-only admin (a
+connected/re-auth card; `/catalog/set-builder` opens for a BSC-only admin (a
 paused platform is not a required credential) with an amber "SportLots is on
 pause." strip above its heading; and a per-column "done" notice carrying
 "SportLots is on pause: nothing from SportLots was asked for or changed."
@@ -1377,7 +1377,7 @@ answer. What that changes:
   into a slow drain.
 - **The live lane is proved by ONE spec:**
   `tests/admin/player-live-wikidata-enrichment.spec.ts`. It adds a real Hall
-  of Famer by hand on `/admin/players` (a name absent from the recording and
+  of Famer by hand on `/catalog/players` (a name absent from the recording and
   from every checklist the suite commits) and waits for "Remove Sync Links"
   in the detail header, which shows only once a link is held (for a hand-added
   Hockey player, the Wikidata id the enrichment stored; the panel shows no

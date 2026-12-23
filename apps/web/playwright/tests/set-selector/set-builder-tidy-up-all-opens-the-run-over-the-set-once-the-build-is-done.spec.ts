@@ -6,7 +6,7 @@
 // be tidy'd up ... it should open right there over the set screen as it is a dialog."
 //
 // R2: the button's place is proved by "Continue set up" gone and "Tidy Up All" shown on the set's own
-// row (its Base listed, no drill). The dialog's place is the address: still `/admin/set-builder`
+// row (its Base listed, no drill). The dialog's place is the address: still `/catalog/set-builder`
 // (never the wizard's `/set-up`), the run's `tidyAll=1`, the row and the set in the drill's params.
 // The run is proved by the dialog's own name (each row's title) and its crossing from the Base's last
 // card to the insert's first, in the SAME single dialog. A reload is a cold launch: the run, the row
@@ -74,7 +74,7 @@ test(
     const rowParam = () => new URL(page.url()).searchParams.get("row");
     /** The run is over the Set Builder: its path, never the wizard's, with the run and the set. */
     const expectRunOverTheSetBuilder = async () => {
-      await expect(page).toHaveURL(/\/admin\/set-builder\?/);
+      await expect(page).toHaveURL(/\/catalog\/set-builder\?/);
       await expect(page).not.toHaveURL(/\/set-up(\?|\/|$)/);
       await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
       await expect(page).toHaveURL(/[?&]row=[^&]+/);
@@ -90,7 +90,7 @@ test(
 
     // ══ THE SET'S OWN ROW: nothing to continue, Tidy Up All in its place ══
     await expect(setBuilderReady(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\?.*set=/);
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     const all = page.getByRole("button", { name: "Tidy Up All", exact: true });
     await expect(all).toBeVisible();
@@ -147,7 +147,7 @@ test(
     await expect(walk).toHaveCount(0);
     await expect(dialogs).toHaveCount(0);
     await expect(page).not.toHaveURL(/[?&](tidyAll|tidy)=/);
-    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\?.*set=/);
     // Skip wrote nothing: both rows still hold pink cards, so the button is still offered.
     await expect(all).toBeFocused();
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);

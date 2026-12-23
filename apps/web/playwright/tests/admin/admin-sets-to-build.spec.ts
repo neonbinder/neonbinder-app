@@ -1,14 +1,14 @@
-// NEO-780 (R1) — an admin's way to this year's sets still to build: the "Sets to Build" admin tab
-// (`/admin/sets-to-build`, the first tab in the Admin sections strip, before Set Builder; also the hub's card
+// NEO-780 (R1) — an admin's way to this year's sets still to build: the "Sets to Build" Catalog tab
+// (`/catalog/sets-to-build`, the first tab in the Catalog sections strip, before Set Builder; also the hub's card
 // and the dashboard's "N sets to build" tile) lists each of this year's BuySportsCards sets whose
 // Base has no BSC-linked card, each with one door that follows the set's own data, and the row
-// leaves the list once the Base holds a BSC-linked card. The /admin hub no longer draws the list.
+// leaves the list once the Base holds a BSC-linked card. The /catalog hub no longer draws the list.
 //
 // R2, on sets this spec owns (Tennis › 2026, below). The door follows the Set Up wizard (NEO-779):
 // "Set up" whenever the wizard accepts the set (exactly one Base, and either no cards or a side some
 // part could still be linked on), "Sync" otherwise. Each row reads its door on its own, once.
 // - Set up: with no Base cards the row reads "Set up <label>" and opens the Set Up wizard on the set
-//   (`/admin/set-builder/set-up?set=<id>&from=sets-to-build`, its first step; NEO-872: `from` is how
+//   (`/catalog/set-builder/set-up?set=<id>&from=sets-to-build`, its first step; NEO-872: `from` is how
 //   the wizard's Done knows to return here); Back returns to the tab with the row.
 // - Still Set up with a card: a card added by hand to the Base (no BSC link) leaves the set linkable
 //   on BSC, so the wizard still takes it and the row stays "Set up". The run the first visit started
@@ -79,8 +79,8 @@ import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
 const CURRENT_YEAR = new Date().getUTCFullYear();
 const SECTION_NAME = /^Sets to Build\s*,\s*\d[\d,]*\+?$/;
-const SETS_TO_BUILD = "/admin/sets-to-build";
-const ON_THE_TAB = /\/admin\/sets-to-build$/;
+const SETS_TO_BUILD = "/catalog/sets-to-build";
+const ON_THE_TAB = /\/catalog\/sets-to-build$/;
 const GONE_LINE = "That set isn't around anymore. Pick one below.";
 /** The most rows the list shows: `SETS_TO_BUILD_CAP` in convex/setsToBuild.ts (newest first). */
 const LIST_CAP = 50;
@@ -197,7 +197,7 @@ test(
     // Straight after the sync (the hub and its tab come after the wizard): the first read is the one
     // read that may not be crowded, so it runs while the fewest newer sets can have landed.
     await page.goto(SETS_TO_BUILD);
-    const tabs = page.getByRole("navigation", { name: "Admin sections" });
+    const tabs = page.getByRole("navigation", { name: "Catalog sections" });
     const tab = tabs.getByRole("link", { name: "Sets to Build", exact: true });
     const setBuilderTab = tabs.getByRole("link", { name: "Set Builder", exact: true });
     // The row by its label and sport, not its link: a row shows its label before its own door read
@@ -218,7 +218,7 @@ test(
     // The row says the set and its sport; its one door goes to the wizard on that set.
     await expect(ownRow.getByRole("link")).toHaveCount(1);
     // NEO-872: the link says where it came from (no Sport filter yet, so no `sport`).
-    await expect(setUpDoor).toHaveAttribute("href", /^\/admin\/set-builder\/set-up\?set=[^&]+&from=sets-to-build$/);
+    await expect(setUpDoor).toHaveAttribute("href", /^\/catalog\/set-builder\/set-up\?set=[^&]+&from=sets-to-build$/);
     if (isMobile) {
       // The door sits inside the phone's width: nothing runs off the right edge.
       await setUpDoor.scrollIntoViewIfNeeded();
@@ -234,7 +234,7 @@ test(
 
     // ══ Set up: the wizard on the set, Back to the tab ══
     await setUpDoor.click();
-    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=[^&]+&from=sets-to-build(&step=checklist)?$/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\/set-up\?set=[^&]+&from=sets-to-build(&step=checklist)?$/);
     // The wizard's set, read off its URL (the hand-card visit compares to it).
     const setId = new URL(page.url()).searchParams.get("set");
     expect(setId, "the wizard's URL names the set").toBeTruthy();
@@ -246,7 +246,7 @@ test(
     if (await ownRowJudged("the row after Back from the wizard")) await expect(setUpDoor).toBeVisible();
 
     // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
-    await page.goto("/admin");
+    await page.goto("/catalog");
     const hubCard = page.getByRole("link", { name: /^Sets to Build This year's sets/ });
     await expect(hubCard).toBeVisible();
     await expect(hubCard).toHaveAttribute("href", SETS_TO_BUILD);
@@ -259,7 +259,7 @@ test(
     await expect(tab).not.toHaveAttribute("aria-current", "page");
     await tab.click();
     await expect(page).toHaveURL(ON_THE_TAB);
-    await expect(page.getByRole("heading", { level: 1, name: "Admin", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Catalog", exact: true })).toBeVisible();
     await expect(tab).toHaveAttribute("aria-current", "page");
     await expect(setBuilderTab).not.toHaveAttribute("aria-current", "page");
     // The tab opens the list: its heading carries the count once the list lands.
@@ -273,9 +273,9 @@ test(
     if (await ownRowJudged("the row with a hand-added card")) {
       await expect(setUpDoor).toBeVisible();
       await expect(syncDoor).toHaveCount(0);
-      await expect(setUpDoor).toHaveAttribute("href", `/admin/set-builder/set-up?set=${setId}&from=sets-to-build`);
+      await expect(setUpDoor).toHaveAttribute("href", `/catalog/set-builder/set-up?set=${setId}&from=sets-to-build`);
       await setUpDoor.click();
-      await expect(page).toHaveURL(new RegExp(`/admin/set-builder/set-up\\?set=${setId}&from=sets-to-build(&step=checklist)?$`));
+      await expect(page).toHaveURL(new RegExp(`/catalog/set-builder/set-up\\?set=${setId}&from=sets-to-build(&step=checklist)?$`));
       await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
       await expect(page.getByRole("heading", { level: 2, name: "Checklist", exact: true })).toBeVisible();
       // The run the first visit started builds (the Base was empty then): its Checklist step offers the
@@ -334,10 +334,10 @@ test(
     await expect(sportFilter.getByRole("option", { selected: true })).toHaveText("All sports");
     await expect(page).toHaveURL(ON_THE_TAB);
     await sportFilter.selectOption({ label: FIXTURE.sport });
-    await expect(page).toHaveURL(/\/admin\/sets-to-build\?sport=[^&]+$/);
+    await expect(page).toHaveURL(/\/catalog\/sets-to-build\?sport=[^&]+$/);
     const sportId = new URL(page.url()).searchParams.get("sport");
     expect(sportId, "the URL names the sport").toBeTruthy();
-    const ON_THE_FILTERED_TAB = new RegExp(`/admin/sets-to-build\\?sport=${escapeRe(sportId!)}$`);
+    const ON_THE_FILTERED_TAB = new RegExp(`/catalog/sets-to-build\\?sport=${escapeRe(sportId!)}$`);
     const tennisCount = await expectTennisOnly();
     // This spec's two sets, by their doors: Panini Instant's Set up (one Base, no cards), and Topps
     // Graphite's Sync (no Variant Types at all: the wizard still refuses a set with no type, NEO-791 D4).
@@ -355,12 +355,12 @@ test(
     // wizard's Done can return to this same filtered list; the wizard opens with both in its URL.
     await expect(filteredSetUp).toHaveAttribute(
       "href",
-      `/admin/set-builder/set-up?set=${setId}&from=sets-to-build&sport=${sportId}`,
+      `/catalog/set-builder/set-up?set=${setId}&from=sets-to-build&sport=${sportId}`,
     );
     // Back from a row's wizard returns to the filtered list, not the unfiltered one.
     await filteredSetUp.click();
     await expect(page).toHaveURL(
-      new RegExp(`/admin/set-builder/set-up\\?set=${escapeRe(setId!)}&from=sets-to-build&sport=${escapeRe(sportId!)}(&step=checklist)?$`),
+      new RegExp(`/catalog/set-builder/set-up\\?set=${escapeRe(setId!)}&from=sets-to-build&sport=${escapeRe(sportId!)}(&step=checklist)?$`),
     );
     await expect(page.getByRole("region", { name: `Set up ${FIXTURE.year} ${FIXTURE.set}`, exact: true })).toBeVisible();
     await page.goBack();
@@ -370,12 +370,12 @@ test(
 
     // ══ Sync: a set of the year with no Variant Types, which the wizard refuses, opens the Set Builder ══
     // Read on the Tennis-only list, so it is never crowded and always checked.
-    await expect(noBaseSync).toHaveAttribute("href", /^\/admin\/set-builder\?set=[^&]+$/);
+    await expect(noBaseSync).toHaveAttribute("href", /^\/catalog\/set-builder\?set=[^&]+$/);
     const noBaseId = new URLSearchParams((await noBaseSync.getAttribute("href"))!.split("?")[1]).get("set");
     expect(noBaseId, "the Sync link names the set").toBeTruthy();
     await noBaseSync.click();
     // The bare `?set=<id>` opens the Set Builder on the set, the drill written into the URL.
-    await expect(page).toHaveURL(new RegExp(`/admin/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
+    await expect(page).toHaveURL(new RegExp(`/catalog/set-builder\\?sport=[^&]+&year=[^&]+&brand=[^&]+&set=${noBaseId}$`));
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnSelection(page, "Sports", FIXTURE.sport)).toBeVisible();
     await expect(columnSelection(page, "Years", FIXTURE.year)).toBeVisible();
@@ -437,9 +437,9 @@ test(
     }
 
     // ══ A link to something that is not a set: the plain Set Builder, `set` dropped, a line ══
-    await page.goto("/admin/set-builder?set=notAnId");
+    await page.goto("/catalog/set-builder?set=notAnId");
     await expect(page.getByRole("status").filter({ hasText: GONE_LINE })).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/set-builder$/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder$/);
     await expect(setBuilderReady(page)).toBeVisible();
     await expect(columnHeading(page, "Sports")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Sports: .+ — change$/ })).toHaveCount(0);

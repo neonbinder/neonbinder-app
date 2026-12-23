@@ -55,7 +55,7 @@ test(
 
     // ══ 1. CHECKLIST, NONE YET: Skip right before the held Next, and no reason line ══
     await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=/);
+    await expect(page).toHaveURL(/\/catalog\/set-builder\/set-up\?set=/);
     await expect(footer.getByRole("button")).toHaveText(["Skip", "Next"]);
     await expect(next).toHaveAttribute("aria-disabled", "true");
     await expect(skip).toBeVisible();

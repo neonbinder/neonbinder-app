@@ -1,4 +1,4 @@
-// R1, NEO-856: a word added on Admin -> Caption Words, and a short caption name saved on a player's
+// R1, NEO-856: a word added on Catalog -> Caption Words, and a short caption name saved on a player's
 // own record, shorten the sticker caption of every card made after them; a saved caption is left alone.
 //   1. Before any word, two cards are added by hand to the insert `Q<token>`, and the Tidy Up walk's
 //      Caption tile reads (convex/lib/stickerCaption.ts; `Q<token>` is 8 to 13 characters):
@@ -6,7 +6,7 @@
 //             two pieces stand, "Q<token> Pike" (13 to 18).
 //        #514, linked to `Bo Montgomeryshire<token>`: his last name is over 20 with the insert or
 //             with the number, so it is the insert and the number, "Q<token> #514".
-//   2. On Bo's record (Admin -> Players), "Short caption name": 16 characters is refused in the
+//   2. On Bo's record (Catalog -> Players), "Short caption name": 16 characters is refused in the
 //      rule's own words under the field, which is marked invalid, keeps what was typed and takes
 //      focus; typing clears the refusal, and nothing was stored. BoM saves ("Saved <name>.") and is
 //      still there when the record is loaded again. Then, on Caption Words: `Q<token>` -> QX and
