@@ -9,7 +9,7 @@ import { convexTest } from "convex-test";
 import { beforeAll, describe, expect, test } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
-import { STATS_PAGE } from "./referenceSeed";
+import { FIRST_USER_TABLE_NUMBER, scanInChunks, STATS_PAGE } from "./referenceSeed";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -114,5 +114,32 @@ describe("referenceSeed", () => {
     // One page per pass: 1 (selectorOptions) + 2 (teams) + 1 (players).
     expect(passes).toBe(4);
     expect(out.rows).toEqual({ selectorOptions: 2, teams: STATS_PAGE + 3, players: 0 });
+  });
+});
+
+describe("scanInChunks (NEO-939)", () => {
+  test("every number is probed once, in order, as chunks grow with each table found", async () => {
+    // Thirty tables: the first chunk finds most of them, so the next is wider.
+    const first = FIRST_USER_TABLE_NUMBER;
+    const numbers = new Map(Array.from({ length: 30 }, (_, i) => [`t${i}`, first + (i < 22 ? i : 80 + i)]));
+    const ranges: Array<[number, number]> = [];
+    const found = await scanInChunks([...numbers.keys()], first, first + 1000, async (tables, from, to) => {
+      ranges.push([from, to]);
+      return Object.fromEntries(
+        tables.flatMap((t) => (numbers.get(t)! >= from && numbers.get(t)! < to ? [[t, numbers.get(t)!]] : [])),
+      );
+    });
+    expect(found).toEqual(Object.fromEntries(numbers));
+    ranges.forEach(([from], i) => expect(from).toBe(i === 0 ? first : ranges[i - 1][1]));
+  });
+
+  test("a table that does not exist stops at the end of the range", async () => {
+    let last = 0;
+    const found = await scanInChunks(["missing"], 1, 7000, async (_tables, _from, to) => {
+      last = to;
+      return {};
+    });
+    expect(found).toEqual({});
+    expect(last).toBe(7000);
   });
 });
