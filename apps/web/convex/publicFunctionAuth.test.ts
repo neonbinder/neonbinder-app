@@ -5487,6 +5487,7 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ],
     ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
     ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
+    ["setUp.kick", (t, s) => t.mutation(api.setUp.kick, { setId: s.setId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];

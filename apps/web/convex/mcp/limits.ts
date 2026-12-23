@@ -29,6 +29,12 @@ import { components } from "../_generated/api";
 export const MCP_CALLS_PER_MINUTE = 120;
 export const MCP_WRITES_PER_MINUTE = 30;
 export const MCP_SESSIONS_PER_MINUTE = 6;
+/**
+ * NEO-940: new Clerk sessions the Set Up server executor may open, deployment-wide (one per run, so a
+ * burst means many runs starting at once). Shares the Clerk instance's sign-in limit with the MCP, so
+ * it is a budget of its own; Jason's one limit on builds is the BSC call gate, not this.
+ */
+export const EXECUTOR_SESSIONS_PER_MINUTE = 20;
 
 /** The shortest gap between two refusals that wait for their Clerk report. */
 export const REFUSAL_WAIT_INTERVAL_MS = 10_000;
@@ -51,6 +57,12 @@ const limiter = new RateLimiter(components.rateLimiter, {
     rate: MCP_SESSIONS_PER_MINUTE,
     period: MINUTE,
     capacity: MCP_SESSIONS_PER_MINUTE,
+  },
+  executorSessions: {
+    kind: "token bucket",
+    rate: EXECUTOR_SESSIONS_PER_MINUTE,
+    period: MINUTE,
+    capacity: EXECUTOR_SESSIONS_PER_MINUTE,
   },
   // One token, one global key: whichever refusal takes it waits for its report.
   mcpRefusalReportWait: {
@@ -96,6 +108,15 @@ export async function takeMcpCall(
  */
 export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<Take> {
   const result = await limiter.limit(ctx, "mcpSessions", { key: `user:${subject}` });
+  return result.ok ? { ok: true } : refusal(result.retryAfter);
+}
+
+/**
+ * Takes one token to open a NEW Clerk session for a Set Up run's executor (one global key). Taken only
+ * on the create path, never when the run's stored session is reused.
+ */
+export async function takeExecutorSession(ctx: LimitCtx): Promise<Take> {
+  const result = await limiter.limit(ctx, "executorSessions", { key: "global" });
   return result.ok ? { ok: true } : refusal(result.retryAfter);
 }
 

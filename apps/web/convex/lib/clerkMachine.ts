@@ -28,6 +28,8 @@
  *    responses (machineAuth: 401/502/503; the MCP: a JSON-RPC-free 401/502/503).
  */
 
+import { isAdminRole } from "../../lib/auth/roles";
+
 /** Clerk Backend API root. Every call below is `${CLERK_API_BASE}${path}`. */
 export const CLERK_API_BASE = "https://api.clerk.com/v1";
 
@@ -510,4 +512,110 @@ export async function mintConvexJwt(
     return { ok: false, stage: "mint_unparseable", status: response.status };
   }
   return { ok: true, jwt };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Read a user's standing and end a session (NEO-940, the server executor)
+// ---------------------------------------------------------------------------
+
+/**
+ * What Clerk says about the account a build will run as, read BEFORE each job
+ * (a minted token stays valid until it expires, up to an hour, whatever happens
+ * to the session or the account afterwards, so this read is what stops a demoted
+ * or banned admin's next job):
+ *
+ *  - `"admin"`    — exists, not banned, not locked, `public_metadata.role` is an admin role.
+ *  - `"refused"`  — it exists (or Clerk says it does not) and may not build: missing, banned,
+ *                   locked, or not an admin. The job fails; nothing retries it.
+ *  - `"upstream"` — Clerk did not answer usefully (5xx, 429, 408, no response, a 401/403 on OUR
+ *                   key, an unreadable body). Says nothing about the account: a stranded lap.
+ *
+ * `userId` is the only value interpolated into the URL path, so it is shape-checked first.
+ */
+export type ClerkRoleRead =
+  | { kind: "admin" }
+  | { kind: "refused"; stage: string; status?: number }
+  | { kind: "upstream"; stage: string; status?: number };
+
+export async function readClerkUserRole(
+  secretKey: string,
+  userId: string,
+): Promise<ClerkRoleRead> {
+  if (!MACHINE_SUBJECT_RE.test(userId)) return { kind: "refused", stage: "role_subject" };
+  let response: Response;
+  try {
+    response = await clerkFetch(secretKey, `/users/${userId}`, { method: "GET" });
+  } catch {
+    return { kind: "upstream", stage: "role_unreachable" };
+  }
+  if (response.status === 404) return { kind: "refused", stage: "role_missing", status: 404 };
+  if (response.status !== 200) {
+    return { kind: "upstream", stage: "role_lookup", status: response.status };
+  }
+  const user = await readJson(response);
+  if (!user) return { kind: "upstream", stage: "role_unparseable", status: response.status };
+  // Tested for the POSITIVE value, as in `verifyApiKey`: a missing field is not "unbanned".
+  if (user.banned === true || user.locked === true) {
+    return { kind: "refused", stage: "role_banned" };
+  }
+  const meta =
+    typeof user.public_metadata === "object" && user.public_metadata !== null
+      ? (user.public_metadata as { role?: unknown })
+      : {};
+  return isAdminRole(meta.role)
+    ? { kind: "admin" }
+    : { kind: "refused", stage: "role_not_admin" };
+}
+
+/**
+ * End `sessionId`, which must be an ACTIVE session owned by `subject`.
+ *
+ * Owner-checked first (`lookupOwnedSession`), then that one id is revoked: never
+ * "revoke all of the user's sessions", which would sign the admin out of their
+ * browser. Revoking stops NEW tokens; a token already minted stays valid to its
+ * own expiry (the spike), so this is cleanup, not the safety, which is the role
+ * read above.
+ *
+ *  - `"revoked"` — the session was ours and is now ended.
+ *  - `"gone"`    — Clerk has no such active session for `subject` (404, already ended,
+ *                  someone else's): nothing to revoke, and the caller may forget it.
+ *  - `"upstream"` — Clerk did not answer: the caller may try again later.
+ */
+export async function revokeSession(
+  secretKey: string,
+  sessionId: string,
+  subject: string,
+): Promise<{ kind: "revoked" } | { kind: "gone" } | { kind: "upstream"; stage: string; status?: number }> {
+  if (!SESSION_ID_RE.test(sessionId)) return { kind: "gone" };
+  // The owner check is its own read (not `lookupOwnedSession`), because that one folds a 429 or a
+  // 408 into "none"; here a busy Clerk must read as "try again", never as "gone, forget it".
+  let lookup: Response;
+  try {
+    lookup = await clerkFetch(secretKey, `/sessions/${sessionId}`, { method: "GET" });
+  } catch {
+    return { kind: "upstream", stage: "revoke_lookup_unreachable" };
+  }
+  if (lookup.status === 404) return { kind: "gone" };
+  if (lookup.status !== 200) {
+    return { kind: "upstream", stage: "revoke_lookup", status: lookup.status };
+  }
+  const found = await readJson(lookup);
+  if (!found) return { kind: "upstream", stage: "revoke_lookup_unparseable" };
+  if (stringField(found, "user_id") !== subject || stringField(found, "status") !== "active") {
+    return { kind: "gone" };
+  }
+  let response: Response;
+  try {
+    response = await clerkFetch(secretKey, `/sessions/${sessionId}/revoke`, {
+      method: "POST",
+      body: {},
+    });
+  } catch {
+    return { kind: "upstream", stage: "revoke_unreachable" };
+  }
+  if (response.status === 404) return { kind: "gone" };
+  if (response.status !== 200) {
+    return { kind: "upstream", stage: "revoke", status: response.status };
+  }
+  return { kind: "revoked" };
 }

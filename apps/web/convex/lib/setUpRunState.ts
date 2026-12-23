@@ -50,11 +50,20 @@ export const HELD_WINDOW_MS = 10 * 60 * 1000;
  */
 export const HELD_RETRY_MS = 10_000;
 
+/**
+ * How often a running worker renews its job's lease: production's number (`RENEW_MS`, useSetUpRunner.ts,
+ * 3 minutes against the 10-minute lease), kept in step by hand.
+ */
+export const RENEW_MS = 3 * 60 * 1000;
+
 /** Wait before a lap that never reached the build (Clerk down, limiter refusal) is tried again. */
 export const STRANDED_RETRY_MS = 30_000;
 
 /** A Clerk session lives 7 days (`expire_at`); an executor session older than this is dead already. */
 export const EXECUTOR_SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** How often the hourly session sweep runs, and how soon a purge that skipped a session-holding run asks again. */
+export const EXECUTOR_SESSION_RECHECK_MS = 60 * 60 * 1000;
 
 /**
  * The executor's kill switch (S1): on, the pump schedules nothing and no session is created, so jobs

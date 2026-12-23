@@ -336,4 +336,18 @@ crons.daily(
   {},
 );
 
+/**
+ * NEO-940 — end the Clerk sessions the Set Up server executor left behind. A run keeps ONE session
+ * for its workers; the worker's own `finally` ends it when the run has no open work, and this hourly
+ * sweep ends the ones a crashed worker, a closed run or a failed revoke left (a session otherwise
+ * lives 7 days). It revokes by exact, owner-checked session id, never "all of a user's sessions", and
+ * a run for a deleted or long-idle set is purged once its session is gone. See `setUpExecutor.ts`.
+ */
+crons.interval(
+  "end idle set up executor sessions",
+  { hours: 1 },
+  internal.setUpExecutor.sweepSessions,
+  {},
+);
+
 export default crons;

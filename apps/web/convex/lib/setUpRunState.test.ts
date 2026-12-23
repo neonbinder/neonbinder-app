@@ -1,0 +1,191 @@
+/**
+ * NEO-940 — the pure side of a Set Up run's executor state (`lib/setUpRunState.ts`) and the three
+ * source pins the security sign-off names: the actor is unset in exactly one place (B1), no
+ * function takes an actor, a session or a token as an argument except the two allow-listed internal
+ * session mutations, and the scheduler is only ever handed `{jobId, attempt}` or `{runId}`.
+ */
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  EXECUTOR_SESSION_MAX_AGE_MS,
+  FETCH_DRIVER_STATE_RESET,
+  HELD_RETRY_MS,
+  HELD_WINDOW_MS,
+  effectiveActorOf,
+  executorPaused,
+  fetchDriverStateOf,
+  runHoldsExecutorSession,
+} from "./setUpRunState";
+
+const CONVEX_DIR = join(__dirname, "..");
+
+function sourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    if (name === "_generated" || name === "node_modules") continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...sourceFiles(full));
+    else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(full);
+  }
+  return out;
+}
+const SOURCES = sourceFiles(CONVEX_DIR).map((file) => ({
+  file: relative(CONVEX_DIR, file),
+  text: readFileSync(file, "utf8"),
+}));
+
+afterEach(() => {
+  delete process.env.SET_UP_EXECUTOR_PAUSED;
+});
+
+describe("effectiveActorOf: the three states of a run", () => {
+  const base = { startedByUserId: "user_starter" };
+  test("an actor set is the actor", () => {
+    expect(effectiveActorOf({ ...base, actorUserId: "user_a" })).toBe("user_a");
+    // The tombstone never outranks a stamped actor.
+    expect(effectiveActorOf({ ...base, actorUserId: "user_a", actorCleared: true })).toBe("user_a");
+  });
+  test("the tombstone is nobody, never the legacy starter", () => {
+    expect(effectiveActorOf({ ...base, actorCleared: true })).toBeNull();
+  });
+  test("neither field is a legacy run: the starter, read only", () => {
+    expect(effectiveActorOf(base)).toBe("user_starter");
+  });
+});
+
+describe("small pure pieces", () => {
+  test("the fetch driver's absent fields mean the defaults, and the reset patch names every one", () => {
+    expect(fetchDriverStateOf({})).toEqual({
+      listsState: "running",
+      asks: 0,
+      settledAsk: -1,
+      askAgain: false,
+      retrying: false,
+    });
+    expect(Object.keys(FETCH_DRIVER_STATE_RESET).sort()).toEqual(
+      ["fetchAskAgain", "fetchAsks", "fetchListsState", "fetchRetrying", "fetchSettledAsk"],
+    );
+    expect(Object.values(FETCH_DRIVER_STATE_RESET).every((v) => v === undefined)).toBe(true);
+  });
+
+  test("a run holds a session iff executorSession is set", () => {
+    expect(runHoldsExecutorSession({})).toBe(false);
+    expect(runHoldsExecutorSession({ executorSession: { sessionId: "s", userId: "u", createdAt: 1 } })).toBe(true);
+  });
+
+  test("the kill switch reads 1 and true, any case, and nothing else", () => {
+    expect(executorPaused()).toBe(false);
+    for (const [value, paused] of [["1", true], ["true", true], [" TRUE ", true], ["0", false], ["", false], ["yes", false]] as const) {
+      process.env.SET_UP_EXECUTOR_PAUSED = value;
+      expect(executorPaused()).toBe(paused);
+    }
+  });
+
+  test("production's numbers: the held re-check is 10 s, the window 10 minutes, Clerk's session life 7 days", () => {
+    expect(HELD_RETRY_MS).toBe(10_000);
+    expect(HELD_WINDOW_MS).toBe(600_000);
+    expect(EXECUTOR_SESSION_MAX_AGE_MS).toBe(7 * 24 * 3600 * 1000);
+  });
+});
+
+describe("B1: the actor is written in exactly the places the plan names", () => {
+  test("clearActor is the only code that unsets actorUserId", () => {
+    const hits = SOURCES.filter(({ text }) => /actorUserId\s*:\s*undefined/.test(text)).map((s) => s.file);
+    expect(hits).toEqual(["lib/setUpRunState.ts"]);
+    const clears = SOURCES.filter(({ text }) => /\bclearActor\(/.test(text)).map((s) => s.file).sort();
+    // The definition and its one caller: settle's actorRefused branch.
+    expect(clears).toEqual(["lib/setUpRunState.ts", "setUpExecutor.ts"]);
+  });
+
+  test("stampActor is called only from go, retry and the fetch's start (by a requireAdmin userId)", () => {
+    const callers = SOURCES.filter(({ text }) => /\bstampActor\(/.test(text)).map((s) => s.file).sort();
+    // setUpFetch.ts joins when P1-C's `start` stamps the actor; no other file may.
+    expect(["lib/setUpRunState.ts", "setUp.ts", "setUpFetch.ts"]).toEqual(expect.arrayContaining(callers));
+    expect(callers).toContain("setUp.ts");
+  });
+
+  test("no non-test source writes actorUserId by any other route", () => {
+    const writes = SOURCES.flatMap(({ file, text }) =>
+      [...text.matchAll(/actorUserId\s*:\s*(?!undefined)([^,}\n]+)/g)].map((m) => `${file}: ${m[0]}`),
+    ).filter((line) => !/^schema\.ts/.test(line) && !/^lib\/setUpRunState\.ts/.test(line));
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("B1: no argument names an actor, a session or a token", () => {
+  /** Every `args: { ... }` object literal's source, balanced on braces. */
+  function argsBlocks(text: string): string[] {
+    const blocks: string[] = [];
+    for (const m of text.matchAll(/\bargs:\s*\{/g)) {
+      let depth = 1;
+      let i = m.index! + m[0].length;
+      const start = i;
+      while (i < text.length && depth > 0) {
+        if (text[i] === "{") depth++;
+        else if (text[i] === "}") depth--;
+        i++;
+      }
+      blocks.push(text.slice(start, i - 1));
+    }
+    return blocks;
+  }
+  const FORBIDDEN = /\b(actorUserId|actorId|sessionId|userId|jwt|token|executorSession)\b\s*:/;
+  /** file:export -> why it may carry one. Anything else carrying one fails. */
+  const ALLOWED: Record<string, string> = {
+    // `sessionStore`/`sessionClear` are internal mutations (never public, never scheduled): the store
+    // is CAS'd against the run's effective actor, the clear against the stored id.
+    "setUpExecutor.ts": "sessionStore, sessionClear, and the settle outcome shape",
+  };
+
+  test("only the allow-listed internal session mutations carry a session or user in args", () => {
+    const offenders: string[] = [];
+    for (const { file, text } of SOURCES) {
+      if (/^(schema\.ts|_generated)/.test(file)) continue;
+      for (const block of argsBlocks(text)) {
+        if (!FORBIDDEN.test(block)) continue;
+        const named = /\b(?:sessionId|actorUserId|actorId|jwt|executorSession)\b\s*:/.test(block);
+        // A plain `userId` arg is the product's (e.g. a profile read keyed by a user), not a session
+        // primitive; only a session, actor or token name is held to the allowlist.
+        if (named && !ALLOWED[file]) offenders.push(file);
+      }
+    }
+    expect([...new Set(offenders)]).toEqual([]);
+  });
+
+  test("inside setUpExecutor.ts exactly sessionStore and sessionClear carry sessionId, both internal", () => {
+    const src = SOURCES.find((s) => s.file === "setUpExecutor.ts")!.text;
+    const carrying = [...src.matchAll(/export const (\w+) = (\w+)\(\{\s*args:\s*\{([^}]*)\}/g)]
+      .filter((m) => /\bsessionId\b/.test(m[3]))
+      .map((m) => `${m[1]}:${m[2]}`)
+      .sort();
+    expect(carrying).toEqual(["sessionClear:internalMutation", "sessionStore:internalMutation"]);
+  });
+
+  test("neither is ever a scheduler or workpool target, and no public function is named for them", () => {
+    for (const { file, text } of SOURCES) {
+      expect(text, file).not.toMatch(/(runAfter|runAt|enqueue\w*)\([^)]*setUpExecutor\.session(Store|Clear)/s);
+      expect(text, file).not.toMatch(/api\.setUpExecutor\./);
+    }
+  });
+
+  test("the scheduler is handed only {jobId, attempt}, {runId} or {runId, lap} for the executor", () => {
+    const seen: string[] = [];
+    for (const { text } of SOURCES) {
+      for (const m of text.matchAll(/(?:runAfter|runAt)\([^,]+,\s*internal\.setUpExecutor\.(\w+),\s*\{([^}]*)\}/g)) {
+        seen.push(`${m[1]}(${m[2].replace(/\s+/g, " ").trim().replace(/,$/, "")})`);
+      }
+    }
+    expect(seen.sort()).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^pump\(runId/),
+        expect.stringMatching(/^work\(jobId/),
+      ]),
+    );
+    for (const call of seen) {
+      expect(call).toMatch(/^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/);
+      expect(call).not.toMatch(/actor|session|jwt|token|userId/i);
+    }
+  });
+});
