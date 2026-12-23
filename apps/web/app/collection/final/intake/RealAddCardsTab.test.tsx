@@ -242,11 +242,13 @@ vi.mock("@/app/print/placeholders/scan-image", () => ({
     openLabel,
     pending,
     version,
+    className,
   }: {
     onOpen?: (from: HTMLElement) => void;
     openLabel?: string;
     pending?: { status: string };
     version?: number;
+    className?: string;
   }) =>
     onOpen ? (
       <button
@@ -257,6 +259,7 @@ vi.mock("@/app/print/placeholders/scan-image", () => ({
         onClick={(e) => onOpen(e.currentTarget)}
       >
         scan
+        <img alt="" className={className} />
       </button>
     ) : (
       <span>scan</span>
@@ -2835,6 +2838,27 @@ describe("NEO-943: pairing and matching share one column", () => {
     expect(two.textContent).not.toContain("scan-2.jpg");
     const unread = within(lane).getByRole("button", { name: /^Waiting for its other side ?, scan-1\.jpg$/ });
     expect(shownText(unread)).toBe("Waiting for its other side");
+  });
+
+  it("holds an upright card's box until each picture loads, then lets it take its own shape", async () => {
+    const runId = freshRunId();
+    // Photos 0 and 1 are a pair the matcher hasn't answered; 2 is loose.
+    setRun(runId, { images: [photo(0), photo(1), photo(2)] });
+    mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
+    render(<Tab runId={runId} />);
+    await screen.findByRole("heading", { name: "Pairing & matching" });
+
+    const pictures = () => Array.from(shared().querySelectorAll("img"));
+    expect(pictures()).toHaveLength(2);
+    for (const img of pictures()) {
+      expect(img.className).toContain("aspect-[5/7]");
+      fireEvent.load(img);
+      expect(img.className).not.toContain("aspect-[5/7]");
+      expect(img.className).toContain("[&:is(img)]:h-auto");
+      // A file that fails after loading (an expired address) holds the box again.
+      fireEvent.error(img);
+      expect(img.className).toContain("aspect-[5/7]");
+    }
   });
 
   it("scrolls past six tiles counting loose and paired together, without remounting one", async () => {

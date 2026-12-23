@@ -2619,6 +2619,7 @@ function RunWorkspace({
                     name={`Open front of ${name}`}
                     alt={`Front of ${name}`}
                     className={PAIRING_THUMB}
+                    loadingClassName={PAIRING_THUMB_LOADING}
                     onOpen={(opener) => openPhoto(pairTarget(p, name, "front"), opener, p.frontIndex)}
                   />
                   <span className={`${PAIRING_WORDS} relative`}>
@@ -2917,13 +2918,15 @@ const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
  * NEO-943 — a Pairing & matching tile and its picture, as tall as Needs you's.
  * The tile is a size container so the picture can be capped at the lane's own
  * width (`cqw`): a percentage can't, inside the shrink-wrapped thumb button.
- * The `<img>` takes its height from whichever cap bites first, so a landscape
- * card scales down whole with no bands. The loading box and a pending edit's
- * drawing keep the fixed height.
+ * Once loaded, the `<img>` takes its height from whichever cap bites first, so
+ * a landscape card scales down whole with no bands. Until then it holds an
+ * upright card's box, so the tile doesn't shrink to its words and grow back
+ * under the pointer. A pending edit's drawing keeps the fixed height.
  */
 const PAIRING_TILE = "@container";
-const PAIRING_THUMB =
-  "h-24 w-auto max-w-[100cqw] rounded object-contain md:h-[7.5rem] [&:is(img)]:h-auto [&:is(img)]:max-h-24 md:[&:is(img)]:max-h-[7.5rem]";
+const PAIRING_BOX = "h-24 w-auto max-w-[100cqw] rounded object-contain md:h-[7.5rem]";
+const PAIRING_THUMB_LOADING = `${PAIRING_BOX} aspect-[5/7]`;
+const PAIRING_THUMB = `${PAIRING_BOX} [&:is(img)]:h-auto [&:is(img)]:max-h-24 md:[&:is(img)]:max-h-[7.5rem]`;
 /**
  * Its words: narrow enough to sit beside an upright card from 1280 up. With no
  * `min-w-0` a long name drops them under the picture before it would break.
@@ -3131,6 +3134,7 @@ function ScanThumb({
   name,
   alt,
   className,
+  loadingClassName,
   onOpen,
 }: {
   jobId: string;
@@ -3141,6 +3145,8 @@ function ScanThumb({
   /** What the picture is ("Front of #47 Le'Veon Bell"). */
   alt: string;
   className: string;
+  /** NEO-943: worn instead of `className` until the picture's file has loaded. */
+  loadingClassName?: string;
   onOpen: (opener: HTMLElement) => void;
 }) {
   // The shared `ScanImage` draws the button, so its viewer key goes on from here
@@ -3149,13 +3155,21 @@ function ScanThumb({
   useLayoutEffect(() => {
     wrap.current?.querySelector("button")?.setAttribute(PHOTO_OPENER_ATTR, scanOpenerKey(entryIndex));
   });
+  const [loaded, setLoaded] = useState(false);
   return (
-    <span ref={wrap} {...{ [THUMB_ATTR]: entryIndex }} className="flex shrink-0">
+    // React hands the picture's own load and error events up to here, so `ScanImage` needs no change.
+    <span
+      ref={wrap}
+      {...{ [THUMB_ATTR]: entryIndex }}
+      className="flex shrink-0"
+      onLoad={() => setLoaded(true)}
+      onError={() => setLoaded(false)}
+    >
       <ScanImage
         jobId={jobId}
         entryIndex={entryIndex}
         alt={alt}
-        className={className}
+        className={loaded ? className : (loadingClassName ?? className)}
         version={image?.editVersion}
         pending={asPendingPhotoEdit(image?.pendingEdit)}
         onOpen={onOpen}
@@ -3594,6 +3608,7 @@ function LoosePile({
                   name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
                   alt={labels.get(i.entryIndex) ?? i.originalName}
                   className={PAIRING_THUMB}
+                  loadingClassName={PAIRING_THUMB_LOADING}
                   onOpen={(opener) => onOpen(i, opener)}
                 />
               )}
