@@ -230,6 +230,58 @@ class Timings:
         timing_logger.info(json.dumps(self.payload(), separators=(",", ":")))
 
 
+IDENTIFY_TIMING_MSG = "identify_timing"
+
+
+@dataclass
+class IdentifyTimings:
+    """One JSON line per authenticated request to a NEO-945 identify route.
+
+    The same rules as `Timings`: numbers and short machine labels only, never
+    card text, labels, version keys, object paths or identifiers.
+    """
+
+    route: str
+    gcs_ms: float = 0.0
+    image_ms: float = 0.0
+    model_ms: float = 0.0
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    versions: int = 0
+    references: int = 0
+    error_code: str | None = None
+    started: float = field(default_factory=time.perf_counter)
+
+    @contextmanager
+    def measure(self, name: str) -> Iterator[None]:
+        """Add the wall time of the `with` body to the `name` ms field."""
+        if name not in ("gcs_ms", "image_ms", "model_ms"):
+            raise ValueError(f"unknown timing field {name!r}")
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            setattr(self, name, getattr(self, name) + (time.perf_counter() - t0) * 1000.0)
+
+    def emit(self) -> None:
+        body = {
+            "msg": IDENTIFY_TIMING_MSG,
+            "route": self.route,
+            "gcs_ms": round(self.gcs_ms),
+            "image_ms": round(self.image_ms),
+            "model_ms": round(self.model_ms),
+            "model": self.model,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "versions": self.versions,
+            "references": self.references,
+            "error_code": self.error_code,
+            "total_ms": round((time.perf_counter() - self.started) * 1000.0),
+        }
+        timing_logger.info(json.dumps(body, separators=(",", ":")))
+
+
 _current: ContextVar[Timings | None] = ContextVar("preprocess_timings", default=None)
 
 
