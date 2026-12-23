@@ -13,13 +13,16 @@ import { join } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import ReconciliationModal from "./ReconciliationModal";
+import ReconciliationModal, { type InsertPlacementOptions } from "./ReconciliationModal";
 import { scopedPendingOf } from "../../convex/lib/reconcile/pendingView";
+import type { Placement } from "../../convex/lib/reconcile/reconcileTypes";
 import {
   MARKETPLACE_SOURCES,
   SOURCES_WITH_CHECKLIST,
   reconcileSources,
   type PlatformItem,
+  type ReconciliationAction,
+  type ReconciliationState,
 } from "../../convex/lib/reconcile/reconciliationSources";
 import { reconciledItemsOf, seedReconciliation } from "../../convex/lib/reconcile/seedReconciliation";
 import type { HeldRow } from "../../convex/lib/reconcile/heldElsewhere";
@@ -56,6 +59,7 @@ type Case = {
   usedSl?: string[];
   showAllSlInitially?: boolean;
   showAllChecklistInitially?: boolean;
+  insertPlacement?: InsertPlacementOptions;
 };
 
 const PAIR: MatchedPair = { displayName: "Refractor", bsc: REFRACTOR, sl: SL_REFRACTOR, confidence: 0.92 };
@@ -166,6 +170,7 @@ function renderDialog(c: Case) {
       setName={c.setName}
       manufacturer={c.manufacturer}
       extraSlPrefixes={c.extraSlPrefixes}
+      insertPlacement={c.insertPlacement}
       showAllSlInitially={c.showAllSlInitially}
       showAllChecklistInitially={c.showAllChecklistInitially}
       showMetadata
@@ -202,13 +207,13 @@ function serverSide(c: Case) {
     showAllChecklist: c.showAllChecklistInitially ?? false,
     checklist: c.checklist,
   });
-  const itemsOf = (state: typeof seed.state) =>
+  const itemsOf = (state: typeof seed.state, placements: Record<string, Placement> = {}) =>
     reconciledItemsOf(state, {
       sources: hasChecklist ? SOURCES_WITH_CHECKLIST : MARKETPLACE_SOURCES,
       hasChecklist,
       savedChecklistKeys: seed.savedChecklistKeys,
-      insertPlacement: undefined,
-      placements: {},
+      insertPlacement: c.insertPlacement,
+      placements,
     });
   return { seed, scoped, itemsOf };
 }
@@ -276,6 +281,187 @@ describe("a replayed 'Keep all' sends the items the dialog sends", () => {
       items: scoped.sportlots,
     });
     expect(await savedByDialog(onConfirm)).toEqual(itemsOf(replayed));
+  });
+});
+
+/**
+ * Every other move the dialog offers, done by clicking its own control, against the same move replayed
+ * through `reconcileSources` (what `setUpReconcile` does for each action) from the same seed. Save must
+ * send the items the server builds for the replayed state. Keys are `set-<seq>`, so a set the dialog
+ * made is the one the replay made.
+ */
+describe("a replayed action sends the items the dialog sends", () => {
+  const TC = "Topps Chrome";
+  const B_REF = item("Refractor", "bsc-refractor");
+  const B_GOLD = item("Gold", "bsc-gold");
+  const S_REF = item(`${TC} Refractor`, "sl-refractor");
+  const SECTION = { sectionKey: "k-red", name: "Base Red", kind: "other" as const };
+  const WORLD: Case = {
+    name: "world",
+    setName: TC,
+    manufacturer: "Topps",
+    initialData: { autoMatched: [], unmatchedBsc: [B_REF, B_GOLD], unmatchedSl: [S_REF] },
+  };
+  const PLACEMENT: InsertPlacementOptions = {
+    insertTypeId: "vtInsert" as Id<"selectorOptions">,
+    inserts: [
+      { id: "insMojo" as Id<"selectorOptions">, title: "Mojo" },
+      { id: "insSpeckle" as Id<"selectorOptions">, title: "Speckle" },
+    ],
+  };
+  const reduce = (state: ReconciliationState, ...actions: ReconciliationAction[]) =>
+    actions.reduce(reconcileSources, state);
+  const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+  const makeOwn = (label: string) => fireEvent.click(screen.getByLabelText(`Make its own set: ${label}`));
+  const pick = (source: "BSC" | "SL" | "Checklist", label: string) => click(`${source} ${label}`);
+
+  async function run(
+    c: Case,
+    ui: () => void,
+    replay: (state: ReconciliationState) => { state: ReconciliationState; placements?: Record<string, Placement> },
+  ) {
+    const { onConfirm } = renderDialog(c);
+    const { seed, itemsOf } = serverSide(c);
+    ui();
+    const server = replay(seed.state);
+    const sent = await savedByDialog(onConfirm);
+    // The replay must have done something: an untouched seed would make the two sides equal for free.
+    expect(server.state).not.toBe(seed.state);
+    expect(sent).toEqual(itemsOf(server.state, server.placements));
+    return { sent, seed };
+  }
+
+  it("PROMOTE_PAIR across sources: a pick in each column makes one set", async () => {
+    await run(
+      WORLD,
+      () => {
+        pick("BSC", B_REF.value);
+        pick("SL", S_REF.value);
+      },
+      (s) => ({ state: reduce(s, { type: "PROMOTE_PAIR", a: { source: "bsc", item: B_REF }, b: { source: "sportlots", item: S_REF } }) }),
+    );
+  });
+
+  it("ATTACH: 'Add ... to this set' puts a picked SportLots item on a made set", async () => {
+    await run(
+      WORLD,
+      () => {
+        makeOwn(B_REF.value);
+        pick("SL", S_REF.value);
+        click(new RegExp(`^Add .* to this set, ${B_REF.value}$`));
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF });
+        return { state: reduce(made, { type: "ATTACH", key: made.ready[0].key, source: "sportlots", item: S_REF }) };
+      },
+    );
+  });
+
+  it("DISBAND: removing a made set returns its items to Pending, and the other set still saves", async () => {
+    const { sent } = await run(
+      WORLD,
+      () => {
+        makeOwn(B_REF.value);
+        makeOwn(B_GOLD.value);
+        click(`Remove set ${B_REF.value}`);
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF }, { type: "PROMOTE_SOLO", source: "bsc", item: B_GOLD });
+        return { state: reduce(made, { type: "DISBAND", key: made.ready[0].key }) };
+      },
+    );
+    expect(sent.map((i: { value: string }) => i.value)).toEqual(["Gold"]);
+  });
+
+  it("RENAME: the title field's commit", async () => {
+    const { sent } = await run(
+      WORLD,
+      () => {
+        makeOwn(B_REF.value);
+        const field = screen.getByLabelText(`NeonBinder set name for ${B_REF.value}`);
+        fireEvent.change(field, { target: { value: "Chrome Refractors" } });
+        fireEvent.blur(field);
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF });
+        return { state: reduce(made, { type: "RENAME", key: made.ready[0].key, title: "Chrome Refractors" }) };
+      },
+    );
+    expect(sent[0].value).toBe("Chrome Refractors");
+  });
+
+  it("UPDATE_METADATA: the card prefix field", async () => {
+    const { sent } = await run(
+      WORLD,
+      () => {
+        makeOwn(B_REF.value);
+        click(`Toggle details for ${B_REF.value}`);
+        fireEvent.change(screen.getByLabelText("Card prefix"), { target: { value: "RF-" } });
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF });
+        return {
+          state: reduce(made, { type: "UPDATE_METADATA", key: made.ready[0].key, metadata: { cardNumberPrefix: "RF-" } }),
+        };
+      },
+    );
+    expect(sent[0].metadata).toEqual({ cardNumberPrefix: "RF-" });
+  });
+
+  it("joining a checklist section: a picked section attaches to a made set and Save sends its key", async () => {
+    const withChecklist: Case = {
+      ...WORLD,
+      checklist: { scope: "other", sections: [SECTION], matches: [] },
+    };
+    const { sent } = await run(
+      withChecklist,
+      () => {
+        makeOwn(B_REF.value);
+        pick("Checklist", SECTION.name);
+        click(new RegExp(`^Add .* to this set, ${B_REF.value}$`));
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF });
+        return {
+          state: reduce(made, {
+            type: "ATTACH",
+            key: made.ready[0].key,
+            source: "checklist",
+            item: { value: SECTION.name, platformValue: SECTION.sectionKey },
+          }),
+        };
+      },
+    );
+    expect(sent[0].checklistSectionKeys).toEqual(["k-red"]);
+  });
+
+  it("a Parallels PLACE: one set filed under an existing insert, another as a new insert", async () => {
+    const placed: Case = { ...WORLD, insertPlacement: PLACEMENT };
+    const { sent } = await run(
+      placed,
+      () => {
+        makeOwn(B_REF.value);
+        makeOwn(B_GOLD.value);
+        click(`Change where ${B_REF.value} is filed`);
+        fireEvent.click(screen.getByRole("radio", { name: `Add to insert Speckle, ${B_REF.value}` }));
+        click(`Change where ${B_GOLD.value} is filed`);
+        fireEvent.click(screen.getByRole("radio", { name: `New insert, ${B_GOLD.value}` }));
+      },
+      (s) => {
+        const made = reduce(s, { type: "PROMOTE_SOLO", source: "bsc", item: B_REF }, { type: "PROMOTE_SOLO", source: "bsc", item: B_GOLD });
+        return {
+          state: made,
+          placements: {
+            [made.ready[0].key]: { kind: "joinInsert", insertId: "insSpeckle" as Id<"selectorOptions"> },
+            [made.ready[1].key]: { kind: "newInsert" },
+          },
+        };
+      },
+    );
+    expect(sent.map((i: { placement?: unknown }) => i.placement)).toEqual([
+      { kind: "joinInsert", insertId: "insSpeckle" },
+      { kind: "newInsert" },
+    ]);
   });
 });
 
