@@ -368,7 +368,7 @@ const PICK_A_HOME_LINE = "Pick a binder or box first: the cards need somewhere t
 /** NEO-931: the drop zone's hint until a home is picked. */
 const PICK_A_HOME_HINT = "Pick a binder or box up top, then add your photos.";
 
-/** NEO-931: a home as Add Cards names it. The page mixes binders and boxes, and one of each may share a name. */
+/** NEO-931: a home as Add Cards names it outside the picker, whose headings already say the kind (NEO-938). One binder and one box may share a name. */
 function homeLabel(name: string, kind: string): string {
   return `${name} (${kind === "box" ? "box" : "binder"})`;
 }
@@ -1236,7 +1236,7 @@ function AddCardsScreen({
               ? [
                   { label: "Binders", homes: homes.filter((h) => h.kind !== "box") },
                   { label: "Boxes", homes: homes.filter((h) => h.kind === "box") },
-                ].map((g) => ({ ...g, homes: g.homes.map((h) => ({ ...h, name: homeLabel(h.name, h.kind) })) }))
+                ]
               : undefined
           }
           onChange={(id) => {

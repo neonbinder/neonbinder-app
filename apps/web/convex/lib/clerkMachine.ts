@@ -1,0 +1,513 @@
+/**
+ * The Clerk calls a headless caller needs (NEO-172, lifted out for NEO-928).
+ *
+ * `convex/machineAuth.ts` (`POST /machine/token`) and the MCP server
+ * (`convex/mcp/`) both turn a credential Clerk has vouched for into a genuine
+ * Clerk session JWT from the `convex` template. The Clerk-facing steps are the
+ * same, so they live here once:
+ *
+ *   - verify an API key                      (`verifyApiKey`)
+ *   - reuse a session the caller owns         (`lookupOwnedSession`)
+ *   - create one: ticket -> Frontend API      (`createSessionViaSignInToken`)
+ *   - mint the template JWT                   (`mintConvexJwt`)
+ *
+ * The WHY of each step (why three calls instead of `POST /sessions`, why the
+ * ownership check is load-bearing, why 429 is not a credential failure, why an
+ * over-length key never reaches Clerk) is written down in the module comment of
+ * `convex/machineAuth.ts`, which is unchanged in behaviour by this move. Read it
+ * before changing anything here.
+ *
+ * Two rules every function in this file keeps:
+ *
+ *  - NOTHING secret is logged or returned beyond what the caller needs. Failures
+ *    come back as `{ stage, status? }` tags (low-cardinality, safe to log); the
+ *    caller decides which log line and which response they become. The one
+ *    place this file reports a failure itself is `createSessionViaSignInToken`,
+ *    through an `onFailure` callback the caller supplies.
+ *  - Failures are values, not throws. A caller maps them onto its own constant
+ *    responses (machineAuth: 401/502/503; the MCP: a JSON-RPC-free 401/502/503).
+ */
+
+/** Clerk Backend API root. Every call below is `${CLERK_API_BASE}${path}`. */
+export const CLERK_API_BASE = "https://api.clerk.com/v1";
+
+/**
+ * The JWT template to mint from — the SAME one the browser SDK uses, which is
+ * what makes the resulting token indistinguishable from a browser session's.
+ * Must match `applicationID` in convex/auth.config.ts (`aud: "convex"`).
+ */
+export const CONVEX_JWT_TEMPLATE = "convex";
+
+/**
+ * Subjects we will mint for. Clerk API keys can be scoped to a user, an
+ * organization or a machine (`^(user|org|mch)_\w{27}$` in the spec's api_key
+ * object); only a user subject has a Convex identity to act as. An org- or
+ * machine-scoped key is a perfectly valid key that simply has no user behind it.
+ *
+ * Deliberately the same shape as `CLERK_USER_ID_RE` in
+ * convex/lib/placeholderObjects.ts rather than the spec's stricter 27-character
+ * form: this repo's existing rule is what every ownership check downstream
+ * already assumes.
+ */
+export const MACHINE_SUBJECT_RE = /^user_[A-Za-z0-9]+$/;
+
+/**
+ * Session ids we will look up. `sessionId` is the one client-supplied value
+ * that gets interpolated into an upstream URL PATH, so it is shape-checked and
+ * length-bounded before it goes anywhere near one. A malformed id is not a
+ * credential failure: it is ignored and the caller falls through to creating a
+ * session, exactly as a missing one does.
+ */
+export const SESSION_ID_RE = /^sess_[A-Za-z0-9]{1,120}$/;
+
+/**
+ * Longest presented key we will forward to Clerk. An outbound amplification
+ * bound: everything before the verify call is unauthenticated, and the bytes go
+ * into a request that carries our secret key. See machineAuth.ts.
+ */
+export const MAX_PRESENTED_KEY_CHARS = 512;
+
+/**
+ * Verify-stage statuses that mean "ask again later", not "your key is bad"
+ * (429 is contention an attacker can induce; 408 means Clerk never saw a whole
+ * request). 5xx is handled alongside these.
+ */
+export const VERIFY_TRANSIENT_STATUSES = new Set([408, 429]);
+
+/** Per-call upstream timeout. A stall becomes a prompt, retryable failure. */
+export const CLERK_TIMEOUT_MS = 10_000;
+
+/** Lifetime of the sign-in ticket, in seconds. Redeemed by the very next call. */
+export const SIGN_IN_TOKEN_TTL_SECONDS = 60;
+
+// ---------------------------------------------------------------------------
+// Parsing helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * One Clerk Backend API call. Returns the raw `Response` so each caller can
+ * decide what its own statuses mean; throws only when there is no status at all
+ * (connection failure, DNS, timeout) and then only with the error's NAME — the
+ * message can carry the request URL, and a log line is not where we want to
+ * discover a URL was one day built with a credential in it.
+ */
+export async function clerkFetch(
+  secretKey: string,
+  path: string,
+  init: { method: "GET" | "POST"; body?: unknown },
+): Promise<Response> {
+  try {
+    return await fetch(`${CLERK_API_BASE}${path}`, {
+      method: init.method,
+      headers: {
+        authorization: `Bearer ${secretKey}`,
+        "content-type": "application/json",
+      },
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.name : "fetch_failed");
+  }
+}
+
+/**
+ * Parse a JSON body into a plain object, or null. Never throws. Typed
+ * structurally so the same parser handles the INBOUND request and an upstream
+ * reply (absent, truncated and not-JSON all become `null`).
+ */
+export async function readJson(
+  source: { json: () => Promise<unknown> },
+): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed = await source.json();
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A string field, or undefined for anything else (including null). */
+export function stringField(
+  body: Record<string, unknown>,
+  name: string,
+): string | undefined {
+  const value = body[name];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
+ * A string field, looked for at the top level and then one level down under
+ * `response`. The Frontend API sometimes wraps its payload in a
+ * `{ client, response }` envelope and sometimes returns it flat.
+ */
+export function envelopeField(
+  body: Record<string, unknown> | null,
+  name: string,
+): string | undefined {
+  if (!body) return undefined;
+  const direct = stringField(body, name);
+  if (direct) return direct;
+  const nested = body.response;
+  return nested && typeof nested === "object"
+    ? stringField(nested as Record<string, unknown>, name)
+    : undefined;
+}
+
+/**
+ * Normalise `CLERK_FRONTEND_API_URL` into a scheme-qualified origin with no
+ * trailing slash, or null for anything unusable (empty, not a URL, explicit
+ * `http://`, empty host). The sign-in ticket is a bearer credential that travels
+ * in the request body; cleartext is never acceptable and is refused rather than
+ * upgraded. `URL.origin` drops any path, query or fragment.
+ */
+export function frontendApiOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.hostname.length === 0) return null;
+  return parsed.origin;
+}
+
+/**
+ * One Frontend API call. Deliberately carries NO `Authorization` header: the
+ * Frontend API is the public, browser-facing surface, authorized by the ticket
+ * in the body, and our secret key has no business on it. Form-encoded because
+ * that is what the sign-in endpoint expects.
+ */
+async function fapiPost(
+  origin: string,
+  path: string,
+  opts: { form?: Record<string, string>; query?: Record<string, string> } = {},
+): Promise<Response> {
+  try {
+    const url = new URL(`${origin}${path}`);
+    for (const [name, value] of Object.entries(opts.query ?? {})) {
+      url.searchParams.set(name, value);
+    }
+    return await fetch(url.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      ...(opts.form ? { body: new URLSearchParams(opts.form).toString() } : {}),
+      signal: AbortSignal.timeout(CLERK_TIMEOUT_MS),
+    });
+  } catch (err) {
+    // Name only: the dev-browser retry puts a token in the query string.
+    throw new Error(err instanceof Error ? err.name : "fetch_failed");
+  }
+}
+
+/**
+ * Does this Frontend API error mean "you need a dev-browser context"? Matched on
+ * what the error SAYS, not on whether the host ends in `.accounts.dev`.
+ */
+const DEV_BROWSER_HINT_RE = /dev[\s_-]?browser/i;
+
+function indicatesDevBrowserRequired(
+  body: Record<string, unknown> | null,
+): boolean {
+  if (!body || !Array.isArray(body.errors)) return false;
+  return body.errors.some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const record = entry as Record<string, unknown>;
+    const code = typeof record.code === "string" ? record.code : "";
+    const message = typeof record.message === "string" ? record.message : "";
+    return DEV_BROWSER_HINT_RE.test(code) || DEV_BROWSER_HINT_RE.test(message);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 1. Verify an API key
+// ---------------------------------------------------------------------------
+
+/** A verified API key. `scopes` is `[]` for an unscoped key. */
+export type VerifiedApiKey = {
+  keyId: string;
+  subject: string;
+  scopes: string[];
+};
+
+/**
+ * Why a key was not accepted. `stage` is the log tag machineAuth has always
+ * used (`verify_unreachable`, `verify`, `verify_unparseable`, `verify_revoked`,
+ * `verify_subject`); `upstream` says whether the caller should see "Clerk is
+ * unavailable" (retry) or "not authorised" (do not).
+ */
+export type ApiKeyFailure = {
+  ok: false;
+  upstream: boolean;
+  stage: string;
+  status?: number;
+  keyId?: string;
+};
+
+/**
+ * Present `key` to Clerk's `POST /api_keys/verify`.
+ *
+ * The caller has already length-checked `key` (MAX_PRESENTED_KEY_CHARS) before
+ * calling, so an oversize key never becomes an outbound body here. A key that
+ * Clerk calls good but that is revoked, expired, or belongs to an org or machine
+ * is a failure, never a success: the checks test for the POSITIVE value so a
+ * missing or wrongly-typed field cannot read as "still good".
+ */
+export async function verifyApiKey(
+  secretKey: string,
+  key: string,
+): Promise<({ ok: true } & VerifiedApiKey) | ApiKeyFailure> {
+  let response: Response;
+  try {
+    response = await clerkFetch(secretKey, "/api_keys/verify", {
+      method: "POST",
+      body: { secret: key },
+    });
+  } catch {
+    return { ok: false, upstream: true, stage: "verify_unreachable" };
+  }
+
+  if (response.status >= 500 || VERIFY_TRANSIENT_STATUSES.has(response.status)) {
+    // Clerk is broken or busy, not the key.
+    return { ok: false, upstream: true, stage: "verify", status: response.status };
+  }
+  if (response.status !== 200) {
+    // Every remaining 4xx collapses to one answer.
+    return { ok: false, upstream: false, stage: "verify", status: response.status };
+  }
+
+  const apiKey = await readJson(response);
+  if (!apiKey) {
+    return {
+      ok: false,
+      upstream: true,
+      stage: "verify_unparseable",
+      status: response.status,
+    };
+  }
+
+  if (apiKey.revoked === true || apiKey.expired === true) {
+    return {
+      ok: false,
+      upstream: false,
+      stage: "verify_revoked",
+      status: response.status,
+    };
+  }
+
+  const subject = stringField(apiKey, "subject");
+  const keyId = stringField(apiKey, "id") ?? "unknown";
+  if (!subject || !MACHINE_SUBJECT_RE.test(subject)) {
+    // An org- or machine-scoped key: valid, but with no user to act as.
+    return {
+      ok: false,
+      upstream: false,
+      stage: "verify_subject",
+      status: response.status,
+      keyId,
+    };
+  }
+
+  // Clerk's api_key object carries `scopes: string[]`. Anything else (absent,
+  // wrongly typed) is read as "no scopes", i.e. an unscoped key; only string
+  // entries survive so a malformed value cannot widen into a scope.
+  const scopes = Array.isArray(apiKey.scopes)
+    ? apiKey.scopes.filter((s): s is string => typeof s === "string")
+    : [];
+
+  return { ok: true, keyId, subject, scopes };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Reuse a session the caller owns
+// ---------------------------------------------------------------------------
+
+/**
+ * Is `sessionId` an ACTIVE session owned by `subject`?
+ *
+ *  - `"reuse"` — yes: mint against it.
+ *  - `"none"`  — no (malformed, 404, someone else's, inactive): the caller
+ *    creates a session instead, without a distinct answer to its own caller.
+ *  - `"upstream"` — Clerk did not answer; the caller fails as upstream rather
+ *    than quietly creating a session while Clerk is misbehaving.
+ *
+ * The ownership check is load-bearing: the mint endpoint issues a token for ANY
+ * session id it is handed, with no reference to the credential just verified, so
+ * an unchecked client-supplied id would make this a token oracle. BOTH `owner ===
+ * subject` and `status === "active"` are required.
+ */
+export async function lookupOwnedSession(
+  secretKey: string,
+  sessionId: string | undefined,
+  subject: string,
+): Promise<
+  | { kind: "reuse" }
+  | { kind: "none" }
+  | { kind: "upstream"; stage: string; status?: number }
+> {
+  if (!sessionId || !SESSION_ID_RE.test(sessionId)) return { kind: "none" };
+
+  let response: Response;
+  try {
+    response = await clerkFetch(secretKey, `/sessions/${sessionId}`, {
+      method: "GET",
+    });
+  } catch {
+    return { kind: "upstream", stage: "session_unreachable" };
+  }
+  if (response.status >= 500) {
+    return { kind: "upstream", stage: "session_lookup", status: response.status };
+  }
+  if (response.status === 200) {
+    const session = await readJson(response);
+    const owner = session ? stringField(session, "user_id") : undefined;
+    const status = session ? stringField(session, "status") : undefined;
+    if (owner === subject && status === "active") return { kind: "reuse" };
+  }
+  return { kind: "none" };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Create a session (sign-in ticket -> Frontend API)
+// ---------------------------------------------------------------------------
+
+/**
+ * Create a session for `subject` and return its id, or null on any failure.
+ * Three calls, not `POST /sessions` (testing-only on production instances). Each
+ * failure reports its own stage through `onFailure` first; nothing secret
+ * crosses this function's boundary (the ticket is created, redeemed and
+ * discarded inside it).
+ */
+export async function createSessionViaSignInToken(
+  secretKey: string,
+  fapiOrigin: string,
+  subject: string,
+  onFailure: (stage: string, status?: number) => void,
+): Promise<string | null> {
+  // ---- 1. Mint a one-time sign-in ticket (Backend API) --------------------
+  let ticketResponse: Response;
+  try {
+    ticketResponse = await clerkFetch(secretKey, "/sign_in_tokens", {
+      method: "POST",
+      body: { user_id: subject, expires_in_seconds: SIGN_IN_TOKEN_TTL_SECONDS },
+    });
+  } catch {
+    onFailure("sign_in_token_unreachable");
+    return null;
+  }
+  if (ticketResponse.status !== 200) {
+    onFailure("sign_in_token", ticketResponse.status);
+    return null;
+  }
+  const ticketBody = await readJson(ticketResponse);
+  const ticket = ticketBody ? stringField(ticketBody, "token") : undefined;
+  if (!ticket) {
+    onFailure("sign_in_token_unparseable", ticketResponse.status);
+    return null;
+  }
+
+  // ---- 2. Redeem it as a ticket (Frontend API) ----------------------------
+  const signInForm = { strategy: "ticket", ticket };
+  let signInResponse: Response;
+  try {
+    signInResponse = await fapiPost(fapiOrigin, "/v1/client/sign_ins", {
+      query: { _is_native: "1" },
+      form: signInForm,
+    });
+  } catch {
+    onFailure("fapi_sign_in_unreachable");
+    return null;
+  }
+  let signInBody = await readJson(signInResponse);
+
+  // The dev-browser retry, gated on the error's own wording so a production
+  // instance never reaches `/v1/dev_browser` (a route that does not exist there).
+  if (signInResponse.status >= 400 && indicatesDevBrowserRequired(signInBody)) {
+    let devBrowserResponse: Response;
+    try {
+      devBrowserResponse = await fapiPost(fapiOrigin, "/v1/dev_browser");
+    } catch {
+      onFailure("dev_browser_unreachable");
+      return null;
+    }
+    if (devBrowserResponse.status < 200 || devBrowserResponse.status >= 300) {
+      onFailure("dev_browser", devBrowserResponse.status);
+      return null;
+    }
+    const devBrowserToken = envelopeField(
+      await readJson(devBrowserResponse),
+      "token",
+    );
+    if (!devBrowserToken) {
+      onFailure("dev_browser_unparseable", devBrowserResponse.status);
+      return null;
+    }
+
+    try {
+      signInResponse = await fapiPost(fapiOrigin, "/v1/client/sign_ins", {
+        query: { _is_native: "1", __clerk_db_jwt: devBrowserToken },
+        form: signInForm,
+      });
+    } catch {
+      onFailure("fapi_sign_in_unreachable");
+      return null;
+    }
+    signInBody = await readJson(signInResponse);
+  }
+
+  if (signInResponse.status < 200 || signInResponse.status >= 300) {
+    onFailure("fapi_sign_in", signInResponse.status);
+    return null;
+  }
+
+  const createdSessionId = envelopeField(signInBody, "created_session_id");
+  // Shape-checked before it is returned: the caller interpolates it into the
+  // mint URL's PATH, and no unvalidated string becomes a path segment.
+  if (!createdSessionId || !SESSION_ID_RE.test(createdSessionId)) {
+    onFailure("fapi_sign_in_unparseable", signInResponse.status);
+    return null;
+  }
+  return createdSessionId;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Mint the session JWT from the convex template
+// ---------------------------------------------------------------------------
+
+/**
+ * Mint the `convex` template JWT for `sessionId`. The response field is `jwt`,
+ * not `token`. Returns the JWT, or the failing stage (`mint_unreachable`,
+ * `mint`, `mint_unparseable`) for the caller to log.
+ */
+export async function mintConvexJwt(
+  secretKey: string,
+  sessionId: string,
+): Promise<{ ok: true; jwt: string } | { ok: false; stage: string; status?: number }> {
+  let response: Response;
+  try {
+    response = await clerkFetch(
+      secretKey,
+      `/sessions/${sessionId}/tokens/${CONVEX_JWT_TEMPLATE}`,
+      { method: "POST", body: {} },
+    );
+  } catch {
+    return { ok: false, stage: "mint_unreachable" };
+  }
+  if (response.status !== 200) {
+    return { ok: false, stage: "mint", status: response.status };
+  }
+  const minted = await readJson(response);
+  const jwt = minted ? stringField(minted, "jwt") : undefined;
+  if (!jwt) {
+    return { ok: false, stage: "mint_unparseable", status: response.status };
+  }
+  return { ok: true, jwt };
+}

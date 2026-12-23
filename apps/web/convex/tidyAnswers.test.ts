@@ -195,6 +195,50 @@ describe("linkPlayer", () => {
     }
   });
 
+  test.each([
+    ["a zero-width space", "Ana\u200b Test"],
+    ["a variation selector", "Ana\ufe0f Test"],
+    ["a Hangul filler", "Ana\u3164 Test"],
+    // Read as whitespace by the name key, so the stripped echo "AnaTest" only matches once both sides are stripped.
+    ["a line separator", "Ana\u2028Test"],
+  ])("a stored name with %s is answered by its stripped form", async (_label, stored) => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA);
+      return { ana, cards: await pendingCards(ctx, w, [stored]) };
+    });
+    // What the MCP shows an agent is the stripped name; that is what comes back.
+    const echoed = stored.replace(/[\u200b\ufe0f\u3164\u2028]/g, "");
+    expect(echoed).not.toBe(stored);
+    const out = await one(t, f.w.set, { ...link(f), printed: echoed });
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, alreadySo: 0, refused: [] } });
+    for (const id of f.cards) {
+      const c = (await get(t, id))!;
+      expect(c.playerIds).toEqual([f.ana]);
+      expect(c.playerLinks).toEqual([{ playerId: f.ana, nameOnCard: stored }]);
+      expect(c.pendingPlayerNames ?? []).toEqual([]);
+    }
+    // And the stripped echo again is a repeat.
+    expect(await one(t, f.w.set, { ...link(f), printed: echoed })).toMatchObject({ status: "alreadySo" });
+  });
+
+  test("an answer that matches a card as printed never reads the stripped spelling: a stored name that only matches once stripped stays refused", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => {
+      const ana = await addPlayer(ctx, w, ANA);
+      const cards = await pendingCards(ctx, w, ["AnaTest"]);
+      // The name key reads the line separator as a space, so this is "ana test"; stripped it is "anatest".
+      const hidden = await printCard(ctx, w, { number: "7", pendingPlayerNames: ["Ana\u2028Test"] });
+      return { w, ana, cards, hidden };
+    });
+    const before = await get(t, f.hidden);
+    const out = await one(t, f.w.set, { ...link(f), printed: "AnaTest", cardIds: [...f.cards, f.hidden] });
+    expect(out.status).toBe("partial");
+    expect(out.cards.applied).toBe(3);
+    expect(out.cards.refused).toEqual([{ cardId: f.hidden, reason: "That name isn't on this card." }]);
+    expect(await get(t, f.hidden)).toEqual(before);
+  });
+
   test("a repeat is alreadySo on every card and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, setup);
@@ -356,6 +400,49 @@ describe("createPlayer", () => {
     );
     expect(result).toMatchObject({ status: "applied", cards: { applied: 3 }, player: { name: NEW } });
     expect(worldA).toEqual(worldB);
+  });
+
+  test.each([
+    ["a zero-width space", "Zed\u200b Newname"],
+    ["a line separator", "Zed\u2028Newname"],
+  ])("a stored name with %s is created from its stripped form", async (_label, stored) => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, [stored]) }));
+    // What the MCP shows an agent is the stripped name; that is what comes back.
+    const echoed = stored.replace(/[\u200b\u2028]/g, "");
+    expect(echoed).not.toBe(stored);
+    const out = await one(t, f.w.set, create(f, { printed: echoed }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players).toHaveLength(1);
+    for (const id of f.cards) {
+      const c = (await get(t, id))!;
+      expect(c.playerIds).toEqual([players[0]._id]);
+      expect(c.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: stored }]);
+      expect(c.pendingPlayerNames ?? []).toEqual([]);
+    }
+  });
+
+  test("the new player is named as the question printed it, when the card stores the same name under another spelling", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({ cards: await pendingCards(ctx, w, ["Jose Ramirez"]) }));
+    const out = await one(t, f.w.set, create(f, { printed: "José Ramírez" }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] }, player: { name: "José Ramírez" } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players.map((p) => p.name)).toEqual(["José Ramírez"]);
+    for (const id of f.cards) {
+      expect((await get(t, id))!.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: "Jose Ramirez" }]);
+    }
+  });
+
+  test("an echo that carries an invisible character the stored name lacks is read stripped, only once as printed matches nothing", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    const out = await one(t, f.w.set, create(f, { printed: "Zed\u200b Newname" }));
+    expect(out).toMatchObject({ status: "applied", cards: { applied: 3, refused: [] } });
+    const players = await t.run((ctx) => ctx.db.query("players").collect());
+    expect(players).toHaveLength(1);
+    for (const id of f.cards) expect((await get(t, id))!.playerLinks).toEqual([{ playerId: players[0]._id, nameOnCard: NEW }]);
   });
 
   test("a stint given with the answer lands on the new player and is shown in the result", async () => {

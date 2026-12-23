@@ -5860,8 +5860,8 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     expect(picker().value).toBe("");
     expect(picker().selectedOptions[0].textContent).toBe("Pick a binder or box");
     expect(picker().selectedOptions[0].disabled).toBe(true);
-    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
-    expect(optionsIn("Boxes")).toEqual(["Unsorted (box)", "Show box (box)"]);
+    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
+    expect(optionsIn("Boxes")).toEqual(["Unsorted", "Show box"]);
     await pickSet();
     expect(picker().value).toBe("");
     expect(checklist()).toBeNull();
@@ -6035,7 +6035,7 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     await act(async () => {});
     expect(addressNow()).toBe("");
     expect(picker().value).toBe("");
-    expect(optionsIn("Binders")).toEqual(["Main (binder)", "Rainbows (binder)"]);
+    expect(optionsIn("Binders")).toEqual(["Main", "Rainbows"]);
   });
 
   it("recent runs list both kinds", () => {
@@ -6054,18 +6054,18 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     ]);
   });
 
-  it("a binder and a box of one name are told apart, before and after one is picked", async () => {
+  it("a binder and a box of one name sit under their own headings, and each can be picked", async () => {
     mocks.data.homes = [
       { id: "b1", name: "Padres", kind: "binder" },
       { id: "x1", name: "Padres", kind: "box" },
     ];
     render(<Page />);
-    // Not `selectedOptions`, which happy-dom caches on its first read.
-    const pickedName = () => Array.from(picker().options).find((o) => o.selected)?.textContent;
+    expect(optionsIn("Binders")).toEqual(["Padres"]);
+    expect(optionsIn("Boxes")).toEqual(["Padres"]);
     await pickHome("x1");
-    expect(pickedName()).toBe("Padres (box)");
+    expect(picker().value).toBe("x1");
     await pickHome("b1");
-    expect(pickedName()).toBe("Padres (binder)");
+    expect(picker().value).toBe("b1");
   });
 
   it("a side's own tab still preselects its first home", () => {
