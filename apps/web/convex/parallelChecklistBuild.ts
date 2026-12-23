@@ -822,6 +822,68 @@ export async function sourceOfParallelType(
 }
 
 /**
+ * The parent's own child order, which is the order its column shows: at most
+ * `MAX_PARALLELS_PER_INSERT` of the rows read under it, a row the order does
+ * not list last. `getParallelsForBuild` lists its parallels in this order and
+ * `parallelSourcePickOf` lists the candidates in it.
+ */
+export function inParentChildOrder(
+  parent: Doc<"selectorOptions">,
+  found: Doc<"selectorOptions">[],
+): Doc<"selectorOptions">[] {
+  const position = new Map<string, number>(
+    (parent.children ?? []).map((id, i) => [id, i]),
+  );
+  return found
+    .slice(0, MAX_PARALLELS_PER_INSERT)
+    .sort(
+      (a, b) =>
+        (position.get(a._id) ?? Number.MAX_SAFE_INTEGER) -
+        (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
+    );
+}
+
+/**
+ * NEO-940 — what the Build step reads off `getParallelsForBuild` to show its "which parallel do the
+ * others copy from" picker, for the MCP's `set_setup`: the set has no Base and the Parallel type holds
+ * rows (`sourcePickable`), and no valid pick is stored yet (`pickOwed`, the Build step's `pickNeeded`
+ * and `setUp.go`'s refusal), with the pick when there is one and, while one is owed, the type's
+ * parallels in the order the picker lists them. Same source resolution (`sourceOfParallelType`) and
+ * same list as the query.
+ */
+export async function parallelSourcePickOf(
+  ctx: { db: QueryCtx["db"] },
+  parallelType: Doc<"selectorOptions">,
+): Promise<{
+  pickable: boolean;
+  pickOwed: boolean;
+  source: Doc<"selectorOptions"> | undefined;
+  options: Doc<"selectorOptions">[];
+}> {
+  const found = await sourceOfParallelType(ctx, parallelType);
+  const noBase =
+    "blockedReason" in found
+      ? found.blockedReason === BLOCKED_NO_BASE
+      : found.kind === "chosenParallel";
+  if (!noBase) return { pickable: false, pickOwed: false, source: undefined, options: [] };
+  const source = "source" in found ? found.source : undefined;
+  // A valid pick is itself one of the type's rows: pickable, nothing owed, and no list to read.
+  if (source) return { pickable: true, pickOwed: false, source, options: [] };
+  const children = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", "insert").eq("parentId", parallelType._id),
+    )
+    .take(MAX_PARALLELS_PER_INSERT + 1);
+  return {
+    pickable: children.length > 0,
+    pickOwed: children.length > 0,
+    source: undefined,
+    options: inParentChildOrder(parallelType, children),
+  };
+}
+
+/**
  * NEO-321 — the row `target`'s cards are copied from, decided by shape and the
  * variant type's kind (its title), never by the target's own `value`:
  *
@@ -1344,17 +1406,7 @@ export const getParallelsForBuild = query({
       )
       .take(MAX_PARALLELS_PER_INSERT + 1);
     const truncated = found.length > MAX_PARALLELS_PER_INSERT;
-    // The parent's own child order, which is the order its column shows.
-    const position = new Map<string, number>(
-      (parent.children ?? []).map((id, i) => [id, i]),
-    );
-    const inChildOrder = found
-      .slice(0, MAX_PARALLELS_PER_INSERT)
-      .sort(
-        (a, b) =>
-          (position.get(a._id) ?? Number.MAX_SAFE_INTEGER) -
-          (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
-      );
+    const inChildOrder = inParentChildOrder(parent, found);
     // NEO-673 — a chosen source is not among the parallels built from it, but
     // the picker lists it where it sits in the child order.
     const sourcePosition =

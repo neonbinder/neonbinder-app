@@ -7,6 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
+import { getFunctionName } from "convex/server";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -27,7 +28,6 @@ const job = (over: Omit<Partial<SetUpJobView>, "leafId"> & { name: string; leafI
 
 const hoisted = vi.hoisted(() => ({
   jobs: undefined as unknown,
-  running: false,
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   walkCounts: {} as Record<string, number>,
   retry: vi.fn(async () => undefined),
@@ -37,7 +37,6 @@ const hoisted = vi.hoisted(() => ({
   /** The wizard's signal: Fetch has run and settled since the run finished (nothing to fetch counts). */
   fetchSettled: false,
   onRelink: vi.fn(),
-  runnerArgs: [] as unknown[],
   walkInstances: 0,
   /** NEO-791: what `getParallelsForBuild` answers for a set with no Base (undefined: still loading). */
   plan: undefined as unknown,
@@ -47,8 +46,10 @@ const hoisted = vi.hoisted(() => ({
 // The rows the ledger shows Waiting while the run starts: read from the set's own tree.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
+  // One client for the life of the test, as the real hook returns.
+  const client = { mutation: (...args: unknown[]) => hoisted.mutation(...args) };
   return {
-    useConvex: () => ({ mutation: hoisted.mutation }),
+    useConvex: () => client,
     useQuery: (ref: never, args: unknown) => {
       if (args === "skip") return undefined;
       switch (getFunctionName(ref)) {
@@ -71,13 +72,6 @@ vi.mock("@/components/SetUp/setUpApi", () => ({
   useRetryJob: () => hoisted.retry,
   useSkipJob: () => hoisted.skip,
   useStartBuild: () => hoisted.start,
-}));
-
-vi.mock("@/components/SetUp/useSetUpRunner", () => ({
-  useSetUpRunner: (setId: string, options: unknown) => {
-    hoisted.runnerArgs.push([setId, options]);
-    return { running: hoisted.running, inFlight: new Set() };
-  },
 }));
 
 vi.mock("@/components/SetUp/BuildDialogs", async () => {
@@ -216,7 +210,6 @@ const PARALLEL = job({ name: "Refractor", leafId: "p1", kind: "parallel", level:
 
 beforeEach(() => {
   hoisted.jobs = [ROOKIES, PARALLEL];
-  hoisted.running = false;
   hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
   hoisted.walkCounts = {};
   hoisted.retry.mockClear();
@@ -225,27 +218,68 @@ beforeEach(() => {
   hoisted.onRelink.mockClear();
   hoisted.fetchSettled = false;
   hoisted.eligibility = { eligible: false, hasRun: true, linking: false };
-  hoisted.runnerArgs = [];
   hoisted.plan = undefined;
   hoisted.mutation.mockReset();
   hoisted.mutation.mockResolvedValue(undefined);
 });
 
 describe("Build step", () => {
-  it("runs the queue while there are jobs, and says so only while this tab is building", () => {
-    const { unmount } = renderStep();
-    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: true }]);
-    expect(screen.queryByText("Keep this tab open while it builds.")).toBeNull();
-    unmount();
-    hoisted.running = true;
+  // NEO-940: the server runs the queue (setUpExecutor); the step only asks it to look again.
+  const kicks = () =>
+    hoisted.mutation.mock.calls.filter(([ref]) => getFunctionName(ref as never) === "setUp:kick");
+
+  it("asks the server to look at the queue when it opens, and never runs a job itself", () => {
     renderStep();
-    expect(screen.getByText("Keep this tab open while it builds.")).toBeTruthy();
+    expect(kicks()).toEqual([[expect.anything(), { setId: "set1" }]]);
+    // The tab-closing prompt and the "keep this tab open" line went with the browser runner.
+    expect(screen.queryByText(/keep this tab open/i)).toBeNull();
+    const claimed = hoisted.mutation.mock.calls.filter(([ref]) => /^setUp:(claim|renew|report)$/.test(getFunctionName(ref as never)));
+    expect(claimed).toEqual([]);
   });
 
-  it("does not run the queue before there is one", () => {
+  it("adds no beforeunload listener: closing the tab loses nothing, the server keeps building", () => {
+    const added = vi.spyOn(window, "addEventListener");
+    try {
+      const view = renderStep();
+      expect(added.mock.calls.map(([type]) => type)).not.toContain("beforeunload");
+      view.unmount();
+    } finally {
+      added.mockRestore();
+    }
+  });
+
+  it("does not ask before there is a queue", () => {
     hoisted.jobs = [];
     renderStep();
-    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: false }]);
+    expect(kicks()).toEqual([]);
+  });
+
+  it("a kick the server refuses changes nothing on screen", async () => {
+    hoisted.mutation.mockRejectedValue(new Error("nope"));
+    renderStep();
+    await waitFor(() => expect(kicks()).toHaveLength(1));
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Rookies: Built 20 cards");
+  });
+
+  it("asks again the moment a held parallel's source stops holding it back (production's watchHold)", () => {
+    hoisted.attention = { i1: { total: 20, attention: 4, blocking: true } };
+    const stepElement = () => (
+      <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} fetchSettled={hoisted.fetchSettled} />
+        <Where />
+      </MemoryRouter>
+    );
+    const view = render(stepElement());
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Refractor: Waiting on Rookies");
+    expect(kicks()).toHaveLength(1); // the open
+    // The pink cards are tidied: the source no longer holds the parallel back.
+    hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
+    view.rerender(stepElement());
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Refractor: Waiting");
+    expect(kicks()).toHaveLength(2);
+    // Nothing else changes: no third ask on a plain re-render.
+    view.rerender(stepElement());
+    expect(kicks()).toHaveLength(2);
   });
 
   it("draws a row per job with its state, and the headline", () => {

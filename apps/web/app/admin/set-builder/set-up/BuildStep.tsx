@@ -23,7 +23,6 @@ import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidy
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
 import { useRetryJob, useSetUpEligibility, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { setsToBuildReturnPath } from "@/components/SetUp/steps";
-import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
 /**
@@ -40,9 +39,11 @@ import type { SetUpStepProps } from "./step-types";
  *                 It is not built here (the single variant builder can still
  *                 build it later) and counts as finished, so Done unlocks.
  *
- * The rows are the server's queue (`setUp.jobs`); this open tab is what runs
- * it (`useSetUpRunner`). A parallel reads "Waiting on <parent>" until its
- * parent is built and tidy, then starts on its own.
+ * The rows are the server's queue (`setUp.jobs`), and the server runs it (NEO-940:
+ * `setUpExecutor`, as the admin who pressed Build it), so a closed tab does not stop
+ * a build. This step only asks the server to look again (`setUp.kick`): when it opens,
+ * and when a held parallel's source stops holding it back. A parallel reads "Waiting on
+ * <parent>" until its parent is built and tidy, then starts on its own.
  *
  * NEO-779: when every row is built or skipped and the set still has cards a marketplace could
  * link (`eligible`), the footer offers the build again. A finished run purges the fetch cache, so
@@ -202,7 +203,7 @@ export default function BuildStep({
   const [urlParams] = useSearchParams();
   const jobs = useSetUpJobStatuses(setId);
   const eligibility = useSetUpEligibility(setId);
-  const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
+  const convex = useConvex();
   const retry = useRetryJob();
   const skip = useSkipJob();
   const start = useStartBuild(setId);
@@ -214,6 +215,32 @@ export default function BuildStep({
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
 
   const { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention, reportRunCount, countLeafIds } = useBuildTidyAll(jobs);
+
+  // NEO-940: the server runs the queue; this asks it to look again, best effort. Production's runner started
+  // on mount (`useSetUpRunner`, `enabled: jobs.length > 0`): so does this.
+  const kick = useCallback(() => {
+    void (async () => {
+      try {
+        await convex.mutation(api.setUp.kick, { setId });
+      } catch {
+        // The pump re-checks on its own; a missed ask costs a delay, never a build.
+      }
+    })();
+  }, [convex, setId]);
+  const hasJobs = (jobs?.length ?? 0) > 0;
+  useEffect(() => {
+    if (hasJobs) kick();
+  }, [hasJobs, kick]);
+  // Production's `watchHold` (the browser runner's, removed in NEO-940): a held parallel starts the moment its source stops
+  // holding it back (a pink card tidied, a team lookup done). The server cannot see a card edit
+  // as a job event, so a row that was held and now reads Waiting is the ask.
+  const heldBefore = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const held = new Set(derived.filter(({ state }) => state === "held").map(({ job }) => job.jobId as string));
+    const released = derived.some(({ job, state }) => state === "queued" && heldBefore.current.has(job.jobId));
+    heldBefore.current = held;
+    if (released) kick();
+  }, [derived, kick]);
 
   const actionRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const headingRef = useRef<HTMLParagraphElement | null>(null);
@@ -401,7 +428,6 @@ export default function BuildStep({
       ) : (
         <BuildLedger
           rows={rows}
-          keepOpen={runner.running}
           actionRefs={actionRefs}
           headingRef={headingRef}
           tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}

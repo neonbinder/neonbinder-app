@@ -7,7 +7,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import BuildLedger, {
-  KEEP_OPEN_TEXT,
   deriveBuildRows,
   skipKey,
   summarizeBuild,
@@ -217,11 +216,9 @@ describe("BuildLedger", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match Cards for Rookies" }));
   });
 
-  it("tells the admin to keep the tab open only while it is building", () => {
-    const { rerender } = render(<BuildLedger rows={rows} />);
-    expect(screen.queryByText(KEEP_OPEN_TEXT)).toBeNull();
-    rerender(<BuildLedger rows={rows} keepOpen />);
-    expect(screen.getByText(KEEP_OPEN_TEXT)).toBeTruthy();
+  it("never asks the admin to keep the tab open: the server builds with the tab closed (NEO-940)", () => {
+    render(<BuildLedger rows={rows} />);
+    expect(screen.queryByText(/keep this tab open/i)).toBeNull();
   });
 
   it("names itself 'Built N of N' with no need-you link once finished", () => {

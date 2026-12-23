@@ -10,7 +10,8 @@
 // Attributes (NEO-710: no Release Date, Total Cards or Card prefix column any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
 // cards, with no Print run cell on the whole set; an empty "Set name in titles" fills its
 // placeholder in as text on focus, and leaving it untouched saves nothing), then "Build it", which
-// opens the Build step at once. The Build step's ledger runs the Base's build in this tab and
+// opens the Build step at once. The Build step's ledger shows the Base's build, which the server
+// runs (NEO-940; a closed tab does not stop it: set-up-wizard-build-goes-on-with-the-tab-closed), and
 // reaches "Built 1 of 1 · Base: Built 2 cards". NEO-872 (Jason: "when I click done instead of
 // leaving me on the Set Builder page it should bring me back to the Sets to Build, with the same
 // filter selected"): the wizard is opened as Sets to Build's "Set up" link opens it, with
@@ -382,7 +383,7 @@ test(
     await expectAccessible(page, { label: "Set Up wizard: Attributes" });
     await next("Build it").click();
 
-    // ══ 8. BUILD: Build it opens the step at once, and its ledger runs the Base in this tab ══
+    // ══ 8. BUILD: Build it opens the step at once, and its ledger shows the server's build of the Base ══
     await expect(stepHeading("Build")).toBeVisible();
     const results = page.getByRole("list", { name: "Build results" });
     await expect(results.getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText("Base: Built 2 cards");

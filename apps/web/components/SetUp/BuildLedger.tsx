@@ -162,18 +162,13 @@ export function summarizeBuild(rows: readonly Pick<BuildLedgerRow, "state">[]): 
   return { total, done, needYou, skipped, finished, heading };
 }
 
-export const KEEP_OPEN_TEXT = "Keep this tab open while it builds.";
-
 export default function BuildLedger({
   rows,
-  keepOpen = false,
   actionRefs,
   headingRef,
   tidyAll,
 }: {
   rows: readonly BuildLedgerRow[];
-  /** This tab is building right now: say it must stay open. */
-  keepOpen?: boolean;
   /** Each row's action button by row key, so the page can focus the first one and hand focus back. */
   actionRefs?: MutableRefObject<Map<string, HTMLButtonElement | null>>;
   /** The headline, a durable place to give focus back to. */
@@ -231,7 +226,6 @@ export default function BuildLedger({
           </NeonButton>
         )}
       </div>
-      {keepOpen && <p className="mt-1 text-xs">{KEEP_OPEN_TEXT}</p>}
       <SleeveStrip
         items={rows.map((row) => ({ key: row.key, kind: KIND[row.state], title: `${row.name}: ${row.text}` }))}
       />

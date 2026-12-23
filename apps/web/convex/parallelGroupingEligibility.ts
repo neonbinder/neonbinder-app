@@ -11,18 +11,8 @@
  */
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { fetchLinesForCounts } from "./marketplaceFetchCache";
-import {
-  checklistCountOf,
-  rowCardCount,
-  usableCountLines,
-} from "./parallelGroupingCounts";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
-import {
-  MAX_SECTIONS,
-  linksUnderSet,
-  readyChecklistForSet,
-} from "./lib/publishedChecklistSections";
+import { loadRowCardCounts } from "./lib/rowCardCounts";
 
 /** A row's card count (undefined = unknown), for the rows of one variant type's set. */
 export type GroupingCountReader = (
@@ -37,29 +27,6 @@ export async function loadGroupingCountReader(
   const setId = await findSetForSelectorOption(ctx, variantTypeId);
   // No set above the variant type: nothing to count from, every count unknown.
   if (!setId) return () => undefined;
-
-  const ready = await readyChecklistForSet(ctx.db, setId);
-  const rowCountByKey = new Map<string, number>();
-  const keysByRow = new Map<Id<"selectorOptions">, Set<string>>();
-  if (ready) {
-    const sections = await ctx.db
-      .query("publishedChecklistSections")
-      .withIndex("by_checklist_and_ordinal", (q) => q.eq("checklistId", ready._id))
-      .take(MAX_SECTIONS);
-    for (const section of sections) rowCountByKey.set(section.sectionKey, section.rowCount);
-    for (const link of await linksUnderSet(ctx.db, setId)) {
-      const keys = keysByRow.get(link.selectorOptionId) ?? new Set<string>();
-      keys.add(link.sectionKey);
-      keysByRow.set(link.selectorOptionId, keys);
-    }
-  }
-  const lines = usableCountLines(await fetchLinesForCounts(ctx, setId, now));
-
-  return (row) => {
-    const sections = [...(keysByRow.get(row._id) ?? [])].flatMap((key) => {
-      const rowCount = rowCountByKey.get(key);
-      return rowCount === undefined ? [] : [{ rowCount }];
-    });
-    return rowCardCount(checklistCountOf(sections), row, lines);
-  };
+  // The load itself is `lib/rowCardCounts` (NEO-940), shared with the Set Up Total Cards fill.
+  return await loadRowCardCounts(ctx, setId, now);
 }
