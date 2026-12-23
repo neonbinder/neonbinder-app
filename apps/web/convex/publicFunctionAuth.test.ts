@@ -6583,3 +6583,33 @@ describe("NEO-939: a scanned pair's check is internal; the wide-pick switch tell
     expect(src).toContain(`export const ${fn} = ${kind}({`);
   });
 });
+
+describe("NEO-939: the wide run's panels are signed-in, and answer a stranger with nothing", () => {
+  test("every panel read gives an anonymous caller an empty page", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await t.run(async (ctx) => {
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: "someone",
+        kind: "box",
+        name: "B",
+        lastUpdated: 0,
+      });
+      return await ctx.db.insert("intakeRuns", {
+        userId: "someone",
+        jobId: "job-y",
+        homeId,
+        scope: { kind: "any" },
+        createdAt: 0,
+        lastActivityAt: 0,
+      });
+    });
+    const paginationOpts = { numItems: 10, cursor: null };
+    const gone = { page: [], isDone: true, continueCursor: "", state: "gone" };
+    expect(await t.query(api.intakeChecklistPanel.stockChecklists, { runId, paginationOpts })).toEqual(gone);
+    expect(
+      await t.query(api.intakeChecklistPanel.stockSectionCards, { runId, variantId: "x", paginationOpts }),
+    ).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts })).toEqual(gone);
+  });
+});

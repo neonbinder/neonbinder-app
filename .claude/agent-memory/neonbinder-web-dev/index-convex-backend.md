@@ -109,3 +109,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps
 - [Derived card index moves budget tests](reference_derived_card_index_moves_per_card_budget_tests.md) — per-card op bands in other modules go red; typed write-site census pin; NEO-939
 - [Copy removals funnel through applyCopyChanges](reference_copy_removals_funnel_through_apply_copy_changes.md) — sales keep photo rows and skip detach; hook the change list, plus moveCards separately
+- [Distinct walk with a line budget](pattern_distinct_walk_of_one_owners_rows_with_a_line_budget.md) — stream().distinct() pages groups; numItems:1 loop for a custom budget; convex-helpers/react pins ends

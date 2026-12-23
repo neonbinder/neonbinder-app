@@ -157,6 +157,7 @@ import type * as hockeySyncWrites from "../hockeySyncWrites.js";
 import type * as http from "../http.js";
 import type * as inPersonSales from "../inPersonSales.js";
 import type * as intakeCheckLimits from "../intakeCheckLimits.js";
+import type * as intakeChecklistPanel from "../intakeChecklistPanel.js";
 import type * as intakeCheckPool from "../intakeCheckPool.js";
 import type * as intakeIdentify from "../intakeIdentify.js";
 import type * as intakeIdentifyActions from "../intakeIdentifyActions.js";
@@ -663,6 +664,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   inPersonSales: typeof inPersonSales;
   intakeCheckLimits: typeof intakeCheckLimits;
+  intakeChecklistPanel: typeof intakeChecklistPanel;
   intakeCheckPool: typeof intakeCheckPool;
   intakeIdentify: typeof intakeIdentify;
   intakeIdentifyActions: typeof intakeIdentifyActions;
