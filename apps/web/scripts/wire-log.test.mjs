@@ -161,7 +161,7 @@ describe("wireLine and Clerk's host (NEO-584)", () => {
     expect(wireLine(`${"x ".repeat(245)}${HOST}`)).not.toContain("quiet-elk");
     // A long token before it shrinks to a marker, which brings the first cut's end into the kept part.
     const long = `${"a1".repeat(980)} `;
-    expect(wireLine(`${long}${"y ".repeat(10)}${HOST} tail`)).toBe(`[long token removed] ${"y ".repeat(10)}clerk-host tail`);
+    expect(wireLine(`${long}${"y ".repeat(10)}${HOST} tail`)).toBe(`[long token removed] ${"y ".repeat(10)}`);
   });
 });
 
@@ -331,6 +331,15 @@ describe("recordWire", () => {
     expect(body(read())).toEqual(["NAVIGATED <url?>"]);
   });
 
+  it("masks the token of a tracking link and a scan page in a navigation", () => {
+    const page = new FakePage();
+    const read = recordWire(new FakeContext([page]));
+    page.navigate("https://app.example/track/kQxTrBnWpLmZoAeRsYuIcD");
+    page.navigate("https://app.example/s/kQxTrBnWpL?x=1");
+    page.navigate("https://app.example/collection-tracking");
+    expect(body(read())).toEqual(["NAVIGATED /track/<id>", "NAVIGATED /s/<id>", "NAVIGATED /collection-tracking"]);
+  });
+
   it("tags a second page's lines [page 2] and leaves the first page and pageless events untagged", () => {
     const first = new FakePage();
     const ctx = new FakeContext([first]);
@@ -405,6 +414,7 @@ describe("hostLabel / isClerkApi", () => {
     expect(hostLabel("https://fonts.example/x", APP_URL)).toBe("other");
     expect(hostLabel("https://notclerk.com/x", APP_URL)).toBe("other");
     for (const host of STORAGE_HOSTS) expect(hostLabel(`https://${host}/x`, APP_URL), host).toBe("storage");
+    expect(hostLabel("https://clerk.s3.amazonaws.com/x", APP_URL)).toBe("storage"); // a bucket, not Clerk
     expect(hostLabel("https://googleapis.com/x", APP_URL)).toBe("other");
     expect(hostLabel("not a url", "not a url")).toBe("other");
   });
@@ -438,6 +448,7 @@ describe("maskedPath / failureText / httpLine", () => {
       for (const ext of ["jpg", "png", "webp", "json", "js"]) expect(path(`/x/${id}.${ext}`)).toBe("/x/<id>");
     }
     expect(path("/track/abc")).toBe("/track/<id>");
+    expect(path("/track/kQxTrBnWpLmZoAeRsYuIcD")).toBe("/track/<id>");
     expect(path("/s/abc/more")).toBe("/s/<id>");
     expect(path("/api/track/abc")).toBe("/api/track/<id>");
     expect(path("/track")).toBe("/track");
@@ -545,6 +556,24 @@ describe("recordWire's HTTP lines", () => {
     ctx.emit("console", { type: () => "error", text: () => `Failed to fetch ${FAPI}/v1/environment?x=1`, page: () => null });
     expect(read().join()).toContain("https://clerk-host/v1/environment?[query removed]");
     expect(read().join()).not.toContain("example-clerk");
+  });
+
+  // Through the recorder, which cuts a line before the scrubber sees it: what wireLine
+  // alone would mask is already halved by then. The query before it shrinks to a marker.
+  it("a Clerk host the recorder's own cut goes through never reaches the line", () => {
+    const { ctx, read } = rig();
+    const say = (text) => ctx.emit("console", { type: () => "error", text: () => text, page: () => null });
+    for (let q = 1_900; q <= 1_990; q += 5) say(`https://a.b/?${"q".repeat(q)} https://happy-fox-12.clerk.accounts.dev/v1`);
+    // A path after it so long that dropping the cut word's last 300 characters stops inside the host.
+    for (let q = 1_600; q <= 1_720; q += 5) {
+      say(`https://a.b/?${"q".repeat(q)} https://happy-fox-12.clerk.accounts.dev/${"v1/".repeat(200)}`);
+    }
+    const lines = body(read());
+    expect(lines).toHaveLength(19 + 25);
+    for (const line of lines) {
+      expect(line).toContain("https://a.b/?[query removed]");
+      expect(line).not.toMatch(/happ|fox/);
+    }
   });
 
   it("records Clerk's failed and slow requests, masked, and no one else's", () => {

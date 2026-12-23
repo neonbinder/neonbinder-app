@@ -30,7 +30,9 @@
  *
  * Not covered, so a stall there is still the spec's red:
  * - on the hop, a ticket sign-in that starts over QUIET_MS after the page began to
- *   ask /api/auth/testing for its tokens, or after a start slower than the jitter;
+ *   ask /api/auth/testing for its tokens, or after a start slower than the jitter.
+ *   That endpoint answers in 0.31 s at the 95th percentile (10,000 calls on 16 CI
+ *   previews, 2026-12-23; under 1% took over 0.5 s), so it is not held for;
  * - a session call stalling (the end of the hop, a page's Convex token);
  * - a stall with no full load: a click, or a page or context a spec opened itself;
  * - a landing on the sign-in form, but for the one case below. The page is signed
@@ -40,12 +42,16 @@
  * The one landing that is Clerk's doing (Jason, 2026-12-23: "yes lets add that
  * recovery too"): clerk-js gives up on GET /v1/client after 7 s and falls back to the
  * session cookie, which is not written yet just after a sign-in, so the app sends the
- * page to /signin. When a load held on evidence is sent there by the app, and that
- * load's own GET /v1/client had no response at all, the address the spec asked for is
- * opened once more: the same one reload, under the same cap. ANY response, a 4xx or
- * 5xx included, and the landing stands; so it does when no such call was seen, or on
- * a second landing. A stall that ends in a 5xx or a late 200 just as the page lands is
- * therefore still the spec's red.
+ * page to /signin. When a load held on evidence is sent there by the app, and before
+ * that landing clerk-js had given up on that load's own GET /v1/client with no response
+ * to it by then, the address the spec asked for is opened once more: the same one
+ * reload, under the same cap. An answer that comes after the give-up is as good as
+ * none (Jason, 2026-12-23), whatever it says: clerk-js asks again, and that answer may
+ * even reach the page just before the landing. It cannot be told from a real sign-out
+ * on that load; the second load tells them apart, because with Clerk answering a page
+ * that is really signed out lands on the form again, and a second landing stands. So
+ * does a landing with no such call, with ANY response before the give-up (a 4xx or 5xx
+ * included), or with the call merely still open: that is the app's own redirect.
  *
  * Contract for a caller: `goto`'s own options, return value and errors are
  * Playwright's. The wait starts after the load returned, so a recovered `goto` or
@@ -83,8 +89,8 @@ export type ClerkCall = {
   endedAt?: number;
   /** answered: any status under 500, a refusal included. */
   end?: "answered" | "failed" | "aborted";
-  /** Any response came, whatever its status and however the call then ended. */
-  responded?: boolean;
+  /** When a response came, whatever its status and however the call then ended. */
+  respondedAt?: number;
 };
 
 /**
@@ -152,13 +158,17 @@ export function evidenceOn(screen: Screen, calls: readonly ClerkCall[], now: num
 /** clerk-js drops its own GET /v1/client after 7 s; a page that navigates away drops one at any time. Only the time tells them apart. */
 export const CLERK_GIVES_UP_MS = 6_500;
 
-/** Whether this load asked Clerk who is signed in and never got a response of any kind. */
-export function neverToldWho(calls: readonly ClerkCall[], now: number): boolean {
-  const asked = calls.filter((call) => call.key === "GET /v1/client");
-  if (asked.some((call) => call.responded)) return false;
-  return asked.some((call) =>
-    call.end ? call.end === "aborted" && call.endedAt! - call.startedAt >= CLERK_GIVES_UP_MS : now - call.startedAt > CLERK_SLOW_MS,
+/**
+ * Whether clerk-js had given up asking Clerk who is signed in when the app went to the
+ * sign-in form at `landedAt`: it dropped GET /v1/client itself, and no /v1/client call
+ * had a response by then. What came after the give-up does not matter.
+ */
+export function gaveUpBefore(calls: readonly ClerkCall[], landedAt: number): boolean {
+  const gaveUp = calls.find(
+    (call) => call.key === "GET /v1/client" && call.end === "aborted" && call.endedAt! - call.startedAt >= CLERK_GIVES_UP_MS,
   );
+  if (!gaveUp || gaveUp.endedAt! > landedAt) return false;
+  return !calls.some((call) => CLIENT_CALL.test(call.key) && call.respondedAt !== undefined && call.respondedAt <= gaveUp.endedAt!);
 }
 
 export type Decision = "go" | "watch" | "wait" | "reload" | "give-up";
@@ -182,12 +192,12 @@ export function decide(state: {
   clerkLoaded?: boolean;
   /** This hold already saw evidence, so it is a stall being waited out. */
   stalled?: boolean;
-  /** During this hold the app itself went to the sign-in form. */
-  sentToSignIn?: boolean;
+  /** When the app itself went to the sign-in form, during this hold. */
+  landedAt?: number;
 }): Decision {
   const { screen, calls, now, heldSince, loadedAt, screenSince, reloaded } = state;
-  if (state.sentToSignIn) {
-    const recover = state.stalled && !reloaded && now - heldSince < CLERK_CAP_MS && neverToldWho(calls, now);
+  if (state.landedAt !== undefined) {
+    const recover = state.stalled && !reloaded && now - heldSince < CLERK_CAP_MS && gaveUpBefore(calls, state.landedAt);
     return recover ? "reload" : "go";
   }
   if (screen === "clear") return "go";
@@ -226,7 +236,7 @@ export function stallNote(stall: {
   const cause = stall.evidence === "failed" ? "a Clerk request failed" : "a Clerk request went unanswered";
   const end = {
     loaded: "Clerk then loaded",
-    "signed-out": "Clerk then loaded with no one signed in, and the page went to the sign-in form",
+    "signed-out": "the page then went to the sign-in form",
     stuck: "Clerk then answered, and the page stayed where it was",
     "reload-failed": "the one reload failed, so the page never recovered",
     blank: "the page then left its sign-in check, with nothing on it yet",
@@ -234,7 +244,7 @@ export function stallNote(stall: {
     "gave-up": "Clerk never loaded",
   }[stall.outcome];
   const again = stall.landed
-    ? "Clerk never said who was signed in, so the app went to the sign-in form, and the page was opened once more; "
+    ? "clerk-js gave up asking who was signed in, so the app went to the sign-in form, and the page was opened once more; "
     : stall.reloaded
       ? "the page was reloaded once; "
       : "";
@@ -312,6 +322,8 @@ type Tracked = {
   loading: boolean;
   /** When the current document was committed: a page may reload itself while it is held. */
   committedAt: number;
+  /** When the current document went to the sign-in form; undefined while it is elsewhere. */
+  onFormSince?: number;
   turn: number;
 };
 
@@ -351,7 +363,7 @@ export function recoverFromClerkStalls(context: BrowserContext, testInfo: Pick<T
   context.on("response", (response) => {
     for (const t of tracked.values()) {
       const call = t.byRequest.get(response.request());
-      if (call) call.responded = true;
+      if (call) call.respondedAt = Date.now();
     }
     if (response.status() >= 500) end(response.request(), "failed");
   });
@@ -365,8 +377,10 @@ export function recoverFromClerkStalls(context: BrowserContext, testInfo: Pick<T
     const t: Tracked = { calls: [], byRequest: new Map(), leaving: false, loading: false, committedAt: 0, turn: 0 };
     tracked.set(page, t);
     page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      t.onFormSince = pathname(page) === SIGN_IN_FORM ? (t.onFormSince ?? Date.now()) : undefined;
       // The commit after a navigation request: what the old document sent meanwhile goes too.
-      if (frame !== page.mainFrame() || !t.leaving) return;
+      if (!t.leaving) return;
       t.leaving = false;
       t.committedAt = Date.now();
       forget(t);
@@ -462,7 +476,7 @@ async function hold(
       reloaded,
       clerkLoaded,
       stalled: evidence !== null,
-      sentToSignIn,
+      landedAt: sentToSignIn ? (t.onFormSince ?? now) : undefined,
     });
     if (next === "give-up") throw stallError(note("gave-up"));
     if (next === "go") {

@@ -7,7 +7,7 @@
  * the next call was sent, and whether the Convex socket dropped.
  *
  * Recorded, for every page of the test's context: page errors, console errors
- * and warnings, main-frame navigations (the path only), Convex sync-socket
+ * and warnings, main-frame navigations (the path only, ids masked), Convex sync-socket
  * opens and closes, one line per Convex frame naming its type, request id
  * and function path, and (NEO-584) the HTTP requests that explain a stuck page:
  * every response of 500 or over, and every request to Clerk, the sign-in service,
@@ -217,14 +217,24 @@ export function runLiterals(env: NodeJS.ProcessEnv = process.env): string[] {
 
 /** A Clerk development instance's host, which names the instance. A plain word replaces it, so redact still reads the URL. */
 const CLERK_DEV_HOST = /(?:[a-z0-9-]{1,63}\.){1,8}accounts\.dev\b/gi;
-const HOST_CHARS = 300;
 
 /**
- * Clerk's host and the private literals masked, scrubbed, then cut: a cut first
- * could split a host or a token past recognition.
+ * A line cut to RAW_CHARS, less the word the cut went through: half a host is one no
+ * pattern knows. The second replace is for a longer word, whose last 300 characters
+ * may themselves start inside a host. Both recordWire, which keeps no more than this,
+ * and wireLine cut here: nothing the scrubber does later can look past a cut line.
  */
+const cutRaw = (text: string): string =>
+  text.length <= RAW_CHARS
+    ? text
+    : text
+        .slice(0, RAW_CHARS)
+        .replace(/\S{1,300}$/, "")
+        .replace(/[\w.-]{1,253}$/, "");
+
+/** Cut, Clerk's host and the private literals masked, scrubbed, then cut to what a line keeps. */
 export function wireLine(text: string, literals: readonly string[] = []): string {
-  const raw = text.slice(0, RAW_CHARS + HOST_CHARS).replace(CLERK_DEV_HOST, "clerk-host").slice(0, RAW_CHARS);
+  const raw = cutRaw(text).replace(CLERK_DEV_HOST, "clerk-host");
   return redact(redactLiterals(raw, literals)).slice(0, LINE_CHARS);
 }
 
@@ -259,9 +269,10 @@ export function isClerkApi(url: string): boolean {
 export function hostLabel(url: string, appUrl: string = appAddress()): HostLabel {
   const host = hostOf(url);
   if (host && host === hostOf(appUrl)) return "app";
+  // Before Clerk's: a bucket may be named `clerk`, and a storage path is never printed.
+  if (host && isStorageHost(host)) return "storage";
   if (isClerkApi(url) || /(^|\.)clerk(-telemetry)?\.com$/.test(host)) return "clerk";
   if (/\.convex\.(cloud|site)$/.test(host)) return "convex";
-  if (host && isStorageHost(host)) return "storage";
   return "other";
 }
 
@@ -335,7 +346,7 @@ export function recordWire(context: BrowserContext, appUrl: string = appAddress(
   const lines: string[] = []; // raw (cut to RAW_CHARS); scrubbed only when read
   let dropped = 0;
   const add = (line: string) => {
-    lines.push(`${String(Date.now() - start).padStart(7)}ms ${line.slice(0, RAW_CHARS)}`);
+    lines.push(`${String(Date.now() - start).padStart(7)}ms ${cutRaw(line)}`);
     if (lines.length > MAX_LINES) {
       lines.shift();
       dropped += 1;
@@ -393,7 +404,7 @@ export function recordWire(context: BrowserContext, appUrl: string = appAddress(
     const tag = pages.size === 0 ? "" : `[page ${pages.size + 1}] `;
     pages.set(page, tag);
     page.on("framenavigated", (fr) => {
-      if (fr === page.mainFrame()) add(`${tag}NAVIGATED ${pathOf(fr.url())}`);
+      if (fr === page.mainFrame()) add(`${tag}NAVIGATED ${maskedPath(fr.url())}`);
     });
     page.on("websocket", (ws) => {
       const url = ws.url();

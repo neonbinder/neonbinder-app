@@ -11,8 +11,8 @@ import {
   clerkEvidence,
   decide,
   evidenceOn,
+  gaveUpBefore,
   HEALTHY_CAP_MS,
-  neverToldWho,
   QUIET_MS,
   recoverFromClerkStalls,
   RELOAD_AFTER_MS,
@@ -64,17 +64,31 @@ describe("clerkEvidence", () => {
   });
 });
 
-describe("neverToldWho", () => {
-  it("wants GET /v1/client open over 3 s or dropped at about 7 s, and no response to any of them", () => {
-    expect(neverToldWho([], T)).toBe(false);
-    expect(neverToldWho([open(T)], T + 3_000)).toBe(false);
-    expect(neverToldWho([open(T)], T + 3_001)).toBe(true);
-    expect(neverToldWho([ended("aborted", T, T + 6_400)], T + 9_000)).toBe(false);
-    expect(neverToldWho([ended("aborted", T, T + 7_000)], T + 9_000)).toBe(true);
-    expect(neverToldWho([ended("failed", T, T + 7_000)], T + 9_000)).toBe(false); // the connection broke: not what clerk-js does
-    const dropped = ended("aborted", T, T + 7_000);
-    expect(neverToldWho([dropped, { ...open(T + 7_000), responded: true }], T + 7_100)).toBe(false); // headers, no body yet
-    expect(neverToldWho([open(T, ENVIRONMENT), open(T, "POST /v1/client")], T + 9_000)).toBe(false);
+describe("gaveUpBefore", () => {
+  const dropped = ended("aborted", T, T + 7_000);
+  const landed = T + 7_100;
+
+  it("wants GET /v1/client dropped at about 7 s, before the landing", () => {
+    expect(gaveUpBefore([], landed)).toBe(false);
+    expect(gaveUpBefore([dropped], landed)).toBe(true);
+    expect(gaveUpBefore([dropped], T + 7_000)).toBe(true);
+    expect(gaveUpBefore([dropped], T + 6_999)).toBe(false); // given up on only after the page had landed
+    expect(gaveUpBefore([ended("aborted", T, T + 6_400)], landed)).toBe(false); // the page dropped it
+    expect(gaveUpBefore([ended("failed", T, T + 7_000)], landed)).toBe(false); // the connection broke: not what clerk-js does
+    expect(gaveUpBefore([ended("aborted", T, T + 7_000, ENVIRONMENT)], landed)).toBe(false);
+  });
+
+  it("a call merely still open is not a give-up, however long", () => {
+    expect(gaveUpBefore([open(T)], T + 4_000)).toBe(false);
+    expect(gaveUpBefore([open(T)], T + 30_000)).toBe(false);
+  });
+
+  it("any response before the give-up stands; one after it does not matter", () => {
+    const retry = (respondedAt) => ({ ...open(T + 1_000), respondedAt });
+    expect(gaveUpBefore([dropped, retry(T + 6_999)], landed)).toBe(false);
+    expect(gaveUpBefore([dropped, retry(T + 7_000)], landed)).toBe(false);
+    expect(gaveUpBefore([dropped, retry(T + 7_001)], landed)).toBe(true);
+    expect(gaveUpBefore([{ ...dropped, respondedAt: T + 6_000 }], landed)).toBe(false); // headers, never a body
   });
 });
 
@@ -135,6 +149,10 @@ describe("decide", () => {
     expect(at(T + CLERK_CAP_MS, [open(T)])).toBe("give-up");
     expect(at(T + CLERK_CAP_MS, [ended("failed", T, T + 5)], { reloaded: true })).toBe("give-up");
     expect(at(T + CLERK_CAP_MS, [ended("answered", T, T + 5)])).toBe("go");
+  });
+
+  it("the cap is the 60 s Jason approved (2026-12-23, NEO-584)", () => {
+    expect(CLERK_CAP_MS).toBe(60_000);
   });
 
   it("never waits on a page that stays blank (the bundle blocked)", () => {
@@ -415,6 +433,17 @@ describe("recoverFromClerkStalls", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it.each([400, 401, 422, 429])("a %i on /v1/environment that leaves the page stuck: Clerk answered, so back at once", async (status) => {
+    const { page, testInfo, out } = stuck((p) => {
+      p.ask("GET", "/v1/client").answer();
+      p.ask("POST", "/v1/environment").answer(status);
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(out.returned).toBeLessThanOrEqual(quick);
+    expect(page.loads).toEqual(["goto"]);
+    expect(testInfo.annotations).toEqual([]);
+  });
+
   it("a 500 that leaves the page stuck: one reload, then through", async () => {
     const { page, testInfo } = setup();
     page.screen = "Loading...";
@@ -450,6 +479,7 @@ describe("recoverFromClerkStalls", () => {
     const land = (page) => {
       page.at = `${APP}/signin`;
       page.screen = FORM;
+      page.emit("framenavigated", page.frame);
     };
     /** The environment hangs, so the load is held on evidence; `client(page, n)` is what becomes of each load's GET /v1/client. */
     const held7 = async (client, { load = (page) => page.goto("/collection?tab=1", { timeout: 7_000 }), at = "about:blank" } = {}) => {
@@ -466,11 +496,12 @@ describe("recoverFromClerkStalls", () => {
       return { page, testInfo, out };
     };
     const through = (page) => (page.screen = "Your collection");
-    const givenUp = (page, n) => {
-      if (n > 1) return through(page);
+    /** clerk-js drops the load's GET /v1/client after `ms` and asks again; `retry` gets that second call. */
+    const drops = (page, retry = () => {}, ms = 6_900) => {
       const first = page.ask("GET", "/v1/client");
-      setTimeout(() => (first.fail("net::ERR_ABORTED"), page.ask("GET", "/v1/client")), 7_000);
+      setTimeout(() => (first.fail("net::ERR_ABORTED"), retry(page.ask("GET", "/v1/client"))), ms);
     };
+    const givenUp = (page, n) => (n > 1 ? through(page) : drops(page));
     /** Sent to the form with one load behind it, and left there. */
     const stands = async ({ page, testInfo, out }, loads = ["goto"]) => {
       land(page);
@@ -492,29 +523,75 @@ describe("recoverFromClerkStalls", () => {
       expect(out.value).toBe("response 1");
       expect(testInfo.annotations.map((a) => a.description)).toEqual([
         expect.stringMatching(
-          /^waited 7\.\d s for Clerk on \/collection: a Clerk request went unanswered; Clerk never said who was signed in, so the app went to the sign-in form, and the page was opened once more; Clerk then loaded$/,
+          /^waited 7\.\d s for Clerk on \/collection: a Clerk request went unanswered; clerk-js gave up asking who was signed in, so the app went to the sign-in form, and the page was opened once more; Clerk then loaded$/,
         ),
       ]);
     });
 
-    it("a request still pending counts too, and a spec's own reload opens the page it was on, not the form", async () => {
-      const { page } = await held7((p, n) => (n > 1 ? through(p) : p.ask("GET", "/v1/client")), {
-        load: (p) => p.reload(),
-        at: `${APP}/inventory`,
-      });
+    it("a spec's own reload opens the page it was on, not the form", async () => {
+      const { page } = await held7(givenUp, { load: (p) => p.reload(), at: `${APP}/inventory` });
       land(page);
       await vi.advanceTimersByTimeAsync(600);
       expect(page.loads).toEqual(["reload", "goto"]);
       expect(page.at).toBe(`${APP}/inventory`);
     });
 
-    it.each([200, 401, 404, 500, 503])("any response, a %i here, and the landing stands", async (status) => {
+    // Jason, 2026-12-23: an answer after clerk-js gave up counts as none.
+    it.each([200, 401, 500])("a late answer, a %i just before the landing: opened once more", async (status) => {
+      let retry;
+      const { page, testInfo, out } = await held7((p, n) => (n > 1 ? through(p) : drops(p, (call) => (retry = call))));
+      await vi.advanceTimersByTimeAsync(13_000);
+      retry.answer(status);
+      await vi.advanceTimersByTimeAsync(20);
+      land(page);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(page.loads).toEqual(["goto", "goto"]);
+      expect(out.returned).toBeLessThanOrEqual(20_700);
+      expect(testInfo.annotations).toHaveLength(1);
+    });
+
+    it("really signed out, and Clerk too late to say so: the second load lands there again, and that stands", async () => {
+      const { page, testInfo, out } = await held7((p, n) => (n > 1 ? p.ask("GET", "/v1/client").answer() : drops(p)));
+      land(page);
+      await vi.advanceTimersByTimeAsync(300);
+      land(page);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(page.loads).toEqual(["goto", "goto"]);
+      expect(out.returned).toBeLessThanOrEqual(7_700);
+      expect(testInfo.annotations[0].description).toMatch(/was opened once more; the page then went to the sign-in form$/);
+    });
+
+    it.each([200, 401, 404, 500, 503])("any response before the give-up, a %i here, and the landing stands", async (status) => {
       const rig = await held7((p, n) => {
         givenUp(p, n);
         p.ask("GET", "/v1/client").answer(status);
       });
       const notes = await stands(rig);
-      expect(notes[0].description).toMatch(/Clerk then loaded with no one signed in, and the page went to the sign-in form$/);
+      expect(notes[0].description).toMatch(/a Clerk request (?:went unanswered|failed); the page then went to the sign-in form$/);
+    });
+
+    it("the app's own redirect while the call is still open, at 4 s or later: the landing stands", async () => {
+      const { page, testInfo, out } = stuck((p) => p.ask("GET", "/v1/client"));
+      await vi.advanceTimersByTimeAsync(4_000);
+      land(page);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(out.returned).toBeLessThanOrEqual(4_300);
+      expect(page.loads).toEqual(["goto"]);
+      // Clerk never answered here, so the note must not say that it loaded.
+      expect(testInfo.annotations[0].description).toMatch(/went unanswered; the page then went to the sign-in form$/);
+      await stands(await held7((p) => p.ask("GET", "/v1/client")));
+    });
+
+    it("given up on only after the landing, before the next look: the landing stands", async () => {
+      let call;
+      const { page, out } = await held7((p) => (call = p.ask("GET", "/v1/client")));
+      await vi.advanceTimersByTimeAsync(10);
+      land(page);
+      await vi.advanceTimersByTimeAsync(5);
+      call.fail("net::ERR_ABORTED");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(page.loads).toEqual(["goto"]);
+      expect(out.returned).toBeLessThanOrEqual(7_400);
     });
 
     it("no such request on that load: the landing stands", async () => {
@@ -542,16 +619,16 @@ describe("recoverFromClerkStalls", () => {
     });
 
     it("a second landing stands: no third load", async () => {
-      const { page, testInfo, out } = await held7((p) => p.ask("GET", "/v1/client"));
+      const { page, testInfo, out } = await held7((p) => drops(p));
       land(page);
-      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(260);
       expect(page.loads).toEqual(["goto", "goto"]);
       await vi.advanceTimersByTimeAsync(7_000);
       land(page);
       await vi.advanceTimersByTimeAsync(300);
       expect(page.loads).toEqual(["goto", "goto"]);
       expect(out.returned).toBeLessThanOrEqual(14_600);
-      expect(testInfo.annotations[0].description).toMatch(/was opened once more; Clerk then loaded with no one signed in/);
+      expect(testInfo.annotations[0].description).toMatch(/was opened once more; the page then went to the sign-in form$/);
     });
 
     it("no evidence yet (Clerk's answer only 1 s late): back at once, not opened again", async () => {
@@ -566,7 +643,7 @@ describe("recoverFromClerkStalls", () => {
 
     it("is inside the same cap", () => {
       const landedAt = (now, rest) =>
-        at(now, [open(T)], { screen: "clear", stalled: true, sentToSignIn: true, ...rest });
+        at(now, [ended("aborted", T, T + 7_000)], { screen: "clear", stalled: true, landedAt: now, ...rest });
       expect(landedAt(T + CLERK_CAP_MS - 1)).toBe("reload");
       expect(landedAt(T + CLERK_CAP_MS)).toBe("go");
       expect(landedAt(T + 10_000, { stalled: false })).toBe("go");

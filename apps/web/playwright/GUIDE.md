@@ -110,13 +110,18 @@ Reference specs that show the patterns below:
    then return: a stuck page with Clerk answering fails at the spec's normal
    budget. **A landing on the sign-in form is the spec's to judge** (NEO-583),
    with one exception (Jason, 2026-12-23: "yes lets add that recovery too"): the
-   app sent a page held on evidence there, and that load's `GET /v1/client` never
-   had a response of any status. The address asked for is then opened once more,
-   never twice.
+   app sent a page held on evidence there after clerk-js had given up on that
+   load's `GET /v1/client` (its own 7 s limit) with no response of any status by
+   then. The address asked for is then opened once more, never twice. An answer
+   that comes after the give-up counts as none (Jason, 2026-12-23), so on that
+   load a late "signed out" and a real sign-out look alike; the second load tells
+   them apart, because a real one lands on the form again and is the spec's red.
+   A call merely still open at the landing is no give-up: the app redirected.
    **Not covered**, so still a red: a ticket call that starts over 0.5 s after
-   the hop began asking for its tokens, a session call stalling, a stall with no
-   full load, and a landing on the form when Clerk's answer came first, even late
-   or a 5xx. A recovered `goto` may outlast the `timeout` it was given. The 60 s
+   the hop began asking for its tokens (`/api/auth/testing` answers in 0.31 s at
+   the 95th percentile, measured on 16 CI previews, 2026-12-23), a session call
+   stalling, a stall with no full load, and a landing on the form when Clerk
+   answered, even a 5xx, before the give-up. A recovered `goto` may outlast the `timeout` it was given. The 60 s
    is not a budget a spec may use or copy. Each wait on evidence is a
    `clerk-stall` annotation on the test.
 4. **No sleeps, no settle waits (R10).** No `waitForTimeout`, no
@@ -1700,8 +1705,8 @@ are gone.
    and whether the page sent its next call. `HTTP <host> <method> <path> ...`
    lines (NEO-584) are every response of 500 or over, and every Clerk request
    that failed, took over 3 s or was still unanswered; the host is a label
-   (app, clerk, convex, storage, other), ids are masked, and storage and other
-   print no path. A page stuck on "Loading..."
+   (app, clerk, convex, storage, other), ids are masked (in `NAVIGATED` lines
+   too), and storage and other print no path. A page stuck on "Loading..."
    with no `HTTP clerk` line is not a Clerk stall. The opt-in `console` attachment
    (`captureConsole`) is the page's whole console; `client-wire.log` keeps only
    its errors and warnings, in order among the socket frames.
