@@ -359,12 +359,31 @@ export async function rowTitle(reader: CatalogReader, rowId: Id<"selectorOptions
   return `${label} ${parts.insert ? `${parts.insert} ` : ""}${parts.parallel}`;
 }
 
-const scopeTitle = async (reader: CatalogReader, scope: Scope) =>
-  scope.kind === "any" ? ANY_SPORT_TITLE : await rowTitle(reader, scope.rowId);
+/**
+ * A pick's title. A checklist picked with what is under it (an insert and its
+ * parallels) says so, or it would read the same as that checklist picked alone.
+ */
+async function scopeTitle(ctx: QueryCtx, reader: CatalogReader, scope: Scope): Promise<string | undefined> {
+  if (scope.kind === "any") return ANY_SPORT_TITLE;
+  const title = await rowTitle(reader, scope.rowId);
+  const row = await reader.row(scope.rowId);
+  if (!title || !row || !CHECKLIST_LEVELS.has(row.level)) return title;
+  const beneath = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_parent", (q) => q.eq("parentId", row._id))
+    .first();
+  if (!beneath) return title;
+  // A row with no cards of its own is a step ("Parallels"), not a checklist.
+  const card = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", row._id))
+    .first();
+  return card ? `${title} and its parallels` : title;
+}
 
 /** The title of a scoped run's pick; the scanner script shows it. */
 export async function intakeScopeTitle(ctx: QueryCtx, scope: Scope): Promise<string | undefined> {
-  return await scopeTitle(new CatalogReader(ctx), scope);
+  return await scopeTitle(ctx, new CatalogReader(ctx), scope);
 }
 
 /**
@@ -616,7 +635,7 @@ async function summarize(ctx: QueryCtx, run: Doc<"intakeRuns">) {
   const variant = run.variantId ? await ctx.db.get(run.variantId) : null;
   if (!home) return null;
   const reader = new CatalogReader(ctx);
-  const pickTitle = run.scope ? await scopeTitle(reader, run.scope) : undefined;
+  const pickTitle = run.scope ? await scopeTitle(ctx, reader, run.scope) : undefined;
   return {
     ...(run.scope ? { scope: run.scope } : {}),
     ...(pickTitle !== undefined ? { pickTitle } : {}),

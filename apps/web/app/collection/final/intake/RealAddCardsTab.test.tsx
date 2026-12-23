@@ -7240,7 +7240,7 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
   });
 
   it("says why a card is Check this, and offers Try again and a wider look", async () => {
-    show([checkThis(1, { versionReason: "lookupFailed", lookWider: { title: "Baseball", anySport: false } })]);
+    show([checkThis(1, { versionReason: "lookupFailed", canRetry: true, lookWider: { title: "Baseball", anySport: false } })]);
     expect(screen.getByText("Check this")).toBeDefined();
     expect(screen.getByText("Couldn't finish looking this one up.")).toBeDefined();
     mocks.mutation("intakeRuns.retryIntakeMatchCheck").mockResolvedValueOnce("capped");
@@ -7257,6 +7257,81 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     });
   });
 
+  it("offers Try again when the server says it would be taken, and only then", () => {
+    show([
+      checkThis(1, { versionReason: "lookupFailed", checkState: "failed", canRetry: false }),
+      checkThis(2, { canRetry: true }),
+    ]);
+    expect(screen.queryByRole("button", { name: "Try again on #1 Player 1" })).toBeNull();
+    expect(button("Try again on #2 Player 2")).toBeDefined();
+  });
+
+  it("keeps a focused Count while its card loads, held as Save is, with why", () => {
+    const view = show([rowOf(1)]);
+    const count = () => document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    act(() => count().focus());
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), homeId: "other" };
+    view.again();
+    expect(count().disabled).toBe(false);
+    expect(count().readOnly).toBe(true);
+    expect(count().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(count());
+    const said = count().getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent);
+    expect(said).toContain("Still loading this card.");
+    fireEvent.keyDown(count(), { key: "Enter" });
+    expect(pageApi.notify).toHaveBeenCalledWith("Still loading this card.");
+    expect(save()).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(count());
+    mocks.data.unread.clear();
+    view.again();
+    expect(count().readOnly).toBe(false);
+    expect(count().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("describes the drawer's Save this card while its card loads", () => {
+    const view = show([rowOf(1)]);
+    fireEvent.click(button("Review #1 Player 1"));
+    const drawer = screen.getByRole("dialog", { name: "#1 Player 1" });
+    const saveThis = () => within(drawer).getByRole("button", { name: "Save this card" });
+    expect(saveThis().getAttribute("aria-describedby")).toBeNull();
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), homeId: "other" };
+    view.again();
+    expect(saveThis().getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(saveThis().getAttribute("aria-describedby")!)!.textContent).toBe("Still loading this card.");
+  });
+
+  it("mounts the wide checklist only once this pick's rows name every saved card's checklist", () => {
+    const runId = freshRunId();
+    const saved = (extra: Record<string, unknown> = {}) => rowOf(1, { savedAt: 1, savedCopyId: "copy1", savedQuantity: 1, ...extra });
+    setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    // One checklist's rows name no checklist.
+    mocks.data.matches = [saved({ checklistId: undefined, cardTitle: undefined })];
+    const view = render(<Tab runId={runId} />);
+    const panel = () => screen.queryByRole("region", { name: "Wide checklist stand-in" });
+    const again = () => view.rerender(<Tab runId={runId} />);
+    expect(panel()).toBeNull();
+
+    // The run is switched to a wide pick: its rows are here, their cards not yet.
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" };
+    mocks.data.matches = [saved()];
+    again();
+    expect(panel()).toBeNull();
+    mocks.data.unread.clear();
+    again();
+    expect(panel()).not.toBeNull();
+
+    // A card saved later never takes the panel down while it is read.
+    mocks.data.unread.add("card2");
+    mocks.data.pairs = [...(mocks.data.pairs as unknown[]), { frontIndex: 4, backIndex: 5 }];
+    mocks.data.matches = [saved(), rowOf(2, { savedAt: 2, savedCopyId: "copy2", savedQuantity: 1 })];
+    again();
+    expect(panel()).not.toBeNull();
+  });
+
   it("sends a serial number typed just before Save, as one copy", () => {
     show([rowOf(1, { haveHere: 2 })]);
     const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
@@ -7264,6 +7339,8 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     const count = document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
     expect(count.value).toBe("3");
     expect(count.readOnly).toBe(true);
+    // Read-only, not disabled: it still says its number.
+    expect(count.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(button("Save #1 Player 1"));
     expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1, serialNumber: "12/99" }));
   });
@@ -7348,7 +7425,7 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
   });
 
   it("keeps focus on the card when a focused Try again goes", async () => {
-    const view = show([checkThis(1, { versionReason: "lookupFailed" })]);
+    const view = show([checkThis(1, { versionReason: "lookupFailed", canRetry: true })]);
     button("Try again on #1 Player 1").focus();
     mocks.data.matches = [checkThis(1)];
     view.again();
@@ -7375,6 +7452,10 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
     fireEvent.focus(groupPicker());
     await screen.findByRole("option", { name: "Acme Gold" });
+    // Said to a screen reader, since a bare Enter does nothing.
+    expect(document.getElementById(groupPicker().getAttribute("aria-describedby")!)!.textContent).toBe(
+      "Use the arrow keys, then Enter.",
+    );
     fireEvent.keyDown(groupPicker(), { key: "Enter" });
     expect(answer).not.toHaveBeenCalled();
     fireEvent.keyDown(groupPicker(), { key: "ArrowDown" });

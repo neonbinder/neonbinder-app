@@ -35,7 +35,6 @@ type RowState =
 interface Shared {
   reason: string;
   variantIds: string[];
-  message: string;
 }
 
 /** A checklist a price was sent for from here; `price` once it landed. */
@@ -142,7 +141,12 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     busy.current = true;
     applyingAll.current = all;
     setSaving(true);
-    setShared([]);
+    // Only what is being sent again leaves a shared reason; the rest still didn't save.
+    const sending = new Set<string>(targets.map((t) => t.variantId));
+    const kept = shared
+      .map((one) => ({ ...one, variantIds: one.variantIds.filter((id) => !sending.has(id)) }))
+      .filter((one) => one.variantIds.length > 0);
+    setShared(kept);
     const ticket = startWrite(page);
     setDrafts((now) => ({ ...now, ...Object.fromEntries(targets.map((t) => [t.variantId, price.toFixed(2)])) }));
     setSent((now) => ({ ...now, ...Object.fromEntries(targets.map((entry) => [entry.variantId, { entry }])) }));
@@ -172,12 +176,13 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     }
 
     // A reason of its own goes on its row; one that several share is said once.
-    const together: Shared[] = [];
+    const together = new Map(kept.map((one) => [one.reason, one.variantIds]));
     for (const [reason, variantIds] of reasons) {
-      if (variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}` });
-      else together.push({ reason, variantIds, message: `Didn't save ${variantIds.length} prices: ${reason}` });
+      const already = together.get(reason);
+      if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}` });
+      else together.set(reason, [...(already ?? []), ...variantIds]);
     }
-    setShared(together);
+    setShared([...together].map(([reason, variantIds]) => ({ reason, variantIds })));
 
     const saved = undos.length;
     const failed = targets.length - saved;
@@ -218,13 +223,16 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     void save(all ? rows.filter((row) => row.open).map((row) => row.entry) : [entry], price, all);
   };
 
-  /** The shared reasons still standing: each until none of its rows says it failed. */
-  const standing = shared.filter(({ variantIds }) =>
-    variantIds.some((variantId) => {
-      const state = states[variantId];
-      return state?.kind === "failed" && state.message === null && needed.has(variantId as Id<"selectorOptions">);
-    }),
-  );
+  /** The shared reasons still standing, each with the rows that still say they failed for it. */
+  const standing = shared
+    .map(({ reason, variantIds }) => ({
+      reason,
+      variantIds: variantIds.filter((variantId) => {
+        const state = states[variantId];
+        return state?.kind === "failed" && state.message === null && needed.has(variantId as Id<"selectorOptions">);
+      }),
+    }))
+    .filter(({ variantIds }) => variantIds.length > 0);
   const sharedIdFor = (variantId: string) => {
     const i = standing.findIndex((one) => one.variantIds.includes(variantId));
     return i < 0 ? undefined : `${sharedId}-${i}`;
@@ -269,7 +277,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
       )}
       {standing.map((one, i) => (
         <p key={one.reason} id={`${sharedId}-${i}`} role="alert" className="text-sm text-neon-yellow-text wrap-anywhere">
-          {one.message}
+          {`Didn't save ${one.variantIds.length} ${one.variantIds.length === 1 ? "price" : "prices"}: ${one.reason}`}
         </p>
       ))}
     </section>

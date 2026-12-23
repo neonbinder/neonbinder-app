@@ -48,7 +48,8 @@ function targetOf(state: DrillState, anySport: boolean): Target | null {
     const key = checklist.variantId ?? checklist.id;
     const single = { key, pick: { title, variant: checklist.name, wide: false } };
     if (key !== INSERT_WITH_PARALLELS) return { ...single, live: true };
-    return { key: `${key}+parallels`, pick: { title, variant: null, wide: true }, live: false, only: single };
+    const both = { title: `${title} and its parallels`, variant: null, wide: true };
+    return { key: `${key}+parallels`, pick: both, live: false, only: single };
   }
   if (state.pending || !state.title) return null;
   return { key: Object.values(state.drill).join("|"), pick: { title: state.title, variant: null, wide: true }, live: false };
@@ -97,7 +98,8 @@ export default function SetButton({
   /** The same, for the Set button and the line shown while the drill has moved off it. */
   const [committedPick, setCommittedPick] = useState<SetPick | null>(null);
   // A wide pick, or "Only" an insert the drill still stands on, is named from what the run was given.
-  const given = committedPick && (committedPick.wide || committedPick.title === target?.pick.title) ? committedPick.title : null;
+  const stands = committedPick?.title === target?.pick.title || committedPick?.title === target?.only?.pick.title;
+  const given = committedPick && (committedPick.wide || stands) ? committedPick.title : null;
   const label = `Set: ${
     skipped ? "from the photos" : (live?.pick.title ?? given ?? (state.pending ? SET_LABEL : "pick one"))
   }`;
@@ -205,7 +207,7 @@ export default function SetButton({
               return true;
             }}
           />
-          {!live && committedPick && committedPick.title !== target?.pick.title && (
+          {!live && committedPick && !stands && (
             <p className="m-0 text-sm text-ink-2">{`Still matching in ${committedPick.title}.`}</p>
           )}
           {target && (
@@ -216,7 +218,7 @@ export default function SetButton({
                 className={`${WRAP} max-sm:min-h-11`}
                 onClick={() => (target.live ? close() : use(target))}
               >
-                {target.only ? `Use ${target.pick.title} and its parallels` : `Use ${target.pick.title}`}
+                Use {target.pick.title}
               </NeonButton>
               {target.only && (
                 <NeonButton variant="secondary" outline className={`${WRAP} max-sm:min-h-11`} onClick={() => use(target.only!)}>

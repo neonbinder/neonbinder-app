@@ -156,13 +156,14 @@ test(
     await expect(parallels).toBeInViewport();
     await expect(parallels).not.toHaveAttribute("aria-activedescendant");
     await expectAccessible(page, { label: "Add cards Set panel reopened on the insert's Parallels column" });
-    // "Use <insert> and its parallels" folds it on the insert as well.
+    // "Use <insert> and its parallels" folds it too, and the button says which of the two it is.
     await withParallels.click();
     await expect(cascade).toBeHidden();
-    await expect(insertSet).toHaveAttribute("aria-expanded", "false");
+    const bothSet = page.getByRole("button", { name: `Set: ${INSERT_TITLE} and its parallels`, exact: true });
+    await expect(bothSet).toHaveAttribute("aria-expanded", "false");
 
     // ── A leaf pick (the parallel) folds the panel at once ──
-    await insertSet.click();
+    await bothSet.click();
     await expect(parallels).toBeFocused();
     await page.keyboard.type(PARALLEL);
     await expect(parallels).toHaveAttribute("aria-activedescendant", /.+/);

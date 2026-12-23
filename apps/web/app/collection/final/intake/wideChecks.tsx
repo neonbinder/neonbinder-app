@@ -90,7 +90,8 @@ export function CheckActions({
       });
     };
   };
-  const canRetry = row.checkState === "failed" || row.checkState === "capped" || row.versionReason === "lookupFailed";
+  // The server says whether Try again would be taken (tries left included).
+  const { canRetry } = row;
   if (!canRetry && !row.lookWider) return null;
   const ask = (check: typeof retry) => {
     if (busy.current) return;
@@ -199,6 +200,7 @@ function VersionPicker({
   const needle = typed.trim().toLowerCase();
   const items = (versions ?? []).filter((v) => v.label.toLowerCase().includes(needle));
   const engaged = moved || needle !== "";
+  const hintId = useId();
   return (
     <div
       ref={box}
@@ -226,6 +228,7 @@ function VersionPicker({
           onPick(v);
         }}
         holdEnter={guardEnter ? () => !engaged : undefined}
+        describedBy={guardEnter ? hintId : undefined}
         loading={versions === undefined && !failed}
         openOnEmpty
         hideWhenEmpty={failed}
@@ -233,6 +236,11 @@ function VersionPicker({
         inputClassName="text-ellipsis"
         emptyMessage="No version by that name"
       />
+      {guardEnter && (
+        <span id={hintId} className="sr-only">
+          Use the arrow keys, then Enter.
+        </span>
+      )}
       {failed && (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <p role="alert" className="m-0 text-xs text-ink">

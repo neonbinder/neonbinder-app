@@ -83,7 +83,10 @@ function targetOf(state: DrillState, anySport: boolean, wide: boolean): Target |
     return { key: pickKeyOf(pick)!, pick, live: false };
   };
   if (single && checklist && checklist.id === rowId) {
-    return checklist.hasChildren ? { ...scoped(single.pick.title), only: single } : { ...single, live: true };
+    // The wider pick reads apart from the one checklist: the same words the run's `pickTitle` carries.
+    return checklist.hasChildren
+      ? { ...scoped(`${single.pick.title} and its parallels`), only: single }
+      : { ...single, live: true };
   }
   if (state.pending) return null;
   const title = rowTitle(state, step);
@@ -306,7 +309,7 @@ export default function RealSetButton({
                 className={wide ? `${WRAP} max-sm:min-h-11` : "max-sm:min-h-11"}
                 onClick={() => (target.live ? close() : use(target))}
               >
-                {target.only ? `Use ${target.pick.title} and its parallels` : `Use ${target.pick.title}`}
+                Use {target.pick.title}
               </NeonButton>
               {target.only && (
                 <NeonButton variant="secondary" outline className={`${WRAP} max-sm:min-h-11`} onClick={() => use(target.only!)}>

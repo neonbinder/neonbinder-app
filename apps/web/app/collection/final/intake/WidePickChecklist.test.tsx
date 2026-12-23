@@ -235,6 +235,11 @@ describe("checklistName", () => {
     expect(checklistName({ set: setRef() as never, variant: BASE as never }).title).toBe("2031 Skyline Base");
     expect(checklistName({ set: setRef() as never, variant: GOLD as never }).title).toBe("2031 Skyline Gold Foil");
   });
+
+  it("takes the server's title when it sends one", () => {
+    const named = checklistName({ set: setRef() as never, variant: GOLD as never, title: "2031 Skyline Foil (Gold)" });
+    expect(named.title).toBe("2031 Skyline Foil (Gold)");
+  });
 });
 
 describe("WidePickChecklist on a box run", () => {
@@ -577,6 +582,12 @@ describe("WidePickChecklist on a binder run", () => {
     expect(screen.getByRole("list", { name: "Saved cards, 2031 Skyline Gold Foil" })).toBeTruthy();
     // No stock filter on a binder run.
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
+  });
+
+  it("heads a checklist with the title its saved card carries", async () => {
+    give("savedRunCards", [{ ...binderCard("c1", "1", "Sam Sample"), title: "2031 Skyline Flagship" }]);
+    await show("binder");
+    expect(screen.getByRole("list", { name: "Saved cards, 2031 Skyline Flagship" })).toBeTruthy();
   });
 
   it("loading, then empty, then a count that is plain text", async () => {

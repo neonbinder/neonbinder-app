@@ -132,6 +132,15 @@ describe("RealSetButton (NEO-939)", () => {
     expect(onPick).toHaveBeenCalledWith({ variantId: "insert1", title: "2001 Acme Gold" });
   });
 
+  it("names the wider of the two apart from the one checklist", () => {
+    const { onPick } = show({ restore: { drill: { ...EMPTY_DRILL, sport: "sport1", variant: "insert1" }, anySport: false } });
+    press("Use 2001 Acme Gold and its parallels");
+    expect(onPick).toHaveBeenCalledWith({
+      scope: { kind: "row", rowId: "insert1" },
+      title: "2001 Acme Gold and its parallels",
+    });
+  });
+
   it("uses everything from Any sport", () => {
     const { onPick } = show();
     press("Any sport");

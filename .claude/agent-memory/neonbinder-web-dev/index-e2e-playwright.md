@@ -32,3 +32,4 @@ Playwright and e2e-viewport behaviour, print and demo paths, screenshots and har
 - [Playwright finds role=img inside a button](reference_playwright_finds_role_img_inside_a_button.md) — wrap a CardFace in a labelled button; getByRole("img",{name}) still matches (no presentational pruning)
 - [Thermal sticker QR: whole printer dots](reference_thermal_print_sizes_in_whole_printer_dots.md) — 203 dpi: whole dots/module at EC Q, snap to a dot, caption type capped by strip (1.06em glyph reach); overlay same EC
 - [Intake layout check reuses a run](e2e-intake-layout-check-reuses-an-existing-run.md) — run-start limit: open a "Recent runs" run for visual checks, don't start another
+- [Intake specs share an hourly run budget](reference_intake_specs_share_an_hourly_run_budget.md) — count recent placeholderJobs before rerunning photo-drop specs

@@ -86,7 +86,10 @@ describe("the demo's set pick at every level (NEO-939)", () => {
     expect(screen.queryByRole("button", { name: /^Save \d+ Likely Base$/ })).toBeNull();
 
     await press(button(`Set: ${AUTOS}`));
+    // Back on the insert it was given alone: nothing has moved off the run's pick.
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
     await press(button(`Use ${AUTOS} and its parallels`));
+    expect(button(`Set: ${AUTOS} and its parallels`)).toBeTruthy();
     expect(button("Save 0 Likely Base")).toBeTruthy();
   });
 });

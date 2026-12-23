@@ -77,13 +77,13 @@ export interface ChecklistName {
   order: readonly [string, string, string, string, number];
 }
 
-export function checklistName({ set, variant }: Pick<StockEntry, "set" | "variant">): ChecklistName {
+export function checklistName({ set, variant, title }: Pick<StockEntry, "set" | "variant" | "title">): ChecklistName {
   const words = variantWords({ ...variant, insertName: variant.insert?.name ?? null });
   const sport = set.sport?.name ?? "";
   const brand = set.manufacturerBrandUnknown ? "" : (set.manufacturer?.name ?? "");
   return {
-    // The server's tile title (`cardTitle`) names Base too.
-    title: `${setLabel(set)} ${variantLabel(words)}`,
+    // The server's own title, as a matched tile names it; built here only when it sends none.
+    title: title ?? `${setLabel(set)} ${variantLabel(words)}`,
     where: [sport, brand].filter(Boolean).join(", "),
     order: [sport, set.season, brand, set.name, KIND_ORDER[words.kind]],
   };
@@ -961,7 +961,7 @@ function SavedCards({
           // The binder the run files into: a line in another one is not this list's.
           return [{ card: row.card, copies: held.filter((copy) => copy.homeId === homeId) }];
         });
-        return { variantId, name: checklistName({ set: set!, variant: variant! }), rows };
+        return { variantId, name: checklistName({ set: set!, variant: variant!, title: results[0].title }), rows };
       })
       .filter((group) => group.rows.length > 0)
       .sort((a, b) => compareChecklists(a.name, b.name));

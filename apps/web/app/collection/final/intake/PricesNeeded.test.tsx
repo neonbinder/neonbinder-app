@@ -215,6 +215,42 @@ describe("PricesNeeded", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("saving one price leaves the others' shared reason, counting what still didn't save", async () => {
+    const refusal = () => Object.assign(new Error("x"), { data: { message: "Try again in a minute." } });
+    write.set = vi.fn(async () => {
+      throw refusal();
+    });
+    render(ui());
+    type("2031 Alpha Base", "0.25");
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Didn't save 3 prices: Try again in a minute."));
+
+    write.set = set;
+    fireEvent.click(button("Save price for 2031 Alpha Base"));
+    await waitFor(() => expect(screen.getByText("Priced at $0.25")).toBeTruthy());
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Didn't save 2 prices: Try again in a minute.");
+    for (const name of ["2031 Beta Base", "2031 Cargo Base"]) {
+      expect(field(name).getAttribute("aria-describedby")).toBe(alert.id);
+    }
+
+    write.set = vi.fn(async () => {
+      throw refusal();
+    });
+    // Failing again for the same reason, it joins the others: said once.
+    fireEvent.click(button("Save price for 2031 Beta Base"));
+    await waitFor(() => expect(write.set).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["Didn't save 2 prices: Try again in a minute."]));
+    type("2031 Beta Base", "0.3");
+    expect(screen.getByRole("alert").textContent).toBe("Didn't save 1 price: Try again in a minute.");
+  });
+
+  it("names a checklist by the server's title when it sends one", () => {
+    feed.results = [{ ...needed("v-a", "Alpha", 1), title: "2031 Alpha Base Set" }];
+    render(ui());
+    expect(screen.getByRole("textbox", { name: "Common price for 2031 Alpha Base Set" })).toBeTruthy();
+  });
+
   it("the long button can wrap", () => {
     render(ui());
     const all = button("Use this price for all of these, from 2031 Alpha Base");

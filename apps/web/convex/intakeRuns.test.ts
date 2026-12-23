@@ -2563,6 +2563,19 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     const only = await titleOf(row(w.fx.goldId));
     expect(only).toMatchObject({ variantId: w.fx.goldId, variantName: "Gold Refractor" });
     expect(only?.scope).toBeUndefined();
+
+    // Once it has a row beneath, the same pick is it and its parallels, and reads apart from it alone.
+    await w.t.run(async (ctx) => {
+      const gold = (await ctx.db.get(w.fx.goldId))!;
+      const { _id, _creationTime, children: _children, ...rest } = gold;
+      await ctx.db.insert("selectorOptions", { ...rest, level: "parallel", parentId: w.fx.goldId, value: "Shimmer" });
+    });
+    // The single-checklist run above has matched its scans: match them again in the wider pick.
+    await w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, scope: row(w.fx.goldId), matched: "again" });
+    await drainScheduled(w.t);
+    expect((await titleOf(row(w.fx.goldId)))?.pickTitle).toBe("2024 Topps Chrome Gold Refractor and its parallels");
+    // A step with no cards of its own says nothing of parallels.
+    expect((await titleOf(row(w.fx.parallelsTypeId)))?.pickTitle).toBe("2024 Topps Chrome Parallels");
   });
 
   test("a wide box run starts with no common price; each save holds the saved card's", async () => {

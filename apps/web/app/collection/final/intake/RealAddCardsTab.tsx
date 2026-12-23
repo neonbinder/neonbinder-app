@@ -595,7 +595,7 @@ function AddCardsScreen({
       ? null
       : runNotice(job, noticePhotos);
 
-  const matches = useRunMatches(run && (!notice?.hideWorkspace || (!!run.scope && !run.variantId)) ? run : null);
+  const { matches, savedArrived } = useRunMatches(run && (!notice?.hideWorkspace || (!!run.scope && !run.variantId)) ? run : null);
   const savedRows = useSavedRows(matches);
 
   // NEO-370, NEO-452 — the gate, on what the run (or the setup) will give its cards.
@@ -1570,8 +1570,8 @@ function AddCardsScreen({
         {run && targetWide && (
           <>
             {run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
-            {/* Not before the rows are read: every saved one would look newly saved. */}
-            {matches !== undefined && (
+            {/* Not before this pick's rows are read: every saved one would look newly saved. */}
+            {matches !== undefined && savedArrived && (
               <WidePickChecklist
                 key={`${run._id}:${targetKey}`}
                 runId={run._id}
@@ -1934,6 +1934,8 @@ interface HeldMatches {
   cards: ReadonlyMap<string, CardEntry>;
   /** What the screen draws; undefined while the first read is on its way. */
   list: IntakeMatchRow[] | undefined;
+  /** NEO-939: a wide pick's rows have arrived with every saved pair's cards (the panel may mount). */
+  arrived: boolean;
 }
 
 const NO_CARD_IDS: readonly Id<"cardChecklist">[] = [];
@@ -1946,6 +1948,7 @@ const NO_MATCHES: HeldMatches = {
   answers: {},
   cards: new Map(),
   list: undefined,
+  arrived: false,
 };
 
 const sameAnswers = (a: CardAnswers, b: CardAnswers) =>
@@ -1957,7 +1960,7 @@ const sameAnswers = (a: CardAnswers, b: CardAnswers) =>
  * the cards are read apart (`intakeMatchCards`), a hundred at a time from a list
  * of ids that only grows, so a verdict never shifts the earlier reads.
  */
-function useRunMatches(run: RunSummary | null): IntakeMatchRow[] | undefined {
+function useRunMatches(run: RunSummary | null): { matches: IntakeMatchRow[] | undefined; savedArrived: boolean } {
   const runId = run?._id ?? null;
   const wide = !!run?.scope && !run.variantId;
   const homeId = run?.homeId;
@@ -1987,7 +1990,7 @@ function useRunMatches(run: RunSummary | null): IntakeMatchRow[] | undefined {
     held.rows === rows &&
     sameAnswers(held.answers, answers)
   ) {
-    return held.list;
+    return { matches: held.list, savedArrived: held.arrived };
   }
   const before = held.runId === runId ? held : NO_MATCHES;
   // A chunk that just grew has no answer yet: its cards stay as last described.
@@ -2008,8 +2011,14 @@ function useRunMatches(run: RunSummary | null): IntakeMatchRow[] | undefined {
     const joined = joinWideRows(rows, cards, homeId, before.list);
     list = before.list === undefined && !joined.complete ? undefined : joined.rows;
   }
-  setHeld({ runId, wide, homeId, single, rows, answers, cards, list });
-  return list;
+  // Every saved pair's cards are described, so each names its checklist. It stays true: a
+  // pair saved afterwards is news to the panel, never a reason to take it down.
+  const arrived =
+    wide &&
+    ((before.wide && before.arrived) ||
+      (!!rows && seenCardIds(NO_CARD_IDS, rows.filter((r) => r.savedAt !== undefined)).every((id) => cards.has(id))));
+  setHeld({ runId, wide, homeId, single, rows, answers, cards, list, arrived });
+  return { matches: list, savedArrived: arrived };
 }
 
 /** NEO-939 — the run's saved rows for the wide checklist panel: the same array until one of them changes. */
@@ -3976,7 +3985,7 @@ function ReviewTile({
           disabled={!canSave}
           held={serials.shown(row).trim() !== ""}
           onEnter={onSaved}
-          describedBy={titleId}
+          describedBy={row.cardPending ? `${titleId} ${reasonId}` : titleId}
         />
       </div>
       {/* Under Save, so the top card's Save stays put when the answer lands. */}
@@ -4204,6 +4213,8 @@ function CountField({
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const shown = held ? String(row.haveHere + 1) : (draft ?? String(actions.count(row)));
+  /** NEO-939: the card is still loading. Held with aria-disabled, as Save is, so focus stays. */
+  const pending = !!row.cardPending;
   return (
     <div className="flex items-center gap-2 text-sm">
       <label htmlFor={id} className="whitespace-nowrap text-ink-3">
@@ -4215,13 +4226,15 @@ function CountField({
         {...{ [QTY_ATTR]: row.pairId }}
         inputMode="numeric"
         value={shown}
-        disabled={disabled}
-        readOnly={held}
-        aria-disabled={held || undefined}
+        disabled={disabled && !pending}
+        readOnly={held || pending}
+        aria-disabled={pending || undefined}
         onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
+            // Said why, and the keyboard stays on this card.
+            if (pending) return void actions.save(row);
             const n = Number.parseInt(shown, 10);
             let went = true;
             if (held) {
@@ -4248,7 +4261,7 @@ function CountField({
           if (Number.isFinite(n)) actions.setCount(row, n);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
+        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
         aria-describedby={[describedBy, `${id}-hint`, held ? `${id}-one` : null].filter(Boolean).join(" ")}
         aria-keyshortcuts="Enter"
       />
@@ -4374,6 +4387,9 @@ function Drawer({
   serials: Serials;
 }) {
   const [searching, setSearching] = useState(false);
+  const pendingId = useId();
+  /** NEO-939: Count and Save are heard with why, as the tile's are, while the card loads. */
+  const pendingDescribedBy = !canSave && row.cardPending ? pendingId : undefined;
   const band = bandOfRow(row);
   const why = rowReason(row, read, wide);
   const checking = wide && !row.byUser && band === "check";
@@ -4484,6 +4500,7 @@ function Drawer({
           disabled={!canSave}
           held={serials.shown(row).trim() !== ""}
           onEnter={() => onMoveOn(() => {})}
+          describedBy={pendingDescribedBy}
         />
         {price && (
           <PriceInput
@@ -4512,6 +4529,7 @@ function Drawer({
           variant="primary"
           className="max-sm:min-h-11 sm:min-h-8"
           aria-disabled={!canSave}
+          aria-describedby={pendingDescribedBy}
           onClick={() => {
             if (!canSave) return void actions.save(row);
             if (actions.save(row)) onMoveOn(() => {});
@@ -4519,6 +4537,11 @@ function Drawer({
         >
           Save this card
         </NeonButton>
+        {pendingDescribedBy && (
+          <span id={pendingId} className="sr-only">
+            {whyNotSave(row)}
+          </span>
+        )}
       </div>
       <FitsRow
         label={cardLabel(row.card)}
