@@ -117,6 +117,22 @@ describe("MobileNav count badges (NEO-720)", () => {
     expect(screen.getByRole("link", { name: "Inventory" }).getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("lists Catalog right above Admin for an admin, in lime, with no count (NEO-944)", () => {
+    role = "admin";
+    openWith({ requests: { unread: 0, more: false }, crew: { unread: 3, more: false } });
+    const rows = screen.getAllByRole("link").map((row) => row.getAttribute("href"));
+    expect(rows.indexOf("/catalog")).toBe(rows.indexOf("/admin") - 1);
+    const catalog = screen.getByRole("link", { name: "Catalog" });
+    expect(catalog.className).toContain("tab-hue-lime");
+    expect(catalog.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("lists no Catalog row to a non-admin (NEO-944)", () => {
+    role = undefined;
+    openWith({ crew: { unread: 4, more: false } });
+    expect(screen.queryByRole("link", { name: "Catalog" })).toBeNull();
+  });
+
   it("lists no Admin row to a non-admin, whatever crew count it is handed", () => {
     role = undefined;
     openWith({ crew: { unread: 4, more: false } });

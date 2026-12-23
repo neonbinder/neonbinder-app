@@ -1,5 +1,5 @@
 /**
- * NEO-780 — the Sets to Build page (/admin/sets-to-build): one row per set
+ * NEO-780 — the Sets to Build page (/catalog/sets-to-build): one row per set
  * with the one link its Base calls for, "357" exact, "357+" only when the walk
  * stopped early. Its h2 is always drawn; an empty list and a failed read each
  * get one short line, and the read is still out or not for an admin gets none.
@@ -67,11 +67,11 @@ describe("the Sets to Build page", () => {
     expect(screen.getByText("Football")).toBeTruthy();
 
     const setUp = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
-    expect(setUp.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build");
+    expect(setUp.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=s1&from=sets-to-build");
     expect(setUp.textContent).toBe("Set up");
 
     const sync = await screen.findByRole("link", { name: "Sync 2026 Prizm Draft Picks" });
-    expect(sync.getAttribute("href")).toBe("/admin/set-builder?set=s2");
+    expect(sync.getAttribute("href")).toBe("/catalog/set-builder?set=s2");
     expect(sync.textContent).toBe("Sync");
   });
 
@@ -132,7 +132,7 @@ describe("the Sets to Build page", () => {
     expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
-    expect(link.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build");
+    expect(link.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=s1&from=sets-to-build");
   });
 
   it("falls back to the Sync link for a row whose door read fails, and warns to the console", async () => {
@@ -140,7 +140,7 @@ describe("the Sets to Build page", () => {
     answer(list(), { s1: new Error("boom"), s2: "sync" });
     draw();
     const sync = await screen.findByRole("link", { name: "Sync 2026 Topps Chrome" });
-    expect(sync.getAttribute("href")).toBe("/admin/set-builder?set=s1");
+    expect(sync.getAttribute("href")).toBe("/catalog/set-builder?set=s1");
     expect(screen.queryByRole("link", { name: /^Set up/ })).toBeNull();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
@@ -258,7 +258,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("offers All sports then each sport, and starts on All sports with an unfiltered read", async () => {
     answer(list({ sports: SPORTS }));
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     const el = await select();
     expect(Array.from(el.options).map((o) => [o.value, o.textContent])).toEqual([
       ["", "All sports"],
@@ -271,25 +271,25 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("draws no select until an answer has named the sports", () => {
     mocks.query.mockReturnValue(new Promise(() => {}));
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("reads the sport from the URL, selects it, and asks for that sport only", async () => {
     answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
-    drawAt("/admin/sets-to-build?sport=sp-bb");
+    drawAt("/catalog/sets-to-build?sport=sp-bb");
     expect((await select()).value).toBe("sp-bb");
     expect(await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" })).toBeTruthy();
     expect(screen.queryByText("2026 Prizm Draft Picks")).toBeNull();
     expect(listReads().map(([, args]) => args)).toEqual([{ sportId: "sp-bb" }]);
-    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+    expect(where()).toBe("/catalog/sets-to-build?sport=sp-bb");
   });
 
   it("carries the chosen sport into the Set up link, and only the Set up link (NEO-872)", async () => {
     answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
-    drawAt("/admin/sets-to-build?sport=sp-bb");
+    drawAt("/catalog/sets-to-build?sport=sp-bb");
     const setUp = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
-    expect(setUp.getAttribute("href")).toBe("/admin/set-builder/set-up?set=s1&from=sets-to-build&sport=sp-bb");
+    expect(setUp.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=s1&from=sets-to-build&sport=sp-bb");
   });
 
   it("choosing a sport writes ?sport=, re-reads for it, and keeps the select and the previous rows meanwhile", async () => {
@@ -298,11 +298,11 @@ describe("the Sport filter (NEO-791)", () => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sports: SPORTS }));
     });
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     const el = await select();
     await screen.findByText("2026 Prizm Draft Picks");
     fireEvent.change(el, { target: { value: "sp-bb" } });
-    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+    expect(where()).toBe("/catalog/sets-to-build?sport=sp-bb");
     await waitFor(() => expect(listReads()).toHaveLength(2));
     expect(listReads()[1][1]).toEqual({ sportId: "sp-bb" });
     // While the re-read is out the previous rows stay, dimmed and busy, and the select still has its options.
@@ -329,7 +329,7 @@ describe("the Sport filter (NEO-791)", () => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId === "sp-fb" ? Promise.reject(new Error("boom")) : Promise.resolve(list({ sports: SPORTS }));
     });
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     await screen.findByText("2026 Prizm Draft Picks");
     fireEvent.change(await select(), { target: { value: "sp-fb" } });
     expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
@@ -344,7 +344,7 @@ describe("the Sport filter (NEO-791)", () => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sets: [], total: 0, sports: SPORTS }));
     });
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     await screen.findByText("Nothing to build. Totally caught up.");
     fireEvent.change(await select(), { target: { value: "sp-bb" } });
     await waitFor(() => expect(listReads()).toHaveLength(2));
@@ -355,9 +355,9 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("choosing All sports drops the param and reads unfiltered again", async () => {
     answerBySport({ "sp-bb": BASEBALL }, list({ sports: SPORTS }));
-    drawAt("/admin/sets-to-build?sport=sp-bb");
+    drawAt("/catalog/sets-to-build?sport=sp-bb");
     fireEvent.change(await select(), { target: { value: "" } });
-    expect(where()).toBe("/admin/sets-to-build");
+    expect(where()).toBe("/catalog/sets-to-build");
     expect(await screen.findByText("2026 Prizm Draft Picks")).toBeTruthy();
   });
 
@@ -368,7 +368,7 @@ describe("the Sport filter (NEO-791)", () => {
       return <button onClick={() => navigate(-1)}>back</button>;
     }
     render(
-      <MemoryRouter initialEntries={["/admin/somewhere", "/admin/sets-to-build"]} initialIndex={1}>
+      <MemoryRouter initialEntries={["/admin/somewhere", "/catalog/sets-to-build"]} initialIndex={1}>
         <SetsToBuild />
         <Where />
         <Back />
@@ -376,18 +376,18 @@ describe("the Sport filter (NEO-791)", () => {
     );
     fireEvent.change(await select(), { target: { value: "sp-fb" } });
     fireEvent.change(await select(), { target: { value: "sp-bb" } });
-    expect(where()).toBe("/admin/sets-to-build?sport=sp-bb");
+    expect(where()).toBe("/catalog/sets-to-build?sport=sp-bb");
     fireEvent.click(screen.getByRole("button", { name: "back" }));
     expect(where()).toBe("/admin/somewhere");
   });
 
   it("keeps other query params when it writes and drops the sport", async () => {
     answer(list({ sports: SPORTS }));
-    drawAt("/admin/sets-to-build?foo=1");
+    drawAt("/catalog/sets-to-build?foo=1");
     fireEvent.change(await select(), { target: { value: "sp-bb" } });
-    expect(where()).toBe("/admin/sets-to-build?foo=1&sport=sp-bb");
+    expect(where()).toBe("/catalog/sets-to-build?foo=1&sport=sp-bb");
     fireEvent.change(await select(), { target: { value: "" } });
-    expect(where()).toBe("/admin/sets-to-build?foo=1");
+    expect(where()).toBe("/catalog/sets-to-build?foo=1");
   });
 
   it("strips an id the sports list does not carry, once the list is known, and reads unfiltered", async () => {
@@ -396,8 +396,8 @@ describe("the Sport filter (NEO-791)", () => {
         ? Promise.resolve(args.sportId ? list({ sets: [], total: 0, sports: SPORTS }) : list({ sports: SPORTS }))
         : Promise.resolve("setUp"),
     );
-    drawAt("/admin/sets-to-build?sport=gone");
-    await waitFor(() => expect(where()).toBe("/admin/sets-to-build"));
+    drawAt("/catalog/sets-to-build?sport=gone");
+    await waitFor(() => expect(where()).toBe("/catalog/sets-to-build"));
     expect((await select()).value).toBe("");
     expect(await screen.findByText("2026 Prizm Draft Picks")).toBeTruthy();
     expect(screen.queryByText(/Nothing to build in/)).toBeNull();
@@ -405,7 +405,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("names the sport in the empty line when a sport has nothing to build, and plainly for All sports", async () => {
     answerBySport({ "sp-fb": list({ sets: [], total: 0, sports: SPORTS }) }, list({ sets: [], total: 0, sports: SPORTS }));
-    drawAt("/admin/sets-to-build?sport=sp-fb");
+    drawAt("/catalog/sets-to-build?sport=sp-fb");
     expect((await screen.findByText("Nothing to build in Football. Totally caught up.")).getAttribute("role")).toBe("status");
     fireEvent.change(await select(), { target: { value: "" } });
     expect(await screen.findByText("Nothing to build. Totally caught up.")).toBeTruthy();
@@ -418,7 +418,7 @@ describe("the Sport filter (NEO-791)", () => {
       if (args.sportId === "sp-fb") return Promise.reject(new Error("boom"));
       return Promise.resolve(list({ sports: SPORTS }));
     });
-    drawAt("/admin/sets-to-build");
+    drawAt("/catalog/sets-to-build");
     const el = await select();
     fireEvent.change(el, { target: { value: "sp-fb" } });
     expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
@@ -430,7 +430,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("reads nothing, and draws no select, for a non-admin with a sport in the URL", () => {
     mocks.admin = false;
-    drawAt("/admin/sets-to-build?sport=sp-bb");
+    drawAt("/catalog/sets-to-build?sport=sp-bb");
     expect(mocks.query).not.toHaveBeenCalled();
     expect(screen.queryByRole("combobox")).toBeNull();
   });

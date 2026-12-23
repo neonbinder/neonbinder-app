@@ -21,7 +21,7 @@ import { useSetUpFacts } from "./set-up-facts";
 import type { SetUpStepProps } from "./step-types";
 
 /**
- * /admin/set-builder/set-up?set=<setId>&step=<key> — the Set Up wizard.
+ * /catalog/set-builder/set-up?set=<setId>&step=<key> — the Set Up wizard.
  *
  * NEO-681: a brand-new set, from its checklist to its built cards, in one
  * sitting. NEO-779: a set that already has cards a marketplace has not linked runs the same
@@ -34,8 +34,8 @@ import type { SetUpStepProps } from "./step-types";
  * every mark on the rail is read live from the set's own rows, or is where the
  * admin has been in this tab.
  *
- * A sub-page of the Set Builder, inside the Admin section like its other
- * pages: the app's header and nav, the Admin tabs with Set Builder lit, the
+ * A sub-page of the Set Builder, inside the Catalog section like its other
+ * pages: the app's header and nav, the Catalog tabs with Set Builder lit, the
  * wizard as the page's content. The credentials gate is the Set Builder's own.
  */
 
@@ -107,7 +107,7 @@ function Notice({ children }: { children: string }) {
     <div className="max-w-xl space-y-4 text-sm text-ink-2">
       <p>{children}</p>
       <Link
-        to="/admin/set-builder"
+        to="/catalog/set-builder"
         className="-ml-2.5 inline-block rounded-md px-2.5 py-1 font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
       >
         Back to the Set Builder

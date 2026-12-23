@@ -1,10 +1,10 @@
 /**
- * NEO-155 — the Admin section's nav and hub.
+ * NEO-155, NEO-944 — the Catalog and Admin sections' navs and hubs.
  *
- * Same reasoning as print-layout.test.tsx: no Maestro flow exercises this nav.
- * The ~48 set-selector flows deep-link straight to the tool by URL, so nothing
- * else would catch the nav losing a link, forgetting to mark the current tool,
- * or the hub and the sub-tabs drifting out of sync.
+ * Same reasoning as print-layout.test.tsx: no flow walks every sub-tab. The
+ * set-builder flows deep-link straight to the tool by URL, so nothing else
+ * would catch a nav losing a link, forgetting to mark the current tool, or a
+ * hub and its sub-tabs drifting out of sync.
  *
  * `aria-current="page"` is the assertion that matters — it is the only thing
  * telling a screen reader user which tool they are on; the colour change
@@ -18,13 +18,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The hub and layout render without Convex, but the Teams page underneath
 // needs a provider. These cases stub the sub-routes, so the mock only has to
 // satisfy imports.
-const openCounts = vi.hoisted(() => ({ answer: undefined as { open: number; more: boolean } | undefined }));
+const openCounts = vi.hoisted(() => ({
+  answer: undefined as { open: number; more: boolean } | undefined,
+  asked: [] as string[],
+}));
 
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-  // NEO-916: the one query the layout itself reads, the open-request count behind the pink bubble.
-  useQuery: (ref: never) => (getFunctionName(ref) === "requests:crewOpenCounts" ? openCounts.answer : undefined),
+  // NEO-916: the one query the Admin layout itself reads, the open-request count behind the pink bubble.
+  useQuery: (ref: never) => {
+    openCounts.asked.push(getFunctionName(ref));
+    return getFunctionName(ref) === "requests:crewOpenCounts" ? openCounts.answer : undefined;
+  },
   useMutation: () => vi.fn(),
   useAction: () => vi.fn(),
   // The hub's "Sets to build" reads once through the client; here it never answers.
@@ -34,167 +40,159 @@ vi.mock("convex/react", async () => {
 
 vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: true, isLoaded: true }) }));
 
-import AdminSectionLayout from "./admin-section-layout";
+import AdminSectionLayout, { CatalogSectionLayout } from "./admin-section-layout";
 import AdminHub from "@/app/admin/page";
+import CatalogHub from "@/app/catalog/page";
+
+const CATALOG_TOOLS = [
+  // NEO-780 — first, with the Set Builder it leads to right after it.
+  ["Sets to Build", "/catalog/sets-to-build"],
+  ["Set Builder", "/catalog/set-builder"],
+  ["Players", "/catalog/players"],
+  ["Teams", "/catalog/teams"],
+  // NEO-254 — a lens on team rows, so it sits with Teams rather than
+  // further up the pyramid.
+  ["Franchises", "/catalog/franchises"],
+  ["Leagues", "/catalog/leagues"],
+  // NEO-743.
+  ["Tags", "/catalog/tags"],
+  // NEO-856.
+  ["Caption Words", "/catalog/caption-words"],
+];
+
+const ADMIN_TOOLS = [
+  // NEO-361.
+  ["Collector Requests", "/admin/card-requests"],
+  // NEO-370.
+  ["Sync Status", "/admin/sync-status"],
+  ["Pipeline Runs", "/admin/pipeline-runs"],
+];
 
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
+        <Route path="/catalog" element={<CatalogSectionLayout />}>
+          <Route index element={<CatalogHub />} />
+          {CATALOG_TOOLS.map(([label, to]) => (
+            <Route key={to} path={to} element={<div>{label} tool</div>} />
+          ))}
+        </Route>
         <Route path="/admin" element={<AdminSectionLayout />}>
           <Route index element={<AdminHub />} />
-          <Route path="set-builder" element={<div>set builder tool</div>} />
-          <Route path="sets-to-build" element={<div>sets to build tool</div>} />
-          <Route path="players" element={<div>players tool</div>} />
-          <Route path="teams" element={<div>teams tool</div>} />
-          <Route path="leagues" element={<div>leagues tool</div>} />
-          <Route path="tags" element={<div>tags tool</div>} />
-          <Route path="caption-words" element={<div>caption words tool</div>} />
-          <Route path="pipeline-runs" element={<div>pipeline runs tool</div>} />
-          <Route path="card-requests" element={<div>card requests tool</div>} />
-          <Route path="sync-status" element={<div>sync status tool</div>} />
+          {ADMIN_TOOLS.map(([label, to]) => (
+            <Route key={to} path={to} element={<div>{label} tool</div>} />
+          ))}
         </Route>
       </Routes>
     </MemoryRouter>,
   );
 }
 
-describe("AdminSectionLayout", () => {
-  beforeEach(() => {
-    openCounts.answer = undefined;
+const SECTIONS = [
+  { root: "/catalog", title: "Catalog", nav: "Catalog sections", tools: CATALOG_TOOLS, lit: "text-neon-lime-text" },
+  { root: "/admin", title: "Admin", nav: "Admin sections", tools: ADMIN_TOOLS, lit: "text-neon-orange-text" },
+];
+
+const links = (nav: HTMLElement) =>
+  Array.from(nav.querySelectorAll("a")).map((a) => [a.textContent, a.getAttribute("href")]);
+
+beforeEach(() => {
+  openCounts.answer = undefined;
+  openCounts.asked = [];
+});
+
+describe.each(SECTIONS)("the $title section", ({ root, title, nav: navName, tools, lit }) => {
+  it("links to its own tools, in order", () => {
+    renderAt(root);
+    expect(links(screen.getByRole("navigation", { name: navName }))).toEqual(tools);
   });
 
-  it("links to every tool", () => {
-    renderAt("/admin");
-    const nav = screen.getByRole("navigation", { name: "Admin sections" });
-    expect(
-      Array.from(nav.querySelectorAll("a")).map((a) => [
-        a.textContent,
-        a.getAttribute("href"),
-      ]),
-    ).toEqual([
-      // NEO-780 — first, with the Set Builder it leads to right after it.
-      ["Sets to Build", "/admin/sets-to-build"],
-      ["Set Builder", "/admin/set-builder"],
-      ["Players", "/admin/players"],
-      ["Teams", "/admin/teams"],
-      // NEO-254 — a lens on team rows, so it sits with Teams rather than
-      // further up the pyramid.
-      ["Franchises", "/admin/franchises"],
-      ["Leagues", "/admin/leagues"],
-      // NEO-743.
-      ["Tags", "/admin/tags"],
-      // NEO-856.
-      ["Caption Words", "/admin/caption-words"],
-      ["Pipeline Runs", "/admin/pipeline-runs"],
-      // NEO-361.
-      ["Collector Requests", "/admin/card-requests"],
-      // NEO-370.
-      ["Sync Status", "/admin/sync-status"],
-    ]);
-  });
-
-  it.each([
-    ["/admin/set-builder", "Set Builder"],
-    ["/admin/sets-to-build", "Sets to Build"],
-    ["/admin/players", "Players"],
-    ["/admin/teams", "Teams"],
-    ["/admin/leagues", "Leagues"],
-    ["/admin/tags", "Tags"],
-    ["/admin/caption-words", "Caption Words"],
-    ["/admin/pipeline-runs", "Pipeline Runs"],
-    ["/admin/card-requests", "Collector Requests"],
-    ["/admin/sync-status", "Sync Status"],
-  ])("marks %s as the current page", (path, label) => {
+  it.each(tools)("marks %s as the current page, lit in the section's hue", (label, path) => {
     renderAt(path);
-    const nav = screen.getByRole("navigation", { name: "Admin sections" });
-    expect(
-      screen.getByRole("link", { name: label }).getAttribute("aria-current"),
-    ).toBe("page");
+    const nav = screen.getByRole("navigation", { name: navName });
+    const link = screen.getByRole("link", { name: label });
+    expect(link.getAttribute("aria-current")).toBe("page");
+    expect(link.className).toContain(lit);
     // Exactly one — two current tools is as wrong as none.
     expect(nav.querySelectorAll("[aria-current='page']").length).toBe(1);
-  });
-
-  describe("the pink count on Collector Requests (NEO-916)", () => {
-    const requestsLink = () => screen.getByRole("link", { name: "Collector Requests" });
-
-    it("shows nothing while the count loads and at zero", () => {
-      renderAt("/admin/set-builder");
-      expect(requestsLink().querySelector(".tab-count")).toBeNull();
-      expect(requestsLink().hasAttribute("aria-describedby")).toBe(false);
-      cleanup();
-      openCounts.answer = { open: 0, more: false };
-      renderAt("/admin/set-builder");
-      expect(requestsLink().querySelector(".tab-count")).toBeNull();
-    });
-
-    it.each([
-      [{ open: 7, more: false }, "7"],
-      [{ open: 99, more: true }, "99+"],
-    ])("shows %j as %s, pink, with the word open as its description and the link's name unchanged", (answer, text) => {
-      openCounts.answer = answer;
-      renderAt("/admin/set-builder");
-      const link = requestsLink();
-      const badge = link.querySelector(".tab-count");
-      expect(badge?.classList.contains("tab-count-pink")).toBe(true);
-      expect(badge?.textContent).toBe(`${text} open`);
-      expect(badge?.getAttribute("aria-hidden")).toBe("true");
-      // The name is the label alone; the count is the description.
-      expect(screen.getByRole("link", { name: "Collector Requests" })).toBe(link);
-      expect(link.getAttribute("aria-describedby")).toBe(badge?.id);
-    });
-
-    it("sits on the tab whether it is the current page or not, and on no other tab", () => {
-      openCounts.answer = { open: 3, more: false };
-      renderAt("/admin/card-requests");
-      expect(requestsLink().getAttribute("aria-current")).toBe("page");
-      expect(requestsLink().querySelector(".tab-count")).not.toBeNull();
-      expect(screen.getByRole("navigation", { name: "Admin sections" }).querySelectorAll(".tab-count")).toHaveLength(1);
-    });
+    expect(screen.queryByText(`${label} tool`)).not.toBeNull();
   });
 
   it("heads the section with the one h1 on the page", () => {
-    renderAt("/admin/set-builder");
-    const h1s = screen.getAllByRole("heading", { level: 1 });
-    expect(h1s.map((h) => h.textContent)).toEqual(["Admin"]);
+    renderAt(tools[0][1]);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([title]);
   });
 
-  it("renders only the active tool", () => {
-    renderAt("/admin/set-builder");
-    expect(screen.queryByText("set builder tool")).not.toBeNull();
-    expect(screen.queryByText("teams tool")).toBeNull();
+  /**
+   * The hub cards and the sub-tabs are both driven by one array. A tool added
+   * to it with no entry in ToolHub's TOOL_DETAILS map is skipped by the hub,
+   * which is what this catches.
+   */
+  it("gives every tool of the section a card, and no other", () => {
+    renderAt(root);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(
+      tools.map(([label]) => label),
+    );
   });
 });
 
-describe("AdminHub", () => {
-  /**
-   * The hub cards and the sub-tabs are both driven by SECTIONS. A tool added to
-   * one and missing from the other is the failure this catches — the hub skips
-   * any section with no entry in its own TOOL_DETAILS map, so a new section
-   * would silently not appear.
-   */
-  it("gives every section a card", () => {
-    renderAt("/admin");
-    const nav = screen.getByRole("navigation", { name: "Admin sections" });
-    const navLabels = Array.from(nav.querySelectorAll("a")).map(
-      (a) => a.textContent,
-    );
-    const cardLabels = screen
-      .getAllByRole("heading", { level: 2 })
-      .map((h) => h.textContent);
-    expect(cardLabels).toEqual(navLabels);
+describe("the pink count on Collector Requests (NEO-916)", () => {
+  const requestsLink = () => screen.getByRole("link", { name: "Collector Requests" });
+
+  it("shows nothing while the count loads and at zero", () => {
+    renderAt("/admin/sync-status");
+    expect(requestsLink().querySelector(".tab-count")).toBeNull();
+    expect(requestsLink().hasAttribute("aria-describedby")).toBe(false);
+    cleanup();
+    openCounts.answer = { open: 0, more: false };
+    renderAt("/admin/sync-status");
+    expect(requestsLink().querySelector(".tab-count")).toBeNull();
   });
 
+  it.each([
+    [{ open: 7, more: false }, "7"],
+    [{ open: 99, more: true }, "99+"],
+  ])("shows %j as %s, pink, with the word open as its description and the link's name unchanged", (answer, text) => {
+    openCounts.answer = answer;
+    renderAt("/admin/sync-status");
+    const link = requestsLink();
+    const badge = link.querySelector(".tab-count");
+    expect(badge?.classList.contains("tab-count-pink")).toBe(true);
+    expect(badge?.textContent).toBe(`${text} open`);
+    expect(badge?.getAttribute("aria-hidden")).toBe("true");
+    // The name is the label alone; the count is the description.
+    expect(screen.getByRole("link", { name: "Collector Requests" })).toBe(link);
+    expect(link.getAttribute("aria-describedby")).toBe(badge?.id);
+  });
+
+  it("sits on the tab whether it is the current page or not, and on no other tab", () => {
+    openCounts.answer = { open: 3, more: false };
+    renderAt("/admin/card-requests");
+    expect(requestsLink().getAttribute("aria-current")).toBe("page");
+    expect(requestsLink().querySelector(".tab-count")).not.toBeNull();
+    expect(screen.getByRole("navigation", { name: "Admin sections" }).querySelectorAll(".tab-count")).toHaveLength(1);
+  });
+
+  it("is not on Catalog, which never reads it (NEO-944)", () => {
+    openCounts.answer = { open: 3, more: false };
+    renderAt("/catalog/players");
+    expect(document.querySelector(".tab-count")).toBeNull();
+    expect(openCounts.asked).not.toContain("requests:crewOpenCounts");
+  });
+});
+
+describe("the hubs", () => {
   it("no longer carries the sets list itself (NEO-780 moved it to its own tab)", () => {
-    renderAt("/admin");
+    renderAt("/catalog");
     // Only the card's own h2, never the page's heading with a count.
     expect(screen.getAllByRole("heading", { name: /^Sets to Build/, level: 2 })).toHaveLength(1);
     expect(screen.queryByText(/Nothing to build/)).toBeNull();
     expect(screen.queryByRole("link", { name: /^Set up / })).toBeNull();
   });
 
-  it("describes what each tool does", () => {
-    renderAt("/admin");
+  it("describes what each catalog tool does", () => {
+    renderAt("/catalog");
     // The reason the hub exists rather than redirecting to the first tool: the
     // sub-tab strip is names only, with no room to say what a tool is for.
     expect(screen.getByText(/Build set parameters/i)).toBeTruthy();
@@ -204,7 +202,7 @@ describe("AdminHub", () => {
     expect(screen.getByText(/Search every player we know/i)).toBeTruthy();
     expect(screen.getByText(/Resolve team colors/i)).toBeTruthy();
     // NEO-240. Its own sentence, deliberately sharing no opening words with
-    // the Set Builder's or the Teams card's: the admin-section-navigation E2E
+    // the Set Builder's or the Teams card's: the section-navigation E2E
     // flow matches these descriptions, and two cards that begin alike make a
     // `assertVisible` ambiguous.
     expect(screen.getByText(/Name the leagues teams play in/i)).toBeTruthy();

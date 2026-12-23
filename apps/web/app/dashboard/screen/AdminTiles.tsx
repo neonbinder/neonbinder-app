@@ -16,10 +16,10 @@ const HEADING_ID = "cb-admin-todo-heading";
  * (NEO-853; it was an MLB sync section and a sets tile apart):
  *
  *   - Players and Teams (NEO-677): what the nightly MLB sync left to review on
- *     Admin → Players and Admin → Teams, each opening its screen with "Needs
+ *     Catalog → Players and Catalog → Teams, each opening its screen with "Needs
  *     review" on;
  *   - sets to build (NEO-780): how many sets are still to build, opening
- *     /admin/sets-to-build.
+ *     /catalog/sets-to-build.
  *
  * Only the tiles that exist are drawn, left to right in that order, and they
  * wrap onto another line only when they do not fit. A tile with nothing to do

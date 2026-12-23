@@ -1,7 +1,7 @@
 import SetsToBuild from "@/components/admin/SetsToBuild";
 
 /**
- * /admin/sets-to-build — Sets to Build (NEO-780).
+ * /catalog/sets-to-build — Sets to Build (NEO-780).
  *
  * This year's sets the marketplaces list that still need building, each with
  * the one link its Base calls for. The list is read once on mount.

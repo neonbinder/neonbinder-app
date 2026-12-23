@@ -28,8 +28,8 @@ function renderAt(url: string) {
           <Route path="/inventory" element={<p>page body</p>} />
           <Route path="/demo/inventory" element={<p>page body</p>} />
           <Route path="/collection" element={<p>page body</p>} />
-          <Route path="/admin/set-builder/set-up" element={<p>page body</p>} />
-          <Route path="/admin/set-builder" element={<p>page body</p>} />
+          <Route path="/catalog/set-builder/set-up" element={<p>page body</p>} />
+          <Route path="/catalog/set-builder" element={<p>page body</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -60,19 +60,19 @@ describe("BinderLayout's width", () => {
   });
 
   it("opens the Set Up wizard to the wide page, and keeps the Set Builder's own page at 6xl (NEO-681)", () => {
-    const wizard = renderAt("/admin/set-builder/set-up?set=abc&step=inserts");
+    const wizard = renderAt("/catalog/set-builder/set-up?set=abc&step=inserts");
     expect(wizard().className).toContain("max-w-[1600px]");
     cleanup();
-    const builder = renderAt("/admin/set-builder");
+    const builder = renderAt("/catalog/set-builder");
     expect(builder().className).toContain("max-w-6xl");
   });
 
   it("leaves the 208px scroll headroom off the Set Up wizard, whose card fills the screen, and on every other page (NEO-724)", () => {
     const headroom = () => document.querySelector("main > div[aria-hidden='true']");
-    renderAt("/admin/set-builder/set-up?set=abc&step=base");
+    renderAt("/catalog/set-builder/set-up?set=abc&step=base");
     expect(headroom()).toBeNull();
     cleanup();
-    renderAt("/admin/set-builder");
+    renderAt("/catalog/set-builder");
     expect(headroom()?.className).toContain("h-[208px]");
   });
 

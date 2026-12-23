@@ -918,7 +918,7 @@ describe("useDrillUrlState — a correction drops the trust it invalidates", () 
  * `tidy=first` with the first card); the real component has its own test.
  */
 describe("useDrillUrlState + useTidyWalkUrl — opening the Tidy Up walk (NEO-645)", () => {
-  const START = "/admin/set-builder?sport=s&year=y&brand=b&set=t&type=v";
+  const START = "/catalog/set-builder?sport=s&year=y&brand=b&set=t&type=v";
   const CARDS = ["c1", "c2"];
   const probe: { search: string; open: (() => void) | null; showCalls: string[] } = {
     search: "",

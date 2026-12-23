@@ -37,7 +37,7 @@ export interface SetUpFacts {
   baseMapped: boolean;
   /**
    * The Set Builder opened on this set's own drill path
-   * (`/admin/set-builder?sport=…&year=…&brand=…&set=…`), the address the
+   * (`/catalog/set-builder?sport=…&year=…&brand=…&set=…`), the address the
    * Set Builder itself writes; the bare Set Builder until the chain answers.
    */
   builderPath: string;
@@ -51,7 +51,7 @@ export function setBuilderPath(chain: ReadonlyArray<{ level: string; _id: string
     if (!row) break;
     path.push(row._id);
   }
-  return path.length === 0 ? "/admin/set-builder" : `/admin/set-builder?${serializeDrillPath(path).toString()}`;
+  return path.length === 0 ? "/catalog/set-builder" : `/catalog/set-builder?${serializeDrillPath(path).toString()}`;
 }
 
 /** "Set up 2026 Bowman Chrome": the year, unless the set's own name already opens with it. */

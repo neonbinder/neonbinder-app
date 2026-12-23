@@ -20,7 +20,7 @@ export const STEPS = [
 
 /** The wizard's own page: the one place the binder frame gives more than the 6xl column (the Pick List's precedent). */
 export function isSetUpPage(pathname: string): boolean {
-  return pathname === "/admin/set-builder/set-up";
+  return pathname === "/catalog/set-builder/set-up";
 }
 
 export type StepKey = (typeof STEPS)[number]["key"];
@@ -43,7 +43,7 @@ export const LINKING_CHECKLIST_SKIP = "Uses this set's cards";
  * is set), so Done can return there with the same filter. Both live in the URL and survive every step move
  * (`SET_UP_KEEP`). The wizard only ever returns to the one fixed path, never to anything the URL names.
  */
-export const SETS_TO_BUILD_PATH = "/admin/sets-to-build";
+export const SETS_TO_BUILD_PATH = "/catalog/sets-to-build";
 export const FROM_PARAM = "from";
 export const FROM_SETS_TO_BUILD = "sets-to-build";
 export const SPORT_PARAM = "sport";

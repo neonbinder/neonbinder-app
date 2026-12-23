@@ -20,7 +20,7 @@ import {
  * to be about the team. Two objects, one commit, no way to tell from the screen
  * which one a press was about.
  *
- * The other option on the table was to send the operator to `/admin/leagues`
+ * The other option on the table was to send the operator to `/catalog/leagues`
  * and bring them back. That loses the team draft — an unsaved name, colours and
  * era, gone on a navigation — so this is the modal instead: the decision is
  * finished before it is applied, and the draft behind it is never touched. On

@@ -4,6 +4,7 @@ import {
   HomeIcon,
   RectangleStackIcon,
   ArchiveBoxIcon,
+  BookOpenIcon,
   CameraIcon,
   ChatBubbleLeftRightIcon,
   PrinterIcon,
@@ -129,13 +130,20 @@ export const NAV_ITEMS: NavItem[] = [
     badge: "requests",
   },
   {
+    // NEO-944 — the tools that build the card catalogue: sets, players, teams
+    // and the words that describe them. Split out of Admin, whose eleven
+    // sub-tabs no longer fit one line.
+    label: "Catalog",
+    path: "/catalog",
+    icon: BookOpenIcon,
+    hueClass: "tab-hue-lime",
+    requiresAdmin: true,
+  },
+  {
     // NEO-155 — one tab for every admin tool. This was "Set Builder" →
     // /set-selector, and that page had become where anything admin-only
-    // landed (NEO-147's team colors worklist was the tipping point). Set
-    // Builder is now a section under /admin alongside Teams and NEO-170's
-    // Pipeline Runs (which sat top-level only until this section existed),
-    // with Players, Features and Leagues to follow. Same move as NEO-145
-    // made for /print.
+    // landed (NEO-147's team colors worklist was the tipping point). Same move
+    // as NEO-145 made for /print. NEO-944 left it the operations tools.
     label: "Admin",
     path: "/admin",
     icon: WrenchScrewdriverIcon,
@@ -183,6 +191,10 @@ export function useVisibleNavItems(): NavItem[] {
 // edit it in lockstep. Derived from the index, the list can change freely.
 const STAGGER_STEP_PX = 6;
 
+// The short-window classes, spelled out so Tailwind sees them.
+const TIGHT = { gap: "[@media(max-height:680px)]:gap-1", padding: "[@media(max-height:680px)]:py-2.5" };
+const TIGHT_LONG = { gap: "[@media(max-height:740px)]:gap-1", padding: "[@media(max-height:740px)]:py-2.5" };
+
 // Every tab is 170px wide; a resting tab is pushed 10px past the right edge
 // and the active one slides fully out, so it reads as 160 -> 170 without
 // animating `width` (a layout property, re-laid out every frame). Hover pulls
@@ -190,6 +202,8 @@ const STAGGER_STEP_PX = 6;
 //
 // NEO-931: on a short window (680px and under) the tabs tighten, so the whole
 // staircase stays on screen and off the header; each is still 44px tall.
+// NEO-944: a list of more than eight (an admin's nine) is taller, so it
+// tightens from 740px; a collector's seven keep the 680px line.
 //
 // Colours come from `.binder-tab` in app/theme.css, keyed on the hue class and
 // on the `aria-current` NavLink sets: dark lights the current tab with its
@@ -203,19 +217,30 @@ const STAGGER_STEP_PX = 6;
 export default function BinderTabs({ items: given, counts }: { items?: NavItem[]; counts?: NavCounts }) {
   const visible = useVisibleNavItems();
   const items = given ?? visible;
+  const tight = items.length > 8 ? TIGHT_LONG : TIGHT;
   return (
     <nav
       aria-label="Main"
-      className="fixed right-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col gap-2 [@media(max-height:680px)]:gap-1"
+      className={`fixed right-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col gap-2 ${tight.gap}`}
     >
       {items.map((item, index) => (
-        <Tab key={item.path} item={item} index={index} counts={counts} />
+        <Tab key={item.path} item={item} index={index} counts={counts} tight={tight.padding} />
       ))}
     </nav>
   );
 }
 
-function Tab({ item, index, counts }: { item: NavItem; index: number; counts: NavCounts | undefined }) {
+function Tab({
+  item,
+  index,
+  counts,
+  tight,
+}: {
+  item: NavItem;
+  index: number;
+  counts: NavCounts | undefined;
+  tight: string;
+}) {
   const badge = useNavBadge(item, counts);
   return (
     <NavLink
@@ -226,7 +251,7 @@ function Tab({ item, index, counts }: { item: NavItem; index: number; counts: Na
         `binder-tab ${item.hueClass} flex items-center gap-3 rounded-l-xl cursor-pointer
         transition-[transform,background-color,color,box-shadow] duration-200 ease-out
         motion-reduce:transition-colors focus-outline
-        py-4 pl-4 pr-5 w-[170px] [@media(max-height:680px)]:py-2.5
+        py-4 pl-4 pr-5 w-[170px] ${tight}
         ${isActive ? "translate-x-0" : "translate-x-[10px] hover:translate-x-[4px]"}`
       }
       style={{ marginRight: `-${index * STAGGER_STEP_PX}px` }}

@@ -184,26 +184,26 @@ describe("MlbSuggestionBlock", () => {
       }),
     ];
     mockApprove.mockResolvedValue({ status: "approved", teamId: "t-new" });
-    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/admin/teams?team=t1&review=1");
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/catalog/teams?team=t1&review=1");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
     });
     const status = screen.getByText(/^Added Sacramento Athletics from 2026\./);
     expect(status.textContent).toBe("Added Sacramento Athletics from 2026. Open Sacramento Athletics");
     const link = within(status).getByRole("link", { name: "Open Sacramento Athletics" });
-    expect(link.getAttribute("href")).toBe("/admin/teams?team=t-new&review=1");
+    expect(link.getAttribute("href")).toBe("/catalog/teams?team=t-new&review=1");
     expect(document.activeElement).toBe(status);
   });
 
   it("teamName: outside review mode the link carries only the team", async () => {
     rowsForTarget = [row({ kind: "teamName", targetId: "t1", mlbLocation: "Sacramento", mlbName: "Athletics" })];
     mockApprove.mockResolvedValue({ status: "approved", teamId: "t-new" });
-    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/admin/teams?team=t1");
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/catalog/teams?team=t1");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
     });
     expect(screen.getByRole("link", { name: "Open Sacramento Athletics" }).getAttribute("href")).toBe(
-      "/admin/teams?team=t-new",
+      "/catalog/teams?team=t-new",
     );
   });
 
@@ -645,7 +645,7 @@ describe("MlbSuggestionBlock", () => {
     expect(alert.textContent).toContain("Another player already has that name.");
     expect(
       within(alert).getByRole("link", { name: "Open that player" }).getAttribute("href"),
-    ).toBe("/admin/players?player=p-else");
+    ).toBe("/catalog/players?player=p-else");
   });
 
   it("holds every button with aria-disabled while a write is in flight, focus kept", async () => {
@@ -809,7 +809,7 @@ describe("useMlbReview", () => {
 
   it("keeps review mode in the URL beside the other params, with replace", () => {
     pendingTargets = { targetIds: ["p1"], capped: false };
-    render(<Probe />, "/admin/players?player=p1");
+    render(<Probe />, "/catalog/players?player=p1");
     expect(screen.getByText("on:false")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "flip" }));
     expect(screen.getByText("on:true")).toBeTruthy();
@@ -820,26 +820,26 @@ describe("useMlbReview", () => {
 
   it("asks the list for the sport it was given, and for none when it has none (NEO-907)", () => {
     pendingTargets = { targetIds: ["p1"], capped: false };
-    const { unmount } = render(<Probe />, "/admin/players?review=1");
+    const { unmount } = render(<Probe />, "/catalog/players?review=1");
     expect(listPendingArgs.at(-1)).toEqual({ screen: "players" });
     unmount();
-    render(<Probe sportId="sport-hockey" />, "/admin/players?review=1");
+    render(<Probe sportId="sport-hockey" />, "/catalog/players?review=1");
     expect(listPendingArgs.at(-1)).toEqual({ screen: "players", sportId: "sport-hockey" });
   });
 
   it("never reads the list while review is off, whatever the sport (NEO-907)", () => {
     pendingTargets = { targetIds: ["p1"], capped: false };
-    render(<Probe sportId="sport-hockey" />, "/admin/players");
+    render(<Probe sportId="sport-hockey" />, "/catalog/players");
     expect(listPendingArgs).toEqual([]);
   });
 
   it("opens in review mode from a pasted link, and drops the param once nothing is left", () => {
     pendingTargets = { targetIds: ["p1"], capped: false };
-    const { unmount } = render(<Probe />, "/admin/players?review=1");
+    const { unmount } = render(<Probe />, "/catalog/players?review=1");
     expect(screen.getByText("on:true")).toBeTruthy();
     unmount();
     pendingTargets = { targetIds: [], capped: false };
-    render(<Probe />, "/admin/players?player=p1&review=1");
+    render(<Probe />, "/catalog/players?player=p1&review=1");
     expect(screen.getByText("on:false")).toBeTruthy();
     expect(screen.getByText("url:?player=p1")).toBeTruthy();
   });

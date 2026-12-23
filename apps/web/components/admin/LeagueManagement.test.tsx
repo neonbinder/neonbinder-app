@@ -1,5 +1,5 @@
 /**
- * NEO-240 — `/admin/leagues`, the screen for finding, adding and correcting
+ * NEO-240 — `/catalog/leagues`, the screen for finding, adding and correcting
  * globally-shared league rows.
  *
  * What is asserted here is the set of behaviours that are invisible when they
@@ -29,7 +29,7 @@
  *     that never matches anything.
  *  6. **`NAME_TAKEN` is offered as a destination, not just an error.**
  *  7. **The selected league is in the URL, both ways.** The panel links out to
- *     `/admin/teams`, so Back has to come home to the league the operator left.
+ *     `/catalog/teams`, so Back has to come home to the league the operator left.
  *
  * --- Mocking strategy (mirrors PlayerManagement.test.tsx) ---
  * convex/react's useQuery/useMutation/useAction are module-mocked and routed by
@@ -1013,9 +1013,9 @@ describe("LeagueManagement — the detail panel", () => {
     // The Aztecs carry no location, so composing gives their name back
     // unchanged — the branch that must not gain a stray leading space.
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["New York Yankees", "/admin/teams?team=t-yankees"],
-      ["Seattle Mariners", "/admin/teams?team=t-mariners"],
-      ["San Diego State Aztecs", "/admin/teams?team=t-aztecs"],
+      ["New York Yankees", "/catalog/teams?team=t-yankees"],
+      ["Seattle Mariners", "/catalog/teams?team=t-mariners"],
+      ["San Diego State Aztecs", "/catalog/teams?team=t-aztecs"],
     ]);
     expect(links[0].getAttribute("title")).toBe(
       "Open New York Yankees in Team Management",
@@ -1033,7 +1033,7 @@ describe("LeagueManagement — the detail panel", () => {
       screen
         .getByRole("link", { name: "Manage in Team Management" })
         .getAttribute("href"),
-    ).toBe("/admin/teams?league=lg-al");
+    ).toBe("/catalog/teams?league=lg-al");
   });
 
   it("measures team chip colours against the light chip surface in light mode", () => {
@@ -1187,7 +1187,7 @@ describe("LeagueManagement — the detail panel", () => {
 /**
  * `?league=<id>`, the other end of the team links.
  *
- * The panel links every team to `/admin/teams?team=<id>`. Back from there is
+ * The panel links every team to `/catalog/teams?team=<id>`. Back from there is
  * only useful if this screen's own history entry names the league that was
  * open, which is why selecting writes the param with `replace` rather than
  * pushing: the entry the operator leaves is the entry they come back to.
@@ -1302,7 +1302,7 @@ describe("LeagueManagement — the ?league deep link", () => {
     // the box, can hide the linked row entirely. Resolving the param against
     // the visible rows would answer "no such league".
     management = { leagues: [PCL], totalCount: 1, truncated: false };
-    renderAt("/admin/leagues?league=lg-al");
+    renderAt("/catalog/leagues?league=lg-al");
 
     expect(screen.getByLabelText("League name")).toHaveProperty(
       "value",
@@ -1320,7 +1320,7 @@ describe("LeagueManagement — the ?league deep link", () => {
       .spyOn(Element.prototype, "scrollIntoView")
       .mockImplementation(() => {});
 
-    renderAt("/admin/leagues?league=lg-pcl");
+    renderAt("/catalog/leagues?league=lg-pcl");
 
     expect(listRow(/Pacific Coast League/).getAttribute("aria-current")).toBe(
       "true",
@@ -1337,7 +1337,7 @@ describe("LeagueManagement — the ?league deep link", () => {
     // with the app-level error boundary because somebody mangled a query
     // string. Asserted as "the page is still here", because the defect's
     // signature was the page not being here.
-    renderAt("/admin/leagues?league=not-an-id");
+    renderAt("/catalog/leagues?league=not-an-id");
 
     expect(lastArgs("leagues.getByIdParam")).toEqual({ id: "not-an-id" });
     expect(document.querySelector('[aria-current="true"]')).toBeNull();
@@ -1351,7 +1351,7 @@ describe("LeagueManagement — the ?league deep link", () => {
   });
 
   it("writes the param when a row is picked", () => {
-    renderAt("/admin/leagues");
+    renderAt("/catalog/leagues");
     expect(url()).toBe("");
 
     fireEvent.click(listRow(/American League/));
@@ -1372,7 +1372,7 @@ describe("LeagueManagement — the ?league deep link", () => {
     // league — indistinguishable, to a screen that remembers only the last id
     // it followed, from a fresh link back to it.
     management = undefined;
-    const { rerenderTree } = renderAt("/admin/leagues?league=lg-al");
+    const { rerenderTree } = renderAt("/catalog/leagues?league=lg-al");
 
     fireEvent.change(screen.getByLabelText("Filter leagues"), {
       target: { value: "Dodgy" },
@@ -1402,7 +1402,7 @@ describe("LeagueManagement — the ?league deep link", () => {
   });
 
   it("writes the param for a league it has just created", async () => {
-    const { container } = renderAt("/admin/leagues");
+    const { container } = renderAt("/catalog/leagues");
     openAddForm(container);
     fireEvent.change(screen.getByLabelText("New league name"), {
       target: { value: "American League" },
@@ -1447,7 +1447,7 @@ describe("NEO-677: a minor league's class by year", () => {
         { class: "high-a", fromYear: 1900, toYear: 1902 },
       ],
     };
-    renderAt("/admin/leagues?league=lg-pcl");
+    renderAt("/catalog/leagues?league=lg-pcl");
 
     const list = screen.getByRole("list", { name: "Class by year" });
     expect(
@@ -1467,7 +1467,7 @@ describe("NEO-677: a minor league's class by year", () => {
   });
 
   it("shows nothing for a minor league with no classes", () => {
-    renderAt("/admin/leagues?league=lg-pcl");
+    renderAt("/catalog/leagues?league=lg-pcl");
     expect(screen.getByLabelText("League name")).toHaveProperty(
       "value",
       "Pacific Coast League",
@@ -1480,7 +1480,7 @@ describe("NEO-677: a minor league's class by year", () => {
       ...AL,
       minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }],
     };
-    renderAt("/admin/leagues?league=lg-al");
+    renderAt("/catalog/leagues?league=lg-al");
     expect(screen.getByLabelText("League name")).toHaveProperty(
       "value",
       "American League",

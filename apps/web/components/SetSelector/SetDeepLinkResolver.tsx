@@ -5,7 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { DRILL_PARAMS, serializeDrillPath } from "./useDrillUrlState";
 
 /**
- * NEO-780 — `/admin/set-builder?set=<id>` opens the Set Builder on that set.
+ * NEO-780 — `/catalog/set-builder?set=<id>` opens the Set Builder on that set.
  *
  * The drill lives in the URL as a full chain (`?sport=&year=&brand=&set=`,
  * `useDrillUrlState`), and a `set` with nothing above it hangs off nothing, so

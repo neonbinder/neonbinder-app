@@ -1,5 +1,5 @@
 /**
- * NEO-780 — `/admin/set-builder?set=<id>`: a bare set id is resolved to its
+ * NEO-780 — `/catalog/set-builder?set=<id>`: a bare set id is resolved to its
  * chain and the URL rewritten (replace) to the full drill the cascade restores;
  * anything that is not a set opens the Set Builder as without the param.
  */
@@ -31,7 +31,7 @@ function Where() {
 function draw(search: string, onResult?: (found: boolean) => void) {
   const params = new URLSearchParams(search);
   return render(
-    <MemoryRouter initialEntries={[`/admin/set-builder${search}`]}>
+    <MemoryRouter initialEntries={[`/catalog/set-builder${search}`]}>
       {/* The page owns the live region and mounts it before the resolver's line. */}
       <div role="status">
         <SetDeepLinkResolver setId={params.get("set")!} onResult={onResult} />
