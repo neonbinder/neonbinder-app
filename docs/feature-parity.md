@@ -51,6 +51,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
 | L15 | Dashboard top band: which section leads, the side column's order, and which stat tiles are offered and how they read | `dashboard/screen/{DashboardScreen,TopBand}.tsx`, `dashboard/screen/{stats.ts,Hopper.tsx,ToDo.tsx}` |
 | L16 | "Needs review" list narrowing by the search box and Sport/League filter (the sport is also sent to `listPending`, but the browser still applies the filter to what comes back) | `lib/mlb-sync/review-filter.ts`, `components/admin/PlayerManagement.tsx` |
+| L17 | Change version's different-name warning: the two cards' shown names are compared | `collection/final/ChangeVersionDialog.tsx` |
 
 ## A. Sign-in, shell and profile
 
@@ -85,6 +86,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Smart binders | Rule builder; scheduled fits; show every parallel and more than one copy settings; owned and boxed copies count toward could fit; the cover's "N have, M need" keeps its count past the 900-slot cap (`needs` returns `total`) | binder settings | `binderRules`, `binderFits`, `collectionContainers`, `dashboard` | — | L6 | shipped | — | — |
 | Binder scope | "Binder: All" pick narrows every view | `?scope=` | `collection` | — | L6 | shipped | — | — |
 | Card drawer | Detail, copies, condition, notes, types, also pictured, move between homes, previous and next | `?card=` on any tab | `collection`, `collectionContainers`, `cardNotes` | KEY | L6 | shipped | — | — |
+| Change version | From a saved copy, move it to another version of the same set: pick the version, the one card with the same number is preselected (never a tie), else pick or search; a different name is warned about; photos and details stay with the copy; a boxed copy needs the new version's common price | card drawer | `copyVersion`, `listingGate` | KEY | L17 | shipped | — | — |
 | Card photos | Copy photos and catalog photos: add, pair front and back, crop, rotate | card drawer | `copyPhotos`, `photoEdits`, `catalogPhotos` | FILE | L8 | shipped | — | — |
 | Undo | Status line undoes the last write | all tabs | `collection` (inverse writes) | KEY | L6 | shipped | — | — |
 | Share links | Make a binder, box, want list, trade or for-sale page public and copy its link | binder settings, share | `publicProfile`, `publicCollection` | CLIP | L10 | shipped | — | — |

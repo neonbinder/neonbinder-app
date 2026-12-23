@@ -84,7 +84,8 @@ import {
   type DemoContainer,
   type DemoCopy,
 } from "../store";
-import { compareCards, printRunLabel, printRunSpoken, setLabel } from "./labels";
+import { normalizeIntakeCardNumber } from "@/convex/lib/intakeMatch";
+import { cardSubject, compareCards, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
   COMMON_PRICE_IN_USE_CODE,
@@ -101,6 +102,7 @@ import {
   todayIso,
   useScope,
   useSide,
+  type ChangeVersionExtension,
   type CollectionActions,
   type CollectionData,
   type CollectionStoreValue,
@@ -1245,6 +1247,78 @@ function browseSets(): SetRef[] {
  * Mounts the demo store. `storageKey`: where the demo persists (the public
  * demo passes `PUBLIC_STORAGE_KEY`; the default is the reducer's own key).
  */
+// ---------------------------------------------------------------------------
+// NEO-946 — Change version over the fixture (as `convex/copyVersion`)
+// ---------------------------------------------------------------------------
+
+/** The most cards one search returns (the server's `MAX_VERSION_SEARCH_HITS`). */
+const MAX_VERSION_SEARCH_HITS = 50;
+
+/** The copy and the card it is of; null when either is gone. */
+function useVersionCopy(copyId: CopyId): { card: Card } | null {
+  const { copies } = useDemoState().state;
+  return useMemo(() => {
+    const copy = copies.find((c) => c.id === copyId);
+    const card = copy ? demoCard(copy.cardId) : null;
+    return card ? { card } : null;
+  }, [copies, copyId]);
+}
+
+const DEMO_CHANGE_VERSION_READS: Omit<ChangeVersionExtension, "change"> = {
+  useVersions(copyId) {
+    const found = useVersionCopy(copyId);
+    return useMemo(() => {
+      if (!found) return null;
+      const { card } = found;
+      const prefix = `${card.set.id}|`;
+      const versions = [...demoIndex().variants.values()]
+        .filter((v) => v.id.startsWith(prefix) && (v.cardCount > 0 || v.id === card.variant.id))
+        .sort((a, b) => a.order - b.order)
+        .map((variant) => ({ variant, current: variant.id === card.variant.id }));
+      return { currentCardId: card.id, versions, truncated: false };
+    }, [found]);
+  },
+
+  useTargetCard(copyId, _set, variant) {
+    const found = useVersionCopy(copyId);
+    return useMemo(() => {
+      if (!variant) return undefined;
+      if (!found || !variant.id.startsWith(`${found.card.set.id}|`)) return null;
+      const sameNumber = (demoIndex().variantCards.get(variant.id) ?? []).filter(
+        (c) => c.cardNumber === found.card.cardNumber,
+      );
+      const match = sameNumber.length === 1 && sameNumber[0].id !== found.card.id ? sameNumber[0] : null;
+      return { match, sameNumber, moreSameNumber: false };
+    }, [found, variant]);
+  },
+
+  useSearchCards(copyId, _set, variant, q) {
+    const found = useVersionCopy(copyId);
+    return useMemo(() => {
+      if (!variant) return undefined;
+      if (!found || !variant.id.startsWith(`${found.card.set.id}|`)) return null;
+      const needle = q.trim().slice(0, 100);
+      const number = needle ? normalizeIntakeCardNumber(needle) : "";
+      const words = needle.toLowerCase();
+      const all = demoIndex().variantCards.get(variant.id) ?? [];
+      const byNumber = all.filter((c) => !needle || normalizeIntakeCardNumber(c.cardNumber) === number);
+      const byName = needle
+        ? all.filter((c) => !byNumber.includes(c) && cardSubject(c).toLowerCase().includes(words))
+        : [];
+      const hits = [...byNumber, ...byName];
+      return { cards: hits.slice(0, MAX_VERSION_SEARCH_HITS), truncated: hits.length > MAX_VERSION_SEARCH_HITS };
+    }, [found, variant, q]);
+  },
+
+  useNeedsCommonPrice(homeId, variantId) {
+    const { state } = useDemoState();
+    if (homeId === null || variantId === null) return false;
+    return (
+      state.containers.find((c) => c.id === homeId)?.kind === "box" && state.commonPrices?.[variantId] === undefined
+    );
+  },
+};
+
 export function DemoCollectionProvider({ storageKey, children }: { storageKey?: string; children: ReactNode }) {
   const state = useDemoCollectionState(storageKey);
   // Writes read the newest state through a ref, so the actions object (and
@@ -1267,9 +1341,18 @@ export function DemoCollectionProvider({ storageKey, children }: { storageKey?: 
     [state.cardRequests, state.requestCard, state.browseFilter, state.setBrowseFilter, state.reset],
   );
   const photos = useDemoCopyPhotos(state.state.copies, state.run);
+  const changeVersion = useMemo<ChangeVersionExtension>(
+    () => ({
+      ...DEMO_CHANGE_VERSION_READS,
+      async change(copy, card) {
+        return stateRef.current.run((s) => demoOps.changeVersion(s, copy.id, card.id));
+      },
+    }),
+    [],
+  );
   const value = useMemo<CollectionStoreValue>(
-    () => ({ kind: "demo", capabilities: ALL_CAPABILITIES, data: DEMO_DATA, actions, demo, photos }),
-    [actions, demo, photos],
+    () => ({ kind: "demo", capabilities: ALL_CAPABILITIES, data: DEMO_DATA, actions, demo, photos, changeVersion }),
+    [actions, demo, photos, changeVersion],
   );
   return createElement(
     CollectionStoreContext.Provider,

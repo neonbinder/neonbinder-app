@@ -106,6 +106,10 @@ import {
   type SharingExtension,
   type BinderMemoryExtension,
   type ListingExtension,
+  type ChangeVersionExtension,
+  type CopyVersions,
+  type VersionSearch,
+  type VersionTarget,
 } from "./store";
 import {
   DEFAULT_CONDITION,
@@ -3588,6 +3592,117 @@ function useConvexListing(): ListingExtension {
 }
 
 // ---------------------------------------------------------------------------
+// NEO-946 — Change version (`convex/copyVersion`)
+// ---------------------------------------------------------------------------
+
+/*
+ * `useQueries`, not `useQuery`: a refused read comes back as an `Error` for
+ * the dialog to say, where `useQuery` would throw it at the page. Each hook
+ * names its function inside the memo, keyed on the arguments as a string, so
+ * the subscription is made once per question.
+ */
+
+/** Nothing to ask yet: one object, so `useQueries` never resubscribes for it. */
+const NO_REQUESTS: Parameters<typeof useQueries>[0] = {};
+
+function useVersionsQuery(copyId: CopyId): CopyVersions | null | Error | undefined {
+  // A line drawn ahead of the server has no id to ask about yet.
+  const asked = isOptimisticId(copyId) ? null : copyId;
+  const requests = useMemo(
+    () => (asked === null ? NO_REQUESTS : { read: { query: api.copyVersion.versions, args: { copyId: asked } } }),
+    [asked],
+  );
+  const raw = (useQueries(requests) as { read?: FunctionReturnType<typeof api.copyVersion.versions> | Error }).read;
+  return useMemo(() => {
+    if (raw === undefined || raw === null || raw instanceof Error) return raw;
+    return {
+      currentCardId: raw.card._id,
+      versions: raw.variants.map((v, order) => ({
+        variant: { ...toVariantRef(v, order), printRun: v.printRun ?? null },
+        current: v.current,
+      })),
+      truncated: raw.truncated,
+    };
+  }, [raw]);
+}
+
+function useTargetCardQuery(
+  copyId: CopyId,
+  set: SetRef,
+  variant: VariantRef | null,
+): VersionTarget | null | Error | undefined {
+  const variantId = variant?.id ?? null;
+  const requests = useMemo(
+    () =>
+      variantId === null || isOptimisticId(copyId)
+        ? NO_REQUESTS
+        : { read: { query: api.copyVersion.targetCard, args: { copyId, variantId } } },
+    [copyId, variantId],
+  );
+  const raw = (useQueries(requests) as { read?: FunctionReturnType<typeof api.copyVersion.targetCard> | Error }).read;
+  return useMemo(() => {
+    if (raw === undefined || raw === null || raw instanceof Error) return raw;
+    if (!variant) return undefined;
+    const card = (c: CatalogCard) => toCard(c, set, variant);
+    return {
+      match: raw.match ? card(raw.match) : null,
+      sameNumber: raw.sameNumber.map(card),
+      moreSameNumber: raw.moreSameNumber,
+    };
+  }, [raw, set, variant]);
+}
+
+function useSearchCardsQuery(
+  copyId: CopyId,
+  set: SetRef,
+  variant: VariantRef | null,
+  q: string,
+): VersionSearch | null | Error | undefined {
+  const variantId = variant?.id ?? null;
+  const requests = useMemo(
+    () =>
+      variantId === null || isOptimisticId(copyId)
+        ? NO_REQUESTS
+        : { read: { query: api.copyVersion.searchCards, args: { copyId, variantId, q } } },
+    [copyId, variantId, q],
+  );
+  const raw = (useQueries(requests) as { read?: FunctionReturnType<typeof api.copyVersion.searchCards> | Error }).read;
+  return useMemo(() => {
+    if (raw === undefined || raw === null || raw instanceof Error) return raw;
+    if (!variant) return undefined;
+    return { cards: raw.cards.map((c) => toCard(c, set, variant)), truncated: raw.truncated };
+  }, [raw, set, variant]);
+}
+
+/** The server's own gate answer (`listingGate.forHome`), asked only for a box copy. */
+function useNeedsCommonPriceQuery(homeId: ContainerId | null, variantId: VariantId | null): boolean | undefined {
+  const asked = homeId !== null && variantId !== null;
+  const gate = useQuery(api.listingGate.forHome, asked ? { homeId, variantId } : "skip");
+  if (!asked) return false;
+  return gate === undefined ? undefined : gate.commonPriceRequired && gate.commonPriceCents === null;
+}
+
+function useConvexChangeVersion(): ChangeVersionExtension {
+  const changeVersion = useMutation(api.copyVersion.changeVersion);
+  return useMemo(
+    () => ({
+      useVersions: useVersionsQuery,
+      useTargetCard: useTargetCardQuery,
+      useSearchCards: useSearchCardsQuery,
+      useNeedsCommonPrice: useNeedsCommonPriceQuery,
+      async change(copy: Copy, card: Card) {
+        const line = isOptimisticId(copy.id) ? await landedCopy(copy) : copy;
+        return await changeVersion({
+          copyId: line.id as Id<"collectionCopies">,
+          cardId: card.id as Id<"cardChecklist">,
+        });
+      },
+    }),
+    [changeVersion],
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
 
@@ -3608,6 +3723,7 @@ export function ConvexCollectionProvider({ children }: { children: ReactNode }) 
   const photos = useConvexCopyPhotos();
   const binderMemory = useConvexBinderMemory();
   const listing = useConvexListing();
+  const changeVersion = useConvexChangeVersion();
   const value = useMemo<CollectionStoreValue>(
     () => ({
       kind: "convex",
@@ -3618,8 +3734,9 @@ export function ConvexCollectionProvider({ children }: { children: ReactNode }) 
       photos,
       binderMemory,
       listing,
+      changeVersion,
     }),
-    [actions, sharing, photos, binderMemory, listing],
+    [actions, sharing, photos, binderMemory, listing, changeVersion],
   );
   return createElement(
     CollectionStoreContext.Provider,

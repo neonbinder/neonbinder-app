@@ -12,6 +12,7 @@ import {
   useBinderNeeds,
   useCapabilities,
   useCards,
+  useChangeVersion,
   useCopyPhotos,
   useCollectionActions,
   useListing,
@@ -3265,5 +3266,76 @@ describe("a box's lines and the cards behind them (NEO-815)", () => {
       expect(result.current).toHaveLength(700);
       expect(result.current!.map((c) => c?.id)).toEqual(next);
     });
+  });
+});
+
+describe("Change version (NEO-946)", () => {
+  const COPY = { id: "copy1", cardId: "card1", homeId: "box1", homeKind: "box", quantity: 1, upForTrade: false, acquiredAt: "", notes: "" } as Copy;
+  const rawVariant = (id: string, level: string, name: string, over: object = {}) => ({
+    _id: id,
+    level,
+    name,
+    kind: level === "variantType" ? "base" : "parallel",
+    variantType: { _id: "type1", name: "Parallels" },
+    insert: null,
+    ...over,
+  });
+  const rawCard = { _id: "card9", cardNumber: "12", players: [{ _id: "p1", name: "Elly De La Cruz" }], teams: [], features: [], sortOrder: 1 };
+  const ext = () => renderHook(() => useChangeVersion()!, { wrapper }).result.current;
+
+  it("hydrates the versions, with their print runs and the current one", () => {
+    loaded.set("copyVersion:versions", {
+      set: {},
+      card: { ...rawCard, _id: "card1" },
+      variants: [
+        { ...rawVariant("base1", "variantType", "Base"), current: true },
+        { ...rawVariant("gold1", "insert", "Gold"), printRun: 50, current: false },
+      ],
+      truncated: false,
+    });
+    const change = ext();
+    const { result } = renderHook(() => change.useVersions("copy1"), { wrapper });
+    expect(result.current).toMatchObject({
+      currentCardId: "card1",
+      versions: [
+        { variant: { id: "base1", printRun: null, order: 0 }, current: true },
+        { variant: { id: "gold1", printRun: 50, order: 1 }, current: false },
+      ],
+      truncated: false,
+    });
+  });
+
+  it("hydrates the matching card on the picked checklist and passes a refused read on", () => {
+    loaded.set("copyVersion:targetCard", { match: rawCard, sameNumber: [rawCard], moreSameNumber: false });
+    loaded.set("copyVersion:searchCards", new Error("nope"));
+    const change = ext();
+    const { result } = renderHook(
+      () => ({
+        target: change.useTargetCard("copy1", CARD.set, CARD.variant),
+        search: change.useSearchCards("copy1", CARD.set, CARD.variant, "el"),
+        idle: change.useSearchCards("copy1", CARD.set, null, ""),
+      }),
+      { wrapper },
+    );
+    expect(result.current.target).toMatchObject({ match: { id: "card9", cardNumber: "12", set: { id: "set1" } } });
+    expect(result.current.search).toBeInstanceOf(Error);
+    expect(result.current.idle).toBeUndefined();
+  });
+
+  it("asks the gate about a boxed copy only, and needs a price when it has none", () => {
+    loaded.set("listingGate:forHome", { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true });
+    const change = ext();
+    const { result } = renderHook(
+      () => ({ boxed: change.useNeedsCommonPrice("box1", "gold1"), binder: change.useNeedsCommonPrice(null, "gold1") }),
+      { wrapper },
+    );
+    expect(result.current).toEqual({ boxed: true, binder: false });
+  });
+
+  it("sends the copy and the card, and hands back the line the cards are now", async () => {
+    calls.answers.set("copyVersion:changeVersion", { copyId: "copy2", merged: true });
+    const change = ext();
+    await expect(change.change(COPY, { ...CARD, id: "card9" })).resolves.toEqual({ copyId: "copy2", merged: true });
+    expect(calls.list).toContainEqual({ name: "copyVersion:changeVersion", args: { copyId: "copy1", cardId: "card9" } });
   });
 });

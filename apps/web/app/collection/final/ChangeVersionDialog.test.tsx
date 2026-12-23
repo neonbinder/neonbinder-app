@@ -1,0 +1,364 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
+import ChangeVersionDialog from "./ChangeVersionDialog";
+import {
+  CollectionStoreContext,
+  type ChangeVersionExtension,
+  type CollectionData,
+  type CollectionStoreValue,
+  type VersionSearch,
+  type VersionTarget,
+} from "./data/store";
+import { REAL_CAPABILITIES, type Card, type Copy, type VariantRef } from "./data/types";
+import { PageApiContext, type PageApi, type WriteTicket } from "./pageApi";
+
+/**
+ * NEO-946 — the Change version dialog over a stub of the server's answers
+ * (the rules themselves are `convex/copyVersion.test.ts`). Only the server's
+ * `match` is ever preselected; a different name is said before the confirm; a
+ * refusal is the server's words, beside the button.
+ */
+
+const variant = (id: string, name: string | null, printRun: number | null = null): VariantRef => ({
+  id,
+  kind: name ? "parallel" : "base",
+  name,
+  insertName: null,
+  displayName: null,
+  insertDisplayName: null,
+  printRun,
+  order: 0,
+  path: { typeId: id, variantId: null, subVariantId: null },
+  finish: { kind: "standard" },
+});
+
+const BASE = variant("base", null);
+const GOLD = variant("gold", "Gold", 50);
+
+const card = (id: string, number: string, player: string, v: VariantRef = GOLD): Card => ({
+  id,
+  set: {
+    id: "set1",
+    name: "Topps Chrome",
+    season: "2024",
+    year: 2024,
+    brand: { id: "b", name: "Topps" },
+    sport: { id: "s", name: "Baseball" },
+  },
+  variant: v,
+  cardNumber: number,
+  players: [{ id: `p-${player}`, name: player }],
+  teams: [{ id: "t1", name: "Reds", location: "Cincinnati" }],
+  printRun: v.printRun,
+  unnumberedPrintRun: null,
+  features: [],
+  cardVariation: null,
+  isVariation: false,
+  sortOrder: 1,
+  finish: { kind: "standard" },
+});
+
+const CURRENT = card("cur", "13", "Elly De La Cruz", BASE);
+
+const copy = (over: Partial<Copy> = {}): Copy => ({
+  id: "copy1",
+  cardId: "cur",
+  homeId: "main",
+  homeKind: "binder",
+  upForTrade: false,
+  quantity: 1,
+  condition: "Mint",
+  acquiredAt: "2026-01-01",
+  notes: "",
+  ...over,
+});
+
+interface Stub {
+  target?: Record<string, VersionTarget>;
+  search?: (variantId: string, q: string) => VersionSearch;
+  needsPrice?: boolean;
+  change?: ChangeVersionExtension["change"];
+}
+
+const NOTHING: VersionTarget = { match: null, sameNumber: [], moreSameNumber: false };
+
+function setup(stub: Stub = {}, over: Partial<Copy> = {}, kind: "demo" | "convex" = "demo") {
+  const searched = vi.fn();
+  const change = vi.fn(stub.change ?? (async () => ({ copyId: "copy1", merged: false })));
+  const ext: ChangeVersionExtension = {
+    useVersions: () => ({
+      currentCardId: "cur",
+      versions: [
+        { variant: BASE, current: true },
+        { variant: GOLD, current: false },
+      ],
+      truncated: false,
+    }),
+    useTargetCard: (_copy, _set, v) => (v ? (stub.target?.[v.id] ?? NOTHING) : undefined),
+    useSearchCards: (_copy, _set, v, q) => {
+      if (!v) return undefined;
+      searched(v.id, q);
+      return stub.search?.(v.id, q) ?? { cards: [], truncated: false };
+    },
+    useNeedsCommonPrice: (homeId) => homeId !== null && !!stub.needsPrice,
+    change,
+  };
+  const ticket: WriteTicket = { done: vi.fn(), refused: vi.fn(), refusedElsewhere: vi.fn() };
+  const pageApi = {
+    notify: vi.fn(),
+    beginWrite: () => ticket,
+  } as unknown as PageApi;
+  const store = {
+    kind,
+    capabilities: REAL_CAPABILITIES,
+    data: { useCommonPrices: () => ({}) } as unknown as CollectionData,
+    actions: {},
+  } as unknown as CollectionStoreValue;
+  const onClose = vi.fn();
+  const onChanged = vi.fn();
+  render(
+    <Theme>
+      <CollectionStoreContext.Provider value={store}>
+        <PageApiContext.Provider value={pageApi}>
+          <ChangeVersionDialog
+            ext={ext}
+            copy={copy(over)}
+            line="Raw, Mint · Main"
+            card={CURRENT}
+            onClose={onClose}
+            onChanged={onChanged}
+          />
+        </PageApiContext.Provider>
+      </CollectionStoreContext.Provider>
+    </Theme>,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Change version" });
+  return { dialog, change, ticket, onClose, onChanged, searched };
+}
+
+const field = () => screen.getByRole("combobox", { name: "Version" });
+function pickVersion(name: RegExp) {
+  act(() => field().focus());
+  fireEvent.mouseDown(within(screen.getByRole("listbox", { name: "Version suggestions" })).getByRole("option", { name }));
+}
+const result = () => screen.queryByRole("group", { name: "Will be filed as" });
+const confirm = () => screen.getByRole("button", { name: /^(Change version|Change to .+|Changing…)$/ });
+
+afterEach(cleanup);
+
+describe("ChangeVersionDialog", () => {
+  it("opens with what the copy is filed as, nothing picked, the confirm waiting on a version", () => {
+    const { dialog, change } = setup();
+    const filed = within(dialog).getByRole("group", { name: "Filed as" });
+    expect(filed.textContent).toContain("#13 Elly De La Cruz");
+    expect(filed.textContent).toContain("2024 Topps Chrome");
+    expect(filed.textContent).toContain("Raw, Mint · Main");
+    expect(field()).toHaveProperty("value", "");
+    expect(result()).toBeNull();
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("lists the versions with print runs, marks the current one, and filters by what is typed", () => {
+    setup();
+    act(() => field().focus());
+    const options = () =>
+      within(screen.getByRole("listbox", { name: "Version suggestions" }))
+        .getAllByRole("option")
+        .map((o) => o.textContent);
+    expect(options()).toEqual(["BaseFiled here", "Gold/50"]);
+    fireEvent.change(field(), { target: { value: "gol" } });
+    expect(options()).toEqual(["Gold/50"]);
+  });
+
+  it("preselects the server's match and names it on the confirm", async () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { change, ticket, onChanged } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+    });
+    pickVersion(/^Gold/);
+    expect(result()!.textContent).toContain("#13 Elly De La Cruz");
+    expect(result()!.textContent).toContain("2024 Topps Chrome Gold /50");
+    expect(result()!.textContent).not.toContain("Different name");
+    expect(screen.queryByRole("group", { name: "Which card is yours?" })).toBeNull();
+    expect(confirm().textContent).toBe("Change to Gold #13");
+    expect(confirm().getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(confirm());
+    expect(change).toHaveBeenCalledWith(expect.objectContaining({ id: "copy1" }), match);
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith({ copyId: "copy1", merged: false }, match));
+    expect(ticket.done).toHaveBeenCalledWith("Changed to 2024 Topps Chrome Gold #13.");
+  });
+
+  it("says so when the match is a different player, and offers another card", () => {
+    const match = card("g13", "13", "Jackson Holliday");
+    const other = card("g77", "77", "Elly De La Cruz");
+    setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      search: () => ({ cards: [match, other], truncated: false }),
+    });
+    pickVersion(/^Gold/);
+    expect(result()!.textContent).toContain("Different name! Yours is Elly De La Cruz, this card is Jackson Holliday.");
+    const said = screen.getAllByRole("status").map((s) => s.textContent);
+    expect(said).toContain("Will be filed as #13 Jackson Holliday, 2024 Topps Chrome Gold. Different name from yours.");
+    fireEvent.click(screen.getByRole("button", { name: "Pick a different card" }));
+    const picker = screen.getByRole("group", { name: "Which card is yours?" });
+    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Find a card" }));
+    fireEvent.click(within(picker).getByRole("radio", { name: /^#77 Elly De La Cruz/ }));
+    expect(result()!.textContent).toContain("#77 Elly De La Cruz");
+    expect(result()!.textContent).not.toContain("Different name");
+    expect(confirm().textContent).toBe("Change to Gold #77");
+  });
+
+  it("with several cards at the number, preselects none and disables the current card", () => {
+    const sliding = { ...card("b13s", "13", "Elly De La Cruz", BASE), cardVariation: "Sliding" };
+    const { change, searched } = setup({
+      target: { base: { match: null, sameNumber: [CURRENT, sliding], moreSameNumber: false } },
+    });
+    pickVersion(/^Base/);
+    const picker = screen.getByRole("group", { name: "Which card is yours?" });
+    expect(picker.textContent).toContain("More than one card is #13 there. Pick yours.");
+    const radios = within(picker).getAllByRole("radio") as HTMLInputElement[];
+    expect(radios.map((r) => r.checked)).toEqual([false, false]);
+    expect(radios[0].disabled).toBe(true);
+    expect(radios[1].disabled).toBe(false);
+    // The number list is the server's answer: the checklist isn't read for it.
+    expect(searched).not.toHaveBeenCalled();
+    expect(result()).toBeNull();
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(within(picker).getByRole("searchbox", { name: "Find a card" }));
+    fireEvent.click(radios[1]);
+    expect(result()!.textContent).toContain("#13 Elly De La Cruz, Sliding variation");
+    expect(confirm().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("with no card at the number, lists the checklist and takes a search", () => {
+    const one = card("g1", "1", "Shohei Ohtani");
+    const two = card("g2", "2", "Aaron Judge");
+    const { searched } = setup({
+      search: (_v, q) => ({ cards: q === "" ? [one, two] : q === "judge" ? [two] : [], truncated: q === "" }),
+    });
+    pickVersion(/^Gold/);
+    const picker = screen.getByRole("group", { name: "Which card is yours?" });
+    expect(picker.textContent).toContain("No #13 on that checklist. Find your card.");
+    expect(picker.textContent).toContain("More cards than fit. Type a number or name.");
+    expect(within(picker).getAllByRole("radio")).toHaveLength(2);
+    expect((within(picker).getAllByRole("radio") as HTMLInputElement[]).some((r) => r.checked)).toBe(false);
+    const search = within(picker).getByRole("searchbox", { name: "Find a card" });
+    fireEvent.change(search, { target: { value: "judge" } });
+    expect(searched).toHaveBeenLastCalledWith("gold", "judge");
+    expect(within(picker).getAllByRole("radio")).toHaveLength(1);
+    // Enter in the search field never confirms.
+    expect(fireEvent.keyDown(search, { key: "Enter" })).toBe(false);
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(picker.textContent).toContain('No card matches "zzz" there.');
+  });
+
+  it("waits for typing to stop before it searches the real catalog", () => {
+    vi.useFakeTimers();
+    try {
+      const { searched } = setup({ search: () => ({ cards: [], truncated: false }) }, {}, "convex");
+      pickVersion(/^Gold/);
+      searched.mockClear();
+      const search = screen.getByRole("searchbox", { name: "Find a card" });
+      for (const value of ["j", "ju", "jud"]) fireEvent.change(search, { target: { value } });
+      expect(searched.mock.calls.map((c) => c[1])).not.toContain("j");
+      expect(searched.mock.calls.map((c) => c[1])).not.toContain("jud");
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(searched).toHaveBeenLastCalledWith("gold", "jud");
+      expect(searched.mock.calls.map((c) => c[1])).not.toContain("ju");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds a boxed copy until the checklist has a common price, and shows the copy's own price", () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { change, dialog } = setup(
+      { target: { gold: { match, sameNumber: [match], moreSameNumber: false } }, needsPrice: true },
+      { homeKind: "box", homeId: "box1", minPrice: 0.5, quantity: 3 },
+    );
+    expect(dialog.textContent).toContain("All 3 copies on this line move together.");
+    expect(dialog.textContent).toContain("Your price of $0.50 stays on these copies.");
+    pickVersion(/^Gold/);
+    const note = screen.getByRole("group", { name: "Price tag first" });
+    expect(note.textContent).toContain("Price tag first! 2024 Topps Chrome Gold has no common price yet.");
+    expect(confirm().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(confirm());
+    expect(change).not.toHaveBeenCalled();
+    expect(note.contains(document.activeElement)).toBe(true);
+  });
+
+  it("asks nothing about price for a binder copy", () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { dialog } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      needsPrice: true,
+    });
+    pickVersion(/^Gold/);
+    expect(screen.queryByRole("group", { name: "Price tag first" })).toBeNull();
+    expect(dialog.textContent).not.toContain("Your price of");
+    expect(confirm().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("says a merge on the status line", async () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { ticket, onChanged } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      change: async () => ({ copyId: "twin", merged: true }),
+    });
+    pickVersion(/^Gold/);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith({ copyId: "twin", merged: true }, match));
+    expect(ticket.done).toHaveBeenCalledWith("Changed to 2024 Topps Chrome Gold #13. It joined your matching line.");
+  });
+
+  it("shows the server's refusal beside the button and stays open", async () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { ticket, onChanged, onClose } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      change: async () => {
+        throw Object.assign(new Error("x"), { data: { code: "INVALID", message: "Pick a card from that set." } });
+      },
+    });
+    pickVersion(/^Gold/);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Pick a card from that set."));
+    expect(ticket.refusedElsewhere).toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(confirm().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("can't be closed or sent twice while it saves", async () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    let land: (r: { copyId: string; merged: boolean }) => void = () => {};
+    const { change, onClose, onChanged, dialog } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      change: () => new Promise((resolve) => (land = resolve)),
+    });
+    pickVersion(/^Gold/);
+    fireEvent.click(confirm());
+    expect(confirm().textContent).toBe("Changing…");
+    fireEvent.click(confirm());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => land({ copyId: "copy1", merged: false }));
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("closes on Cancel and Escape", () => {
+    const { onClose, dialog } = setup();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});

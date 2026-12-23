@@ -890,3 +890,60 @@ describe("NEO-765: setBoxSort", () => {
     expect(() => demoOps.setBoxSort(s0, "nope", true)).toThrow(DemoRefusal);
   });
 });
+
+describe("changeVersion (NEO-946)", () => {
+  const BASE_FAVRE = "1996-playoff-contenders:base:1";
+  const FLYERS_FAVRE = "1996-playoff-contenders:pennant-flyers:1";
+  const HOCKEY_BASE = "1996-97-upper-deck-hockey:base:1";
+  const HOCKEY_LEGEND = "1996-97-upper-deck-hockey:legends:1";
+
+  /** A plain copy of `cardId` filed in `homeId`. */
+  function filed(state: CollectionState, cardId: string, over: Partial<CopyDetails>): [CollectionState, DemoCopy] {
+    const { state: next, result } = demoOps.addLine(state, cardId, details(over), false);
+    return [next, copyIn(next, result.copyId)];
+  }
+
+  it("moves the whole line in place: same id, home, pocket and details", () => {
+    const [state, copy] = filed(initialCollectionState(), BASE_FAVRE, { homeId: SLAB, notes: "mine", quantity: 2 });
+    const { state: next, result } = demoOps.changeVersion(state, copy.id, FLYERS_FAVRE);
+    expect(result).toEqual({ copyId: copy.id, merged: false });
+    expect(copyIn(next, copy.id)).toEqual({ ...copy, cardId: FLYERS_FAVRE });
+    expect(next.copies).toHaveLength(state.copies.length);
+  });
+
+  it("folds a plain line into an identical one of that card, taking its pocket in a binder", () => {
+    const [one, there] = filed(initialCollectionState(), FLYERS_FAVRE, { homeId: CONTENDERS, notes: "twin" });
+    const [two, copy] = filed(one, BASE_FAVRE, { homeId: CONTENDERS, notes: "twin" });
+    expect(copy.slot).not.toBe(there.slot);
+    const { state: next, result } = demoOps.changeVersion(two, copy.id, FLYERS_FAVRE);
+    expect(result).toEqual({ copyId: there.id, merged: true });
+    expect(copyIn(next, there.id)).toMatchObject({ quantity: 2, slot: there.slot });
+    expect(next.copies.some((c) => c.id === copy.id)).toBe(false);
+  });
+
+  it("never folds a one-of-a-kind line", () => {
+    const [one] = filed(initialCollectionState(), FLYERS_FAVRE, { homeId: SLAB, serialNumber: "1/10" });
+    const [two, copy] = filed(one, BASE_FAVRE, { homeId: SLAB, serialNumber: "1/10" });
+    expect(demoOps.changeVersion(two, copy.id, FLYERS_FAVRE).result).toEqual({ copyId: copy.id, merged: false });
+  });
+
+  it("refuses the card it is on, a card of another set and a copy that has gone, in the server's words", () => {
+    const [state, copy] = filed(initialCollectionState(), BASE_FAVRE, { homeId: SLAB });
+    expect(() => demoOps.changeVersion(state, copy.id, BASE_FAVRE)).toThrow(
+      "It's already filed there. Pick another version.",
+    );
+    expect(() => demoOps.changeVersion(state, copy.id, HOCKEY_BASE)).toThrow("Pick a card from that set.");
+    expect(() => demoOps.changeVersion(state, "nope", FLYERS_FAVRE)).toThrow(DemoRefusal);
+  });
+
+  it("needs the common price of the new checklist for a boxed copy, even one with its own price", () => {
+    const [state, copy] = filed(initialCollectionState(), HOCKEY_BASE, { homeId: SHOW_BOX_ID, minPrice: 0.5, notes: "p" });
+    const legends = "1996-97-upper-deck-hockey|Inserts|Legends";
+    const unpriced = demoOps.setCommonPrice(state, legends, null).state;
+    expect(() => demoOps.changeVersion(unpriced, copy.id, HOCKEY_LEGEND)).toThrow(
+      "Set a common price for this checklist first.",
+    );
+    const { state: next } = demoOps.changeVersion(state, copy.id, HOCKEY_LEGEND);
+    expect(copyIn(next, copy.id)).toMatchObject({ cardId: HOCKEY_LEGEND, minPrice: 0.5, homeId: SHOW_BOX_ID });
+  });
+});
