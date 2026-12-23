@@ -511,7 +511,7 @@ describe("recoverFromClerkStalls", () => {
       return testInfo.annotations;
     };
 
-    it("Clerk never said who was signed in: the address asked for is opened once more, and it says so", async () => {
+    it("clerk-js gave up asking who was signed in: the address asked for is opened once more, and it says so", async () => {
       const { page, testInfo, out } = await held7(givenUp);
       land(page);
       await vi.advanceTimersByTimeAsync(600);
