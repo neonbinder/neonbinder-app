@@ -113,3 +113,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Extract the mutation body when another gate reuses the rule](reference_extract_the_mutation_body_when_another_gate_reuses_the_rule.md) — exported xOf(ctx,args) without auth; update source-slice pins
 - [Status read never spreads a doc; sentinel test proves it](reference_status_read_never_spreads_a_doc_and_a_sentinel_test_proves_it.md) — plant sentinels in private fields, stringify the answer, bisect documentsRead
 - [A shared door must not reset one caller's state](reference_a_door_shared_by_callers_must_not_reset_one_callers_state.md) — ensureRunState's re-arm reset wiped fetch counters; reset in `go` only, key on the door's rearm flag
+- [Worker poll idle](reference_worker_poll_idle_is_a_fixed_delay_plus_read_latency.md) — kick the watch from the write that readies data; tick from read START; measure with a loopback-client Proxy + convex logs
