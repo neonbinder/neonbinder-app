@@ -83,11 +83,19 @@ describe("AddCardsChecklist", () => {
     expect(openCard).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a long set inside its own scroll box", () => {
-    renderChecklist("collection");
-    const region = screen.getByRole("region", { name: `Checklist, ${TITLE}` });
-    expect(region.parentElement?.className).toMatch(/overflow-y-auto/);
-  });
+  it.each(["collection", "inventory"] as const)(
+    "scrolls with the page on the %s side: nothing around it clips or caps it (NEO-965)",
+    (side) => {
+      const { container } = renderChecklist(side);
+      let el = screen.getByRole("region", { name: `Checklist, ${TITLE}` }).parentElement;
+      while (el && el !== container) {
+        expect(el.className).not.toMatch(/(^|\s|:)(overflow|max-h)-/);
+        el = el.parentElement;
+      }
+      // The walk got there: the region really is inside what was rendered.
+      expect(el).toBe(container);
+    },
+  );
 
   describe("on the inventory, the run's box", () => {
     it("counts in the run's box, not the Checklists tab's default", () => {

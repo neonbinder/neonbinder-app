@@ -16,6 +16,7 @@
  */
 import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
+import { CLERK_CAP_MS } from "./clerk-stall";
 import type { FlowEnv } from "./env";
 import { expectStepWithSportLots } from "./marketplace-wait";
 
@@ -68,7 +69,8 @@ const CLOSING_CHECKS_MS = 3 * 7_000;
 
 /**
  * How long the failure reset may take in all: its summed step budgets at their
- * worst (SportLots live), the sign-in hop's launch, the chain, and the three
- * closing checks. The reset gives itself up there (fixtures.ts).
+ * worst (SportLots live), the sign-in hop's launch, the longest that hop may then be
+ * held while Clerk is not answering (./clerk-stall.ts, NEO-584), the chain, and the
+ * three closing checks. The reset gives itself up there (fixtures.ts).
  */
-export const WORKER_RESET_CAP_MS = WORKER_RESET_LAUNCH_MS + LIVE_SEED_MS + CLOSING_CHECKS_MS;
+export const WORKER_RESET_CAP_MS = WORKER_RESET_LAUNCH_MS + CLERK_CAP_MS + LIVE_SEED_MS + CLOSING_CHECKS_MS;
