@@ -19,6 +19,7 @@ describe("names", () => {
   test("normalising strips accents and punctuation without adding spaces", () => {
     expect(normalizeFindName("  Ronald Acuña Jr. ")).toBe("ronald acuna jr");
     expect(normalizeFindName("Jean-Luc O'Test")).toBe("jeanluc otest");
+    expect(normalizeFindName("Jean–Luc O’Test")).toBe("jeanluc otest");
     expect(normalizeFindName(null)).toBe("");
   });
 

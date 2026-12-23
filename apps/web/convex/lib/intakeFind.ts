@@ -12,6 +12,8 @@
  * the same way.
  */
 
+import { foldNameText } from "../../lib/entities/normalize-name";
+
 /** Read names looked up as players, counted before short ones are skipped. */
 export const FIND_MAX_PLAYER_NAMES = 4;
 /** A name shorter than this once normalised is not looked up. */
@@ -27,12 +29,17 @@ export const FIND_TEXT_SEARCH_LIMIT = 300;
 // Names
 // ---------------------------------------------------------------------------
 
-/** Accents stripped; letters, digits and spaces only; lower case. */
+/** Every dash but the ASCII one: the shared fold would make each a space. */
+const LONG_DASHES = /[\u2010-\u2015]/g;
+
+/**
+ * Accents stripped by the shared fold (NEO-643); letters, digits and spaces
+ * only; lower case. A dash of any kind is deleted, so "Smith–Jones" read off a
+ * card is still "Smith-Jones".
+ */
 export function normalizeFindName(name: string | null | undefined): string {
-  return (name || "")
-    .normalize("NFD")
-    .replace(/[^A-Za-z0-9 ]/g, "")
-    .toLowerCase()
+  return foldNameText((name || "").replace(LONG_DASHES, ""))
+    .replace(/[^a-z0-9 ]/g, "")
     .trim();
 }
 

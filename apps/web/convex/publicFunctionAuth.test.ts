@@ -6554,3 +6554,32 @@ describe("NEO-939: reference scans are the admins' to see and stop; the rest is 
     expect(src).toContain(`export const ${fn} = ${kind}({`);
   });
 });
+
+describe("NEO-939: a scanned pair's check is internal; the wide-pick switch tells a stranger nothing", () => {
+  test("widePicksAvailable answers an anonymous caller false, whatever the deployment", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubEnv("INTAKE_WIDE_PICKS_ENABLED", "true");
+    expect(await t.query(api.intakeIdentify.widePicksAvailable, {})).toBe(false);
+    expect(await t.withIdentity(SIGNED_IN).query(api.intakeIdentify.widePicksAvailable, {})).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  // Scheduled work has no caller, so none of it may be a client's to call.
+  test.each([
+    ["intakeIdentify.ts", "saveRead", "internalMutation"],
+    ["intakeIdentify.ts", "startVersionCheck", "internalMutation"],
+    ["intakeIdentify.ts", "passToSonnet", "internalMutation"],
+    ["intakeIdentify.ts", "commitVerdict", "internalMutation"],
+    ["intakeIdentify.ts", "failStep", "internalMutation"],
+    ["intakeIdentify.ts", "expireIntakeChecks", "internalMutation"],
+    ["intakeIdentifyReads.ts", "checkContext", "internalQuery"],
+    ["intakeIdentifyReads.ts", "findForCheck", "internalQuery"],
+    ["intakeIdentifyReads.ts", "versionCheckInputs", "internalQuery"],
+    ["intakeIdentifyActions.ts", "readPair", "internalAction"],
+    ["intakeIdentifyActions.ts", "checkHaiku", "internalAction"],
+    ["intakeIdentifyActions.ts", "checkSonnet", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});

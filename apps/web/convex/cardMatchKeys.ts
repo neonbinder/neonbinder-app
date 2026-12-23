@@ -157,6 +157,36 @@ async function rowsOfCard(
     .collect();
 }
 
+/**
+ * A player's rows whose number key (`by: "number"`) or number tail
+ * (`by: "tail"`) is `value`, inside `setId` when one is given: the wide-pick
+ * find's read. At most `limit`; ask for one past your bound to see an overflow.
+ */
+export async function playerCardMatchKeys(
+  ctx: Pick<QueryCtx, "db">,
+  args: {
+    playerId: Id<"players">;
+    by: "number" | "tail";
+    value: string;
+    setId?: Id<"selectorOptions">;
+    limit: number;
+  },
+): Promise<Array<Doc<"cardMatchKeys">>> {
+  const { playerId, value, setId } = args;
+  const table = ctx.db.query("cardMatchKeys");
+  const rows =
+    args.by === "number"
+      ? table.withIndex("by_player_and_number", (q) => {
+          const exact = q.eq("playerId", playerId).eq("numberKey", value);
+          return setId ? exact.eq("setId", setId) : exact;
+        })
+      : table.withIndex("by_player_and_tail", (q) => {
+          const tail = q.eq("playerId", playerId).eq("numberTail", value);
+          return setId ? tail.eq("setId", setId) : tail;
+        });
+  return await rows.take(args.limit);
+}
+
 /** The plan for one card from what is stored. Reads only. */
 async function planForCard(
   ctx: Pick<QueryCtx, "db">,
