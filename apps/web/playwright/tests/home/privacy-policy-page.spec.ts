@@ -1,6 +1,6 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
+// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), the comparing of saved scans (NEO-939), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -41,6 +41,14 @@ test(
     ).toBeVisible();
     await expect(page.getByText("the video is never sent to us or stored.")).toBeVisible();
     await expect(page.getByText("We never ask for or keep a buyer's name or contact details.")).toBeVisible();
+
+    // NEO-939: a saved card's front photo is compared with other collectors' scans, never shown to them.
+    const comparedScans = page.getByText(
+      "The front photo of a card you save, whether it came from a scan or you added it yourself, may be compared privately with other collectors' scans to work out which version a card is.",
+    );
+    await expect(comparedScans).toBeVisible();
+    await expect(comparedScans).toContainText("Comparing it never shows it to another collector.");
+    await expect(comparedScans).toContainText("Removing the card or selling it ends that use.");
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });

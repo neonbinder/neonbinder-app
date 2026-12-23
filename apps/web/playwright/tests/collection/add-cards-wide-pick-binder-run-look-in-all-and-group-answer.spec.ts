@@ -287,6 +287,7 @@ test(
       await expect(panel(ANY_SPORT).getByText("4 cards saved in this run", { exact: true })).toBeVisible();
       await expect(savedCards(ANY_SPORT, `${titleB} Base`)).toHaveCount(2);
       await expect(panel(ANY_SPORT).getByRole("button", { name: /#9\b/ })).toHaveCount(0);
+      await expectAccessible(page, { within: panel(ANY_SPORT), label: "Add cards on Any sport, binder run: the cards saved in this run" });
 
       await doneButton.click();
       doneClicked = true;

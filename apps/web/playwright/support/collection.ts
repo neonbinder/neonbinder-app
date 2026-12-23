@@ -149,7 +149,8 @@ export function intakeDropzone(page: Page): Locator {
  * first. By default the variant is the seeded set's Base type itself; a
  * `target` with a `checklist` picks that type's row instead (an insert such as
  * Future Stars); pass `under` for a set whose Base sits inside another type (a
- * hand-made set's `Insert` > `Base`). Returns the title the button now reads
+ * hand-made set's `Insert` > `Base`). A row that has parallels of its own is
+ * taken alone ("Only <title>", NEO-939), never with them. Returns the title the button now reads
  * ("2024 Topps Chrome Base", "2024 Topps Chrome Future Stars"). Works whether
  * or not a set is already picked (a pick replaces it).
  */
@@ -175,6 +176,10 @@ export async function pickIntakeSet(
     .filter({ has: page.getByText(target.checklist?.name ?? "Base", { exact: true }) })
     .click();
   const title = checklistTitle(target);
+  // NEO-939: a row with parallels of its own waits for a button, and this one means the one checklist.
+  const only = page.getByRole("button", { name: `Only ${title}`, exact: true });
+  await expect(page.getByRole("button", { name: /^Set: /, expanded: false }).or(only)).toBeVisible();
+  if (await only.isVisible()) await only.click();
   await expect(page.getByRole("button", { name: `Set: ${title}`, exact: true })).toBeVisible();
   return title;
 }

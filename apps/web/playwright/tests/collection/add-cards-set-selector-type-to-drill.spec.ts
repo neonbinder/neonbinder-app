@@ -1,19 +1,19 @@
 // NEO-781 (R1): on Add cards, the "Set: …" panel is driven by typing. Each column
 // opens with nothing highlighted, typing highlights the top match and Enter takes
 // it; Enter on an empty box stays where the collector is. Picking an insert that
-// has parallels moves the caret into its Parallels column and the run follows the
-// insert live (the panel stays open); "Use <insert>" or Enter on that empty box
-// folds the panel; a leaf pick folds it at once. Reopening puts the caret in the
-// deepest column, on screen on a phone too.
+// has parallels moves the caret into its Parallels column and picks nothing yet:
+// it waits for "Only <insert>" or "Use <insert> and its parallels", each of which
+// folds the panel (NEO-939). A leaf pick folds it at once. Reopening puts the caret
+// in the deepest column, on screen on a phone too.
 //
 // Jason, 2026-12-10: "Type to drill; Enter on an empty filter stays at the current
-// level", "Screen below follows the current pick live; Enter / 'Use <pick>' only
-// fold the panel", "New column opens with nothing highlighted", "Panel opens
+// level", "New column opens with nothing highlighted", "Panel opens
 // scrolled right, focus on the deepest column", and (Q2) an insert with parallels
 // moves focus into the Parallels column with nothing highlighted, so a second Enter
 // stays on the insert. And (NEO-781, cf40049b): re-picking the row that is already
 // selected, with picks below it, clears those picks as a fresh pick of it does; the
-// run keeps its set until a variant is picked again ("Still matching in …").
+// run keeps its set until something else is picked ("Still matching in …"). Since
+// NEO-939 any level can be, so the re-picked sport offers its own "Use <sport>".
 //
 // "Nothing highlighted" is what a screen reader hears as the active option: the
 // column's combobox carries no aria-activedescendant.
@@ -41,7 +41,7 @@ import { addCustomEntry, columnOption, columnSelection, drillToCustom, setBuilde
 const YEAR = "2026";
 
 test(
-  "Add cards: the Set panel drills by typing, opens columns with nothing highlighted, stays put on an empty Enter, follows an insert live, folds on Use, and a re-pick of a selected row clears the picks below it (NEO-781)",
+  "Add cards: the Set panel drills by typing, opens columns with nothing highlighted, stays put on an empty Enter, asks whether an insert goes with its parallels, and a re-pick of a selected row clears the picks below it (NEO-781)",
   { tag: ["@collection"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -124,24 +124,28 @@ test(
     await expect(setButton).toHaveText(before);
     await expectAccessible(page, { label: "Add cards Set panel after Enter on an empty Variant Types box" });
 
-    // ── Picking the insert: the caret moves into its Parallels column, the run follows live ──
+    // ── Picking the insert: the caret moves into its Parallels column, and nothing is picked yet ──
     const parallels = box(`${INSERT} parallels`);
     await typeAndEnter("Variant Types", "Insert", "Insert");
     await typeAndEnter("Insert", INSERT, `${INSERT} parallels`);
     await expect(parallels).toBeFocused();
     await expect(parallels).not.toHaveAttribute("aria-activedescendant");
-    // The Set button names the insert while the panel is still open (800 ms after the pick).
-    const insertSet = page.getByRole("button", { name: `Set: ${INSERT_TITLE}`, exact: true });
-    await expect(insertSet).toBeVisible();
-    await expect(insertSet).toHaveAttribute("aria-expanded", "true");
+    // NEO-939: with its parallels or without them is the collector's to say.
+    const withParallels = page.getByRole("button", { name: `Use ${INSERT_TITLE} and its parallels`, exact: true });
+    const only = page.getByRole("button", { name: `Only ${INSERT_TITLE}`, exact: true });
+    await expect(withParallels).toBeVisible();
+    await expect(only).toBeVisible();
+    // Enter on the empty box chooses neither: the panel stays, the Set button too.
+    await page.keyboard.press("Enter");
+    await expect(parallels).toBeFocused();
     await expect(cascade).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: `Cards are matched in ${INSERT_TITLE}.` })).toHaveCount(1);
-    const use = page.getByRole("button", { name: `Use ${INSERT_TITLE}`, exact: true });
-    await expect(use).toBeVisible();
-    await expectAccessible(page, { label: "Add cards Set panel on an insert with parallels, Use button" });
+    await expect(setButton).toHaveAttribute("aria-expanded", "true");
+    await expect(setButton).toHaveText(before);
+    await expectAccessible(page, { label: "Add cards Set panel on an insert with parallels, its two buttons" });
 
-    // ── "Use <insert>" folds the panel on the insert ──
-    await use.click();
+    // ── "Only <insert>" folds the panel on the insert ──
+    const insertSet = page.getByRole("button", { name: `Set: ${INSERT_TITLE}`, exact: true });
+    await only.click();
     await expect(cascade).toBeHidden();
     await expect(insertSet).toHaveAttribute("aria-expanded", "false");
 
@@ -152,9 +156,8 @@ test(
     await expect(parallels).toBeInViewport();
     await expect(parallels).not.toHaveAttribute("aria-activedescendant");
     await expectAccessible(page, { label: "Add cards Set panel reopened on the insert's Parallels column" });
-    // Enter on that empty box folds the panel and keeps the insert.
-    await expect(parallels).toBeFocused();
-    await page.keyboard.press("Enter");
+    // "Use <insert> and its parallels" folds it on the insert as well.
+    await withParallels.click();
     await expect(cascade).toBeHidden();
     await expect(insertSet).toHaveAttribute("aria-expanded", "false");
 
@@ -171,7 +174,7 @@ test(
     // ── Re-picking the selected sport, with picks below it, is a fresh pick of it ──
     // Jason (NEO-781): every pick below it clears and the Years column opens empty,
     // as a first pick does. The run keeps matching in the parallel until a variant
-    // is picked again: the Set button is unchanged, the panel says so, no "Use …".
+    // is picked again: the Set button is unchanged and the panel says so.
     await parallelSet.click();
     await expect(parallelSet).toHaveAttribute("aria-expanded", "true");
     await summary("Sports", SPORT).click();
@@ -191,8 +194,9 @@ test(
     await expect(summary("Years", YEAR)).toHaveCount(0);
     await expect(parallelSet).toHaveText(`Set: ${PARALLEL_TITLE}`);
     await expect(page.getByText(`Still matching in ${PARALLEL_TITLE}.`, { exact: true })).toBeVisible();
-    // Any "Use <year> …" (the variant's title); "Use a scanner" is another control.
-    await expect(page.getByRole("button", { name: new RegExp(`^Use ${YEAR} `) })).toHaveCount(0);
+    // NEO-939: the sport itself can be used, and only that ("Use a scanner" is another control).
+    await expect(page.getByRole("button", { name: `Use ${SPORT}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`^(Use|Only) ${YEAR} `) })).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards Set panel after re-picking the selected sport" });
   },
 );

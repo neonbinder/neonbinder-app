@@ -34,5 +34,26 @@ was lost, and the later "never on the panel" assertion was vacuous until the not
 [[plant-a-client-break-with-page-route]]): `serial.tsx` writes a fixed serial;
 `wideChecks.tsx` `ask(lookInAll)` to `ask(retry)`.
 
+**The other wide-pick states** (sport run, tie, switch question, Reference Scans):
+
+- **A tie has no Version picker.** Two sets with the same number and name, and a recorded
+  `setText` naming neither, give "More than one set has this card."; the drawer says "It
+  could be in: A, B." and offers only "Wrong card? Find it" (two options, told apart by
+  the checklist). An unmatched tile is `Unmatched photo N`, but its drawer is "No card
+  picked".
+- "Switch to X?" counts only cards NB matched and nobody saved: a card picked by hand is
+  not in "N cards matched in ..." and stays put on "Match them again".
+- "Cards are matched in X." is said after the answer lands and empties after 5 s; assert it
+  right after the press, by `status` text, and assert 0 while the question is open.
+- A saved copy is a Reference Scan only from the pair's own front: picked by hand or
+  Matched, never a Likely Base one, and only once the tile says "Photos are in!".
+- `pickIntakeSet` takes a row with parallels by "Only <title>"; the panel stays open until
+  one of the two buttons is pressed, and Enter on the empty box chooses neither.
+- **Set aside every card a spec leaves unsaved.** "Done adding photos" does not take a run
+  with a waiting card off the dashboard's Hopper, and leftover runs there change what the
+  next spec's whole-page axe check sees.
+- A pair with NO recording is not refused on a test deployment: the read goes to the real
+  service. Only a recording that is broken or lacks an answer fails closed.
+
 Each run is one job start of the 12 per hour ([[patterns_add_cards_run_start_caps]]): two
 specs, two projects and plants fit once an hour, so plan the runs.
