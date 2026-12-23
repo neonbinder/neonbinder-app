@@ -136,6 +136,27 @@ const storedFor = async (t: T, userId = ACTOR) =>
 const realSetTimeout = globalThis.setTimeout;
 const realSleep = (_ms: number) => new Promise<void>((resolve) => realSetTimeout(resolve, 5));
 
+/**
+ * A second worker beats the one the test is running to the store: the first's claim ran out, so this one
+ * claims and stores under its own token. (The loser's store then finds a claim that is not its own.)
+ */
+async function rivalStores(t: T, runId: Id<"setUpRuns">, sessionId: string): Promise<void> {
+  await t.run(async (ctx) => {
+    const row = (await ctx.db.query("executorActorSessions").first())!;
+    await ctx.db.patch(row._id, { creatingUntil: Date.now() - 1 });
+  });
+  const claimed = await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR });
+  if (claimed.kind !== "create") throw new Error(`the rival expected to create, got ${claimed.kind}`);
+  await t.mutation(internal.executorSessions.store, {
+    runId,
+    userId: ACTOR,
+    sessionId,
+    createdAt: Date.now(),
+    replacing: claimed.replacing,
+    claim: claimed.token,
+  });
+}
+
 const fakeClient = (jwt: string) => ({ jwt }) as unknown as ExecutorClient;
 
 function deps(extra: Partial<ActorSessionDeps> = {}): ActorSessionDeps {
@@ -529,13 +550,7 @@ describe("withActorSession", () => {
     clerk.hooks.override = async (c) => {
       if (!raced && /\/v1\/client\/sign_ins/.test(c.url)) {
         raced = true;
-        await t.mutation(internal.executorSessions.store, {
-          runId,
-          userId: ACTOR,
-          sessionId: "sess_winner2",
-          createdAt: Date.now(),
-          replacing: null,
-        });
+        await rivalStores(t, runId, "sess_winner2");
       }
       return undefined;
     };
@@ -585,6 +600,7 @@ describe("withActorSession", () => {
         sessionId: "sess_orphan1",
         createdAt: Date.now(),
         replacing: null,
+        claim: Date.now() + 60_000,
       });
     expect(await store()).toEqual({ stored: false, reason: "detached" });
     expect(await sessionRows(t)).toEqual([]);
@@ -655,13 +671,7 @@ describe("withActorSession", () => {
         clerk.hooks.override = async (c) => {
           if (!raced && /\/v1\/client\/sign_ins/.test(c.url)) {
             raced = true;
-            await t.mutation(internal.executorSessions.store, {
-              runId,
-              userId: ACTOR,
-              sessionId: "sess_winner3",
-              createdAt: Date.now(),
-              replacing: null,
-            });
+            await rivalStores(t, runId, "sess_winner3");
           }
           return undefined;
         };
@@ -768,17 +778,97 @@ describe("withActorSession", () => {
     for (let i = 1; i <= 7; i++) await t.mutation(internal.executorSessions.retire, { userId: ACTOR, sessionId: `sess_r${i}` });
     await t.mutation(internal.executorSessions.retire, { userId: ACTOR, sessionId: "sess_r7" });
     expect((await sessionRows(t))[0].retiring!.map((e) => e.sessionId)).toEqual(["sess_r3", "sess_r4", "sess_r5", "sess_r6", "sess_r7"]);
+    // Two entries were pushed out on the way (r1, r2): each said so, and neither named a session.
+    expect(logs.filter((l) => l.includes("retiring_evicted"))).toHaveLength(2);
+    expect(logs.join("\n")).not.toContain("sess_r");
     // A claim on the row, then the creator gives up: the row stays for what it holds.
+    // Five is full, so a claim waits; one fewer lets it create.
     const runId = await seedRun(t);
-    expect(await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR })).toMatchObject({ kind: "create", replacing: null });
-    await t.mutation(internal.executorSessions.release, { userId: ACTOR, replacing: null });
+    expect(await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR })).toMatchObject({ kind: "wait", retiringFull: true });
+    await t.mutation(internal.executorSessions.retired, { userId: ACTOR, sessionId: "sess_r3" });
+    const claimed = await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR });
+    expect(claimed).toMatchObject({ kind: "create", replacing: null });
+    if (claimed.kind !== "create") throw new Error("expected a create");
+    await t.mutation(internal.executorSessions.release, { userId: ACTOR, replacing: null, claim: claimed.token });
     expect(await sessionRows(t)).toHaveLength(1);
     // Ending the actor (no session of its own) keeps them too.
     expect(await t.mutation(internal.executorSessions.detach, { userId: ACTOR })).toEqual({ session: null });
-    expect((await sessionRows(t))[0].retiring).toHaveLength(5);
+    expect((await sessionRows(t))[0].retiring).toHaveLength(4);
     // `retired` clears one, and the row goes with the last of them.
-    for (let i = 3; i <= 7; i++) await t.mutation(internal.executorSessions.retired, { userId: ACTOR, sessionId: `sess_r${i}` });
+    for (let i = 4; i <= 7; i++) await t.mutation(internal.executorSessions.retired, { userId: ACTOR, sessionId: `sess_r${i}` });
     expect(await sessionRows(t)).toEqual([]);
+  });
+
+  test("ABA: a row detached and re-claimed by another worker while this one creates: the stale store stores nothing, and the session it made is revoked by its exact id", async () => {
+    const t = convexTest(schema, modules);
+    const clerk = stubClerk();
+    const runId = await seedRun(t);
+    let rival: number | undefined;
+    clerk.hooks.override = async (c) => {
+      if (rival === undefined && /\/v1\/client\/sign_ins/.test(c.url)) {
+        // A refusal detaches the row; a second worker (the rival) claims a fresh one a moment later.
+        await t.mutation(internal.executorSessions.detach, { userId: ACTOR });
+        await realSleep(5);
+        const claimed = await t.mutation(internal.executorSessions.claim, { runId, userId: ACTOR });
+        if (claimed.kind !== "create") throw new Error(`rival got ${claimed.kind}`);
+        rival = claimed.token;
+      }
+      return undefined;
+    };
+    const out = await withActorSession(ctxOf(t), runId, async () => 1, deps());
+    // The rival still holds its claim, so this worker only waits for it: nothing of its own was stored.
+    expect(out).toEqual({ kind: "transient", reason: "raced", stage: "session_creating", retryAfterMs: 5000 });
+    const [row] = await sessionRows(t);
+    expect(row.sessionId).toBeUndefined();
+    expect(row.creatingUntil).toBe(rival);
+    const made = [...clerk.sessions.keys()].filter((id) => id.startsWith("sess_made"));
+    expect(made).toHaveLength(1);
+    expect(clerk.sessions.get(made[0])!.status).toBe("revoked");
+    expect(clerk.urls(/revoke/)).toEqual([`POST /v1/sessions/${made[0]}/revoke`]);
+    // No second Create SignIn while the rival creates.
+    expect(signIns(clerk)).toHaveLength(1);
+  });
+
+  test("a full retiring list: no session is made (no Create SignIn, no limiter token) and the answer is an uncounted wait; once the sweep drains the list the claim creates again", async () => {
+    process.env.CLERK_SECRET_KEY = SECRET_KEY;
+    process.env.CLERK_FRONTEND_API_URL = FAPI;
+    const t = convexTest(schema, modules);
+    const clerk = stubClerk();
+    const runId = await seedRun(t);
+    const entries = Array.from({ length: 5 }, (_, i) => ({ sessionId: `sess_full${i}`, since: i + 1 }));
+    for (const e of entries) clerk.sessions.set(e.sessionId, { user_id: ACTOR, status: "active" });
+    await t.run(async (ctx) =>
+      ctx.db.insert("executorActorSessions", {
+        userId: ACTOR,
+        createdAt: Date.now(),
+        lastUsedAt: Date.now(),
+        retiring: entries,
+      }),
+    );
+    const slept: number[] = [];
+    let taken = 0;
+    const waiting = deps({
+      sleep: async (ms) => void slept.push(ms),
+      takeSession: async () => {
+        taken++;
+        return { ok: true };
+      },
+    });
+    const out = await withActorSession(ctxOf(t), runId, async () => 1, waiting);
+    expect(out).toEqual({ kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: 5000 });
+    expect(signIns(clerk)).toHaveLength(0);
+    expect(taken).toBe(0);
+    expect(slept).toEqual([]);
+    expect((await sessionRows(t))[0].creatingUntil).toBeUndefined();
+    // The sweep revokes what Clerk can now answer for and drains the list; the next ask creates.
+    await t.action(internal.executorSessions.sweepSessions, {});
+    for (const e of entries) expect(clerk.sessions.get(e.sessionId)!.status).toBe("revoked");
+    const next = await withActorSession(ctxOf(t), runId, async () => 1, waiting);
+    expect(next).toMatchObject({ kind: "ok" });
+    expect(signIns(clerk)).toHaveLength(1);
+    expect(taken).toBe(1);
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_FRONTEND_API_URL;
   });
 
   test("a creator that never finishes: waiters wait a while, then hand back a wait of their own (never a failure)", async () => {

@@ -14,14 +14,18 @@
  *
  *   have    a session younger than 24 h: use it.
  *   create  none (or one past 24 h): the caller now holds the row's creation claim (`creatingUntil`, one
- *           minute) and makes the session. `replacing` is the session it will rotate away, if any.
- *   wait    another worker holds a live claim: look again shortly.
+ *           minute) and makes the session. `replacing` is the session it will rotate away, if any;
+ *           `token` is the claim's own `creatingUntil` value, the caller's proof it holds THIS claim.
+ *   wait    another worker holds a live claim, or the row's `retiring` list is full (RETIRING_CAP
+ *           sessions Clerk could not revoke yet, so no new one is made until the sweep drains it):
+ *           look again shortly. Neither wait counts as a failed lap.
  *
- * `store` is store-if-absent against the session the caller replaces; the loser of any race finds
- * another stored, revokes its own extra session and uses the stored one. A row that is gone (a refusal
- * or the sweep detached it while the session was being created) stores nothing: `detached`, and the
- * caller revokes its own. `release` gives the claim back when the create did not happen (Clerk said
- * wait, failed, or the bucket refused).
+ * `store` is store-if-absent against the session the caller replaces, and only while the row still
+ * carries the caller's claim token: a row that is gone, or re-claimed by another worker after a refusal
+ * or the sweep detached it (the ABA a bare "a claim exists" check cannot see), stores nothing:
+ * `detached`, and the caller revokes its own. `release` gives the claim back, under the same token,
+ * when the create did not happen (Clerk said wait, failed, or the bucket refused); a stale token is a
+ * no-op, so it can never end another worker's claim.
  *
  * ## Ending a session
  *
@@ -33,8 +37,12 @@
  *
  * A session a worker made and ended (a rotated-away one, a race loser's own, a refused mint's) is revoked
  * best effort; when Clerk could not answer, `retire` parks it in the actor row's `retiring` list (at
- * most RETIRING_CAP, newest kept; a row may hold only these). The sweep revokes each by its exact,
- * owner-checked id and clears it (`retired`). A row is never deleted while it holds any.
+ * most RETIRING_CAP; a row may hold only these). The sweep revokes each by its exact, owner-checked id
+ * and clears it (`retired`). A row is never deleted while it holds any.
+ *
+ * The cap is held by construction: while the list is full `claim` answers wait and no session is made,
+ * so only a few in-flight workers could push past it. Any push past it drops the oldest and logs the
+ * stage `retiring_evicted` (a stage only, no id), so a drop is never silent.
  *
  * Nothing stores an answer (invariant 9): the session is a handle to act as an admin, never data.
  */
@@ -42,7 +50,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
-import { readClerkConfig } from "./lib/serverActor";
+import { logExecutorStage, readClerkConfig } from "./lib/serverActor";
 import { readClerkUserRole, revokeSession } from "./lib/clerkMachine";
 import {
   EXECUTOR_SESSION_CLAIM_MS,
@@ -56,18 +64,25 @@ const CLAIM_POLL_MS = 1_000;
 /** Rows the sweep reads in one pass: one per admin who has built or fetched, far below this. */
 const SWEEP_ROWS = 500;
 
-/** The sweep stops starting rows after this long (an action lives 10 minutes); the next hour takes the rest. */
-export const SWEEP_BUDGET_MS = 8 * 60 * 1000;
+/**
+ * The sweep stops starting work after this long (an action lives 10 minutes; the slack covers the Clerk
+ * call in flight, which can take its own seconds); the next hour takes the rest.
+ */
+export const SWEEP_BUDGET_MS = 7 * 60 * 1000;
 
 /** Sessions that could not be revoked, kept per actor for the sweep: the newest this many. */
 export const RETIRING_CAP = 5;
 
 type Retiring = { sessionId: string; since: number }[];
 
-/** `sessionId` joined to a row's list (once), newest kept when over the cap. */
+/**
+ * `sessionId` joined to a row's list (once). Past the cap the oldest entry is pushed out and the stage
+ * `retiring_evicted` is logged (claim refuses to create at the cap, so this is only a few in-flight workers).
+ */
 function retiringWith(existing: Retiring | undefined, sessionId: string, now: number): Retiring {
   const kept = (existing ?? []).filter((entry) => entry.sessionId !== sessionId);
   kept.push({ sessionId, since: now });
+  if (kept.length > RETIRING_CAP) logExecutorStage("retiring_evicted");
   return kept.slice(-RETIRING_CAP);
 }
 
@@ -78,8 +93,8 @@ export const claim = internalMutation({
   args: { runId: v.id("setUpRuns"), userId: v.string() },
   returns: v.union(
     v.object({ kind: v.literal("have"), sessionId: v.string(), createdAt: v.number() }),
-    v.object({ kind: v.literal("create"), replacing: v.union(v.string(), v.null()) }),
-    v.object({ kind: v.literal("wait"), retryAfterMs: v.number() }),
+    v.object({ kind: v.literal("create"), replacing: v.union(v.string(), v.null()), token: v.number() }),
+    v.object({ kind: v.literal("wait"), retryAfterMs: v.number(), retiringFull: v.optional(v.boolean()) }),
     v.object({ kind: v.literal("gone") }),
     v.object({ kind: v.literal("actor") }),
   ),
@@ -93,13 +108,14 @@ export const claim = internalMutation({
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .first();
     if (!row) {
+      const token = now + EXECUTOR_SESSION_CLAIM_MS;
       await ctx.db.insert("executorActorSessions", {
         userId: args.userId,
         createdAt: now,
         lastUsedAt: now,
-        creatingUntil: now + EXECUTOR_SESSION_CLAIM_MS,
+        creatingUntil: token,
       });
-      return { kind: "create" as const, replacing: null };
+      return { kind: "create" as const, replacing: null, token };
     }
     if (row.creatingUntil !== undefined && row.creatingUntil > now) {
       return { kind: "wait" as const, retryAfterMs: Math.min(CLAIM_POLL_MS, row.creatingUntil - now) };
@@ -109,17 +125,23 @@ export const claim = internalMutation({
       return { kind: "have" as const, sessionId: row.sessionId, createdAt: row.createdAt };
     }
     // None yet (a creator that died) or past 24 h: this caller creates, and holds the claim while it does.
-    await ctx.db.patch(row._id, { creatingUntil: now + EXECUTOR_SESSION_CLAIM_MS });
-    return { kind: "create" as const, replacing: row.sessionId ?? null };
+    // Not while the sessions Clerk could not revoke fill the list: that is how the count stays bounded.
+    if ((row.retiring?.length ?? 0) >= RETIRING_CAP) {
+      return { kind: "wait" as const, retryAfterMs: CLAIM_POLL_MS, retiringFull: true };
+    }
+    const token = now + EXECUTOR_SESSION_CLAIM_MS;
+    await ctx.db.patch(row._id, { creatingUntil: token });
+    return { kind: "create" as const, replacing: row.sessionId ?? null, token };
   },
 });
 
 /**
  * Store-if-absent: keeps `sessionId` as the actor's session only when the stored one is still the one this
- * caller replaces (`replacing`: null for none). Refuses when the run is gone, when its effective actor is
- * not `userId`, when another session is stored (the caller revokes its own), or when the claim row this
- * create was made under is gone (`detached`: a refusal or the sweep removed it meanwhile; storing then
- * would hand a refused or aged-out actor a fresh session). `replaced` is the session this one rotated
+ * caller replaces (`replacing`: null for none) and the row still carries this caller's claim `claim` (the
+ * token `claim` handed out). Refuses when the run is gone, when its effective actor is not `userId`, when
+ * another session is stored (the caller revokes its own), or when the claim this create was made under is
+ * gone (`detached`: a refusal or the sweep removed the row meanwhile, possibly for another worker to
+ * re-claim; storing then would hand a refused or aged-out actor a fresh session). `replaced` is the session this one rotated
  * away, for the caller to revoke.
  */
 export const store = internalMutation({
@@ -129,6 +151,7 @@ export const store = internalMutation({
     sessionId: v.string(),
     createdAt: v.number(),
     replacing: v.union(v.string(), v.null()),
+    claim: v.number(),
   },
   returns: v.union(
     v.object({ stored: v.literal(true), replaced: v.union(v.string(), v.null()) }),
@@ -146,9 +169,10 @@ export const store = internalMutation({
       .query("executorActorSessions")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .first();
-    // The caller holds the row's claim while it creates, so no row (or a row whose claim was given up
-    // and holds nothing else) means the row was detached under it.
-    if (!row || (row.sessionId === undefined && row.creatingUntil === undefined)) {
+    // The caller holds the row's claim while it creates. No row, or a row whose claim is not this
+    // caller's token (given up, stored over, or taken by another worker after a detach), means the row
+    // was detached under it: a bare "some claim exists" would store into a stranger's claim.
+    if (!row || row.creatingUntil !== args.claim) {
       return { stored: false as const, reason: "detached" as const };
     }
     if ((row.sessionId ?? null) !== args.replacing) return { stored: false as const, reason: "present" as const };
@@ -162,16 +186,17 @@ export const store = internalMutation({
   },
 });
 
-/** The caller's create did not happen: give the claim back (a row with no session goes with it). */
+/** The caller's create did not happen: give ITS claim back (a row with no session goes with it). */
 export const release = internalMutation({
-  args: { userId: v.string(), replacing: v.union(v.string(), v.null()) },
+  args: { userId: v.string(), replacing: v.union(v.string(), v.null()), claim: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const row = await ctx.db
       .query("executorActorSessions")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
       .first();
-    if (!row || (row.sessionId ?? null) !== args.replacing) return null;
+    // Only the caller's own claim: a stale token (the row was detached and re-claimed) ends nobody else's.
+    if (!row || row.creatingUntil !== args.claim || (row.sessionId ?? null) !== args.replacing) return null;
     if (row.sessionId === undefined && !row.retiring?.length) await ctx.db.delete(row._id);
     else await ctx.db.patch(row._id, { creatingUntil: undefined });
     return null;
@@ -202,7 +227,7 @@ export const detach = internalMutation({
 /**
  * A revoke Clerk could not answer: put the session back so the sweep tries again. With no row it is the
  * actor's stored session again (true); when a row appeared meanwhile it joins that row's `retiring` list
- * instead, never dropped (false).
+ * instead (false), which logs `retiring_evicted` if that pushes the list past its cap.
  */
 export const restore = internalMutation({
   args: { userId: v.string(), sessionId: v.string(), createdAt: v.number() },
@@ -345,8 +370,9 @@ export const listForSweep = internalQuery({
  * sessions whose user is no longer an admin (the same account read made before every job), are removed
  * and revoked by exact owner-checked id. A row holding nothing whose creator died (its claim ran out) is
  * dropped, guarded on the row as it is by then. A Clerk that cannot answer leaves the row for the next
- * hour. Stops starting rows after SWEEP_BUDGET_MS; the rest wait for the next run, which starts with the
- * rows this one never looked at.
+ * hour. Stops after SWEEP_BUDGET_MS, checked before each row, before each retiring revoke and before each
+ * detach (never between a detach and its revoke or restore); the rest wait for the next run, which starts
+ * with the rows this one never looked at.
  */
 export const sweepSessions = internalAction({
   args: {},
@@ -355,11 +381,14 @@ export const sweepSessions = internalAction({
     const startedAt = Date.now();
     const config = readClerkConfig();
     const rows = await ctx.runQuery(internal.executorSessions.listForSweep, {});
+    const outOfTime = () => Date.now() - startedAt >= SWEEP_BUDGET_MS;
     for (const row of rows) {
-      if (Date.now() - startedAt >= SWEEP_BUDGET_MS) return null;
+      if (outOfTime()) return null;
       try {
         if (config) {
           for (const sessionId of row.retiring) {
+            // Between two revokes, never inside one: each is its own call, so stopping here leaves the rest listed.
+            if (outOfTime()) return null;
             const outcome = await revokeSession(config.secretKey, sessionId, row.userId);
             if (outcome.kind !== "upstream") {
               await ctx.runMutation(internal.executorSessions.retired, { userId: row.userId, sessionId });
@@ -380,6 +409,8 @@ export const sweepSessions = internalAction({
             continue;
           }
         }
+        // The last place to stop: past this the row is detached and its session revoked or restored as one step.
+        if (outOfTime()) return null;
         const removed = await ctx.runMutation(internal.executorSessions.detach, {
           userId: row.userId,
           sessionId: row.sessionId,

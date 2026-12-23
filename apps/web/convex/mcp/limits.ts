@@ -136,6 +136,7 @@ export async function takeMcpCall(
 export async function takeMcpSession(ctx: LimitCtx, subject: string): Promise<Take> {
   const result = await limiter.limit(ctx, "mcpSessions", { key: `user:${subject}` });
   if (!result.ok) return refusal(result.retryAfter);
+  // Tradeoff: the sub-cap is shared, so two non-admins each at their per-user cap can fill it for a moment.
   const share = await limiter.limit(ctx, "mcpSignIn", { key: "global" });
   if (!share.ok) return refusal(share.retryAfter);
   return await takeClerkSignIn(ctx);

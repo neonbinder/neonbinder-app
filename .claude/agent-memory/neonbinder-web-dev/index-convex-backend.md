@@ -117,3 +117,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Live count over a growing range](reference_live_count_over_a_growing_range.md) — count in windows by _creationTime from a start mark; ~3 reads per row; reserved box so the line never jumps
 - [Single-flight create through a claim on the row](pattern_single_flight_create_through_a_claim_on_the_row.md) — one Clerk session per actor: claim field on the row, get-or-create in one mutation, waiters poll, 429 = typed wait
 - [Cleanup list on a delete-when-empty row](reference_a_cleanup_list_on_a_row_that_deletes_when_empty.md) — retiring list: audit release/detach/sweep deletes; store with no row = detached; sweep re-checks inside the drop; sweptAt order
+- [Single-flight claim needs a token](reference_single_flight_claim_needs_a_token_not_a_flag.md) — claim returns its own expiry as a token; store/release compare it (ABA); gate create on a full bounded list

@@ -130,8 +130,8 @@ describe("B1: no argument names an actor, a session or a token", () => {
   /** file:export -> why it may carry one. Anything else carrying one fails. */
   const ALLOWED: Record<string, string> = {
     // The actor's session table's own internal mutations (never public, never scheduled): claim, store,
-    // release, detach, restore, retire and retired, each against the run's effective actor or the stored id.
-    "executorSessions.ts": "claim, store, release, detach, restore, retire, retired and the sweep's read",
+    // release, detach, restore, retire, retired, dropIfEmpty and markSwept, each against the run's effective actor or the stored id.
+    "executorSessions.ts": "claim, store, release, detach, restore, retire, retired, dropIfEmpty, markSwept and the sweep's read",
     // The settle outcome shape (`observedActor`).
     "setUpExecutor.ts": "the settle outcome shape",
   };

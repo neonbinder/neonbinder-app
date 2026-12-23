@@ -199,6 +199,23 @@ describe("takeMcpSession", () => {
     expect((await exec(t)).ok).toBe(false);
   });
 
+  test("a user at his own per-user budget is refused first and spends nothing downstream: the executor gets every token his two passed asks left", async () => {
+    const t = newT();
+    // Six asks use his minute budget (the first two pass the sub-cap and take a shared token each); the
+    // next six are refused by his own budget, before the sub-cap and the shared bucket are asked.
+    for (let i = 0; i < MCP_SESSIONS_PER_MINUTE; i += 1) await takeSession(t, "user_a");
+    for (let i = 0; i < 6; i += 1) expect((await takeSession(t, "user_a")).ok).toBe(false);
+    // Had a refusal spent a shared token the executor would have none: it has the other two, exactly.
+    for (let i = 0; i < CLERK_SIGN_INS_PER_WINDOW - MCP_SIGN_INS_PER_WINDOW; i += 1) expect((await exec(t)).ok).toBe(true);
+    expect((await exec(t)).ok).toBe(false);
+    // And the next window gives the executor its full 4 again while user_a is still at his own cap
+    // (nothing asks the sub-cap for him: his budget refuses first).
+    await later(CLERK_SIGN_IN_WINDOW_MS + 100, async () => {
+      for (let i = 0; i < CLERK_SIGN_INS_PER_WINDOW; i += 1) expect((await exec(t)).ok).toBe(true);
+      expect((await exec(t)).ok).toBe(false);
+    });
+  });
+
   test("the executor and the MCP take from the same bucket", async () => {
     const t = newT();
     expect((await exec(t)).ok).toBe(true);

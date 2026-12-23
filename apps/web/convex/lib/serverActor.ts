@@ -33,9 +33,10 @@
  * takes a token of the deployment-wide `clerkSignIn` bucket and is never done while the kill switch
  * (`SET_UP_EXECUTOR_PAUSED`) is on. A session this worker ends and Clerk cannot revoke (a rotated-away
  * one, a race loser's own, a refused mint's, one created under a row detached meanwhile) is parked in
- * the actor's `retiring` list for the hourly sweep, never dropped. Sign-in goes through the ticket path on every instance (never
- * `POST /sessions`); a development instance asks for its dev-browser token first so a create is one
- * Create SignIn call.
+ * the actor's `retiring` list for the hourly sweep. The list is bounded (RETIRING_CAP): while it is full
+ * `claim` answers a wait and no new session is made, and an entry pushed out anyway logs
+ * `retiring_evicted`. Sign-in goes through the ticket path on every instance (never `POST /sessions`);
+ * a development instance asks for its dev-browser token first so a create is one Create SignIn call.
  *
  * ## What it returns
  *
@@ -178,7 +179,7 @@ export async function endActorSession(
     }
     if (outcome.kind !== "upstream") return outcome.kind === "revoked" ? "revoked" : "gone";
     logExecutorStage(outcome.stage, outcome.status);
-    // Put it back (or, when a row appeared meanwhile, into its `retiring` list): never dropped.
+    // Put it back (or, when a row appeared meanwhile, into its `retiring` list), where the sweep finds it.
     await ctx.runMutation(internal.executorSessions.restore, {
       userId,
       sessionId: session.sessionId,
@@ -268,6 +269,12 @@ export async function withActorSession<T>(
       const claim = await ctx.runMutation(internal.executorSessions.claim, { runId, userId: actor });
       if (claim.kind === "gone") return { kind: "gone" };
       if (claim.kind === "actor") break; // the actor moved on under us: start again from the run's row
+      if (claim.kind === "wait" && claim.retiringFull) {
+        // Sessions Clerk could not revoke fill the list: none is made until the hourly sweep drains it, so
+        // there is nothing to look at again in a second. An uncounted wait, like the claim wait below.
+        logExecutorStage("retiring_full");
+        return { kind: "transient", reason: "raced", stage: "session_retiring_full", retryAfterMs: CREATING_RETRY_MS };
+      }
       if (claim.kind === "wait") {
         // Another worker is making the session: look again shortly, not for ever.
         if (waited >= CLAIM_WAIT_MS) {
@@ -300,12 +307,12 @@ export async function withActorSession<T>(
         take = await takeSession();
       } catch {
         // The limiter is the guard: if it cannot answer, no session is made.
-        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing, claim: claim.token });
         logExecutorStage("session_limiter");
         return { kind: "transient", reason: "limited", stage: "session_limiter" };
       }
       if (!take.ok) {
-        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing, claim: claim.token });
         return {
           kind: "transient",
           reason: "limited",
@@ -317,7 +324,7 @@ export async function withActorSession<T>(
         devBrowserFirst: isDevelopmentInstance(secretKey),
       });
       if (!created.ok) {
-        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+        await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing, claim: claim.token });
         return clerkTransient("session_create", {
           status: created.status,
           retryAfterMs: created.retryAfterMs,
@@ -329,6 +336,7 @@ export async function withActorSession<T>(
         sessionId: created.sessionId,
         createdAt: now(),
         replacing: claim.replacing,
+        claim: claim.token,
       });
       if (!kept.stored) {
         // Someone else's session is stored (a racing worker), or the run, the actor or the claim row moved
@@ -336,7 +344,7 @@ export async function withActorSession<T>(
         await revokeOwn(ctx, config, created.sessionId, actor);
         if (kept.reason === "gone") return { kind: "gone" };
         if (kept.reason === "actor") {
-          await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing });
+          await ctx.runMutation(internal.executorSessions.release, { userId: actor, replacing: claim.replacing, claim: claim.token });
           break;
         }
         // The claim row was detached under us (a refusal or the sweep): nothing was stored, so look at the
