@@ -822,6 +822,68 @@ export async function sourceOfParallelType(
 }
 
 /**
+ * The parent's own child order, which is the order its column shows: at most
+ * `MAX_PARALLELS_PER_INSERT` of the rows read under it, a row the order does
+ * not list last. `getParallelsForBuild` lists its parallels in this order and
+ * `parallelSourcePickOf` lists the candidates in it.
+ */
+export function inParentChildOrder(
+  parent: Doc<"selectorOptions">,
+  found: Doc<"selectorOptions">[],
+): Doc<"selectorOptions">[] {
+  const position = new Map<string, number>(
+    (parent.children ?? []).map((id, i) => [id, i]),
+  );
+  return found
+    .slice(0, MAX_PARALLELS_PER_INSERT)
+    .sort(
+      (a, b) =>
+        (position.get(a._id) ?? Number.MAX_SAFE_INTEGER) -
+        (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
+    );
+}
+
+/**
+ * NEO-940 — what the Build step reads off `getParallelsForBuild` to show its "which parallel do the
+ * others copy from" picker, for the MCP's `set_setup`: the set has no Base and the Parallel type holds
+ * rows (`sourcePickable`), and no valid pick is stored yet (`pickOwed`, the Build step's `pickNeeded`
+ * and `setUp.go`'s refusal), with the pick when there is one and, while one is owed, the type's
+ * parallels in the order the picker lists them. Same source resolution (`sourceOfParallelType`) and
+ * same list as the query.
+ */
+export async function parallelSourcePickOf(
+  ctx: { db: QueryCtx["db"] },
+  parallelType: Doc<"selectorOptions">,
+): Promise<{
+  pickable: boolean;
+  pickOwed: boolean;
+  source: Doc<"selectorOptions"> | undefined;
+  options: Doc<"selectorOptions">[];
+}> {
+  const found = await sourceOfParallelType(ctx, parallelType);
+  const noBase =
+    "blockedReason" in found
+      ? found.blockedReason === BLOCKED_NO_BASE
+      : found.kind === "chosenParallel";
+  if (!noBase) return { pickable: false, pickOwed: false, source: undefined, options: [] };
+  const source = "source" in found ? found.source : undefined;
+  // A valid pick is itself one of the type's rows: pickable, nothing owed, and no list to read.
+  if (source) return { pickable: true, pickOwed: false, source, options: [] };
+  const children = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", "insert").eq("parentId", parallelType._id),
+    )
+    .take(MAX_PARALLELS_PER_INSERT + 1);
+  return {
+    pickable: children.length > 0,
+    pickOwed: children.length > 0,
+    source: undefined,
+    options: inParentChildOrder(parallelType, children),
+  };
+}
+
+/**
  * NEO-321 — the row `target`'s cards are copied from, decided by shape and the
  * variant type's kind (its title), never by the target's own `value`:
  *
@@ -1344,17 +1406,7 @@ export const getParallelsForBuild = query({
       )
       .take(MAX_PARALLELS_PER_INSERT + 1);
     const truncated = found.length > MAX_PARALLELS_PER_INSERT;
-    // The parent's own child order, which is the order its column shows.
-    const position = new Map<string, number>(
-      (parent.children ?? []).map((id, i) => [id, i]),
-    );
-    const inChildOrder = found
-      .slice(0, MAX_PARALLELS_PER_INSERT)
-      .sort(
-        (a, b) =>
-          (position.get(a._id) ?? Number.MAX_SAFE_INTEGER) -
-          (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
-      );
+    const inChildOrder = inParentChildOrder(parent, found);
     // NEO-673 — a chosen source is not among the parallels built from it, but
     // the picker lists it where it sits in the child order.
     const sourcePosition =
@@ -1535,6 +1587,69 @@ export const getParallelBuildMode = query({
       { overread: LIST_BLOCK_OVERREAD_BUDGET },
     );
     return { addOnly: collected.index >= 0 };
+  },
+});
+
+/**
+ * NEO-933 — the most cards one read of `countParallelCardsSince` looks at. The
+ * query re-runs on every page the build saves (and when a background team
+ * lookup writes to a card it read), so the client counts a parallel in windows
+ * this size and only ever subscribes to the last one: the build's own saves
+ * read a card ~3 times at 10 a page (`BORN_CARDS_PER_PAGE`) and once at 150,
+ * whatever the parallel's size.
+ */
+export const PARALLEL_COUNT_WINDOW = 50;
+
+/**
+ * NEO-933 — where a build's running count starts: the `_creationTime` of the
+ * parallel's newest card before the build, or 0 when it holds none. Counting
+ * only what comes after it leaves out the cards a rebuild is about to replace
+ * and the ones an add-only build leaves alone. Read once per build, one card.
+ */
+export const getParallelCountStart = query({
+  args: { parallelId: v.id("selectorOptions") },
+  returns: v.object({ after: v.number() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const newest = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) =>
+        q.eq("selectorOptionId", args.parallelId),
+      )
+      .order("desc")
+      .first();
+    return { after: newest?._creationTime ?? 0 };
+  },
+});
+
+/**
+ * NEO-933 — how many cards the parallel gained after `after`, read off the
+ * cards themselves and at most `PARALLEL_COUNT_WINDOW` of them. A full window
+ * says where the next one starts (`next`); the caller adds it up and asks
+ * again from there. `.take`, not `.paginate`: a subscribed page grows past its
+ * size as rows arrive, and this one must not.
+ */
+export const countParallelCardsSince = query({
+  args: { parallelId: v.id("selectorOptions"), after: v.number() },
+  returns: v.object({
+    count: v.number(),
+    next: v.union(v.number(), v.null()),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const cards = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) =>
+        q.eq("selectorOptionId", args.parallelId).gt("_creationTime", args.after),
+      )
+      .take(PARALLEL_COUNT_WINDOW);
+    return {
+      count: cards.length,
+      next:
+        cards.length === PARALLEL_COUNT_WINDOW
+          ? cards[cards.length - 1]._creationTime
+          : null,
+    };
   },
 });
 

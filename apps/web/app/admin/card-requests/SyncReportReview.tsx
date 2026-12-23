@@ -96,8 +96,8 @@ export default function SyncReportReview({ reportId, onDone }: { reportId: strin
   const toEveryone = r.alsoReportedBy > 0;
   const notKept = r.heldBack - r.cards.length - r.cardsGone;
   const setBuilderHref = chain && chain.length > 0
-    ? `/admin/set-builder?${serializeDrillPath(chain.map((c) => c._id))}`
-    : "/admin/set-builder";
+    ? `/catalog/set-builder?${serializeDrillPath(chain.map((c) => c._id))}`
+    : "/catalog/set-builder";
 
   const closeAs = (how: "fixed" | "notABug", c: ComposerControls) => {
     const trimmed = c.draft.trim();

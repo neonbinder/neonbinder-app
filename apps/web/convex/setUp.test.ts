@@ -466,6 +466,34 @@ describe("a set with cards a marketplace has not linked (NEO-779)", () => {
     expect(await jobStatuses(t)).toEqual(Array(6).fill("built"));
   });
 
+  test("NEO-940: the fetch counters survive the fetch start, the driver's startRun and a re-arming go (production never resets them)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedLinkable(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      for (const job of await ctx.db.query("setUpJobs").collect()) await ctx.db.patch(job._id, { status: "built" });
+    });
+    // The run is finished and linked; the admin starts the fetch, which makes the driver's counters.
+    await asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set });
+    const counters = {
+      fetchAsks: 3,
+      fetchSettledAsk: 2,
+      fetchListsState: "done" as const,
+      fetchAskAgain: true,
+      fetchRetrying: true,
+    };
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("setUpRuns").first())!._id, counters));
+
+    // The driver's own door (a lists ask) reaches the finished run mid-fetch and keeps the counters.
+    await t.mutation(internal.setUpFetch.startRun, { setId: w.set, userId: ADMIN.subject });
+    expect(await runOf(t, w)).toMatchObject(counters);
+
+    // Build it re-arms the finished run: the rows go back to the queue, the fetch counters stay.
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(await runOf(t, w)).toMatchObject(counters);
+    expect(await jobStatuses(t)).toEqual(Array(6).fill("queued"));
+  });
+
   test("a big re-arm is paged: the first page requeues GO_JOBS_PER_PAGE jobs and schedules the rest", async () => {
     const t = convexTest(schema, modules);
     const w = await seedLinkable(t);

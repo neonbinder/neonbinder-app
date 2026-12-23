@@ -36,7 +36,7 @@ import { surfaceHex } from "@/src/theme/tokens";
  * NEO-240 — League Management, the third of the entity editors.
  *
  * Leagues arrived in NEO-156 as a supporting row: `findOrCreateLeague` made one
- * whenever a team needed somewhere to belong, and `/admin/teams` could type a
+ * whenever a team needed somewhere to belong, and `/catalog/teams` could type a
  * new name into a select. Nothing could ever LOOK at one afterwards. So the
  * table accumulated exactly what an unattended find-or-create accumulates —
  * rows with no abbreviation, no level and no era, and two spellings of one
@@ -44,7 +44,7 @@ import { surfaceHex } from "@/src/theme/tokens";
  * League" from "American League".
  *
  * This is the screen that fixes those. Master-detail, deliberately the same
- * shape as `/admin/players` and `/admin/teams`: an operator moves between the
+ * shape as `/catalog/players` and `/catalog/teams`: an operator moves between the
  * three all day and the muscle memory has to survive the trip.
  *
  * Two things differ from the Players screen, and both come from scale in the
@@ -137,7 +137,7 @@ const TEAM_CHIP_SURFACE = "field" as const;
  * new state does not need a new query shape (TeamManagement's `attentionFor`,
  * same contract).
  *
- * The abbreviation is what shows up somewhere else — `/admin/teams` prints
+ * The abbreviation is what shows up somewhere else — `/catalog/teams` prints
  * `league.abbreviation ?? league.name` beside every team, so a league with no
  * short form makes that list unreadable.
  *
@@ -750,7 +750,7 @@ function LeagueDetail({
               return (
                 <li key={team._id}>
                   <Link
-                    to={`/admin/teams?team=${team._id}`}
+                    to={`/catalog/teams?team=${team._id}`}
                     title={`Open ${teamFullName(team)} in Team Management`}
                     style={color ? { color } : undefined}
                     className="flex min-h-6 items-center rounded-full bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow hover:ring-1 hover:ring-control focus-outline"
@@ -773,7 +773,7 @@ function LeagueDetail({
             its filter is the navigation this link saves. */}
         <p className="text-sm">
           <Link
-            to={`/admin/teams?league=${league._id}`}
+            to={`/catalog/teams?league=${league._id}`}
             className="rounded-sm text-neon-blue-text underline underline-offset-2 transition-colors hover:decoration-2 focus-outline"
           >
             Manage in Team Management
@@ -850,9 +850,9 @@ export default function LeagueManagement() {
 
   // Arriving here from somewhere else, on one league.
   //
-  // `/admin/leagues?league=<id>` opens the screen with that league already
+  // `/catalog/leagues?league=<id>` opens the screen with that league already
   // selected, and every selection writes the id back. The second half is what
-  // the first half is for: the panel links each team to `/admin/teams?team=…`,
+  // the first half is for: the panel links each team to `/catalog/teams?team=…`,
   // and without an id in this screen's own history entry, Back from there
   // returns to an empty list the operator has to find their way back through.
   //

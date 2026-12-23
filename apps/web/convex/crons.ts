@@ -336,4 +336,17 @@ crons.daily(
   {},
 );
 
+/**
+ * NEO-940 — end the Clerk sessions the Set Up server executor left behind. An admin keeps ONE session
+ * (`executorActorSessions`) for every run and fetch; this hourly sweep revokes the ones past 24 hours
+ * and the ones whose user is no longer an admin (a session otherwise lives 7 days), by exact,
+ * owner-checked session id, never "all of a user's sessions". See `executorSessions.ts`.
+ */
+crons.interval(
+  "end aged and non-admin set up executor sessions",
+  { hours: 1 },
+  internal.executorSessions.sweepSessions,
+  {},
+);
+
 export default crons;

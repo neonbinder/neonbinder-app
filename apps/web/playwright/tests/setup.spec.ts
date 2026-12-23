@@ -256,8 +256,8 @@ test(
   "Setup — global reset + warm + sync 2024 Topps Chrome Baseball (Base + Insert + Parallel) + 2024 Topps Stars of MLB Network (Base mapped) + 2026 Bowman's SportLots review",
   { tag: ["@setup"] },
   async ({ page, signIn, env }) => {
-    // ── sign in, per-user reset, seed creds, land on /admin ────────────────
-    await signIn("/testing/reset?redirect=/testing/seed-credentials?redirect=/admin");
+    // ── sign in, per-user reset, seed creds, land on /catalog ────────────────
+    await signIn("/testing/reset?redirect=/testing/seed-credentials?redirect=/catalog");
     await expect(page.getByText(/Build set parameters from marketplace data/)).toBeVisible({
       timeout: 120_000,
     });

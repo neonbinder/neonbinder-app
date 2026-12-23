@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { rejectedSummaryValidator } from "./lib/extractRejections";
-import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
+import { fetchFailureKindValidator, fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
@@ -7173,7 +7173,7 @@ export default defineSchema({
     platformValue: v.optional(v.string()),
     variantTypeId: v.optional(v.id("selectorOptions")),
     status: fetchCacheStatusValidator,
-    failureKind: v.optional(fetchFailureKindValidator),
+    failureKind: v.optional(fetchLineFailureKindValidator),
     // failed only: answer over MAX_ENTRY_CHUNKS, not kept, used live. No Retry.
     skippedOverCap: v.optional(v.object({ rowCount: v.number(), byteSize: v.number() })),
     // Write generation: begin bumps; chunks carry it; writeChunks/finish refuse
@@ -7207,8 +7207,68 @@ export default defineSchema({
     lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
     linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
+    // ── NEO-940: the server executor (builds and the fetch run as the admin who started them) ──
+    // The actor is whoever last pressed Go / Retry or started the fetch: written ONLY from
+    // `requireAdmin`'s userId by setUp.go, setUp.retry and setUpFetch.start, never from args,
+    // and read ONLY through `effectiveActorOf` (lib/setUpRunState.ts). Cleared only by
+    // `clearActor`, which sets the tombstone in the same patch (absent = never stamped,
+    // `actorCleared` = deliberately revoked; a new run is inserted with the tombstone, so
+    // "neither" is a row written before this deployed and falls back to startedByUserId).
+    actorUserId: v.optional(v.string()),
+    actorCleared: v.optional(v.literal(true)),
+    // The pending (or last) scheduled pump, so a second ask reuses or pulls it earlier
+    // (`schedulePump`, patterned on purgeCheckId / armIdleCheck).
+    pumpId: v.optional(v.id("_scheduled_functions")),
+    // Last time a job changed status for a reason other than a claim (report, retry, skip, go,
+    // kick): the 10-minute window a held parallel is re-checked in. Never stamped by renew.
+    lastMovedAt: v.optional(v.number()),
+    // The server fetch driver's own lease on the run and its generation (a driver whose lease
+    // lapsed but is still running loses its renew). Absent = no driver.
+    fetchDriverLeaseUntil: v.optional(v.number()),
+    fetchDriverGen: v.optional(v.number()),
+    // The hook's state, held on the run so the fetch survives a closed tab. Absent = the default
+    // `fetchDriverStateOf` names. Lists asks: number of the latest ask started (0 = the on-open
+    // ask) and the highest that answered (-1 = none).
+    fetchAsks: v.optional(v.number()),
+    fetchSettledAsk: v.optional(v.number()),
+    fetchListsState: v.optional(
+      v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    ),
+    // An arrival while the lists call ran, remembered for one follow-up (NEO-718).
+    fetchAskAgain: v.optional(v.boolean()),
+    // Retry all is under way.
+    fetchRetrying: v.optional(v.boolean()),
+  }).index("by_set", ["setId"]),
+
+  /**
+   * NEO-940: the ONE Clerk session the server executor (set-up builds and the fetch driver) acts
+   * through for an actor (an admin), reused across runs, fetches, laps and retries. Clerk's Create SignIn
+   * limit is per IP and shared by every Convex action, so a session per phase per run starved it.
+   * `userId` is the Clerk user id and the owner an owner-checked revoke needs. Internal only: never in
+   * a public return, never in a scheduler arg (written by `executorSessions.ts` only). Small: one row
+   * per admin who has built or fetched; not a hot table.
+   *
+   * `sessionId` is absent only while a creator holds the row's claim (`creatingUntil`): the
+   * single-flight that makes N workers starting at once make ONE session. Rotated after 24 h.
+   *
+   * `retiring` holds sessions this actor's workers made and could not revoke (Clerk 5xx or unreachable):
+   * a rotated-away session, a race loser's own, a refused mint's. The hourly sweep revokes them (owner
+   * checked) and clears them; at most RETIRING_CAP: while it is full no new session is made for the
+   * actor, and an entry pushed out anyway logs `retiring_evicted`. A row may hold only these (no
+   * `sessionId`, no claim). `sweptAt` is when the sweep last looked at the row, so a sweep that runs out
+   * of time starts with the rows it has not seen.
+   */
+  executorActorSessions: defineTable({
+    userId: v.string(),
+    sessionId: v.optional(v.string()),
+    createdAt: v.number(),
+    lastUsedAt: v.number(),
+    creatingUntil: v.optional(v.number()),
+    retiring: v.optional(v.array(v.object({ sessionId: v.string(), since: v.number() }))),
+    sweptAt: v.optional(v.number()),
   })
-    .index("by_set", ["setId"]),
+    .index("by_user", ["userId"])
+    .index("by_createdAt", ["createdAt"]),
 
   setUpJobs: defineTable({
     runId: v.id("setUpRuns"),
@@ -7221,6 +7281,13 @@ export default defineSchema({
     sources: v.optional(v.array(setUpFetchSourceValidator)), // parked only
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
     attempts: v.number(), // bumped per claim; claim generation for report/retry
+    // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third
+    // fails the job. Reset by report, retry and a re-arm. Absent = 0.
+    strandedLaps: v.optional(v.number()),
+    // NEO-940: Clerk (a 429, its sign-in bucket, another worker creating the session) said wait. Waits
+    // are not stranded laps, inside a 10-minute budget from the first (`since`); `until` is the earliest
+    // the pump claims the job again, `count` sizes the next back-off. Cleared with strandedLaps.
+    clerkWait: v.optional(v.object({ since: v.number(), count: v.number(), until: v.number() })),
     updatedAt: v.number(),
   })
     .index("by_run_and_status", ["runId", "status"])

@@ -50,7 +50,9 @@ vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
 }));
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => undefined,
-  useFetchActions: () => ({ fetchOptions: vi.fn(() => Promise.resolve()), fetchLine: vi.fn(() => Promise.resolve()) }),
+  useFetchActions: () => ({ fetchLine: vi.fn(() => Promise.resolve()) }),
+  useFetchDriverState: () => undefined,
+  useStartFetch: () => vi.fn(() => Promise.resolve()),
   useSetUpJobStatuses: () => undefined,
   useSetUpEligibility: () => ({ eligible: true, hasRun: false }),
 }));
@@ -65,7 +67,7 @@ vi.mock("./set-up-facts", () => ({
     insertType: { _id: "insertType" },
     parallelType: { _id: "parallelType" },
     baseMapped: true,
-    builderPath: "/admin/set-builder?set=set1",
+    builderPath: "/catalog/set-builder?set=set1",
   }),
 }));
 vi.mock("./ChecklistStep", () => ({ default: () => null }));
@@ -86,7 +88,7 @@ const ROWS = [{ _id: "row1" }];
 
 async function renderAtBase() {
   render(
-    <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=base"]}>
+    <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1&step=base"]}>
       <SetUpPage />
     </MemoryRouter>,
   );

@@ -34,7 +34,7 @@ export default function LoosePile({ sim, dense = false }: { sim: IntakeSim; dens
           return (
             <li key={l.id}>
               <label
-                className={`flex cursor-pointer flex-col items-center gap-1 rounded-md border p-2 text-xs ${
+                className={`relative flex cursor-pointer flex-col items-center gap-1 rounded-md border p-2 text-xs ${
                   checked ? "border-neon-blue-text bg-pick-blue text-pick-blue-ink" : "border-rule text-ink-2"
                 }`}
               >
@@ -44,10 +44,10 @@ export default function LoosePile({ sim, dense = false }: { sim: IntakeSim; dens
                 ) : (
                   <span className="grid h-[7.7rem] w-[5.5rem] place-items-center rounded-md border border-rule bg-sheet text-ink-3">Back</span>
                 )}
-                <span>
-                  {l.as} · {l.side.file}
-                </span>
+                <span>{l.as}</span>
                 {l.read.player && <span className="text-ink-3">{l.read.player}</span>}
+                {/* The file name tells scans apart by ear; the picture does by eye. */}
+                <span className="sr-only">, {l.side.file}</span>
               </label>
             </li>
           );

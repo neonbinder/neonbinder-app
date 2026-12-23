@@ -19,12 +19,15 @@ export default function CommonPriceHold({
   holdRef,
   noteId,
   className = "mt-4",
+  ask = "Set one to put it in a box.",
 }: {
   variantId: string;
   title: string;
   holdRef: RefObject<HTMLDivElement | null>;
   noteId?: string;
   className?: string;
+  /** What setting the price is for, where the held action isn't putting a card in a box. */
+  ask?: string;
 }) {
   const own = useId();
   // The keyboard was last in the note. A disabled button (a pick saving) may
@@ -58,7 +61,7 @@ export default function CommonPriceHold({
         if (e.relatedTarget) inNote.current = false;
       }}
     >
-      <ListingGateNote id={noteId ?? own} line={`Price tag first! ${title} has no common price yet. Set one to put it in a box.`}>
+      <ListingGateNote id={noteId ?? own} line={`Price tag first! ${title} has no common price yet. ${ask}`}>
         <CommonPrice variantId={variantId} title={title} />
       </ListingGateNote>
     </div>

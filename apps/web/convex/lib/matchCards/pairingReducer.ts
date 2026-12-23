@@ -24,7 +24,7 @@ import { MAX_PLAYER_NAME_LENGTH } from "../../../lib/players/name-limits";
 import {
   cardNeedsOperator,
   type FetchSource,
-} from "../../../components/SetSelector/match-cards-needed";
+} from "../setUp/matchCardsNeeded";
 import { isNoNumber, playersAgree } from "../../../lib/checklists/match-published-checklist";
 import { hasAttribute } from "../cardAttributes";
 import type { AttributeTagMap } from "../attributeTags";
@@ -42,7 +42,7 @@ import {
   type ChecklistLinkRow,
   type ServerPairRevert,
   type SourceNumbers,
-} from "../../../components/SetSelector/checklist-match-apply";
+} from "../setUp/checklistMatchApply";
 import {
   findChoice,
   pickChoices,

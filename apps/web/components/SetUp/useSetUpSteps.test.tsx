@@ -374,8 +374,8 @@ describe("where the wizard was opened from (NEO-872)", () => {
   });
 
   it("returns only to Sets to Build, with the sport when there is one", () => {
-    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build"))).toBe("/admin/sets-to-build");
-    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build&sport=sp-bb"))).toBe("/admin/sets-to-build?sport=sp-bb");
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build"))).toBe("/catalog/sets-to-build");
+    expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=sets-to-build&sport=sp-bb"))).toBe("/catalog/sets-to-build?sport=sp-bb");
     expect(setsToBuildReturnPath(new URLSearchParams("set=s1&sport=sp-bb"))).toBeUndefined();
     expect(setsToBuildReturnPath(new URLSearchParams("set=s1&from=%2Fadmin%2Fusers"))).toBeUndefined();
   });

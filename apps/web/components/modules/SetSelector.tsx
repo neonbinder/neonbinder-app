@@ -37,9 +37,9 @@
  * record to reach for IF a symptom shows up, not scheduled work.
  *
  * To exercise this screen locally, sign in THROUGH the seeding page —
- * /testing/sign-in?redirect=/testing/seed-credentials?redirect=/set-selector
+ * /testing/sign-in?redirect=/testing/seed-credentials?redirect=/catalog/set-builder
  * — the same chain .maestro/flows/profile/worker-bootstrap.yaml uses. Going
- * straight to /set-selector only ever lands on the credential gate.
+ * straight to /catalog/set-builder only ever lands on the credential gate.
  */
 import type { GenericId } from "convex/values";
 import {

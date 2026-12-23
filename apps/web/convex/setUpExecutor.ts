@@ -1,0 +1,476 @@
+/**
+ * NEO-940 — the Set Up build queue's server executor.
+ *
+ * `setUp.ts` owns the queue (claim, renew, report, the throttle, the holds). Until NEO-940 the executor
+ * was the admin's open wizard; this module is the server one: a PUMP claims queued jobs through the very
+ * same helpers (`claimJob`, in build order, with the browser runner's own picking rule) and a WORKER
+ * action per claimed job runs it as the run's actor (`withActorSession`) and settles the outcome. A
+ * closed tab no longer strands a build.
+ *
+ * ## The calls
+ *
+ *   pump      (internal mutation, `{runId}`) the runner engine's candidate rule and pump loop, against
+ *             the factored helpers: one `work` scheduled per claimed job. Re-schedules itself for a held
+ *             parallel's re-check (`HELD_RETRY_MS`, inside the 10-minute window) and for the earliest
+ *             lease (a worker that died is found when its lease runs out, and counted).
+ *   work      (internal action, `{jobId, attempt}`) one job: begin, act as the actor, run the leaf build
+ *             (`buildChecklistLeaf` / `buildParallelLeaf`, the web's own, over `httpDeps`), renew the
+ *             lease every `RENEW_MS`, settle.
+ *   settle    (internal mutation) the outcome, which never goes over loopback: an actor who lost admin
+ *             still settles. aborted -> held (production's `useSetUpRunner`); actor refused -> the job
+ *             fails with a fixed sentence and the actor is cleared, no reschedule; stranded -> a lap.
+ *   sweep     the hourly cron (`executorSessions.sweepSessions`) ends actor sessions past 24 h or whose
+ *             user is no longer an admin.
+ *
+ * ## Scheduler args and session handling (B1, S1, S2)
+ *
+ * Scheduled functions carry `{jobId, attempt}` or `{runId}` and nothing else: no user, no session, no
+ * token (a scheduled function's args outlive the run in `_scheduled_functions`). The actor's Clerk
+ * session (one per admin, `executorSessions.ts`) is reached only by `runMutation` from `serverActor.ts`
+ * and is never a scheduler or workpool target (pinned by `setUpRunState.test.ts`).
+ *
+ * Nothing here decides a rule: what a job parks, commits or holds is `leafBuild.ts`'s, and what a claim
+ * refuses is `setUp.ts`'s. Nothing stores an answer (invariant 9): the actor's session is a handle, not data.
+ */
+
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalAction, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import {
+  LEASE_MS,
+  MAX_BUILDING_CHECKLIST_JOBS,
+  MAX_BUILDING_JOBS,
+  claimJob,
+  heldWindowLive,
+  orderedJobsOf,
+  renewJob,
+  reportJob,
+  reportOutcomeValidator,
+  reportRefusalValidator,
+  schedulePump,
+} from "./setUp";
+import { touchRunActivity } from "./marketplaceFetchCache";
+import { clerkWaitDelayMs, recordClerkWait } from "./lib/clerkWait";
+import { actorRefusedByClerk, observeRunActor, withActorSession } from "./lib/serverActor";
+import { httpLeafBuildDeps } from "./lib/setUp/httpDeps";
+import {
+  buildChecklistLeaf,
+  buildParallelLeaf,
+  type JobOutcome,
+} from "./lib/setUp/leafBuild";
+import {
+  ACTOR_REFUSED_FAILURE,
+  HELD_RETRY_MS,
+  MAX_STRANDED_LAPS,
+  RENEW_MS,
+  STRANDED_FAILURE,
+  STRANDED_RETRY_MS,
+  clearActor,
+  effectiveActorOf,
+  executorPaused,
+} from "./lib/setUpRunState";
+
+/** What `settle` takes: a report's outcomes, plus the three exits a report cannot say. */
+export const settleOutcomeValidator = v.union(
+  ...reportOutcomeValidator.members,
+  /** The run was abandoned before it wrote anything (production: reported as `held`). */
+  v.object({ kind: v.literal("aborted") }),
+  /**
+   * The actor may no longer build (B2): the job fails with a fixed sentence and the actor is cleared, but
+   * only if it is still `observedActor`, the one the refusal was read for (a Retry may have stamped a new
+   * one since). Sent by `ctx.runMutation` only, never to the scheduler or the workpool.
+   */
+  v.object({ kind: v.literal("actorRefused"), observedActor: v.union(v.string(), v.null()) }),
+  /** The lap never reached the build (Clerk 5xx, a dead worker): counted, the third fails the job. */
+  v.object({ kind: v.literal("stranded") }),
+  /**
+   * Clerk said wait (a 429, the sign-in bucket, another worker making the actor's session): the job goes
+   * back to the queue and is claimed again no sooner than `retryAfterMs` and the back-off. Not a stranded
+   * lap, inside the 10-minute wait budget from the first (`lib/clerkWait.ts`); past it, the counted lap.
+   */
+  v.object({ kind: v.literal("waiting"), retryAfterMs: v.number() }),
+);
+
+// ---------------------------------------------------------------------------
+// pump
+// ---------------------------------------------------------------------------
+
+/**
+ * Claims what the run may start and schedules one `work` per claim.
+ *
+ * Ported from the browser runner (the `createRunnerEngine` picker, removed in NEO-940): candidates are the jobs
+ * that read `queued`, in build order, skipping a parallel whose source's job is not built yet; stop at
+ * the throttle (`MAX_BUILDING_JOBS`, counted over every live lease, not this pump's own), skip a
+ * checklist job while a checklist job is building, and let the claim itself refuse what only it can see
+ * (a held source, `throttled`). A refusal for a pink or still-looking-up source is re-checked after
+ * `HELD_RETRY_MS`, while the run is inside its 10-minute window. `kick` restarts the window.
+ */
+export const pump = internalMutation({
+  args: { runId: v.id("setUpRuns") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (executorPaused()) return null;
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    // Nobody to act as (the actor was cleared): nothing is claimed. Go or Retry stamps one again.
+    if (effectiveActorOf(run) === null) return null;
+    const now = Date.now();
+    const ordered = await orderedJobsOf(ctx, run, run.setId, now);
+    const rowOfLeaf = new Map(ordered.map((entry) => [entry.row.leafId, entry.row]));
+
+    let live = ordered.filter((e) => e.row.status === "building").length;
+    let liveChecklist = ordered.filter(
+      (e) => e.row.status === "building" && e.job.kind === "checklist",
+    ).length;
+    let earliestLease = ordered
+      .filter((e) => e.row.status === "building")
+      .reduce((min, e) => Math.min(min, e.job.leaseExpiresAt ?? Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY);
+    let recheckHeld = false;
+    let waitUntil = Number.POSITIVE_INFINITY;
+
+    for (const { job, row } of ordered) {
+      if (row.status !== "queued") continue;
+      if (job.kind === "parallel" && row.sourceLeafId) {
+        const source = rowOfLeaf.get(row.sourceLeafId);
+        if (source !== undefined && source.status !== "built") continue;
+      }
+      if (live >= MAX_BUILDING_JOBS) break;
+      if (job.kind === "checklist" && liveChecklist >= MAX_BUILDING_CHECKLIST_JOBS) continue;
+      // Clerk said wait: not before its time (the pump wakes for it below).
+      if (job.status === "queued" && job.clerkWait !== undefined && job.clerkWait.until > now) {
+        waitUntil = Math.min(waitUntil, job.clerkWait.until);
+        continue;
+      }
+
+      // A job still stored `building` whose lease ran out is a lap whose worker never settled.
+      let toClaim: Doc<"setUpJobs"> | null = job;
+      if (job.status === "building") {
+        const laps = (job.strandedLaps ?? 0) + 1;
+        if (laps >= MAX_STRANDED_LAPS) {
+          await reportJob(ctx, job, undefined, { kind: "failed", failure: STRANDED_FAILURE }, { pump: false });
+          continue;
+        }
+        await ctx.db.patch(job._id, { strandedLaps: laps });
+        toClaim = await ctx.db.get(job._id);
+      }
+
+      const claim = await claimJob(ctx, toClaim);
+      if (!claim.claimed) {
+        if (claim.reason === "throttled") break;
+        if (claim.reason === "tidyUpFirst" || claim.reason === "lookingUpTeams") recheckHeld = true;
+        continue;
+      }
+      live++;
+      if (claim.kind === "checklist") liveChecklist++;
+      earliestLease = Math.min(earliestLease, now + LEASE_MS);
+      await ctx.scheduler.runAfter(0, internal.setUpExecutor.work, {
+        jobId: job._id,
+        attempt: claim.attempt,
+      });
+    }
+
+    // The next look: a held parallel again soon (inside the window), and the earliest lease, so a
+    // worker that died is found when its lease runs out. One pending pump per run (`schedulePump`).
+    let wake: number | null = null;
+    if (recheckHeld && heldWindowLive(run, now)) wake = HELD_RETRY_MS;
+    if (Number.isFinite(earliestLease)) {
+      const untilLease = Math.max(0, earliestLease - now) + 1_000;
+      wake = wake === null ? untilLease : Math.min(wake, untilLease);
+    }
+    if (Number.isFinite(waitUntil)) {
+      const untilWait = Math.max(0, waitUntil - now) + 1_000;
+      wake = wake === null ? untilWait : Math.min(wake, untilWait);
+    }
+    if (wake !== null) await schedulePump(ctx, run._id, wake);
+    return null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// work
+// ---------------------------------------------------------------------------
+
+/**
+ * The whole message is one of `requireAdmin`'s two texts (`auth.ts`), optionally behind the job's own
+ * `Error: ` prefix, one of the build's own line prefixes (`Commit failed: `, `Failed — `) and the Convex
+ * client's `[Request ID: ...] Server Error` / `Uncaught Error: ` wrapper, optionally followed by the stack.
+ * Anchored on purpose: the words inside a longer sentence (an upstream marketplace error that says "Not
+ * authenticated" in the middle of its own text) are not the actor's refusal.
+ *
+ * This is the fast path only. A production deployment redacts a plain `Error`'s message to
+ * `[Request ID: ...] Server Error`, so the text can say nothing; a failed job is also checked against
+ * Clerk (`actorRefusedByClerk`, the same read made before each job).
+ */
+const ACTOR_REFUSAL_RE =
+  /^(?:Error: )?(?:Commit failed: |Failed — )?(?:\[Request ID: [^\]]+\] )?(?:Server Error\s+)?(?:Uncaught Error: )?(?:Not authenticated|Admin access required)(?:\s+at [\s\S]*|\s*)$/;
+
+/** An error the loopback raises when the token's account may not do the call (`requireAdmin`'s own texts). */
+export function isActorRefusalText(text: string): boolean {
+  return ACTOR_REFUSAL_RE.test(text);
+}
+
+/**
+ * The job's claim, re-checked at the start of the worker: it must still be the `building` claim this
+ * pump made (a late worker for a lapsed lease does nothing). Null: do nothing.
+ */
+export const workBegin = internalMutation({
+  args: { jobId: v.id("setUpJobs"), attempt: v.number() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      runId: v.id("setUpRuns"),
+      kind: v.union(v.literal("checklist"), v.literal("parallel")),
+      leafId: v.id("selectorOptions"),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    if (!job || job.status !== "building" || job.attempts !== args.attempt) return null;
+    if ((job.leaseExpiresAt ?? 0) <= Date.now()) return null;
+    return { runId: job.runId, kind: job.kind, leafId: job.leafId };
+  },
+});
+
+/** The worker's heartbeat: renews the lease (`renewJob`, no stamp of `lastMovedAt`). */
+export const renewLease = internalMutation({
+  args: { jobId: v.id("setUpJobs"), attempt: v.number() },
+  returns: v.object({ ok: v.boolean() }),
+  handler: async (ctx, args) => {
+    const result = await renewJob(ctx, await ctx.db.get(args.jobId), args.attempt);
+    return { ok: result.ok };
+  },
+});
+
+/**
+ * One job, as the run's actor. Port of `useSetUpRunner`'s `run`: the lease heartbeat (a refused renew
+ * means another claim holds the job, so this run stops writing where the build allows and never
+ * reports), the outcome through `buildChecklistLeaf` / `buildParallelLeaf(..., { linking: true })` (the
+ * wizard always says "this is a wizard call"; the server honours it only for a run it has latched
+ * `linking`), and a throw becomes a `failed` outcome with production's `Error: <message>` line.
+ */
+export const work = internalAction({
+  args: { jobId: v.id("setUpJobs"), attempt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const begin = await ctx.runMutation(internal.setUpExecutor.workBegin, args);
+    if (!begin) return null;
+
+    let lost = false;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const beat = () => {
+      timer = setTimeout(() => {
+        if (stopped) return;
+        ctx.runMutation(internal.setUpExecutor.renewLease, args).then(
+          (res) => {
+            if (!res.ok) lost = true;
+          },
+          () => undefined, // a missed beat, not a loss
+        ).finally(() => {
+          if (!stopped && !lost) beat();
+        });
+      }, RENEW_MS);
+    };
+    beat();
+
+    let outcome: WorkOutcome | null;
+    try {
+      outcome = await runAsActor(ctx, begin, () => lost);
+    } finally {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (outcome && !lost) {
+      try {
+        await ctx.runMutation(internal.setUpExecutor.settle, settleArgs(outcome, args));
+      } catch {
+        // A settle that never lands leaves the job to its lease, which reads as queued.
+      }
+    }
+    return null;
+  },
+});
+
+type WorkOutcome = typeof settleOutcomeValidator.type;
+
+const settleArgs = (outcome: WorkOutcome, args: { jobId: Id<"setUpJobs">; attempt: number }) => ({
+  jobId: args.jobId,
+  attempt: args.attempt,
+  outcome,
+});
+
+async function runAsActor(
+  ctx: Parameters<typeof withActorSession>[0],
+  begin: { runId: Id<"setUpRuns">; kind: "checklist" | "parallel"; leafId: Id<"selectorOptions"> },
+  lost: () => boolean,
+): Promise<WorkOutcome | null> {
+  try {
+    const result = await withActorSession(ctx, begin.runId, async (client) => {
+      const deps = httpLeafBuildDeps(client);
+      return begin.kind === "checklist"
+        ? await buildChecklistLeaf(deps, begin.leafId, { abandoned: lost })
+        : await buildParallelLeaf(deps, begin.leafId, { linking: true });
+    });
+    switch (result.kind) {
+      case "gone":
+        return null;
+      case "actorRefused":
+        return { kind: "actorRefused", observedActor: result.actor };
+      case "transient":
+        // The kill switch is a pause, not a failure: the job goes back to the queue, uncounted. Clerk
+        // saying wait is a wait, not a lap.
+        if (result.reason === "paused") return { kind: "aborted" };
+        return result.retryAfterMs !== undefined
+          ? { kind: "waiting", retryAfterMs: result.retryAfterMs }
+          : { kind: "stranded" };
+      case "ok": {
+        const value: JobOutcome = result.value;
+        if (value.kind === "failed") {
+          const refused = await actorRefusedFailure(ctx, begin.runId, value.failure);
+          if (refused) return { kind: "actorRefused", observedActor: refused.actor };
+        }
+        return value;
+      }
+    }
+  } catch (error) {
+    const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
+    const refused = await actorRefusedFailure(ctx, begin.runId, failure);
+    return refused ? { kind: "actorRefused", observedActor: refused.actor } : { kind: "failed", failure };
+  }
+}
+
+/**
+ * Did this failed job fail because its actor can no longer build? The text says so (fast path), or the
+ * text says nothing (a production deployment redacts it) and Clerk, asked the way it is before each
+ * job, refuses the account. A Clerk that cannot answer leaves the failure an ordinary one. A refusal
+ * carries the actor it was observed for.
+ */
+async function actorRefusedFailure(
+  ctx: Parameters<typeof withActorSession>[0],
+  runId: Id<"setUpRuns">,
+  failure: string,
+): Promise<{ actor: string | null } | null> {
+  if (isActorRefusalText(failure)) return { actor: await observeRunActor(ctx, runId) };
+  return await actorRefusedByClerk(ctx, runId);
+}
+
+// ---------------------------------------------------------------------------
+// settle
+// ---------------------------------------------------------------------------
+
+/**
+ * A counted lap that never reached the build: the third fails the job with the fixed sentence, the
+ * others put it back in the queue `STRANDED_RETRY_MS` out.
+ */
+async function strandJob(ctx: MutationCtx, job: Doc<"setUpJobs">, now: number) {
+  const laps = (job.strandedLaps ?? 0) + 1;
+  if (laps >= MAX_STRANDED_LAPS) {
+    return await reportJob(ctx, job, job.attempts, { kind: "failed", failure: STRANDED_FAILURE }, { pump: false });
+  }
+  await ctx.db.patch(job._id, {
+    status: "queued",
+    leaseExpiresAt: undefined,
+    strandedLaps: laps,
+    updatedAt: now,
+  });
+  const run = await ctx.db.get(job.runId);
+  if (run) {
+    await touchRunActivity(ctx, run, now);
+    await schedulePump(ctx, run._id, STRANDED_RETRY_MS);
+  }
+  return { ok: true as const };
+}
+
+/**
+ * A worker's outcome, applied without going over loopback (so it lands even for an actor who lost admin).
+ * The reports are `reportJob`'s; the three exits `report` cannot say are here.
+ */
+export const settle = internalMutation({
+  args: { jobId: v.id("setUpJobs"), attempt: v.number(), outcome: settleOutcomeValidator },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.jobId);
+    const { outcome } = args;
+    switch (outcome.kind) {
+      case "aborted":
+        // `useSetUpRunner`: an abandoned job that wrote nothing goes back to the queue, no lease wait.
+        return await reportJob(ctx, job, args.attempt, { kind: "held" });
+      case "actorRefused": {
+        // B2: fixed sentence, the actor cleared (tombstoned), nothing rescheduled: Retry stamps a new one.
+        const res = await reportJob(ctx, job, args.attempt, { kind: "failed", failure: ACTOR_REFUSED_FAILURE }, { pump: false });
+        if (res.ok && job) {
+          const run = await ctx.db.get(job.runId);
+          // Compare-and-clear: a Retry that stamped a new actor since the refusal was read keeps it.
+          if (run && effectiveActorOf(run) === outcome.observedActor) await clearActor(ctx, run);
+        }
+        return res;
+      }
+      case "waiting": {
+        if (!job) return { ok: false as const, reason: "gone" as const };
+        if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
+        if (job.attempts !== args.attempt) return { ok: false as const, reason: "stale" as const };
+        const now = Date.now();
+        const { state, within, delayCount } = recordClerkWait(job.clerkWait, now);
+        if (!within) return await strandJob(ctx, job, now);
+        const delay = clerkWaitDelayMs(outcome.retryAfterMs, delayCount);
+        await ctx.db.patch(job._id, {
+          status: "queued",
+          leaseExpiresAt: undefined,
+          clerkWait: { ...state, until: now + delay },
+          updatedAt: now,
+        });
+        const run = await ctx.db.get(job.runId);
+        if (run) {
+          await touchRunActivity(ctx, run, now);
+          await schedulePump(ctx, run._id, delay);
+        }
+        return { ok: true as const };
+      }
+      case "stranded": {
+        if (!job) return { ok: false as const, reason: "gone" as const };
+        if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
+        if (job.attempts !== args.attempt) return { ok: false as const, reason: "stale" as const };
+        return await strandJob(ctx, job, Date.now());
+      }
+      default:
+        return await reportJob(ctx, job, args.attempt, outcome);
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------
+// The actor, for `withActorSession`
+// ---------------------------------------------------------------------------
+
+/**
+ * What a worker needs to start: who the run acts as (`effectiveActorOf`). The actor's Clerk session is
+ * not the run's (`executorSessions.ts`). Touching the run's activity here only keeps the run from
+ * reading as idle.
+ */
+export const sessionBegin = internalMutation({
+  args: { runId: v.id("setUpRuns") },
+  returns: v.union(v.null(), v.object({ actor: v.union(v.string(), v.null()) })),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    await touchRunActivity(ctx, run, Date.now());
+    return { actor: effectiveActorOf(run) };
+  },
+});
+
+/**
+ * Who the run acts as right now, read-only (the failure paths' look at the actor; it touches nothing,
+ * unlike `sessionBegin`). Null: the run is gone.
+ */
+export const runActor = internalQuery({
+  args: { runId: v.id("setUpRuns") },
+  returns: v.union(v.null(), v.object({ actor: v.union(v.string(), v.null()) })),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    return run ? { actor: effectiveActorOf(run) } : null;
+  },
+});

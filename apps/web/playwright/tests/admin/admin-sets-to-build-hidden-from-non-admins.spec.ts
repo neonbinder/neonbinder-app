@@ -1,5 +1,5 @@
 // NEO-780 — "Sets to Build" is an admin's alone: a signed-in account without the admin role gets
-// no "N sets to build" tile on its dashboard, and the Sets to Build tab (`/admin/sets-to-build`,
+// no "N sets to build" tile on its dashboard, and the Sets to Build tab (`/catalog/sets-to-build`,
 // where the list lives) sends it back to the dashboard, so the list is never drawn for it.
 //
 // The account is the isolated `new-profile` one (no admin role). The seed leaves current-year sets
@@ -14,8 +14,8 @@ test(
   "Admin: a non-admin sees no sets-to-build tile and cannot open Sets to Build",
   { tag: ["@admin"] },
   async ({ page, signIn }) => {
-    await signIn("/admin/sets-to-build", { account: "new-profile" });
-    // The admin route turns a non-admin away to the dashboard (R2: the positive beside the
+    await signIn("/catalog/sets-to-build", { account: "new-profile" });
+    // The Catalog route turns a non-admin away to the dashboard (R2: the positive beside the
     // negatives below).
     await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     await expect(page).toHaveURL(/\/dashboard$/);

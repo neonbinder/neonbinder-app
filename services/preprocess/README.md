@@ -91,6 +91,9 @@ clients that can't send the raw photo and let the service crop.
   writing nothing. Both make the sizes with `app/copy_photos.py` and carry the
   source's colour profile and pixel density. `/process-entry` reports the auto
   crop's box as `crop_box` in the same geometry, so the editor can open on it.
+- `POST /read-card-pair`, `POST /check-version`, `POST /border-values`: read a
+  scanned card and work out which version of it was scanned (NEO-945); see
+  [Card identification](#card-identification-neo-945).
 
 Auth: all non-health endpoints require the `x-internal-key` header matching
 the `INTERNAL_API_KEY` env var (sourced from Secret Manager in Cloud Run).
@@ -391,6 +394,80 @@ whose printed border is shallow on every side could carry more than a few px.
 resolution metadata stripped and prints every check's numbers; the constants
 were calibrated together with it against a private set of real tight scans
 and synthetic negatives. Re-run it rather than adjusting one alone.
+
+### Card identification (NEO-945)
+
+Code: `app/identify.py`. Nothing here decides anything: the service returns what
+it measured, and thresholds, version order and label wording are the caller's.
+
+| Route | Request | Returns |
+|---|---|---|
+| `/read-card-pair` | JSON: `user_id`, `job_id`, `front_index`, `back_index`, and optionally `front_edit_version`, `back_edit_version` | `card_number`, `names`, `copyright_year`, `set_text`, `insert_title`, `serial`, `border`, `usage` |
+| `/check-version` | multipart: `request` (the same fields plus `tier`, `versions`, `reference_keys`, as JSON) and up to 8 `references` files | `version` (a supplied key or `"unsure"`), `sure` (0-100), `runner_up`, `card_number`, `names`, `copyright_year`, `set_text`, `serial`, `printed_parallel_word`, `look`, `usage` |
+| `/border-values` | multipart: `image` | `border` |
+
+- **Photos.** The pair is read from storage at the listing size `/process-entry`
+  stores, or made from the entry's output when it has none. For a side the
+  collector edited by hand, send the edit's `version` from `/render-edit` as
+  `front_edit_version` or `back_edit_version` and that edit is read instead. A
+  version that was never stored is `404 OUTPUT_NOT_FOUND`; the unedited crop is
+  never read in its place. References are other
+  cards' fronts, sent as bytes; `reference_keys[i]` names the version the i-th
+  file is a confirmed example of. No route takes a path or a URL.
+- **Versions.** 2 to 150 of `{key, label}`, listed to the model in the order
+  given, so the caller shuffles them. The model sees `V1`, `V2`, ... and never
+  the caller's keys. A label is one line of at most 300 characters. Control
+  characters, line and paragraph separators, format characters (a zero-width
+  space or joiner, a direction mark) and lone surrogates are refused.
+- **Limits.** The references of one check total at most 24 MB. JPEG, PNG and WebP
+  only.
+- **Text.** Each text field comes back as one line of at most 300 characters:
+  control characters and line separators become spaces, format characters and
+  lone surrogates are dropped. `names` holds at most 50.
+- **Tiers.** `haiku` (Haiku 5.5, high effort) or `sonnet` (Sonnet 5.6, medium).
+- **Border.** The front at 400x560 in LAB, and the median L, A, B of a strip
+  along the left, right, top and bottom edges: 12 unrounded numbers. They are
+  only comparable with values from the same calculation, so don't recompute them
+  with another library.
+- **Time.** One model request is given up after 5 s without a connection or 45 s
+  without an answer. A failed one is sent again once, after the wait its
+  `Retry-After` asks for or 0.5 s; a `Retry-After` over 5 s is not waited for and
+  the request fails at once. An unreadable reply is asked for again once. Nothing
+  is sent again once 60 s have passed since the first call started, so the last
+  request starts by about 65 s and the model part takes at most about 120 s.
+  Reading and resizing the photos comes on top; a caller's timeout should be
+  180 s or more.
+  The slowest of 3,000 measured calls took 15 s.
+- **Failures.** 4xx is terminal; 502 and 503 are worth a retry. The `MODEL_*`
+  bodies also carry `usage`, because an unusable reply is billed like any other.
+
+  | Status | `error_code` | When |
+  |---|---|---|
+  | 400 | `INVALID_IDENTIFIER` | a malformed `user_id` or `job_id` |
+  | 400 | `MISSING_IMAGE`, `INVALID_IMAGE` | `/border-values` without a file; an empty file |
+  | 404 | `OUTPUT_NOT_FOUND` | no processed photo, or no such edit |
+  | 413 | `OUTPUT_TOO_MANY_PIXELS` | a stored photo over the pixel limit |
+  | 413 | `IMAGE_TOO_LARGE` | an uploaded photo over the byte or pixel limit, or references over 24 MB together |
+  | 415 | `UNSUPPORTED_MEDIA_TYPE` | an uploaded photo of another type, or a check that isn't multipart |
+  | 422 | `INVALID_REQUEST` | a form or `request` that doesn't validate |
+  | 422 | `IMAGE_UNDECODABLE` | a photo that can't be decoded |
+  | 422 | `PHOTO_TOO_LARGE` | a stored photo that can't be made small enough |
+  | 422 | `MODEL_REJECTED` | the API refused the request, or the model refused to answer |
+  | 502 | `STORAGE_UNAVAILABLE` | storage failed |
+  | 502 | `MODEL_UNAVAILABLE` | a rate limit, overload, timeout or connection failure, or an answer that isn't an API message |
+  | 502 | `MODEL_UNPARSEABLE` | no readable JSON after the one repeat, or a reply cut off at the token limit, which is not repeated |
+  | 503 | `EXTRACT_NOT_CONFIGURED` | no bucket configured |
+  | 503 | `MODEL_NOT_CONFIGURED` | the service has no model key, or the API refused it (401 or 403) |
+
+  Without the right `x-internal-key` the answer is a plain 401, before any upload
+  is read. `/read-card-pair`'s JSON body is validated by FastAPI, whose 422 has a
+  `detail` and no `error_code`.
+- **Logs.** One `identify_timing` JSON line per authenticated request that
+  passed validation: times, token counts and labels only. A storage or model
+  failure logs its exception type and status, never its message.
+
+The prompts, block order, image sizes and effort levels were evaluated together.
+Re-run `scripts/eval_identify.py` over a labelled folder before changing one.
 
 ### Client telemetry (for adopters of crop-only mode)
 

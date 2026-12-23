@@ -114,6 +114,7 @@
 - [Injected orders](patterns_injected_orders_ship_up_front.md) — SHIPPED keeps Pick List clean
 - [aria-hidden glyph](patterns_aria_hidden_glyph_breaks_exact_text.md) — "⚠ " warnings; anchored negatives vacuous
 - [Template literal \b](patterns_template_literal_backslash_b.md) — write \\b; grep before a run
+- [Plant with page.route](patterns_plant_a_client_break_with_page_route.md) — client break in the test browser only, no file edit; never collect a Topps Chrome parallel
 - [Worker swap vs reseed](patterns_both_projects_locally_worker_index_vs_reseed.md) — recorded players vs sole-writer sets
 - [Insert vs parallel](patterns_insert_vs_parallel_views_and_unchanged_regenerate.md) — Back to unpick; no-op Regenerate
 - [Note under toggle](patterns_note_under_a_toggle_and_ebay_aspects.md) — accessible description; eBay aspects
@@ -340,6 +341,7 @@
 - [Parallel added cards](patterns_parallel_added_cards_neo917.md) — NEO-917: copied + added counts, team-lane build failures, "Waiting on Base" 6 min
 - [Required parser option](patterns_required_parser_option_breaks_checklist_facts.md) — lib/ signature change: e2e typecheck first
 - [Global tag list](patterns_global_code_table_specs.md) — letters-only minting, twin cards, built-in values are never the "unknown" example, plant a reader
+- [MCP endpoint spec](patterns_mcp_endpoint_spec_over_the_request_api.md) — NEO-928 JSON-RPC via request API; no session id = Clerk 429; revoked key works ~40 s; never poll initialize
 - [Smart binder Fits on Add cards](patterns_smart_binder_fits_on_add_cards.md) — NEO-925: one re-scan run proves held/filed/re-ask; Sets option `<year> <set>`; pocket names
 - [Smart binder pages walk, Could fit](patterns_smart_binder_pages_walk_and_could_fit.md) — NEO-925: title-order link names, reload for Could fit, page walk gate, two-hop need count
 - [Checklist commit chips, plant collision](patterns_checklist_commit_chips_and_plant_restore_collision.md) — no wizard Card titles step; stadium row = person; plant exit 4 by sibling edit
@@ -347,3 +349,6 @@
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
 - [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — fixed NEO-925 (cover counts past 900; pages capped); convex logs tell cap from timing
 - [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations
+- [Closed-tab spec](patterns_closed_tab_spec_and_convex_leave_prompt.md) — runBeforeUnload close; Convex in-flight "Leave site?" prompt; reopen off the kicking screen; conditional plant throw
+- [MCP Set Up tools spec](patterns_mcp_set_up_tools_spec_shape.md) — mcp-client.ts; refused call has no session echo; 250 ms set_setup poll, row per 7 s; conditional plant throw
+- [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2

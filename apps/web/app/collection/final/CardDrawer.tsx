@@ -1,12 +1,13 @@
-import { useId } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import NoticeLine, { type Notice } from "../prototypes/p1/notice";
 import Overlay from "../prototypes/p1/Overlay";
 import { FOCUS } from "../prototypes/p1/ui";
 import CardDetail, { CopyList, type HeldBack } from "./CardDetail";
 import { LoadingNote, SkeletonBars } from "./catalog/Skeleton";
+import ChangeVersionDialog from "./ChangeVersionDialog";
 import { cardLabel, setAndVariant, shortCardName } from "./data/labels";
-import { useCapabilities, useCard, useCollectionActions, useContainers, useCopiesOf } from "./data/store";
-import type { Card, CardId, CopyId } from "./data/types";
+import { useCapabilities, useCard, useChangeVersion, useCollectionActions, useContainers, useCopiesOf } from "./data/store";
+import type { Card, CardId, Copy, CopyId } from "./data/types";
 import { lineNames, lineSummary } from "./lineItems";
 import { usePageApi } from "./pageApi";
 
@@ -23,6 +24,10 @@ import { usePageApi } from "./pageApi";
  * It reads the card live (`useCard`), drawing the opener's copy (`seed`) in
  * the meantime. A card the catalog no longer holds still opens: it says so,
  * and lists the collector's copies of it so they can be taken out.
+ *
+ * NEO-946: a copy of a catalog card can change version. The dialog lives
+ * here, above the card's detail, because a move swaps the drawer to the other
+ * card, and the keyboard then goes to the copy under it.
  */
 export default function CardDrawer({
   cardId,
@@ -67,8 +72,17 @@ export default function CardDrawer({
   held?: HeldBack;
 }) {
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const live = useCard(cardId);
   const card = live === null ? null : (live ?? (seed?.id === cardId ? seed : undefined));
+  const api = usePageApi();
+  const changeVersion = useChangeVersion();
+  /** NEO-946: the line whose version is being changed, on the card it was opened from. */
+  const [changing, setChanging] = useState<{ cardId: CardId; copy: Copy; line: string } | null>(null);
+  if (changing && changing.cardId !== cardId) setChanging(null);
+  /** After a change lands: the line to put the keyboard on, under its new card. */
+  const [arrive, setArrive] = useState<{ cardId: CardId; copyId: CopyId } | null>(null);
+  const arrived = useCallback(() => setArrive(null), []);
   const nav =
     "flex h-8 w-8 items-center justify-center rounded text-ink-2 hover:text-neon-blue-text aria-disabled:opacity-30 aria-disabled:cursor-not-allowed aria-disabled:hover:text-ink-2 " +
     FOCUS;
@@ -80,6 +94,7 @@ export default function CardDrawer({
       <div className="flex items-center gap-2 border-b border-rule-strong px-4 py-3">
         <div className="min-w-0 flex-1">
           <h2
+            ref={headingRef}
             id={headingId}
             tabIndex={-1}
             aria-label={card ? cardLabel(card) : undefined}
@@ -137,6 +152,12 @@ export default function CardDrawer({
             addBinderId={addBinderId}
             onCancelAdd={onClose}
             held={held}
+            // The collector's own card is in no set: it has no other version.
+            onChangeVersion={
+              changeVersion && !card.own ? (copy, line) => setChanging({ cardId: card.id, copy, line }) : undefined
+            }
+            arriveCopyId={arrive?.cardId === card.id ? arrive.copyId : undefined}
+            onArrived={arrived}
           />
         ) : card === null ? (
           <GoneCard cardId={cardId} focusCopyId={focusCopyId} />
@@ -148,6 +169,21 @@ export default function CardDrawer({
           </div>
         )}
       </div>
+      {changeVersion && card && changing?.cardId === card.id && (
+        <ChangeVersionDialog
+          ext={changeVersion}
+          copy={changing.copy}
+          line={changing.line}
+          card={card}
+          fallbackFocus={() => headingRef.current}
+          onClose={() => setChanging(null)}
+          onChanged={(result, next) => {
+            setChanging(null);
+            setArrive({ cardId: next.id, copyId: result.copyId });
+            api.openCard(next.id, { copyId: result.copyId, seed: next });
+          }}
+        />
+      )}
     </Overlay>
   );
 }

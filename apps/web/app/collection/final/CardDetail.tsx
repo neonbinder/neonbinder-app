@@ -71,7 +71,7 @@ import { useCrew } from "@/app/dashboard/screen/crew";
 import ReportToCrew from "@/app/dashboard/screen/ReportToCrew";
 import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { binderText, lineNames, lineSummary, lineWhat, type NamedBinder } from "./lineItems";
-import { useLineKeys } from "./lineKeys";
+import { isOptimisticId, useLineKeys } from "./lineKeys";
 import OwnCardNote from "./OwnCardNote";
 import ReleaseMyslabsHold from "./ReleaseMyslabsHold";
 import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhotos } from "./CopyPhotosField";
@@ -229,6 +229,9 @@ export default function CardDetail({
   editExact,
   addBinderId,
   held,
+  onChangeVersion,
+  arriveCopyId,
+  onArrived,
 }: {
   card: Card;
   /** Escape / Cancel in the add form. */
@@ -252,6 +255,10 @@ export default function CardDetail({
   addBinderId?: string;
   /** NEO-464: why this card was held back from a sync (the dashboard's Sync status opened it). */
   held?: HeldBack;
+  /** NEO-946 — see `CopyList`. */
+  onChangeVersion?: (copy: Copy, line: string) => void;
+  arriveCopyId?: CopyId;
+  onArrived?: () => void;
 }) {
   const api = usePageApi();
   // NEO-569 — the crew is there only on the signed-in dashboard (the panel
@@ -792,6 +799,9 @@ export default function CardDetail({
         focusCopyId={focusCopyId}
         copyRefs={copyRefs}
         stickerCaption={stickerCaptionOf(card.cardNumber, card.players[0]?.name)}
+        onChangeVersion={onChangeVersion}
+        arriveCopyId={arriveCopyId}
+        onArrived={onArrived}
         editing={editing}
         renderEditor={(copy, i, photos) =>
           editing && (
@@ -1108,6 +1118,9 @@ export function CopyList({
   openEditId,
   photoError,
   stickerCaption,
+  onChangeVersion,
+  arriveCopyId,
+  onArrived,
 }: {
   name: string;
   copies: Copy[] | undefined;
@@ -1152,6 +1165,11 @@ export function CopyList({
   photoError?: { copyId: CopyId; message: string } | null;
   /** NEO-831 — the card's line under a price sticker (`#38 Griffey`); with it, a box line offers "Print price sticker". */
   stickerCaption?: string;
+  /** NEO-946 — offers "Change version" on each saved line; `line` is what the line is and where it lives. */
+  onChangeVersion?: (copy: Copy, line: string) => void;
+  /** NEO-946 — the line a version change brought here: the keyboard goes to it once it is drawn. */
+  arriveCopyId?: CopyId;
+  onArrived?: () => void;
 }) {
   const lines = useMemo(() => copies ?? [], [copies]);
   const sectionRef = useRef<HTMLElement>(null);
@@ -1227,6 +1245,21 @@ export function CopyList({
     });
     return () => cancelAnimationFrame(frame);
   }, [landed, landedHere]);
+  // NEO-946: a version change swapped the drawer to this card, and the opener went with the old one.
+  const arriveHere = !!arriveCopyId && lines.some((c) => c.id === arriveCopyId);
+  useEffect(() => {
+    if (!arriveCopyId || !arriveHere) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // Never pulled off a control the collector moved to. The drawer's heading is not one: the closing
+      // dialog puts focus there when the press that opened it focused nothing (Safari).
+      if (!active || !document.contains(active) || !active.matches("button, a[href], input, select, textarea")) {
+        sectionRef.current?.querySelector<HTMLElement>(`[data-copy-version="${CSS.escape(arriveCopyId)}"]`)?.focus();
+      }
+      onArrived?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [arriveCopyId, arriveHere, onArrived]);
   const canShift = !!onMove && !!homes;
   const shelf = homes ?? [];
   const opener = (id: CopyId, shift: Shift) =>
@@ -1318,62 +1351,78 @@ export function CopyList({
                       .join(" · ")}
                   </span>
                 </span>
-                {onEdit && (
+                {/* NEO-946: the actions wrap as one group, held to the right, on a narrow row. */}
+                <div className="ml-auto flex flex-wrap justify-end gap-x-3 gap-y-1">
+                  {onEdit && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-edit={copy.id}
+                      aria-label={`Edit ${name}, ${names[i]}`}
+                      onClick={() => onEdit(copy, keyOf(copy))}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {stickerCaption !== undefined && copy.homeKind === "box" && (
+                    <PrintPriceStickers
+                      copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
+                      label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
+                      nameFor={`${name}, ${names[i]}`}
+                      className={`${QUIET_BUTTON} inline-flex items-center gap-1`}
+                    />
+                  )}
+                  {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-move={copy.id}
+                      aria-label={`Move ${name}, ${names[i]}`}
+                      aria-expanded={movingOn(copy) === "move"}
+                      onClick={() => toggle(copy, "move")}
+                    >
+                      Move
+                    </button>
+                  )}
+                  {canShift &&
+                    showSale &&
+                    shiftHomes(copy, shelf, copy.homeKind === "box" ? "unsell" : "sell").length > 0 && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-sell={copy.id}
+                      aria-label={
+                        copy.homeKind === "box" ? `Take off sale, ${name}, ${names[i]}` : `Sell ${name}, ${names[i]}`
+                      }
+                      aria-expanded={movingOn(copy) !== null && movingOn(copy) !== "move"}
+                      onClick={() => toggle(copy, copy.homeKind === "box" ? "unsell" : "sell")}
+                    >
+                      {copy.homeKind === "box" ? "Take off sale" : "Sell"}
+                    </button>
+                  )}
+                  {/* A line still on its way to the server has no id to ask about yet. */}
+                  {onChangeVersion && !isOptimisticId(copy.id) && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-version={copy.id}
+                      aria-label={`Change version of ${name}, ${names[i]}`}
+                      aria-haspopup="dialog"
+                      onClick={() => onChangeVersion(copy, lineSummary(copy, binders))}
+                    >
+                      Change version
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-edit={copy.id}
-                    aria-label={`Edit ${name}, ${names[i]}`}
-                    onClick={() => onEdit(copy, keyOf(copy))}
+                    className={`${QUIET_BUTTON} hover:text-neon-pink-text`}
+                    data-copy-remove={copy.id}
+                    aria-label={`Remove ${name}, ${names[i]}`}
+                    onClick={() => removeAt(copy, i)}
                   >
-                    Edit
+                    Remove
                   </button>
-                )}
-                {stickerCaption !== undefined && copy.homeKind === "box" && (
-                  <PrintPriceStickers
-                    copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
-                    label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
-                    nameFor={`${name}, ${names[i]}`}
-                    className={`${QUIET_BUTTON} inline-flex items-center gap-1`}
-                  />
-                )}
-                {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
-                  <button
-                    type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-move={copy.id}
-                    aria-label={`Move ${name}, ${names[i]}`}
-                    aria-expanded={movingOn(copy) === "move"}
-                    onClick={() => toggle(copy, "move")}
-                  >
-                    Move
-                  </button>
-                )}
-                {canShift &&
-                  showSale &&
-                  shiftHomes(copy, shelf, copy.homeKind === "box" ? "unsell" : "sell").length > 0 && (
-                  <button
-                    type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-sell={copy.id}
-                    aria-label={
-                      copy.homeKind === "box" ? `Take off sale, ${name}, ${names[i]}` : `Sell ${name}, ${names[i]}`
-                    }
-                    aria-expanded={movingOn(copy) !== null && movingOn(copy) !== "move"}
-                    onClick={() => toggle(copy, copy.homeKind === "box" ? "unsell" : "sell")}
-                  >
-                    {copy.homeKind === "box" ? "Take off sale" : "Sell"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`${QUIET_BUTTON} hover:text-neon-pink-text`}
-                  data-copy-remove={copy.id}
-                  aria-label={`Remove ${name}, ${names[i]}`}
-                  onClick={() => removeAt(copy, i)}
-                >
-                  Remove
-                </button>
+                </div>
                 {canShift && moving && moving.key === keyOf(copy) && (
                   <MovePanel
                     copy={copy}

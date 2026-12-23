@@ -302,7 +302,7 @@ export default function SetLeagueRow({
   // back beside it, and the toasts say what each change did.
   const hint =
     data.sportLeagues.length === 0
-      ? "This sport has no leagues yet. Add them in Admin → Leagues first."
+      ? "This sport has no leagues yet. Add them in Catalog → Leagues first."
       : null;
 
   const emptyMessage = atCap

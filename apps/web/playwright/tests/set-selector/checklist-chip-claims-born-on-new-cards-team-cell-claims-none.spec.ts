@@ -5,7 +5,7 @@
 // 2026-12-06): the cards are "Team Leaders" and "Checklist 1-10"; the chip closes the title instead
 // (NEO-915, Jason: "All Chips get added to the title of the card"). A token in the TEAM cell is no
 // claim: "AS Roma" is a club, so that row's card is born with no AS chip.
-// NEO-915: the same for the tags on Admin -> Tags. A run of them closing a player's name ("... HC /
+// NEO-915: the same for the tags on Catalog -> Tags. A run of them closing a player's name ("... HC /
 // TA / MGR") comes off it whole: HC and TA are stored on the card, left out of its listing text, and MGR
 // presses the Manager chip.
 // NEO-923: a row whose name cell is its own team cell ("Cct<token>", team "Cct<token>") is a team

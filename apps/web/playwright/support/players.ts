@@ -1,5 +1,5 @@
 /**
- * /admin/players helpers. Origin: .maestro/flows/admin/util-add-player-by-hand.yaml
+ * /catalog/players helpers. Origin: .maestro/flows/admin/util-add-player-by-hand.yaml
  * (Maestro suite retired in NEO-341; the YAML is in git history).
  */
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -58,7 +58,7 @@ export async function emptyListAndPickSport(page: Page, sport: string): Promise<
 }
 
 /**
- * util-add-player-by-hand.yaml: on /admin/players (already loaded), add a
+ * util-add-player-by-hand.yaml: on /catalog/players (already loaded), add a
  * player under `sport`, ending with the new player's detail panel open. With
  * `birthYear`, a second player of a name already on file is made beside the
  * first (the form's "Create player <name> anyway"), not adopted.
@@ -86,7 +86,7 @@ export async function addPlayerByHand(
 }
 
 /**
- * On /admin/players (loaded): add `name` under `sport` with a birth year, no stint. Every namesake
+ * On /catalog/players (loaded): add `name` under `sport` with a birth year, no stint. Every namesake
  * after the first is the demoted "anyway" create (a different birth year forks him). Contract:
  * EXIT his detail panel is open with no stint.
  */
@@ -122,7 +122,7 @@ export interface CareerEditorTeam {
 }
 
 /**
- * In the open player's career editor (/admin/players, a player's detail panel):
+ * In the open player's career editor (/catalog/players, a player's detail panel):
  * make a team through "Add team" and the New Team dialog, then take its chip
  * off again, so the team exists and the player has NO stint on it (the chip is
  * a pick; only "Add stint" plus the player's Save writes a stint). Returns the
@@ -231,7 +231,7 @@ export async function addCareerStint(
 }
 
 /**
- * On /admin/players (loaded): add `name` under `sport` with a birth year, and give him one stint
+ * On /catalog/players (loaded): add `name` under `sport` with a birth year, and give him one stint
  * at `team`. `newTeam` makes the team in the career editor's New Team dialog; otherwise the team
  * on file is picked. Contract: EXIT his detail panel shows the saved stint.
  */

@@ -61,7 +61,7 @@ import {
   WRITE_CHUNKS_PER_MUTATION,
   MAX_ENTRY_CHUNKS,
 } from "./lib/fetchCacheKey";
-import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
+import { fetchFailureKindValidator, fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
@@ -71,7 +71,7 @@ import {
 type Header = Doc<"marketplaceFetchCache">;
 
 /** Most headers `statusForSet` returns (a set has a few dozen lines). */
-const MAX_STATUS_LINES = 500;
+export const MAX_STATUS_LINES = 500;
 
 /**
  * Most headers one set keeps. A set has a few dozen lines (`MAX_FETCH_LINES`
@@ -128,7 +128,7 @@ export async function liveRun(
 }
 
 /** `fetching` past `FETCHING_STALE_MS` reads as failed. */
-function effectiveStatus(header: Header, now: number): Header["status"] {
+export function effectiveStatus(header: Header, now: number): Header["status"] {
   if (
     header.status === "fetching" &&
     now - (header.attemptStartedAt ?? 0) >= FETCHING_STALE_MS
@@ -728,7 +728,7 @@ export const statusForSet = query({
         side: fetchCacheSideValidator,
         kind: fetchCacheKindValidator,
         status: fetchCacheStatusValidator,
-        failureKind: v.optional(fetchFailureKindValidator),
+        failureKind: v.optional(fetchLineFailureKindValidator),
         label: v.optional(v.string()),
         platformValue: v.optional(v.string()),
         variantTypeId: v.optional(v.id("selectorOptions")),

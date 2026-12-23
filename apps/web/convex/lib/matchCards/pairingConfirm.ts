@@ -4,14 +4,14 @@
  * announcement and busy-flag work that belongs to the screen. The modal and
  * `convex/` both call it, so the cards a Confirm commits are one answer.
  */
-import { settlePlayersByName } from "../../../components/SetSelector/checklist-conflict";
+import { settlePlayersByName } from "../setUp/checklistConflict";
 import {
   applyChecklistAnswers,
   buildChecklistPairRequests,
   committable,
   type ChecklistPairAnswer,
   type ChecklistPairRequest,
-} from "../../../components/SetSelector/checklist-match-apply";
+} from "../setUp/checklistMatchApply";
 import type { PairingCard, PairingConflicts, PairingResult } from "./pairingTypes";
 import type { State } from "./pairingState";
 import { candidateKey, confirmedNameOf } from "./pairingReducer";

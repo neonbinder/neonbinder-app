@@ -24,8 +24,13 @@ word count clears the absolute text floor of 1. `cropped_source ==
 `text_count >= 1` proves Vision answered (the floor would have 422'd it
 otherwise).
 
+`/border-values` (NEO-945) is smoked here too. It is arithmetic on the uploaded
+photo, with no model and no storage, so its 12 numbers are asserted exactly: a
+deployed image library that computed them differently would make every stored
+value incomparable.
+
 Runs everywhere: heavy smokes (`pytest tests/smoke`) include it, and the fast
-smokes select it alone with `-m fast_safe`.
+smokes select this file with `-m fast_safe`.
 """
 
 from __future__ import annotations
@@ -96,3 +101,46 @@ class TestFastFunctionalProcess:
         assert 0.0 <= body["orient_confidence"] <= 1.0
         assert isinstance(body["text_count"], int) and body["text_count"] >= 1
         assert isinstance(body["players"], list)
+
+
+@pytest.fixture(scope="module")
+def framed_card_png() -> bytes:
+    """`_framed` from tests/unit/test_identify.py: a different colour per side."""
+    img = Image.new("RGB", (200, 280), (90, 90, 90))
+    img.paste((200, 30, 40), (0, 0, 12, 280))
+    img.paste((30, 160, 60), (188, 0, 200, 280))
+    img.paste((240, 240, 240), (12, 0, 188, 14))
+    img.paste((20, 40, 150), (12, 266, 188, 280))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.mark.fast_safe
+class TestBorderValues:
+    def test_golden_values(
+        self,
+        client: httpx.Client,
+        internal_key: str,
+        auth_headers: dict[str, str],
+        framed_card_png: bytes,
+    ) -> None:
+        response = client.post(
+            "/border-values",
+            headers={**auth_headers, "x-internal-key": internal_key},
+            files={"image": ("smoke-framed.png", framed_card_png, "image/png")},
+        )
+        assert response.status_code == 200, f"{response.status_code} {response.text}"
+        assert response.json() == {
+            "border": [112, 192, 170, 147, 77, 169, 242, 128, 128, 56, 156, 65]
+        }
+
+    def test_missing_key_returns_401(
+        self, client: httpx.Client, auth_headers: dict[str, str], framed_card_png: bytes
+    ) -> None:
+        response = client.post(
+            "/border-values",
+            headers=auth_headers,
+            files={"image": ("smoke-framed.png", framed_card_png, "image/png")},
+        )
+        assert response.status_code == 401, response.text

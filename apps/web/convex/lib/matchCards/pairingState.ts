@@ -8,8 +8,8 @@ import type {
   PlayersDisagreement,
 } from "../../../lib/cards/card-name";
 import type { AttributeTagMap } from "../attributeTags";
-import type { ChecklistLinkRow } from "../../../components/SetSelector/checklist-match-apply";
-import type { MatchCandidate } from "../../../components/SetSelector/match-cards-needed";
+import type { ChecklistLinkRow } from "../setUp/checklistMatchApply";
+import type { MatchCandidate } from "../setUp/matchCardsNeeded";
 import type { PairingCard } from "./pairingTypes";
 
 /**

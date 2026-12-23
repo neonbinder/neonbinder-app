@@ -1,5 +1,5 @@
 /**
- * NEO-681 — the Set Up wizard (`/admin/set-builder/set-up?set=…`), driven the way an admin drives
+ * NEO-681 — the Set Up wizard (`/catalog/set-builder/set-up?set=…`), driven the way an admin drives
  * it: the "Set up this set" door on a brand-new set's own row, one footer ("Wizard actions") whose
  * primary button walks the steps, and the Build step's ledger ("Build results").
  *
