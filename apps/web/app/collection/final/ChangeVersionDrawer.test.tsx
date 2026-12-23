@@ -98,7 +98,7 @@ describe("the drawer's Change version", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(buttonFor(screen.getByRole("dialog"), RED_MAHOMES.id)),
     );
-    await waitFor(() => expect(said(/^Changed to 2024 Score Lava #1\.$/)).toBe(true));
+    await waitFor(() => expect(said(/^Moved from 2024 Score Red #1 to 2024 Score Lava #1\.$/)).toBe(true));
   });
 
   it("moves to the merged line when the card already has an identical one", async () => {
@@ -127,7 +127,7 @@ describe("the drawer's Change version", () => {
     expect(dialog().textContent).toContain("Your price of $2.00 stays on these copies.");
     pickVersion(/^Legends/);
     const next = within(dialog()).getByRole("group", { name: "Will be filed as" });
-    expect(next.textContent).toContain("Different name! Yours is Steve Yzerman, this card is Gordie Howe.");
+    expect(within(dialog()).getByText("Different name! Yours is Steve Yzerman, this card is Gordie Howe.")).toBeTruthy();
     const confirm = within(dialog()).getByRole("button", { name: "Change to Legends #1" });
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(within(dialog()).getByRole("button", { name: /^Set the common price for .+ to 25¢$/ }));
@@ -153,7 +153,7 @@ describe("the drawer's Change version", () => {
     fireEvent.click(buttonFor(drawer, RED_MAHOMES.id));
     pickVersion(/^Red/);
     const picker = within(dialog()).getByRole("group", { name: "Which card is yours?" });
-    expect(picker.textContent).toContain("Pick the card you have.");
+    expect(picker.textContent).toContain("Already in Red. Pick a different card if yours is a variation.");
     const own = within(picker).getByRole("radio", { name: /^#1 Patrick Mahomes/ }) as HTMLInputElement;
     expect(own.disabled).toBe(true);
     expect(within(picker).getByText(/Filed here/)).toBeTruthy();

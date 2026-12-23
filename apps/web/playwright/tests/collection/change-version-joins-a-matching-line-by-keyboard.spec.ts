@@ -100,7 +100,7 @@ test(
     const parallelDrawer = versionDrawer(page, parallel);
     await expect(
       parallelDrawer.getByRole("status").filter({
-        hasText: `Changed to 2024 ${set} ${wave} #${number}. It joined your matching line.`,
+        hasText: `Moved from 2024 ${set} Base #${number} to 2024 ${set} ${wave} #${number}. It joined your matching line.`,
       }),
     ).toBeVisible();
     await expect(change.dialog).toBeHidden();

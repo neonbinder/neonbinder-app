@@ -1351,75 +1351,78 @@ export function CopyList({
                       .join(" · ")}
                   </span>
                 </span>
-                {onEdit && (
+                {/* NEO-946: the actions wrap as one group, held to the right, on a narrow row. */}
+                <div className="ml-auto flex flex-wrap justify-end gap-x-3 gap-y-1">
+                  {onEdit && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-edit={copy.id}
+                      aria-label={`Edit ${name}, ${names[i]}`}
+                      onClick={() => onEdit(copy, keyOf(copy))}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {stickerCaption !== undefined && copy.homeKind === "box" && (
+                    <PrintPriceStickers
+                      copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
+                      label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
+                      nameFor={`${name}, ${names[i]}`}
+                      className={`${QUIET_BUTTON} inline-flex items-center gap-1`}
+                    />
+                  )}
+                  {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-move={copy.id}
+                      aria-label={`Move ${name}, ${names[i]}`}
+                      aria-expanded={movingOn(copy) === "move"}
+                      onClick={() => toggle(copy, "move")}
+                    >
+                      Move
+                    </button>
+                  )}
+                  {canShift &&
+                    showSale &&
+                    shiftHomes(copy, shelf, copy.homeKind === "box" ? "unsell" : "sell").length > 0 && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-sell={copy.id}
+                      aria-label={
+                        copy.homeKind === "box" ? `Take off sale, ${name}, ${names[i]}` : `Sell ${name}, ${names[i]}`
+                      }
+                      aria-expanded={movingOn(copy) !== null && movingOn(copy) !== "move"}
+                      onClick={() => toggle(copy, copy.homeKind === "box" ? "unsell" : "sell")}
+                    >
+                      {copy.homeKind === "box" ? "Take off sale" : "Sell"}
+                    </button>
+                  )}
+                  {/* A line still on its way to the server has no id to ask about yet. */}
+                  {onChangeVersion && !isOptimisticId(copy.id) && (
+                    <button
+                      type="button"
+                      className={QUIET_BUTTON}
+                      data-copy-version={copy.id}
+                      aria-label={`Change version of ${name}, ${names[i]}`}
+                      aria-haspopup="dialog"
+                      onClick={() => onChangeVersion(copy, lineSummary(copy, binders))}
+                    >
+                      Change version
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-edit={copy.id}
-                    aria-label={`Edit ${name}, ${names[i]}`}
-                    onClick={() => onEdit(copy, keyOf(copy))}
+                    className={`${QUIET_BUTTON} hover:text-neon-pink-text`}
+                    data-copy-remove={copy.id}
+                    aria-label={`Remove ${name}, ${names[i]}`}
+                    onClick={() => removeAt(copy, i)}
                   >
-                    Edit
+                    Remove
                   </button>
-                )}
-                {stickerCaption !== undefined && copy.homeKind === "box" && (
-                  <PrintPriceStickers
-                    copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
-                    label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
-                    nameFor={`${name}, ${names[i]}`}
-                    className={`${QUIET_BUTTON} inline-flex items-center gap-1`}
-                  />
-                )}
-                {canShift && shiftHomes(copy, shelf, "move").length > 0 && (
-                  <button
-                    type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-move={copy.id}
-                    aria-label={`Move ${name}, ${names[i]}`}
-                    aria-expanded={movingOn(copy) === "move"}
-                    onClick={() => toggle(copy, "move")}
-                  >
-                    Move
-                  </button>
-                )}
-                {canShift &&
-                  showSale &&
-                  shiftHomes(copy, shelf, copy.homeKind === "box" ? "unsell" : "sell").length > 0 && (
-                  <button
-                    type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-sell={copy.id}
-                    aria-label={
-                      copy.homeKind === "box" ? `Take off sale, ${name}, ${names[i]}` : `Sell ${name}, ${names[i]}`
-                    }
-                    aria-expanded={movingOn(copy) !== null && movingOn(copy) !== "move"}
-                    onClick={() => toggle(copy, copy.homeKind === "box" ? "unsell" : "sell")}
-                  >
-                    {copy.homeKind === "box" ? "Take off sale" : "Sell"}
-                  </button>
-                )}
-                {/* A line still on its way to the server has no id to ask about yet. */}
-                {onChangeVersion && !isOptimisticId(copy.id) && (
-                  <button
-                    type="button"
-                    className={QUIET_BUTTON}
-                    data-copy-version={copy.id}
-                    aria-label={`Change version of ${name}, ${names[i]}`}
-                    aria-haspopup="dialog"
-                    onClick={() => onChangeVersion(copy, lineSummary(copy, binders))}
-                  >
-                    Change version
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`${QUIET_BUTTON} hover:text-neon-pink-text`}
-                  data-copy-remove={copy.id}
-                  aria-label={`Remove ${name}, ${names[i]}`}
-                  onClick={() => removeAt(copy, i)}
-                >
-                  Remove
-                </button>
+                </div>
                 {canShift && moving && moving.key === keyOf(copy) && (
                   <MovePanel
                     copy={copy}

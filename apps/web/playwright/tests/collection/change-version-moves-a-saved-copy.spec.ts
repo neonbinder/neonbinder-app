@@ -72,6 +72,7 @@ test(
     await opener.click();
     await expect(change.dialog.getByRole("heading", { level: 2, name: "Change version" })).toBeFocused();
     await expect(change.filedAs).toContainText(short);
+    await expect(change.filedAs).toContainText(`2024 ${set} Base`);
     await expect(change.filedAs).toContainText(`${LINE} · Main`);
     await expect(change.version).toHaveValue("");
     await expect(change.notReady).toBeDisabled();
@@ -85,13 +86,21 @@ test(
     await expect(change.versions.getByRole("option")).toHaveCount(2);
     await expectAccessible(page, { within: change.dialog, label: "Change version, the versions listed" });
 
+    // The one it's on already: the dialog says so, and offers only its other cards.
+    await change.pick("base", "Base");
+    await expect(
+      change.picker.getByText("Already in Base. Pick a different card if yours is a variation.", { exact: true }),
+    ).toBeVisible();
+    await expect(change.willBe).toHaveCount(0);
+
     // --- The parallel: the same number, the same name, ready to confirm ------------
     await change.pick("wave", wave);
     const confirm = change.confirm(wave, number);
     await expect(change.willBe).toContainText(short);
     await expect(change.willBe).toContainText(`2024 ${set} ${wave}`);
-    await expect(change.dialog.getByText(/^Different name!/)).toHaveCount(0);
+    await expect(change.warning).toHaveCount(0);
     await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     await expectAccessible(page, { within: change.dialog, label: "Change version, ready to change" });
 
     // --- A version half typed is no pick: Enter moves nothing, Escape brings the pick back ----
@@ -113,7 +122,7 @@ test(
     await expect(change.dialog).toBeHidden();
     await expect(opener).toBeFocused();
     await expect(copiesOf(baseDrawer, short).getByText(LINE, { exact: true })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: /Changed to / })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: /Moved from / })).toHaveCount(0);
     // The server's word on it: a fresh load still has the copy on the Base card, and only there.
     await page.reload();
     await expect(copiesOf(baseDrawer, short).getByText(LINE, { exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
@@ -129,7 +138,9 @@ test(
     await confirm.click();
     const parallelDrawer = versionDrawer(page, parallel);
     await expect(
-      parallelDrawer.getByRole("status").filter({ hasText: `Changed to 2024 ${set} ${wave} #${number}.` }),
+      parallelDrawer
+        .getByRole("status")
+        .filter({ hasText: `Moved from 2024 ${set} Base #${number} to 2024 ${set} ${wave} #${number}.` }),
     ).toBeVisible();
     await expect(change.dialog).toBeHidden();
     await expect(baseDrawer).toHaveCount(0);

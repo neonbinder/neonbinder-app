@@ -108,6 +108,8 @@ export function changeVersionDialog(page: Page) {
     filedAs: dialog.getByRole("group", { name: "Filed as", exact: true }),
     /** The card it will become; there only once a card is chosen. */
     willBe: dialog.getByRole("group", { name: "Will be filed as", exact: true }),
+    /** "Different name!", in the block pinned above Cancel and the confirm; there only when the names differ. */
+    warning: dialog.getByText(/^Different name!/),
     /** The cards to pick from, when no one card there has the copy's number. */
     picker,
     search: picker.getByRole("searchbox", { name: "Search for your card", exact: true }),

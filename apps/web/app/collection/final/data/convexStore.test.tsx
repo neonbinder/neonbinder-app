@@ -3331,10 +3331,10 @@ describe("Change version (NEO-946)", () => {
     loaded.set("listingGate:forHome", { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: null, variantHasCards: true });
     const change = ext();
     const { result } = renderHook(
-      () => ({ boxed: change.useNeedsCommonPrice("box1", "gold1"), binder: change.useNeedsCommonPrice(null, "gold1") }),
+      () => ({ boxed: change.useCommonPriceGate("box1", "gold1"), binder: change.useCommonPriceGate(null, "gold1") }),
       { wrapper },
     );
-    expect(result.current).toEqual({ boxed: true, binder: false });
+    expect(result.current).toEqual({ boxed: { needed: true, price: null }, binder: { needed: false, price: null } });
   });
 
   it("sends the copy and the card, and hands back the line the cards are now", async () => {
@@ -3398,12 +3398,12 @@ describe("Change version (NEO-946)", () => {
     expect(variantLabel(variant)).toBe("Future Stars Gold");
   });
 
-  it("answers the gate: unknown while it loads, no once the checklist has a price", () => {
+  it("answers the gate: unknown while it loads, then the checklist's price in dollars", () => {
     const change = ext();
-    const ask = () => renderHook(() => change.useNeedsCommonPrice("box1", "gold1"), { wrapper }).result.current;
+    const ask = () => renderHook(() => change.useCommonPriceGate("box1", "gold1"), { wrapper }).result.current;
     expect(ask()).toBeUndefined();
     loaded.set("listingGate:forHome", { syncing: false, applies: false, commonPriceRequired: true, commonPriceCents: 25, variantHasCards: true });
-    expect(ask()).toBe(false);
+    expect(ask()).toEqual({ needed: false, price: 0.25 });
   });
 
   it("asks nothing about a line that only has its placeholder id", () => {

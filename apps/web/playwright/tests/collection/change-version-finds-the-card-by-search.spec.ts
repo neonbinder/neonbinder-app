@@ -97,9 +97,12 @@ test(
     await expect(change.willBe).toContainText(starShort);
     await expect(change.willBe).toContainText("2024 Topps Chrome Future Stars");
     const warning = `Different name! Yours is ${player}, this card is ${STAR.player}.`;
-    await expect(change.willBe.getByText(warning, { exact: true })).toBeVisible();
+    await expect(change.dialog.getByText(warning, { exact: true })).toBeVisible();
     const confirm = change.confirm("Future Stars", STAR.number);
     await expect(confirm).toBeEnabled();
+    // Neither is below the fold, however far the dialog has scrolled.
+    await expect(change.warning).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     await expect(confirm).toHaveAccessibleDescription(warning);
     await expectAccessible(page, { within: change.dialog, label: "Change version, a different name" });
 
@@ -107,7 +110,9 @@ test(
     await confirm.click();
     const starDrawer = versionDrawer(page, STAR);
     await expect(
-      starDrawer.getByRole("status").filter({ hasText: `Changed to 2024 Topps Chrome Future Stars #${STAR.number}.` }),
+      starDrawer.getByRole("status").filter({
+        hasText: `Moved from 2024 Topps Chrome Base #${number} to 2024 Topps Chrome Future Stars #${STAR.number}.`,
+      }),
     ).toBeVisible();
     await expect(change.dialog).toBeHidden();
     await expect(copiesOf(starDrawer, starShort).getByText(LINE, { exact: true })).toBeVisible();

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { copyPreviewKey } from "@/components/modules/CardPhotoViewer/convexEdits";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
 import NeonButton from "@/components/modules/NeonButton";
@@ -9,8 +9,9 @@ import { LABEL, QUIET_BUTTON } from "../prototypes/p1/ui";
 import Modal from "../prototypes/p2/Modal";
 import { useSearchText } from "./catalog/search";
 import { LoadingNote, SkeletonBars } from "./catalog/Skeleton";
-import { printRunLabel, setAndVariant, setLabel, shortCardName, teamNames, variantLabel } from "./data/labels";
+import { cardSubject, printRunLabel, setLabel, shortCardName, teamNames, variantLabel } from "./data/labels";
 import {
+  useCommonPrices,
   usePhotosOf,
   writeErrorMessage,
   type ChangeVersionExtension,
@@ -29,7 +30,9 @@ import { startWrite, usePageApi } from "./pageApi";
  * number) is preselected, and nothing else ever is. A number is often a
  * different player in an insert, so the card it will become is shown with its
  * name before the one confirm button, and a different name (the server's
- * `nameMismatch`) says so.
+ * `nameMismatch`) says so. That warning, a refusal and the two buttons are one
+ * block pinned to the bottom of the dialog, so they are on screen whatever the
+ * collector has scrolled to.
  *
  * Every rule is the server's (`convex/copyVersion`, through the store). While
  * the move saves, the dialog keeps what it was showing: the live reads change
@@ -64,6 +67,7 @@ export default function ChangeVersionDialog({
   const refusedId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const holdRef = useRef<HTMLDivElement>(null);
+  const footRef = useRef<HTMLDivElement>(null);
 
   const [version, setVersion] = useState<VariantRef | null>(null);
   /** What is being typed in the Version field; null shows the picked version. */
@@ -78,15 +82,33 @@ export default function ChangeVersionDialog({
 
   const liveVersions = ext.useVersions(copy.id);
   const liveTarget = ext.useTargetCard(copy.id, card.set, version);
-  const needsPrice = ext.useNeedsCommonPrice(copy.homeKind === "box" ? copy.homeId : null, version?.id ?? null);
+  const gate = ext.useCommonPriceGate(copy.homeKind === "box" ? copy.homeId : null, version?.id ?? null);
+  const needsPrice = gate?.needed;
+  /** A copy in a box with no price of its own sells at its checklist's common price. */
+  const atCommonPrice = copy.homeKind === "box" && copy.minPrice === undefined;
+  const commonPrices = useCommonPrices(atCommonPrice ? [card.variant.id] : null);
   const versions = saving ? saving.versions : liveVersions;
   const target = saving ? saving.target : liveTarget;
   const found = target && !(target instanceof Error) ? target : null;
   const chosen = version ? (picked ?? found?.match ?? null) : null;
-  const held = !saving && needsPrice === true;
+  // Asked for once there is a card to move: there is nothing to hold before that.
+  const held = !!chosen && !saving && needsPrice === true;
   const ready = !!chosen && needsPrice === false && !saving;
   if (version && held && heldFor !== version.id) setHeldFor(version.id);
-  const priceSet = !!version && heldFor === version.id && needsPrice === false;
+  const priceSet = !!chosen && !!version && heldFor === version.id && needsPrice === false;
+
+  // The pinned block grows with the warning, a refusal and a long version name, so the
+  // room kept below a focused control is its own height, not only the class's.
+  useLayoutEffect(() => {
+    const foot = footRef.current;
+    const dialog = foot?.closest<HTMLElement>('[role="dialog"]');
+    if (!foot || !dialog) return;
+    const observer = new ResizeObserver(() => {
+      dialog.style.scrollPaddingBottom = `${foot.offsetHeight + 8}px`;
+    });
+    observer.observe(foot);
+    return () => observer.disconnect();
+  }, []);
 
   const lines = useMemo(() => [copy], [copy]);
   const photos = usePhotosOf(lines)?.get(copy.id);
@@ -125,12 +147,12 @@ export default function ChangeVersionDialog({
       form?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
       return;
     }
-    if (needsPrice) {
-      holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
-      return;
-    }
     if (!chosen) {
       form?.querySelector<HTMLElement>("[data-card-search]")?.focus();
+      return;
+    }
+    if (needsPrice) {
+      holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
       return;
     }
     if (needsPrice === undefined || !found || !versions || versions instanceof Error) return;
@@ -141,7 +163,7 @@ export default function ChangeVersionDialog({
     void ext.change(copy, next).then(
       (result) => {
         ticket.done(
-          `Changed to ${setAndVariant(next)} #${next.cardNumber}.${result.merged ? " It joined your matching line." : ""}`,
+          `Moved from ${versionName(card)} #${card.cardNumber} to ${versionName(next)} #${next.cardNumber}.${result.merged ? " It joined your matching line." : ""}`,
         );
         if (alive.current) onChanged(result, next);
       },
@@ -160,21 +182,41 @@ export default function ChangeVersionDialog({
 
   const usable = versions && !(versions instanceof Error) ? versions : null;
   const mismatch = chosen?.nameMismatch ?? null;
+  /** The picked version's name when the copy is already filed there. */
+  const already =
+    version && usable?.versions.some((v) => v.current && v.variant.id === version.id) ? variantLabel(version) : null;
+  // Said only when the move changes the price: both ends have to be known.
+  const priceNow = commonPrices ? (commonPrices[card.variant.id] ?? null) : undefined;
+  const priceThere = atCommonPrice && found ? (gate?.price ?? null) : null;
+  const sellsAt =
+    priceThere !== null && priceNow !== undefined && priceNow !== priceThere
+      ? `${copy.quantity > 1 ? "They'll" : "It'll"} sell at your common price there, $${priceThere.toFixed(2)}.`
+      : "";
   const aboutCard = chosen
-    ? `Will be filed as ${shortCardName(chosen)}, ${setAndVariant(chosen)}.${mismatch ? " Different name from yours." : ""}`
+    ? `Will be filed as ${dialogCardName(chosen)}, ${versionName(chosen)}.${mismatch ? " Different name from yours." : ""}`
     : !usable || !version
       ? ""
       : target === undefined
         ? "Finding your card…"
         : found
-          ? pickerIntro(found, card.cardNumber, usable.currentCardId)
+          ? pickerIntro(found, card.cardNumber, usable.currentCardId, already)
           : "";
-  const aboutPrice = version && held ? "Set a common price first." : priceSet ? "Price set." : "";
-  const said = saving ? "Changing the version…" : [aboutCard, aboutPrice].filter(Boolean).join(" ");
+  const aboutPrice = held ? "Set a common price first." : priceSet ? "Price set." : "";
+  const said = saving ? "Changing the version…" : [aboutCard, aboutPrice, sellsAt].filter(Boolean).join(" ");
   const describedBy = [mismatch ? warnId : null, held ? holdId : null].filter(Boolean).join(" ") || undefined;
+  const confirmLabel =
+    version && chosen ? `Change to ${variantLabel(version)} #${chosen.cardNumber}` : "Change version";
+  const together = copy.quantity === 2 ? "Both" : `All ${copy.quantity}`;
+  const moving = copy.quantity > 1 ? `${together} copies on this line move together.` : "";
+  const ownPrice =
+    copy.homeKind === "box" && copy.minPrice !== undefined
+      ? `Your price of $${copy.minPrice.toFixed(2)} stays on ${copy.quantity > 1 ? "these copies" : "this copy"}.`
+      : "";
+  const aboutMove = [moving, ownPrice, sellsAt].filter(Boolean).join(" ");
 
   return (
-    <Modal labelledBy={titleId} onClose={close} className="max-w-lg" fallbackFocus={fallbackFocus}>
+    // scroll-pb: a control the keyboard lands on is never scrolled under the pinned block (measured above).
+    <Modal labelledBy={titleId} onClose={close} className="max-w-lg scroll-pb-48" fallbackFocus={fallbackFocus}>
       <form ref={formRef} onSubmit={submit} noValidate className="space-y-4 p-5">
         <h2
           id={titleId}
@@ -265,6 +307,7 @@ export default function ChangeVersionDialog({
                   currentCardId={usable.currentCardId}
                   target={target}
                   chosenId={chosen?.id}
+                  already={already}
                   focusOnMount={picking}
                   onPick={(next) => {
                     if (saving) return;
@@ -285,14 +328,6 @@ export default function ChangeVersionDialog({
               <CardFace model={chosen} size="sm" />
               <CardWords card={chosen} />
             </div>
-            {mismatch && (
-              <p
-                id={warnId}
-                className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink wrap-anywhere"
-              >
-                Different name! Yours is {mismatch.yours || "unnamed"}, this card is {mismatch.theirs || "unnamed"}.
-              </p>
-            )}
             {found?.match && !picking && (
               <button
                 type="button"
@@ -307,14 +342,7 @@ export default function ChangeVersionDialog({
           </div>
         )}
 
-        {usable && (copy.quantity > 1 || (copy.homeKind === "box" && copy.minPrice !== undefined)) && (
-          <p className="text-sm text-ink-2">
-            {copy.quantity > 1 ? `All ${copy.quantity} copies on this line move together. ` : ""}
-            {copy.homeKind === "box" && copy.minPrice !== undefined
-              ? `Your price of $${copy.minPrice.toFixed(2)} stays on ${copy.quantity > 1 ? "these copies" : "this copy"}.`
-              : ""}
-          </p>
-        )}
+        {usable && aboutMove && <p className="text-sm text-ink-2">{aboutMove}</p>}
 
         {usable && version && held && (
           <CommonPriceHold
@@ -322,6 +350,7 @@ export default function ChangeVersionDialog({
             title={`${setLabel(card.set)} ${variantLabel(version)}`}
             holdRef={holdRef}
             noteId={holdId}
+            ask="Set one to keep it in the box."
             className=""
           />
         )}
@@ -329,44 +358,73 @@ export default function ChangeVersionDialog({
         <p role="status" className="sr-only">
           {said}
         </p>
-        {/* Always rendered: an alert added already full may go unheard. */}
-        <p role="alert" className="text-sm text-notice-danger-ink wrap-anywhere empty:hidden">
-          {problem}
-        </p>
-
-        <div className="flex flex-wrap justify-end gap-3">
-          <NeonButton
-            type="button"
-            variant="negative"
-            outline
-            onClick={close}
-            aria-disabled={!!saving || undefined}
-            className="min-h-10 max-sm:min-h-11"
-          >
-            Cancel
-          </NeonButton>
-          {usable && (
-            // aria-disabled, not disabled: it stays focusable, and a press goes to what's still to do.
-            <NeonButton
-              type="submit"
-              variant="primary"
-              aria-disabled={!ready || undefined}
-              aria-busy={!!saving || undefined}
-              aria-describedby={describedBy}
-              // h-auto: a long version name wraps past the button's fixed height.
-              className="h-auto min-h-10 max-w-full whitespace-normal py-2 max-sm:min-h-11"
+        <div ref={footRef} className="sticky bottom-0 z-10 -mx-5 -mb-5 space-y-3 border-t border-rule bg-sheet px-5 py-3">
+          {mismatch && (
+            <p
+              id={warnId}
+              className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink wrap-anywhere"
             >
-              {saving
-                ? "Changing…"
-                : version && chosen
-                  ? `Change to ${variantLabel(version)} #${chosen.cardNumber}`
-                  : "Change version"}
-            </NeonButton>
+              Different name! Yours is {mismatch.yours || "unnamed"}, this card is {mismatch.theirs || "unnamed"}.
+            </p>
           )}
+          {/* Always rendered: an alert added already full may go unheard. */}
+          <p role="alert" className="text-sm text-notice-danger-ink wrap-anywhere empty:hidden">
+            {problem}
+          </p>
+
+          <div className="flex items-end justify-end gap-3">
+            <NeonButton
+              type="button"
+              variant="negative"
+              outline
+              onClick={close}
+              aria-disabled={!!saving || undefined}
+              className="min-h-10 shrink-0 max-sm:min-h-11"
+            >
+              Cancel
+            </NeonButton>
+            {usable && (
+              // aria-disabled, not disabled: it stays focusable, and a press goes to what's still to do.
+              <NeonButton
+                type="submit"
+                variant="primary"
+                aria-disabled={!ready || undefined}
+                aria-busy={!!saving || undefined}
+                aria-describedby={describedBy}
+                // h-auto: a long version name wraps past the button's fixed height.
+                className="h-auto min-h-10 min-w-0 shrink whitespace-normal py-2 max-sm:min-h-11"
+              >
+                {/* Both labels share one cell, so the button keeps its size while it saves. */}
+                <span className="grid min-w-0 items-center wrap-anywhere">
+                  <span
+                    className={`col-start-1 row-start-1 ${saving ? "invisible" : ""}`}
+                    aria-hidden={saving ? true : undefined}
+                  >
+                    {confirmLabel}
+                  </span>
+                  {saving && <span className="col-start-1 row-start-1">Changing…</span>}
+                </span>
+              </NeonButton>
+            )}
+          </div>
         </div>
       </form>
     </Modal>
   );
+}
+
+/**
+ * `shortCardName`, with the card's subject (`cardSubject`) where the players
+ * go: the same string for a card with a player, "#7 Dolphins Leaders" rather
+ * than a bare number for one with none.
+ */
+function dialogCardName(card: Card): string {
+  return shortCardName({ ...card, players: [{ name: cardSubject(card) }] });
+}
+
+/** A card's checklist as the Version list names its version: "2024 Topps Chrome Base". */
+function versionName(card: Card): string {
+  return `${setLabel(card.set)} ${variantLabel(card.variant)}`;
 }
 
 /** A card said in three lines: who, which checklist, what team (and a note). */
@@ -375,9 +433,9 @@ function CardWords({ card, note }: { card: Card; note?: string }) {
   const teams = teamNames(card);
   return (
     <div className="min-w-40 flex-1 wrap-anywhere">
-      <p className="text-base font-semibold text-ink">{shortCardName(card)}</p>
+      <p className="text-base font-semibold text-ink">{dialogCardName(card)}</p>
       <p className="text-sm text-ink-2">
-        {setAndVariant(card)}
+        {versionName(card)}
         {run ? ` ${run}` : ""}
       </p>
       {teams && <p className="text-sm text-ink-3">{teams}</p>}
@@ -439,6 +497,8 @@ function VersionField({
         onDismiss={() => onType(null)}
         openOnEmpty
         selectOnFocus
+        // A long version ends in an ellipsis, not half a letter.
+        inputClassName="text-ellipsis"
         emptyMessage="No version by that name"
       />
       {versions.truncated && <p className="mt-1 text-xs text-ink-3">This set has more versions than fit here.</p>}
@@ -451,13 +511,17 @@ function listsSameNumber(target: VersionTarget, currentCardId: CardId): boolean 
   return !target.match && target.sameNumber.some((c) => c.id !== currentCardId);
 }
 
-/** The picker's opening line, said by the dialog's status too while no card is chosen. */
-function pickerIntro(target: VersionTarget, number: string, currentCardId: CardId): string {
-  if (target.match) return "Find your card.";
-  if (listsSameNumber(target, currentCardId)) return `More than one card is #${number} there. Pick yours.`;
-  return target.sameNumber.length === 0
-    ? `No #${number} on that checklist. Find your card.`
-    : "Pick the card you have.";
+/**
+ * The picker's opening line, said by the dialog's status too while no card is
+ * chosen; "" when the server already has the match, and the heading is enough.
+ * `already` names the picked version when the copy is filed on it.
+ */
+function pickerIntro(target: VersionTarget, number: string, currentCardId: CardId, already: string | null): string {
+  if (target.match) return "";
+  if (already) return `Already in ${already}. Pick a different card if yours is a variation.`;
+  return listsSameNumber(target, currentCardId)
+    ? `More than one card is #${number} there. Pick yours.`
+    : `No #${number} on that checklist. Find your card.`;
 }
 
 /**
@@ -474,6 +538,7 @@ function CardPicker({
   currentCardId,
   target,
   chosenId,
+  already,
   focusOnMount,
   onPick,
 }: {
@@ -486,6 +551,9 @@ function CardPicker({
   currentCardId: CardId;
   target: VersionTarget;
   chosenId: CardId | undefined;
+  /** The picked version's name when the copy is filed on it. */
+  already: string | null;
+  /** Opened by "Pick a different card". */
   focusOnMount: boolean;
   onPick: (card: VersionCard) => void;
 }) {
@@ -497,17 +565,36 @@ function CardPicker({
   const showNumbered = numbered && settled === "";
   const search = ext.useSearchCards(copyId, set, showNumbered ? null : variant, settled);
   const found = search && !(search instanceof Error) ? search : null;
-  const cards = showNumbered ? target.sameNumber : found?.cards;
+  const fresh = showNumbered ? target.sameNumber : found?.cards;
+  // The last answer stays up while the next one loads, so the dialog doesn't jump under the typing.
+  const [kept, setKept] = useState<{ ids: string; cards: readonly VersionCard[] } | null>(null);
+  const ids = fresh?.map((c) => c.id).join(" ");
+  if (fresh && ids !== undefined && ids !== kept?.ids) setKept({ ids, cards: fresh });
+  const loading = !showNumbered && search === undefined;
+  const cards = fresh ?? (loading ? kept?.cards : undefined);
+  // Cards listed for other words than the field's: shown, not pickable.
+  const stale = loading || q.trim() !== settled;
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (focusOnMount) searchRef.current?.focus();
   }, [focusOnMount]);
+  // "Pick a different card": the list opens at the chosen card, when it is among the rows it first has.
+  const listRef = useRef<HTMLUListElement>(null);
+  const showChosen = useRef(focusOnMount);
+  useLayoutEffect(() => {
+    if (!showChosen.current || !cards) return;
+    showChosen.current = false;
+    const list = listRef.current;
+    const row = list?.querySelector("input:checked")?.closest("li");
+    // The list alone scrolls; `scrollIntoView` would move the dialog too.
+    if (list && row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  }, [cards]);
 
   // Said only: the list itself shows how many there are.
   const listed =
-    q.trim() === settled && cards && cards.length > 0 ? `${cards.length} ${cards.length === 1 ? "card" : "cards"} listed.` : "";
+    !stale && cards && cards.length > 0 ? `${cards.length} ${cards.length === 1 ? "card" : "cards"} listed.` : "";
   const state =
-    q.trim() !== settled || (!showNumbered && search === undefined)
+    stale
       ? "Searching…"
       : search instanceof Error
         ? writeErrorMessage(search)
@@ -525,18 +612,22 @@ function CardPicker({
                 ? "More cards than fit. Type a number or name."
                 : "";
 
+  const intro = pickerIntro(target, number, currentCardId, already);
+
   return (
     <fieldset className="min-w-0 space-y-2">
       <legend className={LABEL}>Which card is yours?</legend>
-      <p id={introId} className="text-sm text-ink-2">
-        {pickerIntro(target, number, currentCardId)}
-      </p>
+      {intro && (
+        <p id={introId} className="text-sm text-ink-2">
+          {intro}
+        </p>
+      )}
       <Input
         ref={searchRef}
         label="Search for your card"
         data-card-search
         type="search"
-        aria-describedby={introId}
+        aria-describedby={intro ? introId : undefined}
         autoComplete="off"
         placeholder="Number or name"
         value={q}
@@ -553,39 +644,45 @@ function CardPicker({
         }}
         className="w-full"
       />
-      {cards && cards.length > 0 && (
-        <ul className="max-h-60 divide-y divide-rule overflow-y-auto rounded-md border border-rule">
-          {cards.map((c) => {
-            const current = c.id === currentCardId;
-            const more = [teamNames(c), printRunLabel(c), current ? "Filed here" : null].filter(Boolean).join(" · ");
-            return (
-              <li key={c.id}>
-                <label
-                  className={`flex min-h-11 items-start gap-2 px-3 py-2 text-sm ${current ? "" : "hover:bg-hover"}`}
-                >
-                  <input
-                    type="radio"
-                    name={name}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-selection"
-                    checked={chosenId === c.id}
-                    disabled={current}
-                    onChange={() => onPick(c)}
-                  />
-                  <span className="min-w-0 wrap-anywhere">
-                    <span className={`block ${current ? "text-ink-3" : "text-ink"}`}>{shortCardName(c)}</span>
-                    {more && <span className="block text-xs text-ink-3">{more}</span>}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {/* Always rendered: a status added already full may go unheard. */}
-      <p role="status" className="text-xs text-ink-3 wrap-anywhere">
-        {listed && <span className="sr-only">{listed} </span>}
-        {state}
-      </p>
+      {/* Room for a full list until a card is chosen: the dialog holds still as the results change. */}
+      <div className={`space-y-2 ${chosenId ? "" : "min-h-66 max-sm:min-h-50"}`}>
+        {cards && cards.length > 0 && (
+          <ul
+            ref={listRef}
+            aria-busy={stale || undefined}
+            className={`max-h-60 divide-y divide-rule overflow-y-auto rounded-md border border-rule max-sm:max-h-44 ${stale ? "opacity-60" : ""}`}
+          >
+            {cards.map((c) => {
+              const current = c.id === currentCardId;
+              const off = current || stale;
+              const more = [teamNames(c), printRunLabel(c), current ? "Filed here" : null].filter(Boolean).join(" · ");
+              return (
+                <li key={c.id}>
+                  <label className={`flex min-h-11 items-start gap-2 px-3 py-2 text-sm ${off ? "" : "hover:bg-hover"}`}>
+                    <input
+                      type="radio"
+                      name={name}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-selection"
+                      checked={chosenId === c.id}
+                      disabled={off}
+                      onChange={() => onPick(c)}
+                    />
+                    <span className="min-w-0 wrap-anywhere">
+                      <span className={`block ${current ? "text-ink-3" : "text-ink"}`}>{dialogCardName(c)}</span>
+                      {more && <span className="block text-xs text-ink-3">{more}</span>}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {/* Always rendered: a status added already full may go unheard. */}
+        <p role="status" className="text-xs text-ink-3 wrap-anywhere">
+          {listed && <span className="sr-only">{listed} </span>}
+          {state}
+        </p>
+      </div>
     </fieldset>
   );
 }

@@ -764,10 +764,14 @@ export interface ChangeVersionExtension {
     q: string,
   ): VersionSearch | null | Error | undefined;
   /**
-   * A copy in a box needs the common price of the checklist it moves to: true
-   * when that one has none yet. `homeId` null (not in a box) is never held.
+   * The listing gate on the checklist a boxed copy moves to: `needed` when that
+   * one has no common price yet, `price` the one it has (dollars). `homeId`
+   * null (not in a box) is never held. `undefined` while loading.
    */
-  useNeedsCommonPrice(homeId: ContainerId | null, variantId: VariantId | null): boolean | undefined;
+  useCommonPriceGate(
+    homeId: ContainerId | null,
+    variantId: VariantId | null,
+  ): { needed: boolean; price: number | null } | undefined;
   /**
    * The whole line moves, keeping its photos and details. `copyId` is the line
    * the cards are now; `merged` says it folded into an identical line of the

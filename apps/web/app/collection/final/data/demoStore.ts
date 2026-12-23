@@ -1321,12 +1321,11 @@ const DEMO_CHANGE_VERSION_READS: Omit<ChangeVersionExtension, "change"> = {
     }, [found, variant, q]);
   },
 
-  useNeedsCommonPrice(homeId, variantId) {
+  useCommonPriceGate(homeId, variantId) {
     const { state } = useDemoState();
-    if (homeId === null || variantId === null) return false;
-    return (
-      state.containers.find((c) => c.id === homeId)?.kind === "box" && state.commonPrices?.[variantId] === undefined
-    );
+    if (homeId === null || variantId === null) return { needed: false, price: null };
+    const price = state.commonPrices?.[variantId] ?? null;
+    return { needed: state.containers.find((c) => c.id === homeId)?.kind === "box" && price === null, price };
   },
 };
 

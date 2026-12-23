@@ -37,7 +37,7 @@ test("Demo: Change version files a copy under another version of its card", { ta
   await change.pick("lava", "Lava");
   await expect(change.willBe).toContainText(short);
   await expect(change.willBe).toContainText("2024 Score Lava");
-  await expect(change.willBe.getByText(/^Different name!/)).toHaveCount(0);
+  await expect(change.warning).toHaveCount(0);
   const confirm = change.confirm("Lava", "1");
   await expect(confirm).toBeEnabled();
   await expectAccessible(page, { within: change.dialog, label: "Demo Change version, ready to change" });
@@ -45,7 +45,9 @@ test("Demo: Change version files a copy under another version of its card", { ta
   // --- Moved: the drawer is the Lava card's, with the copy on it -----------------------------------
   await confirm.click();
   const lava = page.getByRole("dialog", { name: /^2024 Score #1 Patrick Mahomes, Chiefs, Lava\b/ });
-  await expect(lava.getByRole("status").filter({ hasText: "Changed to 2024 Score Lava #1." })).toBeVisible();
+  await expect(
+    lava.getByRole("status").filter({ hasText: "Moved from 2024 Score Red #1 to 2024 Score Lava #1." }),
+  ).toBeVisible();
   await expect(change.dialog).toBeHidden();
   await expect(red).toHaveCount(0);
   // The demo already owns one Lava, in another condition, so the copy stands beside it.

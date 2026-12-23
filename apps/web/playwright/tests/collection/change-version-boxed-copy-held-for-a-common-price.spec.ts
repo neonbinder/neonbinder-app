@@ -1,9 +1,9 @@
 // NEO-946 (R1), NEO-844's rule on a version change: a copy for sale in a box can't go
 // to a version that has no common price. The dialog holds the confirm with "Price tag
 // first!" and the price choices; a press on the held confirm moves nothing and puts the
-// keyboard on 18¢. Picking 25¢ lifts the hold, says "Price set." and moves nothing by
-// itself; the collector confirms, and the copy is for sale under the new version in the
-// same box.
+// keyboard on 18¢. Picking 99¢ lifts the hold, says "Price set." and what the copy will
+// sell at (Base is at 25¢), and moves nothing by itself; the collector confirms, and the
+// copy is for sale under the new version in the same box.
 //
 // The same hold on Add and Sell is inventory-common-price-held-in-the-drawer's.
 //
@@ -45,7 +45,7 @@ test(
     const { wave, base, parallel, short, baseChecklist, parallelChecklist } = await makeTwoVersionSet(page, env);
     const { set, number } = base;
     const waveTitle = checklistTitle(parallelChecklist);
-    const holdText = `Price tag first! ${waveTitle} has no common price yet. Set one to put it in a box.`;
+    const holdText = `Price tag first! ${waveTitle} has no common price yet. Set one to keep it in the box.`;
 
     // --- Base gets a common price and a copy in Unsorted; the parallel has no price -----------
     await page.goto("/inventory?tab=checklists");
@@ -91,12 +91,16 @@ test(
     await expect(change.dialog).toBeVisible();
     await expect(hold).toBeVisible();
 
-    // --- 25¢ lifts the hold and moves nothing by itself ----------------------------------------------
-    await quickPrice(change.dialog, waveTitle, "25¢").click();
+    // --- 99¢ lifts the hold and moves nothing by itself ----------------------------------------------
+    await quickPrice(change.dialog, waveTitle, "99¢").click();
     await expect(hold).toHaveCount(0);
-    await expect(change.dialog.getByRole("status").filter({ hasText: /Price set\.$/ })).toBeAttached();
+    // Base is at 25¢, so the dialog says what the copy will sell at once it moves.
+    const sellsAt = "It'll sell at your common price there, $0.99.";
+    await expect(change.dialog.getByText(sellsAt, { exact: true })).toBeVisible();
+    await expect(change.dialog.getByRole("status").filter({ hasText: `Price set. ${sellsAt}` })).toBeAttached();
     await expect(confirm).toBeEnabled();
     await expect(confirm).toBeFocused();
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     await expect(change.filedAs).toContainText(`${LINE} · Unsorted`);
     await expectAccessible(page, { within: change.dialog, label: "Change version, the common price set" });
 
@@ -104,7 +108,9 @@ test(
     await confirm.click();
     const parallelDrawer = versionDrawer(page, parallel);
     await expect(
-      parallelDrawer.getByRole("status").filter({ hasText: `Changed to 2024 ${set} ${wave} #${number}.` }),
+      parallelDrawer
+        .getByRole("status")
+        .filter({ hasText: `Moved from 2024 ${set} Base #${number} to 2024 ${set} ${wave} #${number}.` }),
     ).toBeVisible();
     await expect(change.dialog).toBeHidden();
     const moved = copiesOf(parallelDrawer, short);

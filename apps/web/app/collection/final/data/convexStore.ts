@@ -3684,11 +3684,16 @@ function useSearchCardsQuery(
 }
 
 /** The server's own gate answer (`listingGate.forHome`), asked only for a box copy. */
-function useNeedsCommonPriceQuery(homeId: ContainerId | null, variantId: VariantId | null): boolean | undefined {
+function useCommonPriceGateQuery(
+  homeId: ContainerId | null,
+  variantId: VariantId | null,
+): ReturnType<ChangeVersionExtension["useCommonPriceGate"]> {
   const asked = homeId !== null && variantId !== null;
   const gate = useQuery(api.listingGate.forHome, asked ? { homeId, variantId } : "skip");
-  if (!asked) return false;
-  return gate === undefined ? undefined : gate.commonPriceRequired && gate.commonPriceCents === null;
+  if (!asked) return { needed: false, price: null };
+  if (gate === undefined) return undefined;
+  const cents = gate.commonPriceCents;
+  return { needed: gate.commonPriceRequired && cents === null, price: cents === null ? null : cents / 100 };
 }
 
 function useConvexChangeVersion(): ChangeVersionExtension {
@@ -3698,7 +3703,7 @@ function useConvexChangeVersion(): ChangeVersionExtension {
       useVersions: useVersionsQuery,
       useTargetCard: useTargetCardQuery,
       useSearchCards: useSearchCardsQuery,
-      useNeedsCommonPrice: useNeedsCommonPriceQuery,
+      useCommonPriceGate: useCommonPriceGateQuery,
       async change(copy: Copy, card: Card) {
         const line = isOptimisticId(copy.id) ? await landedCopy(copy) : copy;
         return await changeVersion({
