@@ -96,6 +96,34 @@ Reference specs that show the patterns below:
      would void it recorded in the spec's own comment (`SELLER_ACCOUNT_CAP_MS`,
      60 s, is one: see "The seller account" under Worker-state seeding).
    Never invent a number, never raise one because a run was slow.
+   **A Clerk stall is waited out by the harness, not by a spec** (Jason,
+   2026-12-23, NEO-584). Clerk's development instance now and then stops
+   answering for 20-30 s, and the page sits on "Loading..." or
+   "[testing] ...". `page.goto`, `page.reload` and `signIn` then wait up to
+   60 s (`support/clerk-stall.ts`), only while Clerk is demonstrably not
+   answering: a call Clerk needs to load, or the hop's ticket sign-in, of that
+   very load is unanswered for over 3 s, or failed or 5xx. A failed one may
+   reload the page once, if it stays stuck; an unanswered one never does. A
+   session call (`touch`, `tokens`) or our own `/api/auth/testing` never counts.
+   **With no evidence** they hold only while one of those calls is open or just
+   ended (0.5 s), or for the hop's own 2 s start jitter, 7 s at the very most,
+   then return: a stuck page with Clerk answering fails at the spec's normal
+   budget. **A landing on the sign-in form is the spec's to judge** (NEO-583),
+   with one exception (Jason, 2026-12-23: "yes lets add that recovery too"): the
+   app sent a page held on evidence there after clerk-js had given up on that
+   load's `GET /v1/client` (its own 7 s limit) with no response of any status by
+   then. The address asked for is then opened once more, never twice. An answer
+   that comes after the give-up counts as none (Jason, 2026-12-23), so on that
+   load a late "signed out" and a real sign-out look alike; the second load tells
+   them apart, because a real one lands on the form again and is the spec's red.
+   A call merely still open at the landing is no give-up: the app redirected.
+   **Not covered**, so still a red: a ticket call that starts over 0.5 s after
+   the hop began asking for its tokens (`/api/auth/testing` answers in 0.31 s at
+   the 95th percentile, measured on 16 CI previews, 2026-12-23), a session call
+   stalling, a stall with no full load, and a landing on the form when Clerk
+   answered, even a 5xx, before the give-up. A recovered `goto` may outlast the `timeout` it was given. The 60 s
+   is not a budget a spec may use or copy. Each wait on evidence is a
+   `clerk-stall` annotation on the test.
 4. **No sleeps, no settle waits (R10).** No `waitForTimeout`, no
    `waitForLoadState("networkidle")`, no polling loops around `isVisible`.
    Use web-first assertions (`toBeVisible`, `toBeHidden`, `toHaveText`,
@@ -299,6 +327,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `support/redact.mjs`; never attach raw console or network text yourself).
   A third, `wireLog`, is automatic: every red result carries `client-wire.log`
   (`support/wire-log.ts`, see "Reading a red run").
+- `support/clerk-stall.ts` (NEO-584): the wait for a Clerk stall, installed by
+  the `context` fixture and on the failure reset's own page; no spec calls it.
+  It covers `goto` and `reload` on the test's own context, not a page a link
+  opened or a context a spec made with `browser.newContext`. See hard rule 3.
 - `support/worker-reset.ts`: the worker account's reset chain
   (`WORKER_RESET_REDIRECT`, `expectWorkerReset`), shared by the bootstrap and the
   failure reset.
@@ -958,8 +990,9 @@ or CI's retry.
   teardown and the red page's context close. Its page is left blank before its
   own context closes (hard rule 7: it shows the credentials page).
 - **Bounded, and never the error that counts.** Its waits are the bootstrap's
-  (14 s paused, 90 s with SportLots live, the sign-in hop the launch gate, three
-  7 s closing checks). It gives itself up at their sum (`WORKER_RESET_CAP_MS`),
+  (14 s paused, 90 s with SportLots live, the sign-in hop the launch gate plus up
+  to 60 s while Clerk is not answering (NEO-584), three 7 s closing checks). It
+  gives itself up at their sum (`WORKER_RESET_CAP_MS`),
   then blanks and closes its page; the fixture's timeout is that cap plus the
   teardown plus 30 s, so the blank page is always reached first. The report shows a `failure-reset`
   annotation with the seconds it took; when it fails, the annotation says so, a
@@ -1680,7 +1713,12 @@ are gone.
    arguments, values, tokens or the deployment host; every line goes through
    `support/redact.mjs`, with the run's bare deployment name masked first). It
    says whether the server's reply reached the page
-   and whether the page sent its next call. The opt-in `console` attachment
+   and whether the page sent its next call. `HTTP <host> <method> <path> ...`
+   lines (NEO-584) are every response of 500 or over, and every Clerk request
+   that failed, took over 3 s or was still unanswered; the host is a label
+   (app, clerk, convex, storage, other), ids are masked (in `NAVIGATED` lines
+   too), and storage and other print no path. A page stuck on "Loading..."
+   with no `HTTP clerk` line is not a Clerk stall. The opt-in `console` attachment
    (`captureConsole`) is the page's whole console; `client-wire.log` keeps only
    its errors and warnings, in order among the socket frames.
    `node playwright/red-run.mjs <run-id>` downloads the run's reports and the

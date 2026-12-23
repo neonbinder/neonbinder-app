@@ -34,7 +34,9 @@ import type { CandidateBatch } from "./leaf-build";
 
 const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
 const CARD_CHECKLIST = read("../SetSelector/CardChecklist.tsx");
-const LEAF_BUILD = read("./leaf-build.ts");
+// NEO-940: the job lives in convex/lib/setUp/leafBuild.ts; leaf-build.ts keeps
+// the Convex-client binding (`convexLeafBuildDeps`), so the pinned source is both.
+const LEAF_BUILD = read("../../convex/lib/setUp/leafBuild.ts") + read("./leaf-build.ts");
 const PAIRING_INPUTS = read("./pairing-inputs.ts");
 
 /** The source between two markers (the first occurrence of each). */
@@ -179,7 +181,7 @@ describe("the sentences and numbers production keeps inline", () => {
 describe("the server constants the client shares", () => {
   test("the two 'not yet' refusals are the build's own sentences, one module both import", () => {
     expect([...HELD_REFUSALS]).toEqual([BLOCKED_SOURCE_NOT_TIDY, BLOCKED_SOURCE_LOOKING_UP_TEAMS]);
-    expect(LEAF_BUILD).toContain('from "@/convex/lib/parallelBuildRefusals"');
+    expect(LEAF_BUILD).toContain('from "../parallelBuildRefusals"');
     expect(read("../../convex/parallelChecklistBuild.ts")).toContain('from "./lib/parallelBuildRefusals"');
   });
 });

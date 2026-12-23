@@ -79,3 +79,7 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [New required generator arg: wrap in tests](reference_new_required_generator_arg_wrap_in_tests.md) — local default-table wrapper, forward ...args in vi.mock, optional builder param
 - [Instant mock rejection races the landing frame](reference_instant_mock_rejection_races_the_landing_frame.md) — refused-save focus tests: reject after a setTimeout, not instantly; read-once cache forget bumps a round
 - [Run a workpool job chain in convex-test](reference_run_a_workpool_job_chain_in_convex_test.md) — spy enqueueAction, run action then its onComplete by hand; covers retries, stale jobs, mid-chain edits
+- [Executor tests: stateful Clerk stub + source pins](reference_executor_tests_stub_clerk_and_pin_sources.md) — awaited override hook drives races; test identities are not Clerk ids; grep-pin sole writers
+- [Server port of a tab driver](reference_server_port_of_a_tab_driver.md) — pure loop + leased action; gen checks; re-arm reset wipes driver state; scheduled args are arrays
+- [MCP rows are tested against real functions](reference_mcp_tool_rows_are_tested_against_real_functions.md) — row.run + convex-test identity client for leak sentinels; calls/writes token pairs; typed read/write ctx
+- [Vitest glob is cached with the test file](reference_vitest_glob_is_cached_with_the_test_file.md) — a new convex module is "Could not find module" in an unchanged test until you touch it; api.d.ts is tracked, hand-add

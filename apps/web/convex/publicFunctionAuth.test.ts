@@ -5547,6 +5547,8 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
   const calls: Array<[string, (t: Caller, s: SetUpWorld) => Promise<unknown>]> = [
     ["marketplaceFetchCache.statusForSet", (t, s) => t.query(api.marketplaceFetchCache.statusForSet, { setId: s.setId })],
     ["setUpFetch.fetchOptions", (t, s) => t.action(api.setUpFetch.fetchOptions, { setId: s.setId })],
+    ["setUpFetch.start", (t, s) => t.mutation(api.setUpFetch.start, { setId: s.setId })],
+    ["setUpFetch.driverState", (t, s) => t.query(api.setUpFetch.driverState, { setId: s.setId })],
     [
       "setUpFetch.fetchLine",
       (t, s) => t.action(api.setUpFetch.fetchLine, { setId: s.setId, cacheId: s.cacheId }),
@@ -5565,7 +5567,10 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ],
     ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
     ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
+    ["setUp.kick", (t, s) => t.mutation(api.setUp.kick, { setId: s.setId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
+    ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
+    ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];
 
@@ -5838,10 +5843,25 @@ describe("NEO-773: setSelectorOptionFeature follow-down is admin-gated", () => {
     const handler = src.indexOf("handler: async (ctx", at);
     const body = src.slice(handler, handler + 3000);
     const gateAt = body.indexOf("await requireAdmin(ctx)");
-    const followAt = body.indexOf("followFeatureEditDown(");
+    // NEO-940: the handler gates, then calls the helper that does the write and the follow-down.
+    const helperAt = body.indexOf("setSelectorOptionFeatureOf(ctx");
     expect(gateAt).toBeGreaterThan(-1);
-    expect(followAt).toBeGreaterThan(gateAt);
+    expect(helperAt).toBeGreaterThan(gateAt);
     expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    // The helper is exported for exactly one other caller (setUpTotals.fillOfferedTotals, which gates
+    // on admin itself), and the follow-down lives only in it.
+    const helper = src.indexOf("export async function setSelectorOptionFeatureOf(");
+    const helperBody = src.slice(helper, src.indexOf("export const setSelectorOptionFeature = "));
+    expect(helperBody).toContain("followFeatureEditDown(");
+    expect(helperBody).not.toContain("requireAdmin(");
+    const callers = ["setUpTotals.ts"].filter((f) =>
+      readFileSync(join(__dirname, f), "utf8").includes("setSelectorOptionFeatureOf("),
+    );
+    expect(callers).toEqual(["setUpTotals.ts"]);
+    const totals = readFileSync(join(__dirname, "setUpTotals.ts"), "utf8");
+    const fillAt = totals.indexOf("export const fillOfferedTotals = ");
+    const totalsHandler = totals.indexOf("handler: async (ctx", fillAt);
+    expect(totals.slice(totalsHandler, totalsHandler + 200)).toMatch(/await requireAdmin\(ctx\)/);
   });
 });
 

@@ -27,6 +27,9 @@ import {
   pulseText,
 } from "../modules/RunLedger";
 import { ParallelTitlesDoor, type ParallelTitleCount } from "./ParallelTitlesDialog";
+// NEO-940: the two sentences moved to `convex/lib/setUp/sentences.ts` (so `convex/`
+// can say them); re-exported here for every existing importer.
+import { blockedText, failedText, plural } from "../../convex/lib/setUp/sentences";
 
 // NEO-325 — the ledger pieces moved to `modules/RunLedger` on their second
 // use; re-exported so every existing import of them from here keeps working.
@@ -305,9 +308,6 @@ export type ParallelRun = {
 // Copy (DRAFT)
 // ---------------------------------------------------------------------------
 
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
-
 const SIDES = ["bsc", "sportlots"] as const;
 
 /**
@@ -553,24 +553,7 @@ export function sideOnlyText(result: ParallelBuildResult): string | null {
   return `${SIDE_LABEL[result.sidesFetched[0]]} only`;
 }
 
-/**
- * "Blocked — {reason}". A block that fired partway through removing the old
- * cards says so, because the parallel is now short of cards:
- * "Blocked — {reason}, after 40 old cards were removed — build it again".
- * This clause is the ONLY "build it again" on that line: the server's
- * partial-wipe reason (`BLOCKED_CHANGED_MID_BUILD`) carries neither the
- * instruction nor its own "cleared", and it is only ever sent with a
- * `deletedCount` above zero.
- */
-export function blockedText(reason?: string, deleted?: number): string {
-  const base = reason ? `Blocked — ${reason}` : "Blocked";
-  if (!deleted) return base;
-  return `${base}, after ${plural(deleted, "old card was", "old cards were")} removed — build it again`;
-}
-
-export function failedText(message: string): string {
-  return `Failed — ${message}`;
-}
+export { blockedText, failedText };
 
 /** A line's status, without the parallel's name. */
 export function lineStatusText(line: ParallelLine, sourceValue?: string): string {

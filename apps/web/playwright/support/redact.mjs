@@ -91,6 +91,16 @@ export function redactLiterals(text, literals) {
 }
 
 /**
+ * Whether a host is an object store, by the two storage rules `redact` uses.
+ * @param {string} host
+ * @returns {boolean}
+ */
+export function isStorageHost(host) {
+  const url = `https://${host}/x`;
+  return url.replace(STORAGE_PATH_BUCKET, "").replace(STORAGE_HOST, "") !== url;
+}
+
+/**
  * One line (or a block) with every secret-shaped part replaced.
  * @param {string} text
  * @returns {string}

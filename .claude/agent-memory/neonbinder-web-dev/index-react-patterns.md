@@ -81,3 +81,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Free-text combobox: Enter keeps typed](reference_free_text_combobox_enter_keeps_typed.md) — Autocomplete enterKeepsTyped; host skips defaultPrevented Enter; hold a write without disabling
 - [Binder setting touches four places](reference_binder_setting_touches_four_places.md) — settings key lists in convexStore (x2), store.ts demoOps, MyBindersTab words; ShelfBinder lives in shelf-model.ts
 - [Side view outside the side pages](pattern_reuse_a_side_screen_outside_the_side_pages.md) — providers + PageHost; ParamLink ?tab= redirect; side follows an in-view pick (NEO-931)
+- [Hand-built convex mock needs a stable useConvex client](reference_hand_built_convex_mock_needs_a_stable_useconvex_client.md) — return one client object, or effects keyed on it refire every render

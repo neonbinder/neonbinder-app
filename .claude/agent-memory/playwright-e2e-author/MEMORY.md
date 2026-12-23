@@ -162,6 +162,7 @@
 - [NNO walk, chips](patterns_walk_on_nno_cards_and_team_chips.md) — face name is the identity
 - [Walk planted breaks](patterns_walk_helper_planted_breaks.md) — plants and red sites for the helpers
 - [StrictMode masks single-run effect bugs](patterns_strictmode_masks_single_invocation_effect_bugs.md) — dev double effects hide CI bugs, or redden a parent focus hand-off (NEO-726)
+- [Clerk stall](patterns_clerk_stall_reproduction_and_what_clerk_js_does.md) — NEO-584: what clerk-js does when its API hangs; reproduce with a route
 - [Local prod build + sign-in](patterns_local_production_build_with_testing_sign_in.md) — vite preview lacks /api/auth/testing; hook it in
 - [Players row: sport + year](patterns_players_admin_row_needs_sport_and_born_year.md) — cross-sport namesakes; scope row regex by sport
 - [Confirm-to-Saved chain](patterns_confirm_to_saved_chain_timing.md) — 7 s window: pairs+resolve+commit; setHistory batches at 1 s on a loaded deploy
@@ -349,5 +350,7 @@
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
 - [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — fixed NEO-925 (cover counts past 900; pages capped); convex logs tell cap from timing
 - [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations
+- [Closed-tab spec](patterns_closed_tab_spec_and_convex_leave_prompt.md) — runBeforeUnload close; Convex in-flight "Leave site?" prompt; reopen off the kicking screen; conditional plant throw
+- [MCP Set Up tools spec](patterns_mcp_set_up_tools_spec_shape.md) — mcp-client.ts; refused call has no session echo; 250 ms set_setup poll, row per 7 s; conditional plant throw
 - [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2
 - [Wide-pick Add cards](patterns_wide_pick_add_cards_specs.md) — NEO-939 recorded answers, name-order upload, link the player, second-tab read-back, plants

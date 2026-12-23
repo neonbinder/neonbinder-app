@@ -1,0 +1,128 @@
+/**
+ * NEO-928, NEO-940: a minimal client for NeonBinder's remote MCP endpoint (`POST <convex site>/mcp`),
+ * driven through Playwright's request API with an admin's API key as the Bearer (made on Profile ->
+ * API Keys by `support/api-keys.ts`).
+ *
+ * SECRET (GUIDE hard rule 7): every call carries the key. A spec using this sets
+ * `test.use({ screenshot: "off", trace: "off" })` (a local trace records request headers), keeps the
+ * key in memory only, and revokes it in the body or its `finally`. Nothing here logs a header.
+ *
+ * Each call is a 7 s step (R5). `call` fails on a tool error with the tool's own text; `toolError`
+ * is its mirror, for a call that must be refused.
+ */
+import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { convexUrlOf } from "./scanner-app";
+
+/** The revision this client speaks; the server's SDK supports it, so it is the one agreed. */
+export const MCP_PROTOCOL = "2025-06-18";
+/** R5: every MCP call is a 7 s step like any other write of ours. */
+export const MCP_BUDGET = 7_000;
+
+export type Json = Record<string, unknown>;
+
+/** The `initialize` params this client sends. */
+export const MCP_INIT_PARAMS = {
+  protocolVersion: MCP_PROTOCOL,
+  capabilities: {},
+  clientInfo: { name: "neonbinder-e2e", version: "1.0.0" },
+} as const;
+
+/** The endpoint's host: the deployment's site host, beside the cloud host the page names. */
+export async function mcpSiteUrl(page: Page): Promise<string> {
+  return (await convexUrlOf(page)).replace(/\.convex\.cloud$/, ".convex.site");
+}
+
+type ToolResult = { isError?: boolean; content?: Array<{ text?: string }>; structuredContent?: Json };
+
+export interface McpClient {
+  /** One raw POST; `anonymous` leaves the key off (the 401 check). */
+  post(body: Json, opts?: { anonymous?: boolean }): Promise<APIResponse>;
+  /** `initialize` (the revision agreed, the server named, the guide on it, a session opened) and `notifications/initialized`. */
+  initialize(): Promise<void>;
+  /** One JSON-RPC request with the key; returns its `result`, failing on any error. */
+  rpc(method: string, params: Json): Promise<Json>;
+  /** A tool call's structured result; a tool error fails here with the tool's own text. */
+  call(name: string, args: Json): Promise<Json>;
+  /** A tool call that must be a tool error (`isError: true`, no structured result); returns its text. */
+  toolError(name: string, args: Json): Promise<string>;
+  /** The names `tools/list` offers this key. */
+  toolNames(): Promise<string[]>;
+  /** A fresh JSON-RPC id, for a raw `post`. */
+  nextId(): number;
+}
+
+export function mcpClient(api: APIRequestContext, key: string): McpClient {
+  let sessionId: string | undefined;
+  let id = 1;
+  const nextId = () => id++;
+  const post = (body: Json, opts: { anonymous?: boolean } = {}): Promise<APIResponse> =>
+    api.post("/mcp", {
+      data: body,
+      timeout: MCP_BUDGET,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        ...(body.method === "initialize" ? {} : { "mcp-protocol-version": MCP_PROTOCOL }),
+        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+        ...(opts.anonymous ? {} : { authorization: `Bearer ${key}` }),
+      },
+    });
+  /**
+   * `refusable`: a call the server may refuse before it needs the caller's Convex session (an input
+   * the tool's schema rejects): the session is opened lazily, so such an answer may carry no
+   * `Mcp-Session-Id`; one it does carry is still ours.
+   */
+  const rpc = async (method: string, params: Json, refusable = false): Promise<Json> => {
+    const rid = nextId();
+    const res = await post({ jsonrpc: "2.0", id: rid, method, params });
+    expect(res.status(), `${method} answers 200`).toBe(200);
+    const echoed = res.headers()["mcp-session-id"];
+    if (sessionId && !(refusable && echoed === undefined)) {
+      expect(echoed, `${method} reuses the session`).toBe(sessionId);
+    }
+    const body = (await res.json()) as { id?: number; result?: Json; error?: unknown };
+    expect(body.error, `${method} is not an error`).toBeUndefined();
+    expect(body.id).toBe(rid);
+    return body.result!;
+  };
+  const callTool = async (name: string, args: Json, refusable = false): Promise<ToolResult> =>
+    (await rpc("tools/call", { name, arguments: args }, refusable)) as ToolResult;
+  return {
+    post,
+    rpc,
+    nextId,
+    async initialize() {
+      const init = await post({ jsonrpc: "2.0", id: nextId(), method: "initialize", params: MCP_INIT_PARAMS });
+      expect(init.status()).toBe(200);
+      const body = (await init.json()) as {
+        result?: { protocolVersion?: string; serverInfo?: { name?: string }; instructions?: string };
+      };
+      expect(body.result?.protocolVersion, "the server agrees to the client's revision").toBe(MCP_PROTOCOL);
+      expect(body.result?.serverInfo?.name).toBe("neonbinder");
+      expect(body.result?.instructions, "the guide rides on initialize").toBeTruthy();
+      sessionId = init.headers()["mcp-session-id"];
+      expect(sessionId, "initialize opens the caller's session and hands back its id").toBeTruthy();
+      const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+      expect(initialized.status(), "a notification is accepted with no body").toBe(202);
+    },
+    async call(name, args) {
+      const result = await callTool(name, args);
+      expect(result.isError, `${name}: ${result.content?.[0]?.text ?? ""}`).toBeFalsy();
+      expect(result.structuredContent, `${name} returns a structured result`).toBeDefined();
+      return result.structuredContent!;
+    },
+    async toolError(name, args) {
+      const result = await callTool(name, args, true);
+      expect(result.isError, `${name} is refused as a tool error`).toBe(true);
+      expect(result.structuredContent, `a refused ${name} returns no result`).toBeUndefined();
+      const text = result.content?.[0]?.text ?? "";
+      expect(text, `a refused ${name} says why`).not.toBe("");
+      return text;
+    },
+    async toolNames() {
+      const listed = (await rpc("tools/list", {})) as { tools?: Array<{ name: string }> };
+      return (listed.tools ?? []).map((t) => t.name);
+    },
+  };
+}
