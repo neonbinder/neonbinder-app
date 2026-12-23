@@ -716,6 +716,70 @@ export interface ListingExtension {
   setStickerCaption?(cardId: CardId, caption: string): Promise<void>;
 }
 
+// ---------------------------------------------------------------------------
+// NEO-946 — Change version
+// ---------------------------------------------------------------------------
+
+/** The checklists of a copy's set it can be filed on, in the set's display order. */
+export interface CopyVersions {
+  /** The card the copy is filed as now: it can't be picked again. */
+  currentCardId: CardId;
+  /** `current` marks the checklist that card is on. */
+  versions: { variant: VariantRef; current: boolean }[];
+  /** The set has more checklists than are listed. */
+  truncated: boolean;
+}
+
+/** A card to move a copy to, with the server's word on whether it names someone else. */
+export type VersionCard = Card & { nameMismatch: { yours: string; theirs: string } | null };
+
+/** The card on a picked checklist with the copy's card number. */
+export interface VersionTarget {
+  /** Exactly one card has the number and it isn't the current one. The only card a screen may preselect. */
+  match: VersionCard | null;
+  /** Every card with the number, for the collector to pick from. */
+  sameNumber: VersionCard[];
+  moreSameNumber: boolean;
+}
+
+/** A search of one checklist: number first, then name. Blank lists it from the start. */
+export interface VersionSearch {
+  cards: VersionCard[];
+  truncated: boolean;
+}
+
+/**
+ * Move a copy to another card of its set (`convex/copyVersion`). The rules are
+ * the server's; a screen only shows the answers. Reads are `undefined` while
+ * loading, `null` when the copy (or the checklist) can't be used, and an
+ * `Error` when the read was refused. A null `variant` asks nothing.
+ */
+export interface ChangeVersionExtension {
+  useVersions(copyId: CopyId): CopyVersions | null | Error | undefined;
+  useTargetCard(copyId: CopyId, set: SetRef, variant: VariantRef | null): VersionTarget | null | Error | undefined;
+  useSearchCards(
+    copyId: CopyId,
+    set: SetRef,
+    variant: VariantRef | null,
+    q: string,
+  ): VersionSearch | null | Error | undefined;
+  /**
+   * The listing gate on the checklist a boxed copy moves to: `needed` when that
+   * one has no common price yet, `price` the one it has (dollars). `homeId`
+   * null (not in a box) is never held. `undefined` while loading.
+   */
+  useCommonPriceGate(
+    homeId: ContainerId | null,
+    variantId: VariantId | null,
+  ): { needed: boolean; price: number | null } | undefined;
+  /**
+   * The whole line moves, keeping its photos and details. `copyId` is the line
+   * the cards are now; `merged` says it folded into an identical line of the
+   * card, so the old line is gone.
+   */
+  change(copy: Copy, card: Card): Promise<{ copyId: CopyId; merged: boolean }>;
+}
+
 export interface CollectionStoreValue {
   kind: "demo" | "convex";
   capabilities: Capabilities;
@@ -726,6 +790,7 @@ export interface CollectionStoreValue {
   photos?: CopyPhotosExtension;
   binderMemory?: BinderMemoryExtension;
   listing?: ListingExtension;
+  changeVersion?: ChangeVersionExtension;
 }
 
 export const CollectionStoreContext = createContext<CollectionStoreValue | null>(null);
@@ -739,6 +804,11 @@ export function useCollectionStore(): CollectionStoreValue {
 
 export function useCapabilities(): Capabilities {
   return useCollectionStore().capabilities;
+}
+
+/** NEO-946 — Change version; `undefined` when the store has none (a test's). */
+export function useChangeVersion(): ChangeVersionExtension | undefined {
+  return useContext(CollectionStoreContext)?.changeVersion;
 }
 
 /** NEO-377 — copy photos; `undefined` when the store has none. */

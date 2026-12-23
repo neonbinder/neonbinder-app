@@ -153,3 +153,40 @@ guarantee its URL env is always the base URL. Classical crop path is stateless
 concurrency is data-leak-safe, availability-only.
 
 Related: [[feedback-reviewing-a-live-worktree]], [[patterns-neo170-workpool-pipeline]]
+
+## Update 2026-12 (NEO-945 identify routes)
+
+The decoded-pixel gap above is CLOSED: `app/imaging.py` caps at 65 MP and
+`_read_upload` / every first full decode calls `check_raster_size`.
+
+Checks worth re-running on any route that parses an LLM reply here:
+- `json.loads` accepts `\ud800` (lone surrogate). The response model then fails
+  to serialise: bare 500 after the call was billed. Sanitise reply text.
+- `json.loads` on ~20k nested brackets raises RecursionError, not ValueError.
+- `anthropic.Anthropic()` defaults: 600 s read timeout, 2 SDK retries, which is
+  longer than the Cloud Run request timeout. Multiply by any in-route repeat.
+- A refusal or `max_tokens` stop reaches the "unparseable" path, so it is
+  repeated and then retried by the caller.
+- `logger.exception` around `ObjectStore` prints `gs://` keys, which hold the
+  user and job ids. `/check-version`'s hand-parsed form authenticates before
+  reading the body; `File()` params do not.
+
+## A model-call time bound is not a bound while the SDK does the retrying (NEO-945)
+
+`with_options(timeout=, max_retries=)` caps each HTTP attempt, not the wait
+between attempts. The Anthropic Python SDK (checked on 1.15.0) sleeps for
+whatever `Retry-After` says, up to about 49 days, in a plain `time.sleep`.
+These routes run in a worker thread, and a request timeout at the platform
+does not stop that thread: it keeps its thread-pool slot, then sends the
+billed call after the caller has gone.
+
+Fixed in NEO-945: `app/identify.py` `_send` runs the client with
+`max_retries=0` and sends a failed call again once itself. It raises at once
+when `Retry-After` (or `retry-after-ms`) asks for more than 5 s or 60 s have
+passed since the first call, and `test_identify.py` sends those headers. Ask
+the same of any new model call that runs in a worker thread.
+
+To check it offline: an SDK client on a mock transport with `time.sleep`
+recorded. The same rig shows which failures escape `APIError` (a 200 that
+isn't JSON or isn't a message, an unset key); `_checked_message` and the
+routes' precheck now cover those.
