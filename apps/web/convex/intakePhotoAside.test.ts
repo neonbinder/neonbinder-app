@@ -5,13 +5,15 @@
  */
 
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import rateLimiterTest from "@convex-dev/rate-limiter/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
+import { intakeCheckPool } from "./intakeCheckPool";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { computePairingDiff, type PairingImageRow } from "./placeholderPairing";
 
@@ -24,8 +26,15 @@ const THEM = { subject: "user_photoAsideThem" };
 const JOB = "job-photo-aside";
 
 let harnesses: Array<ReturnType<typeof convexTest>> = [];
+beforeEach(() => {
+  // The workpool cannot mount here; a pair's check is only queued.
+  vi.spyOn(intakeCheckPool, "enqueueAction").mockResolvedValue("work" as never);
+});
 afterEach(async () => {
-  for (const t of harnesses) await drainScheduled(t);
+  for (const t of harnesses) {
+    await drainScheduled(t);
+    await cancelScheduled(t as never);
+  }
   harnesses = [];
 });
 
@@ -37,6 +46,7 @@ const BACK: ImageFields = { status: "done", side: "back", players: ["Doc Gooden"
 
 async function world(images: ImageFields[], job: Partial<Doc<"placeholderJobs">> = {}) {
   const t = convexTest(schema, modules);
+  rateLimiterTest.register(t, "rateLimiter");
   harnesses.push(t);
   // A run starts with its set picked (NEO-452).
   const fx = await seedCollectionCatalog(t);
@@ -356,6 +366,7 @@ describe("a pair the collector has answered is settled", () => {
   async function answered(extraImages: ImageFields[] = [NAMED_BACK]) {
     vi.spyOn(intakePhotoPool, "enqueueAction").mockResolvedValue("work" as never);
     const t = convexTest(schema, modules);
+    rateLimiterTest.register(t, "rateLimiter");
     harnesses.push(t);
     const fx = await seedCollectionCatalog(t);
     await priceEveryVariant(t, ME.subject); // NEO-844: a box takes a card only with its common price

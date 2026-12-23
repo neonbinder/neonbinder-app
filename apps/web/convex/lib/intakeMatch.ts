@@ -92,6 +92,32 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
   return confidence >= INTAKE_MATCHED_MIN ? "matched" : "check";
 }
 
+/** The two bulk saves: "Save N Matched" and "Save N Likely Base" (NEO-939). */
+export type IntakeBulkGroup = "matched" | "likelyBase";
+
+/**
+ * NEO-939 — which bulk save takes an open pair, or null for neither: it must
+ * name a card, a repeat must have been answered "second copy", and it goes by
+ * its band. A wide run's Likely Base is its own group, never Matched. A pair
+ * still being read waits, or its serial number would not be on the copy.
+ */
+export function intakeBulkGroup(row: {
+  cardId?: string;
+  band: IntakeBand;
+  versionBand?: "matched" | "likelyBase" | "checkThis";
+  repeatOfPairId?: string;
+  repeatIsSecondCopy?: boolean;
+  setAside?: boolean;
+  savedAt?: number;
+  checkState?: "pending" | "done" | "failed" | "capped";
+}): IntakeBulkGroup | null {
+  if (row.checkState === "pending") return null;
+  if (!row.cardId || row.savedAt !== undefined || row.setAside) return null;
+  if (row.repeatOfPairId && !row.repeatIsSecondCopy) return null;
+  if (row.versionBand === "likelyBase") return "likelyBase";
+  return row.band === "matched" ? "matched" : null;
+}
+
 /**
  * The comparable form of a card number: upper case, no spaces, no leading
  * "#" or "No.", and leading zeros dropped from each run of digits ("007" and

@@ -10,6 +10,7 @@ import {
   INTAKE_MATCHED_MIN,
   INTAKE_NONE_BELOW,
   intakeBandFor,
+  intakeBulkGroup,
   intakeNamesFor,
   matchIntakePair,
   normalizeIntakeCardNumber,
@@ -158,5 +159,30 @@ describe("intakeNamesFor", () => {
       intakeNamesFor("Aaron Judge / Juan Soto", [{ nameOnCard: "Aaron Judge" }]),
     ).toEqual(["Aaron Judge", "Juan Soto"]);
     expect(intakeNamesFor("Doc Gooden", undefined)).toEqual(["Doc Gooden"]);
+  });
+});
+
+describe("intakeBulkGroup (NEO-939)", () => {
+  const open = { cardId: "c1", band: "matched" as const };
+  test("Matched and Likely Base are separate groups; Check this is in neither", () => {
+    expect(intakeBulkGroup(open)).toBe("matched");
+    expect(intakeBulkGroup({ ...open, versionBand: "matched" })).toBe("matched");
+    expect(intakeBulkGroup({ ...open, band: "check", versionBand: "likelyBase" })).toBe("likelyBase");
+    expect(intakeBulkGroup({ ...open, band: "check", versionBand: "checkThis" })).toBeNull();
+  });
+
+  test("no card, an unanswered repeat, set aside or saved is in neither", () => {
+    expect(intakeBulkGroup({ band: "matched" })).toBeNull();
+    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p" })).toBeNull();
+    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p", repeatIsSecondCopy: true })).toBe("matched");
+    expect(intakeBulkGroup({ ...open, setAside: true })).toBeNull();
+    expect(intakeBulkGroup({ ...open, savedAt: 1 })).toBeNull();
+  });
+
+  test("a pair still being read waits for its serial number; a check that stopped does not hold it", () => {
+    expect(intakeBulkGroup({ ...open, checkState: "pending" })).toBeNull();
+    for (const checkState of ["done", "failed", "capped"] as const) {
+      expect(intakeBulkGroup({ ...open, checkState })).toBe("matched");
+    }
   });
 });

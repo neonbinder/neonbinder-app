@@ -2719,6 +2719,8 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["intakeRuns.ts", "beginIntakePhotoRetry", "internalMutation"],
     ["intakeRuns.ts", "intakeRunSavedMatches", "internalQuery"],
     ["intakeRuns.ts", "recordIntakePhotoSide", "internalMutation"],
+    // NEO-939 — queues a run's card checks: it takes only a run id.
+    ["intakeRuns.ts", "queueRunIntakeChecks", "internalMutation"],
     ["intakePhotos.ts", "attachIntakePhotos", "internalAction"],
     ["intakePhotos.ts", "reattachIntakeRunPhotos", "internalAction"],
     // NEO-925 — the owned-parallel upkeep takes an ownerId argument.
@@ -3279,6 +3281,12 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       // NEO-795: the run's set changed, with the "match them again" answer.
       () =>
         t.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: sportId, matched: "again" }),
+      // NEO-939: the wider pick's writes.
+      () => t.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId, serialNumber: "1/1" }),
+      () => t.mutation(api.intakeRuns.retryIntakeMatchCheck, { runId, pairId }),
+      () => t.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
+      () =>
+        t.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
     ];
     for (const call of writes) await expect(call()).rejects.toThrow(/Not authenticated/);
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.photos).toBe("failed");
@@ -3287,6 +3295,19 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);
     expect(await t.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
+    expect(await t.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
+    // NEO-939: another collector is refused the same way, and reads nothing.
+    const them = t.withIdentity({ subject: "somebody-else" });
+    for (const call of [
+      () => them.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId, serialNumber: "1/1" }),
+      () => them.mutation(api.intakeRuns.retryIntakeMatchCheck, { runId, pairId }),
+      () => them.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
+      () =>
+        them.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
+    ]) {
+      await expect(call()).rejects.toThrow(/Intake run not found/);
+    }
+    expect(await them.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
     const copies = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
     expect(copies).toEqual([]);
   });

@@ -49,3 +49,11 @@ keeps every such job pending without faking `Date` (budget tests still read the
 real clock). To prove the job itself, `vi.spyOn(pool, "cancelAll")` (or the
 method the job calls) then `await t.finishAllScheduledFunctions(vi.runAllTimers)`.
 Restore with `vi.useRealTimers()` + `vi.restoreAllMocks()` in `afterEach`.
+
+**A new schedule fails silently (NEO-939).** Adding a `runAfter(0)` to a shared
+mutation leaves every old test green while the scheduled function throws: the
+run hides console output. After adding one, rerun the callers' test files with
+`--silent=false --reporter=verbose` and grep `Error when running scheduled
+function`. The rate limiter can be mounted
+(`@convex-dev/rate-limiter/test`, `.register(t, "rateLimiter")`); zero-component
+claims above are older than that.

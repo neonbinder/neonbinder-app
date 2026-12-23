@@ -137,6 +137,18 @@ describe("joinIntakeRunByScannerCode", () => {
     expect((await me.query(api.intakeScanner.joinIntakeRunByScannerCode, { code }))?.variantName).toBe("Base");
   });
 
+  test("shows the pick's title on a wider run (NEO-939)", async () => {
+    const { t, runId } = await world();
+    await t.run(async (ctx) => {
+      await ctx.db.patch(runId, { scope: { kind: "any" } });
+    });
+    const me = t.withIdentity(ME);
+    const code = await me.mutation(api.intakeScanner.scannerCodeForIntakeRun, { runId });
+    expect((await me.query(api.intakeScanner.joinIntakeRunByScannerCode, { code }))?.variantName).toBe(
+      "Any sport",
+    );
+  });
+
   test("a run whose home is gone is no match", async () => {
     const { t, runId } = await world();
     const me = t.withIdentity(ME);
