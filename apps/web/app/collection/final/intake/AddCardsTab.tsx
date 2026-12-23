@@ -658,10 +658,12 @@ function PhotoButton({
   size,
   edit,
   onOpen,
+  hideFileName,
 }: {
   item: Item;
   side: "front" | "back";
   size: "sm" | "md" | "lg";
+  hideFileName?: boolean;
   edit: PhotoEdit | undefined;
   onOpen: (opener: HTMLElement) => void;
 }) {
@@ -674,7 +676,7 @@ function PhotoButton({
       onClick={(e) => onOpen(e.currentTarget)}
       className={`block shrink-0 cursor-zoom-in rounded-md ${RING}`}
     >
-      <ScanImage item={item} side={side} size={size} edit={edit} />
+      <ScanImage item={item} side={side} size={size} edit={edit} hideFileName={hideFileName} />
     </button>
   );
 }
@@ -699,6 +701,8 @@ function MiniTile({
   onOpenPhoto: (opener: HTMLElement) => void;
 }) {
   const title = item.stage === "saved" ? cardTitle(item.match.cardId) : (item.read.player ?? "Reading…");
+  // NEO-943: in Pairing & matching the file name is for a screen reader only.
+  const inPairing = item.stage === "pairing" || item.stage === "matching";
   // The scan opens the viewer; the words beside it select the card. A narrow
   // lane (three or more columns at desktop) has no room for both on a row, so
   // the words wrap under the scan at full width rather than squeezing to a
@@ -707,11 +711,11 @@ function MiniTile({
     <div
       className={`flex w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-md border-2 bg-surface p-1.5 ${edge(item, selected)}`}
     >
-      <PhotoButton item={item} side="front" size="sm" edit={edit} onOpen={onOpenPhoto} />
+      <PhotoButton item={item} side="front" size="sm" edit={edit} onOpen={onOpenPhoto} hideFileName={inPairing} />
       <button
         type="button"
         aria-pressed={selected}
-        className={`min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
+        className={`relative min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
       >
         <span className="block truncate font-medium text-ink-2">{title}</span>
         <span className="block truncate text-ink-3">
@@ -719,8 +723,9 @@ function MiniTile({
             ? `qty ${item.qty}`
             : item.read.number
               ? `#${item.read.number}`
-              : item.front.file}
+              : !inPairing && item.front.file}
         </span>
+        {inPairing && <span className="sr-only">, {item.front.file}</span>}
       </button>
     </div>
   );

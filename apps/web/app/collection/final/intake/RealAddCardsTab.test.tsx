@@ -2755,6 +2755,12 @@ describe("NEO-427: a Saved tile says where its photos are", () => {
 
 describe("NEO-943: pairing and matching share one column", () => {
   const shared = () => screen.getByRole("region", { name: /^Pairing & matching, / });
+  /** What a sighted collector reads in `el`: its text less the screen-reader-only words. */
+  const shownText = (el: Element) => {
+    const copy = el.cloneNode(true) as Element;
+    copy.querySelectorAll(".sr-only").forEach((hidden) => hidden.remove());
+    return copy.textContent;
+  };
 
   it("shows loose photos, their pair button, then the pairs being matched, with the summed count", async () => {
     const runId = freshRunId();
@@ -2783,7 +2789,7 @@ describe("NEO-943: pairing and matching share one column", () => {
     expect(screen.queryByText("Matching", { selector: "dt" })).toBeNull();
   });
 
-  it("says each pair is being matched, with the player and number when read, else the photo's name", async () => {
+  it("says each pair is being matched; a screen reader also hears the player and number, else the photo's name", async () => {
     const runId = freshRunId();
     setRun(runId, { images: [photo(0), photo(1), photo(2), photo(3), photo(4), photo(5)] });
     mocks.data.pairs = [
@@ -2794,15 +2800,33 @@ describe("NEO-943: pairing and matching share one column", () => {
     render(<Tab runId={runId} />);
     await screen.findByRole("heading", { name: "Pairing & matching" });
 
-    const words = within(shared())
-      .getAllByRole("listitem")
-      .map((tile) => Array.from(tile.querySelectorAll("span.block"), (line) => line.textContent))
-      .filter((lines) => lines.length >= 2);
-    expect(words).toEqual([
-      ["Le'Veon Bell", "#47 · Matching…"],
-      ["Ryan Shazier", "Matching…"],
-      ["scan-4.jpg", "Matching…"],
+    const tiles = within(shared()).getAllByRole("listitem");
+    // The words beside each thumbnail.
+    const words = tiles.map((tile) => tile.querySelector(".sr-only")!.parentElement!);
+    expect(words.map(shownText)).toEqual(["Matching…", "Matching…", "Matching…"]);
+    expect(words.map((el) => el.querySelector(".sr-only")?.textContent)).toEqual([
+      "Le'Veon Bell, #47",
+      "Ryan Shazier",
+      "scan-4.jpg",
     ]);
+  });
+
+  it("a read loose photo shows only what was read; its pick button still names the file", async () => {
+    const runId = freshRunId();
+    setRun(runId, {
+      images: [
+        { ...photo(0), side: "front", players: ["Darren McFadden"], cardNumber: "160" },
+        photo(1),
+      ],
+    });
+    render(<Tab runId={runId} />);
+    await screen.findByRole("heading", { name: "Pairing & matching" });
+
+    const lane = shared();
+    const read = within(lane).getByRole("button", { name: /^front · Darren McFadden · #160 ?, scan-0\.jpg$/ });
+    expect(shownText(read)).toBe("front · Darren McFadden · #160");
+    const unread = within(lane).getByRole("button", { name: /^Waiting for its other side ?, scan-1\.jpg$/ });
+    expect(shownText(unread)).toBe("Waiting for its other side");
   });
 
   it("scrolls past six tiles counting loose and paired together, without remounting one", async () => {
@@ -2820,7 +2844,7 @@ describe("NEO-943: pairing and matching share one column", () => {
     await screen.findByRole("heading", { name: "Pairing & matching" });
     expect(shared().getAttribute("aria-label")).toBe("Pairing & matching, 6");
     expect(list()).toBeNull();
-    const tile = within(shared()).getByText("scan-1.jpg");
+    const tile = within(shared()).getByRole("button", { name: /scan-1\.jpg$/, pressed: false });
 
     show([0, 1, 2, 3]);
     view.rerender(<Tab runId={runId} />);
@@ -2828,7 +2852,7 @@ describe("NEO-943: pairing and matching share one column", () => {
     expect(list()!.getAttribute("tabindex")).toBe("0");
     expect(within(list()!).getByRole("button", { name: "Select 2 to Pair" })).toBeTruthy();
     expect(within(list()!).getAllByText("Matching…")).toHaveLength(3);
-    expect(within(shared()).getByText("scan-1.jpg")).toBe(tile);
+    expect(within(shared()).getByRole("button", { name: /scan-1\.jpg$/, pressed: false })).toBe(tile);
 
     await expectAccessibleInBothModes(view.container, {
       label: "Intake, a scrolling Pairing & matching lane",

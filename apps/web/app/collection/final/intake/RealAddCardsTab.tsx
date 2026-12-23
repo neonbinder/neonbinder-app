@@ -2611,19 +2611,23 @@ function RunWorkspace({
             const name = labels.get(p.frontIndex) ?? "scan";
             return (
               <li key={`${p.frontIndex}-${p.backIndex}`} className="intake-arrive">
-                <div className={`${TILE_ROW} border-rule`}>
+                <div className={`${TILE_ROW} ${PAIRING_TILE} border-rule`}>
                   <ScanThumb
                     jobId={run.jobId}
                     entryIndex={p.frontIndex}
                     image={byIndex.get(p.frontIndex)}
                     name={`Open front of ${name}`}
                     alt={`Front of ${name}`}
-                    className="h-[4.5rem] w-auto max-w-[5.5rem] rounded object-contain"
+                    className={PAIRING_THUMB}
                     onOpen={(opener) => openPhoto(pairTarget(p, name, "front"), opener, p.frontIndex)}
                   />
-                  <span className={TILE_WORDS}>
-                    <span className="block truncate font-medium text-ink-2">{p.player ?? name}</span>
-                    <span className="block text-ink-3">{p.cardNumber ? `#${p.cardNumber} · Matching…` : "Matching…"}</span>
+                  <span className={`${PAIRING_WORDS} relative`}>
+                    {/* The picture says which card it is; a screen reader is told in words. */}
+                    <span className="sr-only">
+                      {p.player ?? name}
+                      {p.cardNumber ? `, #${p.cardNumber}` : ""}
+                    </span>
+                    <span className="block text-ink-3">Matching…</span>
                     <EditLine jobId={run.jobId} image={byIndex.get(p.frontIndex)} label={name} />
                     <EditLine jobId={run.jobId} image={byIndex.get(p.backIndex)} label={labels.get(p.backIndex) ?? "scan"} />
                   </span>
@@ -2908,6 +2912,23 @@ const PHOTO_ACTION = `-my-1.5 block py-1.5 max-sm:relative max-sm:-mb-2 max-sm:-
  */
 const TILE_ROW = "flex flex-wrap items-center gap-2 rounded-md border-2 bg-surface p-1.5 text-xs";
 const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
+
+/**
+ * NEO-943 — a Pairing & matching tile and its picture, as tall as Needs you's.
+ * The tile is a size container so the picture can be capped at the lane's own
+ * width (`cqw`): a percentage can't, inside the shrink-wrapped thumb button.
+ * The `<img>` takes its height from whichever cap bites first, so a landscape
+ * card scales down whole with no bands. The loading box and a pending edit's
+ * drawing keep the fixed height.
+ */
+const PAIRING_TILE = "@container";
+const PAIRING_THUMB =
+  "h-24 w-auto max-w-[100cqw] rounded object-contain md:h-[7.5rem] [&:is(img)]:h-auto [&:is(img)]:max-h-24 md:[&:is(img)]:max-h-[7.5rem]";
+/**
+ * Its words: narrow enough to sit beside an upright card from 1280 up. With no
+ * `min-w-0` a long name drops them under the picture before it would break.
+ */
+const PAIRING_WORDS = "max-w-full flex-1 basis-[4.5rem] break-words";
 
 /** A tile's Review button: where focus goes on a card that has no Count yet. */
 const REVIEW_BUTTON = 'button[aria-label^="Review "]:not(:disabled)';
@@ -3406,8 +3427,9 @@ function EditLine({
 }
 
 /**
- * Past this many tiles a lane stops growing and scrolls. About what fills its
- * 36rem; below it the list is plain flow content, with no scroller and no Tab stop.
+ * Past this many tiles a lane stops growing and scrolls in 36rem. Up to it the
+ * list is plain flow content, as tall as its tiles make it, with no scroller and
+ * no Tab stop.
  */
 const LANE_SCROLL_AFTER = 6;
 
@@ -3551,7 +3573,9 @@ function LoosePile({
       {loose.map((i) => (
         <li key={i.entryIndex} className="intake-arrive">
           {/* The photo opens the viewer; the words beside it pick it for pairing. */}
-          <div className={`${TILE_ROW} ${live.includes(i.entryIndex) ? "border-neon-green-text" : "border-rule"}`}>
+          <div
+            className={`${TILE_ROW} ${PAIRING_TILE} ${live.includes(i.entryIndex) ? "border-neon-green-text" : "border-rule"}`}
+          >
             {i.status !== "failed" && (
               <ScanThumb
                 jobId={jobId}
@@ -3559,7 +3583,7 @@ function LoosePile({
                 image={i}
                 name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
                 alt={labels.get(i.entryIndex) ?? i.originalName}
-                className="h-[4.5rem] w-auto max-w-[5.5rem] rounded object-contain"
+                className={PAIRING_THUMB}
                 onOpen={(opener) => onOpen(i, opener)}
               />
             )}
@@ -3569,15 +3593,26 @@ function LoosePile({
               aria-pressed={live.includes(i.entryIndex)}
               aria-describedby={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}
               onClick={() => toggle(i.entryIndex)}
-              className={`${TILE_WORDS} self-stretch rounded-sm text-left ${RING}`}
+              className={`${PAIRING_WORDS} relative min-h-11 self-stretch rounded-sm text-left sm:min-h-8 ${RING}`}
             >
-              <span className="block truncate font-medium text-ink-2">{i.originalName}</span>
-              <span className="block text-ink-3" id={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}>
-                {i.status === "failed"
-                  ? failedText(i, !!onRetry && canRetryPhoto(i))
-                  : [i.side, i.players?.join(", "), i.cardNumber ? `#${i.cardNumber}` : null].filter(Boolean).join(" · ") ||
-                    "Waiting for its other side"}
-              </span>
+              {i.status === "failed" ? (
+                // No picture to tell it by, so it says its file name.
+                <>
+                  <span className="block truncate font-medium text-ink-2">{i.originalName}</span>
+                  <span className="block text-ink-3" id={`loose-why-${i.entryIndex}`}>
+                    {failedText(i, !!onRetry && canRetryPhoto(i))}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="block text-ink-2">
+                    {[i.side, i.players?.join(", "), i.cardNumber ? `#${i.cardNumber}` : null].filter(Boolean).join(" · ") ||
+                      "Waiting for its other side"}
+                  </span>
+                  {/* The file name tells photos apart by ear; the picture does by eye. After the words shown (WCAG 2.5.3). */}
+                  <span className="sr-only">, {labels.get(i.entryIndex) ?? i.originalName}</span>
+                </>
+              )}
             </button>
           </div>
           {/* A failed photo has no thumbnail to carry "Touching it up…" while its hand crop renders, so the line says it. */}
