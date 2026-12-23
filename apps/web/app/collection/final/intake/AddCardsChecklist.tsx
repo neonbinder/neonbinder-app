@@ -1,5 +1,8 @@
+import type { ReactNode } from "react";
+import type { RowActions } from "../CardRows";
 import Checklist from "../Checklist";
 import { useContainers, useSide, useVariantCards } from "../data/store";
+import type { Side } from "../data/types";
 import { QuickEntryProvider } from "../inventory/QuickEntry";
 import { ViewScopeProvider } from "../mode";
 import { usePageApi } from "../pageApi";
@@ -52,25 +55,49 @@ export default function AddCardsChecklist({
 }) {
   const side = useSide();
   const cards = useVariantCards(variantId);
+  return (
+    <RunRows side={side} homeId={homeId}>
+      {(actions) => (
+        <Checklist
+          key={variantId}
+          setId={cards?.[0]?.set.id ?? ""}
+          variantId={variantId}
+          title={title ? `Checklist, ${title}` : "Checklist"}
+          priceTitle={title ?? undefined}
+          actions={actions}
+          selectedCardId={selectedCardId}
+          highlightCardId={null}
+          binderFixed={side === "collection" && homeId !== null}
+          noteInHost={homeId !== null}
+        />
+      )}
+    </RunRows>
+  );
+}
+
+/**
+ * What a list below the lanes needs to work on the run's home, and the box it
+ * scrolls in: the quantity fields' box on the inventory, the page's scope on
+ * the collection (see above), and the row actions under it. NEO-939: the
+ * wide-pick panel (`./WidePickChecklist`) sits in the same one.
+ */
+export function RunRows({
+  side,
+  homeId,
+  children,
+}: {
+  side: Side;
+  homeId: string | null;
+  children: (actions: RowActions) => ReactNode;
+}) {
   const containers = useContainers();
   const { openCard, run } = usePageApi();
   const binder = side === "collection" ? homeId : null;
-  const checklist = (
+  const rows = (
     <ScopedRows containers={containers} openCard={openCard} run={run}>
       {(actions) => (
-        <div className="-mx-2 max-h-[max(24rem,70vh)] overflow-y-auto p-2">
-          <Checklist
-            key={variantId}
-            setId={cards?.[0]?.set.id ?? ""}
-            variantId={variantId}
-            title={title ? `Checklist, ${title}` : "Checklist"}
-            priceTitle={title ?? undefined}
-            actions={actions}
-            selectedCardId={selectedCardId}
-            highlightCardId={null}
-            binderFixed={binder !== null}
-            noteInHost={homeId !== null}
-          />
+        <div data-run-scroll="" className="-mx-2 max-h-[max(24rem,70vh)] overflow-y-auto p-2">
+          {children(actions)}
         </div>
       )}
     </ScopedRows>
@@ -78,7 +105,7 @@ export default function AddCardsChecklist({
   // The inventory's quantity rows count a target box (`QuickEntry`): the run's
   // box when there is one, else the Checklists tab's own pick.
   if (side === "inventory") {
-    return <QuickEntryProvider targetBoxId={homeId ?? undefined} hinted={false}>{checklist}</QuickEntryProvider>;
+    return <QuickEntryProvider targetBoxId={homeId ?? undefined} hinted={false}>{rows}</QuickEntryProvider>;
   }
-  return binder ? <ViewScopeProvider value={binder}>{checklist}</ViewScopeProvider> : checklist;
+  return binder ? <ViewScopeProvider value={binder}>{rows}</ViewScopeProvider> : rows;
 }
