@@ -168,3 +168,123 @@ See also [[patterns-neo928-remote-mcp-endpoint]], [[patterns-neo906-llm-facing-s
   spends the 10-minute wait budget, then takes counted laps to a "Retry"
   failure. Fail-closed availability only; a retry near the sweep cadence is
   cheaper upstream.
+
+# Scheduled commit tail for an agent-answered dialog (NEO-942 review)
+
+- A public action that validates, then `runAfter(0, tail)` and returns
+  "scheduled", leaves the row in its waiting status (parked) until the tail
+  settles. If the guide tells the agent "still parked = not confirmed, ask
+  again", the agent re-confirms into the in-flight window and two tails
+  commit. Re-checks inside the tail (status/attempt/batch read in a query) do
+  not serialise: both read before either settles. Look for a CAS claim in a
+  mutation (a numeric lease on the row) taken by the public call and required
+  by the tail, and check the downstream commit has no per-leaf lock of its own.
+- Settle bound only to `{jobId, attempt}` is not enough when a re-park keeps the
+  attempt and swaps the batch: bind the batch id (a string, not identity) too.
+- Opaque handles = unsalted SHA-256 over (leaf, batch, key) where the caller
+  knows leaf and batch and the key is a marketplace ref: invertible by
+  enumeration when refs are low-entropy. Acceptable only when the same caller
+  can already read the refs through an admin-gated query; say so, or HMAC with
+  a deployment secret.
+- Gate order: compare attempt/batch before the owner check gives non-owners an
+  equality oracle on another user's batch id; owner first.
+
+# Confirm lease, delta review (NEO-942 fix round)
+
+- A lease stamped at CLAIM time (`now + N`, N > action limit) only guarantees a
+  live tail outlives it if the scheduler starts the tail within N − limit. The
+  tail's start check is usually EQUALITY (`row.lease === args.lease`), which an
+  expired-but-unreplaced lease still passes, while the claim treats expired as
+  free: a late-starting tail plus a re-confirm = two commits. Cheap fix: the
+  tail also refuses when `args.lease - Date.now() < action limit`.
+- Release by compare-and-clear on the value is safe against a newer lease; the
+  report path's blanket `cleared` patch is not, but it only lands for a tail
+  that passed the equality check, so it reduces to the late-start case above.
+- A lease taken only by the MCP path does not serialise the web dialog's own
+  commit of the same row (browser commit + unbound `report`); check whether the
+  web ledger reads the in-flight flag.
+- Binding settle to a batch via an optional arg: confirm the build worker's
+  calls pass nothing and every non-parked branch ignores it.
+
+# Two holders of one lease, delta 3 (browser joins the MCP's lease)
+
+- A lease shared by a server tail and a browser commit bounds only the tail:
+  the action limit caps the tail, nothing caps the browser (laptop sleep,
+  stalled socket; queued mutations replay on wake). Unless the browser renews
+  the lease by compare-and-set between write chunks and aborts on refusal, the
+  lease is advisory past its expiry and the double commit returns.
+- A blanket "cleared" patch in a public, unbound report (no attempt, no batch,
+  no lease) clears whoever's lease is live now: a late browser report drops a
+  newer MCP lease mid-tail. Bind the browser's report to attempt (+ lease).
+- A public claim/release pair added beside a gated action must copy the
+  action's owner check (actor === caller, checked first), not just
+  requireAdmin; otherwise any admin re-claims another's row every expiry
+  (perpetual lock-out) and a compare-and-clear release on a timestamp lease is
+  brute-forceable from the reactive "confirming" flag. Tag the lease with its
+  holder kind so a browser release cannot drop a server tail's lease.
+- A query that derives a boolean from `Date.now()` (lease live) does not
+  re-run when the lease lapses; the UI flag sticks until some write touches
+  the rows the query reads. The mutation-side claim is unaffected.
+
+# Delta 4 (renew CAS, holder tag, report bound to lease)
+
+- Holder-tagged lease held: renew/release filter on the tag, the tail's own
+  release stays untagged (value match only), every clear writes both fields.
+  Check every writer of the lease field also clears the tag (grep the field).
+- Renew-then-write is two transactions: it shrinks the lapse window to one
+  write's round trip but does not close it (a chunk in flight at sleep replays
+  on reconnect). Only a lease compare inside the write mutation closes it.
+- An optional binding arg on a public report (lease) is not an oracle when the
+  unbound call still lands: the guess buys nothing the omission doesn't. The
+  gap is the unbound call itself: on a row whose lease is live, a report with
+  neither lease nor batch should be refused, or it clears the holder's lease.
+- An owner check reused from a server gate (actor === caller) fails closed on a
+  tombstoned actor (null). For a server tail that is right (nothing to run as);
+  for a browser path committing in the caller's own session it is a dead end
+  for the real owner, with "another admin" copy. Name the null case separately.
+
+# Delta 5 (lease compared inside the write mutations)
+
+- An OPTIONAL lease arg checked inside each write transaction closes the
+  holder's own lapse window (OCC serialises it against the claim), and it is no
+  probe: omitting it skips the check, so a guess buys nothing. The gap moves to
+  every OTHER caller of the same write that never claims: grep every client
+  `commit` caller, not only the one the fix wraps. An auto-run "refetch" build
+  inside the dialog (fires when the caller's batch reads "gone") commits with
+  no lease, and per-user candidate batches mean ANOTHER admin always reads
+  "gone". The closing shape: when the leaf's job holds a live lease, a write
+  with no lease is refused (index the job by leaf) and the server tail presents
+  its own lease too.
+- A lease check that reads the job by an arg jobId must also bind
+  `job.leafId === selectorOptionId`, or it proves "some lease is held", not
+  "this leaf's".
+- A public report bound only by an equality-compared TIMESTAMP lease, admin-gated
+  but not holder-gated, is a brute-force door (thousands of guesses, window
+  known from the reactive "confirming" flag) once the unbound call is refused.
+  Gate the lease-bound branch on the same holder check the lease mutations use.
+- "Any admin when the actor is tombstoned" is fine for a browser path that
+  commits in the caller's own session (no minting); check the server gate still
+  refuses null, and that "is it yours" UI flags derived from the actor then read
+  false for the real holder (cosmetic).
+
+# Delta 6 (lease mandatory in the write, holder-agnostic compare)
+
+- "No lease presented + a live lease on this leaf = refuse" closes every
+  non-claiming writer at once (Set Builder screen, refetch, any future caller)
+  without enumerating them. Confirm it reads the job by the LEAF index inside
+  the write, not by an arg id, and that every lease-holder (server tail too)
+  now presents its lease, or the holder refuses itself.
+- Dropping the holder-kind compare from the write check makes the presented
+  branch "anyone with the value". A timestamp lease (`claimNow + N`, ms) is
+  guessable from the reactive "confirming" flag to within latency, and a
+  fixed tail lease is never renewed, so a few hundred calls find it. Behind
+  requireAdmin that only buys a hostile admin a double commit they could
+  approximate anyway (note); the cheap bind is the run-actor check in the
+  write too, since auth propagates from an action into its runMutation calls.
+- `take(N)` on an index assumed to hold one row per key is ascending by
+  creation: if the invariant breaks, the NEWEST (live) row is the one past the
+  bound, so the guard fails open. Verify the invariant (insert guard + purge
+  deletes children before parent) and say so, or read descending.
+- A multi-phase action whose lease check sits only in its main writes still
+  runs its side writes (player creates between prelude and chunk) in the race
+  window; note-level when those writes are adopt-on-rerun.
