@@ -348,3 +348,4 @@
 - [Auto chip re-check spec](patterns_auto_chip_recheck_spec_shape.md) — NEO-923 Remove player -> TC; STAD pill on empty Tags; title has no player
 - [Cover count past MAX_NEEDS](patterns_smart_binder_cover_count_vanishes_past_max_needs.md) — fixed NEO-925 (cover counts past 900; pages capped); convex logs tell cap from timing
 - [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations
+- [Closed-tab spec](patterns_closed_tab_spec_and_convex_leave_prompt.md) — runBeforeUnload close; Convex in-flight "Leave site?" prompt; reopen off the kicking screen; conditional plant throw
