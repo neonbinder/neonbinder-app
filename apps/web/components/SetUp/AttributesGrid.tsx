@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, type ReactMutation } from "convex/react";
 import { ChevronDownIcon, ChevronRightIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { api } from "@/convex/_generated/api";
@@ -10,9 +10,9 @@ import SetAttributesPanel, {
 } from "@/components/SetSelector/SetAttributesPanel";
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
+import { attributesRowsOf, type AttributesRow } from "@/convex/lib/attributesRows";
 import { VARIANT_STRIPE, type VariantRole } from "@/lib/variants/colours";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
-import { useRowCardCounts } from "./useRowCardCounts";
 import { TraitChip } from "@/components/SetSelector/FeatureValueControl";
 import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
 
@@ -112,31 +112,8 @@ function headerOf(col: Column): string {
   }
 }
 
-interface GridRow {
-  option: Row;
-  depth: 0 | 1;
-  isSet?: boolean;
-  /** An insert under the Insert variant type: the row the "Self Titled Parallels" switch belongs to. */
-  insertRole?: boolean;
-  /** An insert's parallels, in their own order. */
-  parallels: readonly Row[];
-  /**
-   * The Pick List's divider role for the row's stripe (NEO-681): the Base, a Base parallel, an
-   * insert, an insert's parallel. The whole-set row has none.
-   */
-  role: VariantRole | null;
-  /** The row a parallel sits beneath (the Base or an insert): the row whose toggle hides it. */
-  parentId?: Id<"selectorOptions">;
-  /** How many parallel rows sit beneath this one (Base and inserts); the toggle's count. */
-  parallelCount: number;
-  /**
-   * Root first, ending at this row. An insert row's chain feeds the parallel sample title; the
-   * set's, the Base's and an insert's feed the "Set name in titles" placeholder.
-   */
-  chain?: ChainRow[];
-}
-
-const NO_ROWS: readonly Row[] = [];
+/** The grid's rows are `convex/lib/attributesRows`: the server fills Total Cards from the same list (NEO-940). */
+type GridRow = AttributesRow<ChainRow>;
 
 /** What a cell saves through: the Attributes panel's own mutations. */
 interface GridActions {
@@ -507,16 +484,6 @@ export interface AttributesGridProps {
   parallelTypeId?: Id<"selectorOptions">;
   /** True while the drawer is open (the footer holds its Next then). */
   onEditingChange?: (editing: boolean) => void;
-  /**
-   * Offer each row's card count as its Total Cards (the real wizard, which has the fetches and
-   * the checklist's links; the demo does not). The whole-set row offers the Base's count.
-   */
-  suggestTotals?: boolean;
-  /**
-   * Handed a function that writes every offered Total Cards still empty (Jason, 2026-11-26: filled
-   * in for us). The Attributes step calls it when Build it is pressed.
-   */
-  fillTotalsRef?: MutableRefObject<(() => void) | null>;
 }
 
 export default function AttributesGrid({
@@ -525,8 +492,6 @@ export default function AttributesGrid({
   insertTypeId,
   parallelTypeId,
   onEditingChange,
-  suggestTotals = false,
-  fillTotalsRef,
 }: AttributesGridProps) {
   const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
   const setShortName = useMutation(api.selectorOptions.setSelectorOptionListingShortName);
@@ -575,80 +540,21 @@ export default function AttributesGrid({
     (!insertTypeId || (insertType !== undefined && insertTree !== undefined)) &&
     (!parallelTypeId || (parallelType !== undefined && baseParallels !== undefined));
 
-  const rows = useMemo<GridRow[]>(() => {
-    if (!ready || !set) return [];
-    const out: GridRow[] = [
-      { option: set, depth: 0, isSet: true, parallels: NO_ROWS, role: null, parallelCount: 0, chain: setChain },
-    ];
-    if (base) {
-      out.push({
-        option: base,
-        depth: 0,
-        parallels: NO_ROWS,
-        role: "base",
-        parallelCount: baseParallels?.length ?? 0,
-        chain: [...(setChain ?? []), base],
-      });
-    }
-    for (const option of baseParallels ?? []) {
-      // A parallel's chain, root first: the set's own, the Parallel variant type, the parallel.
-      out.push({
-        option,
-        depth: 1,
-        parallels: NO_ROWS,
-        role: "parallel",
-        parentId: base?._id,
-        parallelCount: 0,
-        chain: [...(setChain ?? []), ...(parallelType ? [parallelType] : []), option],
-      });
-    }
-    // Inserts read A to Z in this grid; each keeps its own parallels beneath it, in their own order.
-    const insertsAtoZ = [...(insertTree ?? [])].sort((a, b) =>
-      a.insert.value.localeCompare(b.insert.value, undefined, { sensitivity: "base", numeric: true }),
-    );
-    for (const { insert, parallels } of insertsAtoZ) {
-      // The insert's chain, root first: the set's own, the Insert variant type, the insert.
-      const chain: ChainRow[] = [...(setChain ?? []), ...(insertType ? [insertType] : []), insert];
-      out.push({ option: insert, depth: 0, insertRole: true, parallels, role: "insert", parallelCount: parallels.length, chain });
-      for (const option of parallels) {
-        out.push({
-          option,
-          depth: 1,
-          parallels: NO_ROWS,
-          role: "insertParallel",
-          parentId: insert._id,
-          parallelCount: 0,
-          chain: [...chain, option],
-        });
-      }
-    }
-    return out;
-  }, [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType]);
-
-  // Each row's card count (checklist, else the marketplace's), offered as its Total Cards. The set row has
-  // no cards of its own; it offers the Base's count.
-  const countable = useMemo(() => rows.filter((row) => !row.isSet).map((row) => row.option), [rows]);
-  const counts = useRowCardCounts(setId, countable, suggestTotals);
-  const suggestedTotalOf = useCallback(
-    (row: GridRow): number | undefined => counts.get(row.isSet ? (baseId ?? "") : row.option._id),
-    [counts, baseId],
+  const rows = useMemo<GridRow[]>(
+    () =>
+      !ready || !set
+        ? []
+        : attributesRowsOf<ChainRow>({
+            set,
+            setChain,
+            base,
+            baseParallels,
+            parallelType,
+            insertType,
+            insertTree,
+          }),
+    [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType],
   );
-  useEffect(() => {
-    if (!fillTotalsRef) return;
-    fillTotalsRef.current = () => {
-      for (const row of rows) {
-        const count = suggestedTotalOf(row);
-        if ((row.option.features?.totalCardCount ?? "") !== "" || count === undefined) continue;
-        // Fire and forget: the Build step is already open by the time these land, and a row that did not save stays empty.
-        void actions
-          .setFeature({ selectorOptionId: row.option._id, key: "totalCardCount", value: String(count), onlyIfEmpty: true })
-          .catch(() => undefined);
-      }
-    };
-    return () => {
-      fillTotalsRef.current = null;
-    };
-  }, [fillTotalsRef, rows, suggestedTotalOf, actions]);
 
   // Phone: a card per row, each cell under its heading. From tablet up: the table.
   const phone = useMediaQuery("(max-width: 47.99rem)");

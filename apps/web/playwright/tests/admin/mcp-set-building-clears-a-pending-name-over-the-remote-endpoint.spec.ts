@@ -41,24 +41,19 @@
 // NOT PROVED HERE (convex/mcp/*.test.ts are the proof): OAuth access tokens and their audience,
 // scope narrowing and the 403 `insufficient_scope` answer, rate limits, a non-admin's empty tool
 // list, batch refusal, the 405s, and every other tool.
-import type { APIRequestContext, APIResponse } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { anyPlayerChip, cardTitle, closeCardDrawer, openCardDrawer, playerChip } from "../../support/also-pictured";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
+import { MCP_INIT_PARAMS, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
 import { usePastedChecklist } from "../../support/published-checklist";
-import { convexUrlOf } from "../../support/scanner-app";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { needsYouPill, pinkTile, settleWalkAfterCommit, tidyTile, tidyUpName, tidyWalk } from "../../support/tidy-walk";
 
 test.use({ screenshot: "off", trace: "off" });
 
 const YEAR = "2026";
-/** The revision this client speaks; the server's SDK supports it, so it is the one agreed. */
-const PROTOCOL = "2025-06-18";
-/** R5: every MCP call is a 7 s step like any other write of ours. */
-const BUDGET = 7_000;
 
-type Json = Record<string, unknown>;
 type Question = {
   key: string;
   kind: string;
@@ -121,48 +116,14 @@ test(
       const key = await createApiKey(page, keyName);
       keyLive = true;
 
-      // The endpoint lives on the deployment's site host, beside the cloud host the page names.
-      const site = (await convexUrlOf(page)).replace(/\.convex\.cloud$/, ".convex.site");
-      api = await playwright.request.newContext({ baseURL: site });
-      const client = api;
-      let sessionId: string | undefined;
-      let nextId = 1;
-      const post = (body: Json, bearer?: string): Promise<APIResponse> =>
-        client.post("/mcp", {
-          data: body,
-          timeout: BUDGET,
-          headers: {
-            accept: "application/json, text/event-stream",
-            "content-type": "application/json",
-            ...(body.method === "initialize" ? {} : { "mcp-protocol-version": PROTOCOL }),
-            ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-            ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
-          },
-        });
-      /** One JSON-RPC request with the key; returns its `result`, failing on any error. */
-      const rpc = async (method: string, params: Json): Promise<Json> => {
-        const id = nextId++;
-        const res = await post({ jsonrpc: "2.0", id, method, params }, key);
-        expect(res.status(), `${method} answers 200`).toBe(200);
-        if (sessionId) expect(res.headers()["mcp-session-id"], `${method} reuses the session`).toBe(sessionId);
-        const body = (await res.json()) as { id?: number; result?: Json; error?: unknown };
-        expect(body.error, `${method} is not an error`).toBeUndefined();
-        expect(body.id).toBe(id);
-        return body.result!;
-      };
-      /** A tool call's structured result; a tool error fails here with the tool's own text. */
-      const call = async (name: string, args: Json): Promise<Json> => {
-        const result = (await rpc("tools/call", { name, arguments: args })) as {
-          isError?: boolean;
-          content?: Array<{ text?: string }>;
-          structuredContent?: Json;
-        };
-        expect(result.isError, `${name}: ${result.content?.[0]?.text ?? ""}`).toBeFalsy();
-        expect(result.structuredContent, `${name} returns a structured result`).toBeDefined();
-        return result.structuredContent!;
-      };
-      const unauthorized = async (bearer: string | undefined, why: string) => {
-        const res = await post({ jsonrpc: "2.0", id: nextId++, method: "initialize", params: initParams }, bearer);
+      // The endpoint lives on the deployment's site host (support/mcp-client.ts: post, rpc, call).
+      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
+      const client = mcpClient(api, key);
+      const unauthorized = async (why: string) => {
+        const res = await client.post(
+          { jsonrpc: "2.0", id: client.nextId(), method: "initialize", params: MCP_INIT_PARAMS },
+          { anonymous: true },
+        );
         expect(res.status(), why).toBe(401);
         const challenge = res.headers()["www-authenticate"];
         expect(challenge).toMatch(/^Bearer /);
@@ -171,34 +132,21 @@ test(
           /\bresource_metadata="https:\/\/[^"]+\/\.well-known\/oauth-protected-resource[^"]*"/,
         );
       };
-      const initParams = {
-        protocolVersion: PROTOCOL,
-        capabilities: {},
-        clientInfo: { name: "neonbinder-e2e", version: "1.0.0" },
-      };
 
       // ══ 3. NO KEY: 401, and where to sign in ══
-      await unauthorized(undefined, "no credential, no MCP");
+      await unauthorized("no credential, no MCP");
 
       // ══ 4. THE KEY: initialize, the tools, the question, a preview, the answer ══
-      const init = await post({ jsonrpc: "2.0", id: nextId++, method: "initialize", params: initParams }, key);
-      expect(init.status()).toBe(200);
-      const initBody = (await init.json()) as { result?: { protocolVersion?: string; serverInfo?: { name?: string }; instructions?: string } };
-      expect(initBody.result?.protocolVersion, "the server agrees to the client's revision").toBe(PROTOCOL);
-      expect(initBody.result?.serverInfo?.name).toBe("neonbinder");
-      expect(initBody.result?.instructions, "the guide rides on initialize").toBeTruthy();
-      sessionId = init.headers()["mcp-session-id"];
-      expect(sessionId, "initialize opens the caller's session and hands back its id").toBeTruthy();
-      const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" }, key);
-      expect(initialized.status(), "a notification is accepted with no body").toBe(202);
+      // initialize: the revision agreed, the server named, the guide on it, the session opened and
+      // echoed on every later call (support/mcp-client.ts asserts each).
+      await client.initialize();
 
-      const listed = (await rpc("tools/list", {})) as { tools?: Array<{ name: string }> };
-      const toolNames = (listed.tools ?? []).map((t) => t.name);
+      const toolNames = await client.toolNames();
       // A key made on Profile carries no scopes, so it holds every MCP scope: the writing tool too.
       expect(toolNames).toEqual(expect.arrayContaining(["set_questions", "set_answer_preview", "set_answer"]));
 
       const questionsNow = async () => {
-        const worklist = (await call("set_questions", { setId })) as { complete?: boolean; questions?: Question[] };
+        const worklist = (await client.call("set_questions", { setId })) as { complete?: boolean; questions?: Question[] };
         expect(worklist.complete, "one card: the set is read in one call").toBe(true);
         return (worklist.questions ?? []).filter((q) => q.kind === "playerName" && q.printed === NAME);
       };
@@ -216,7 +164,7 @@ test(
         cardIds: question.cards.map((c) => c.cardId),
       };
 
-      const preview = (await call("set_answer_preview", { setId, answers: [answer] })) as { dryRun?: boolean; results?: AnswerResult[] };
+      const preview = (await client.call("set_answer_preview", { setId, answers: [answer] })) as { dryRun?: boolean; results?: AnswerResult[] };
       expect(preview.dryRun).toBe(true);
       expect(preview.results).toHaveLength(1);
       expect(preview.results![0]).toMatchObject({ key: question.key, status: "applied", cards: { applied: 1 } });
@@ -228,7 +176,7 @@ test(
       await expect(needsYouPill(page), "a preview leaves the name pending").toBeVisible();
       await expectDrawer(false, "a preview links nothing");
 
-      const applied = (await call("set_answer", { setId, answers: [answer] })) as { dryRun?: boolean; results?: AnswerResult[] };
+      const applied = (await client.call("set_answer", { setId, answers: [answer] })) as { dryRun?: boolean; results?: AnswerResult[] };
       expect(applied.dryRun).toBe(false);
       expect(applied.results).toHaveLength(1);
       expect(applied.results![0]).toMatchObject({ key: question.key, status: "applied", cards: { applied: 1 } });

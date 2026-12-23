@@ -347,14 +347,14 @@ export const exchangeMachineToken = httpAction(async (_ctx, request) => {
   // failure is logged with its stage and is always a 502 — the key was verified
   // above, so nothing in here can be the caller's credential.
   if (!resolvedSessionId) {
-    const createdSessionId = await createSessionViaSignInToken(
+    const created = await createSessionViaSignInToken(
       secretKey,
       fapiOrigin,
       subject,
       (stage, status) => logFailure(stage, status, keyId),
     );
-    if (!createdSessionId) return upstreamUnavailable();
-    resolvedSessionId = createdSessionId;
+    if (!created.ok) return upstreamUnavailable();
+    resolvedSessionId = created.sessionId;
   }
 
   // ---- 4. Mint the session JWT from the convex template -------------------

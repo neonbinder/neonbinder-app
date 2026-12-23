@@ -101,6 +101,8 @@ import {
   toolsForScopes,
   type McpToolRow,
   type ToolContext,
+  type WriteClient,
+  type WriteToolContext,
 } from "./registry";
 import { openSession, type McpSession } from "./session";
 
@@ -132,7 +134,7 @@ export type McpUsageEvent = {
 
 /** Injected by tests; production uses the loopback client on this deployment. */
 export type McpDeps = {
-  makeConvexClient: (jwt: string) => Pick<ConvexHttpClient, "query" | "action">;
+  makeConvexClient: (jwt: string) => WriteClient;
   /**
    * Takes one token of a budget for this caller (`calls`: every request;
    * `writes`: a tool call that writes, on top of its `calls` token); `ok:
@@ -447,7 +449,7 @@ async function handleVerified(
   const validEchoed =
     echoed && echoed.length <= MAX_SESSION_HEADER_CHARS ? echoed : undefined;
   let session: McpSession | undefined;
-  let client: Pick<ConvexHttpClient, "query" | "action"> | undefined;
+  let client: WriteClient | undefined;
   const open = () =>
     openSession(
       config,
@@ -470,7 +472,7 @@ async function handleVerified(
     deps.reportToClerk !== undefined &&
     caller.scopes.includes(FEEDBACK_SCOPE) &&
     toolsForScopes(caller.scopes).length > 0;
-  const ctx: ToolContext = {
+  const ctx: WriteToolContext = {
     feedbackOffered,
     convex: async () => {
       if (!client) {
@@ -597,7 +599,7 @@ function reportUsage(
 
 function buildServer(
   tools: readonly McpToolRow[],
-  ctx: ToolContext,
+  ctx: WriteToolContext,
   caller: McpCaller,
   reusedSession: () => boolean,
   deps: McpDeps,

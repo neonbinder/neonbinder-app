@@ -1,26 +1,25 @@
 // ONE FEATURE (R1, NEO-718): a set whose variant types are only Base and Parallel gets the
-// "Inserts" type its checklist calls for when the Set Up wizard's Fetch step runs, even when the
-// admin reaches Fetch while the wizard's opening fetch is still out; the rail's "Reconcile
-// inserts" and "Group Parallels" stop reading "Not in this set" live, and Reconcile inserts offers
-// the checklist's insert section.
+// "Inserts" type its checklist calls for when the Set Up wizard's Fetch step runs on a checklist
+// pasted after the wizard opened; the rail's "Reconcile inserts" and "Group Parallels" stop reading
+// "Not in this set" live, and Reconcile inserts offers the checklist's insert section.
 //
 // The rule is the variant-type sync's own (a checklist root section other than the base asks for
-// "Inserts"), run additively by `setUpFetch.fetchOptions`. The race is the client half: the wizard
-// asks the marketplaces' lists the moment it opens (NEO-691), before any checklist exists; an
-// arrival at Fetch while that call is still out must be remembered and run once it settles, or the
-// checklist is never read and the set keeps no Insert type.
+// "Inserts"), run additively by `setUpFetch.fetchOptions`. NEO-940: the fetch runs on the server
+// (`setUpFetchDriver.drive`, acting as the admin who opened the wizard), so the browser never calls
+// `fetchOptions` and cannot hold it. The wizard asks the marketplaces' lists the moment it opens
+// (NEO-691), before any checklist exists; arriving at Fetch asks again, and that pass reads the
+// checklist. The race half of NEO-718 (an arrival while the opening pass is still out is remembered
+// and run once it settles) is the server driver's now and is unit-tested there
+// (`convex/setUpFetchDriver.test.ts`); this spec proves what the admin sees.
 //
 // R2:
 // - Negative control: before the checklist, the rail reads "Reconcile inserts" and "Group
 //   Parallels" as skipped, "Not in this set" (the set has no Insert type), paired with "Reconcile
 //   parallels" as not done (the Parallel type is there, so the rail is drawn from the set's types).
-// - The race, made deterministic: `holdConvexAction` keeps the page from hearing the answer to the
-//   wizard's OPENING `setUpFetch:fetchOptions` call (the server has run it, with no checklist yet).
-//   The checklist is pasted, Next goes straight to Fetch, and Fetch reads "Fetching…" with its Next
-//   held, the inserts step still skipped: the arrival happened while the call was out. Then the
-//   answer is released. With no reload, Fetch settles on "Nothing to fetch" and the rail's two
-//   steps turn "not done": only the remembered re-run (the second fetchOptions, which reads the
-//   checklist) can add the type, so both halves of NEO-718 are needed for this to go green.
+// - The late checklist: pasted on the Checklist step, after the opening pass. Next goes to Fetch,
+//   which settles on "Nothing to fetch" with its Next usable, and with no reload the rail's two
+//   steps turn "not done": only the Fetch pass that read the checklist can add the type, and the
+//   rail is the set's live types.
 // - Core: Next from Fetch reaches Map Base, which saves its lone pre-pick (BASE CARDS) itself and
 //   goes on (NEO-724), landing on Reconcile inserts (URL and tab title, the rail's "Map Base, done"),
 //   whose hosted Reconcile (the group "Reconcile Inserts", under its own heading; NEO-724 drew a
@@ -37,11 +36,11 @@
 //   checked by its row would have been passed over to Group Parallels.
 //
 // Planted breaks (NEO-718): `addChecklistVariantTypes` cut from `fetchOptions` reds at the rail's
-// "Reconcile inserts , not done"; the driver's remembered arrival cut (enter() returning while the
-// call is out) reds at the same line. NEO-724: the pending condition dropped from the parallels mark
-// in set-up/page.tsx `deriveMarks` reds at the rail's "Reconcile parallels , not done" on Fetch; the
-// same condition dropped from Next's own read only (`refreshDone`) reds at the save's landing on
-// step=parallels.
+// "Reconcile inserts , not done" on Fetch. NEO-724: the pending condition dropped from the parallels
+// mark in set-up/page.tsx `deriveMarks` reds at the rail's "Reconcile parallels , not done" on Fetch;
+// the same condition dropped from Next's own read only (`refreshDone`) reds at the save's landing on
+// step=parallels. (The remembered arrival while the opening pass is out is the server driver's,
+// NEO-940: its planted break belongs to `convex/setUpFetchDriver.test.ts`.)
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sui`): ONE hand-made set per attempt, `sui<token>`, under
 // `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with a `Parallel` type holding
@@ -65,10 +64,9 @@ import {
 } from "../../support/set-builder";
 import { setChecklistPanel } from "../../support/published-checklist";
 import { setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
-import { holdConvexAction } from "../../support/convex-action-hold";
 
 test(
-  "Set Up wizard — a checklist that calls for inserts adds the Inserts type at Fetch, even when Fetch is reached while the opening fetch is still out, and Reconcile inserts offers its section (NEO-718)",
+  "Set Up wizard — a checklist pasted after the wizard opens adds the Inserts type at Fetch, the rail shows its steps live, and Reconcile inserts offers its section (NEO-718)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `sui${env.ATTEMPT_TOKEN}`;
@@ -86,9 +84,6 @@ test(
       `BS-2 ${player("Di")}`,
       "",
     ].join("\n");
-
-    // Installed before sign-in: it sits on the Convex sync socket from the first frame.
-    const hold = await holdConvexAction(page, "setUpFetch:fetchOptions");
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -120,12 +115,9 @@ test(
     const SKIPPED = (label: string) => new RegExp(`^${label}\\s*, skipped\\s*Not in this set$`);
     const NOT_DONE = (label: string) => new RegExp(`^${label}\\s*, not done$`);
 
-    // ══ 1. CHECKLIST: the wizard opens, and its opening fetch is held ══
-    hold.arm();
+    // ══ 1. CHECKLIST: the wizard opens (and asks the marketplaces' lists, before any checklist) ══
     await door.click();
     await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
-    // The opening call reached the server and was answered (before any checklist): its answer is held.
-    await expect.poll(() => hold.holding(), { message: "the opening fetchOptions was answered and held" }).toBe(true);
 
     // Negative control: no Insert type yet, so its two steps are skipped; Parallel is there. With no
     // checklist nothing is pending, and the Parallel type has its row, so Reconcile parallels is
@@ -142,24 +134,17 @@ test(
     await expect(preview.getByText("6 cards", { exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
-    // Straight on to Fetch, while the opening call is still out.
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
     await setUpNext(page).click();
 
-    // ══ 2. FETCH, reached while the opening call is out ══
+    // ══ 2. FETCH reads the late checklist and adds Inserts; the rail redraws with no reload ══
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
     const fetchHeadline = (text: string) =>
       page.getByRole("paragraph").filter({ hasText: new RegExp(`^${text}$`) });
-    await expect(fetchHeadline("Fetching…")).toBeVisible();
-    await expect(setUpNext(page)).toHaveAttribute("aria-disabled", "true");
-    await openRail("Fetch from marketplaces");
-    await expect(railStep("Reconcile inserts")).toHaveAccessibleName(SKIPPED("Reconcile inserts"));
-
-    // The opening call ends. The arrival it hid is run now, reads the checklist and adds Inserts.
-    hold.release();
     await expect(fetchHeadline("Nothing to fetch")).toBeVisible();
-    // Live, no reload: the rail redraws from the set's types. Reconcile parallels is no longer
-    // checked: the checklist's BASE CARDS RED (and BALLPARK STARS) are pending there now.
+    await openRail("Fetch from marketplaces");
+    // Live: the rail is drawn from the set's types. Reconcile parallels is no longer checked: the
+    // checklist's BASE CARDS RED (and BALLPARK STARS) are pending there now.
     await expect(railStep("Reconcile inserts")).toHaveAccessibleName(NOT_DONE("Reconcile inserts"));
     await expect(railStep("Group Parallels")).toHaveAccessibleName(NOT_DONE("Group Parallels"));
     await expect(railStep("Reconcile parallels")).toHaveAccessibleName(NOT_DONE("Reconcile parallels"));

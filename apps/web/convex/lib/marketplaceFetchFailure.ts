@@ -65,6 +65,19 @@ export const fetchFailureKindValidator = v.union(
 );
 
 /**
+ * NEO-940 — what a fetch LINE (a `marketplaceFetchCache` header) can read as: every kind an adapter
+ * returns, plus `unanswered`, which only the Set Up fetch driver writes (the loopback `fetchLine` call
+ * threw, so the server never answered it; the browser held it in memory before). A superset beside
+ * the table, not a widening of the adapter contract above: `fetchFailureKindValidator` keeps typing
+ * the adapters' `returns`.
+ */
+export const fetchLineFailureKindValidator = v.union(
+  ...fetchFailureKindValidator.members,
+  v.literal("unanswered"),
+);
+export type FetchLineFailureKind = Infer<typeof fetchLineFailureKindValidator>;
+
+/**
  * Returned (optionally) by `fetchBscChecklist` / `fetchSportLotsChecklist`
  * next to `success: false`. Widening those actions' `returns` with an optional
  * field is safe for every caller (none forwards the result into a narrower

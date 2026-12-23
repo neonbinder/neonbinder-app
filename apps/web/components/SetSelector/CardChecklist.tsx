@@ -135,6 +135,7 @@ import {
 import { tallyChecklistTeams } from "@/lib/checklists/checklist-teams-tally";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
+import { SOLO_STREAM_TIMEOUT_MESSAGE } from "../../convex/lib/setUp/sentences";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
 
 type CardChecklistProps = {
@@ -432,21 +433,7 @@ export const soloProgressStep = (
   return quarter >= 1 && quarter <= 3 ? `${quarter * 25}% of cards ready.` : "";
 };
 
-/**
- * NEO-255 — the streamed batch never turned up in full.
- *
- * The auto-keep path commits WITHOUT the operator seeing the cards, so it may
- * only ever commit a batch it has all of. If the subscription has not caught
- * up with the count the action reported, nothing is saved and the operator is
- * told to try again — the one thing that must not happen is committing a
- * partial checklist over a real set. It is also what the two-marketplace
- * dialog shows when its Confirm gives up waiting for the same thing.
- *
- * ROWS only. A batch whose rows all arrived but whose TEAMS did not is not a
- * partial checklist and is not this message — see `TEAMS_LATE_NOTICE`.
- */
-export const SOLO_STREAM_TIMEOUT_MESSAGE =
-  "The fetched cards did not arrive — nothing was saved. Run the sync again.";
+export { SOLO_STREAM_TIMEOUT_MESSAGE };
 
 /**
  * NEO-330 — every card arrived, but some teams did not within the wait.

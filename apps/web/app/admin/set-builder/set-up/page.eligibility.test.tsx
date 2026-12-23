@@ -12,8 +12,16 @@ const state = vi.hoisted(() => ({
   eligibility: undefined as { eligible: boolean; hasRun: boolean; linking?: boolean } | undefined,
   jobs: undefined as Array<{ status: string }> | undefined,
   status: undefined as unknown,
-  fetchOptions: vi.fn(() => Promise.resolve()),
+  /** `setUpFetch.start`, which the server's fetch driver answers (NEO-940); the tab asks no marketplace itself. */
+  start: vi.fn((_options?: unknown) => Promise.resolve()),
   fetchLine: vi.fn((_cacheId: string) => Promise.resolve()),
+  /** The driver's state on the run. */
+  driver: { listsState: "done", asks: 0, settledAsk: 0, retrying: false } as {
+    listsState: string;
+    asks: number;
+    settledAsk: number;
+    retrying: boolean;
+  },
   base: undefined as { _id: string } | undefined,
 }));
 
@@ -28,7 +36,9 @@ vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
 }));
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => state.status,
-  useFetchActions: () => ({ fetchOptions: state.fetchOptions, fetchLine: state.fetchLine }),
+  useFetchActions: () => ({ fetchLine: state.fetchLine }),
+  useFetchDriverState: (_setId: string, enabled: boolean) => (enabled ? state.driver : undefined),
+  useStartFetch: () => state.start,
   useSetUpJobStatuses: () => state.jobs,
   useSetUpEligibility: () => state.eligibility,
 }));
@@ -75,8 +85,10 @@ beforeEach(() => {
   state.jobs = undefined;
   state.status = undefined;
   state.base = undefined;
-  state.fetchOptions.mockClear();
+  state.start.mockReset();
+  state.start.mockImplementation(() => Promise.resolve());
   state.fetchLine.mockClear();
+  state.driver = { listsState: "done", asks: 0, settledAsk: 0, retrying: false };
 });
 
 describe("Set Up page, brand new sets only", () => {
@@ -118,7 +130,7 @@ describe("Set Up page, a set with cards to link (NEO-779)", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Checklist step (linking)" })).toBeTruthy();
     expect(railItem("Checklist, skipped").textContent).toContain("Uses this set's cards");
-    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(state.start).toHaveBeenCalledTimes(1);
   });
 
   it("does not skip the Checklist step on a brand-new set", () => {
@@ -145,37 +157,38 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
     state.eligibility = { eligible: true, hasRun: false };
     const { rerender } = renderWizard();
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
-    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(state.start).toHaveBeenCalledTimes(1);
     rerender(
       <MemoryRouter initialEntries={["/catalog/set-builder/set-up?set=set1"]}>
         <SetUpPage />
       </MemoryRouter>,
     );
-    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(state.start).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a set with a run under way fetching", () => {
     state.eligibility = { eligible: false, hasRun: true };
     renderWizard();
-    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(state.start).toHaveBeenCalledTimes(1);
   });
 
   it("asks nothing before the set's eligibility is known, or for a set that cannot be set up", () => {
     renderWizard();
-    expect(state.fetchOptions).not.toHaveBeenCalled();
+    expect(state.start).not.toHaveBeenCalled();
     cleanup();
     state.eligibility = { eligible: false, hasRun: false };
     renderWizard();
-    expect(state.fetchOptions).not.toHaveBeenCalled();
+    expect(state.start).not.toHaveBeenCalled();
   });
 
-  it("asks for a waiting checklist line while the Checklist step is showing, with no Next pressed", async () => {
+  it("asks the server's driver to fetch while the Checklist step is showing, and asks no line itself", async () => {
     state.eligibility = { eligible: true, hasRun: false };
     state.status = { lines: [{ cacheId: "line1", kind: "checklist", status: "waiting" }] };
     renderWizard();
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
-    await waitFor(() => expect(state.fetchLine).toHaveBeenCalledWith("line1"));
-    expect(state.fetchLine).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    expect(state.start).toHaveBeenCalledTimes(1);
+    expect(state.fetchLine).not.toHaveBeenCalled();
   });
 });
 
@@ -199,7 +212,7 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
-    expect(state.fetchOptions).toHaveBeenCalledTimes(1);
+    expect(state.start).toHaveBeenCalledTimes(1);
   });
 
   it("the door path (open at Fetch, let it settle, go on to Build) reads Build it", async () => {
@@ -209,7 +222,7 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
         <Forward />
       </MemoryRouter>,
     );
-    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(state.start).toHaveBeenCalledTimes(1));
     await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Go to Build" }));
     expect(await screen.findByRole("button", { name: "Build it" })).toBeTruthy();
@@ -217,7 +230,7 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
 
   it("while the ask is still out, Build still reads Link remaining cards", async () => {
     let answer: () => void = () => undefined;
-    state.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)));
+    state.start.mockImplementationOnce(() => new Promise<void>((resolve) => (answer = resolve)));
     render(
       <MemoryRouter initialEntries={[BUILD]}>
         <SetUpPage />
@@ -235,7 +248,7 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
         <SetUpPage />
       </MemoryRouter>,
     );
-    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(state.start).toHaveBeenCalledTimes(1));
     await act(async () => {});
     state.jobs = [{ status: "built" }];
     view.rerender(
@@ -245,7 +258,8 @@ describe("Set Up page, Build after a finished run (NEO-779)", () => {
     );
     const button = await screen.findByRole("button", { name: "Link remaining cards" });
     fireEvent.click(button);
-    await waitFor(() => expect(state.fetchOptions).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(state.start).toHaveBeenCalledTimes(2));
+    expect(state.start).toHaveBeenLastCalledWith({ listsOnly: true });
   });
 });
 

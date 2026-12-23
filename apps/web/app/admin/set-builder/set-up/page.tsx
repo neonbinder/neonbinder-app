@@ -131,7 +131,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     facts.set !== undefined &&
     eligibility !== undefined &&
     (eligibility.eligible || eligibility.hasRun);
-  const fetchDriver = useSetUpFetchDriver({ setId, status: fetchStatus, enabled: mayFetch });
+  const fetchDriver = useSetUpFetchDriver({ setId, enabled: mayFetch });
   // NEO-779: a finished run purges the fetch cache, so Build reads "Build it" only once a marketplace
   // lists ask that started after the run finished has answered (an empty one, "Nothing to fetch",
   // included). The on-open ask counts when this mount found the run already finished; a run seen to

@@ -1,9 +1,7 @@
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
-import { CHECKLIST_SITES, SITE_TO_SIDE } from "@/convex/lib/marketplacePause";
-import { slotIds, type PlatformSide } from "@/convex/platformSlots";
-import { variantTypeKind } from "@/convex/variantRole";
+import { baseIsMapped, setUpTitle, variantTypeOfKind } from "@/convex/lib/setUpFacts";
 import { DRILL_LEVELS, serializeDrillPath } from "@/components/SetSelector/useDrillUrlState";
 
 /**
@@ -54,31 +52,9 @@ export function setBuilderPath(chain: ReadonlyArray<{ level: string; _id: string
   return path.length === 0 ? "/catalog/set-builder" : `/catalog/set-builder?${serializeDrillPath(path).toString()}`;
 }
 
-/** "Set up 2026 Bowman Chrome": the year, unless the set's own name already opens with it. */
-export function setUpTitle(year: string | null, setName: string): string {
-  const name = setName.trim();
-  const y = year?.trim() ?? "";
-  const opensWithYear = y !== "" && (name === y || name.startsWith(`${y} `));
-  const parts = [opensWithYear ? "" : y, name].filter((p) => p !== "");
-  return parts.length > 0 ? `Set up ${parts.join(" ")}` : "Set up this set";
-}
-
-/**
- * NEO-681 — "the Base has been mapped": a slot id on EVERY marketplace side
- * that is not paused (Jason, 2026-11-26: "if a platform is paused it doesn't
- * count in that rule"). Every side paused: not mapped. `paused` is
- * `marketplacePause.getPausedPlatforms` (site keys); undefined while loading.
- * Not production's `baseHasMapping`, which SetSelector keeps as it is.
- */
-export function baseIsMapped(base: SetRow | undefined, paused: ReadonlyArray<string> | undefined): boolean {
-  if (!base || !paused) return false;
-  const sides: PlatformSide[] = [];
-  for (const site of CHECKLIST_SITES) {
-    const side = SITE_TO_SIDE[site];
-    if (side !== undefined && !paused.includes(site)) sides.push(side);
-  }
-  return sides.length > 0 && sides.every((side) => slotIds(base, side).length > 0);
-}
+// The title and the Base-mapped rule moved to `convex/lib/setUpFacts` (NEO-940): the server's
+// `setUpStatus.forSet` reads the same definitions. Re-exported so the wizard keeps one import.
+export { baseIsMapped, setUpTitle };
 
 export function useSetUpFacts(setId: Id<"selectorOptions">): SetUpFacts {
   const set = useQuery(api.selectorOptions.getSelectorOptionById, { id: setId });
@@ -88,7 +64,7 @@ export function useSetUpFacts(setId: Id<"selectorOptions">): SetUpFacts {
 
   const year = chain?.find((row) => row.level === "year")?.value ?? null;
   const setName = chain?.find((row) => row.level === "setName")?.value ?? "";
-  const ofKind = (kind: "base" | "insert" | "parallel") => types?.find((row) => variantTypeKind(row) === kind);
+  const ofKind = (kind: "base" | "insert" | "parallel") => variantTypeOfKind(types, kind);
   const base = ofKind("base");
 
   return {

@@ -130,3 +130,5 @@
 - [Machine callers: public functions under a minted JWT](machine-callers-run-public-functions-under-a-minted-jwt.md) — *As variants skip requireAdmin; MCP/key/OAuth callers loop back with a Clerk-minted JWT
 - [Smart binder suggestion rules](smart-binder-suggestion-rules.md) — parallels hidden only for display; copies setting default off on every surface; boxed copies could fit
 - [Chip rules: birth vs saved cards](chip-rules-birth-vs-saved-cards.md) — birth-only chip rules need a re-check hook + backfill; isTeamCardShape also keys matching
+- [Set Up stage rules live in components](set-up-stage-rules-live-in-components.md) — Base/Reconcile/Group/Match Cards seeds+reducers, fetch/build drivers in tsx; port to convex/lib first
+- [Browser runner to server executor](browser-runner-to-server-executor.md) — bookkeeping internal, work over loopback as actor; legacy rows; kick for lost wake-ups; no @/ or tsx imports
