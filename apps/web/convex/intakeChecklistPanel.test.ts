@@ -15,6 +15,7 @@ import {
   PANEL_COUNT_LINES,
   PANEL_PAGE_CHECKLISTS,
   PANEL_PAGE_SCAN,
+  PANEL_PINNED_PAGE_LINES,
 } from "./intakeChecklistPanel";
 
 const modules = (import.meta as unknown as {
@@ -405,6 +406,65 @@ describe("a box run's checklists in stock", () => {
     expect(await listed(w, runId)).toEqual(ids(w.fx.baseId, w.fx.goldId));
   });
 
+  test("a pinned page grown past its lines asks to be split, and the halves hold it all", async () => {
+    const w = await world();
+    await w.copy(w.fx.gooden1, w.boxId);
+    await w.copy(w.fx.futureStar, w.boxId);
+    await w.copy(w.fx.gold1, w.boxId);
+    await w.copy(w.fbCard, w.boxId);
+    const runId = await w.run({ scope: { kind: "any" } });
+    type Opts = ReturnType<typeof first> & { endCursor?: string };
+    const read = (paginationOpts: Opts) =>
+      w.me.query(api.intakeChecklistPanel.stockChecklists, { runId, paginationOpts });
+    const before = await read(first());
+    expect(before.isDone).toBe(true);
+    const pinned = { ...first(), endCursor: before.continueCursor };
+    // Every checklist grows past the lines counted for one.
+    for (const cardId of [w.fx.gooden1, w.fx.futureStar, w.fx.gold1, w.fbCard]) {
+      await w.t.run(async (ctx) => {
+        const line = (await ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ME.subject).eq("cardId", cardId))
+          .first())!;
+        const { _id, _creationTime, ...fields } = line;
+        void _id;
+        void _creationTime;
+        for (let i = 0; i < PANEL_COUNT_LINES + 1; i++) await ctx.db.insert("collectionCopies", fields);
+      });
+    }
+    expect(4 * (PANEL_COUNT_LINES + 1)).toBeGreaterThan(PANEL_PINNED_PAGE_LINES);
+    const grown = await read(pinned);
+    expect(grown.pageStatus).toBe("SplitRequired");
+    expect(grown.continueCursor).toBe(before.continueCursor);
+    const halves = [
+      await read({ ...first(), endCursor: grown.splitCursor! }),
+      await read({ numItems: 100, cursor: grown.splitCursor!, endCursor: grown.continueCursor }),
+    ];
+    const seen = halves.flatMap((h) => h.page.map((c) => c.variant._id));
+    for (const half of halves) expect(half.pageStatus).not.toBe("SplitRequired");
+    expect(seen.sort()).toEqual(ids(w.fx.baseId, w.fx.futureStarsId, w.fx.goldId, w.fbBase));
+  });
+
+  test("one checklist read again on its own, after a save", async () => {
+    const w = await world();
+    const line = await w.copy(w.fx.gooden1, w.boxId, 2);
+    await w.copy(w.fx.strawberry2, w.box2Id);
+    const runId = await w.run({ scope: rowScope(w.fx.setId) });
+    const one = (variantId: string) =>
+      w.me.query(api.intakeChecklistPanel.stockChecklist, { runId, variantId });
+    const { items } = await checklists(w, runId);
+    expect(await one(w.fx.baseId)).toEqual({ state: "ok", entry: items[0] });
+    expect((await one(w.fx.baseId)).entry).toMatchObject({ cards: 2, copies: 3 });
+    // Outside the pick, not a row, or nothing boxed left.
+    expect(await one(w.fbBase)).toEqual({ state: "ok", entry: null });
+    expect(await one("nonsense")).toEqual({ state: "ok", entry: null });
+    await w.t.run(async (ctx) => {
+      await ctx.db.delete(line);
+    });
+    expect((await one(w.fx.baseId)).entry).toMatchObject({ cards: 1, copies: 1 });
+    expect(await one(w.fx.futureStarsId)).toEqual({ state: "ok", entry: null });
+  });
+
   test("many checklists outside the pick come back as empty pages, not one big read", async () => {
     const w = await world();
     for (let i = 0; i < PANEL_PAGE_SCAN + PANEL_PAGE_CHECKLISTS; i++) {
@@ -480,6 +540,44 @@ describe("one checklist's cards in stock", () => {
     for (const outside of [w.fx.baseId, w.fx.goldId, w.fbBase, "nope" as Id<"selectorOptions">]) {
       expect(await section(w, runId, outside)).toMatchObject({ items: [], state: "ok" });
     }
+  });
+});
+
+describe("one card read again on its own", () => {
+  test("a box card as its section lists it, and null once nothing of it is boxed", async () => {
+    const w = await world();
+    const line = await w.copy(w.fx.gooden1, w.boxId, 1);
+    await w.copy(w.fx.gooden1, w.box2Id, 4);
+    await w.copy(w.fx.gooden1, w.binderId, 9);
+    const runId = await w.run({ scope: rowScope(w.fx.setId) });
+    const one = (cardId: string) => w.me.query(api.intakeChecklistPanel.stockCard, { runId, cardId });
+    const { items } = await section(w, runId, w.fx.baseId);
+    expect(await one(w.fx.gooden1)).toEqual({ state: "ok", row: items[0] });
+    expect(items[0].copies[0]._id).toBe(line);
+    expect(await one(w.fbCard)).toEqual({ state: "ok", row: null });
+    expect(await one("nonsense")).toEqual({ state: "ok", row: null });
+    expect(await one(w.fx.strawberry2)).toEqual({ state: "ok", row: null });
+  });
+
+  test("a binder pair as the saved list gives it", async () => {
+    const w = await world();
+    const runId = await w.run({ scope: { kind: "any" }, homeId: w.binderId });
+    const line = await w.copy(w.fx.gooden1, w.binderId, 2);
+    const saved = await w.match(runId, { cardId: w.fx.gooden1, savedAt: 1, savedCopyId: line });
+    const open = await w.match(runId, { cardId: w.fx.strawberry2 });
+    const pairOf = (matchId: Id<"intakeMatches">) => w.t.run(async (ctx) => (await ctx.db.get(matchId))!.pairId);
+    const one = async (matchId: Id<"intakeMatches">) =>
+      w.me.query(api.intakeChecklistPanel.savedRunCard, { runId, pairId: await pairOf(matchId) });
+    const { items } = await drain((paginationOpts) =>
+      w.me.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts }),
+    );
+    expect(await one(saved)).toEqual({ state: "ok", row: items[0] });
+    expect(await one(open)).toEqual({ state: "ok", row: null });
+    // Another run of mine does not answer for this pair.
+    const other = await w.run({ scope: { kind: "any" }, homeId: w.binderId });
+    expect(
+      await w.me.query(api.intakeChecklistPanel.savedRunCard, { runId: other, pairId: await pairOf(saved) }),
+    ).toEqual({ state: "ok", row: null });
   });
 });
 

@@ -92,7 +92,7 @@ import {
 } from "./lib/catalogView";
 import { MAX_SET_VARIANTS, hiddenAsEmpty, walkSetVariants } from "./collectionCatalog";
 import { detachPhotos, reattachPhotos } from "./copyPhotos";
-import { syncMatchReference } from "./matchReferences";
+import { referenceEnded, syncMatchReference } from "./matchReferences";
 import {
   collectionCopyConditionValidator,
   collectionCopyGradingValidator,
@@ -1018,12 +1018,13 @@ export async function applyCopyChanges(
   await moveTally(ctx, ownerId, { copies, lines, cards });
   // NEO-939 — a photographed line that left a card (removed, sold away, filed
   // onto another card) takes its reference scan with it. A move between homes
-  // or a quantity change (both sides) changes no reference.
+  // or a quantity change (both sides) changes no reference, and a removal by
+  // hand has ended its own already (`detachPhotos`, `dropPhotos`).
   const left = new Set<Id<"collectionCopies">>();
   for (const change of changes) {
     if (change.photographedCopyId && (!change.before || !change.after)) left.add(change.photographedCopyId);
   }
-  for (const copyId of left) await syncMatchReference(ctx, copyId);
+  for (const copyId of left) if (!referenceEnded(ctx, copyId)) await syncMatchReference(ctx, copyId);
   await moveCounts(ctx, ownerId, changes);
   // NEO-815: a box's section rows (the big-box desk's per-row, per-variant counts).
   await moveSections(ctx, ownerId, changes);

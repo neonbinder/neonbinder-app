@@ -3293,6 +3293,9 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.readKey).toBe("1");
     expect(await t.query(api.intakeRuns.getIntakeRun, { runId })).toBeNull();
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
+    // NEO-939: the same list read as rows and then cards.
+    expect(await t.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    expect(await t.query(api.intakeRuns.intakeMatchCards, { homeId, cardIds: [cardId] })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);
     expect(await t.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
     expect(await t.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
@@ -6561,6 +6564,7 @@ describe("NEO-939: reference scans are the admins' to see and stop; the rest is 
   // The hooks' tails, the byte readers and the backfill take ids or storage keys: never a client's.
   test.each([
     ["matchReferences.ts", "followMatchReferenceMoves", "internalMutation"],
+    ["matchReferences.ts", "queueMatchReferenceBorders", "internalMutation"],
     ["matchReferences.ts", "borderTarget", "internalQuery"],
     ["matchReferences.ts", "saveBorder", "internalMutation"],
     ["matchReferences.ts", "backfillMatchReferencesPage", "internalMutation"],
@@ -6632,5 +6636,32 @@ describe("NEO-939: the wide run's panels are signed-in, and answer a stranger wi
     ).toEqual(gone);
     expect(await t.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts })).toEqual(gone);
     expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts })).toEqual(gone);
+    // A later page skips the home read, never the caller's own run.
+    const later = { numItems: 10, cursor: "x" };
+    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts: later })).toEqual(gone);
+    // The one-item refreshes.
+    expect(await t.query(api.intakeChecklistPanel.stockChecklist, { runId, variantId: "x" })).toEqual({
+      state: "gone",
+      entry: null,
+    });
+    expect(await t.query(api.intakeChecklistPanel.stockCard, { runId, cardId: "x" })).toEqual({
+      state: "gone",
+      row: null,
+    });
+    const pairId = await t.run((ctx) =>
+      ctx.db.insert("placeholderPairs", {
+        jobId: "job-y",
+        userId: "someone",
+        frontIndex: 0,
+        backIndex: 1,
+        confidence: "side-only",
+        mechanism: "manual",
+        score: 0,
+      }),
+    );
+    expect(await t.query(api.intakeChecklistPanel.savedRunCard, { runId, pairId })).toEqual({
+      state: "gone",
+      row: null,
+    });
   });
 });

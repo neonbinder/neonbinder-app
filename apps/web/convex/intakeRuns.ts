@@ -58,6 +58,14 @@
  * (`queueRunIntakeChecks`), a chunk a transaction. A changed photo withdraws
  * what its check read and it is checked again.
  *
+ * A check writes one row and flags the repeats of the two cards it touched
+ * itself (`intakeIdentify.reflagRepeats`); so does the collector's card pick.
+ * Neither queues a sync, so neither writes the run.
+ *
+ * A wide run is read in two parts, so a finished check re-reads little and the
+ * reads stay inside a query's limits: `listIntakeMatchRows` (the rows) and
+ * `intakeMatchCards` (their cards, a batch of ids at a time).
+ *
  * Not here yet: the common-price prompt (NEO-378).
  */
 
@@ -100,6 +108,7 @@ import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./us
 import {
   intakeBulkGroup,
   intakeNamesFor,
+  intakeShownCheckState,
   matchIntakePair,
   normalizeIntakeCardNumber,
   type IntakeCandidate,
@@ -110,7 +119,10 @@ import {
   invalidateIntakeChecks,
   lookWiderIntakeCheck,
   queueIntakeChecks,
+  reflagCardRepeats,
+  reflagRepeats,
   retryIntakeCheck,
+  writeRepeatFlags,
 } from "./intakeIdentify";
 import { isWideCheck, pairCheckOf, versionLabel } from "./intakeIdentifyReads";
 import { CatalogReader, setLabel } from "./lib/catalogView";
@@ -145,6 +157,17 @@ const MAX_PICK_DEPTH = 16;
 /** The levels whose rows hold cards. */
 const CHECKLIST_LEVELS = new Set<Doc<"selectorOptions">["level"]>(["variantType", "insert", "parallel"]);
 const ANY_SPORT_TITLE = "Any sport";
+
+/** NEO-939 — cards one `intakeMatchCards` call describes, at most. */
+export const INTAKE_MATCH_CARDS_MAX = 100;
+
+/**
+ * NEO-939 — how often the collector's own answers move a run's
+ * `lastActivityAt`. The lists beside a run read the run, so a write on every
+ * save would read them all again. Its readers (the recent runs list and the
+ * dashboard's hopper) show it to the minute at finest.
+ */
+export const INTAKE_ACTIVITY_TOUCH_MS = 60_000;
 
 /**
  * Match rows the settle check reads. A larger run is not checked on each
@@ -188,18 +211,31 @@ export async function kickListingIfRunSettled(ctx: MutationCtx, run: Doc<"intake
   if (!job || !JOB_DONE.has(job.status)) return false;
   // Only "Done adding photos" counts: never the idle sweep, never a run left open.
   if (job.streamClosedBy !== "user") return false;
-  const rows = await ctx.db
+  // Newest first, where an unanswered pair is likeliest: the walk ends at the
+  // first row that holds the run open.
+  const rows = ctx.db
     .query("intakeMatches")
     .withIndex("by_run", (q) => q.eq("runId", run._id))
-    .take(INTAKE_SETTLE_SCAN + 1);
-  if (rows.length === 0 || rows.length > INTAKE_SETTLE_SCAN) return false;
-  // NEO-939: a pair still being checked is not answered.
-  if (rows.some((row) => row.checkState === "pending")) return false;
-  if (rows.some((row) => row.savedAt === undefined && !row.setAside)) return false;
-  if (!rows.some((row) => row.savedAt !== undefined)) return false;
-  if (rows.some((row) => row.photos === "pending")) return false;
+    .order("desc");
+  let read = 0;
+  let saved = false;
+  for await (const row of rows) {
+    if (++read > INTAKE_SETTLE_SCAN) return false;
+    // NEO-939: a pair still being checked is not answered.
+    if (row.checkState === "pending") return false;
+    if (row.savedAt === undefined && !row.setAside) return false;
+    if (row.photos === "pending") return false;
+    if (row.savedAt !== undefined) saved = true;
+  }
+  if (!saved) return false;
   await kickOwnerDrains(ctx, run.userId);
   return true;
+}
+
+/** The collector did something with the run (`INTAKE_ACTIVITY_TOUCH_MS`). */
+async function touchRun(ctx: MutationCtx, run: Doc<"intakeRuns">): Promise<void> {
+  const now = Date.now();
+  if (now - run.lastActivityAt >= INTAKE_ACTIVITY_TOUCH_MS) await ctx.db.patch(run._id, { lastActivityAt: now });
 }
 
 async function ownedRun(
@@ -329,19 +365,19 @@ export async function intakeScopeTitle(ctx: QueryCtx, scope: Scope): Promise<str
 }
 
 /**
- * NEO-939 — where "Look in all" looks from `scope`: the pick's sport, or "Any
- * sport" from a whole sport. Null from "Any sport": nothing is wider.
+ * NEO-939 — where "Look in all" looks: the sport of a pick narrower than one,
+ * for a pair whose card was not found inside it. Null otherwise; nothing looks
+ * wider than a sport.
  */
 async function widerThan(
   reader: CatalogReader,
   scope: Scope,
-): Promise<{ scope: Scope; title: string; anySport: boolean } | null> {
-  if (scope.kind === "any") return null;
+  versionReason: Doc<"intakeMatches">["versionReason"],
+): Promise<{ scope: Scope; title: string } | null> {
+  if (versionReason !== "notFound" || scope.kind === "any") return null;
   const sport = (await reader.chain(scope.rowId))?.get("sport");
-  if (!sport || sport._id === scope.rowId) {
-    return { scope: { kind: "any" }, title: ANY_SPORT_TITLE, anySport: true };
-  }
-  return { scope: { kind: "row", rowId: sport._id }, title: sport.value, anySport: false };
+  if (!sport || sport._id === scope.rowId) return null;
+  return { scope: { kind: "row", rowId: sport._id }, title: sport.value };
 }
 
 /** NEO-939 — the set selector's ids down to a picked row, so `?run=` can reopen it. */
@@ -647,7 +683,9 @@ export function isOpenMatchedRow(
  * `matched` answer this writes nothing and returns `{ choose: n }`; "keep"
  * leaves those matches as they are (the new set applies to new scans), "again"
  * matches them in the new set too. Saved, set-aside and hand-picked pairs are
- * never re-matched either way.
+ * never re-matched either way. NEO-939: going from a wide pick to one
+ * checklist, the pairs not matched again drop the wide check's verdict, so each
+ * is saved in bulk by its `band`.
  */
 export const setIntakeRunVariant = mutation({
   args: {
@@ -687,21 +725,31 @@ export const setIntakeRunVariant = mutation({
     });
     // NEO-939: whether a wide pick is on either side, so checks must be redone.
     const wide = run.scope !== undefined || pick.scope !== undefined;
+    // Into one checklist from a wide pick: what is kept drops the wide verdict.
+    const narrowed = wide && pick.variantId !== undefined;
     // The variant is not part of a row's readKey (NEO-795), so clear the keys of
     // the rows that match again: every unmatched one, and the matched ones too
     // when the collector asked for it. Clearing makes the sync match them afresh.
     for (const row of rows) {
-      if (row.savedAt !== undefined || row.setAside) continue;
-      const redo = !row.byUser && (row.cardId === undefined || args.matched === "again");
+      if (row.savedAt !== undefined) continue;
+      const redo = !row.setAside && !row.byUser && (row.cardId === undefined || args.matched === "again");
       if (!redo) {
         if (!wide) continue;
+        // A set-aside pair is not matched again, so if brought back it is a kept one.
+        const verdict =
+          narrowed &&
+          [row.versionBand, row.versionReason, row.decidedBy, row.groupKey].some((x) => x !== undefined);
         // A pair's own "Look in all" goes with the old pick, and a match kept
         // into a wide run is not checked again for it.
-        const keptForWide = pick.scope !== undefined && !row.byUser;
-        if (keptForWide || row.scope !== undefined) {
+        const keptForWide = pick.scope !== undefined && !row.byUser && !row.setAside;
+        const looked = row.scope !== undefined && !row.setAside;
+        if (keptForWide || looked || verdict) {
           await ctx.db.patch(row._id, {
-            scope: undefined,
+            ...(looked || keptForWide ? { scope: undefined } : {}),
             ...(keptForWide ? { checkState: "done" as const } : {}),
+            ...(verdict
+              ? { versionBand: undefined, versionReason: undefined, decidedBy: undefined, groupKey: undefined }
+              : {}),
           });
         }
         continue;
@@ -773,7 +821,8 @@ const cardSummaryValidator = v.object({
   variation: v.optional(v.string()),
 });
 
-const matchRowValidator = v.object({
+/** What a match row says of itself, whichever way it is listed. */
+const matchStateFields = {
   _id: v.id("intakeMatches"),
   pairId: v.id("placeholderPairs"),
   frontIndex: v.number(),
@@ -782,12 +831,8 @@ const matchRowValidator = v.object({
   confidence: v.number(),
   band: intakeBandValidator,
   reason: intakeReasonValidator,
-  candidates: v.array(cardSummaryValidator),
-  variations: v.array(cardSummaryValidator),
   byUser: v.optional(v.boolean()),
   repeatOfPairId: v.optional(v.id("placeholderPairs")),
-  /** The proposed card, whatever list it came from. */
-  card: v.union(cardSummaryValidator, v.null()),
   /** NEO-382 — the collector called this repeat a second copy. */
   repeatIsSecondCopy: v.optional(v.boolean()),
   /** NEO-382 — set aside ("Reject card"); not saved, not counted. */
@@ -801,8 +846,6 @@ const matchRowValidator = v.object({
   photoFailure: v.optional(intakePhotoFailureValidator),
   /** True while Try again can still help a failed row. */
   photoCanRetry: v.optional(v.boolean()),
-  /** Copies of the proposed card already in the run's home ("You have N here"). */
-  haveHere: v.number(),
   /** NEO-481 — this tile's own price (box runs), cents; absent = the run's default. */
   minPriceCents: v.optional(v.number()),
   /**
@@ -814,7 +857,7 @@ const matchRowValidator = v.object({
   savedHomeName: v.optional(v.string()),
   /** NEO-939 — the serial number the save puts on the copy; "" once cleared. */
   serialNumber: v.optional(v.string()),
-  /** NEO-939 — "pending" while the pair is being read or checked. */
+  /** NEO-939 — "pending" while the pair is being read or checked, or waiting to be. */
   checkState: v.optional(intakeCheckStateValidator),
   /** NEO-939 — a wide run's answer, why, and what settled it. */
   versionBand: v.optional(intakeVersionBandValidator),
@@ -824,11 +867,24 @@ const matchRowValidator = v.object({
   groupKey: v.optional(v.string()),
   /** NEO-939 — which bulk save takes this pair (`intakeBulkGroup`). */
   bulkGroup: v.optional(v.union(v.literal("matched"), v.literal("likelyBase"))),
+  /**
+   * NEO-939, wide runs — where "Look in all" would look for a pair whose card
+   * was not found. `anySport` is always false: it stops at the sport.
+   */
+  lookWider: v.optional(v.object({ title: v.string(), anySport: v.boolean() })),
+};
+
+const matchRowValidator = v.object({
+  ...matchStateFields,
+  candidates: v.array(cardSummaryValidator),
+  variations: v.array(cardSummaryValidator),
+  /** The proposed card, whatever list it came from. */
+  card: v.union(cardSummaryValidator, v.null()),
+  /** Copies of the proposed card already in the run's home ("You have N here"). */
+  haveHere: v.number(),
   /** NEO-939, wide runs — the proposed card's checklist and its title. */
   checklistId: v.optional(v.id("selectorOptions")),
   cardTitle: v.optional(v.string()),
-  /** NEO-939, wide runs — where "Look in all" would look for this pair. */
-  lookWider: v.optional(v.object({ title: v.string(), anySport: v.boolean() })),
 });
 
 /**
@@ -854,9 +910,92 @@ async function photoStateOf(
   return madeUp ? { photos: "attached" } : { photos, photoFailure, photoCanRetry: canRetry };
 }
 
+/** The run's match rows in scan order. */
+async function runMatchRows(ctx: QueryCtx, runId: Id<"intakeRuns">): Promise<Doc<"intakeMatches">[]> {
+  const rows = await ctx.db
+    .query("intakeMatches")
+    .withIndex("by_run", (q) => q.eq("runId", runId))
+    .collect();
+  return rows.sort((a, b) => a.frontIndex - b.frontIndex);
+}
+
+/** `matchStateFields` for each row of one run. */
+function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
+  const wideRun = run.variantId === undefined && run.scope !== undefined;
+  const reader = new CatalogReader(ctx);
+  const wider = new Map<string, Awaited<ReturnType<typeof widerThan>>>();
+  const lookWiderOf = async (row: Doc<"intakeMatches">) => {
+    if (!wideRun || row.savedAt !== undefined || row.setAside || row.byUser) return {};
+    const scope = row.scope ?? run.scope;
+    if (!scope || row.versionReason !== "notFound") return {};
+    const key = scope.kind === "any" ? "any" : scope.rowId;
+    if (!wider.has(key)) wider.set(key, await widerThan(reader, scope, row.versionReason));
+    const next = wider.get(key);
+    return next ? { lookWider: { title: next.title, anySport: false } } : {};
+  };
+  const homeNames = new Map<string, string | null>();
+  const savedHomeName = async (id: Id<"collectionContainers">) => {
+    if (!homeNames.has(id)) homeNames.set(id, (await ctx.db.get(id))?.name ?? null);
+    return homeNames.get(id) ?? undefined;
+  };
+  return async (row: Doc<"intakeMatches">) => {
+    const checkState = intakeShownCheckState(row, wideRun);
+    return {
+      _id: row._id,
+      pairId: row.pairId,
+      frontIndex: row.frontIndex,
+      backIndex: row.backIndex,
+      cardId: row.cardId,
+      confidence: row.confidence,
+      band: row.band,
+      reason: row.reason,
+      byUser: row.byUser,
+      repeatOfPairId: row.repeatOfPairId,
+      repeatIsSecondCopy: row.repeatIsSecondCopy,
+      setAside: row.setAside,
+      savedCopyId: row.savedCopyId,
+      savedQuantity: row.savedQuantity,
+      savedAt: row.savedAt,
+      ...(await photoStateOf(ctx, row)),
+      minPriceCents: row.minPriceCents,
+      ...(row.savedHomeId
+        ? { savedHomeId: row.savedHomeId, savedHomeName: await savedHomeName(row.savedHomeId) }
+        : {}),
+      serialNumber: row.serialNumber,
+      checkState,
+      versionBand: row.versionBand,
+      versionReason: row.versionReason,
+      decidedBy: row.decidedBy,
+      groupKey: row.groupKey,
+      bulkGroup: intakeBulkGroup({ ...row, checkState }) ?? undefined,
+      ...(await lookWiderOf(row)),
+    };
+  };
+}
+
+function cardSummaryOf(c: Doc<"cardChecklist">) {
+  return { _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation };
+}
+
+/** Copies of a card the collector has in one home. */
+async function copiesInHome(
+  ctx: QueryCtx,
+  userId: string,
+  homeId: Id<"collectionContainers">,
+  cardId: Id<"cardChecklist">,
+): Promise<number> {
+  const copies = await ctx.db
+    .query("collectionCopies")
+    .withIndex("by_owner_and_card", (q) => q.eq("ownerId", userId).eq("cardId", cardId))
+    .collect();
+  return copies.filter((c) => c.homeId === homeId).reduce((sum, c) => sum + c.quantity, 0);
+}
+
 /**
  * The run's matches, in scan order, with the cards they name. Empty when the
- * run is not the caller's.
+ * run is not the caller's. For a single-checklist run; a wide run of many sets
+ * reads `listIntakeMatchRows` and `intakeMatchCards` instead, as this one
+ * would not stay inside a query's limits.
  */
 export const listIntakeMatches = query({
   args: { runId: v.id("intakeRuns") },
@@ -866,11 +1005,7 @@ export const listIntakeMatches = query({
     if (!userId) return [];
     const run = await ownedRun(ctx, args.runId, userId);
     if (!run) return [];
-    const rows = await ctx.db
-      .query("intakeMatches")
-      .withIndex("by_run", (q) => q.eq("runId", run._id))
-      .collect();
-    rows.sort((a, b) => a.frontIndex - b.frontIndex);
+    const rows = await runMatchRows(ctx, run._id);
 
     const cardCache = new Map<string, Doc<"cardChecklist"> | null>();
     const cardDoc = async (id: Id<"cardChecklist">) => {
@@ -879,11 +1014,9 @@ export const listIntakeMatches = query({
     };
     const card = async (id: Id<"cardChecklist">) => {
       const c = await cardDoc(id);
-      return c
-        ? { _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation }
-        : null;
+      return c ? cardSummaryOf(c) : null;
     };
-    // NEO-939: titles and "Look in all", for a wide run only.
+    // NEO-939: titles, for a wide run only.
     const wideRun = run.variantId === undefined && run.scope !== undefined;
     const reader = new CatalogReader(ctx);
     const titles = new Map<Id<"selectorOptions">, string | undefined>();
@@ -891,36 +1024,14 @@ export const listIntakeMatches = query({
       if (!titles.has(rowId)) titles.set(rowId, await rowTitle(reader, rowId));
       return titles.get(rowId);
     };
-    const wider = new Map<string, Awaited<ReturnType<typeof widerThan>>>();
-    const widerOf = async (scope: Scope) => {
-      const key = scope.kind === "any" ? "any" : scope.rowId;
-      if (!wider.has(key)) wider.set(key, await widerThan(reader, scope));
-      return wider.get(key);
-    };
     const wideFields = async (row: Doc<"intakeMatches">) => {
       if (!wideRun) return {};
       const checklistId = row.cardId ? (await cardDoc(row.cardId))?.selectorOptionId : undefined;
       const cardTitle = checklistId ? await titleOf(checklistId) : undefined;
-      const open = row.savedAt === undefined && !row.setAside && !row.byUser;
-      const scope = row.scope ?? run.scope;
-      const next = open && scope ? await widerOf(scope) : null;
       return {
         ...(checklistId ? { checklistId } : {}),
         ...(cardTitle !== undefined ? { cardTitle } : {}),
-        ...(next ? { lookWider: { title: next.title, anySport: next.anySport } } : {}),
       };
-    };
-    // A wide pair with no check yet is one the queue has not reached: it reads
-    // as being checked, never as "No match".
-    const checkStateOf = (row: Doc<"intakeMatches">) => {
-      const waiting =
-        wideRun &&
-        row.checkState === undefined &&
-        row.versionBand === undefined &&
-        row.savedAt === undefined &&
-        !row.setAside &&
-        !row.byUser;
-      return waiting ? ("pending" as const) : row.checkState;
     };
     const many = async (ids: Id<"cardChecklist">[]) => {
       const out = [];
@@ -930,61 +1041,100 @@ export const listIntakeMatches = query({
       }
       return out;
     };
-    const homeNames = new Map<string, string | null>();
-    const savedHomeName = async (id: Id<"collectionContainers">) => {
-      if (!homeNames.has(id)) homeNames.set(id, (await ctx.db.get(id))?.name ?? null);
-      return homeNames.get(id) ?? undefined;
-    };
     const haveCache = new Map<string, number>();
     const haveHere = async (cardId: Id<"cardChecklist">) => {
       const hit = haveCache.get(cardId);
       if (hit !== undefined) return hit;
-      const copies = await ctx.db
-        .query("collectionCopies")
-        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", userId).eq("cardId", cardId))
-        .collect();
-      const n = copies
-        .filter((c) => c.homeId === run.homeId)
-        .reduce((sum, c) => sum + c.quantity, 0);
+      const n = await copiesInHome(ctx, userId, run.homeId, cardId);
       haveCache.set(cardId, n);
       return n;
     };
 
+    const stateOf = matchStateReader(ctx, run);
     const out = [];
     for (const row of rows) {
       out.push({
-        _id: row._id,
-        pairId: row.pairId,
-        frontIndex: row.frontIndex,
-        backIndex: row.backIndex,
-        cardId: row.cardId,
-        confidence: row.confidence,
-        band: row.band,
-        reason: row.reason,
+        ...(await stateOf(row)),
         candidates: await many(row.candidates),
         variations: await many(row.variations),
-        byUser: row.byUser,
-        repeatOfPairId: row.repeatOfPairId,
         card: row.cardId ? await card(row.cardId) : null,
-        repeatIsSecondCopy: row.repeatIsSecondCopy,
-        setAside: row.setAside,
-        savedCopyId: row.savedCopyId,
-        savedQuantity: row.savedQuantity,
-        savedAt: row.savedAt,
-        ...(await photoStateOf(ctx, row)),
         haveHere: row.cardId ? await haveHere(row.cardId) : 0,
-        minPriceCents: row.minPriceCents,
-        ...(row.savedHomeId
-          ? { savedHomeId: row.savedHomeId, savedHomeName: await savedHomeName(row.savedHomeId) }
-          : {}),
-        serialNumber: row.serialNumber,
-        checkState: checkStateOf(row),
-        versionBand: row.versionBand,
-        versionReason: row.versionReason,
-        decidedBy: row.decidedBy,
-        groupKey: row.groupKey,
-        bulkGroup: intakeBulkGroup(row) ?? undefined,
         ...(await wideFields(row)),
+      });
+    }
+    return out;
+  },
+});
+
+/**
+ * NEO-939 — the run's matches, in scan order, naming their cards by id only:
+ * what a screen subscribes to on a wide run. `intakeMatchCards` describes the
+ * ids. Empty when the run is not the caller's.
+ */
+export const listIntakeMatchRows = query({
+  args: { runId: v.id("intakeRuns") },
+  returns: v.array(
+    v.object({
+      ...matchStateFields,
+      candidateIds: v.array(v.id("cardChecklist")),
+      variationIds: v.array(v.id("cardChecklist")),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return [];
+    const run = await ownedRun(ctx, args.runId, userId);
+    if (!run) return [];
+    const stateOf = matchStateReader(ctx, run);
+    const out = [];
+    for (const row of await runMatchRows(ctx, run._id)) {
+      out.push({
+        ...(await stateOf(row)),
+        candidateIds: row.candidates,
+        variationIds: row.variations,
+      });
+    }
+    return out;
+  },
+});
+
+/**
+ * NEO-939 — the cards a run's rows name: each one's number and name, its
+ * checklist and title, and how many of it the caller has in `homeId` (the
+ * run's home). Takes ids and not the run, so a new scan or a check reads none
+ * of it again. A card that is gone is left out; signed out gets nothing.
+ */
+export const intakeMatchCards = query({
+  args: { homeId: v.id("collectionContainers"), cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.array(
+    v.object({
+      ...cardSummaryValidator.fields,
+      checklistId: v.id("selectorOptions"),
+      title: v.optional(v.string()),
+      haveHere: v.number(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return [];
+    if (args.cardIds.length > INTAKE_MATCH_CARDS_MAX) {
+      refuse(COLLECTION_ERRORS.limit, `Ask for at most ${INTAKE_MATCH_CARDS_MAX} cards at once.`);
+    }
+    const reader = new CatalogReader(ctx);
+    const titles = new Map<Id<"selectorOptions">, string | undefined>();
+    const out = [];
+    for (const cardId of new Set(args.cardIds)) {
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      const checklistId = card.selectorOptionId;
+      if (!titles.has(checklistId)) titles.set(checklistId, await rowTitle(reader, checklistId));
+      const title = titles.get(checklistId);
+      out.push({
+        ...cardSummaryOf(card),
+        checklistId,
+        ...(title !== undefined ? { title } : {}),
+        // Only the caller's own copies are counted, whatever home is named.
+        haveHere: await copiesInHome(ctx, userId, args.homeId, cardId),
       });
     }
     return out;
@@ -1041,9 +1191,9 @@ export const pickIntakeCard = mutation({
           cards: 1,
         });
       }
-      await queueSync(ctx, run); // re-flags repeats
+      await reflagRepeats(ctx, row, card._id);
     }
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     return null;
   },
 });
@@ -1273,7 +1423,7 @@ export const saveIntakeMatch = mutation({
     if (row.versionBand !== undefined && !row.byUser) {
       await intakeVersionActedEvent(ctx, run.userId, { action: "kept", band: row.versionBand, cards: 1 });
     }
-    await ctx.db.patch(run._id, { lastActivityAt: now });
+    await touchRun(ctx, run);
     // The run can't settle on this save: its photos are pending. Their report
     // (`recordIntakePhotos`) makes the settle check.
     await queueIntakePhotoAttach(ctx, row._id, 1);
@@ -1313,7 +1463,7 @@ export const setIntakeMatchPrice = mutation({
     let next: number | undefined = args.priceCents ?? undefined;
     if (next !== undefined && next === (await intakePricePrefill(ctx, run, row))) next = undefined;
     if (row.minPriceCents !== next) await ctx.db.patch(row._id, { minPriceCents: next });
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     return null;
   },
 });
@@ -1357,7 +1507,7 @@ export const answerIntakeRepeat = mutation({
     if (!row.repeatOfPairId) throw new Error("That card isn't a repeat");
     if (args.secondCopy) await ctx.db.patch(row._id, { repeatIsSecondCopy: true });
     else await setRowAside(ctx, run, row);
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     if (!args.secondCopy) await kickListingIfRunSettled(ctx, run);
     return null;
   },
@@ -1399,7 +1549,7 @@ export const setIntakeMatchAside = mutation({
         await scheduleCheckQueue(ctx, run._id);
       }
     }
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     if (args.setAside) await kickListingIfRunSettled(ctx, run);
     return null;
   },
@@ -1457,7 +1607,7 @@ export const setIntakePhotoAside = mutation({
     // A double press: nothing to write, and no second re-pair.
     if ((image.setAside === true) === args.setAside) return null;
     await ctx.db.patch(image._id, { setAside: args.setAside ? true : undefined });
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     if (!args.setAside && image.status === "done") {
       await ctx.scheduler.runAfter(0, internal.placeholderPairing.runPairing, {
         jobId: run.jobId,
@@ -1567,7 +1717,7 @@ export const setIntakeMatchSerial = mutation({
       refuse(COLLECTION_ERRORS.invalid, "That card is already saved. Change its serial number on the card.");
     }
     await ctx.db.patch(row._id, { serialNumber: cleanSerial(args.serialNumber) });
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     return null;
   },
 });
@@ -1589,14 +1739,15 @@ export const retryIntakeMatchCheck = mutation({
     const run = await requireOwnedRun(ctx, args.runId);
     await requireRunRow(ctx, run, args.pairId);
     const result = await retryIntakeCheck(ctx, run, args.pairId);
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     return result;
   },
 });
 
 /**
- * "Look in all": check one pair of a wide run again, one step wider than where
- * it last looked (`widerThan`): the pick's sport, then "Any sport".
+ * "Look in all <sport>": check one pair of a wide run again in its pick's whole
+ * sport. Only for a pair whose card was not found inside a pick narrower than a
+ * sport (`widerThan`); any other is "notNeeded".
  */
 export const lookInAllForIntakeMatch = mutation({
   args: { runId: v.id("intakeRuns"), pairId: v.id("placeholderPairs") },
@@ -1606,10 +1757,10 @@ export const lookInAllForIntakeMatch = mutation({
     const row = await requireRunRow(ctx, run, args.pairId);
     const scope = row.scope ?? run.scope;
     if (run.variantId !== undefined || !scope) return "notNeeded";
-    const next = await widerThan(new CatalogReader(ctx), scope);
+    const next = await widerThan(new CatalogReader(ctx), scope, row.versionReason);
     if (!next) return "notNeeded";
     const result = await lookWiderIntakeCheck(ctx, run, args.pairId, next.scope);
-    await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
+    await touchRun(ctx, run);
     return result;
   },
 });
@@ -1634,12 +1785,11 @@ export const answerIntakeVersionGroup = mutation({
     const run = await requireOwnedRun(ctx, args.runId);
     const rows = await ctx.db
       .query("intakeMatches")
-      .withIndex("by_run", (q) => q.eq("runId", run._id))
+      .withIndex("by_run_and_group", (q) => q.eq("runId", run._id).eq("groupKey", args.groupKey))
       .collect();
     const group = rows
       .filter(
         (row) =>
-          row.groupKey === args.groupKey &&
           row.versionBand === "checkThis" &&
           row.savedAt === undefined &&
           !row.setAside &&
@@ -1649,6 +1799,7 @@ export const answerIntakeVersionGroup = mutation({
       .sort((a, b) => a.frontIndex - b.frontIndex);
 
     const acted = { kept: 0, changed: 0 };
+    const moved = new Set<Id<"cardChecklist"> | undefined>();
     let left = 0;
     let taken = 0;
     let cardReads = 0;
@@ -1665,6 +1816,7 @@ export const answerIntakeVersionGroup = mutation({
       if (inVersion.length === 1) {
         await applyCollectorPick(ctx, row, inVersion[0]);
         acted[row.cardId === inVersion[0]._id ? "kept" : "changed"] += 1;
+        if (row.cardId !== inVersion[0]._id) moved.add(row.cardId).add(inVersion[0]._id);
       } else {
         left += 1;
       }
@@ -1679,11 +1831,9 @@ export const answerIntakeVersionGroup = mutation({
     for (const action of ["kept", "changed"] as const) {
       await intakeVersionActedEvent(ctx, run.userId, { action, band: "checkThis", cards: acted[action] });
     }
+    await reflagCardRepeats(ctx, run._id, moved);
     const answered = acted.kept + acted.changed;
-    if (answered > 0) {
-      await queueSync(ctx, run); // flags repeats
-      await ctx.db.patch(run._id, { lastActivityAt: Date.now() });
-    }
+    if (answered > 0) await touchRun(ctx, run);
     return { answered, left, next };
   },
 });
@@ -2222,6 +2372,7 @@ export const syncIntakeMatches = internalMutation({
             reason: "noMatch",
             candidates: [],
             variations: [],
+            checkAttempt: 0,
           });
           const inserted = await ctx.db.get(id);
           if (inserted) byPair.set(pair._id, inserted);
@@ -2274,6 +2425,8 @@ export const syncIntakeMatches = internalMutation({
           userId: run.userId,
           pairId: pair._id,
           ...fields,
+          // NEO-939: waiting for its read from the start (`intakeShownCheckState`).
+          ...(run.variantId ? { checkAttempt: 0 } : {}),
         });
         const inserted = await ctx.db.get(id);
         if (inserted) byPair.set(pair._id, inserted);
@@ -2281,21 +2434,7 @@ export const syncIntakeMatches = internalMutation({
       matched += 1;
     }
 
-    // Repeats: the earliest-scanned pair matched to a card owns it; any later
-    // pair matched to the same card points at it.
-    const firstFor = new Map<string, Id<"placeholderPairs">>();
-    const current = [...byPair.values()].sort((a, b) => a.frontIndex - b.frontIndex);
-    for (const row of current) {
-      let repeatOf: Id<"placeholderPairs"> | undefined;
-      if (row.cardId) {
-        repeatOf = firstFor.get(row.cardId);
-        if (!repeatOf) firstFor.set(row.cardId, row.pairId);
-      }
-      if (row.repeatOfPairId !== repeatOf) {
-        // A "second copy" answer was about the old repeat, so it is asked again.
-        await ctx.db.patch(row._id, { repeatOfPairId: repeatOf, repeatIsSecondCopy: undefined });
-      }
-    }
+    await writeRepeatFlags(ctx, [...byPair.values()]);
 
     if (matched > 0 || removed > 0) {
       await ctx.db.patch(run._id, { lastActivityAt: Date.now() });

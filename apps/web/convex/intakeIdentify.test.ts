@@ -25,7 +25,7 @@ import {
   queueIntakeChecks,
   retryIntakeCheck,
 } from "./intakeIdentify";
-import { findIntakeCard, versionLabel } from "./intakeIdentifyReads";
+import { FIND_HEADROOM, findIntakeCard, versionLabel } from "./intakeIdentifyReads";
 import { intakeCheckPool } from "./intakeCheckPool";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
@@ -135,8 +135,10 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function world() {
-  const t = convexTest(schema, modules);
+async function world(limits?: { databaseQueries?: number; documentsRead?: number }) {
+  const t = limits
+    ? convexTest({ schema, modules, transactionLimits: limits })
+    : convexTest(schema, modules);
   rateLimiterTest.register(t, "rateLimiter");
   harnesses.push(t);
   const ids = await t.run(async (ctx) => {
@@ -783,6 +785,36 @@ describe("the find", () => {
     expect(await find(w, scope, { names: ["Josh Testerson"] }).then(versionsOf)).toEqual([ids.blue]);
   });
 
+  test("near one of the query's limits it is lookupFailed, never a failed query", async () => {
+    // Forty versions of one card: well inside every bound of the find itself.
+    const fill = async (w: World) => {
+      for (let i = 0; i < 40; i++) {
+        const rowId = await w.t.run((ctx) =>
+          ctx.db.insert("selectorOptions", {
+            level: "insert",
+            value: `Colour ${i}`,
+            parentId: w.ids.parallelsType,
+            platformData: {},
+            children: [],
+            lastUpdated: NOW,
+          }),
+        );
+        await w.card(rowId, "BD-12");
+      }
+    };
+    const inside = async (limits?: Parameters<typeof world>[0]) => {
+      const w = await world(limits);
+      await fill(w);
+      const found = await find(w, { kind: "row", rowId: w.ids.set });
+      return found.kind === "found" ? found.versions.length : found.kind;
+    };
+
+    expect(await inside()).toBe(40);
+    expect(await inside({ databaseQueries: FIND_HEADROOM.databaseQueries + 120 })).toBe(40);
+    expect(await inside({ databaseQueries: FIND_HEADROOM.databaseQueries + 60 })).toBe("lookupFailed");
+    expect(await inside({ documentsRead: FIND_HEADROOM.documentsRead + 100 })).toBe("lookupFailed");
+  });
+
   test("a label is one line of at most 300 characters", () => {
     expect(versionLabel(["Inserts", "Line\nBreak"], 5)).toBe("Inserts > Line Break (numbered /5)");
     expect([...versionLabel(["x".repeat(400)], undefined)]).toHaveLength(300);
@@ -1007,6 +1039,41 @@ describe("failures and caps", () => {
 
     expect(mocks.read).not.toHaveBeenCalled();
     expect((await w.row(pair)).versionBand).toBe("matched");
+  });
+
+  /** `drain`, moving the clock through the waits between tries of a write. */
+  async function drainThroughWaits(t: T) {
+    let done = false;
+    const run = drain(t).then(() => {
+      done = true;
+    });
+    while (!done) await vi.advanceTimersByTimeAsync(250);
+    await run;
+  }
+
+  test("a write of a paid answer is tried again before it is a failure", async () => {
+    const conflict = () => {
+      throw new Error("write conflict");
+    };
+    for (const [failures, state] of [
+      [3, "done"],
+      [4, "failed"],
+    ] as const) {
+      const w = await world();
+      await w.card(w.ids.base, "BD-12");
+      mocks.read.mockReset();
+      mocks.shown.mockReset();
+      readAs();
+      for (let i = 0; i < failures; i++) mocks.shown.mockImplementationOnce(conflict);
+      const run = await w.run();
+      const pair = await w.pair(run);
+      await w.queue(run, pair);
+      await drainThroughWaits(w.t);
+
+      expect(mocks.read).toHaveBeenCalledTimes(1);
+      expect(mocks.shown).toHaveBeenCalledTimes(4);
+      expect((await w.row(pair)).checkState).toBe(state);
+    }
   });
 
   test("Try again after a failure", async () => {

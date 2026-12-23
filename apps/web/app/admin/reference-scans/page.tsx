@@ -128,6 +128,17 @@ function Scans({ summary }: { summary: Summary }) {
   useEffect(() => {
     if (status === "CanLoadMore" && results.length < wanted) loadMore(PAGE_SIZE);
   }, [status, results.length, wanted, loadMore]);
+  // How many scans were listed at the last press of "Show more scans".
+  const [shownBefore, setShownBefore] = useState<number | null>(null);
+  const arrived = shownBefore === null || filling ? null : Math.max(0, results.length - shownBefore);
+  const arrivedWords =
+    arrived === null
+      ? ""
+      : arrived === 0
+        ? "No more scans."
+        : arrived === 1
+          ? "1 more scan added."
+          : `${arrived} more scans added.`;
 
   // The last page takes "Show more scans" away: the keyboard stays on the scans.
   const listRef = useRef<HTMLDivElement>(null);
@@ -210,10 +221,17 @@ function Scans({ summary }: { summary: Summary }) {
         </p>
       </section>
 
-      <div ref={listRef} tabIndex={-1} className="space-y-6 rounded-md focus-outline">
+      <div
+        ref={listRef}
+        tabIndex={-1}
+        role="group"
+        aria-label="Front scans"
+        className="space-y-6 rounded-md focus-outline"
+      >
         {status === "LoadingFirstPage" && <Loading />}
         {results.length > 0 && (
-          <ul aria-label="Front scans" className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]">
+          // ph-no-capture: session recordings never hold other collectors' photo links.
+          <ul aria-label="Front scans" className="ph-no-capture grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]">
             {results.map((scan, i) => (
               // Every frame here is a front, so its "Front" caption is left off.
               <li key={scan.referenceId} className="flex min-w-0 flex-col items-start gap-1 [&_figcaption]:hidden">
@@ -239,11 +257,19 @@ function Scans({ summary }: { summary: Summary }) {
             aria-disabled={filling || undefined}
             aria-busy={filling || undefined}
             onClick={() => {
-              if (!filling) setWanted(results.length + PAGE_SIZE);
+              if (filling) return;
+              setShownBefore(results.length);
+              setWanted(results.length + PAGE_SIZE);
             }}
           >
             {filling ? "Loading more…" : "Show more scans"}
           </NeonButton>
+        )}
+        {/* There from the first press, so what it then says is announced. */}
+        {shownBefore !== null && (
+          <p role="status" className="text-sm text-ink-3 empty:sr-only">
+            {arrivedWords}
+          </p>
         )}
       </div>
     </div>

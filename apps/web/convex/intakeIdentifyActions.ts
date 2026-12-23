@@ -72,13 +72,27 @@ async function fail(ctx: ActionCtx, job: JobArgs, step: Step, retryable: boolean
   });
 }
 
-/** A write after a model has answered: a failure of it is final. */
+/** Tries of a write that holds a paid answer, and the first wait between two. */
+const AFTER_MODEL_TRIES = 4;
+const AFTER_MODEL_WAIT_MS = 250;
+
+/**
+ * A write after a model has answered. A write conflict passes, so it is tried
+ * again, each wait doubled and jittered; past that the failure is final. Each
+ * write does nothing when an earlier try of it landed.
+ */
 async function afterModel(ctx: ActionCtx, job: JobArgs, step: Step, write: () => Promise<unknown>) {
-  try {
-    await write();
-  } catch {
-    await fail(ctx, job, step, false, "SAVE_FAILED");
+  for (let tried = 1; tried <= AFTER_MODEL_TRIES; tried++) {
+    try {
+      await write();
+      return;
+    } catch {
+      if (tried === AFTER_MODEL_TRIES) break;
+      const wait = AFTER_MODEL_WAIT_MS * 2 ** (tried - 1) * (0.5 + Math.random());
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
+  await fail(ctx, job, step, false, "SAVE_FAILED");
 }
 
 function commit(ctx: ActionCtx, job: JobArgs, verdict: IntakeVerdict, references: number) {

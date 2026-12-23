@@ -736,6 +736,8 @@ async function identifyPost<T>(
   operation: string,
   timeoutMs: number,
   parse: (raw: unknown) => T | null,
+  // False on a model route: the model has answered and been paid for.
+  retryBadResponse: boolean,
   correlation?: { jobId?: string; entryIndex?: number },
 ): Promise<PreprocessResult<T>> {
   let raw: unknown;
@@ -750,8 +752,7 @@ async function identifyPost<T>(
     return preprocessFailure(code, !isNonRetryableError(err));
   }
   const value = parse(raw);
-  // Retryable, as every unreadable 200 above is.
-  return value === null ? preprocessFailure("BAD_RESPONSE", true) : { ok: true, value };
+  return value === null ? preprocessFailure("BAD_RESPONSE", retryBadResponse) : { ok: true, value };
 }
 
 /**
@@ -803,6 +804,7 @@ export async function callReadCardPair(ctx: ActionCtx, pair: CardPair): Promise<
     "preprocessReadCardPair",
     PREPROCESS_IDENTIFY_TIMEOUT_MS,
     parseReadCardPairResponse,
+    false,
     { jobId: pair.jobId, entryIndex: pair.frontIndex },
   );
 }
@@ -853,6 +855,7 @@ export async function callCheckVersion(
     args.tier === "sonnet" ? "preprocessCheckVersionSonnet" : "preprocessCheckVersionHaiku",
     PREPROCESS_IDENTIFY_TIMEOUT_MS,
     (raw) => parseCheckVersionResponse(raw, sent),
+    false,
     { jobId: args.jobId, entryIndex: args.frontIndex },
   );
 }
@@ -864,8 +867,14 @@ export async function callBorderValues(
 ): Promise<PreprocessResult<number[]>> {
   const form = new FormData();
   form.append("image", new Blob([args.image], { type: args.contentType }), "photo");
-  return identifyPost(ctx, "/border-values", form, "preprocessBorderValues", PREPROCESS_FAST_TIMEOUT_MS, (raw) =>
-    parseBorderValues((raw as { border?: unknown } | null)?.border),
+  return identifyPost(
+    ctx,
+    "/border-values",
+    form,
+    "preprocessBorderValues",
+    PREPROCESS_FAST_TIMEOUT_MS,
+    (raw) => parseBorderValues((raw as { border?: unknown } | null)?.border),
+    true,
   );
 }
 

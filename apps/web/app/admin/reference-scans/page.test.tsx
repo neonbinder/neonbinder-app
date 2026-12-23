@@ -313,8 +313,44 @@ describe("pages that come back short", () => {
     await deliver();
     expect(scanLinks()).toHaveLength(PAGE_SIZE + 1);
     expect(screen.queryByRole("button", { name: "Show more scans" })).toBeNull();
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Front scans" }));
     expect(document.activeElement?.contains(screen.getByRole("list", { name: "Front scans" }))).toBe(true);
+  });
+
+  it("says how many arrived once they are in, and nothing before a press", async () => {
+    const full = Array.from({ length: PAGE_SIZE }, (_, i) => scan(i + 1));
+    const next = Array.from({ length: PAGE_SIZE }, (_, i) => scan(PAGE_SIZE + i + 1));
+    server.pages = [full, next, [scan(100)], []];
+    server.summary = { ...SUMMARY, total: PAGE_SIZE * 2 + 1 };
+    const view = open();
+    // Only the state line until there is something to announce.
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
+    const said = () => within(screen.getByRole("group", { name: "Front scans" })).getByRole("status").textContent;
+    expect(said()).toBe("");
+    await deliver();
+    expect(said()).toBe(`${PAGE_SIZE} more scans added.`);
+    await expectAccessibleInBothModes(view.container, { label: "reference scans, more added" });
+    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
+    await deliver();
+    await deliver();
+    expect(said()).toBe("1 more scan added.");
+  });
+
+  it("says there are no more when a press brings none", async () => {
+    server.pages = [Array.from({ length: PAGE_SIZE }, (_, i) => scan(i + 1)), []];
+    server.summary = { ...SUMMARY, total: PAGE_SIZE };
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
+    await deliver();
+    expect(within(screen.getByRole("group", { name: "Front scans" })).getByRole("status").textContent).toBe(
+      "No more scans.",
+    );
+  });
+
+  it("keeps the list out of session recordings", () => {
+    open();
+    expect(screen.getByRole("list", { name: "Front scans" }).classList.contains("ph-no-capture")).toBe(true);
   });
 });
 

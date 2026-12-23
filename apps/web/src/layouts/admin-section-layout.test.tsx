@@ -123,6 +123,13 @@ describe.each(SECTIONS)("the $title section", ({ root, title, nav: navName, tool
     expect(screen.queryByText(`${other} tool`)).toBeNull();
   });
 
+  it("spaces its tabs: Catalog tight at every width, Admin wider from sm up", () => {
+    renderAt(root);
+    const list = screen.getByRole("navigation", { name: navName }).querySelector("ul")!;
+    expect(list.classList.contains("gap-x-4")).toBe(true);
+    expect(list.classList.contains("sm:gap-x-6")).toBe(title === "Admin");
+  });
+
   it("heads the section with the one h1 on the page", () => {
     renderAt(tools[0][1]);
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([title]);

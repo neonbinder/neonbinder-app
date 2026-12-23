@@ -16,6 +16,7 @@ import { getObjectBytes, r2Config } from "./lib/r2";
 import {
   BACKFILL_CONFIRM_TOKEN,
   BACKFILL_ENV_FLAG,
+  BORDERS_PER_JOB,
   backfillArmed,
   backfillCountsFields,
   type BackfillPage,
@@ -80,20 +81,15 @@ async function measure(ctx: ActionCtx, copyId: Id<"collectionCopies">): Promise<
   }
 }
 
-/** Scans one `computeMatchReferenceBorders` run measures before it hands on. */
-const BORDERS_PER_RUN = 20;
-
-/** Scheduled by the writer for Base scans with no numbers. One call at a time. */
+/**
+ * A job on `intakeCheckPool`, queued by the writer for Base scans with no
+ * numbers: at most `BORDERS_PER_JOB`, one call at a time.
+ */
 export const computeMatchReferenceBorders = internalAction({
   args: { copyIds: v.array(v.id("collectionCopies")) },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    for (const copyId of args.copyIds.slice(0, BORDERS_PER_RUN)) await measure(ctx, copyId);
-    if (args.copyIds.length > BORDERS_PER_RUN) {
-      await ctx.scheduler.runAfter(0, internal.matchReferenceActions.computeMatchReferenceBorders, {
-        copyIds: args.copyIds.slice(BORDERS_PER_RUN),
-      });
-    }
+    for (const copyId of args.copyIds.slice(0, BORDERS_PER_JOB)) await measure(ctx, copyId);
     return null;
   },
 });
@@ -141,6 +137,8 @@ export const backfillMatchReferences = internalAction({
       removed: 0,
       unchanged: 0,
       notEligible: 0,
+      noPairScanPhoto: 0,
+      noPairHandUpload: 0,
       bordersNeeded: 0,
       bordersComputed: 0,
       bordersFailed: 0,
@@ -162,6 +160,8 @@ export const backfillMatchReferences = internalAction({
       totals.removed += page.removed;
       totals.unchanged += page.unchanged;
       totals.notEligible += page.notEligible;
+      totals.noPairScanPhoto += page.noPairScanPhoto;
+      totals.noPairHandUpload += page.noPairHandUpload;
       totals.bordersNeeded += page.bordersNeeded;
       if (armed) {
         for (const copyId of page.borderCopyIds) {

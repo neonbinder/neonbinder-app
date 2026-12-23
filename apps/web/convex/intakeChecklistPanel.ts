@@ -15,8 +15,14 @@
  *
  * Every read is the caller's own run and rows. Signed out, or a run that is
  * not the caller's, answers with nothing (`state: "gone"`), as the run's
- * other reads do (`intakeRuns.getIntakeRun`). All four are paged: the client
- * loads until done. NB data only.
+ * other reads do (`intakeRuns.getIntakeRun`). The four lists are paged: the
+ * client loads until done. NB data only.
+ *
+ * WHAT TO SUBSCRIBE TO. A save writes the home's own counts, so a read of the
+ * home runs again on every save. `pricesNeeded` reads it on its first page
+ * only and may be subscribed. The other three lists read it throughout: read
+ * them once, page by page, and after a save read again only what the save
+ * touched (`stockChecklist`, `stockCard`, `savedRunCard`).
  */
 
 import { paginationOptsValidator } from "convex/server";
@@ -51,6 +57,8 @@ export const PANEL_PAGE_SCAN = 50;
 const PANEL_PAGE_RANGES = 1000;
 /** A page ends after the checklist that takes its box lines past this. */
 export const PANEL_PAGE_LINES = 500;
+/** A pinned page grown past these box lines asks to be split. */
+export const PANEL_PINNED_PAGE_LINES = 4 * PANEL_PAGE_LINES;
 /** Box lines counted for one checklist; past it the counts are "at least". */
 export const PANEL_COUNT_LINES = 500;
 /** Copy lines one `stockSectionCards` page walks, at most. */
@@ -92,16 +100,27 @@ const nothing = (state: typeof panelStateValidator.type) => ({
   state,
 });
 
-/** The caller's wide run whose home is of the panel's kind, or why not. */
-async function panelRun(ctx: QueryCtx, runId: Id<"intakeRuns">, panel: "box" | "binder") {
+/**
+ * The caller's wide run whose home is of the panel's kind, or why not.
+ * `checkHome` false leaves the home unread, for a later page of a list whose
+ * first page checked it: a run never changes sides.
+ */
+async function panelRun(
+  ctx: QueryCtx,
+  runId: Id<"intakeRuns">,
+  panel: "box" | "binder",
+  checkHome = true,
+) {
   const ownerId: string | null = await getCurrentUserId(ctx);
   if (!ownerId) return { state: "gone" as const };
   const run = await ctx.db.get(runId);
   if (!run || run.userId !== ownerId) return { state: "gone" as const };
   if (run.variantId !== undefined || run.scope === undefined) return { state: "notWide" as const };
-  const home = await ctx.db.get(run.homeId);
-  if (!home || home.ownerId !== ownerId) return { state: "gone" as const };
-  if ((home.kind === "box") !== (panel === "box")) return { state: "wrongHome" as const };
+  if (checkHome) {
+    const home = await ctx.db.get(run.homeId);
+    if (!home || home.ownerId !== ownerId) return { state: "gone" as const };
+    if ((home.kind === "box") !== (panel === "box")) return { state: "wrongHome" as const };
+  }
   return { state: "ok" as const, ownerId, run, scope: run.scope };
 }
 
@@ -129,14 +148,68 @@ const stockChecklistValidator = v.object({
   countCapped: v.boolean(),
 });
 
+/** The caller's boxes, Unsorted included. */
+async function boxesOf(ctx: QueryCtx, ownerId: string): Promise<Doc<"collectionContainers">[]> {
+  return (
+    await ctx.db
+      .query("collectionContainers")
+      .withIndex("by_owner_and_system", (q) => q.eq("ownerId", ownerId))
+      .take(MAX_CONTAINERS + MAX_SYSTEM_CONTAINERS)
+  ).filter((home) => sideOfContainer(home) === "inventory");
+}
+
+/**
+ * One checklist as the in-stock list shows it, or a null entry when it is
+ * outside the pick or has nothing boxed. `lines` is how many box lines it read.
+ */
+async function stockEntry(
+  ctx: QueryCtx,
+  reader: CatalogReader,
+  { ownerId, scope }: { ownerId: string; scope: Scope },
+  boxes: ReadonlyArray<Doc<"collectionContainers">>,
+  setId: Id<"selectorOptions">,
+  variantId: Id<"selectorOptions">,
+): Promise<{ entry: typeof stockChecklistValidator.type | null; lines: number }> {
+  if (!(await insidePick(reader, scope, variantId))) return { entry: null, lines: 0 };
+  const lines: Doc<"collectionCopies">[] = [];
+  for (const box of boxes) {
+    if (lines.length > PANEL_COUNT_LINES) break;
+    lines.push(
+      ...(await ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_home_set_variant", (q) =>
+          q.eq("ownerId", ownerId).eq("homeId", box._id).eq("setId", setId).eq("variantId", variantId),
+        )
+        .take(PANEL_COUNT_LINES + 1 - lines.length)),
+    );
+  }
+  const counted = lines.slice(0, PANEL_COUNT_LINES).filter((line) => line.quantity > 0);
+  if (counted.length === 0) return { entry: null, lines: lines.length };
+  const set = await reader.setRef(variantId);
+  const variant = await reader.variantRef(variantId);
+  if (!set || !variant) return { entry: null, lines: lines.length };
+  return {
+    entry: {
+      set,
+      variant,
+      cards: new Set(counted.map((line) => line.cardId)).size,
+      copies: counted.reduce((sum, line) => sum + line.quantity, 0),
+      countCapped: lines.length > PANEL_COUNT_LINES,
+    },
+    lines: lines.length,
+  };
+}
+
 /**
  * A box run's checklists: those inside the pick with a card in one of the
  * caller's boxes, walked from the caller's own lines (one step per checklist,
  * never the catalog). In index order, which means nothing to a reader: the
  * client sorts. A page can be empty and not done.
  *
- * Page it with `usePaginatedQuery` from `convex-helpers/react`, which pins
- * each page's end, so a checklist stocked mid-read is never skipped.
+ * Read it on demand, page by page; after a save, read the one checklist again
+ * (`stockChecklist`). A subscriber must page it with `usePaginatedQuery` from
+ * `convex-helpers/react`, which pins each page's end, so a checklist stocked
+ * mid-read is never skipped.
  */
 export const stockChecklists = query({
   args: { runId: v.id("intakeRuns"), paginationOpts: paginationOptsValidator },
@@ -155,12 +228,7 @@ export const stockChecklists = query({
       pickSetId = chain.get("setName")?._id;
     }
 
-    const boxes = (
-      await ctx.db
-        .query("collectionContainers")
-        .withIndex("by_owner_and_system", (q) => q.eq("ownerId", ownerId))
-        .take(MAX_CONTAINERS + MAX_SYSTEM_CONTAINERS)
-    ).filter((home) => sideOfContainer(home) === "inventory");
+    const boxes = await boxesOf(ctx, ownerId);
     if (boxes.length === 0) return nothing("ok");
 
     let scanned = 0;
@@ -172,32 +240,9 @@ export const stockChecklists = query({
       const { setId, variantId } = first;
       // Neither on a line of the collector's own private card.
       if (!setId || !variantId) return null;
-      if (!(await insidePick(reader, scope, variantId))) return null;
-      const lines: Doc<"collectionCopies">[] = [];
-      for (const box of boxes) {
-        if (lines.length > PANEL_COUNT_LINES) break;
-        lines.push(
-          ...(await ctx.db
-            .query("collectionCopies")
-            .withIndex("by_owner_home_set_variant", (q) =>
-              q.eq("ownerId", ownerId).eq("homeId", box._id).eq("setId", setId).eq("variantId", variantId),
-            )
-            .take(PANEL_COUNT_LINES + 1 - lines.length)),
-        );
-      }
-      linesRead += lines.length;
-      const counted = lines.slice(0, PANEL_COUNT_LINES).filter((line) => line.quantity > 0);
-      if (counted.length === 0) return null;
-      const set = await reader.setRef(variantId);
-      const variant = await reader.variantRef(variantId);
-      if (!set || !variant) return null;
-      return {
-        set,
-        variant,
-        cards: new Set(counted.map((line) => line.cardId)).size,
-        copies: counted.reduce((sum, line) => sum + line.quantity, 0),
-        countCapped: lines.length > PANEL_COUNT_LINES,
-      };
+      const { entry, lines } = await stockEntry(ctx, reader, access, boxes, setId, variantId);
+      linesRead += lines;
+      return entry;
     };
 
     const lines = stream(ctx.db, schema).query("collectionCopies");
@@ -220,16 +265,35 @@ export const stockChecklists = query({
     const entries = (rows: Doc<"collectionCopies">[]) => rows.map((row) => found.get(row._id)!);
     const { cursor, endCursor, numItems } = args.paginationOpts;
 
-    // A pinned page reads up to its own end again, however many are in it now;
-    // grown past twice the walk, it asks the client to split it.
+    // A pinned page reads up to its own end again, however many are in it now,
+    // one checklist at a time. Grown past twice the walk or its lines, it asks
+    // the client to split it at the middle of what it read.
     if (endCursor) {
-      const pinned = await groups.paginate({
-        cursor,
-        endCursor,
-        numItems: PANEL_PAGE_CHECKLISTS,
-        maximumRowsRead: scanLimit * 2,
-      });
-      return { ...pinned, page: entries(pinned.page), state: "ok" as const };
+      const page: (typeof stockChecklistValidator.type)[] = [];
+      const passed: string[] = [];
+      let at = cursor;
+      for (;;) {
+        const step = await groups.paginate({ cursor: at, endCursor, numItems: 1, maximumRowsRead: 1 });
+        page.push(...entries(step.page));
+        at = step.continueCursor;
+        passed.push(at);
+        const done = step.isDone || at === endCursor;
+        const full = !done && (passed.length >= scanLimit * 2 || linesRead >= PANEL_PINNED_PAGE_LINES);
+        if (!done && !full) continue;
+        const split = full || page.length > PANEL_PAGE_CHECKLISTS + 1;
+        return {
+          page,
+          isDone: step.isDone,
+          continueCursor: endCursor,
+          state: "ok" as const,
+          ...(split
+            ? {
+                pageStatus: full ? ("SplitRequired" as const) : ("SplitRecommended" as const),
+                splitCursor: passed[Math.floor((passed.length - 1) / 2)],
+              }
+            : {}),
+        };
+      }
     }
 
     // One checklist at a time, so the page can end on the lines it has read.
@@ -247,6 +311,27 @@ export const stockChecklists = query({
   },
 });
 
+/**
+ * One checklist of `stockChecklists`, read again after a save or an edit. A
+ * null entry: outside the pick, or nothing of it boxed any more.
+ */
+export const stockChecklist = query({
+  args: { runId: v.id("intakeRuns"), variantId: v.string() },
+  returns: v.object({ state: panelStateValidator, entry: v.union(stockChecklistValidator, v.null()) }),
+  handler: async (ctx, args) => {
+    const access = await panelRun(ctx, args.runId, "box");
+    if (access.state !== "ok") return { state: access.state, entry: null };
+    const none = { state: "ok" as const, entry: null };
+    const reader = new CatalogReader(ctx);
+    const variantId = ctx.db.normalizeId("selectorOptions", args.variantId);
+    const setId = variantId ? (await reader.chain(variantId))?.get("setName")?._id : undefined;
+    if (!variantId || !setId) return none;
+    const boxes = await boxesOf(ctx, access.ownerId);
+    const { entry } = await stockEntry(ctx, reader, access, boxes, setId, variantId);
+    return { state: "ok" as const, entry };
+  },
+});
+
 /** A card and the caller's lines of it, as a checklist row takes them. */
 const panelCardValidator = v.object({
   card: catalogCardWithPathValidator,
@@ -259,6 +344,20 @@ async function linesOfCard(ctx: QueryCtx, ownerId: string, cardId: Id<"cardCheck
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
     .take(MAX_LINES_PER_CARD + 1);
+}
+
+/** A card's lines of one checklist in the caller's boxes, oldest first. */
+async function boxedLines(
+  ctx: QueryCtx,
+  sides: HomeSides,
+  ownerId: string,
+  cardId: Id<"cardChecklist">,
+  variantId: Id<"selectorOptions">,
+): Promise<Doc<"collectionCopies">[]> {
+  const held = (await linesOfCard(ctx, ownerId, cardId)).filter(
+    (row) => row.variantId === variantId && row.quantity > 0,
+  );
+  return (await sides.keep(held, "inventory")).sort((a, b) => a._creationTime - b._creationTime);
 }
 
 /**
@@ -302,10 +401,7 @@ export const stockSectionCards = query({
       if (line.quantity <= 0 || !(await sides.is(line.homeId, "inventory"))) continue;
       const cardId = ctx.db.normalizeId("cardChecklist", line.cardId);
       if (!cardId) continue;
-      const held = (await linesOfCard(ctx, ownerId, cardId)).filter(
-        (row) => row.variantId === variantId && row.quantity > 0,
-      );
-      const boxed = (await sides.keep(held, "inventory")).sort((a, b) => a._creationTime - b._creationTime);
+      const boxed = await boxedLines(ctx, sides, ownerId, cardId, variantId);
       if (boxed[0]?._id !== line._id) continue;
       const card = await ctx.db.get(cardId);
       if (!card) continue;
@@ -314,6 +410,59 @@ export const stockSectionCards = query({
     return { ...walked, page, state: "ok" as const };
   },
 });
+
+/**
+ * One card of `stockSectionCards`, read again after a save or an edit. A null
+ * row: its checklist is outside the pick, or nothing of it is boxed any more.
+ */
+export const stockCard = query({
+  args: { runId: v.id("intakeRuns"), cardId: v.string() },
+  returns: v.object({ state: panelStateValidator, row: v.union(panelCardValidator, v.null()) }),
+  handler: async (ctx, args) => {
+    const access = await panelRun(ctx, args.runId, "box");
+    if (access.state !== "ok") return { state: access.state, row: null };
+    const none = { state: "ok" as const, row: null };
+    const { ownerId, scope } = access;
+    const reader = new CatalogReader(ctx);
+    const cardId = ctx.db.normalizeId("cardChecklist", args.cardId);
+    const card = cardId ? await ctx.db.get(cardId) : null;
+    if (!card || !(await insidePick(reader, scope, card.selectorOptionId))) return none;
+    const boxed = await boxedLines(ctx, new HomeSides(ctx, ownerId), ownerId, card._id, card.selectorOptionId);
+    if (boxed.length === 0) return none;
+    return { state: "ok" as const, row: { card: await reader.cardWithPath(card), copies: boxed.map(copyOut) } };
+  },
+});
+
+/**
+ * The card one saved pair put in a binder, as it stands: null once its line is
+ * not in a binder. Read off the line, so a card whose version was changed
+ * shows as what it is now.
+ */
+async function savedCardOf(
+  ctx: QueryCtx,
+  sides: HomeSides,
+  ownerId: string,
+  row: Doc<"intakeMatches">,
+): Promise<Id<"cardChecklist"> | null> {
+  if (row.savedAt === undefined || !row.savedCopyId) return null;
+  const copy = await ctx.db.get(row.savedCopyId);
+  if (!copy || copy.ownerId !== ownerId || !(await sides.is(copy.homeId, "collection"))) return null;
+  return ctx.db.normalizeId("cardChecklist", copy.cardId);
+}
+
+/** A saved card with every binder line of it. */
+async function savedCardRow(
+  ctx: QueryCtx,
+  reader: CatalogReader,
+  sides: HomeSides,
+  ownerId: string,
+  cardId: Id<"cardChecklist">,
+): Promise<typeof panelCardValidator.type | null> {
+  const card = await ctx.db.get(cardId);
+  if (!card) return null;
+  const lines = await sides.keep(await linesOfCard(ctx, ownerId, cardId), "collection");
+  return { card: await reader.cardWithPath(card), copies: lines.map(copyOut) };
+}
 
 /**
  * A binder run's saved cards, in scan order, each with the caller's binder
@@ -344,18 +493,40 @@ export const savedRunCards = query({
     const seen = new Set<Id<"cardChecklist">>();
     const page: (typeof panelCardValidator.type)[] = [];
     for (const row of walked.page) {
-      if (row.savedAt === undefined || !row.savedCopyId) continue;
-      const copy = await ctx.db.get(row.savedCopyId);
-      if (!copy || copy.ownerId !== ownerId || !(await sides.is(copy.homeId, "collection"))) continue;
-      const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+      const cardId = await savedCardOf(ctx, sides, ownerId, row);
       if (!cardId || seen.has(cardId)) continue;
       seen.add(cardId);
-      const card = await ctx.db.get(cardId);
-      if (!card) continue;
-      const lines = await sides.keep(await linesOfCard(ctx, ownerId, cardId), "collection");
-      page.push({ card: await reader.cardWithPath(card), copies: lines.map(copyOut) });
+      const saved = await savedCardRow(ctx, reader, sides, ownerId, cardId);
+      if (saved) page.push(saved);
     }
     return { ...walked, page, state: "ok" as const };
+  },
+});
+
+/**
+ * One pair of `savedRunCards`, read again after it is saved or its line is
+ * edited. A null row: the pair holds no line in a binder.
+ */
+export const savedRunCard = query({
+  args: { runId: v.id("intakeRuns"), pairId: v.id("placeholderPairs") },
+  returns: v.object({ state: panelStateValidator, row: v.union(panelCardValidator, v.null()) }),
+  handler: async (ctx, args) => {
+    const access = await panelRun(ctx, args.runId, "binder");
+    if (access.state !== "ok") return { state: access.state, row: null };
+    const { ownerId, run } = access;
+    const none = { state: "ok" as const, row: null };
+    const match = await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_pair", (q) => q.eq("pairId", args.pairId))
+      .first();
+    if (!match || match.runId !== run._id) return none;
+    const sides = new HomeSides(ctx, ownerId);
+    const cardId = await savedCardOf(ctx, sides, ownerId, match);
+    if (!cardId) return none;
+    return {
+      state: "ok" as const,
+      row: await savedCardRow(ctx, new CatalogReader(ctx), sides, ownerId, cardId),
+    };
   },
 });
 
@@ -379,7 +550,7 @@ export const pricesNeeded = query({
   args: { runId: v.id("intakeRuns"), paginationOpts: paginationOptsValidator },
   returns: panelPage(priceNeededValidator),
   handler: async (ctx, args) => {
-    const access = await panelRun(ctx, args.runId, "box");
+    const access = await panelRun(ctx, args.runId, "box", args.paginationOpts.cursor === null);
     if (access.state !== "ok") return nothing(access.state);
     const { ownerId, run } = access;
 

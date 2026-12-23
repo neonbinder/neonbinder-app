@@ -5274,6 +5274,10 @@ export default defineSchema({
     scope: v.optional(intakeScopeValidator),
   })
     .index("by_run", ["runId"])
+    // NEO-939 — the rows of one card, for its repeat flags, and the rows of
+    // one group question.
+    .index("by_run_and_card", ["runId", "cardId"])
+    .index("by_run_and_group", ["runId", "groupKey"])
     .index("by_pair", ["pairId"])
     // A line whose scans are still due stays out of the fold (`lineAwaitingScans`).
     .index("by_saved_copy", ["savedCopyId"]),

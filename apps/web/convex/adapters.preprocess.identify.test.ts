@@ -156,11 +156,11 @@ describe("callReadCardPair", () => {
     });
   });
 
-  test("an answer out of shape is never returned", async () => {
+  test("an answer out of shape is never returned, and the paid call is not made again", async () => {
     answer({ ...READ_WIRE, border: BORDER.slice(1) });
     expect(await callReadCardPair(stubCtx(), PAIR)).toEqual({
       ok: false,
-      failure: { code: "BAD_RESPONSE", retryable: true },
+      failure: { code: "BAD_RESPONSE", retryable: false },
     });
   });
 });
@@ -218,11 +218,11 @@ describe("callCheckVersion", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("a key nobody sent is not an answer", async () => {
+  test("a key nobody sent is not an answer, and the paid call is not made again", async () => {
     answer({ ...CHECK_WIRE, version: "k9" });
     expect(await callCheckVersion(stubCtx(), { ...PAIR, tier: "haiku", versions: VERSIONS })).toEqual({
       ok: false,
-      failure: { code: "BAD_RESPONSE", retryable: true },
+      failure: { code: "BAD_RESPONSE", retryable: false },
     });
   });
 });

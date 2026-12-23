@@ -8,7 +8,9 @@
  *
  * The find is a port of the locked matching run; its rules are
  * `lib/intakeFind.ts`. Every read is bounded, and one that overflows is
- * "lookupFailed": a cut-off list is never ranked.
+ * "lookupFailed": a cut-off list is never ranked. So is a find that nears one
+ * of the query's own limits, counting every row it reads on the way up the
+ * catalog, so it ends with an answer and never with a failed query.
  */
 
 import { v } from "convex/values";
@@ -38,6 +40,14 @@ export const FIND_MAX_KEY_ROWS_PER_READ = 2000;
 export const FIND_MAX_KEY_ROWS = 12_000;
 /** Candidate cards one find may open. */
 export const FIND_MAX_CARDS = 2000;
+/** What a find leaves unused of each of its query's limits. */
+export const FIND_HEADROOM = {
+  databaseQueries: 200,
+  documentsRead: 2_000,
+  bytesRead: 2 * 1024 * 1024,
+} as const;
+/** Gets a find makes at once. */
+const FIND_BATCH = 64;
 /** Rows walked from a card's row up to its sport. */
 const MAX_DEPTH = 16;
 
@@ -173,13 +183,33 @@ export const checkContext = internalQuery({
 
 type CatalogRow = Doc<"selectorOptions">;
 
-/** Catalog rows, each read once per query. */
-function catalogReader(ctx: Pick<QueryCtx, "db">) {
+/** Catalog rows, each read once per query. `reserve` is asked before each read. */
+function catalogReader(ctx: Pick<QueryCtx, "db">, reserve?: (gets: number) => Promise<void>) {
   const rows = new Map<Id<"selectorOptions">, CatalogRow | null>();
   const row = async (id: Id<"selectorOptions">): Promise<CatalogRow | null> => {
     let held = rows.get(id);
-    if (held === undefined) rows.set(id, (held = await ctx.db.get(id)));
+    if (held === undefined) {
+      await reserve?.(1);
+      rows.set(id, (held = await ctx.db.get(id)));
+    }
     return held;
+  };
+  /** Read these rows and every row above them, a level at a time. */
+  const prefetch = async (ids: Iterable<Id<"selectorOptions">>): Promise<void> => {
+    let level = [...new Set(ids)].filter((id) => !rows.has(id));
+    for (let depth = 0; depth < MAX_DEPTH && level.length > 0; depth++) {
+      const above = new Set<Id<"selectorOptions">>();
+      for (let at = 0; at < level.length; at += FIND_BATCH) {
+        const batch = level.slice(at, at + FIND_BATCH);
+        await reserve?.(batch.length);
+        const got = await Promise.all(batch.map((id) => ctx.db.get(id)));
+        got.forEach((found, i) => {
+          rows.set(batch[i], found);
+          if (found?.parentId) above.add(found.parentId);
+        });
+      }
+      level = [...above].filter((id) => !rows.has(id));
+    }
   };
   /** The row and every row above it, the row first. */
   const chain = async (id: Id<"selectorOptions">): Promise<CatalogRow[]> => {
@@ -193,7 +223,7 @@ function catalogReader(ctx: Pick<QueryCtx, "db">) {
     }
     return out;
   };
-  return { row, chain };
+  return { row, chain, prefetch };
 }
 
 type Read = NonNullable<Doc<"intakePairChecks">["read"]>;
@@ -210,9 +240,22 @@ type Found =
       >;
     };
 
-function overflow(limit: string): Found {
-  console.warn(JSON.stringify({ msg: "intake_find_overflow", limit }));
-  return { kind: "lookupFailed" };
+class FindOverflow extends Error {
+  constructor(readonly limit: string) {
+    super(limit);
+  }
+}
+
+/** Refuse to go on when `queries` more reads of `docs` documents would eat into the headroom. */
+async function reserveReads(ctx: Pick<QueryCtx, "meta">, queries: number, docs = queries): Promise<void> {
+  const left = await ctx.meta.getTransactionMetrics();
+  if (left.databaseQueries.remaining < queries + FIND_HEADROOM.databaseQueries) {
+    throw new FindOverflow("indexRanges");
+  }
+  if (left.documentsRead.remaining < docs + FIND_HEADROOM.documentsRead) {
+    throw new FindOverflow("documents");
+  }
+  if (left.bytesRead.remaining < FIND_HEADROOM.bytesRead) throw new FindOverflow("bytes");
 }
 
 /**
@@ -220,11 +263,25 @@ function overflow(limit: string): Found {
  * row and everything beneath it) or any sport.
  */
 export async function findIntakeCard(
-  ctx: Pick<QueryCtx, "db">,
+  ctx: Pick<QueryCtx, "db" | "meta">,
   read: Read,
   scope: Scope,
 ): Promise<Found> {
-  const catalog = catalogReader(ctx);
+  try {
+    return await findWithin(ctx, read, scope);
+  } catch (error) {
+    if (!(error instanceof FindOverflow)) throw error;
+    console.warn(JSON.stringify({ msg: "intake_find_overflow", limit: error.limit }));
+    return { kind: "lookupFailed" };
+  }
+}
+
+async function findWithin(
+  ctx: Pick<QueryCtx, "db" | "meta">,
+  read: Read,
+  scope: Scope,
+): Promise<Found> {
+  const catalog = catalogReader(ctx, (gets) => reserveReads(ctx, gets));
 
   let pickId: Id<"selectorOptions"> | null = null;
   let pickSetId: Id<"selectorOptions"> | undefined;
@@ -265,6 +322,7 @@ export async function findIntakeCard(
   // 1. Players answering the read names.
   const players = new Set<Id<"players">>();
   for (const name of new Set(findLookupNames(read.names))) {
+    await reserveReads(ctx, 1, FIND_PLAYER_SEARCH_LIMIT);
     const near = await ctx.db
       .query("players")
       .withSearchIndex("search_name", (q) => q.search("name", name))
@@ -283,24 +341,43 @@ export async function findIntakeCard(
     { by: "number" as const, value: wantKey },
     ...(wantKey ? [{ by: "tail" as const, value: wantTail }] : []),
   ];
+  /** The rows these cards' numbers will need, read together before they are weighed. */
+  const prefetchAbove = (found: ReadonlyArray<Doc<"cardChecklist"> | null>) =>
+    catalog.prefetch(
+      found.flatMap((card) =>
+        card && scoreCardNumber(readNumber, card.cardNumber) > 0 ? [card.selectorOptionId] : [],
+      ),
+    );
   for (const playerId of players) {
     for (const wanted of reads) {
+      await reserveReads(ctx, 1, FIND_MAX_KEY_ROWS_PER_READ + 1);
       const rows = await playerCardMatchKeys(ctx, {
         ...wanted,
         playerId,
         setId: pickSetId,
         limit: FIND_MAX_KEY_ROWS_PER_READ + 1,
       });
-      if (rows.length > FIND_MAX_KEY_ROWS_PER_READ) return overflow("keyRowsPerRead");
+      if (rows.length > FIND_MAX_KEY_ROWS_PER_READ) throw new FindOverflow("keyRowsPerRead");
       keyRows += rows.length;
-      if (keyRows > FIND_MAX_KEY_ROWS) return overflow("keyRows");
-      for (const key of rows) {
-        // One card can hold two key rows until the verify walk runs.
-        if (cards.has(key.cardId) || !(await insidePick(key.checklistId))) continue;
-        if (cards.size >= FIND_MAX_CARDS) return overflow("cards");
-        const card = await ctx.db.get(key.cardId);
-        cards.set(key.cardId, card);
-        if (card) await consider(card);
+      if (keyRows > FIND_MAX_KEY_ROWS) throw new FindOverflow("keyRows");
+      // One card can hold two key rows until the verify walk runs.
+      const unread = rows.filter((key) => !cards.has(key.cardId));
+      if (pickId !== null) await catalog.prefetch(unread.map((key) => key.checklistId));
+      const open = new Set<Id<"cardChecklist">>();
+      for (const key of unread) {
+        if (!open.has(key.cardId) && (await insidePick(key.checklistId))) open.add(key.cardId);
+      }
+      if (cards.size + open.size > FIND_MAX_CARDS) throw new FindOverflow("cards");
+      const ids = [...open];
+      for (let at = 0; at < ids.length; at += FIND_BATCH) {
+        const batch = ids.slice(at, at + FIND_BATCH);
+        await reserveReads(ctx, batch.length);
+        const found = await Promise.all(batch.map((id) => ctx.db.get(id)));
+        await prefetchAbove(found);
+        for (const [i, card] of found.entries()) {
+          cards.set(batch[i], card);
+          if (card) await consider(card);
+        }
       }
     }
   }
@@ -308,6 +385,7 @@ export async function findIntakeCard(
   // 3. Only when that found nothing: the text search, same number rule.
   if (hits.size === 0) {
     for (const text of new Set(findTextQueries(read.names, readNumber))) {
+      await reserveReads(ctx, 1, FIND_TEXT_SEARCH_LIMIT);
       const near = await ctx.db
         .query("cardChecklist")
         .withSearchIndex("search_listing_description", (q) => {
@@ -315,6 +393,7 @@ export async function findIntakeCard(
           return pickSportId ? search.eq("sportId", pickSportId) : search;
         })
         .take(FIND_TEXT_SEARCH_LIMIT);
+      await prefetchAbove(near);
       for (const card of near) {
         cards.set(card._id, card);
         await consider(card);

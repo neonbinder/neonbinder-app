@@ -23,7 +23,9 @@ import { defaultConditionOf, lineAwaitingScans, MAX_INTAKE_PHOTO_ATTEMPTS } from
 import { intakeCheckPool } from "./intakeCheckPool";
 import { intakePhotoPool } from "./intakePhotoPool";
 import {
+  INTAKE_ACTIVITY_TOUCH_MS,
   INTAKE_CHECK_CHUNK,
+  INTAKE_MATCH_CARDS_MAX,
   INTAKE_SETTLE_SCAN,
   isOpenMatchedRow,
   kickListingIfRunSettled,
@@ -2608,8 +2610,8 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       bulkGroup: "likelyBase",
       checklistId: w.fx.baseId,
       cardTitle: "2024 Topps Chrome Base",
-      lookWider: { title: "Baseball", anySport: false },
     });
+    expect(listed.lookWider).toBeUndefined();
   });
 
   test("a changed photo withdraws the answer and the serial its read filled", async () => {
@@ -2738,16 +2740,372 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     usageEventEnvOff();
   });
 
-  test("Look in all goes to the pick's sport, then any sport, then nowhere", async () => {
+  /** A finished check on pair `i` that found no card inside where it looked. */
+  const notFound = async (w: World, i: number) => {
+    const row = await rowOf(w, i);
+    await w.t.mutation(internal.intakeIdentify.commitVerdict, {
+      matchId: row._id,
+      attempt: row.checkAttempt!,
+      band: "checkThis",
+      reason: "notFound",
+      versions: [],
+      tiedSetIds: [],
+      references: 0,
+    });
+    await drainScheduled(w.t);
+  };
+
+  test("Look in all goes to the pick's sport, only for a card not found, and no wider", async () => {
     const w = await world(scans);
     const runId = await startWide(w);
-    const look = () =>
-      w.me.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId: w.pairIds[0] });
+    const look = (i = 0) =>
+      w.me.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId: w.pairIds[i] });
+    const offered = async (i = 0) => (await byPair(w, runId)).get(w.pairIds[i])!.lookWider;
+
+    expect(await look()).toBe("notNeeded");
+    await notFound(w, 0);
+    expect(await offered()).toEqual({ title: "Baseball", anySport: false });
     expect(await look()).toBe("queued");
     expect((await rowOf(w, 0)).scope).toEqual({ kind: "row", rowId: w.fx.sportId });
-    expect(await look()).toBe("queued");
-    expect((await rowOf(w, 0)).scope).toEqual({ kind: "any" });
+
+    await notFound(w, 0);
+    expect(await offered()).toBeUndefined();
     expect(await look()).toBe("notNeeded");
+
+    // Any other Check this offers nothing.
+    await verdict(w, 1, {
+      band: "checkThis",
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1, w.fx.gooden1Sliding] }],
+    });
+    expect(await offered(1)).toBeUndefined();
+    expect(await look(1)).toBe("notNeeded");
+  });
+
+  test("a pick of a whole sport, or any sport, has nowhere wider", async () => {
+    for (const scope of ["sport", "any"] as const) {
+      const w = await world(scans);
+      const runId = await startWide(
+        w,
+        scope === "any" ? { kind: "any" } : { kind: "row", rowId: w.fx.sportId },
+      );
+      await notFound(w, 0);
+      expect((await byPair(w, runId)).get(w.pairIds[0])!.lookWider).toBeUndefined();
+      expect(
+        await w.me.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId: w.pairIds[0] }),
+      ).toBe("notNeeded");
+    }
+  });
+
+  /** Which scan each pair's row says it repeats, in scan order. */
+  const repeats = async (w: World) => {
+    const rows = (await rowsOf(w)).sort((a, b) => a.frontIndex - b.frontIndex);
+    return rows.map((r) => (r.repeatOfPairId ? w.pairIds.indexOf(r.repeatOfPairId) : null));
+  };
+  /** The flags are `expected` now, and a sync of the whole run leaves them so. */
+  const flagged = async (w: World, expected: Array<number | null>) => {
+    await drainScheduled(w.t);
+    expect(await repeats(w)).toEqual(expected);
+    await w.t.run(async (ctx) => await noteIntakePairsChanged(ctx, JOB));
+    await drainScheduled(w.t);
+    expect(await repeats(w)).toEqual(expected);
+  };
+  const syncsScheduled = (w: World) =>
+    w.t.run(
+      async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) =>
+          job.name.includes("syncIntakeMatches"),
+        ).length,
+    );
+  const fourScans = [...scans, ...scans];
+
+  test("a check flags a re-scan itself: no sync, the run untouched, never in a bulk save", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    const strawberry = { versionId: w.fx.baseId, versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }] };
+    await verdict(w, 0, { band: "matched", ...strawberry });
+    const before = await w.t.run(async (ctx) => await ctx.db.get(runId));
+    const syncs = await syncsScheduled(w);
+
+    const row = await rowOf(w, 2);
+    await w.t.mutation(internal.intakeIdentify.commitVerdict, {
+      matchId: row._id,
+      attempt: row.checkAttempt!,
+      band: "matched",
+      reason: "confident",
+      tiedSetIds: [],
+      references: 0,
+      ...strawberry,
+    });
+    const listed = (await byPair(w, runId)).get(w.pairIds[2])!;
+    expect(listed.repeatOfPairId).toBe(w.pairIds[0]);
+    expect(listed.bulkGroup).toBeUndefined();
+    expect(await syncsScheduled(w)).toBe(syncs);
+    expect(await w.t.run(async (ctx) => await ctx.db.get(runId))).toEqual(before);
+    await flagged(w, [null, null, 0, null]);
+  });
+
+  test("repeat flags match the sync's through verdicts, picks, clears, asides and a save", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    const strawberry = {
+      band: "matched" as const,
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    };
+    const pick = (i: number, cardId: Id<"cardChecklist"> | null) =>
+      w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[i], cardId });
+    const aside = (i: number, setAside: boolean) =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[i], setAside });
+
+    await verdict(w, 1, strawberry);
+    await flagged(w, [null, null, null, null]);
+    await verdict(w, 3, strawberry);
+    await flagged(w, [null, null, null, 1]);
+    // An earlier scan answering later takes the card over.
+    await verdict(w, 0, strawberry);
+    await flagged(w, [null, 0, null, 0]);
+    await verdict(w, 2, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
+    });
+    await flagged(w, [null, 0, null, 0]);
+    await pick(2, w.fx.strawberry2);
+    await flagged(w, [null, 0, 0, 0]);
+    await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: true });
+    await flagged(w, [null, 0, 0, 0]);
+    expect((await rowOf(w, 2)).repeatIsSecondCopy).toBe(true);
+    // The owner moves to another card: the next scan owns it, and the answer is asked again.
+    await pick(0, w.fx.gooden1);
+    await flagged(w, [null, null, 1, 1]);
+    expect((await rowOf(w, 2)).repeatIsSecondCopy).toBeUndefined();
+    await pick(0, null);
+    await flagged(w, [null, null, 1, 1]);
+    await aside(1, true);
+    await flagged(w, [null, null, 1, 1]);
+    await aside(1, false);
+    await flagged(w, [null, null, 1, 1]);
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[1], quantity: 1 });
+    await flagged(w, [null, null, 1, 1]);
+    await pick(3, w.fx.gold1);
+    await flagged(w, [null, null, 1, null]);
+    await pick(0, w.fx.strawberry2);
+    await flagged(w, [null, 0, 0, null]);
+  });
+
+  test("a group answer flags the repeats it makes, reading only its own group", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    const gold = { versionId: w.fx.goldId, cardIds: [w.fx.gold1] };
+    const asked = {
+      band: "checkThis" as const,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }, gold],
+    };
+    await verdict(w, 0, asked);
+    await verdict(w, 2, asked);
+    await verdict(w, 1, {
+      band: "checkThis",
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
+    });
+    const groupKey = (await rowOf(w, 0)).groupKey!;
+    const syncs = await syncsScheduled(w);
+    expect(
+      await w.me.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey, versionId: w.fx.baseId }),
+    ).toEqual({ answered: 2, left: 0, next: null });
+    expect(await syncsScheduled(w)).toBe(syncs);
+    expect((await rowOf(w, 1)).versionBand).toBe("checkThis");
+    await flagged(w, [null, null, 0, null]);
+  });
+
+  test("the collector's writes move the run's last activity at most once a minute", async () => {
+    const w = await world(scans);
+    const runId = await startWide(w);
+    const activity = () => w.t.run(async (ctx) => (await ctx.db.get(runId))!.lastActivityAt);
+    const serial = () =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId: w.pairIds[0], serialNumber: "1/5" });
+    const before = await activity();
+    await serial();
+    expect(await activity()).toBe(before);
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(runId, { lastActivityAt: before - INTAKE_ACTIVITY_TOUCH_MS });
+    });
+    await serial();
+    expect(await activity()).toBeGreaterThanOrEqual(before);
+  });
+
+  test("the settle check stops at the first pair that holds the run open", async () => {
+    const w = await world(Array.from({ length: 40 }, () => ({ number: "2" })));
+    const runId = await startWide(w);
+    await w.t.run(async (ctx) => {
+      const job = (await ctx.db.query("placeholderJobs").first())!;
+      await ctx.db.patch(job._id, { streamClosedBy: "user" });
+    });
+    const read = await w.t.run(async (ctx) => {
+      const run = (await ctx.db.get(runId))!;
+      const before = (await ctx.meta.getTransactionMetrics()).documentsRead.used;
+      expect(await kickListingIfRunSettled(ctx, run)).toBe(false);
+      return (await ctx.meta.getTransactionMetrics()).documentsRead.used - before;
+    });
+    expect(read).toBeLessThan(10);
+  });
+
+  /** The rows and their cards, put back together as `listIntakeMatches` gives them. */
+  async function inTwoReads(w: World, runId: Id<"intakeRuns">) {
+    const rows = await w.me.query(api.intakeRuns.listIntakeMatchRows, { runId });
+    const cardIds = [
+      ...new Set(
+        rows.flatMap((r) => [...(r.cardId ? [r.cardId] : []), ...r.candidateIds, ...r.variationIds]),
+      ),
+    ];
+    const cards = await w.me.query(api.intakeRuns.intakeMatchCards, { homeId: w.boxId, cardIds });
+    const byId = new Map(cards.map((c) => [c._id, c]));
+    const summary = (id: Id<"cardChecklist">) => {
+      const card = byId.get(id);
+      if (!card) return null;
+      const { _id, cardNumber, cardName, variation } = card;
+      return { _id, cardNumber, cardName, ...(variation !== undefined ? { variation } : {}) };
+    };
+    const list = (ids: Id<"cardChecklist">[]) => ids.map(summary).filter((c) => c !== null);
+    return rows.map(({ candidateIds, variationIds, ...row }) => {
+      const card = row.cardId ? byId.get(row.cardId) : undefined;
+      return {
+        ...row,
+        candidates: list(candidateIds),
+        variations: list(variationIds),
+        card: row.cardId ? summary(row.cardId) : null,
+        haveHere: card?.haveHere ?? 0,
+        ...(card ? { checklistId: card.checklistId, cardTitle: card.title } : {}),
+      };
+    });
+  }
+
+  test("the rows and their cards read apart say what the one list does", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 2 });
+    await verdict(w, 1, {
+      band: "checkThis",
+      guessVersionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1, w.fx.gooden1Sliding] }],
+    });
+    await notFound(w, 2);
+    const whole = await w.me.query(api.intakeRuns.listIntakeMatches, { runId });
+    expect(whole[0].haveHere).toBe(2);
+    expect(await inTwoReads(w, runId)).toEqual(whole);
+
+    // The rows query reads no card, however many rows name one.
+    const ranges = await w.me.run(async (ctx) => {
+      await ctx.runQuery(api.intakeRuns.listIntakeMatchRows, { runId });
+      return (await ctx.meta.getTransactionMetrics()).databaseQueries.used;
+    });
+    expect(ranges).toBeLessThan(10);
+  });
+
+  test("the rows and cards reads show nothing to anyone else, and cap one batch", async () => {
+    const w = await world(scans);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+    const args = { homeId: w.boxId, cardIds: [w.fx.strawberry2, w.fx.strawberry2] };
+    expect(await w.t.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    expect(await w.them.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    expect(await w.t.query(api.intakeRuns.intakeMatchCards, args)).toEqual([]);
+    expect(await w.me.query(api.intakeRuns.intakeMatchCards, args)).toEqual([
+      expect.objectContaining({ _id: w.fx.strawberry2, haveHere: 1, title: "2024 Topps Chrome Base" }),
+    ]);
+    // Someone else naming my home is told nothing about my copies.
+    expect((await w.them.query(api.intakeRuns.intakeMatchCards, args))[0].haveHere).toBe(0);
+    await expect(
+      w.me.query(api.intakeRuns.intakeMatchCards, {
+        homeId: w.boxId,
+        cardIds: Array.from({ length: INTAKE_MATCH_CARDS_MAX + 1 }, () => w.fx.strawberry2),
+      }),
+    ).rejects.toThrow(ConvexError);
+  });
+
+  test("a single-checklist row waits for its read from the moment it is made", async () => {
+    vi.useFakeTimers();
+    try {
+      const w = await world(scans);
+      const runId = await w.t.run(async (ctx) =>
+        ctx.db.insert("intakeRuns", {
+          userId: ME.subject,
+          jobId: JOB,
+          homeId: w.boxId,
+          variantId: w.fx.baseId,
+          defaults: { condition: "Near Mint" },
+          createdAt: 0,
+          lastActivityAt: 0,
+        }),
+      );
+      await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
+      const made = await rowOf(w, 0);
+      expect(made).toMatchObject({ band: "matched", checkAttempt: 0 });
+      expect(made.checkState).toBeUndefined();
+      const listed = async () => (await byPair(w, runId)).get(w.pairIds[0])!;
+      expect(await listed()).toMatchObject({ checkState: "pending" });
+      expect((await listed()).bulkGroup).toBeUndefined();
+
+      // A row from before this carries no attempt, and never waits.
+      await w.t.run(async (ctx) => {
+        await ctx.db.patch(made._id, { checkAttempt: undefined });
+      });
+      expect((await listed()).checkState).toBeUndefined();
+      expect((await listed()).bulkGroup).toBe("matched");
+
+      await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("keeping matches in one checklist drops the wide verdict, so bulk saves go by band", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await verdict(w, 1, {
+      band: "likelyBase",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
+    });
+    await verdict(w, 2, {
+      band: "checkThis",
+      guessVersionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[2], setAside: true });
+    await w.me.mutation(api.intakeRuns.setIntakeRunVariant, {
+      runId,
+      variantId: w.fx.baseId,
+      matched: "keep",
+    });
+    await drainScheduled(w.t);
+    for (const i of [0, 1, 2]) {
+      const row = await rowOf(w, i);
+      expect(row.versionBand).toBeUndefined();
+      expect(row.versionReason).toBeUndefined();
+      expect(row.decidedBy).toBeUndefined();
+      expect(row.groupKey).toBeUndefined();
+    }
+    const listed = await byPair(w, runId);
+    expect(listed.get(w.pairIds[0])).toMatchObject({ band: "matched", bulkGroup: "matched" });
+    // A kept Likely Base is a "check": it is in neither bulk save.
+    expect(listed.get(w.pairIds[1])).toMatchObject({ band: "check", cardId: w.fx.gooden1 });
+    expect(listed.get(w.pairIds[1])!.bulkGroup).toBeUndefined();
+    expect((await rowOf(w, 2)).setAside).toBe(true);
   });
 
   test("Try again queues a failed check", async () => {

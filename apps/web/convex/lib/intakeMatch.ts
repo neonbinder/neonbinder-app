@@ -92,6 +92,52 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
   return confidence >= INTAKE_MATCHED_MIN ? "matched" : "check";
 }
 
+/**
+ * Repeats: the earliest-scanned pair matched to a card owns it; any later pair
+ * matched to the same card points at it. Returns the rows whose flag is not
+ * that, with the flag each should carry. `rows` are a whole run's, or (NEO-939)
+ * every row of the cards being re-flagged, in the order the run's index gives.
+ */
+export function intakeRepeatChanges<
+  Row extends { pairId: string; cardId?: string; frontIndex: number; repeatOfPairId?: string },
+>(rows: ReadonlyArray<Row>): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined }> {
+  const firstFor = new Map<string, Row["pairId"]>();
+  const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined }> = [];
+  for (const row of [...rows].sort((a, b) => a.frontIndex - b.frontIndex)) {
+    let repeatOfPairId: Row["pairId"] | undefined;
+    if (row.cardId) {
+      repeatOfPairId = firstFor.get(row.cardId);
+      if (!repeatOfPairId) firstFor.set(row.cardId, row.pairId);
+    }
+    if (row.repeatOfPairId !== repeatOfPairId) changes.push({ row, repeatOfPairId });
+  }
+  return changes;
+}
+
+/**
+ * NEO-939 — a pair's check state as a screen and the bulk saves read it: a pair
+ * still waiting for its check is "pending", never answered. On a wide run that
+ * is any unanswered pair with no check yet (never one the collector picked: it
+ * is not checked). On a single checklist it is a row the sync has just made
+ * (`checkAttempt` 0) and not yet queued; a row from before that has no
+ * `checkAttempt` and never waits.
+ */
+export function intakeShownCheckState<State extends string>(
+  row: {
+    checkState?: State;
+    checkAttempt?: number;
+    versionBand?: string;
+    byUser?: boolean;
+    setAside?: boolean;
+    savedAt?: number;
+  },
+  wide: boolean,
+): State | "pending" | undefined {
+  if (row.checkState !== undefined || row.savedAt !== undefined || row.setAside) return row.checkState;
+  const waiting = wide ? row.versionBand === undefined && !row.byUser : row.checkAttempt === 0;
+  return waiting ? "pending" : undefined;
+}
+
 /** The two bulk saves: "Save N Matched" and "Save N Likely Base" (NEO-939). */
 export type IntakeBulkGroup = "matched" | "likelyBase";
 
@@ -99,7 +145,8 @@ export type IntakeBulkGroup = "matched" | "likelyBase";
  * NEO-939 — which bulk save takes an open pair, or null for neither: it must
  * name a card, a repeat must have been answered "second copy", and it goes by
  * its band. A wide run's Likely Base is its own group, never Matched. A pair
- * still being read waits, or its serial number would not be on the copy.
+ * still being read, or waiting to be (`intakeShownCheckState`), waits, or its
+ * serial number would not be on the copy.
  */
 export function intakeBulkGroup(row: {
   cardId?: string;

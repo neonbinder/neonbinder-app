@@ -15,7 +15,7 @@
  *  - its card moved to another row (`setShapeMove`): `followMovedCopies`;
  *  - its line removed, sold away or filed onto a catalog card
  *    (`collection.applyCopyChanges`, which every copy write passes through):
- *    `syncMatchReference`;
+ *    `syncMatchReference`, unless `endMatchReference` has run in that call;
  *  - copies saved before this existed: the armed backfill
  *    (`matchReferenceActions.backfillMatchReferences`).
  *
@@ -26,7 +26,10 @@
  * ## The tier
  *
  * How sure NB is that the scan shows its version (`MATCH_REFERENCE_TIER`), from
- * the pair that saved the copy (`intakeMatches.by_saved_copy`), in this order:
+ * the pair that saved the copy (`intakeMatches.by_saved_copy`). Only the pair's
+ * own front scan, or an edit of it, can earn one (`isPairScan`): a hand upload,
+ * the pair's other side swapped to the front and a copy with no intake pair get
+ * `NOT_OWN_SCAN_TIER`. Then, in this order:
  *
  * | Stored state | Tier |
  * |---|---|
@@ -36,19 +39,25 @@
  * | `versionBand` likelyBase or checkThis | none: never a reference |
  * | matched, `decidedBy` serial or printedName | printed |
  * | matched, anything else | keptMatched |
- * | no intake pair, a photo added by hand | collector |
- * | no intake pair, a scan's photo | none |
  *
- * A row already there for the same card keeps its tier: the version was not
- * answered again. A line removed and put back by Undo is a new line, so its
+ * A row keeps its tier only while both the card and the photo are the same. A
+ * changed photo is read again from the stored state, so it never keeps what the
+ * old one earned. A line removed and put back by Undo is a new line, so its
  * pair is found again from the scan its photo was made from.
+ *
+ * ## Border numbers
+ *
+ * A Base reference with none is measured on `intakeCheckPool`, at most
+ * `MAX_BORDER_MEASUREMENTS_PER_HOUR` a collector. Over that nothing is queued;
+ * the backfill measures what is missing.
  *
  * Signed-in admins read here; `ownerId` never leaves the server.
  */
 
+import { HOUR, RateLimiter } from "@convex-dev/rate-limiter";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalAction,
@@ -61,6 +70,7 @@ import {
 } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { copyPhotoObjectKey, copyPhotoReadUrl } from "./copyPhotos";
+import { intakeCheckPool } from "./intakeCheckPool";
 import {
   CatalogReader,
   catalogCardValidator,
@@ -88,6 +98,22 @@ const RECOVERY_PAIRS = 1000;
 export const MOVED_REFERENCES_INLINE = 100;
 /** Moved copies per `followMatchReferenceMoves` run. */
 export const MOVED_REFERENCES_PER_PAGE = 200;
+/** Border measurements queued for one collector's scans in an hour. */
+export const MAX_BORDER_MEASUREMENTS_PER_HOUR = 60;
+/** Scans one pool job measures. */
+export const BORDERS_PER_JOB = 20;
+
+const limiter = new RateLimiter(components.rateLimiter);
+const BORDER_LIMIT = "matchReferenceBordersOwner";
+
+/**
+ * The tier of a photo that is not the pair's own scan. It is meant to rank
+ * below every stored tier and still serve when nothing better exists, but
+ * `schema.MATCH_REFERENCE_TIER` has no such value, so for now it is not a
+ * reference at all. A value added here must also be kept out of border
+ * measuring and `matchReferenceReads.baseBorders`.
+ */
+const NOT_OWN_SCAN_TIER: MatchReferenceTier | null = null;
 
 // ───────────────────────────────────────────────────────────────────────────
 // Deriving one copy's row
@@ -100,6 +126,65 @@ async function liveFront(ctx: Pick<QueryCtx, "db">, copy: CopyRow): Promise<Phot
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", copy._id).eq("status", "live"))
     .take(2);
   return photos.find((p) => p.side === "front" && p.ownerId === copy.ownerId) ?? null;
+}
+
+/** One job's saved pairs, as far as this call has read them. */
+type JobPairs = {
+  runIds: Array<Id<"intakeRuns">>;
+  /** The run being read, the last `_creationTime` read in it and how many. */
+  run: number;
+  after: number;
+  read: number;
+  /** The first saved pair seen for each scanned entry. */
+  byEntry: Map<number, MatchRow>;
+};
+
+/** Keyed on `ctx.db`, which is one per function call: nothing outlives it. */
+const jobPairsOfCall = new WeakMap<object, Map<string, JobPairs>>();
+
+/** The saved pair of the owner's job that scanned this entry, read no further than that. */
+async function pairOfScan(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  scan: NonNullable<PhotoRow["scan"]>,
+): Promise<MatchRow | null> {
+  let jobs = jobPairsOfCall.get(ctx.db);
+  if (!jobs) jobPairsOfCall.set(ctx.db, (jobs = new Map()));
+  const key = JSON.stringify([ownerId, scan.jobId]);
+  let job = jobs.get(key);
+  if (!job) {
+    const runs = await ctx.db
+      .query("intakeRuns")
+      .withIndex("by_job", (q) => q.eq("jobId", scan.jobId))
+      .take(RECOVERY_RUNS);
+    const runIds = runs.filter((run) => run.userId === ownerId).map((run) => run._id);
+    jobs.set(key, (job = { runIds, run: 0, after: 0, read: 0, byEntry: new Map() }));
+  }
+  const known = job.byEntry.get(scan.entryIndex);
+  if (known) return known;
+  while (job.run < job.runIds.length) {
+    const runId = job.runIds[job.run];
+    const after = job.after;
+    const rows = ctx.db
+      .query("intakeMatches")
+      .withIndex("by_run", (q) => q.eq("runId", runId).gt("_creationTime", after));
+    for await (const pair of rows) {
+      job.after = pair._creationTime;
+      job.read++;
+      if (pair.savedCopyId !== undefined) {
+        for (const entry of [pair.frontIndex, pair.backIndex]) {
+          if (!job.byEntry.has(entry)) job.byEntry.set(entry, pair);
+        }
+      }
+      const found = job.byEntry.get(scan.entryIndex);
+      if (found) return found;
+      if (job.read >= RECOVERY_PAIRS) break;
+    }
+    job.run++;
+    job.after = 0;
+    job.read = 0;
+  }
+  return null;
 }
 
 /**
@@ -117,35 +202,21 @@ async function intakeOf(
     .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copy._id))
     .first();
   if (saved) return saved;
-  const scan = front.scan;
-  if (!scan) return null;
-  const runs = await ctx.db
-    .query("intakeRuns")
-    .withIndex("by_job", (q) => q.eq("jobId", scan.jobId))
-    .take(RECOVERY_RUNS);
-  for (const run of runs) {
-    if (run.userId !== copy.ownerId) continue;
-    const pairs = await ctx.db
-      .query("intakeMatches")
-      .withIndex("by_run", (q) => q.eq("runId", run._id))
-      .take(RECOVERY_PAIRS);
-    const pair = pairs.find(
-      (p) =>
-        p.savedCopyId !== undefined &&
-        (p.frontIndex === scan.entryIndex || p.backIndex === scan.entryIndex),
-    );
-    if (pair) return pair;
-  }
-  return null;
+  return front.scan ? await pairOfScan(ctx, copy.ownerId, front.scan) : null;
+}
+
+/** Whether a front photo is the pair's own front scan, or an edit of it (an edit keeps `scan`). */
+function isPairScan(pair: Pick<MatchRow, "frontIndex">, front: Pick<PhotoRow, "scan">): boolean {
+  return front.scan !== undefined && front.scan.entryIndex === pair.frontIndex;
 }
 
 /** The tier table in the header. Null: not a reference. */
 export function referenceTier(
-  pair: Pick<MatchRow, "cardId" | "byUser" | "versionBand" | "decidedBy"> | null,
+  pair: Pick<MatchRow, "cardId" | "byUser" | "versionBand" | "decidedBy" | "frontIndex"> | null,
   cardId: Id<"cardChecklist">,
   front: Pick<PhotoRow, "scan">,
 ): MatchReferenceTier | null {
-  if (!pair) return front.scan ? null : MATCH_REFERENCE_TIER.collector;
+  if (!pair || !isPairScan(pair, front)) return NOT_OWN_SCAN_TIER;
   if (pair.cardId !== cardId || pair.byUser) return MATCH_REFERENCE_TIER.collector;
   if (pair.versionBand === undefined) return MATCH_REFERENCE_TIER.singleChecklist;
   if (pair.versionBand !== "matched") return null;
@@ -222,8 +293,16 @@ async function planReference(
   const pairOnce = async () => (pair === undefined ? (pair = await intakeOf(ctx, copy, front)) : pair);
 
   const sameCard = existing !== null && existing.cardId === cardId;
-  const tier =
-    tierOverride ?? (sameCard ? existing.tier : referenceTier(await pairOnce(), cardId, front));
+  let tier: MatchReferenceTier | null;
+  if (tierOverride !== undefined) {
+    // A version change: the collector's word covers the copy's own scan only.
+    const own = await pairOnce();
+    tier = own && isPairScan(own, front) ? tierOverride : NOT_OWN_SCAN_TIER;
+  } else if (sameCard && existing.photoId === front._id) {
+    tier = existing.tier;
+  } else {
+    tier = referenceTier(await pairOnce(), cardId, front);
+  }
   if (tier === null) return none;
 
   const kept = existing?.photoId === front._id ? existing.border : undefined;
@@ -259,10 +338,43 @@ async function applyPlan(ctx: MutationCtx, plan: Plan): Promise<void> {
   if (plan.patch) await ctx.db.patch(plan.patch.id, plan.patch.fields);
 }
 
-async function scheduleBorders(ctx: MutationCtx, copyIds: CopyId[]): Promise<void> {
-  if (copyIds.length === 0) return;
-  await ctx.scheduler.runAfter(0, internal.matchReferenceActions.computeMatchReferenceBorders, { copyIds });
+/** A copy whose reference wants border numbers, and whose allowance that spends. */
+const borderWantValidator = v.object({ copyId: v.id("collectionCopies"), ownerId: v.string() });
+type BorderWant = Infer<typeof borderWantValidator>;
+
+/**
+ * Hand copies to `queueMatchReferenceBorders`, so no collector's write carries
+ * the allowance or the queue, or fails with them.
+ */
+async function scheduleBorders(ctx: MutationCtx, wanted: BorderWant[]): Promise<void> {
+  if (wanted.length === 0) return;
+  await ctx.scheduler.runAfter(0, internal.matchReferences.queueMatchReferenceBorders, { wanted });
 }
+
+/** Queue on `intakeCheckPool` what each owner's hourly allowance still covers. */
+export const queueMatchReferenceBorders = internalMutation({
+  args: { wanted: v.array(borderWantValidator) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const spent = new Set<string>();
+    const granted: CopyId[] = [];
+    for (const { copyId, ownerId } of args.wanted) {
+      if (spent.has(ownerId)) continue;
+      const { ok } = await limiter.limit(ctx, BORDER_LIMIT, {
+        key: ownerId,
+        config: { kind: "fixed window", period: HOUR, rate: MAX_BORDER_MEASUREMENTS_PER_HOUR },
+      });
+      if (ok) granted.push(copyId);
+      else spent.add(ownerId);
+    }
+    for (let i = 0; i < granted.length; i += BORDERS_PER_JOB) {
+      await intakeCheckPool.enqueueAction(ctx, internal.matchReferenceActions.computeMatchReferenceBorders, {
+        copyIds: granted.slice(i, i + BORDERS_PER_JOB),
+      });
+    }
+    return null;
+  },
+});
 
 // ───────────────────────────────────────────────────────────────────────────
 // The hooks
@@ -282,13 +394,25 @@ export async function syncMatchReference(
   copyId: CopyId,
   opts: { tier?: MatchReferenceTier } = {},
 ): Promise<void> {
+  endedInCall.get(ctx.db)?.delete(copyId);
   const plan = await planReference(ctx, copyId, opts.tier);
   await applyPlan(ctx, plan);
-  if (plan.needsBorder && plan.isNewWork) await scheduleBorders(ctx, [copyId]);
+  const row = plan.insert ?? plan.patch?.fields;
+  if (row && plan.needsBorder && plan.isNewWork) await scheduleBorders(ctx, [{ copyId, ownerId: row.ownerId }]);
+}
+
+/** Copies whose reference this call has ended (one `ctx.db` per call). */
+const endedInCall = new WeakMap<object, Set<CopyId>>();
+
+/** Whether this call has ended the copy's reference, so there is nothing to sync. */
+export function referenceEnded(ctx: Pick<QueryCtx, "db">, copyId: CopyId): boolean {
+  return endedInCall.get(ctx.db)?.has(copyId) ?? false;
 }
 
 /** The copy's front photo, or the copy, is going: drop its reference. */
 export async function endMatchReference(ctx: MutationCtx, copyId: CopyId): Promise<void> {
+  const ended = endedInCall.get(ctx.db) ?? new Set<CopyId>();
+  endedInCall.set(ctx.db, ended.add(copyId));
   const rows = await ctx.db
     .query("matchReferences")
     .withIndex("by_copy", (q) => q.eq("copyId", copyId))
@@ -296,22 +420,26 @@ export async function endMatchReference(ctx: MutationCtx, copyId: CopyId): Promi
   for (const row of rows) await ctx.db.delete(row._id);
 }
 
-/** Point one moved copy's row at the copy's checklist. True when it then wants border numbers. */
-async function followCopy(ctx: MutationCtx, copyId: CopyId): Promise<boolean> {
+/** Point one moved copy's row at the copy's checklist. The owner, when it then wants border numbers. */
+async function followCopy(ctx: MutationCtx, copyId: CopyId): Promise<BorderWant | null> {
   const row = await ctx.db
     .query("matchReferences")
     .withIndex("by_copy", (q) => q.eq("copyId", copyId))
     .first();
-  if (!row) return false;
+  if (!row) return null;
   const checklistId = (await ctx.db.get(copyId))?.variantId;
-  if (!checklistId || checklistId === row.checklistId) return false;
+  if (!checklistId || checklistId === row.checklistId) return null;
   await ctx.db.patch(row._id, { checklistId });
-  return row.border === undefined && (await isBaseChecklist(ctx, checklistId));
+  const wants = row.border === undefined && (await isBaseChecklist(ctx, checklistId));
+  return wants ? { copyId, ownerId: row.ownerId } : null;
 }
 
 async function followPage(ctx: MutationCtx, copyIds: ReadonlyArray<CopyId>): Promise<void> {
-  const borders: CopyId[] = [];
-  for (const copyId of copyIds) if (await followCopy(ctx, copyId)) borders.push(copyId);
+  const borders: BorderWant[] = [];
+  for (const copyId of copyIds) {
+    const want = await followCopy(ctx, copyId);
+    if (want) borders.push(want);
+  }
   await scheduleBorders(ctx, borders);
 }
 
@@ -569,6 +697,10 @@ export const resumeChecklistReferences = mutation({
       .withIndex("by_checklist", (q) => q.eq("checklistId", args.checklistId))
       .take(ROWS_PER_COPY);
     for (const stop of stops) await ctx.db.delete(stop._id);
+    // A stop is a row; a resume deletes it, so this line is what remains.
+    if (stops.length > 0) {
+      console.log(JSON.stringify({ msg: "match_references", action: "resume", checklistId: args.checklistId }));
+    }
     return null;
   },
 });
@@ -604,6 +736,9 @@ export const backfillCountsFields = {
   removed: v.number(),
   unchanged: v.number(),
   notEligible: v.number(),
+  /** Front photos on a catalog card whose copy has no intake pair. */
+  noPairScanPhoto: v.number(),
+  noPairHandUpload: v.number(),
   bordersNeeded: v.number(),
 };
 
@@ -643,6 +778,8 @@ export const backfillMatchReferencesPage = internalMutation({
       removed: 0,
       unchanged: 0,
       notEligible: 0,
+      noPairScanPhoto: 0,
+      noPairHandUpload: 0,
       bordersNeeded: 0,
       borderCopyIds: [],
       isDone: page.isDone,
@@ -654,6 +791,13 @@ export const backfillMatchReferencesPage = internalMutation({
       if (excluded.has(photo.copyId)) {
         out.excluded++;
         continue;
+      }
+      const copy = await ctx.db.get(photo.copyId);
+      if (copy?.variantId && ctx.db.normalizeId("cardChecklist", copy.cardId)) {
+        if (!(await intakeOf(ctx, copy, photo))) {
+          if (photo.scan) out.noPairScanPhoto++;
+          else out.noPairHandUpload++;
+        }
       }
       const plan = await planReference(ctx, photo.copyId);
       if (plan.insert) out.inserted++;
