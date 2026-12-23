@@ -114,7 +114,6 @@ export const pump = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     if (executorPaused()) return null;
-    if (args.runId) throw new Error("PLANTED: the pump is broken");
     const run = await ctx.db.get(args.runId);
     if (!run) return null;
     // Nobody to act as (the actor was cleared): nothing is claimed. Go or Retry stamps one again.
