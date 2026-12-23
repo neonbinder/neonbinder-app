@@ -416,24 +416,27 @@ it measured, and thresholds, version order and label wording are the caller's.
   file is a confirmed example of. No route takes a path or a URL.
 - **Versions.** 2 to 150 of `{key, label}`, listed to the model in the order
   given, so the caller shuffles them. The model sees `V1`, `V2`, ... and never
-  the caller's keys. A label is one line of at most 300 characters, with no
-  control or invisible characters.
+  the caller's keys. A label is one line of at most 300 characters. Control
+  characters, line and paragraph separators, format characters (a zero-width
+  space or joiner, a direction mark) and lone surrogates are refused.
 - **Limits.** The references of one check total at most 24 MB. JPEG, PNG and WebP
   only.
-- **Text.** Each text field comes back as one line of at most 300 characters,
-  without control or invisible characters, and `names` holds at most 50.
+- **Text.** Each text field comes back as one line of at most 300 characters:
+  control characters and line separators become spaces, format characters and
+  lone surrogates are dropped. `names` holds at most 50.
 - **Tiers.** `haiku` (Haiku 5.5, high effort) or `sonnet` (Sonnet 5.6, medium).
 - **Border.** The front at 400x560 in LAB, and the median L, A, B of a strip
   along the left, right, top and bottom edges: 12 unrounded numbers. They are
   only comparable with values from the same calculation, so don't recompute them
   with another library.
-- **Time.** One model request is given up after 45 s without an answer and the SDK
-  sends a failed one again once, so a call takes at most about 91 s. An
-  unreadable reply is asked for again only within 60 s of the first call
-  starting, so the model part of a request takes at most about 151 s. Reading and
-  resizing the photos comes on top; a caller's timeout should be 180 s or more.
-  One exception: the SDK waits as long as a `Retry-After` header on a rate limit
-  or overload asks, and Cloud Run's own 300 s request limit is what ends that.
+- **Time.** One model request is given up after 5 s without a connection or 45 s
+  without an answer. A failed one is sent again once, after the wait its
+  `Retry-After` asks for or 0.5 s; a `Retry-After` over 5 s is not waited for and
+  the request fails at once. An unreadable reply is asked for again once. Nothing
+  is sent again once 60 s have passed since the first call started, so the last
+  request starts by about 65 s and the model part takes at most about 120 s.
+  Reading and resizing the photos comes on top; a caller's timeout should be
+  180 s or more.
   The slowest of 3,000 measured calls took 15 s.
 - **Failures.** 4xx is terminal; 502 and 503 are worth a retry. The `MODEL_*`
   bodies also carry `usage`, because an unusable reply is billed like any other.
@@ -451,10 +454,10 @@ it measured, and thresholds, version order and label wording are the caller's.
   | 422 | `PHOTO_TOO_LARGE` | a stored photo that can't be made small enough |
   | 422 | `MODEL_REJECTED` | the API refused the request, or the model refused to answer |
   | 502 | `STORAGE_UNAVAILABLE` | storage failed |
-  | 502 | `MODEL_UNAVAILABLE` | a rate limit, overload, timeout or connection failure |
+  | 502 | `MODEL_UNAVAILABLE` | a rate limit, overload, timeout or connection failure, or an answer that isn't an API message |
   | 502 | `MODEL_UNPARSEABLE` | no readable JSON after the one repeat, or a reply cut off at the token limit, which is not repeated |
   | 503 | `EXTRACT_NOT_CONFIGURED` | no bucket configured |
-  | 503 | `MODEL_NOT_CONFIGURED` | the API refused the service's own key (401 or 403) |
+  | 503 | `MODEL_NOT_CONFIGURED` | the service has no model key, or the API refused it (401 or 403) |
 
   Without the right `x-internal-key` the answer is a plain 401, before any upload
   is read. `/read-card-pair`'s JSON body is validated by FastAPI, whose 422 has a

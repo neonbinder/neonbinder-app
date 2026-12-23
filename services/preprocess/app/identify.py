@@ -21,8 +21,10 @@ reply can only ever select a version the caller supplied.
 from __future__ import annotations
 
 import base64
+import email.utils
 import json
 import logging
+import math
 import statistics
 import time
 import unicodedata
@@ -63,13 +65,19 @@ MODEL_JPEG_QUALITY = 90
 
 MAX_REFERENCES = 8
 
-# One HTTP request may be silent this long, and the SDK sends a failed one again
-# this many times. The slowest of 3,000 measured calls took 15 s.
+# One HTTP request may be silent this long, after this long to connect. The
+# slowest of 3,000 measured calls took 15 s.
 MODEL_TIMEOUT_SECONDS = 45
-MODEL_SDK_RETRIES = 1
-# An unreadable reply is not asked for again once this long has passed since the
-# first call started. README "Card identification" states the worst case.
+MODEL_CONNECT_TIMEOUT_SECONDS = 5
+# Nothing is sent again, whether the call failed or its reply was unreadable,
+# once this long has passed since the first call started. README "Card
+# identification" states the worst case.
 REPEAT_WINDOW_SECONDS = 60
+# The pause before a failed call is sent again: what the API's Retry-After asks,
+# or the default. A longer ask is not waited for, because the wait holds a
+# worker thread that nothing can cancel.
+RETRY_DELAY_SECONDS = 0.5
+MAX_RETRY_DELAY_SECONDS = 5
 
 # What this service stores and accepts. Pillow tries every decoder it has unless
 # told which to use.
@@ -349,16 +357,102 @@ def _version_check(raw: dict[str, Any], keys: dict[str, str]) -> VersionCheck:
     )
 
 
+class _MalformedReplyError(Exception):
+    """A 200 whose body is not an API message: a proxy's HTML page, say."""
+
+
+def _checked_message(response: Any) -> anthropic.types.Message:
+    """The response, if it has the parts read here. The SDK does not check."""
+    usage = getattr(response, "usage", None)
+    tokens = (getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
+    content = getattr(response, "content", None)
+    if (
+        not all(isinstance(count, int) for count in tokens)
+        or not isinstance(content, list)
+        or not all(isinstance(getattr(block, "text", ""), str) for block in content)
+    ):
+        raise _MalformedReplyError
+    return response
+
+
 def _call_failure(exc: Exception, usage: Usage) -> IdentifyError:
-    """The error for a failed call, by the SDK's own retry rule once it has retried."""
+    """The error for a failed call. Only a `ModelUnavailableError` is worth a retry."""
     # The class and status only: an API message can quote the request.
     status = getattr(exc, "status_code", None)
     logger.warning("identify: model call failed (%s, status=%s)", type(exc).__name__, status)
     if status in (401, 403):
         return ModelNotConfiguredError("model key refused", usage)
-    if status is None or status in (408, 409, 429) or status >= 500:
+    # A 2xx here is a reply the SDK could not make sense of.
+    if status is None or status < 300 or status in (408, 409, 429) or status >= 500:
         return ModelUnavailableError("model call failed", usage)
     return ModelRejectedError("model call refused", usage)
+
+
+def _retry_delay(exc: Exception) -> float:
+    """Seconds the API asks to wait, or the default if it names no usable time.
+
+    Reads the headers the SDK does, in its order: `retry-after-ms`, then
+    `retry-after` as seconds or an HTTP date.
+    """
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    after = headers.get("retry-after")
+    for read in (
+        lambda: float(headers.get("retry-after-ms")) / 1000,
+        lambda: float(after),
+        lambda: email.utils.mktime_tz(email.utils.parsedate_tz(after)) - time.time(),
+    ):
+        try:
+            seconds = read()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isnan(seconds) and seconds > 0:
+            return seconds
+    return RETRY_DELAY_SECONDS
+
+
+def _send(
+    client: anthropic.Anthropic,
+    tier: ModelTier,
+    max_tokens: int,
+    content: list[dict[str, Any]],
+    usage: Usage,
+    started: float,
+) -> anthropic.types.Message:
+    """One model call, sent once more if it failed in a way that may pass.
+
+    The client must not retry by itself: the SDK sleeps for as long as a
+    Retry-After asks. `usage` is what earlier calls cost, for the error.
+    """
+    for last in (False, True):
+        try:
+            return _checked_message(
+                client.messages.create(
+                    model=tier.model,
+                    max_tokens=max_tokens,
+                    output_config={"effort": tier.effort},
+                    messages=[{"role": "user", "content": content}],
+                )
+            )
+        except (
+            anthropic_sdk().APIError,
+            _MalformedReplyError,
+            # The API's own body was garbled; not a reply the model wrote.
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            RecursionError,
+        ) as exc:
+            failure = _call_failure(exc, usage)
+            delay = _retry_delay(exc)
+        if last or not isinstance(failure, ModelUnavailableError):
+            break
+        if delay > MAX_RETRY_DELAY_SECONDS:
+            logger.warning("identify: told to wait too long to send the call again")
+            break
+        if time.monotonic() - started >= REPEAT_WINDOW_SECONDS:
+            logger.warning("identify: no time left to send the call again")
+            break
+        time.sleep(delay)
+    raise failure
 
 
 def _ask[T](
@@ -374,23 +468,15 @@ def _ask[T](
     again, so neither is repeated. Anything the SDK raises that isn't about the
     call itself (a TypeError, say) is a bug here and is left to surface.
     """
-    client = client.with_options(timeout=MODEL_TIMEOUT_SECONDS, max_retries=MODEL_SDK_RETRIES)
+    timeout = anthropic_sdk().Timeout(MODEL_TIMEOUT_SECONDS, connect=MODEL_CONNECT_TIMEOUT_SECONDS)
+    client = client.with_options(timeout=timeout, max_retries=0)
     usage = Usage(model=tier.model)
     started = time.monotonic()
     for attempt in (1, 2):
         if attempt == 2 and time.monotonic() - started >= REPEAT_WINDOW_SECONDS:
             logger.warning("identify: no time left to repeat the call")
             break
-        try:
-            response = client.messages.create(
-                model=tier.model,
-                max_tokens=max_tokens,
-                output_config={"effort": tier.effort},
-                messages=[{"role": "user", "content": content}],
-            )
-        except (anthropic_sdk().APIError, json.JSONDecodeError) as exc:
-            # A JSONDecodeError here is a garbled API response, not a model reply.
-            raise _call_failure(exc, usage) from None
+        response = _send(client, tier, max_tokens, content, usage, started)
         usage = Usage(
             model=tier.model,
             input_tokens=usage.input_tokens + response.usage.input_tokens,

@@ -643,7 +643,7 @@ class TestBytesForm:
         def _bomb(_b):
             raise RasterTooLargeError("too big")
 
-        monkeypatch.setattr("app.main.check_raster_size", lambda _b: None)
+        monkeypatch.setattr("app.main.check_raster_size", lambda _b, _formats=None: None)
         monkeypatch.setattr("app.main.read_raster_size", _bomb)
 
         response = _post_bytes(_jpeg(_quadrants((40, 60))), {"turns": 0, "crop": None})

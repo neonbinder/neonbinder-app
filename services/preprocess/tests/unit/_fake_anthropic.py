@@ -39,6 +39,15 @@ class Failure:
     """An API error answer: the HTTP status, or None for a read timeout."""
 
     status: int | None
+    headers: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class Raw:
+    """A 200 whose body is sent as it is, API message or not."""
+
+    body: bytes
+    content_type: str = "application/json"
 
 
 def thinking_then_text(text: str) -> Canned:
@@ -60,7 +69,7 @@ def refusal() -> Canned:
 class RecordingTransport:
     """Answers each `/v1/messages` POST with the next canned assistant reply."""
 
-    def __init__(self, *texts: str | Canned | Failure) -> None:
+    def __init__(self, *texts: str | Canned | Failure | Raw) -> None:
         self._texts = list(texts)
         self.requests: list[httpx2.Request] = []
 
@@ -75,7 +84,13 @@ class RecordingTransport:
             if reply.status is None:
                 raise httpx2.ReadTimeout("timed out", request=request)
             error = {"type": "error", "message": "canned failure"}
-            return httpx2.Response(reply.status, json={"type": "error", "error": error})
+            return httpx2.Response(
+                reply.status, json={"type": "error", "error": error}, headers=reply.headers
+            )
+        if isinstance(reply, Raw):
+            return httpx2.Response(
+                200, content=reply.body, headers={"content-type": reply.content_type}
+            )
         if isinstance(reply, Canned):
             content, stop_reason = reply.content, reply.stop_reason
         else:
@@ -96,7 +111,9 @@ class RecordingTransport:
         )
 
 
-def real_client(*texts: str | Canned | Failure) -> tuple[anthropic.Anthropic, RecordingTransport]:
+def real_client(
+    *texts: str | Canned | Failure | Raw,
+) -> tuple[anthropic.Anthropic, RecordingTransport]:
     """A real SDK client whose HTTP traffic is answered by `RecordingTransport`."""
     transport = RecordingTransport(*texts)
     client = anthropic.Anthropic(

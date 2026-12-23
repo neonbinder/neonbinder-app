@@ -45,7 +45,7 @@ import platform
 import re
 import sys
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -497,7 +497,10 @@ def _validate_content_type(content_type: str | None, *, field: str) -> None:
         )
 
 
-async def _read_upload(upload: FormFile, *, field: str) -> bytes:
+async def _read_upload(
+    upload: FormFile, *, field: str, formats: Sequence[str] | None = None
+) -> bytes:
+    """The upload's bytes, checked. `formats` limits the decoders its size is read with."""
     _validate_content_type(upload.content_type, field=field)
     data = await upload.read()
     if not data:
@@ -519,7 +522,7 @@ async def _read_upload(upload: FormFile, *, field: str) -> bytes:
     # and surface as a 502. Unreadable bytes pass through — the pipeline's
     # existing error paths own that case.
     try:
-        check_raster_size(data)
+        check_raster_size(data, formats)
     except RasterTooLargeError:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -2624,6 +2627,11 @@ def _identify_line(route: str) -> Iterator[IdentifyTimings]:
         timings.emit()
 
 
+# Pillow's bomb error is none of `_DECODE_ERRORS`' types. The size check comes
+# first, so this only catches a photo whose header and data disagree.
+_IDENTIFY_DECODE_ERRORS = (*_DECODE_ERRORS, Image.DecompressionBombError)
+
+
 def _identify_undecodable(what: str) -> _IdentifyFailedError:
     return _IdentifyFailedError(
         status.HTTP_422_UNPROCESSABLE_CONTENT, "IMAGE_UNDECODABLE", f"{what} could not be decoded"
@@ -2633,7 +2641,7 @@ def _identify_undecodable(what: str) -> _IdentifyFailedError:
 def _border_or_fail(image_bytes: bytes, what: str) -> list[float]:
     try:
         return identify.border_values(image_bytes)
-    except _DECODE_ERRORS:
+    except _IDENTIFY_DECODE_ERRORS:
         raise _identify_undecodable(what) from None
 
 
@@ -2686,7 +2694,7 @@ def _read_listing_photo(
             status.HTTP_404_NOT_FOUND, "OUTPUT_NOT_FOUND", f"no processed image for the {side}"
         )
     try:
-        size = check_raster_size(stored)
+        size = check_raster_size(stored, identify.IMAGE_FORMATS)
     except RasterTooLargeError:
         raise _IdentifyFailedError(
             status.HTTP_413_CONTENT_TOO_LARGE,
@@ -2703,7 +2711,7 @@ def _read_listing_photo(
         raise _IdentifyFailedError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "PHOTO_TOO_LARGE", str(exc)
         ) from None
-    except _DECODE_ERRORS:
+    except _IDENTIFY_DECODE_ERRORS:
         raise _identify_undecodable(f"the {side}") from None
 
 
@@ -2721,7 +2729,10 @@ def _read_card_photos(request: CardPairRequest, timings: IdentifyTimings) -> tup
         )
 
 
-def _identify_precheck(request: CardPairRequest, timings: IdentifyTimings) -> JSONResponse | None:
+def _identify_precheck(
+    request: CardPairRequest, tier: identify.ModelTier, timings: IdentifyTimings
+) -> JSONResponse | None:
+    """What refuses the request before any storage read or model call."""
     try:
         layout.validate_identifiers(request.user_id, request.job_id)
     except InvalidJobIdentifierError as exc:
@@ -2730,6 +2741,11 @@ def _identify_precheck(request: CardPairRequest, timings: IdentifyTimings) -> JS
     if not os.environ.get(layout.BUCKET_ENV):
         timings.error_code = "EXTRACT_NOT_CONFIGURED"
         return _not_configured_response()
+    if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        # The SDK raises a bare TypeError for this, like any bug in the call.
+        logger.warning("identify: no model key is set")
+        unset = identify.ModelNotConfiguredError("no model key", identify.Usage(model=tier.model))
+        return _model_failure(unset, timings)
     return None
 
 
@@ -2792,7 +2808,7 @@ def read_card_pair(
     _verify_internal_key(x_internal_key)
     try:
         with _identify_line("read_card_pair") as timings:
-            refused = _identify_precheck(request, timings)
+            refused = _identify_precheck(request, identify.READ_TIER, timings)
             if refused is not None:
                 return refused
             front, back = _read_card_photos(request, timings)
@@ -2862,22 +2878,23 @@ async def check_version(
         uploads = form.getlist("references")
         if len(uploads) != len(body.reference_keys):
             return _invalid_form_request("references and reference_keys differ in length")
+        if not all(isinstance(upload, FormFile) for upload in uploads):
+            return _invalid_form_request("references must be files")
+        # The form parser counted each file's size, so none is read to refuse them.
+        if sum(upload.size or 0 for upload in uploads) > MAX_REFERENCES_TOTAL_BYTES:
+            return _error(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                "IMAGE_TOO_LARGE",
+                f"references exceed {MAX_REFERENCES_TOTAL_BYTES} bytes in total",
+            )
         references: list[identify.Reference] = []
-        total_bytes = 0
         for key, upload in zip(body.reference_keys, uploads, strict=True):
-            if not isinstance(upload, FormFile):
-                return _invalid_form_request("references must be files")
             try:
-                image = await _read_upload(upload, field="references")
+                image = await _read_upload(
+                    upload, field="references", formats=identify.IMAGE_FORMATS
+                )
             except HTTPException as exc:
                 return _upload_error(exc)
-            total_bytes += len(image)
-            if total_bytes > MAX_REFERENCES_TOTAL_BYTES:
-                return _error(
-                    status.HTTP_413_CONTENT_TOO_LARGE,
-                    "IMAGE_TOO_LARGE",
-                    f"references exceed {MAX_REFERENCES_TOTAL_BYTES} bytes in total",
-                )
             references.append(identify.Reference(key=key, image=image))
     finally:
         await form.close()
@@ -2905,7 +2922,7 @@ def _check_version(
         with _identify_line("check_version") as timings:
             timings.versions = len(request.versions)
             timings.references = len(references)
-            refused = _identify_precheck(request, timings)
+            refused = _identify_precheck(request, identify.TIERS[request.tier], timings)
             if refused is not None:
                 return refused
             front, back = _read_card_photos(request, timings)
@@ -2915,7 +2932,7 @@ def _check_version(
                     content, keys = identify.build_version_content(
                         front, back, versions, references
                     )
-            except _DECODE_ERRORS:
+            except _IDENTIFY_DECODE_ERRORS:
                 raise _identify_undecodable("a photo") from None
             try:
                 with timings.measure("model_ms"):
@@ -2968,7 +2985,7 @@ async def border_values(
         if not isinstance(image, FormFile):
             return _error(status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required")
         try:
-            image_bytes = await _read_upload(image, field="image")
+            image_bytes = await _read_upload(image, field="image", formats=identify.IMAGE_FORMATS)
         except HTTPException as exc:
             return _upload_error(exc)
     finally:

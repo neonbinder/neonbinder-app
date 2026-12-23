@@ -13,10 +13,10 @@ import base64
 import io
 import json
 import logging
+import time
+from email.utils import formatdate
 from types import SimpleNamespace
 
-import anthropic
-import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from google.api_core import exceptions as gcs_exceptions
@@ -28,7 +28,14 @@ from app.jobs.gcs import ObjectStore
 from app.jobs.layout import MAX_EDIT_VERSION
 from app.main import DEFAULT_LOG_LEVEL, MAX_REFERENCES_TOTAL_BYTES, app
 from app.timing import timing_logger
-from tests.unit._fake_anthropic import Canned, Failure, real_client, refusal, thinking_then_text
+from tests.unit._fake_anthropic import (
+    Canned,
+    Failure,
+    Raw,
+    real_client,
+    refusal,
+    thinking_then_text,
+)
 from tests.unit._fake_gcs import FakeStorageClient
 
 client = TestClient(app)
@@ -116,8 +123,15 @@ BACK_EDIT = _encoded((1200, 1600), "purple")
 def _env(monkeypatch):
     monkeypatch.setenv("INTERNAL_API_KEY", "test-key")
     monkeypatch.setenv("GCS_PLACEHOLDER_BUCKET", BUCKET)
-    # The SDK's one retry still happens; only its pause before it is skipped.
-    monkeypatch.setattr(anthropic.Anthropic, "_sleep_for_retry", lambda self, **_: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+
+@pytest.fixture(autouse=True)
+def sleeps(monkeypatch) -> list[float]:
+    """Every `time.sleep` asked for, by this service or the SDK. None is slept."""
+    asked: list[float] = []
+    monkeypatch.setattr("time.sleep", asked.append)
+    return asked
 
 
 @pytest.fixture()
@@ -421,6 +435,12 @@ class TestCheckVersionValidation:
     def test_references_are_limited_together(self, gcs, model, monkeypatch, spare, status_code):
         transport = model(VERSION_REPLY)
         monkeypatch.setattr("app.main.MAX_REFERENCES_TOTAL_BYTES", len(FRONT) * 2 + spare)
+        if status_code == 413:
+
+            async def unread(*_args, **_kwargs):
+                raise AssertionError("a file was read before the total was checked")
+
+            monkeypatch.setattr("app.main._read_upload", unread)
         res = _check([FRONT, FRONT], reference_keys=["id-gold", "id-base"])
         assert res.status_code == status_code
         assert len(transport.requests) == (1 if status_code == 200 else 0)
@@ -521,7 +541,7 @@ class TestSharedFailures:
         assert (res.status_code, res.json()["error_code"]) == (413, "OUTPUT_TOO_MANY_PIXELS")
 
     @pytest.mark.parametrize("status", [408, 409, 429, 500, 503, 529, None])
-    def test_retryable_model_failures(self, gcs, model, call, status):
+    def test_retryable_model_failures(self, gcs, model, call, status, sleeps):
         transport = model(Failure(status), Failure(status))
         res = call()
         assert res.status_code == 502
@@ -530,7 +550,8 @@ class TestSharedFailures:
             "detail": "model unavailable",
             "usage": _usage(0),
         }
-        assert len(transport.requests) == 2  # the SDK's one retry
+        assert len(transport.requests) == 2
+        assert sleeps == [0.5]
 
     @pytest.mark.parametrize("status", [400, 404, 413, 422])
     def test_permanent_model_failures(self, gcs, model, call, status):
@@ -556,7 +577,7 @@ class TestSharedFailures:
         }
         assert len(transport.requests) == 1
 
-    def test_a_failure_the_sdk_retry_recovers_from(self, gcs, model, call):
+    def test_a_failure_the_retry_recovers_from(self, gcs, model, call):
         model(Failure(529), READ_REPLY | VERSION_REPLY)
         res = call()
         assert (res.status_code, res.json()["usage"]) == (200, _usage(1))
@@ -579,12 +600,100 @@ class TestSharedFailures:
         # A refusal is itself a billed reply.
         assert res.json()["usage"] == _usage(2 if failures == [refusal()] else 1)
 
-    def test_timeout_and_retries_on_the_wire(self, gcs, model, call):
+    def test_timeouts_on_the_wire(self, gcs, model, call):
         transport = model(Failure(None), Failure(None))
         call()
-        assert identify.MODEL_TIMEOUT_SECONDS == 45
-        assert identify.MODEL_SDK_RETRIES == 1
-        assert [set(r.extensions["timeout"].values()) for r in transport.requests] == [{45}, {45}]
+        timeouts = {"connect": 5, "read": 45, "write": 45, "pool": 45}
+        assert [r.extensions["timeout"] for r in transport.requests] == [timeouts] * 2
+
+    @pytest.mark.parametrize("status", [429, 529])
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"retry-after": "3600"},
+            {"retry-after": "5.1"},
+            {"retry-after": "inf"},
+            {"retry-after": "Fri, 31 Dec 2100 23:59:59 GMT"},
+            {"retry-after-ms": "3600000"},
+            {"retry-after-ms": "3600000", "retry-after": "1"},
+        ],
+    )
+    def test_a_long_retry_after_fails_at_once(self, gcs, model, call, sleeps, status, headers):
+        transport = model(Failure(status, headers), READ_REPLY | VERSION_REPLY)
+        res = call()
+        assert max(sleeps, default=0) <= 5
+        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+        assert res.json()["usage"] == _usage(0)
+        assert len(transport.requests) == 1
+        assert sleeps == []
+
+    def test_a_long_retry_after_on_the_repeat_reports_the_first_call(
+        self, gcs, model, call, sleeps
+    ):
+        model("no json here", Failure(429, {"retry-after": "3600"}))
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+        assert res.json()["usage"] == _usage(1)
+        assert sleeps == []
+
+    @pytest.mark.parametrize(
+        ("headers", "wait"),
+        [
+            ({"retry-after": "2"}, 2),
+            ({"retry-after": "5"}, 5),
+            ({"retry-after-ms": "250", "retry-after": "3600"}, 0.25),
+            ({"retry-after-ms": "soon", "retry-after": "3"}, 3),
+            # Nothing usable: the default.
+            (None, 0.5),
+            ({"retry-after": "0"}, 0.5),
+            ({"retry-after": "-1"}, 0.5),
+            ({"retry-after": "nan"}, 0.5),
+            ({"retry-after": "soon"}, 0.5),
+            ({"retry-after": "Wed, 21 Oct 2015 07:28:00 GMT"}, 0.5),
+        ],
+    )
+    def test_a_short_retry_after_is_honoured(self, gcs, model, call, sleeps, headers, wait):
+        transport = model(Failure(529, headers), READ_REPLY | VERSION_REPLY)
+        res = call()
+        assert (res.status_code, res.json()["usage"]) == (200, _usage(1))
+        assert transport.bodies[0] == transport.bodies[1]
+        assert sleeps == [wait]
+
+    def test_a_retry_after_date_a_moment_away_is_honoured(self, gcs, model, call, sleeps):
+        soon = formatdate(time.time() + 4, usegmt=True)
+        model(Failure(429, {"retry-after": soon}), READ_REPLY | VERSION_REPLY)
+        assert call().status_code == 200
+        assert len(sleeps) == 1 and 0 < sleeps[0] <= 4
+
+    @pytest.mark.parametrize(("elapsed", "calls"), [(59.9, 2), (60, 1)])
+    def test_no_retry_once_60_seconds_have_passed(
+        self, gcs, model, monkeypatch, call, elapsed, calls
+    ):
+        times = iter([1000.0, 1000.0 + elapsed])
+        clock = SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _: None)
+        monkeypatch.setattr("app.identify.time", clock)
+        transport = model(Failure(None), Failure(None))
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+        assert len(transport.requests) == calls
+
+    @pytest.mark.parametrize("key", [None, "", "  "])
+    def test_an_unset_model_key(self, gcs, model, monkeypatch, call, key, timing_lines):
+        transport = model()
+        if key is None:
+            monkeypatch.delenv("ANTHROPIC_API_KEY")
+        else:
+            monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+        gcs.buckets[BUCKET].clear()  # refused before the photos are looked for
+        res = call()
+        assert res.status_code == 503
+        assert res.json() == {
+            "error_code": "MODEL_NOT_CONFIGURED",
+            "detail": "model access is not configured",
+            "usage": _usage(0),
+        }
+        assert transport.requests == []
+        assert [line["error_code"] for line in timing_lines] == ["MODEL_NOT_CONFIGURED"]
 
     @pytest.mark.parametrize(("elapsed", "calls"), [(59.9, 2), (60, 1)])
     def test_no_repeat_once_60_seconds_have_passed(
@@ -636,17 +745,54 @@ class TestSharedFailures:
         assert res.status_code == 200
         assert (res.json()["set_text"], res.json()["names"]) == ("Example", [])
 
-    def test_a_garbled_api_response_is_retryable(self, gcs, monkeypatch, call):
-        def garbled(_request):
-            return httpx2.Response(200, text="{", headers={"content-type": "application/json"})
-
-        fake = anthropic.Anthropic(
-            api_key="test-key",
-            http_client=httpx2.Client(transport=httpx2.MockTransport(garbled)),
-        )
-        monkeypatch.setattr("app.identify.get_anthropic_client", lambda: fake)
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            Raw(b"{"),
+            Raw(b"{}"),
+            Raw(b"[]"),
+            Raw(b"null"),
+            Raw(b""),
+            Raw(b'{"content": "\xff"}'),
+            Raw(DEEP_JSON.encode()),
+            Raw(b"<html>busy</html>", "text/html"),
+            Raw(b'{"content": [], "usage": null}'),
+            Raw(b'{"content": null, "usage": {"input_tokens": 1, "output_tokens": 1}}'),
+            Raw(
+                b'{"content": [{"type": "text", "text": 5}],'
+                b' "usage": {"input_tokens": 1, "output_tokens": 1}}'
+            ),
+        ],
+        ids=lambda raw: raw.body[:20].decode("latin-1"),
+    )
+    def test_a_200_that_is_not_an_api_message_is_retryable(self, gcs, model, call, raw):
+        transport = model(raw, raw)
         res = call()
         assert (res.status_code, res.json()["error_code"]) == (502, "MODEL_UNAVAILABLE")
+        assert res.json()["usage"] == _usage(0)
+        assert len(transport.requests) == 2
+
+    def test_a_retry_recovers_from_a_200_that_is_not_a_message(self, gcs, model, call):
+        model(Raw(b"<html>busy</html>", "text/html"), READ_REPLY | VERSION_REPLY)
+        assert call().status_code == 200
+
+    @pytest.mark.parametrize("side", ["header", "decode"])
+    def test_a_bomb_pillow_refuses(self, gcs, model, monkeypatch, call, side):
+        transport = model()
+        if side == "header":
+            monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 100)
+            expected = (413, "OUTPUT_TOO_MANY_PIXELS")
+        else:
+
+            def bomb(*_args, **_kwargs):
+                raise Image.DecompressionBombError("canned")
+
+            monkeypatch.setattr("app.identify.border_values", bomb)
+            monkeypatch.setattr("app.identify.model_jpeg", bomb)
+            expected = (422, "IMAGE_UNDECODABLE")
+        res = call()
+        assert (res.status_code, res.json()["error_code"]) == expected
+        assert transport.requests == []
 
     def test_a_programming_error_in_the_sdk_call_surfaces(
         self, gcs, model, monkeypatch, call, timing_lines

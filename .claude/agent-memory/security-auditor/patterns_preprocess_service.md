@@ -170,3 +170,23 @@ Checks worth re-running on any route that parses an LLM reply here:
 - `logger.exception` around `ObjectStore` prints `gs://` keys, which hold the
   user and job ids. `/check-version`'s hand-parsed form authenticates before
   reading the body; `File()` params do not.
+
+## A model-call time bound is not a bound while the SDK does the retrying (NEO-945)
+
+`with_options(timeout=, max_retries=)` caps each HTTP attempt, not the wait
+between attempts. The Anthropic Python SDK (checked on 1.15.0) sleeps for
+whatever `Retry-After` says, up to about 49 days, in a plain `time.sleep`.
+These routes run in a worker thread, and a request timeout at the platform
+does not stop that thread: it keeps its thread-pool slot, then sends the
+billed call after the caller has gone.
+
+Fixed in NEO-945: `app/identify.py` `_send` runs the client with
+`max_retries=0` and sends a failed call again once itself. It raises at once
+when `Retry-After` (or `retry-after-ms`) asks for more than 5 s or 60 s have
+passed since the first call, and `test_identify.py` sends those headers. Ask
+the same of any new model call that runs in a worker thread.
+
+To check it offline: an SDK client on a mock transport with `time.sleep`
+recorded. The same rig shows which failures escape `APIError` (a 200 that
+isn't JSON or isn't a message, an unset key); `_checked_message` and the
+routes' precheck now cover those.
