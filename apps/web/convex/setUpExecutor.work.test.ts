@@ -1,0 +1,256 @@
+/**
+ * NEO-940 — `setUpExecutor.work`, the BUILD path: what the action reports for a leaf run, a thrown run,
+ * and how it keeps the claim's lease alive (`RENEW_MS`) and stops writing when the lease is lost.
+ *
+ * The browser engine's versions of these cases are in `components/SetUp/useSetUpRunner.test.tsx`
+ * ("the lease heartbeat", "a run that throws"); this file pins the same intent on the shipping code.
+ *
+ * Seams: the leaf build (`buildChecklistLeaf`) is the web's own module, covered in
+ * `lib/setUp/leafBuild.test.ts`, so it is a controllable stub here; Clerk is a stubbed `fetch` (never the
+ * network); the two internal mutations the action calls (`renewLease`, `settle`) are observed by wrapping
+ * their `_handler` (convex-test builds its own mutation around it).
+ */
+
+import { convexTest } from "convex-test";
+import rateLimiterTest from "@convex-dev/rate-limiter/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { RENEW_MS } from "./lib/setUpRunState";
+import * as leafBuild from "./lib/setUp/leafBuild";
+import * as executor from "./setUpExecutor";
+
+vi.mock("./lib/setUp/leafBuild", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/setUp/leafBuild")>()),
+  buildChecklistLeaf: vi.fn(),
+  buildParallelLeaf: vi.fn(),
+}));
+// The mock must be cached before convex-test's loader first imports it (concurrent first-import race).
+await import("./lib/setUp/leafBuild");
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "admin_neo940_work", role: "admin" };
+const ACTOR = "user_2neo940work";
+const SENTINEL = 1_700_000_000_000;
+
+type T = ReturnType<typeof convexTest>;
+
+/** The real rate-limiter component: opening a Clerk session takes a token of the global `executorSessions` bucket. */
+function newT(): T {
+  const t = convexTest(schema, modules);
+  rateLimiterTest.register(t, "rateLimiter");
+  return t;
+}
+type JobOutcome = leafBuild.JobOutcome;
+const buildMock = vi.mocked(leafBuild.buildChecklistLeaf);
+
+/** A Clerk that says yes: an admin actor, a session, a token. */
+function stubClerk() {
+  let seq = 0;
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    if (/\/v1\/users\/user_\w+$/.test(url) && method === "GET") {
+      return json(200, { id: ACTOR, banned: false, locked: false, public_metadata: { role: "admin" } });
+    }
+    if (url.endsWith("/v1/sign_in_tokens")) return json(200, { token: `ticket_${++seq}_secret` });
+    if (url.includes("/v1/client/sign_ins")) return json(200, { response: { created_session_id: "sess_work1" } });
+    if (/\/tokens\/convex$/.test(url)) return json(200, { jwt: "jwt.minted" });
+    if (/\/v1\/sessions\/sess_\w+$/.test(url) && method === "GET") {
+      return json(200, { id: "sess_work1", user_id: ACTOR, status: "active" });
+    }
+    if (/\/revoke$/.test(url)) return json(200, { id: "sess_work1", status: "revoked" });
+    throw new Error(`unexpected Clerk call ${method} ${url}`);
+  });
+}
+
+/** One set with a Base leaf, started by `go` and claimed by the pump: a `building` job at attempt 1. */
+async function claimedBase(t: T) {
+  const ids = await t.run(async (ctx) => {
+    const row = (level: "sport" | "year" | "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+        ...(level === "setName" ? { subtreeCardCount: 0 } : {}),
+      });
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", "2024", sport);
+    const set = await row("setName", "Chrome", year);
+    const base = await row("variantType", "Base", set);
+    await ctx.db.patch(set, { children: [base] });
+    return { set, base };
+  });
+  await t.withIdentity(ADMIN).mutation(api.setUp.go, { setId: ids.set });
+  const run = (await t.run(async (ctx) => ctx.db.query("setUpRuns").first()))!;
+  // A Clerk-shaped actor, so the stubbed Clerk (not the test identity) is what decides.
+  await t.run(async (ctx) => ctx.db.patch(run._id, { actorUserId: ACTOR }));
+  await t.mutation(internal.setUpExecutor.pump, { runId: run._id });
+  // The pump scheduled this job's `work`, and the fake clock would run it when a test moves time:
+  // each test calls `work` itself, once.
+  await t.run(async (ctx) => {
+    for (const fn of await ctx.db.system.query("_scheduled_functions").collect()) {
+      if (fn.state.kind === "pending") await ctx.scheduler.cancel(fn._id);
+    }
+  });
+  const job = (await t.run(async (ctx) => ctx.db.query("setUpJobs").first()))!;
+  expect(job).toMatchObject({ status: "building", attempts: 1 });
+  return { jobId: job._id, runId: run._id };
+}
+
+const jobDoc = (t: T, id: Id<"setUpJobs">) => t.run(async (ctx) => ctx.db.get(id));
+const work = (t: T, jobId: Id<"setUpJobs">, attempt = 1) => t.action(internal.setUpExecutor.work, { jobId, attempt });
+
+/** Lets the in-process action make progress without advancing the fake timers. */
+async function until(condition: () => boolean) {
+  for (let i = 0; i < 2_000 && !condition(); i++) await new Promise((r) => setImmediate(r));
+  expect(condition()).toBe(true);
+}
+
+/**
+ * A leaf build that runs `script` as its body. The script runs INSIDE the action (convex-test keeps its
+ * context on the async chain, which a fake timer fired from the test body would not carry), so it is
+ * where the test moves the clock. `observed` collects what the script saw, asserted after the action.
+ */
+function scriptedBuild(script: (abandoned: () => boolean, observed: Record<string, unknown>) => Promise<JobOutcome>) {
+  const observed: Record<string, unknown> = {};
+  buildMock.mockImplementation(async (_deps, _leafId, options) =>
+    script(options?.abandoned ?? (() => false), observed),
+  );
+  return observed;
+}
+const tick = () => vi.advanceTimersByTimeAsync(RENEW_MS);
+
+let renewArgs: Array<{ jobId: string; attempt: number }>;
+let settleArgs: Array<{ jobId: string; attempt: number; outcome: unknown }>;
+let renewSpy: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  process.env.CLERK_SECRET_KEY = "sk_test_work_build_not_a_secret";
+  process.env.CLERK_FRONTEND_API_URL = "https://clerk.neonbinder.test";
+  process.env.CONVEX_CLOUD_URL = "https://example.convex.cloud";
+  stubClerk();
+  buildMock.mockReset();
+  renewArgs = [];
+  settleArgs = [];
+  const renew = executor.renewLease as unknown as { _handler: (ctx: unknown, args: never) => Promise<unknown> };
+  const settle = executor.settle as unknown as { _handler: (ctx: unknown, args: never) => Promise<unknown> };
+  const realRenew = renew._handler;
+  const realSettle = settle._handler;
+  renewSpy = vi.spyOn(renew, "_handler").mockImplementation(async (ctx, args) => {
+    renewArgs.push(args as never);
+    return realRenew(ctx, args);
+  }) as never;
+  vi.spyOn(settle, "_handler").mockImplementation(async (ctx, args) => {
+    settleArgs.push(args as never);
+    return realSettle(ctx, args);
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete process.env.CLERK_SECRET_KEY;
+  delete process.env.CLERK_FRONTEND_API_URL;
+  delete process.env.CONVEX_CLOUD_URL;
+});
+
+describe("work: the outcome of a leaf run", () => {
+  test("a run that builds is reported built with the claim's attempt", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockResolvedValue({ kind: "built" });
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "built" } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "built" });
+  });
+
+  test("a run that throws is reported failed with production's `Error: <message>` line", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    buildMock.mockRejectedValue(new Error("kaput"));
+    await work(t, jobId);
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "failed", failure: "Error: kaput" } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "failed", failure: "Error: kaput" });
+  });
+});
+
+describe("work: the lease heartbeat", () => {
+  test("a running job renews its lease every RENEW_MS with the claim's attempt, and stops when it ends", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    const seen = scriptedBuild(async (_abandoned, observed) => {
+      await vi.advanceTimersByTimeAsync(RENEW_MS - 1);
+      observed.beforeFirst = renewArgs.length;
+      await tick();
+      await until(() => renewArgs.length === 1);
+      await tick();
+      await until(() => renewArgs.length === 2);
+      return { kind: "built" };
+    });
+    await work(t, jobId);
+    expect(seen.beforeFirst).toBe(0);
+    expect(renewArgs).toEqual([
+      { jobId, attempt: 1 },
+      { jobId, attempt: 1 },
+    ]);
+    expect(settleArgs).toHaveLength(1);
+    // The heartbeat ended with the job.
+    await vi.advanceTimersByTimeAsync(RENEW_MS * 3);
+    expect(renewArgs).toHaveLength(2);
+  });
+
+  test("a renew the server refuses abandons the run and the job is never settled", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    const seen = scriptedBuild(async (abandoned, observed) => {
+      observed.before = abandoned();
+      // Another claim took the job: this attempt is stale.
+      await t.run(async (ctx) => ctx.db.patch(jobId, { attempts: 2 }));
+      await tick();
+      await until(() => renewArgs.length === 1);
+      await until(abandoned);
+      observed.after = abandoned();
+      await tick();
+      await tick();
+      return { kind: "built" };
+    });
+    await work(t, jobId);
+    expect(seen).toEqual({ before: false, after: true });
+    expect(settleArgs).toEqual([]);
+    // The lost heartbeat did not keep beating.
+    expect(renewArgs).toHaveLength(1);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "building", attempts: 2 });
+  });
+
+  test("a renew that throws is a missed beat: the run keeps beating and still settles", async () => {
+    const t = newT();
+    const { jobId } = await claimedBase(t);
+    renewSpy.mockImplementationOnce(async (_ctx: unknown, args: never) => {
+      renewArgs.push(args);
+      throw new Error("offline");
+    });
+    const seen = scriptedBuild(async (abandoned, observed) => {
+      await tick();
+      await until(() => renewArgs.length === 1);
+      observed.afterMiss = abandoned();
+      await tick();
+      await until(() => renewArgs.length === 2);
+      observed.afterNext = abandoned();
+      return { kind: "built" };
+    });
+    await work(t, jobId);
+    expect(seen).toEqual({ afterMiss: false, afterNext: false });
+    expect(settleArgs).toEqual([{ jobId, attempt: 1, outcome: { kind: "built" } }]);
+    expect(await jobDoc(t, jobId)).toMatchObject({ status: "built" });
+  });
+});

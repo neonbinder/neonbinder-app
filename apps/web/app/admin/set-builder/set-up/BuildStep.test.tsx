@@ -237,6 +237,17 @@ describe("Build step", () => {
     expect(claimed).toEqual([]);
   });
 
+  it("adds no beforeunload listener: closing the tab loses nothing, the server keeps building", () => {
+    const added = vi.spyOn(window, "addEventListener");
+    try {
+      const view = renderStep();
+      expect(added.mock.calls.map(([type]) => type)).not.toContain("beforeunload");
+      view.unmount();
+    } finally {
+      added.mockRestore();
+    }
+  });
+
   it("does not ask before there is a queue", () => {
     hoisted.jobs = [];
     renderStep();
