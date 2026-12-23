@@ -368,6 +368,9 @@ export default function ChangeVersionDialog({
           </div>
         )}
 
+        <p role="status" className="sr-only">
+          {said}
+        </p>
         {/* Always mounted: its status must exist before the price arrives. The price has a status
             of its own, since it can come after the card is said, which would be said again. */}
         <p id={moveId} className={usable && (aboutMove || sellsAt) ? "text-sm text-ink-2" : "sr-only"}>
@@ -387,9 +390,6 @@ export default function ChangeVersionDialog({
           />
         )}
 
-        <p role="status" className="sr-only">
-          {said}
-        </p>
         <div ref={footRef} className="bottom-0 z-10 [@media(min-height:30rem)]:sticky -mx-5 -mb-5 space-y-3 border-t border-rule bg-sheet px-5 py-3">
           {mismatch && (
             <p
@@ -411,7 +411,7 @@ export default function ChangeVersionDialog({
               outline
               onClick={close}
               aria-disabled={!!saving || undefined}
-              className="min-h-10 shrink-0 max-sm:min-h-11"
+              className="min-h-10 shrink-0 max-sm:min-h-11 scroll-mb-2"
             >
               Cancel
             </NeonButton>
@@ -424,7 +424,7 @@ export default function ChangeVersionDialog({
                 aria-busy={!!saving || undefined}
                 aria-describedby={describedBy}
                 // h-auto: a long version name wraps past the button's fixed height.
-                className="h-auto min-h-10 min-w-0 shrink whitespace-normal py-2 max-sm:min-h-11"
+                className="h-auto min-h-10 min-w-0 shrink whitespace-normal py-2 max-sm:min-h-11 scroll-mb-2"
               >
                 {/* Both labels share one cell, so the button keeps its size while it saves. */}
                 <span className="grid min-w-0 items-center wrap-anywhere">
