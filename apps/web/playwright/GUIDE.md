@@ -74,11 +74,14 @@ Reference specs that show the patterns below:
      site; (3) a step that ALSO drives SportLots keeps its old ceiling while
      SportLots is live and follows (1) and (2) while it is paused, through
      `expectStepWithSportLots` (`support/marketplace-wait.ts`), the one place a
-     budget branches on `env.SL_PAUSED`. A parallel build is followed one parallel at
-     a time (Jason, 2026-12-08, NEO-722): each "Building parallels of X — k of N"
-     heading change is a change the operator sees, so each tick gets its own 7 s
-     plus BSC credit through `followParallelBuild` (`support/set-builder.ts`), never
-     one wait across the whole run. Never invent a number: a measurement from
+     budget branches on `env.SL_PAUSED`. A parallel build is followed one
+     visible change at a time (Jason, 2026-12-08, NEO-722; 2026-12-22, NEO-933:
+     "7 seconds for each change in the count instead of for the whole parallel"):
+     each "Building parallels of X — k of N" heading change, and each rise in the
+     "60 cards so far" beside it, is a change the operator sees, so each gets its
+     own 7 s plus BSC credit through `followParallelBuild`
+     (`support/set-builder.ts`), never one wait across the whole run. A count that
+     stands still or falls gets nothing. Never invent a number: a measurement from
      a green run, plus 7 s. The measurements in the site comments ("measured on
      the #487 merge-group run (GUIDE)") come from the #487 merge-group run,
      GitHub Actions run 43725066956. If a tightened step goes red in CI, restore that one
@@ -374,10 +377,15 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `syncChecklistButton`, and the drills `drillToSet` (2024 Topps Chrome),
   `drillToBaseVariant`, `drillToColdManufacturer`, `drillToCustom`,
   `drillToCustomSet`, `customSport`, `readAttachedTwinId`,
-  `followParallelBuild(page, source, { what })` (NEO-722: follows a parallel build's
-  "Building parallels of <source> — k of N" heading tick by tick, each tick its own
-  `expectAfterMarketplace` labelled `<what>: parallel k of N`, fails when k does not
-  advance, returns the end heading's text, e.g. "Base parallels — stopped after 1 of N").
+  `followParallelBuild(page, source, { what, onCount? })` (NEO-722, NEO-933: follows a
+  parallel build one visible change at a time: a later "Building parallels of <source> —
+  k of N" heading, a rise in the "60 cards so far" beside it, or the end heading. Each is
+  its own `expectAfterMarketplace` labelled `<what>: parallel k of N`; fails when nothing
+  changes in a budget (naming the last count seen) or k does not advance; returns the end
+  heading's text, e.g. "Base parallels — stopped after 1 of N". It never requires a count, because a
+  small parallel may show none: a spec that must see one collects `onCount(k, count)` and
+  asserts it, as `set-checklist-foil-colour-pro-set-metal` does), and
+  `parallelBuildRunning(page, source)` (the running panel's region, for the count and axe).
   Overrides are an
   options object: `drillToSet(page, env, { set: "Topps Stars of MLB Network" })`.
   `openAttributesPanel(page)` opens the selected row's attributes panel when it
@@ -398,7 +406,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   to the next call of that one action until `release()`, so a client race
   ("arrived while the call was still out") is staged on cue, not by timing.
   The server has run the action already; only the page's answer waits.
-  `holding()` says the answer arrived and is held.
+  `holding()` says the answer arrived and is held; `letGo()` ends the hold whether
+  or not it has (a build too big to wait out).
 - `support/dashboard.ts` (NEO-845): the signed-in `/dashboard` greets at once and
   its sections fill in one by one, so the greeting proves only that the page is
   mounted. `expectDashboardLoaded(page, { gate? })` waits for the greeting (within

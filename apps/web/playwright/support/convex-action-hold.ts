@@ -62,6 +62,11 @@ export interface ConvexActionHold {
   holding(): boolean;
   /** Hand the held answer to the page. Throws when nothing is held. */
   release(): void;
+  /**
+   * End the hold whether or not the answer has come: a held one is handed over now, one still
+   * on its way passes when it arrives. For a call too long to wait out with `holding()`.
+   */
+  letGo(): void;
 }
 
 /**
@@ -121,6 +126,11 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
     });
   });
 
+  const handOver = ({ ws, frame }: { ws: WebSocketRoute; frame: string }): void => {
+    held = null;
+    ws.send(frame);
+  };
+
   return {
     arm() {
       armed = true;
@@ -135,9 +145,12 @@ export async function holdConvexAction(page: Page, udfPath: string): Promise<Con
             "If it was, Convex's sync protocol may have changed (written against convex 1.49.0).",
         );
       }
-      const { ws, frame } = held;
-      held = null;
-      ws.send(frame);
+      handOver(held);
+    },
+    letGo() {
+      armed = false;
+      call = null;
+      if (held) handOver(held);
     },
   };
 }
