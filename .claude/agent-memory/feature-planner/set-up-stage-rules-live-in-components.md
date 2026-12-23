@@ -12,6 +12,8 @@ The Set Up wizard's server calls are thin; the stage rules sit in component file
 - Group Parallels: `groupingReducer` / `buildInitialState` / `computeDiff` in `ParallelGroupingModal.tsx`.
 - Attributes: Build it's "fill empty Total Cards" is a browser loop in `AttributesGrid.tsx` (`fillTotalsRef`).
 - Match Cards: seed, ~900-line reducer and Confirm builder inside `CardPairingModal.tsx`.
+- Reconcile Parallels' Base check (NEO-325): verdict rules in `lib/cards/base-match.ts`, orchestration (which pending sets are probed, set aside, left out of Keep all) in the hook `components/SetSelector/base-match-probe.ts` over `api.baseMatchProbe.*`. Easy to miss: it is not in the modal's reducer or VariantForm, and NEO-941's first server port left it out.
+- Reconcile's Show mapped reveal makes Ready-set links draggable, so a replay pull-guard must accept them for ATTACH, PAIR and GROUP.
 - Fetch and build executors: `useSetUpFetchDriver.ts`, `useSetUpRunner.ts` + `leaf-build.ts` (imports sentences from `CardChecklist.tsx` / `ParallelBuildPanel.tsx`, so Convex can't import it as is).
 - MCP `ToolContext.convex` picks only query/action; a tool needing a mutation must widen it.
 
