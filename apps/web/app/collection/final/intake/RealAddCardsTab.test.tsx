@@ -2811,20 +2811,28 @@ describe("NEO-943: pairing and matching share one column", () => {
     ]);
   });
 
-  it("a read loose photo shows only what was read; its pick button still names the file", async () => {
+  it("a read loose photo stacks only what was read, one part a line; its pick button still names the file", async () => {
     const runId = freshRunId();
     setRun(runId, {
       images: [
         { ...photo(0), side: "front", players: ["Darren McFadden"], cardNumber: "160" },
         photo(1),
+        // Two players and no side: one line for both, none for what's missing.
+        { ...photo(2), players: ["Le'Veon Bell", "Ryan Shazier"], cardNumber: "47" },
       ],
     });
     render(<Tab runId={runId} />);
     await screen.findByRole("heading", { name: "Pairing & matching" });
 
     const lane = shared();
-    const read = within(lane).getByRole("button", { name: /^front · Darren McFadden · #160 ?, scan-0\.jpg$/ });
-    expect(shownText(read)).toBe("front · Darren McFadden · #160");
+    const lines = (button: Element) => Array.from(button.children, (line) => line.textContent);
+    const read = within(lane).getByRole("button", { name: "front, Darren McFadden, #160, scan-0.jpg" });
+    expect(lines(read)).toEqual(["front", "Darren McFadden", "#160"]);
+    const two = within(lane).getByRole("button", { name: "Le'Veon Bell, Ryan Shazier, #47, scan-2.jpg" });
+    expect(lines(two)).toEqual(["Le'Veon Bell, Ryan Shazier", "#47"]);
+    // The file name is in neither's shown words.
+    expect(read.textContent).not.toContain("scan-0.jpg");
+    expect(two.textContent).not.toContain("scan-2.jpg");
     const unread = within(lane).getByRole("button", { name: /^Waiting for its other side ?, scan-1\.jpg$/ });
     expect(shownText(unread)).toBe("Waiting for its other side");
   });

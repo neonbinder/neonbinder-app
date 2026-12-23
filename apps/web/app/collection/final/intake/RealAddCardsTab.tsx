@@ -3539,6 +3539,14 @@ function PhotoTile({
   );
 }
 
+/** What was read off a loose photo, a line each: side, player, number. A missing one has no line. */
+const readLines = (i: IntakeImage) =>
+  [
+    { text: i.side, tone: "text-ink-3" },
+    { text: i.players?.join(", "), tone: "font-medium text-ink-2" },
+    { text: i.cardNumber ? `#${i.cardNumber}` : undefined, tone: "text-ink-3" },
+  ].filter((line) => line.text);
+
 /**
  * The loose pile: read photos not in a pair yet. Pick two (the front first)
  * and pair them by hand; pairing usually finds them on its own.
@@ -3570,102 +3578,112 @@ function LoosePile({
     setChosen(live.includes(n) ? live.filter((x) => x !== n) : [...live, n].slice(-2));
   return (
     <>
-      {loose.map((i) => (
-        <li key={i.entryIndex} className="intake-arrive">
-          {/* The photo opens the viewer; the words beside it pick it for pairing. */}
-          <div
-            className={`${TILE_ROW} ${PAIRING_TILE} ${live.includes(i.entryIndex) ? "border-neon-green-text" : "border-rule"}`}
-          >
-            {i.status !== "failed" && (
-              <ScanThumb
-                jobId={jobId}
-                entryIndex={i.entryIndex}
-                image={i}
-                name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
-                alt={labels.get(i.entryIndex) ?? i.originalName}
-                className={PAIRING_THUMB}
-                onOpen={(opener) => onOpen(i, opener)}
-              />
-            )}
-            <button
-              type="button"
-              data-loose-photo={i.entryIndex}
-              aria-pressed={live.includes(i.entryIndex)}
-              aria-describedby={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}
-              onClick={() => toggle(i.entryIndex)}
-              className={`${PAIRING_WORDS} relative min-h-11 self-stretch rounded-sm text-left sm:min-h-8 ${RING}`}
+      {loose.map((i) => {
+        const read = i.status === "failed" ? [] : readLines(i);
+        return (
+          <li key={i.entryIndex} className="intake-arrive">
+            {/* The photo opens the viewer; the words beside it pick it for pairing. */}
+            <div
+              className={`${TILE_ROW} ${PAIRING_TILE} ${live.includes(i.entryIndex) ? "border-neon-green-text" : "border-rule"}`}
             >
-              {i.status === "failed" ? (
-                // No picture to tell it by, so it says its file name.
-                <>
-                  <span className="block truncate font-medium text-ink-2">{i.originalName}</span>
-                  <span className="block text-ink-3" id={`loose-why-${i.entryIndex}`}>
-                    {failedText(i, !!onRetry && canRetryPhoto(i))}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="block text-ink-2">
-                    {[i.side, i.players?.join(", "), i.cardNumber ? `#${i.cardNumber}` : null].filter(Boolean).join(" · ") ||
-                      "Waiting for its other side"}
-                  </span>
-                  {/* The file name tells photos apart by ear; the picture does by eye. After the words shown (WCAG 2.5.3). */}
-                  <span className="sr-only">, {labels.get(i.entryIndex) ?? i.originalName}</span>
-                </>
+              {i.status !== "failed" && (
+                <ScanThumb
+                  jobId={jobId}
+                  entryIndex={i.entryIndex}
+                  image={i}
+                  name={`Open photo ${labels.get(i.entryIndex) ?? i.originalName}`}
+                  alt={labels.get(i.entryIndex) ?? i.originalName}
+                  className={PAIRING_THUMB}
+                  onOpen={(opener) => onOpen(i, opener)}
+                />
               )}
-            </button>
-          </div>
-          {/* A failed photo has no thumbnail to carry "Touching it up…" while its hand crop renders, so the line says it. */}
-          <EditLine
-            jobId={jobId}
-            image={i}
-            label={labels.get(i.entryIndex) ?? i.originalName}
-            noThumb={i.status === "failed"}
-          />
-          <div className="mt-1 flex flex-wrap gap-2">
-            {/* NEO-481: auto crop missed it; the collector can cut it out by hand (never one over the pixel ceiling). */}
-            {i.status === "failed" && i.errorCode !== ENTRY_TOO_MANY_PIXELS && (
+              <button
+                type="button"
+                data-loose-photo={i.entryIndex}
+                aria-pressed={live.includes(i.entryIndex)}
+                // The stacked lines, comma-separated so they aren't run together, then the file name,
+                // which tells photos apart by ear as the picture does by eye (WCAG 2.5.3: shown words first).
+                aria-label={
+                  read.length ? [...read.map((line) => line.text), labels.get(i.entryIndex) ?? i.originalName].join(", ") : undefined
+                }
+                aria-describedby={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}
+                onClick={() => toggle(i.entryIndex)}
+                className={`${PAIRING_WORDS} relative min-h-11 self-stretch rounded-sm text-left sm:min-h-8 ${RING}`}
+              >
+                {i.status === "failed" ? (
+                  // No picture to tell it by, so it says its file name.
+                  <>
+                    <span className="block truncate font-medium text-ink-2">{i.originalName}</span>
+                    <span className="block text-ink-3" id={`loose-why-${i.entryIndex}`}>
+                      {failedText(i, !!onRetry && canRetryPhoto(i))}
+                    </span>
+                  </>
+                ) : read.length ? (
+                  read.map((line) => (
+                    <span key={line.tone + line.text} className={`block ${line.tone}`}>
+                      {line.text}
+                    </span>
+                  ))
+                ) : (
+                  <>
+                    <span className="block text-ink-2">Waiting for its other side</span>
+                    <span className="sr-only">, {labels.get(i.entryIndex) ?? i.originalName}</span>
+                  </>
+                )}
+              </button>
+            </div>
+            {/* A failed photo has no thumbnail to carry "Touching it up…" while its hand crop renders, so the line says it. */}
+            <EditLine
+              jobId={jobId}
+              image={i}
+              label={labels.get(i.entryIndex) ?? i.originalName}
+              noThumb={i.status === "failed"}
+            />
+            <div className="mt-1 flex flex-wrap gap-2">
+              {/* NEO-481: auto crop missed it; the collector can cut it out by hand (never one over the pixel ceiling). */}
+              {i.status === "failed" && i.errorCode !== ENTRY_TOO_MANY_PIXELS && (
+                <NeonButton
+                  size="1"
+                  variant="tertiary"
+                  outline
+                  className="min-h-11 sm:min-h-8"
+                  aria-label={`Crop by hand: ${labels.get(i.entryIndex) ?? i.originalName}`}
+                  aria-describedby={`loose-why-${i.entryIndex}`}
+                  {...photoOpenerProps(scanOpenerKey(i.entryIndex))}
+                  onClick={(e) => onOpen(i, e.currentTarget)}
+                >
+                  Crop by hand
+                </NeonButton>
+              )}
+              {/* Not while a hand crop renders: a read started now would race it. */}
+              {onRetry && canRetryPhoto(i) && editStateOf(i)?.kind !== "rendering" && (
+                <NeonButton
+                  size="1"
+                  variant="secondary"
+                  outline
+                  className="min-h-11 sm:min-h-8"
+                  aria-label={`Try again: ${labels.get(i.entryIndex) ?? i.originalName}`}
+                  aria-describedby={`loose-why-${i.entryIndex}`}
+                  onClick={() => onRetry(i)}
+                >
+                  Try again
+                </NeonButton>
+              )}
               <NeonButton
                 size="1"
-                variant="tertiary"
+                variant="negative"
                 outline
                 className="min-h-11 sm:min-h-8"
-                aria-label={`Crop by hand: ${labels.get(i.entryIndex) ?? i.originalName}`}
-                aria-describedby={`loose-why-${i.entryIndex}`}
-                {...photoOpenerProps(scanOpenerKey(i.entryIndex))}
-                onClick={(e) => onOpen(i, e.currentTarget)}
+                aria-label={`Set aside ${labels.get(i.entryIndex) ?? i.originalName}`}
+                aria-describedby={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}
+                onClick={() => onSetAside(i)}
               >
-                Crop by hand
+                Set aside
               </NeonButton>
-            )}
-            {/* Not while a hand crop renders: a read started now would race it. */}
-            {onRetry && canRetryPhoto(i) && editStateOf(i)?.kind !== "rendering" && (
-              <NeonButton
-                size="1"
-                variant="secondary"
-                outline
-                className="min-h-11 sm:min-h-8"
-                aria-label={`Try again: ${labels.get(i.entryIndex) ?? i.originalName}`}
-                aria-describedby={`loose-why-${i.entryIndex}`}
-                onClick={() => onRetry(i)}
-              >
-                Try again
-              </NeonButton>
-            )}
-            <NeonButton
-              size="1"
-              variant="negative"
-              outline
-              className="min-h-11 sm:min-h-8"
-              aria-label={`Set aside ${labels.get(i.entryIndex) ?? i.originalName}`}
-              aria-describedby={i.status === "failed" ? `loose-why-${i.entryIndex}` : undefined}
-              onClick={() => onSetAside(i)}
-            >
-              Set aside
-            </NeonButton>
-          </div>
-        </li>
-      ))}
+            </div>
+          </li>
+        );
+      })}
       {loose.length > 1 && (
         <li className="list-none">
           <NeonButton
