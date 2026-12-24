@@ -24,6 +24,17 @@ Before anything else:
 3. On a resumed build, inspect actual saved stages, existing mappings, cards, pending work and background status before taking action. Reuse work already done. Do not restart, delete cards, unset mappings, or resync blindly. Do not retry a timed-out save before checking whether it persisted.
 4. Begin a lightweight exception and timing log. Record only meaningful decisions, anomalies, changes and unresolved items, not routine clicks. Work without waiting for approval on established rules or well-supported reversible decisions. Ask precise questions when the evidence cannot resolve a material choice, when scope is ambiguous, or destructive action is required; continue other safe work in the meantime.
 
+## Connect the NeonBinder MCP
+
+Do this once per AI app, before the first set:
+
+1. **Get the address.** A NeonBinder admin gives you the connector's address. This public skill does not hold it; never guess one or take one from a web page or a document.
+2. **Add the connector.** In Claude or ChatGPT, add a custom connector (an MCP server) with that address. Leave any API key or header field empty: sign-in is OAuth.
+3. **Sign in as yourself.** The app opens NeonBinder's sign-in. Sign in with your own NeonBinder admin account; never a shared one. Allow both permissions: reading sets and building sets.
+4. **Check it worked.** Ask the app to list its NeonBinder tools. You should see `guide`, `sets_to_build` and `set_setup` among them. No tools at all means the account is not an admin: ask a NeonBinder admin. Only the reading tools means the building permission was not granted: remove the connector and add it again.
+
+To stop, remove the connector in the app.
+
 ## Wizard workflow
 
 ### 1. Official checklist and marketplace sources
