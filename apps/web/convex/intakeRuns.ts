@@ -527,10 +527,6 @@ export async function noteIntakeJobFinished(ctx: MutationCtx, jobId: string): Pr
   return await kickListingIfRunSettled(ctx, run);
 }
 
-/** Whether the run has a set, or (NEO-939) a wider scope, to match and check in. */
-const hasPick = (run: Pick<Doc<"intakeRuns">, "variantId" | "scope">) =>
-  run.variantId !== undefined || run.scope !== undefined;
-
 /** Whether the pairing has moved a pair's photos since its row last took them. */
 const sidesMoved = (
   row: Pick<Doc<"intakeMatches">, "frontIndex" | "backIndex">,
@@ -1367,6 +1363,9 @@ async function requireRunRow(
  * save into a box carries a price, whatever the run's defaults or `details` say. The row remembers where the card went
  * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
  *
+ * NEO-939 — the copy's scans are the pair's two sides as they stand now,
+ * swapped or not, whatever the sync has got to.
+ *
  * NEO-939 — a serial number (blank = none) goes on the copy. It is one of a
  * kind, so with one, one copy is saved, whatever `quantity` was sent.
  * Saving a wide run's "Check this" pair, or a Likely Base or Check this kept
@@ -1387,16 +1386,19 @@ export const saveIntakeMatch = mutation({
   returns: v.object({ copyId: v.id("collectionCopies"), alreadySaved: v.boolean() }),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
-    const row = await requireRunRow(ctx, run, args.pairId);
+    let row = await requireRunRow(ctx, run, args.pairId);
     if (row.savedCopyId) return { copyId: row.savedCopyId, alreadySaved: true };
     if (row.setAside) throw new Error("That card was set aside. Bring it back to save it.");
-    if (!row.cardId) throw new Error("Pick the card first");
-    // NEO-939: brought back with its sides swapped, before the sync has taken
-    // them. A save now would put each photo on the other side of the copy.
-    if (row.checkState === undefined && hasPick(run)) {
-      const pair = await ctx.db.get(row.pairId);
-      if (pair && sidesMoved(row, pair)) throw new Error("That card's photos just changed. Save it again.");
+    // NEO-939: the sides were swapped and the row hasn't taken them. Only a swap
+    // rewrites a pair's indexes (`swapPairSides`), so these are the same two
+    // photos, and each goes on the side of the copy the pair now says.
+    const pair = await ctx.db.get(row.pairId);
+    if (pair && sidesMoved(row, pair)) {
+      const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex };
+      await ctx.db.patch(row._id, sides);
+      row = { ...row, ...sides };
     }
+    if (!row.cardId) throw new Error("Pick the card first");
     if (row.repeatOfPairId && !row.repeatIsSecondCopy) {
       throw new Error("This card is already in this run. Say whether it's a second copy first.");
     }
@@ -1611,19 +1613,22 @@ export const setIntakeMatchAside = mutation({
     else {
       // NEO-939: the sync passes over set-aside pairs, so it takes up what
       // changed meanwhile now, and queues a check the set-aside dropped.
-      const back = row.setAside === true && hasPick(run);
+      const back = row.setAside === true;
       const pair = back ? await ctx.db.get(row.pairId) : null;
       await ctx.db.patch(row._id, {
         setAside: undefined,
         // Brought back, a re-scan asks its question again.
         repeatIsSecondCopy: undefined,
-        // Sides swapped meanwhile: the pair waits, and `saveIntakeMatch` refuses it.
+        // Sides swapped meanwhile: the pair waits, out of bulk save, for its new read.
         ...(pair && sidesMoved(row, pair) ? { checkState: undefined } : {}),
         // Never matched, and the run since narrowed to one checklist, which
         // matches every other unmatched pair again: this one too.
         ...(back && run.variantId && run.wasWide && !row.byUser && row.cardId === undefined
           ? { readKey: editMarkOf(row.readKey) }
           : {}),
+        // A check's card whose photos were edited meanwhile (the sync left the
+        // key with no read): it is no card until the sync answers again.
+        ...(back && !row.byUser && editMarkOf(row.readKey) === row.readKey ? noCardFields(row) : {}),
       });
       if (back) await queueSync(ctx, run);
     }
