@@ -20,3 +20,15 @@ message skips real sections, and `finish` passes because it only compares the he
 **How to apply:** for any client-sequenced multi-call write keyed by name, the "already saved, move on"
 answer is only safe when every key of the resend is held; any partial overlap must say "start over".
 Also check registry pins hit the new arg (see [[patterns-neo495-scoped-capped-list]]).
+
+**Delta (fix round) — what closed it and what a resend comparator must cover.** The fix split the refusal
+three ways: every held key matches the incoming section → "already arrived"; some held → start over; a held key
+whose content differs → collision. Comparing content is the right shape, but check that the comparator covers
+every field that distinguishes two sections under one folded key: the section's `group` (the variant type, which
+is exactly what makes a heading collide) and every stored row field (teams, print runs, flags), not just
+number/players/cardName. A fingerprint over a subset lets a same-heading section with the same card list in another
+group read as a resend and be skipped. Also: a resend of the LAST piece whose sections all landed but whose
+`finish` never ran gets "send the next one" with no next piece; the terminal step needs its own answer.
+Cost of a comparator query that reads stored chunks: bounded by the caller's own upload bytes (internal, owner-
+derived id), but the stored cap can equal the platform per-function read cap, and key count is unchecked before
+the call; pass the incoming row counts and read chunks only for held keys whose row count already matches.
