@@ -289,6 +289,18 @@ describe("useIntakeRunLock (NEO-452)", () => {
     expect(intakeLock(BINDER)).toMatchObject({ ready: true, locked: false, loaded: true });
     expect(intakeLock({ ...BINDER, syncing: false })).toMatchObject({ ready: true, syncing: false });
   });
+
+  it("NEO-939: a wide pick starts without a common price, but a box still needs a condition", () => {
+    const wide = { wide: true, variantId: null };
+    expect(intakeLock(HELD, wide)).toMatchObject({ ready: true, needsSet: false, needsPrice: false, locked: false });
+    expect(intakeLock(HELD, { ...wide, condition: undefined })).toMatchObject({
+      ready: false,
+      needsPrice: false,
+      needsCondition: true,
+      locked: true,
+    });
+    expect(intakeLock(HELD, { ...wide, graded: true, condition: undefined })).toMatchObject({ ready: true });
+  });
 });
 
 describe("the checklist note's Profile → Settings link", () => {

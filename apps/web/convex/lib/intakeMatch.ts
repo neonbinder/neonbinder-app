@@ -93,6 +93,116 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
 }
 
 /**
+ * NEO-939 — whether a run's saved pair owns its card over an earlier scan: a
+ * run whose pick is wide, or was (`wasWide`). The one test the repeat flags
+ * and the save that writes them share.
+ */
+export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; wasWide?: boolean }): boolean {
+  return (run.variantId === undefined && run.scope !== undefined) || run.wasWide === true;
+}
+
+/**
+ * Repeats: the earliest-scanned pair matched to a card owns it; any later pair
+ * matched to the same card points at it. Returns the rows whose flag is not
+ * that, with the flag each should carry. `rows` are a whole run's, or (NEO-939)
+ * every row of the cards being re-flagged, in the order the run's index gives.
+ *
+ * NEO-939, `savedOwns` (`intakeSavedPairOwns`): a SAVED pair owns its card
+ * before any unsaved one, whatever the scan order, so a re-scan of a saved card
+ * is always asked about. A saved pair taking the card over from another pair of
+ * that same card leaves an answered "second copy" answered (`keepAnswer`).
+ */
+export function intakeRepeatChanges<
+  Row extends {
+    pairId: string;
+    cardId?: string;
+    frontIndex: number;
+    repeatOfPairId?: string;
+    repeatIsSecondCopy?: boolean;
+    savedAt?: number;
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  savedOwns = false,
+): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> {
+  const savedFirst = (row: Row) => (savedOwns && row.savedAt !== undefined ? 0 : 1);
+  const byPair = new Map<string, Row>(rows.map((row) => [row.pairId, row]));
+  const firstFor = new Map<string, Row["pairId"]>();
+  const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> = [];
+  for (const row of [...rows].sort((a, b) => savedFirst(a) - savedFirst(b) || a.frontIndex - b.frontIndex)) {
+    let repeatOfPairId: Row["pairId"] | undefined;
+    if (row.cardId) {
+      repeatOfPairId = firstFor.get(row.cardId);
+      if (!repeatOfPairId) firstFor.set(row.cardId, row.pairId);
+    }
+    if (row.repeatOfPairId === repeatOfPairId) continue;
+    const keepAnswer =
+      savedOwns &&
+      !!row.repeatIsSecondCopy &&
+      repeatOfPairId !== undefined &&
+      byPair.get(repeatOfPairId)?.savedAt !== undefined &&
+      byPair.get(row.repeatOfPairId ?? "")?.cardId === row.cardId;
+    changes.push({ row, repeatOfPairId, ...(keepAnswer ? { keepAnswer: true as const } : {}) });
+  }
+  return changes;
+}
+
+/**
+ * NEO-939 — a pair's check state as a screen and the bulk saves read it: a pair
+ * still waiting for its check is "pending", never answered. On a wide run that
+ * is any unanswered pair with no check yet (never one the collector picked: it
+ * is not checked). On a single checklist it is any row that has a
+ * `checkAttempt` and no answer: one the sync has just made, or one whose check
+ * was withdrawn and is not yet queued again. A row from before this has no
+ * `checkAttempt` and never waits.
+ */
+export function intakeShownCheckState<State extends string>(
+  row: {
+    checkState?: State;
+    checkAttempt?: number;
+    versionBand?: string;
+    byUser?: boolean;
+    setAside?: boolean;
+    savedAt?: number;
+  },
+  wide: boolean,
+): State | "pending" | undefined {
+  if (row.checkState !== undefined || row.savedAt !== undefined || row.setAside) return row.checkState;
+  const waiting = wide ? row.versionBand === undefined && !row.byUser : row.checkAttempt !== undefined;
+  return waiting ? "pending" : undefined;
+}
+
+/** The two bulk saves: "Save N Matched" and "Save N Likely Base" (NEO-939). */
+export type IntakeBulkGroup = "matched" | "likelyBase";
+
+/**
+ * NEO-939 — which bulk save takes an open pair, or null for neither: it must
+ * name a card, a repeat must have been answered "second copy", and it goes by
+ * its band. A wide run's Likely Base is its own group, never Matched. A pair
+ * still being read, or waiting to be (`intakeShownCheckState`), waits, or its
+ * serial number would not be on the copy. On a single checklist
+ * (`oneChecklist`), a pair still carrying a wide pick's verdict (a kept Likely
+ * Base or Check this) is in neither.
+ */
+export function intakeBulkGroup(row: {
+  cardId?: string;
+  band: IntakeBand;
+  versionBand?: "matched" | "likelyBase" | "checkThis";
+  repeatOfPairId?: string;
+  repeatIsSecondCopy?: boolean;
+  setAside?: boolean;
+  savedAt?: number;
+  checkState?: "pending" | "done" | "failed" | "capped";
+}, oneChecklist = false): IntakeBulkGroup | null {
+  if (row.checkState === "pending") return null;
+  if (oneChecklist && row.versionBand !== undefined) return null;
+  if (!row.cardId || row.savedAt !== undefined || row.setAside) return null;
+  if (row.repeatOfPairId && !row.repeatIsSecondCopy) return null;
+  if (row.versionBand === "likelyBase") return "likelyBase";
+  return row.band === "matched" ? "matched" : null;
+}
+
+/**
  * The comparable form of a card number: upper case, no spaces, no leading
  * "#" or "No.", and leading zeros dropped from each run of digits ("007" and
  * "7" are one number). Hyphens and letter prefixes stay, because an auto or

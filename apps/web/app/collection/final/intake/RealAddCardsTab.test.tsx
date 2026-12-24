@@ -56,6 +56,12 @@ const mocks = vi.hoisted(() => {
       images: [] as unknown[],
       pairs: [] as unknown[],
       matches: [] as unknown[],
+      /** NEO-939 — card ids `intakeMatchCards` has not answered yet (a wide run). */
+      unread: new Set<string>(),
+      /** NEO-939 — the card ids of each `intakeMatchCards` chunk last asked for, in order. */
+      asked: [] as string[][],
+      /** NEO-939 — whether wide picks are on (`widePicksAvailable`). */
+      widePicks: false,
       /** The listing gate the store answers (NEO-370); undefined = loading. */
       gate: undefined as ListingGateView | undefined,
       /** NEO-831 — what `useListing` answers: a store that lists (truthy) or the demo (undefined). */
@@ -76,6 +82,8 @@ const mocks = vi.hoisted(() => {
       userId: "u1" as string | null,
       /** The caller's common prices in dollars by variant; undefined = loading. */
       common: {} as Record<string, number> | undefined,
+      /** NEO-939 — the Prices needed stand-in isn't on the page. */
+      pricesGone: false,
       /** The store's cards by id, for the one a refused save names (NEO-844). */
       cards: {} as Record<string, unknown>,
       /** What the Cascade stand-in picks when "Pick it" is pressed. */
@@ -114,6 +122,59 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+/**
+ * NEO-939 — a wide run reads its rows by card id and the cards apart. Both are
+ * made here from `mocks.data.matches`, and answer the same object until what
+ * they say changes, as the Convex client does.
+ */
+const wide = vi.hoisted(() => {
+  type Card = { _id: string; cardNumber: string; cardName: string; variation?: string };
+  type Row = Record<string, unknown> & {
+    cardId?: string;
+    card?: Card | null;
+    candidates: Card[];
+    variations: Card[];
+    haveHere?: number;
+    checklistId?: string;
+    cardTitle?: string;
+  };
+  const rowsOf = new WeakMap<object, unknown[]>();
+  const answers = new Map<string, unknown>();
+  return {
+    rows(matches: unknown[]) {
+      let rows = rowsOf.get(matches);
+      if (!rows) {
+        rows = (matches as Row[]).map((match) => {
+          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, ...row } = match;
+          return { ...row, candidateIds: candidates.map((c) => c._id), variationIds: variations.map((c) => c._id) };
+        });
+        rowsOf.set(matches, rows);
+      }
+      return rows;
+    },
+    cards(matches: unknown[], cardIds: string[]) {
+      const known = new Map<string, Record<string, unknown>>();
+      for (const row of matches as Row[]) {
+        for (const card of [...row.candidates, ...row.variations]) {
+          if (!known.has(card._id)) known.set(card._id, { ...card, checklistId: "list1", title: undefined, haveHere: 0 });
+        }
+        if (row.card) {
+          known.set(row.card._id, {
+            ...row.card,
+            checklistId: row.checklistId ?? "list1",
+            title: row.cardTitle,
+            haveHere: row.haveHere ?? 0,
+          });
+        }
+      }
+      const answer = cardIds.flatMap((id) => known.get(id) ?? []);
+      const key = JSON.stringify([cardIds, answer]);
+      if (!answers.has(key)) answers.set(key, answer);
+      return answers.get(key);
+    },
+  };
+});
+
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ userId: mocks.data.userId }) }));
 // `api.<module>.<fn>` is the string "module.fn", so the mocks route by name.
 vi.mock("@/convex/_generated/api", () => ({
@@ -138,11 +199,24 @@ vi.mock("convex/react", () => ({
         return mocks.data.pairs;
       case "intakeRuns.listIntakeMatches":
         return mocks.data.matches;
+      case "intakeRuns.listIntakeMatchRows":
+        return wide.rows(mocks.data.matches);
+      case "intakeIdentify.widePicksAvailable":
+        return mocks.data.widePicks;
       case "copyPhotos.photosOf":
         return mocks.data.linePhotos;
       default:
         return undefined;
     }
+  },
+  useQueries: (requests: Record<string, { args: { cardIds: string[] } }>) => {
+    mocks.data.asked = Object.values(requests).map(({ args }) => args.cardIds);
+    return Object.fromEntries(
+      Object.entries(requests).map(([key, { args }]) => [
+        key,
+        args.cardIds.some((id) => mocks.data.unread.has(id)) ? undefined : wide.cards(mocks.data.matches, args.cardIds),
+      ]),
+    );
   },
   useMutation: (ref: string) => mocks.mutation(ref),
   useAction: (ref: string) => mocks.mutation(ref),
@@ -180,6 +254,25 @@ vi.mock("./AddCardsChecklist", () => ({
       {title}
     </section>
   ),
+}));
+// NEO-939 — a wide pick's checklist and Prices needed list have their own tests.
+vi.mock("./WidePickChecklist", () => ({
+  default: ({ title, homeKind }: { title: string | null; homeKind: string }) => (
+    <section aria-label="Wide checklist stand-in" data-kind={homeKind}>
+      {title}
+    </section>
+  ),
+}));
+// It wears the marks "Go to Prices needed" looks for (PricesNeeded.test.tsx pins them on the real one).
+vi.mock("./PricesNeeded", () => ({
+  default: () =>
+    mocks.data.pricesGone ? null : (
+      <section aria-label="Prices needed stand-in" data-prices-needed="">
+        <h3 tabIndex={-1}>Prices</h3>
+        <input aria-label="Stand-in typed price" data-price-field="" defaultValue="0.25" />
+        <input aria-label="Stand-in empty price" data-price-field="" />
+      </section>
+    ),
 }));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
 // NEO-925 — the Fits suggestions are read on the one-off lane (plain HTTP); here a spy answers.
@@ -283,6 +376,11 @@ vi.mock("../catalog/Cascade", () => ({
       <button type="button" onClick={() => onReachedChecklist()}>
         Pick it
       </button>
+      {mocks.data.widePicks && (
+        <button type="button" onClick={() => onDrill({ sport: "any-sport" })}>
+          Pick any sport
+        </button>
+      )}
       <button type="button" onClick={() => onStop()}>
         Enter on empty
       </button>
@@ -314,6 +412,9 @@ vi.mock("../catalog/useDrillState", () => ({
     return {
     checklist: mocks.data.checklistOn ? { variantId: mocks.data.pick.variantId, name: mocks.data.pick.name } : null,
     checklistTitle: mocks.data.checklistOn ? mocks.data.pick.title : null,
+    // NEO-939: what a wide-pick drill also reads.
+    drill: { sport: null, year: null, brand: null, set: null, variant: null, sub: null },
+    columns: [],
     };
   },
 }));
@@ -384,6 +485,7 @@ function setRun(
   mocks.data.images = images;
   mocks.data.pairs = [];
   mocks.data.matches = [];
+  mocks.data.unread.clear();
 }
 
 function Tab({ runId }: { runId: string }) {
@@ -429,6 +531,9 @@ beforeEach(() => {
   mocks.data.userId = "u1";
   mocks.data.usualCondition = "Near Mint";
   mocks.data.common = {};
+  mocks.data.pricesGone = false;
+  mocks.data.asked = [];
+  mocks.data.widePicks = false;
   mocks.data.cards = {};
   mocks.data.linePhotos = [];
   mocks.data.copyPhotos = undefined;
@@ -441,7 +546,10 @@ beforeEach(() => {
   mocks.setCommon.mockReset().mockResolvedValue({ undo: mocks.undoCommon });
   mocks.undoCommon.mockReset().mockResolvedValue(undefined);
   notify.mockClear();
-  mocks.oneOff.mockReset().mockResolvedValue([]);
+  // NEO-939: a wide run's Review reads the card's versions; none unless a test says.
+  mocks.oneOff.mockReset().mockImplementation(async (ref: string) =>
+    ref === "intakeRuns.intakeVersionChoices" ? { versions: [], tiedSets: [], truncated: false } : [],
+  );
   mocks.oneOffReady.current = true;
 });
 afterEach(() => {
@@ -1491,6 +1599,41 @@ describe("RealAddCardsTab holds dropped photos until the run is ready (NEO-452)"
     expect(sent()).toEqual([]);
     expect(readHeld(heldKey).files).toHaveLength(2);
     expect(beforeUnload()).toBe(true);
+  });
+
+  const pickAnySport = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Set: / }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pick any sport" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use Any sport" }));
+    });
+    await frames();
+  };
+
+  it("NEO-939: photos held before a wide pick start the run with its scope and no variant", async () => {
+    mocks.data.widePicks = true;
+    newRunIntoBox(PRICED);
+    await dropOnZone([photoOf("a.jpg")]);
+    expect(createRun()).not.toHaveBeenCalled();
+    await pickAnySport();
+    await act(async () => {});
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ jobId: "j1", homeId: "box1", scope: { kind: "any" } });
+    expect(createRun().mock.calls[0][0]).not.toHaveProperty("variantId");
+  });
+
+  it("NEO-939: the scanner starts a wide pick's run with its scope and no variant", async () => {
+    mocks.data.widePicks = true;
+    newRunIntoBox(PRICED);
+    await pickAnySport();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
+    });
+    expect(createRun()).toHaveBeenCalledTimes(1);
+    expect(createRun().mock.calls[0][0]).toMatchObject({ jobId: "j1", homeId: "box1", scope: { kind: "any" } });
+    expect(createRun().mock.calls[0][0]).not.toHaveProperty("variantId");
   });
 
   it("picking a set with the price known sends the pile on its own: stream, then run, then upload into that job", async () => {
@@ -3917,6 +4060,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -4664,6 +4808,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -4692,7 +4837,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   describe("a first card with no card picked has no Count yet", () => {
     /** Card `n` with nothing picked: its Count is disabled until a card is. */
-    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", reason: "noMatch", confidence: 0 });
+    const noCard = (n: number) => rowOf(n, { cardId: undefined, card: undefined, band: "none", bulkGroup: undefined, reason: "noMatch", confidence: 0 });
     const review = (n: number) => document.querySelector<HTMLElement>(`[data-intake-tile="pair${n}"] button[aria-label^="Review "]`);
     const onReview = (n: number) => waitFor(() => expect(document.activeElement).toBe(review(n)));
     /** A lane whose rows come from `rowFor`, repainted on demand. */
@@ -4835,7 +4980,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     const runId = freshRunId();
     setRun(runId, { images: imagesOf([1, 2]) });
     mocks.data.pairs = pairsOf([1, 2]);
-    mocks.data.matches = [rowOf(1, { band: "unsure", confidence: 40, reason: "player" }), rowOf(2)];
+    mocks.data.matches = [rowOf(1, { band: "check", bulkGroup: undefined, confidence: 40, reason: "playerOnly" }), rowOf(2)];
     render(<Tab runId={runId} />);
     fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
     await onCount(1);
@@ -4948,6 +5093,16 @@ describe("NEO-760: focus lands on the first card's Count", () => {
   };
 
   describe("from the card drawer", () => {
+    it("scrolls under its title and Close, which stay put", () => {
+      show([1]);
+      const dialog = openDrawer(1);
+      const scroller = dialog.querySelector<HTMLElement>(".overflow-y-auto")!;
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Save this card" }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: /Set aside/ }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Close" }))).toBe(false);
+      expect(scroller.contains(within(dialog).getByRole("heading", { level: 2 }))).toBe(false);
+    });
+
     it.each([
       ["Save this card", /^Save this card$/],
       ["Unpair", /Unpair/],
@@ -5560,6 +5715,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     candidates: [],
     variations: [],
     band: "matched",
+    bulkGroup: "matched",
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
@@ -7042,5 +7198,878 @@ describe("RealAddCardsTab on the Add Cards page (NEO-931)", () => {
     expect(screen.getByRole("alert").textContent).toBe(PICK_LINE);
     await pickHome("rainbow");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("NEO-939: a run whose pick is wider than one checklist", () => {
+  const card = (n: number) => ({ _id: `card${n}`, cardNumber: String(n), cardName: `Player ${n}` });
+  const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({
+    _id: `match${n}`,
+    pairId: `pair${n}`,
+    frontIndex: n * 2,
+    backIndex: n * 2 + 1,
+    cardId: `card${n}`,
+    card: card(n),
+    candidates: [],
+    variations: [],
+    band: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    checkState: "done",
+    versionBand: "matched",
+    bulkGroup: "matched",
+    checklistId: "list1",
+    cardTitle: "2001 Acme Base",
+    ...extra,
+  });
+  const checkThis = (n: number, extra: Record<string, unknown> = {}) =>
+    rowOf(n, { band: "check", versionBand: "checkThis", versionReason: "unsure", bulkGroup: undefined, ...extra });
+  const likely = (n: number) => rowOf(n, { band: "check", versionBand: "likelyBase", versionReason: "baseLessSure", bulkGroup: "likelyBase" });
+
+  const show = (rows: ReturnType<typeof rowOf>[], { homeKind = "binder" }: { homeKind?: "binder" | "box" } = {}) => {
+    const runId = freshRunId();
+    const images = rows.flatMap((r) => [photo(r.frontIndex), photo(r.backIndex)]);
+    setRun(runId, { images, homeKind, variantId: null });
+    mocks.data.run = { ...(mocks.data.run as object), scope: { kind: "any" }, pickTitle: "Any sport" };
+    mocks.data.pairs = rows.map((r) => ({ frontIndex: r.frontIndex, backIndex: r.backIndex }));
+    mocks.data.matches = rows;
+    const view = render(<Tab runId={runId} />);
+    return { ...view, again: () => view.rerender(<Tab runId={runId} />) };
+  };
+  const save = () => mocks.mutation("intakeRuns.saveIntakeMatch");
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("holds a card being checked in Pairing & matching", () => {
+    show([rowOf(1), rowOf(2, { checkState: "pending", versionBand: undefined, bulkGroup: undefined })]);
+    expect(button("Save #1 Player 1")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save #2 Player 2" })).toBeNull();
+    expect(screen.getByText("Matching…")).toBeDefined();
+  });
+
+  it("saves Matched and Likely Base in bulk, each from its own button, without percentages", async () => {
+    const view = show([rowOf(1), likely(2)]);
+    expect(screen.getByText("Matched")).toBeDefined();
+    expect(screen.getByText("Likely Base")).toBeDefined();
+    expect(screen.getAllByText("2001 Acme Base")).toHaveLength(2);
+    await expectAccessibleInBothModes(view.container, { label: "Intake, a wide pick", rerender: view.again });
+    fireEvent.click(button("Save 1 Likely Base"));
+    expect(save()).toHaveBeenCalledTimes(1);
+    expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair2", quantity: 1 }));
+    fireEvent.click(button("Save 1 matched"));
+    expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair1" }));
+  });
+
+  it("edges a Likely Base tile blue, as the demo does, and leaves a Matched one plain", () => {
+    show([rowOf(1), likely(2)]);
+    const tile = (n: number) => button(`Save #${n} Player ${n}`).closest("article")!;
+    expect(tile(2).classList.contains("border-notice-info-rule")).toBe(true);
+    expect(tile(1).classList.contains("border-notice-info-rule")).toBe(false);
+    expect(tile(1).classList.contains("border-rule")).toBe(true);
+  });
+
+  it("draws Save 0 Likely Base disabled, so the cards don't shift", () => {
+    show([rowOf(1)]);
+    expect((button("Save 0 Likely Base") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says why a card is Check this, and offers Try again and a wider look", async () => {
+    show([checkThis(1, { versionReason: "lookupFailed", canRetry: true, lookWider: { title: "Baseball", anySport: false } })]);
+    expect(screen.getByText("Check this")).toBeDefined();
+    expect(screen.getByText("Couldn't finish looking this one up.")).toBeDefined();
+    mocks.mutation("intakeRuns.retryIntakeMatchCheck").mockResolvedValueOnce("capped");
+    fireEvent.click(button("Try again on #1 Player 1"));
+    await waitFor(() =>
+      expect(pageApi.inform).toHaveBeenCalledWith("The daily card-check limit is used up. Try again tomorrow."),
+    );
+    mocks.mutation("intakeRuns.lookInAllForIntakeMatch").mockResolvedValueOnce("queued");
+    fireEvent.click(button("Look in all Baseball for #1 Player 1"));
+    await waitFor(() => expect(pageApi.inform).toHaveBeenCalledWith("Checking #1 Player 1 again…"));
+    expect(mocks.mutation("intakeRuns.lookInAllForIntakeMatch")).toHaveBeenCalledWith({
+      runId: (mocks.data.run as { _id: string })._id,
+      pairId: "pair1",
+    });
+  });
+
+  it("offers Try again when the server says it would be taken, and only then", () => {
+    show([
+      checkThis(1, { versionReason: "lookupFailed", checkState: "failed", canRetry: false }),
+      checkThis(2, { canRetry: true }),
+    ]);
+    expect(screen.queryByRole("button", { name: "Try again on #1 Player 1" })).toBeNull();
+    expect(button("Try again on #2 Player 2")).toBeDefined();
+  });
+
+  it("keeps a focused Count while its card loads, held as Save is, with why", () => {
+    const view = show([rowOf(1)]);
+    const count = () => document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    act(() => count().focus());
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), homeId: "other" };
+    view.again();
+    expect(count().disabled).toBe(false);
+    expect(count().readOnly).toBe(true);
+    expect(count().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(count());
+    const said = count().getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent);
+    expect(said).toContain("Still loading this card.");
+    fireEvent.keyDown(count(), { key: "Enter" });
+    expect(pageApi.notify).toHaveBeenCalledWith("Still loading this card.");
+    expect(save()).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(count());
+    mocks.data.unread.clear();
+    view.again();
+    expect(count().readOnly).toBe(false);
+    expect(count().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("describes the drawer's Save this card while its card loads", () => {
+    const view = show([rowOf(1)]);
+    fireEvent.click(button("Review #1 Player 1"));
+    const drawer = screen.getByRole("dialog", { name: "#1 Player 1" });
+    const saveThis = () => within(drawer).getByRole("button", { name: "Save this card" });
+    expect(saveThis().getAttribute("aria-describedby")).toBeNull();
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), homeId: "other" };
+    view.again();
+    expect(saveThis().getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(saveThis().getAttribute("aria-describedby")!)!.textContent).toBe("Still loading this card.");
+  });
+
+  it("mounts the wide checklist only once this pick's rows name every saved card's checklist", () => {
+    const runId = freshRunId();
+    const saved = (extra: Record<string, unknown> = {}) => rowOf(1, { savedAt: 1, savedCopyId: "copy1", savedQuantity: 1, ...extra });
+    setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    // One checklist's rows name no checklist.
+    mocks.data.matches = [saved({ checklistId: undefined, cardTitle: undefined })];
+    const view = render(<Tab runId={runId} />);
+    const panel = () => screen.queryByRole("region", { name: "Wide checklist stand-in" });
+    const again = () => view.rerender(<Tab runId={runId} />);
+    expect(panel()).toBeNull();
+
+    // The run is switched to a wide pick: its rows are here, their cards not yet.
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" };
+    mocks.data.matches = [saved()];
+    again();
+    expect(panel()).toBeNull();
+    mocks.data.unread.clear();
+    again();
+    expect(panel()).not.toBeNull();
+
+    // A card saved later never takes the panel down while it is read.
+    mocks.data.unread.add("card2");
+    mocks.data.pairs = [...(mocks.data.pairs as unknown[]), { frontIndex: 4, backIndex: 5 }];
+    mocks.data.matches = [saved(), rowOf(2, { savedAt: 2, savedCopyId: "copy2", savedQuantity: 1 })];
+    again();
+    expect(panel()).not.toBeNull();
+  });
+
+  it("sends a serial number typed just before Save, as one copy", () => {
+    show([rowOf(1, { haveHere: 2 })]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
+    fireEvent.change(serial, { target: { value: "12/99" } });
+    const count = document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    expect(count.value).toBe("3");
+    expect(count.readOnly).toBe(true);
+    // Read-only, not disabled: it still says its number.
+    expect(count.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(button("Save #1 Player 1"));
+    expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1, serialNumber: "12/99" }));
+  });
+
+  it("keeps a typed serial number when the field is left, and lets it be cleared", () => {
+    show([rowOf(1, { serialNumber: "3/50" })]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" }) as HTMLInputElement;
+    expect(serial.value).toBe("3/50");
+    fireEvent.change(serial, { target: { value: "" } });
+    fireEvent.blur(serial);
+    expect(mocks.mutation("intakeRuns.setIntakeMatchSerial")).toHaveBeenCalledWith({
+      runId: (mocks.data.run as { _id: string })._id,
+      pairId: "pair1",
+      serialNumber: "",
+    });
+  });
+
+  it("asks a group's version once and answers it for every card, a batch at a time", async () => {
+    mocks.oneOff.mockImplementation((ref: string) =>
+      Promise.resolve(
+        ref === "intakeRuns.intakeVersionChoices"
+          ? { versions: [{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }], tiedSets: [], truncated: false }
+          : [],
+      ),
+    );
+    const answer = mocks.mutation("intakeRuns.answerIntakeVersionGroup");
+    answer.mockResolvedValueOnce({ answered: 1, left: 0, next: 2 }).mockResolvedValueOnce({ answered: 0, left: 1, next: null });
+    show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+    const picker = screen.getByRole("combobox", { name: "Version for #1 Player 1 and 1 more" });
+    expect(screen.getByText("Which version are #1 Player 1 and 1 more?")).toBeDefined();
+    fireEvent.focus(picker);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: "Acme Gold" }));
+    await waitFor(() => expect(pageApi.inform).toHaveBeenCalledWith("Set 1 card to Acme Gold. 1 still needs you."));
+    const runId = (mocks.data.run as { _id: string })._id;
+    expect(answer.mock.calls).toEqual([
+      [{ runId, groupKey: "g1", versionId: "list2" }],
+      [{ runId, groupKey: "g1", versionId: "list2", after: 2 }],
+    ]);
+  });
+
+  const versions = (list: { versionId: string; label: string; cards: unknown[] }[]) => ({ versions: list, tiedSets: [], truncated: false });
+  const answerVersions = (value: unknown) =>
+    mocks.oneOff.mockImplementation((ref: string) => (ref === "intakeRuns.intakeVersionChoices" ? Promise.resolve(value) : Promise.resolve([])));
+  const groupPicker = () => screen.getByRole("combobox", { name: "Version for #1 Player 1 and 1 more" });
+
+  it("holds a card out of Needs you until its card is read, and reads ids from a list that only grows", async () => {
+    const view = show([rowOf(1)]);
+    mocks.data.unread.add("card2");
+    mocks.data.pairs = [...(mocks.data.pairs as unknown[]), { frontIndex: 4, backIndex: 5 }];
+    mocks.data.matches = [rowOf(1), rowOf(2)];
+    view.again();
+    // Card 2's card is on its way: its pair still reads Matching…, and card 1 is as it was.
+    expect(screen.queryByRole("button", { name: "Save #2 Player 2" })).toBeNull();
+    expect(screen.getByText("Matching…")).toBeDefined();
+    expect(button("Save #1 Player 1").getAttribute("aria-disabled")).toBe("false");
+    mocks.data.unread.clear();
+    view.again();
+    expect(button("Save #2 Player 2").getAttribute("aria-disabled")).toBe("false");
+    expect(screen.queryByText("Matching…")).toBeNull();
+  });
+
+  it("won't save a card while its new home's count is being read, one at a time or in bulk", () => {
+    const view = show([rowOf(1)]);
+    mocks.data.unread.add("card1");
+    mocks.data.run = { ...(mocks.data.run as object), homeId: "other" };
+    view.again();
+    expect(button("Save #1 Player 1").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Still loading this card.")).toBeDefined();
+    expect((button("Save 0 matched") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button("Save #1 Player 1"));
+    expect(save()).not.toHaveBeenCalled();
+  });
+
+  it("shows a kept Likely Base on a single checklist without a percent", () => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    mocks.data.matches = [rowOf(1, { versionBand: "likelyBase", band: "check", confidence: 70, bulkGroup: undefined })];
+    render(<Tab runId={runId} />);
+    expect(screen.getByText("Likely Base")).toBeDefined();
+    expect(screen.queryByText(/Likely Base \d+%/)).toBeNull();
+  });
+
+  it("keeps focus on the card when a focused Try again goes", async () => {
+    const view = show([checkThis(1, { versionReason: "lookupFailed", canRetry: true })]);
+    button("Try again on #1 Player 1").focus();
+    mocks.data.matches = [checkThis(1)];
+    view.again();
+    expect(screen.queryByRole("button", { name: "Try again on #1 Player 1" })).toBeNull();
+    await waitFor(() => expect(document.activeElement?.closest("[data-intake-tile]")).not.toBeNull());
+  });
+
+  it("keeps focus in the drawer, on its title, when a focused Look in all goes", async () => {
+    answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+    const view = show([checkThis(1, { versionReason: "notFound", lookWider: { title: "Baseball", anySport: false } })]);
+    fireEvent.click(button("Review #1 Player 1"));
+    const drawer = screen.getByRole("dialog", { name: "#1 Player 1" });
+    within(drawer).getByRole("button", { name: "Look in all Baseball for #1 Player 1" }).focus();
+    mocks.data.matches = [checkThis(1)];
+    view.again();
+    // On the title, inside the panel, where the drawer still hears Escape.
+    await waitFor(() => expect(document.activeElement).toBe(within(drawer).getByRole("heading", { name: "#1 Player 1" })));
+  });
+
+  it("never answers a group with Enter on the row the list opened on", async () => {
+    answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+    const answer = mocks.mutation("intakeRuns.answerIntakeVersionGroup");
+    answer.mockResolvedValue({ answered: 2, left: 0, next: null });
+    show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+    fireEvent.focus(groupPicker());
+    await screen.findByRole("option", { name: "Acme Gold" });
+    // Said to a screen reader, since a bare Enter does nothing.
+    expect(document.getElementById(groupPicker().getAttribute("aria-describedby")!)!.textContent).toBe(
+      "Use the arrow keys, then Enter.",
+    );
+    fireEvent.keyDown(groupPicker(), { key: "Enter" });
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.keyDown(groupPicker(), { key: "ArrowDown" });
+    fireEvent.keyDown(groupPicker(), { key: "Enter" });
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pageApi.inform).toHaveBeenLastCalledWith("Set 2 cards to Acme Gold."));
+    expect(pageApi.inform).toHaveBeenCalledWith("Setting 2 cards…");
+  });
+
+  it("answers a group with Enter after typing leaves a match", async () => {
+    answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+    const answer = mocks.mutation("intakeRuns.answerIntakeVersionGroup");
+    answer.mockResolvedValue({ answered: 2, left: 0, next: null });
+    show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+    fireEvent.focus(groupPicker());
+    await screen.findByRole("option", { name: "Acme Gold" });
+    fireEvent.change(groupPicker(), { target: { value: "gold" } });
+    fireEvent.keyDown(groupPicker(), { key: "Enter" });
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+  });
+
+  it("says a failed read of the versions and reads them again, the field kept", async () => {
+    let fail = true;
+    mocks.oneOff.mockImplementation((ref: string) => {
+      if (ref !== "intakeRuns.intakeVersionChoices") return Promise.resolve([]);
+      return fail ? Promise.reject(new Error("offline")) : Promise.resolve(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+    });
+    show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+    const picker = groupPicker();
+    picker.focus();
+    fireEvent.focus(picker);
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't load the versions.");
+    expect(screen.queryByText("No version by that name")).toBeNull();
+    expect(groupPicker()).toBe(picker);
+    fail = false;
+    fireEvent.click(button("Try again: versions for #1 Player 1 and 1 more"));
+    expect(document.activeElement).toBe(picker);
+    expect(await screen.findByRole("option", { name: "Acme Gold" })).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("moves focus to the first card when a version holds two or more", async () => {
+    const two = [card(1), { ...card(1), _id: "card1b", variation: "Sliding" }];
+    answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: two }]));
+    show([checkThis(1)]);
+    fireEvent.click(button("Review #1 Player 1"));
+    const picker = await screen.findByRole("combobox", { name: "Version" });
+    fireEvent.focus(picker);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: "Acme Gold" }));
+    const first = within(screen.getByRole("dialog")).getByRole("button", { name: "#1 Player 1" });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(document.getElementById(first.getAttribute("aria-describedby")!)!.textContent).toBe("Which card in Acme Gold?");
+  });
+
+  it("keeps a serial number once on Enter, and saves the card with it", () => {
+    show([rowOf(1)]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
+    const write = mocks.mutation("intakeRuns.setIntakeMatchSerial");
+    write.mockReturnValue(new Promise(() => {}));
+    fireEvent.change(serial, { target: { value: "12/99" } });
+    fireEvent.keyDown(serial, { key: "Enter" });
+    fireEvent.blur(serial);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1, serialNumber: "12/99" }));
+  });
+
+  it("marks a refused serial number and names the card", async () => {
+    show([rowOf(1)]);
+    const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
+    mocks.mutation("intakeRuns.setIntakeMatchSerial").mockRejectedValueOnce(new Error("That card is already saved."));
+    fireEvent.change(serial, { target: { value: "12/99" } });
+    fireEvent.blur(serial);
+    await waitFor(() => expect(serial.getAttribute("aria-invalid")).toBe("true"));
+    expect(pageApi.notify).toHaveBeenCalledWith("#1 Player 1: That card is already saved.");
+    const reason = serial.getAttribute("aria-describedby")!.split(" ")[0];
+    expect(document.getElementById(reason)!.textContent).toBe("That card is already saved.");
+    fireEvent.change(serial, { target: { value: "1/99" } });
+    expect(serial.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("reads a run's cards a hundred at a time, and a later card never shifts an earlier chunk", () => {
+    const rows = Array.from({ length: 101 }, (_, i) => rowOf(i + 1));
+    const view = show(rows);
+    expect(mocks.data.asked.map((ids) => ids.length)).toEqual([100, 1]);
+    expect(button("Save #101 Player 101")).toBeDefined();
+    const [first] = mocks.data.asked;
+    // A verdict gives the first pair another candidate: it joins at the end of the list.
+    mocks.data.matches = [{ ...rows[0], candidates: [card(500)] }, ...rows.slice(1)];
+    view.again();
+    expect(mocks.data.asked).toEqual([first, ["card101", "card500"]]);
+  }, 20_000);
+
+  it.each(["a card's drawer", "a group's question"])("says a version list is cut short, in %s", async (where) => {
+    const value = { ...versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]), truncated: true };
+    answerVersions(value);
+    if (where === "a card's drawer") {
+      show([checkThis(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      fireEvent.focus(await screen.findByRole("combobox", { name: "Version" }));
+    } else {
+      show([checkThis(1, { groupKey: "g1" }), checkThis(2, { groupKey: "g1" })]);
+      fireEvent.focus(groupPicker());
+    }
+    expect(await screen.findByText("This set has more versions than fit here.")).toBeDefined();
+  });
+
+  it("shows the wide checklist, and on a box run the sets that still need a price", () => {
+    show([rowOf(1)], { homeKind: "box" });
+    expect(screen.getByRole("region", { name: "Wide checklist stand-in" }).textContent).toBe("Any sport");
+    expect(screen.getByRole("region", { name: "Prices needed stand-in" })).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
+  });
+
+  describe("a bulk save on a box with checklists missing a common price", () => {
+    const COMMON_LINE = "Set a common price for this checklist first.";
+    const refusal = () => Object.assign(new Error(COMMON_LINE), { data: { code: "COMMON_PRICE_NEEDED", message: COMMON_LINE } });
+    const onList = (n: number, list: string, extra: Record<string, unknown> = {}) => rowOf(n, { checklistId: list, ...extra });
+    /** The server's answer to each save: refused for these pairs, as late as a round trip. */
+    const refuse = (...pairs: string[]) =>
+      save().mockImplementation(({ pairId }: { pairId: string }) =>
+        pairs.includes(pairId) ? new Promise((_resolve, reject) => setTimeout(() => reject(refusal()), 30)) : Promise.resolve(null),
+      );
+    const rows = () => [onList(1, "list1"), onList(2, "list2"), onList(3, "list1"), onList(4, "list3")];
+    const go = () => screen.getByRole("button", { name: "Go to Prices needed" });
+    const gone = () => expect(screen.queryByRole("button", { name: "Go to Prices needed" })).toBeNull();
+
+    it("sends every save and says once how many checklists need a price", async () => {
+      mocks.data.common = { list3: 0.25 };
+      refuse("pair1", "pair2", "pair3");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      expect(save().mock.calls.map(([args]) => (args as { pairId: string }).pairId)).toEqual(["pair1", "pair2", "pair3", "pair4"]);
+      expect(await screen.findByText("2 checklists need a price first.")).toBeDefined();
+      expect(screen.getAllByText(/need a price first|needs a price first/)).toHaveLength(1);
+      expect(screen.queryByText(/Price tag first!/)).toBeNull();
+      expect(notify).not.toHaveBeenCalled();
+      // Announced as the single card's note is: focus lands in it, described by its line.
+      await waitFor(() => expect(document.activeElement).toBe(go()));
+      expect(document.getElementById(go().getAttribute("aria-describedby")!)!.textContent).toBe("2 checklists need a price first.");
+      await expectAccessibleInBothModes(view.container, { label: "Intake, a bulk save missing prices", rerender: view.again });
+    });
+
+    it("goes to the first empty price field of Prices needed", async () => {
+      refuse("pair1");
+      show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      expect(await screen.findByText("1 checklist needs a price first.")).toBeDefined();
+      const scroll = vi.fn();
+      screen.getByRole("region", { name: "Prices needed stand-in" }).scrollIntoView = scroll;
+      fireEvent.click(go());
+      expect(scroll).toHaveBeenCalled();
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Stand-in empty price" }));
+    });
+
+    it("counts down as prices land and goes once nothing is unpriced, focus kept on a card", async () => {
+      refuse("pair1", "pair2");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await screen.findByText("2 checklists need a price first.");
+      await waitFor(() => expect(document.activeElement).toBe(go()));
+      mocks.data.common = { list1: 0.25 };
+      view.again();
+      expect(screen.getByText("1 checklist needs a price first.")).toBeDefined();
+      mocks.data.common = { list1: 0.25, list2: 0.25 };
+      view.again();
+      gone();
+      await waitFor(() => expect(document.activeElement?.closest("[data-intake-tile]")).not.toBeNull());
+      // A price still being read back never brings it back.
+      mocks.data.common = undefined;
+      view.again();
+      gone();
+    });
+
+    it("Save N Likely Base says it the same way", async () => {
+      refuse("pair2");
+      show([rowOf(1), likely(2)], { homeKind: "box" });
+      fireEvent.click(button("Save 1 Likely Base"));
+      expect(await screen.findByText("1 checklist needs a price first.")).toBeDefined();
+      expect(screen.queryByText(/Price tag first!/)).toBeNull();
+    });
+
+    it("leaves focus on a card when the list has gone by the time it is pressed", async () => {
+      refuse("pair1");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await screen.findByText("1 checklist needs a price first.");
+      mocks.data.pricesGone = true;
+      view.again();
+      fireEvent.click(go());
+      gone();
+      await waitFor(() => expect(document.activeElement?.closest("[data-intake-tile]")).not.toBeNull());
+    });
+
+    it("says any other refusal as before", async () => {
+      save().mockRejectedValueOnce(new Error("Nope."));
+      show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await waitFor(() => expect(notify).toHaveBeenCalledWith("Nope."));
+      gone();
+    });
+
+    it("a single card's Save keeps its own note", async () => {
+      mocks.data.cards = { card1: { _id: "card1", set: { season: "2001", name: "Acme" }, variant: { id: "list1", kind: "base", name: "Base" } } };
+      refuse("pair1");
+      show([onList(1, "list1")], { homeKind: "box" });
+      fireEvent.click(button("Save #1 Player 1"));
+      expect(await screen.findByText(/^Price tag first! #1 Player 1 is in/)).toBeDefined();
+      expect(notify).toHaveBeenCalledWith(COMMON_LINE);
+      gone();
+    });
+
+    it("a single checklist's bulk save keeps the per-card note", async () => {
+      mocks.data.cards = { card1: { _id: "card1", set: { season: "2001", name: "Acme" }, variant: { id: "list1", kind: "base", name: "Base" } } };
+      refuse("pair1");
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "box" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [rowOf(1, { checklistId: undefined })];
+      render(<Tab runId={runId} />);
+      fireEvent.click(button("Save 1 matched"));
+      expect(await screen.findByText(/^Price tag first! #1 Player 1 is in/)).toBeDefined();
+      expect(notify).toHaveBeenCalledWith(COMMON_LINE);
+      gone();
+    });
+  });
+
+  describe("the drawer's Version box", () => {
+    const open = async () => {
+      answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+      show([checkThis(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      const picker = await screen.findByRole("combobox", { name: "Version" });
+      fireEvent.focus(picker);
+      await screen.findByRole("option", { name: "Acme Gold" });
+      return picker;
+    };
+    const pick = () => mocks.mutation("intakeRuns.pickIntakeCard");
+
+    it("never picks with Enter on the row the list opened on", async () => {
+      const picker = await open();
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      // Said to a screen reader, since a bare Enter does nothing.
+      expect(document.getElementById(picker.getAttribute("aria-describedby")!)!.textContent).toBe("Use the arrow keys, then Enter.");
+    });
+
+    it.each(["arrowed", "typed"])("picks with Enter once it was %s", async (how) => {
+      const picker = await open();
+      if (how === "arrowed") fireEvent.keyDown(picker, { key: "ArrowDown" });
+      else fireEvent.change(picker, { target: { value: "gold" } });
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1" }));
+    });
+  });
+
+  describe("the Version box on every card in Review", () => {
+    const gold = { ...card(1), _id: "card1g" };
+    const list = [
+      { versionId: "list1", label: "Acme Base", cards: [card(1)] },
+      { versionId: "list2", label: "Acme Gold", cards: [gold] },
+    ];
+    const byUser = () => rowOf(1, { byUser: true, versionBand: undefined, reason: "byUser", bulkGroup: undefined });
+    const cards = [
+      ["Matched", () => rowOf(1)],
+      ["Likely Base", () => likely(1)],
+      ["Check this", () => checkThis(1)],
+      ["the collector picked", byUser],
+    ] as const;
+    const pick = () => mocks.mutation("intakeRuns.pickIntakeCard");
+    const openBox = async (row: ReturnType<typeof rowOf>, choices: unknown = versions(list)) => {
+      answerVersions(choices);
+      const view = show([row]);
+      fireEvent.click(button("Review #1 Player 1"));
+      const picker = (await screen.findByRole("combobox", { name: "Version" })) as HTMLInputElement;
+      return { picker, view };
+    };
+    const openList = async (picker: HTMLInputElement) => {
+      act(() => picker.focus());
+      return await screen.findByRole("option", { name: "Acme Base" });
+    };
+
+    it.each(cards)("shows the current version, marked in the list, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      await waitFor(() => expect(picker.value).toBe("Acme Base"));
+      const current = await openList(picker);
+      expect(current.textContent).toBe("\u2713Acme Base");
+      expect(current.getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByRole("option", { name: "Acme Gold" }).textContent).toBe("Acme Gold");
+      fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Gold" }));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1g" }));
+    });
+
+    it.each(cards.filter(([is]) => is !== "Check this"))("changes nothing when the current version is picked, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      fireEvent.mouseDown(await openList(picker));
+      fireEvent.keyDown(picker, { key: "ArrowDown" });
+      fireEvent.keyDown(picker, { key: "ArrowUp" });
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      expect(picker.value).toBe("Acme Base");
+      expect(screen.getByRole("dialog")).toBeDefined();
+    });
+
+    it("takes the version NB guessed as the collector's own pick on a Check this card", async () => {
+      const { picker } = await openBox(checkThis(1));
+      fireEvent.mouseDown(await openList(picker));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1" }));
+    });
+
+    it.each(cards)("never picks with an untouched Enter, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      await openList(picker);
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      expect(screen.getByRole("listbox")).toBeDefined();
+    });
+
+    it("asks nothing when the current version holds two cards", async () => {
+      const two = [card(1), { ...card(1), _id: "card1b", variation: "Sliding" }];
+      const { picker } = await openBox(rowOf(1), versions([{ versionId: "list1", label: "Acme Base", cards: two }]));
+      fireEvent.mouseDown(await openList(picker));
+      expect(screen.queryByText("Which card in Acme Base?")).toBeNull();
+      expect(pick()).not.toHaveBeenCalled();
+    });
+
+    it("asks which card, then lets the question go with the answer", async () => {
+      const two = [gold, { ...gold, _id: "card1gs", variation: "Sliding" }];
+      const { picker } = await openBox(byUser(), versions([list[0], { versionId: "list2", label: "Acme Gold", cards: two }]));
+      await openList(picker);
+      fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Gold" }));
+      expect(screen.getByText("Which card in Acme Gold?")).toBeDefined();
+      expect(pick()).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "#1 Player 1 (Sliding)" }));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ cardId: "card1gs" }));
+      expect(screen.queryByText("Which card in Acme Gold?")).toBeNull();
+    });
+
+    it("puts the current version back when the box is left part-typed", async () => {
+      const { picker } = await openBox(rowOf(1));
+      await openList(picker);
+      fireEvent.change(picker, { target: { value: "gol" } });
+      expect(picker.value).toBe("gol");
+      act(() => picker.blur());
+      expect(picker.value).toBe("Acme Base");
+      expect(pick()).not.toHaveBeenCalled();
+    });
+
+    it("names the checklist of a card that is none of the listed versions", async () => {
+      const { picker } = await openBox(rowOf(1, { byUser: true, versionBand: undefined, checklistId: "other", cardTitle: "1999 Other Set" }));
+      await waitFor(() => expect(picker.value).toBe("1999 Other Set"));
+    });
+
+    it("names tied sets only on a card still to be checked", async () => {
+      const tied = { ...versions(list), tiedSets: [{ setId: "set1", title: "Acme" }] };
+      await openBox(byUser(), tied);
+      expect(screen.queryByText("It could be in: Acme.")).toBeNull();
+    });
+
+    it("keeps the tied sets on a Check this card", async () => {
+      await openBox(checkThis(1), { ...versions(list), tiedSets: [{ setId: "set1", title: "Acme" }] });
+      expect(await screen.findByText("It could be in: Acme.")).toBeDefined();
+    });
+
+    it("leaves a card with no versions as it was", async () => {
+      answerVersions(versions([]));
+      show([byUser()]);
+      fireEvent.click(button("Review #1 Player 1"));
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull());
+    });
+
+    it("waits for the versions on a card that isn't being checked, so the box never goes once shown", async () => {
+      let answer!: (value: unknown) => void;
+      mocks.oneOff.mockImplementation((ref: string) =>
+        ref === "intakeRuns.intakeVersionChoices" ? new Promise((done) => (answer = done)) : Promise.resolve([]),
+      );
+      show([rowOf(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+      await waitFor(() => expect(answer).toBeDefined());
+      await act(async () => answer(versions(list)));
+      expect(await screen.findByRole("combobox", { name: "Version" })).toBeDefined();
+    });
+
+    it("shows none, and reads none, on a single checklist", () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [rowOf(1, { versionBand: undefined, checklistId: undefined, cardTitle: undefined })];
+      render(<Tab runId={runId} />);
+      fireEvent.click(button("Review #1 Player 1"));
+      expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+      expect(mocks.oneOff).not.toHaveBeenCalledWith("intakeRuns.intakeVersionChoices", expect.anything());
+    });
+  });
+
+  describe("a serial number that looks wrong", () => {
+    const HIGHER = "120/99 is higher than its print run. Check the card.";
+    const ODD = "That doesn't look like a serial number. Check the card.";
+    const field = (scope: HTMLElement = document.body) =>
+      within(scope).getByRole("textbox", { name: "Serial number, #1 Player 1" }) as HTMLInputElement;
+    const tile = () => button("Save #1 Player 1").closest("article")!;
+    const said = (input: HTMLInputElement) =>
+      describedByIds(input).map((id) => document.getElementById(id)!.textContent);
+    const tick = () => act(() => new Promise<void>((done) => setTimeout(done, 5)));
+    const write = () => mocks.mutation("intakeRuns.setIntakeMatchSerial");
+    // The row here never takes the write, so it stays on its way and the typed text stays up.
+    beforeEach(() => {
+      write().mockReturnValue(new Promise(() => {}));
+    });
+    const single = (rows: ReturnType<typeof rowOf>[]) => {
+      const runId = freshRunId();
+      setRun(runId, { images: rows.flatMap((r) => [photo(r.frontIndex), photo(r.backIndex)]), homeKind: "binder" });
+      mocks.data.pairs = rows.map((r) => ({ frontIndex: r.frontIndex, backIndex: r.backIndex }));
+      mocks.data.matches = rows.map((r) => ({ ...r, versionBand: undefined, checklistId: undefined, cardTitle: undefined }));
+      render(<Tab runId={runId} />);
+    };
+
+    it.each([
+      ["a wide pick", show],
+      ["one checklist", single],
+    ])("is judged when the field is left, not as it is typed, and said politely: %s", async (_, start) => {
+      start([rowOf(1)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      act(() => field().blur());
+      const line = (await screen.findByText(HIGHER)).parentElement!;
+      expect(line.getAttribute("aria-live")).toBe("polite");
+      expect(line.className).toContain("text-notice-warn-ink");
+      // Whose number it is, for a listener whose focus has moved on.
+      expect(said(field())).toEqual([`#1 Player 1: ${HIGHER}`, "Enter saves and moves to the next card."]);
+      expect(field().getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it("goes as soon as the value is fine, and waits for the field to be left again", async () => {
+      show([rowOf(1, { serialNumber: "0/99" })]);
+      expect(screen.getByText(ODD)).toBeDefined();
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "1/99" } });
+      expect(screen.queryByText(ODD)).toBeNull();
+      expect(said(field())).toEqual(["Enter saves and moves to the next card."]);
+      fireEvent.change(field(), { target: { value: "1/9x" } });
+      await tick();
+      expect(screen.queryByText(ODD)).toBeNull();
+      act(() => field().blur());
+      expect(await screen.findByText(ODD)).toBeDefined();
+    });
+
+    it("waits for the click that left the field to land", async () => {
+      show([rowOf(1)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.pointerDown(button("Review #1 Player 1"));
+      act(() => field().blur());
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      fireEvent.pointerUp(button("Review #1 Player 1"));
+      expect(await screen.findByText(HIGHER)).toBeDefined();
+    });
+
+    it("waits for a press on another card's serial field to end", async () => {
+      show([rowOf(1), rowOf(2)]);
+      const other = screen.getByRole("textbox", { name: "Serial number, #2 Player 2" });
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.pointerDown(other);
+      act(() => other.focus());
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      fireEvent.pointerUp(other);
+      expect(await screen.findByText(HIGHER)).toBeDefined();
+      expect(document.activeElement).toBe(other);
+    });
+
+    it("is shown for a value NB read, on the tile and in Review, and follows the value typed there", async () => {
+      show([rowOf(1, { serialNumber: "120/99" })]);
+      expect(within(tile()).getByText(HIGHER)).toBeDefined();
+      fireEvent.click(button("Review #1 Player 1"));
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByText(HIGHER)).toBeDefined();
+      act(() => field(drawer).focus());
+      fireEvent.change(field(drawer), { target: { value: "1200/99" } });
+      await tick();
+      // Still odd: both say what they said, and neither judges the keystroke.
+      expect(screen.getAllByText(HIGHER)).toHaveLength(2);
+      fireEvent.change(field(drawer), { target: { value: "12/99" } });
+      expect(screen.queryByText(HIGHER)).toBeNull();
+    });
+
+    it("says nothing when the value NB read arrives fine", () => {
+      show([rowOf(1, { serialNumber: "12/99" })]);
+      expect(screen.queryByText(/Check the card\./)).toBeNull();
+    });
+
+    it("keeps focus, and the card still saves from its button and from Enter", async () => {
+      show([rowOf(1), rowOf(2)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair1", serialNumber: "120/99" }));
+      await tick();
+      expect(pageApi.notify).not.toHaveBeenCalled();
+    });
+
+    it("saves a card whose serial looks wrong from Save", () => {
+      show([rowOf(1, { serialNumber: "120/99" })]);
+      fireEvent.click(button("Save #1 Player 1"));
+      expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1 }));
+    });
+
+    it("saves it in bulk too", () => {
+      show([rowOf(1, { serialNumber: "120/99" }), rowOf(2, { serialNumber: "nope" })]);
+      expect(screen.getByText(HIGHER)).toBeDefined();
+      expect(screen.getByText(ODD)).toBeDefined();
+      fireEvent.click(button("Save 2 matched"));
+      expect(save()).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("an open Review whose card goes back to be checked", () => {
+    const byUser = (n: number) => rowOf(n, { byUser: true, versionBand: undefined, reason: "byUser", bulkGroup: undefined });
+    const pending = (n: number) => rowOf(n, { checkState: "pending", versionBand: undefined, bulkGroup: undefined });
+
+    const askAgain = () => {
+      const view = show([byUser(1), rowOf(2)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Let the matcher pick again" }));
+      mocks.data.matches = [pending(1), rowOf(2)];
+      view.again();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      return view;
+    };
+
+    it("moves focus to the first card left", async () => {
+      askAgain();
+      await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-intake-qty="pair2"]')));
+    });
+
+    it("is closed for good", () => {
+      const view = askAgain();
+      // The check answers: the card is back on its lane, and nothing opens by itself.
+      mocks.data.matches = [rowOf(1), rowOf(2)];
+      view.again();
+      expect(button("Review #1 Player 1")).toBeDefined();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("leaves another card's Review open", () => {
+      const view = show([byUser(1), rowOf(2)]);
+      fireEvent.click(button("Review #2 Player 2"));
+      mocks.data.matches = [pending(1), rowOf(2)];
+      view.again();
+      expect(screen.getByRole("dialog", { name: "#2 Player 2" })).toBeDefined();
+      mocks.data.matches = [rowOf(1), rowOf(2)];
+      view.again();
+      expect(screen.getByRole("dialog", { name: "#2 Player 2" })).toBeDefined();
+    });
+  });
+
+  describe("Saved tiles", () => {
+    const saved = (extra: Record<string, unknown> = {}) => rowOf(1, { savedAt: 1, savedQuantity: 1, ...extra });
+    const name = () => screen.getByText("#1 Player 1");
+
+    it("say which checklist, and wrap the card's name", () => {
+      show([saved()]);
+      expect(screen.getByText("2001 Acme Base")).toBeDefined();
+      expect(name().className).toContain("wrap-anywhere");
+      expect(name().className).not.toContain("truncate");
+    });
+
+    it("stay as they were on a single checklist", () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [saved()];
+      render(<Tab runId={runId} />);
+      expect(screen.queryByText("2001 Acme Base")).toBeNull();
+      expect(name().className).toContain("truncate");
+      expect(name().className).not.toContain("wrap-anywhere");
+    });
   });
 });

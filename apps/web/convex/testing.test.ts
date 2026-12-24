@@ -7,7 +7,8 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import schema from "./schema";
+import schema, { MATCH_REFERENCE_TIER } from "./schema";
+import type { Id } from "./_generated/dataModel";
 import { __resetContractCache } from "./credentials";
 import { RESET_COPIES_PER_BATCH, SEED_BSC_SELLER_CONFLICT_REASON, TEST_USAGE_SNAPSHOT } from "./testing";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
@@ -397,6 +398,45 @@ describe("resetMyTestState", () => {
     // The five NB listing rows from `seedUser` plus the caller's one caption.
     expect(result.marketplaceListing).toBe(6);
     const left = await t.run(async (ctx) => (await ctx.db.query("stickerCaptions").collect()).map((r) => r.ownerId));
+    expect(left).toEqual([USER_B]);
+  });
+
+  test("NEO-939: deletes the caller's reference scans and leaves another user's", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, USER_A);
+    await seedUser(t, USER_B);
+    await t.run(async (ctx) => {
+      const copies = await ctx.db.query("collectionCopies").collect();
+      for (const ownerId of [USER_A, USER_B]) {
+        const copy = copies.find((c) => c.ownerId === ownerId);
+        if (!copy?.variantId) throw new Error("seedUser made no copy");
+        const photoId = await ctx.db.insert("collectionCopyPhotos", {
+          ownerId,
+          copyId: copy._id,
+          side: "front",
+          token: `reference-${ownerId}`,
+          contentType: "image/jpeg",
+          imageBytes: 1,
+          thumbBytes: 1,
+          status: "live",
+          since: 0,
+        });
+        // Only its id is needed, and a live row would send the reset to R2.
+        await ctx.db.delete(photoId);
+        await ctx.db.insert("matchReferences", {
+          checklistId: copy.variantId,
+          cardId: copy.cardId as Id<"cardChecklist">,
+          copyId: copy._id,
+          photoId,
+          ownerId,
+          tier: MATCH_REFERENCE_TIER.collector,
+        });
+      }
+    });
+
+    await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
+
+    const left = await t.run(async (ctx) => (await ctx.db.query("matchReferences").collect()).map((r) => r.ownerId));
     expect(left).toEqual([USER_B]);
   });
 

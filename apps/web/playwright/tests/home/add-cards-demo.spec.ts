@@ -3,7 +3,7 @@
 // Convex, R7 read-only); saved cards go into the demo store. `?speed=6` runs
 // the pile six times faster so no wait leaves the 7 s budget.
 import type { Locator } from "@playwright/test";
-import { nameOf } from "../../support/collection";
+import { collectorCascade, nameOf } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 /** Wider than tall: the tile's front box after an odd number of quarter turns (the demo draws the edit as its preview). */
@@ -118,6 +118,13 @@ test(
     await expectAccessible(page, {
       label: "Add cards, drawer for a wrong variant",
     });
+    // A serial number that can't be right is said once the field is left (NEO-939).
+    const serial = drawer.getByRole("textbox", { name: "Serial #", exact: true });
+    await serial.fill("120/99");
+    await page.keyboard.press("Tab");
+    await expect(drawer.getByText("120/99 is higher than its print run. Check the card.", { exact: true })).toBeVisible();
+    await expect(serial).toHaveAccessibleDescription(/higher than its print run/);
+    await expectAccessible(page, { within: drawer, label: "Add cards demo, a serial number that looks wrong" });
     await drawer.getByRole("button", { name: /Reject card$/ }).click();
     await expect(drawer).toBeHidden();
     await expect(why).toBeHidden();
@@ -147,6 +154,54 @@ test(
     await expect(
       page.getByRole("button", { name: "Set: from the photos" }),
     ).toBeFocused();
+  },
+);
+
+test(
+  "Add cards (collection): using a whole set reads cards as Matched, Likely Base or Check this, and Save Likely Base takes only those (NEO-939)",
+  { tag: ["@home"] },
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/demo/collection?tab=add&speed=6");
+    await page.getByRole("button", { name: "Set: 2024 Topps Chrome Base", exact: true }).click();
+    const { cascade, drill } = collectorCascade(page, "Sport, year, brand, set and variant");
+    // The set picked again clears the Base below it: the pick stands at the set.
+    await cascade.getByRole("button", { name: "Sets: Topps Chrome, change", exact: true }).click();
+    await drill("Sets", "Topps Chrome", "Variant Types");
+    const use = page.getByRole("button", { name: "Use 2024 Topps Chrome", exact: true });
+    await expect(use).toBeVisible();
+    await expect(page.getByText("Still matching in 2024 Topps Chrome Base.", { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Demo Add cards, set selector stopped at a set, its Use button" });
+    await use.click();
+    const set = page.getByRole("button", { name: "Set: 2024 Topps Chrome", exact: true });
+    await expect(set).toHaveAttribute("aria-expanded", "false");
+    await expect(set).toBeFocused();
+
+    // The bands read as words, with no percentage; the pile has three Likely Base cards.
+    const review = page.getByRole("region", { name: /^Needs you/ });
+    const saved = page.getByRole("region", { name: /^Saved/ });
+    const saveLikely = review.getByRole("button", { name: "Save 3 Likely Base", exact: true });
+    await expect(saveLikely).toBeEnabled();
+    const likely = review.getByRole("listitem").filter({ has: page.getByText("Likely Base", { exact: true }) });
+    const matched = review.getByRole("listitem").filter({ has: page.getByText("Matched", { exact: true }) });
+    await expect(likely).toHaveCount(3);
+    await expect(matched.first()).toBeVisible();
+    await expect(review.getByText("Check this", { exact: true }).first()).toBeVisible();
+    await expect(review.getByText(/^(Matched|Check this) \d+%$/)).toHaveCount(0);
+    await expect(review.getByRole("button", { name: /^Save [1-9]\d* matched$/ })).toBeEnabled();
+    await expectAccessible(page, { label: "Demo Add cards on a set: the lanes with three bands" });
+
+    // Only the Likely Base cards are saved.
+    await expect(saved).toHaveAccessibleName("Saved, 0");
+    await saveLikely.click();
+    await expect(saved).toHaveAccessibleName("Saved, 3");
+    // Each says which checklist it went to.
+    const savedCards = saved.getByRole("button", { name: /qty \d/ });
+    await expect(savedCards).toHaveCount(3);
+    for (const card of await savedCards.all()) await expect(card).toContainText("2024 Topps Chrome");
+    await expect(likely).toHaveCount(0);
+    await expect(matched.first()).toBeVisible();
+    await expect(review.getByRole("button", { name: "Save 0 Likely Base", exact: true })).toBeDisabled();
   },
 );
 

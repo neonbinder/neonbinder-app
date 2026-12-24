@@ -58,6 +58,8 @@ const CATALOG_TOOLS = [
   ["Tags", "/catalog/tags"],
   // NEO-856.
   ["Caption Words", "/catalog/caption-words"],
+  // NEO-939.
+  ["Scans", "/catalog/reference-scans"],
 ];
 
 const ADMIN_TOOLS = [
@@ -119,6 +121,13 @@ describe.each(SECTIONS)("the $title section", ({ root, title, nav: navName, tool
     expect(screen.queryByText(`${label} tool`)).not.toBeNull();
     const [other] = tools.find(([name]) => name !== label)!;
     expect(screen.queryByText(`${other} tool`)).toBeNull();
+  });
+
+  it("spaces its tabs: Catalog tight at every width, Admin wider from sm up", () => {
+    renderAt(root);
+    const list = screen.getByRole("navigation", { name: navName }).querySelector("ul")!;
+    expect(list.classList.contains("gap-x-4")).toBe(true);
+    expect(list.classList.contains("sm:gap-x-6")).toBe(title === "Admin");
   });
 
   it("heads the section with the one h1 on the page", () => {
@@ -212,5 +221,7 @@ describe("the hubs", () => {
     expect(screen.getByText(/Rename the tags Tidy Up learned/i)).toBeTruthy();
     // NEO-856.
     expect(screen.getByText(/abbreviations and droppable words/i)).toBeTruthy();
+    // NEO-939.
+    expect(screen.getByText(/card scans NB matches a checklist against/i)).toBeTruthy();
   });
 });

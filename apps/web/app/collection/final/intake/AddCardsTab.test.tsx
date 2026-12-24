@@ -17,13 +17,16 @@ vi.mock("./sim", async (importActual) => {
   return { ...actual, COMMON_PRICES: { ...actual.COMMON_PRICES, Refractor: null } };
 });
 vi.mock("./SetButton", () => ({
-  default: ({ onPick }: { onPick: (pick: { title: string; variant: string } | null) => void }) => (
+  default: ({ onPick }: { onPick: (pick: { title: string; variant: string | null; wide: boolean } | null) => void }) => (
     <>
-      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Refractor", variant: "Refractor" })}>
+      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Refractor", variant: "Refractor", wide: false })}>
         Pick Refractor
       </button>
-      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Base", variant: "Base" })}>
+      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Base", variant: "Base", wide: false })}>
         Pick Base
+      </button>
+      <button type="button" onClick={() => onPick({ title: "2024 Baseball", variant: null, wide: true })}>
+        Pick 2024
       </button>
     </>
   ),
@@ -155,4 +158,105 @@ describe("the demo's lanes (NEO-943)", () => {
       expect(fileNames(needsYou[0]).some((n) => n.drawn)).toBe(true);
     });
   });
+});
+
+describe("the demo's wide pick (NEO-939)", () => {
+  // Every scripted card has landed and waits well before this.
+  const whenRead = async (run: () => Promise<void> | void) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("collection");
+      await ready();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const review = () => within(screen.getByRole("region", { name: /^Needs you/ }));
+  const countOf = (name: RegExp) => Number(screen.getByRole("button", { name }).textContent!.match(/\d+/)![0]);
+  const MATCHED = /^Save \d+ matched$/;
+  const LIKELY = /^Save \d+ Likely Base$/;
+
+  it("a single checklist keeps the percentage and has no Likely Base button", async () => {
+    await whenRead(() => {
+      expect(review().getAllByText(/^Matched \d+%$/).length).toBeGreaterThan(0);
+      expect(review().queryByText("Likely Base")).toBeNull();
+      expect(screen.queryByRole("button", { name: LIKELY })).toBeNull();
+    });
+  });
+
+  it("names the checklist on each tile of a wide pick, and on none of a single checklist's", async () => {
+    await whenRead(async () => {
+      expect(review().queryAllByText("2024 Topps Chrome Base")).toHaveLength(0);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      const lines = review().getAllByText("2024 Topps Chrome Base");
+      expect(lines.length).toBeGreaterThan(0);
+      for (const name of ["text-xs", "text-ink-2", "wrap-anywhere"]) expect(lines[0].classList.contains(name)).toBe(true);
+    });
+  }, 30_000);
+
+  it("names the checklist on a wide pick's saved tiles and wraps the name; a single checklist's stay as they were", async () => {
+    await whenRead(async () => {
+      const savedTiles = () => within(screen.getByRole("region", { name: /^Saved/ })).getAllByRole("button", { name: /qty \d/ });
+      const title = () => savedTiles()[0].querySelector("span")!;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: MATCHED })));
+      expect(savedTiles()[0].textContent).not.toContain("2024 Topps Chrome");
+      expect(title().classList.contains("truncate")).toBe(true);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      expect(savedTiles()[0].textContent).toContain("2024 Topps Chrome");
+      expect(title().classList.contains("wrap-anywhere")).toBe(true);
+      expect(title().classList.contains("truncate")).toBe(false);
+    });
+  }, 30_000);
+
+  it("scrolls the drawer under its title and Close, which stay put", async () => {
+    await whenRead(async () => {
+      await act(async () => void fireEvent.click(review().getAllByRole("button", { name: "Review" })[0]));
+      const dialog = screen.getByRole("dialog");
+      const scroller = dialog.querySelector<HTMLElement>(".overflow-y-auto")!;
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Save this card" }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Close" }))).toBe(false);
+      expect(scroller.contains(within(dialog).getByRole("heading", { level: 2 }))).toBe(false);
+    });
+  }, 30_000);
+
+  it("shows labels with no percentage, and each bulk button saves only its own band", async () => {
+    await whenRead(async () => {
+      const singleMatched = countOf(MATCHED);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      expect(review().queryByText(/\d+%/)).toBeNull();
+      expect(review().getAllByText("Matched").length).toBeGreaterThan(0);
+      expect(review().getAllByText("Check this").length).toBeGreaterThan(0);
+      const likely = review().getAllByText("Likely Base").length;
+      expect(likely).toBe(3);
+      expect(countOf(LIKELY)).toBe(3);
+      expect(countOf(MATCHED)).toBe(singleMatched - 3);
+
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: MATCHED })));
+      expect(review().getAllByText("Likely Base").length).toBe(3);
+      expect((screen.getByRole("button", { name: "Save 0 matched" }) as HTMLButtonElement).disabled).toBe(true);
+
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save 3 Likely Base" })));
+      expect(review().queryByText("Likely Base")).toBeNull();
+      // Still drawn at 0, so the cards below it stay put.
+      expect((screen.getByRole("button", { name: "Save 0 Likely Base" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(review().getAllByText("Check this").length).toBeGreaterThan(0);
+    });
+  }, 30_000);
+
+  it("the numbered card's serial is filled in and can be edited", async () => {
+    await whenRead(async () => {
+      const gold = review()
+        .getAllByRole("listitem")
+        .find((li) => li.textContent!.includes("looks like the Gold Refractor"))!;
+      await act(async () => void fireEvent.click(within(gold).getByRole("button", { name: "Review" })));
+      const serial = within(screen.getByRole("dialog")).getByRole("textbox", { name: "Serial #" }) as HTMLInputElement;
+      expect(serial.value).toBe("23/50");
+      fireEvent.change(serial, { target: { value: "24/50" } });
+      expect(serial.value).toBe("24/50");
+    });
+  }, 30_000);
 });

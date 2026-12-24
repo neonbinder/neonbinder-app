@@ -60,6 +60,10 @@ export const CATALOG_SECTIONS = [
   // NEO-856. The words sticker captions are shortened with; vocabulary about
   // cards like Tags, so it sits right beside it.
   { label: "Caption Words", path: "/catalog/caption-words" },
+  // NEO-939. The card scans NB matches a checklist against; a view over one
+  // checklist rather than a vocabulary, so it comes last. One short word: nine
+  // tabs have to fit one line.
+  { label: "Scans", path: "/catalog/reference-scans" },
 ];
 
 /** The tab that carries the open-request count. */
@@ -100,12 +104,14 @@ export default function AdminSectionLayout() {
       tools={ADMIN_SECTIONS}
       lit={ADMIN_LIT}
       count={{ path: REQUESTS_PATH, text: openText }}
+      gap="gap-x-4 sm:gap-x-6"
     />
   );
 }
 
 export function CatalogSectionLayout() {
-  return <SectionShell title="Catalog" tools={CATALOG_SECTIONS} lit={CATALOG_LIT} />;
+  // NEO-939: a 16px gap, so Catalog's nine still fit one line at 1024px.
+  return <SectionShell title="Catalog" tools={CATALOG_SECTIONS} lit={CATALOG_LIT} gap="gap-x-4" />;
 }
 
 function SectionShell({
@@ -113,11 +119,14 @@ function SectionShell({
   tools,
   lit,
   count,
+  gap,
 }: {
   title: "Admin" | "Catalog";
   tools: ToolLink[];
   lit: string;
   count?: ToolCount;
+  /** The space between tabs. */
+  gap: "gap-x-4" | "gap-x-4 sm:gap-x-6";
 }) {
   // Deliberately compact. The Set Builder cascade lives below this chrome, and
   // the headless E2E viewport is 1024x629 — the first version carried an h1, a
@@ -133,7 +142,7 @@ function SectionShell({
         {/* Wraps rather than scrolls horizontally: a scrolling strip would hide
             tools off-screen, and you cannot use what you cannot see. One line
             on desktop (NEO-944); a phone may wrap it. */}
-        <ul className="flex flex-wrap gap-x-4 sm:gap-x-6 gap-y-2">
+        <ul className={`flex flex-wrap ${gap} gap-y-2`}>
           {tools.map((tool) => (
             <li key={tool.path}>
               <SectionLink tool={tool} lit={lit} count={tool.path === count?.path ? count.text : null} />

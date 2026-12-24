@@ -61,6 +61,8 @@ import { compareCardNumbers } from "../lib/cards/card-number";
 // copies (their denormalised `variantId` / `setId`).
 import { createCardCountLedger } from "./cardCounts";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
+import { syncMovedCardMatchKeys } from "./cardMatchKeys";
+import { followMovedCopies } from "./matchReferences";
 import { changeOf, counted, forgetBuildingCards, HomeSides, type CountChange } from "./collection";
 import { moveSections } from "./collectionBoxSections";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
@@ -689,6 +691,8 @@ export async function moveCards(
   // here, for the listing hand-off after the loop.
   const listing = new MovedCopies();
   const sections = new SectionMoves();
+  // NEO-939 — re-pointed copies with photos, whose reference scans follow.
+  const photographed: Array<Id<"collectionCopies">> = [];
   for (let i = 0; i < ordered.length; i++) {
     const { card, slotMap } = ordered[i];
     await ctx.db.patch(card._id, {
@@ -744,6 +748,7 @@ export async function moveCards(
         lastUpdated: now,
       });
       sections.add(copy, destId, setId);
+      if (copy.hasPhotos) photographed.push(copy._id);
       if (copy.setId !== setId) {
         // A catalog card's copy always names its set (only a private card's
         // has none, and `by_card` with a catalog id never meets those).
@@ -756,6 +761,15 @@ export async function moveCards(
   await sections.flush(ctx);
   await forgetBuildingCards(ctx, movedSets);
   await listing.schedule(ctx);
+  await followMovedCopies(ctx, photographed);
+  // NEO-939 — the player-and-number index names the card's row and set, so a
+  // moved card's rows follow (inline for a small move, scheduled past it).
+  await syncMovedCardMatchKeys(
+    ctx,
+    ordered
+      .filter(({ card }) => card.selectorOptionId !== destId)
+      .map(({ card }) => ({ ...card, selectorOptionId: destId })),
+  );
   // NEO-535 — a card's description names its set, insert and parallel, so a
   // card that changed rows has its unedited description rebuilt. Scheduled,
   // not inline: a move carries up to MAX_CARDS_PER_MOVE cards, and the rebuild
@@ -896,6 +910,7 @@ export const repointMovedCardCopies = internalMutation({
       const movedSets: Array<{ ownerId: string; setId: Id<"selectorOptions"> }> = [];
       const listing = new MovedCopies();
       const sections = new SectionMoves();
+      const photographed: Array<Id<"collectionCopies">> = [];
       for (const copy of page.page) {
         if (copy.variantId === card.selectorOptionId && copy.setId === setId) continue;
         // The copy still names the variant the card left (a copy with none,
@@ -907,6 +922,7 @@ export const repointMovedCardCopies = internalMutation({
           lastUpdated: now,
         });
         sections.add(copy, card.selectorOptionId, setId);
+        if (copy.hasPhotos) photographed.push(copy._id);
         repointed += 1;
         if (copy.setId !== setId) {
           if (copy.setId) movedSets.push({ ownerId: copy.ownerId, setId: copy.setId });
@@ -917,6 +933,7 @@ export const repointMovedCardCopies = internalMutation({
       // NEO-359 — the moved copies' owners' set-build counts are not known now.
       await forgetBuildingCards(ctx, movedSets);
       await listing.schedule(ctx);
+      await followMovedCopies(ctx, photographed);
       if (!page.isDone) next = { index, cursor: page.continueCursor };
     }
     const done = next.index >= args.cardIds.length;

@@ -221,6 +221,8 @@ export async function countCollectors(
 export type RemovedCardRow = {
   crossListingIds: Array<Id<"cardCrossListings">>;
   playerLinkIds: Array<Id<"cardPlayerLinks">>;
+  /** NEO-939 — the player-and-number index rows. */
+  matchKeyIds: Array<Id<"cardMatchKeys">>;
   teamLinkIds: Array<Id<"cardTeamLinks">>;
   /** NEO-528 — the also-pictured player index rows. */
   secondaryLinkIds: Array<Id<"cardSecondaryPlayerLinks">>;
@@ -255,8 +257,9 @@ export async function removeCardRow(
   const crossListingIds = await deleteCardCrossListingsFor(ctx, card._id);
   // 3. variation children are promoted
   await orphanVariationsOf(ctx, card._id, ledger);
-  // 4. the player index
-  const playerLinkIds = await deleteCardPlayerLinks(ctx, card._id);
+  // 4. the player index, and (NEO-939) the player-and-number one with it
+  const matchKeyIds: Array<Id<"cardMatchKeys">> = [];
+  const playerLinkIds = await deleteCardPlayerLinks(ctx, card._id, matchKeyIds);
   // 5. the team index
   const teamLinkIds = await deleteCardTeamLinks(ctx, card._id);
   //    and the also-pictured player index (NEO-528)
@@ -283,6 +286,7 @@ export async function removeCardRow(
   return {
     crossListingIds,
     playerLinkIds,
+    matchKeyIds,
     teamLinkIds,
     secondaryLinkIds,
     wantIds: wants.wantIds,

@@ -1173,8 +1173,9 @@ describe("what one 50-card page costs (sizes MERGE_CARD_PAGE)", () => {
     expect(m.tally.calls).toBeLessThan(4000);
     expect(m.tally.reads).toBeLessThan(16_000);
     expect(m.tally.writes).toBeLessThan(8000);
-    // Measured at about 7 calls a card (364 for the page); a change that more than
-    // doubles it must revisit MERGE_CARD_PAGE (the worst case is 4,000 / 50 = 80).
+    // Measured at about 13 calls a card (666 for the page; 2 of them NEO-939's
+    // match-key read and its one write); past 15, revisit MERGE_CARD_PAGE (the
+    // worst case is 4,000 / 50 = 80).
     expect(m.tally.calls / MERGE_CARD_PAGE).toBeGreaterThan(3);
     expect(m.tally.calls / MERGE_CARD_PAGE).toBeLessThan(15);
   });

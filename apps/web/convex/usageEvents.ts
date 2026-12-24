@@ -1,11 +1,12 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { Auth, Scheduler } from "convex/server";
 import { mutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { getCurrentUserIdentity, isAdminRole } from "./auth";
 import { deploymentName, shouldCaptureAdapterEvents } from "./observability";
+import type { IntakeDecider, IntakeVerdictBand } from "./lib/intakeVerdict";
 
 /**
  * NEO-787: named feature events for the PostHog daily-usage dashboard.
@@ -116,6 +117,72 @@ export async function cardAddedEvents(
   } catch {
     // telemetry never fails a write
   }
+}
+
+// ─── NEO-939: matching a card above one checklist ───────────────────────────
+//
+// Feature words and counts only: no card, set or player name, and no id. The
+// hit rate of a band is changed over kept plus changed, summing `cards`. Each
+// schedules its capture and never runs it inline, and none throws.
+
+/** Where a wide run looks: a catalog row's level, or "Any sport". */
+export type IntakePickLevel = Doc<"selectorOptions">["level"] | "any";
+
+/** `intake_version_shown`: one pair's answer reached the collector. */
+export async function intakeVersionShownEvent(
+  ctx: UsageCtx,
+  ownerId: string,
+  shown: {
+    band: IntakeVerdictBand;
+    decidedBy: IntakeDecider | null;
+    pickLevel: IntakePickLevel;
+    /** Reference scans sent with the check. */
+    references: number;
+  },
+): Promise<void> {
+  await recordUsageEvent(ctx, {
+    event: "intake_version_shown",
+    distinctId: ownerId,
+    props: {
+      band: shown.band,
+      decided_by: shown.decidedBy ?? "none",
+      pick_level: shown.pickLevel,
+      references: shown.references,
+    },
+  });
+}
+
+/** `intake_version_acted`: what the collector did with `cards` answers of one band. */
+export async function intakeVersionActedEvent(
+  ctx: UsageCtx,
+  ownerId: string,
+  acted: { action: "kept" | "changed" | "set_aside"; band: IntakeVerdictBand; cards: number },
+): Promise<void> {
+  if (acted.cards < 1) return;
+  await recordUsageEvent(ctx, {
+    event: "intake_version_acted",
+    distinctId: ownerId,
+    props: { action: acted.action, band: acted.band, cards: acted.cards },
+  });
+}
+
+/** `intake_check_stopped`: `cards` got no answer, from a failure or a daily limit. */
+export async function intakeCheckStoppedEvent(
+  ctx: UsageCtx,
+  ownerId: string,
+  stopped: { outcome: "failed" | "capped"; cards: number },
+): Promise<void> {
+  if (stopped.cards < 1) return;
+  await recordUsageEvent(ctx, {
+    event: "intake_check_stopped",
+    distinctId: ownerId,
+    props: { outcome: stopped.outcome, cards: stopped.cards },
+  });
+}
+
+/** `copy_version_changed`: a saved copy was moved to another version. */
+export async function copyVersionChangedEvent(ctx: UsageCtx, ownerId: string): Promise<void> {
+  await recordUsageEvent(ctx, { event: "copy_version_changed", distinctId: ownerId });
 }
 
 /** Events only the browser can see. Everything else is sent from the write itself. */

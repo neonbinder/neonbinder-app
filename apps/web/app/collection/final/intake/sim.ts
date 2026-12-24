@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { cards, getCard, type Card, type CardId } from "../../prototypes/_shared/data";
+import { cards, getCard, getSet, setLabel, variantLabel, type Card, type CardId } from "../../prototypes/_shared/data";
 import { intakeBandFor, type IntakeBand } from "@/convex/lib/intakeMatch";
+import { demoVariantId } from "../store";
 
 /**
  * NEO-369 — the fake intake pipeline behind the demo's Add cards tab.
@@ -38,7 +39,8 @@ export const STAGE_LABEL: Record<Stage, string> = {
   saved: "Saved",
 };
 
-export type Band = IntakeBand;
+/** A match's band. "likelyBase" (NEO-939) only happens on a wide pick. */
+export type Band = IntakeBand | "likelyBase";
 export type Side = "front" | "back";
 
 export interface Grading {
@@ -108,6 +110,8 @@ export interface Item {
   read: { player: string | null; number: string | null };
   /** Set found from the photo when no set was picked. */
   setGuess: string | null;
+  /** NEO-939: on a wide pick this card is only likely the Base card. */
+  likelyBase: boolean;
 }
 
 export interface Loose {
@@ -140,6 +144,13 @@ const parallel = (name: string, n: string): Card =>
 const insert = (n: string): Card => inSet.find((c) => c.cardNumber === n)!;
 const other = cards.find((c) => c.setId !== SET_ID && c.variantPath.type === "Base")!;
 
+/**
+ * NEO-939: the one demo insert shown with parallels of its own, so the pick
+ * offers "and its parallels" or "Only" (the fixture catalog lists none under
+ * an insert).
+ */
+export const INSERT_WITH_PARALLELS = demoVariantId(SET_ID, { type: "Inserts", name: "Chrome Rookie Autographs" });
+
 /** A card of the pile's own set and variant (2024 Topps Chrome Base), to open the set selector there. */
 export const SEED_CARD_ID: CardId = base("1").id;
 
@@ -160,6 +171,7 @@ interface Beat {
   rescanOf?: number; // marks a re-scan of a card already in this run
   completes?: number; // the late back for the waiting front at this script index
   rotation?: number;
+  likelyBase?: boolean; // NEO-939: a wide pick only reads this one as likely Base
 }
 
 const name = (c: Card) => c.id;
@@ -169,7 +181,7 @@ function beats(): Beat[] {
   return [
     { truth: ohtani, at: 0 },
     { truth: base("2"), at: 900 },
-    { truth: base("3"), at: 1800 },
+    { truth: base("3"), at: 1800, likelyBase: true },
     { truth: base("4"), at: 2700 },
     {
       truth: base("13", "Sliding"),
@@ -241,8 +253,8 @@ function beats(): Beat[] {
       reason: "Nothing in 2024 Topps Chrome comes close. It may be from another set.",
     },
     { truth: ohtani, at: 13500, rescanOf: 0 },
-    { truth: base("7"), at: 14400 },
-    { truth: base("24"), at: 15300 },
+    { truth: base("7"), at: 14400, likelyBase: true },
+    { truth: base("24"), at: 15300, likelyBase: true },
     { truth: base("20"), at: 16200 },
     { truth: base("16"), at: 17100 },
   ];
@@ -297,7 +309,7 @@ type Action =
   | { type: "pause"; paused: boolean }
   | { type: "confirm"; id: string }
   | { type: "qty"; id: string; qty: number; hold?: boolean }
-  | { type: "saveAll" }
+  | { type: "saveAll"; band: "matched" | "likelyBase"; wide: boolean }
   | { type: "pick"; id: string; cardId: CardId; hadOf: HadOf }
   | { type: "suggestion"; id: string; accept: boolean; hadOf: HadOf }
   | { type: "rotate"; id: string; side: Side }
@@ -391,6 +403,7 @@ function itemFromBeat(
     rescanOf: null,
     read: beat.read ?? readOf(backCard ?? null),
     setGuess: setChosen ? null : card?.setId === SET_ID ? SET_LABEL : card ? "2000 Topps" : null,
+    likelyBase: !!beat.likelyBase,
   };
 }
 
@@ -415,11 +428,12 @@ export function needsDrawer(item: Item): boolean {
   return item.stage === "review" && (!item.match.cardId || item.front.failed || !!item.rescanOf || !!item.match.suggestion);
 }
 
-export function bandOf(item: Item): Band {
+export function bandOf(item: Item, wide = false): Band {
   if (item.match.byUser) return "matched";
   // NEO-379: the same thresholds the real matcher bands on.
   const band = intakeBandFor(item.match.cardId, item.match.confidence);
   if (band === "matched" && (item.match.suggestion || item.rescanOf)) return "check";
+  if (wide && band === "matched" && item.likelyBase) return "likelyBase";
   return band;
 }
 
@@ -483,7 +497,7 @@ function reducer(state: State, action: Action): State {
     case "saveAll":
       return {
         ...state,
-        items: state.items.map((i) => (i.stage === "review" && bandOf(i) === "matched" ? { ...i, stage: "saved" } : i)),
+        items: state.items.map((i) => (i.stage === "review" && bandOf(i, action.wide) === action.band ? { ...i, stage: "saved" } : i)),
       };
     case "pick":
       return patch(action.id, (i) =>
@@ -619,6 +633,8 @@ function reducer(state: State, action: Action): State {
 export interface SimOptions {
   /** False when the user skipped the set step. */
   setChosen: boolean;
+  /** NEO-939: the pick is above a single checklist (a set, a year, a sport). */
+  wide?: boolean;
   homeId: string;
   /** What the collector already owns, read when a card or its home changes. */
   hadOf: HadOf;
@@ -635,7 +651,7 @@ function speedFromUrl(fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-export function useIntakeSim({ setChosen, homeId, hadOf, speed: requested = 1, running = true }: SimOptions) {
+export function useIntakeSim({ setChosen, wide = false, homeId, hadOf, speed: requested = 1, running = true }: SimOptions) {
   const [speed] = useState(() => speedFromUrl(requested));
   const script = useMemo(script_, []);
   const [state, dispatch] = useReducer(reducer, {
@@ -669,7 +685,8 @@ export function useIntakeSim({ setChosen, homeId, hadOf, speed: requested = 1, r
     confirm: useCallback((id: string) => dispatch({ type: "confirm", id }), []),
     setQty: useCallback((id: string, qty: number) => dispatch({ type: "qty", id, qty }), []),
     holdQty: useCallback((id: string, qty: number) => dispatch({ type: "qty", id, qty, hold: true }), []),
-    saveAllConfident: useCallback(() => dispatch({ type: "saveAll" }), []),
+    saveAllConfident: useCallback(() => dispatch({ type: "saveAll", band: "matched", wide }), [wide]),
+    saveLikelyBase: useCallback(() => dispatch({ type: "saveAll", band: "likelyBase", wide }), [wide]),
     pick: useCallback((id: string, cardId: CardId) => dispatch({ type: "pick", id, cardId, hadOf: had }), [had]),
     suggestion: useCallback((id: string, accept: boolean) => dispatch({ type: "suggestion", id, accept, hadOf: had }), [had]),
     rotate: useCallback((id: string, side: Side) => dispatch({ type: "rotate", id, side }), []),
@@ -701,17 +718,18 @@ export function useIntakeSim({ setChosen, homeId, hadOf, speed: requested = 1, r
       by,
       total: state.items.length + state.loose.length,
       loose: state.loose.length,
-      matched: review.filter((i) => bandOf(i) === "matched").length,
-      check: review.filter((i) => bandOf(i) === "check").length,
-      none: review.filter((i) => bandOf(i) === "none").length,
+      matched: review.filter((i) => bandOf(i, wide) === "matched").length,
+      likelyBase: review.filter((i) => bandOf(i, wide) === "likelyBase").length,
+      check: review.filter((i) => bandOf(i, wide) === "check").length,
+      none: review.filter((i) => bandOf(i, wide) === "none").length,
       savedCopies: state.items.filter((i) => i.stage === "saved").reduce((n, i) => n + Math.max(0, i.qty - i.had), 0),
       newLines: state.items.filter((i) => i.stage === "saved" && i.had === 0).length,
       working: by.uploading + by.reading + by.pairing + by.matching,
       arriving: state.cursor < script.length,
     };
-  }, [state.items, state.loose.length, state.cursor, script.length]);
+  }, [state.items, state.loose.length, state.cursor, script.length, wide]);
 
-  return { ...state, counts, actions };
+  return { ...state, wide, counts, actions };
 }
 
 export type IntakeSim = ReturnType<typeof useIntakeSim>;
@@ -734,6 +752,12 @@ export function cardTitle(id: CardId | null): string {
   const variant = c.variantPath.type === "Base" ? "" : ` ${c.variantPath.name}`;
   const variation = c.variation ? ` (${c.variation})` : "";
   return `#${c.cardNumber} ${playerName(c)}${variation}${variant}`;
+}
+
+/** NEO-939: the checklist a card is on, set and variant, as a wide pick's signed-in tile names it. */
+export function cardVersionLine(id: CardId): string {
+  const c = getCard(id);
+  return `${setLabel(getSet(c.setId))} ${variantLabel(c.variantPath)}`;
 }
 
 export function cardSetLine(id: CardId | null): string {

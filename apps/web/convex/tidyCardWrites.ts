@@ -405,7 +405,8 @@ export async function writeNameChange(
 
   await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
   if (playersChanged) {
-    await syncCardPlayerLinks(ctx, card._id, fields.playerIds, card.sportId);
+    // NEO-939 — `next` is the card as just patched, so it is not read again.
+    await syncCardPlayerLinks(ctx, card._id, fields.playerIds, card.sportId, { card: next });
     await dropCameosNowPrimary(ctx, { ...card, ...patch } as Card, cache.titles);
   }
   if (teamsChanged) {

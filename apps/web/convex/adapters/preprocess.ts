@@ -14,6 +14,8 @@
  *                          HEAVY on escalation)
  *   POST /derive-copy-photos → the sizes a saved copy keeps, from one entry's
  *                          processed output (FAST; NEO-427)
+ *   POST /read-card-pair, /check-version, /border-values → card
+ *                          identification (FAST; NEO-939, `lib/intakeModels.ts`)
  *   POST /warmup         → force an instance resident (FAST fired directly on
  *                          start; HEAVY enqueued on the heavy pool, to the
  *                          instance limit, on start and on the first escalation)
@@ -32,7 +34,9 @@
  */
 
 import { ActionCtx } from "../_generated/server";
-import { NonRetryableError } from "@convex-dev/workpool";
+import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { isNonRetryableError, NonRetryableError } from "@convex-dev/workpool";
 import { Agent } from "undici";
 import { buildAuthHeaders } from "../lib/cloudRunAuth";
 import { preprocessAudienceFor } from "../preprocessAudience";
@@ -54,6 +58,25 @@ import {
 // come in, like every external name.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { parseCropBox, photoEditToWire, type PhotoEdit, type PhotoEditCrop } from "../lib/photoEdit";
+import {
+  checkVersionRequestProblem,
+  parseBorderValues,
+  parseCheckVersionResponse,
+  parseIntakeRecording,
+  parseReadCardPairResponse,
+  preprocessFailure,
+  recordedCheckResponse,
+  recordedReadResponse,
+  type CardPair,
+  type CardPairRead,
+  type CheckTier,
+  type CheckVersionAnswer,
+  type CheckVersionOption,
+  type CheckVersionReference,
+  type IntakeRecording,
+  type PreprocessResult,
+  type ReferenceContentType,
+} from "../lib/intakeModels";
 
 // The escalation-hint contract (NEO-315 D4) lives in a pure lib module so the
 // default-runtime settle in placeholderPipeline.ts can read it too (a default-
@@ -416,6 +439,9 @@ async function preprocessHeaders(service: PreprocessService): Promise<Record<str
   return headers;
 }
 
+/** A 200 whose body isn't JSON. Retryable, as any plain Error is to the pool. */
+class NotJsonResponseError extends Error {}
+
 /**
  * POST a JSON body to a preprocess route and parse the response, recording an
  * `adapter_sync_call` telemetry event for EVERY request (success or failure).
@@ -523,12 +549,13 @@ async function preprocessPost<T>(
   } catch (err) {
     // A 200 whose body isn't JSON is a bug on the service side, but it is not
     // obviously permanent (a truncated response mid-deploy looks like this),
-    // so treat it as retryable.
+    // so treat it as retryable. A model route reads it as BAD_RESPONSE and
+    // does not (`identifyPost`).
     const text = `preprocess returned a non-JSON 200 from ${path}: ${
       err instanceof Error ? err.message : String(err)
     }`;
     await record(false, text);
-    throw new Error(text);
+    throw new NotJsonResponseError(text);
   }
 
   await record(true);
@@ -687,6 +714,175 @@ export async function callDeriveCopyPhotos(
     thumb: decodeBase64(wire.thumb, "thumb"),
     contentType: wire.content_type,
   };
+}
+
+// ─── NEO-939 — card identification ──────────────────────────────────────────
+
+/**
+ * The budget for the two routes that call a model. The service gives one model
+ * request 45 s (and 5 s to connect), sends nothing again once 60 s have passed,
+ * so its model part ends by about 120 s; reading and resizing the photos, and a
+ * cold FAST instance (about 36 s, p95), come on top. Its README asks callers
+ * for 180 s or more. Cloud Run cuts the request at 300 s.
+ */
+export const PREPROCESS_IDENTIFY_TIMEOUT_MS = 200_000;
+
+/**
+ * The same POST as every call above, answered with a typed result instead of a
+ * throw. Retryability is the throw's own (`classifyHttpStatus`: a timeout, a
+ * network failure, 429 and 5xx may pass; the terminal 4xx do not), and nothing
+ * of the service's words is carried on: a code only.
+ */
+async function identifyPost<T>(
+  ctx: ActionCtx,
+  path: string,
+  body: Record<string, unknown> | FormData,
+  operation: string,
+  timeoutMs: number,
+  parse: (raw: unknown) => T | null,
+  // False on a model route: the model has answered and been paid for.
+  retryBadResponse: boolean,
+  correlation?: { jobId?: string; entryIndex?: number },
+): Promise<PreprocessResult<T>> {
+  let raw: unknown;
+  try {
+    raw = await preprocessPost<unknown>(ctx, FAST_SERVICE(), path, body, operation, timeoutMs, correlation);
+  } catch (err) {
+    // On a model route a body that isn't JSON is an unreadable answer like the
+    // others: the model was paid for, so it is not asked again.
+    if (err instanceof NotJsonResponseError && !retryBadResponse) return preprocessFailure("BAD_RESPONSE", false);
+    const message = err instanceof Error ? err.message : String(err);
+    const status = /\bpreprocess (?:[A-Z][A-Z0-9_]+ \()?HTTP (\d{3})/.exec(message)?.[1];
+    const code =
+      parsePreprocessErrorCode(message) ??
+      (status ? `HTTP_${status}` : message.includes("timed out") ? "TIMEOUT" : "UNREACHABLE");
+    return preprocessFailure(code, !isNonRetryableError(err));
+  }
+  const value = parse(raw);
+  return value === null ? preprocessFailure("BAD_RESPONSE", retryBadResponse) : { ok: true, value };
+}
+
+/**
+ * The recording a test deployment's pair asks for by its front photo's file
+ * name (`testing.storeMyTestIntakeRecording`), or null to call the service.
+ * Never anything but null without `TESTING_RESET_SECRET`, so production cannot
+ * reach it. A pair that asks for a recording that cannot be read is a failure:
+ * it must not fall through to a paid model call.
+ */
+async function recordingFor(ctx: ActionCtx, pair: CardPair): Promise<IntakeRecording | "unreadable" | null> {
+  if (!process.env.TESTING_RESET_SECRET) return null;
+  const storageId: string | null = await ctx.runQuery(internal.testing.intakeRecordingIdFor, {
+    userId: pair.userId,
+    jobId: pair.jobId,
+    entryIndex: pair.frontIndex,
+  });
+  if (storageId === null) return null;
+  try {
+    const blob = await ctx.storage.get(storageId as Id<"_storage">);
+    return (blob && parseIntakeRecording(await blob.text())) || "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
+function pairBody(pair: CardPair): Record<string, unknown> {
+  return {
+    user_id: pair.userId,
+    job_id: pair.jobId,
+    front_index: pair.frontIndex,
+    back_index: pair.backIndex,
+    ...(pair.frontEditVersion !== undefined ? { front_edit_version: pair.frontEditVersion } : {}),
+    ...(pair.backEditVersion !== undefined ? { back_edit_version: pair.backEditVersion } : {}),
+  };
+}
+
+/** The printed facts on a pair and its front's 12 border numbers. One model call. */
+export async function callReadCardPair(ctx: ActionCtx, pair: CardPair): Promise<PreprocessResult<CardPairRead>> {
+  const recording = await recordingFor(ctx, pair);
+  if (recording === "unreadable") return preprocessFailure("RECORDING_UNREADABLE", false);
+  if (recording) {
+    const value = recordedReadResponse(recording);
+    return value ? { ok: true, value } : preprocessFailure("RECORDING_UNREADABLE", false);
+  }
+  return identifyPost(
+    ctx,
+    "/read-card-pair",
+    pairBody(pair),
+    "preprocessReadCardPair",
+    PREPROCESS_IDENTIFY_TIMEOUT_MS,
+    parseReadCardPairResponse,
+    false,
+    { jobId: pair.jobId, entryIndex: pair.frontIndex },
+  );
+}
+
+/**
+ * Which of `versions` the pair is. One model call, on the tier named. Pass
+ * what `shuffleVersions` made: the model reads the versions in this order.
+ */
+export async function callCheckVersion(
+  ctx: ActionCtx,
+  args: CardPair & {
+    tier: CheckTier;
+    versions: CheckVersionOption[];
+    references?: CheckVersionReference[];
+  },
+): Promise<PreprocessResult<CheckVersionAnswer>> {
+  const references = args.references ?? [];
+  const problem = checkVersionRequestProblem(args.versions, references);
+  if (problem) return preprocessFailure(problem, false);
+
+  const recording = await recordingFor(ctx, args);
+  if (recording === "unreadable") return preprocessFailure("RECORDING_UNREADABLE", false);
+  if (recording) {
+    const recorded = recording[args.tier];
+    if (!recorded) return preprocessFailure("RECORDING_MISSING", false);
+    const value = recordedCheckResponse(recorded, args.versions);
+    return value ? { ok: true, value } : preprocessFailure("RECORDING_MISMATCH", false);
+  }
+
+  const form = new FormData();
+  form.append(
+    "request",
+    JSON.stringify({
+      ...pairBody(args),
+      tier: args.tier,
+      versions: args.versions.map(({ key, label }) => ({ key, label })),
+      reference_keys: references.map((r) => r.key),
+    }),
+  );
+  references.forEach((r, i) => {
+    form.append("references", new Blob([r.image], { type: r.contentType }), `reference-${i}`);
+  });
+  const sent = new Set(args.versions.map((o) => o.key));
+  return identifyPost(
+    ctx,
+    "/check-version",
+    form,
+    args.tier === "sonnet" ? "preprocessCheckVersionSonnet" : "preprocessCheckVersionHaiku",
+    PREPROCESS_IDENTIFY_TIMEOUT_MS,
+    (raw) => parseCheckVersionResponse(raw, sent),
+    false,
+    { jobId: args.jobId, entryIndex: args.frontIndex },
+  );
+}
+
+/** The 12 border numbers of one front, sent as bytes. No model, so the FAST budget. */
+export async function callBorderValues(
+  ctx: ActionCtx,
+  args: { image: Uint8Array<ArrayBuffer>; contentType: ReferenceContentType },
+): Promise<PreprocessResult<number[]>> {
+  const form = new FormData();
+  form.append("image", new Blob([args.image], { type: args.contentType }), "photo");
+  return identifyPost(
+    ctx,
+    "/border-values",
+    form,
+    "preprocessBorderValues",
+    PREPROCESS_FAST_TIMEOUT_MS,
+    (raw) => parseBorderValues((raw as { border?: unknown } | null)?.border),
+    true,
+  );
 }
 
 /**

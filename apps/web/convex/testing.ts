@@ -38,6 +38,13 @@ import { getCurrentUserId, requireAdmin } from "./auth";
 import { bscGateKey, BSC_GATE_DEPLOYMENT_KEY } from "./lib/bscGateKey";
 import { convexSlugOf, fakeBscNamespaceFor, fakeBscPrefixFor, fakeBscUserTag } from "./lib/fakeBscNamespace";
 import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects";
+import {
+  intakeRecordingFilePrefix,
+  intakeRecordingIdOf,
+  intakeRecordingValidator,
+  parseIntakeRecording,
+  recordedReadResponse,
+} from "./lib/intakeModels";
 // NEO-287 — the operator switch. A paused marketplace is seeded as `skipped`,
 // before any read of its stored credentials.
 import { isPlatformPaused } from "./marketplacePause";
@@ -442,6 +449,12 @@ export const resetMyTestStateRows = internalMutation({
       if (batch.length === 0) break;
       for (const row of batch) await ctx.db.delete(row._id);
     }
+    // NEO-939 — their reference scans, which name those copies and the photos below.
+    const matchReferences = await ctx.db
+      .query("matchReferences")
+      .withIndex("by_owner", (q) => q.eq("ownerId", userId))
+      .collect();
+    for (const row of matchReferences) await ctx.db.delete(row._id);
     // NEO-377 — their photos and files, live or waiting on an Undo.
     await dropOwnerPhotos(ctx, userId);
     // NEO-481 — their photo edit render tickets, so a rerun inside the hour
@@ -6640,5 +6653,52 @@ export const seedMyTestMlbFields = mutation({
       await ctx.db.patch(leagueRow._id, { minorLeagueClasses: league.minorLeagueClasses, lastUpdated: now });
     }
     return null;
+  },
+});
+
+// ── NEO-939: recorded card identification answers ───────────────────────────
+//
+// A spec stores one pair's answers (read, Haiku, Sonnet) and names that pair's
+// front photo with the prefix it gets back; `adapters/preprocess.ts` then
+// answers for that pair from the recording and calls no model. Every other pair
+// is called as usual. Two locks: the deployment's `TESTING_RESET_SECRET`, and
+// a recording this run stored and asked for by name.
+
+/**
+ * Store one pair's recorded answers. Put `filePrefix` at the START of the front
+ * photo's file name before uploading it. Recorded version answers name a
+ * version by its label.
+ */
+export const storeMyTestIntakeRecording = action({
+  args: { recording: intakeRecordingValidator },
+  returns: v.object({ filePrefix: v.string() }),
+  handler: async (ctx, args): Promise<{ filePrefix: string }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test recordings are not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const text = JSON.stringify(args.recording);
+    const stored = parseIntakeRecording(text);
+    if (!stored || !recordedReadResponse(stored)) {
+      throw new Error("The recorded read is not one the service could answer");
+    }
+    const storageId = await ctx.storage.store(new Blob([text], { type: "application/json" }));
+    return { filePrefix: intakeRecordingFilePrefix(storageId) };
+  },
+});
+
+/** The recording one photo's file name asks for; null off a testing deployment. */
+export const intakeRecordingIdFor = internalQuery({
+  args: { userId: v.string(), jobId: v.string(), entryIndex: v.number() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args): Promise<string | null> => {
+    if (!process.env.TESTING_RESET_SECRET) return null;
+    const image = await ctx.db
+      .query("placeholderImages")
+      .withIndex("by_job_and_index", (q) => q.eq("jobId", args.jobId).eq("entryIndex", args.entryIndex))
+      .first();
+    if (!image || image.userId !== args.userId) return null;
+    return intakeRecordingIdOf(image.originalName);
   },
 });

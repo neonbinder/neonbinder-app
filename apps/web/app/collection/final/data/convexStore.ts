@@ -501,7 +501,7 @@ function toCards(raws: CatalogCardWithPath[]): Card[] {
 /** What a copy's hydration needs to know about its home. */
 type Homes = ReadonlyMap<string, Pick<Container, "kind" | "name">>;
 
-function toCopy(raw: RawCopy, homes?: Homes): Copy {
+export function toCopy(raw: RawCopy, homes?: Homes): Copy {
   const home = homes?.get(raw.homeId);
   return {
     id: raw._id,

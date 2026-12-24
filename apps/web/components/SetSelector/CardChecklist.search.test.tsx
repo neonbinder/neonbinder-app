@@ -576,3 +576,25 @@ describe("where the card list opens (NEO-482)", () => {
     expect(virtuosoMounts).toEqual([0]);
   });
 });
+
+describe("the way to a checklist's reference scans (NEO-939)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.teams = [];
+    state.players = [];
+  });
+
+  it("links to this checklist's scans beside the heading", () => {
+    state.cards = [card("1", "Fernando Tatís Jr.")];
+    render(ui());
+    expect(screen.getByRole("link", { name: "See matching scans" }).getAttribute("href")).toBe(
+      `/catalog/reference-scans?checklist=${VARIANT_ID}`,
+    );
+  });
+
+  it("offers nothing on a checklist with no cards, which can have no scans", () => {
+    state.cards = [];
+    render(ui());
+    expect(screen.queryByRole("link", { name: "See matching scans" })).toBeNull();
+  });
+});

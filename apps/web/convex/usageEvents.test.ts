@@ -7,7 +7,14 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { cardAddedEvents, recordUsageEvent } from "./usageEvents";
+import {
+  cardAddedEvents,
+  copyVersionChangedEvent,
+  intakeCheckStoppedEvent,
+  intakeVersionActedEvent,
+  intakeVersionShownEvent,
+  recordUsageEvent,
+} from "./usageEvents";
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
 
 vi.mock("posthog-node", () => ({
@@ -191,5 +198,50 @@ describe("record (browser-only events)", () => {
     for (const labels of [0, 201, 1.5]) {
       await expect(t.mutation(api.usageEvents.record, { event: "spine_printed", labels })).rejects.toThrow();
     }
+  });
+});
+
+describe("NEO-939 wide pick events", () => {
+  test("carry feature words and counts only, for the owner named", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await intakeVersionShownEvent(ctx, "owner_1", {
+        band: "likelyBase",
+        decidedBy: "haiku",
+        pickLevel: "setName",
+        references: 3,
+      });
+      await intakeVersionShownEvent(ctx, "owner_1", {
+        band: "checkThis",
+        decidedBy: null,
+        pickLevel: "any",
+        references: 0,
+      });
+      await intakeVersionActedEvent(ctx, "owner_1", { action: "set_aside", band: "matched", cards: 4 });
+      await intakeCheckStoppedEvent(ctx, "owner_1", { outcome: "capped", cards: 2 });
+      await copyVersionChangedEvent(ctx, "owner_1");
+    });
+    const sent = await scheduledUsageEvents(t);
+    expect(sent.map((e) => e.distinctId)).toEqual(Array(5).fill("owner_1"));
+    const props = sent.map((e) => {
+      const { deployment: _deployment, ...rest } = e.properties;
+      return [e.event, rest];
+    });
+    expect(props).toEqual([
+      ["intake_version_shown", { band: "likelyBase", decided_by: "haiku", pick_level: "setName", references: 3 }],
+      ["intake_version_shown", { band: "checkThis", decided_by: "none", pick_level: "any", references: 0 }],
+      ["intake_version_acted", { action: "set_aside", band: "matched", cards: 4 }],
+      ["intake_check_stopped", { outcome: "capped", cards: 2 }],
+      ["copy_version_changed", {}],
+    ]);
+  });
+
+  test("nothing is sent for no cards", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await intakeVersionActedEvent(ctx, "owner_1", { action: "kept", band: "matched", cards: 0 });
+      await intakeCheckStoppedEvent(ctx, "owner_1", { outcome: "failed", cards: 0 });
+    });
+    expect(await scheduledUsageEvents(t)).toEqual([]);
   });
 });

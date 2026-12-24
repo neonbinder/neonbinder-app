@@ -354,4 +354,5 @@
 - [MCP Set Up tools spec](patterns_mcp_set_up_tools_spec_shape.md) — mcp-client.ts; no session echo on refusal; 250 ms poll; never open the wizard before set_fetch; stage screens
 - [MCP Match Cards parked row](patterns_mcp_match_cards_parked_row_spec.md) — Map Base via the rail or no park; held door + refusal share one lease window; plants
 - [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2
+- [Wide-pick Add cards](patterns_wide_pick_add_cards_specs.md) — NEO-939 recorded answers, name-order upload, link the player, second-tab read-back, plants
 - [NEO-941 checklist pieces](patterns_neo941_checklist_pieces_spec_and_plants.md) — refusal texts, set_setup counts; --expect from the first assertion a plant reaches

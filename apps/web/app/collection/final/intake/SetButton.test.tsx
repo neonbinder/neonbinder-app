@@ -12,6 +12,8 @@ import SetButton from "./SetButton";
 const mocks = vi.hoisted(() => ({
   checklist: { id: "seed-variant", name: "Base" } as { id: string; name: string } | null,
   title: "2024 Topps Chrome Base" as string | null,
+  /** What the drill points at above a checklist. */
+  wideTitle: null as string | null,
   /** What "Drill elsewhere" moves the drill to. */
   next: { checklist: { id: "other-variant", name: "Refractor" }, title: "2024 Topps Chrome Refractor" },
 }));
@@ -23,6 +25,9 @@ vi.mock("../catalog/useDrillState", () => ({
   useDrillState: () => ({
     checklist: mocks.checklist,
     checklistTitle: mocks.title,
+    title: mocks.title ?? mocks.wideTitle,
+    drill: { set: mocks.wideTitle },
+    columns: [],
     pending: false,
   }),
 }));
@@ -49,6 +54,17 @@ vi.mock("../catalog/Cascade", () => ({
       >
         Drill up
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          mocks.checklist = null;
+          mocks.title = null;
+          mocks.wideTitle = "2024 Topps Chrome";
+          onDrill({});
+        }}
+      >
+        Drill to the set
+      </button>
     </>
   ),
 }));
@@ -64,6 +80,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   mocks.checklist = { id: "seed-variant", name: "Base" };
   mocks.title = "2024 Topps Chrome Base";
+  mocks.wideTitle = null;
   mocks.next = { checklist: { id: "other-variant", name: "Refractor" }, title: "2024 Topps Chrome Refractor" };
   onPick.mockClear();
 });
@@ -90,7 +107,7 @@ describe("demo SetButton settles live (NEO-781)", () => {
     wait(799);
     expect(onPick).not.toHaveBeenCalled();
     wait(1);
-    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome Refractor", variant: "Refractor" });
+    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome Refractor", variant: "Refractor", wide: false });
     expect(screen.getByRole("button", { name: "Drill elsewhere" })).toBeTruthy();
     expect(screen.getByText("Cards are matched in 2024 Topps Chrome Refractor.")).toBeTruthy();
   });
@@ -153,6 +170,31 @@ describe("demo SetButton's Use button and the still-matching line (NEO-781)", ()
     mocks.checklist = null;
     mocks.title = null;
     render(<Harness />);
+    openPanel();
+    expect(screen.queryByText(/^Still matching in/)).toBeNull();
+  });
+});
+
+describe("demo SetButton above a single checklist (NEO-939)", () => {
+  it("waits for Use: nothing is committed by standing still or by closing the panel", () => {
+    render(<Harness />);
+    openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the set" }));
+    wait(5000);
+    expect(screen.getByText("Still matching in 2024 Topps Chrome Base.")).toBeTruthy();
+    openPanel();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it("Use gives the run the wide pick, folds the panel and names it on the Set button", () => {
+    render(<Harness />);
+    openPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Drill to the set" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use 2024 Topps Chrome" }));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome", variant: null, wide: true });
+    expect(screen.queryByRole("button", { name: "Drill to the set" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Set: 2024 Topps Chrome" })).toBeTruthy();
     openPanel();
     expect(screen.queryByText(/^Still matching in/)).toBeNull();
   });

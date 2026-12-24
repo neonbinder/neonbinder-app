@@ -92,6 +92,7 @@ const TestSeedFootballStintLabel = lazy(() => import("@/app/testing/seed-footbal
 const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-links/page"));
 const TestSeedBasketballSuggestion = lazy(() => import("@/app/testing/seed-basketball-suggestion/page"));
 const TestSeedHockeySuggestion = lazy(() => import("@/app/testing/seed-hockey-suggestion/page"));
+const TestStoreIntakeRecording = lazy(() => import("@/app/testing/store-intake-recording/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -110,6 +111,7 @@ const AdminTeams = lazy(() => import("@/app/admin/teams/page"));
 const AdminLeagues = lazy(() => import("@/app/admin/leagues/page"));
 const AdminTags = lazy(() => import("@/app/admin/tags/page"));
 const AdminCaptionWords = lazy(() => import("@/app/admin/caption-words/page"));
+const AdminReferenceScans = lazy(() => import("@/app/admin/reference-scans/page"));
 const AdminFranchises = lazy(() => import("@/app/admin/franchises/page"));
 const AdminCardRequests = lazy(() => import("@/app/admin/card-requests/page"));
 const AdminSyncStatus = lazy(() => import("@/app/admin/sync-status/page"));
@@ -290,6 +292,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/seed-football-links" element={<Deferred><TestSeedFootballLinks /></Deferred>} />
           <Route path="/testing/seed-basketball-suggestion" element={<Deferred><TestSeedBasketballSuggestion /></Deferred>} />
           <Route path="/testing/seed-hockey-suggestion" element={<Deferred><TestSeedHockeySuggestion /></Deferred>} />
+          {/* NEO-939: stores one scanned pair's recorded model answers and prints the file prefix to upload it under. */}
+          <Route path="/testing/store-intake-recording" element={<Deferred><TestStoreIntakeRecording /></Deferred>} />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 
@@ -407,6 +411,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                   <Route path="tags" element={<Deferred><AdminTags /></Deferred>} />
                   {/* NEO-856 — the words sticker captions are shortened with. */}
                   <Route path="caption-words" element={<Deferred><AdminCaptionWords /></Deferred>} />
+                  {/* NEO-939 — one checklist's reference scans (`?checklist=`). */}
+                  <Route path="reference-scans" element={<Deferred><AdminReferenceScans /></Deferred>} />
                   {/* NEO-254 — franchises. Teams are one row per historical
                       name; this is where an operator says which of those rows
                       are one continuous club. */}

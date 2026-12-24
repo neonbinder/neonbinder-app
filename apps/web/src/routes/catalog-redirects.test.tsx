@@ -50,8 +50,12 @@ function landing(url: string) {
 }
 
 describe("the old /admin URLs of the catalogue tools (NEO-944)", () => {
-  it("covers exactly the tools Catalog carries", () => {
-    expect([...MOVED_TOOL_SLUGS].sort()).toEqual(CATALOG_SECTIONS.map((t) => t.path.replace("/catalog/", "")).sort());
+  it("covers exactly the tools Catalog carries that ever had an /admin URL", () => {
+    // Born under /catalog, so there is no old URL or bookmark to forward:
+    // reference-scans (NEO-939) was added after the move.
+    const neverUnderAdmin = ["reference-scans"];
+    const moved = CATALOG_SECTIONS.map((t) => t.path.replace("/catalog/", "")).filter((s) => !neverUnderAdmin.includes(s));
+    expect([...MOVED_TOOL_SLUGS].sort()).toEqual(moved.sort());
   });
 
   it.each(MOVED_TOOL_SLUGS.map((slug) => [slug]))("forwards /admin/%s, replacing the entry", (slug) => {

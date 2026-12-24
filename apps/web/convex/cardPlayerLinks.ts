@@ -16,6 +16,10 @@
  * drain (`selectorOptions.resetCardPlayerLinksBatch`) and this file's backfill
  * are the named exceptions.
  *
+ * NEO-939: the same two helpers keep `cardMatchKeys` (the player-and-number
+ * index, written only by `cardMatchKeys.ts`) in step, since its rows come and
+ * go with the same writes.
+ *
  * ## Operator command (the backfill)
  *
  *   # 1. dry run — reports what an armed run would write, writes nothing
@@ -44,6 +48,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { findSportForSelectorOption } from "./cardChecklist";
 import { newCardLeagueCache, settleCardLeagueAfterPlayerChange } from "./cardLeague";
+import {
+  deleteCardMatchKeys,
+  syncCardMatchKeys,
+  type CardMatchKeyFacts,
+} from "./cardMatchKeys";
 
 /**
  * What one card's rows must change by to match its `playerIds`.
@@ -107,6 +116,11 @@ export function planCardPlayerLinks(
  * any the card had; the structured log line says which card, so the orphan can
  * be found.
  *
+ * NEO-939 — the card's `cardMatchKeys` rows follow in the same call. They are
+ * built from the card AS STORED, so every caller writes the card first. A bulk
+ * caller that already holds the stored card passes it as `card` and saves the
+ * read.
+ *
  * NEO-792 — and the seam where a teamless card's league follows its players:
  * when the player set actually changed on a stored card, the league is
  * re-derived (`cardLeague.settleCardLeagueAfterPlayerChange`), which acts only
@@ -117,7 +131,7 @@ export async function syncCardPlayerLinks(
   cardId: Id<"cardChecklist">,
   playerIds: ReadonlyArray<Id<"players">> | undefined,
   sportId: Id<"selectorOptions"> | undefined,
-  opts: { fresh?: boolean; repair?: boolean } = {},
+  opts: { fresh?: boolean; repair?: boolean; card?: CardMatchKeyFacts } = {},
 ): Promise<void> {
   if (opts.fresh && (playerIds ?? []).length === 0) return;
   const existing = opts.fresh
@@ -126,6 +140,17 @@ export async function syncCardPlayerLinks(
         .query("cardPlayerLinks")
         .withIndex("by_card", (q) => q.eq("cardChecklistId", cardId))
         .collect();
+  // NEO-939 — the player-and-number index, ahead of the sport check below: it
+  // files under the card's own stored sport. A card the index held no player
+  // for has no match rows either (both are written here), so a first link needs
+  // no diff. A repair always diffs: it runs when the two may have drifted.
+  const firstLink =
+    opts.fresh || (existing.length === 0 && !opts.repair && sportId !== undefined);
+  if (!firstLink || (playerIds ?? []).length > 0) {
+    const card = opts.card ?? (await ctx.db.get(cardId));
+    if (card) await syncCardMatchKeys(ctx, card, { fresh: firstLink });
+    else await deleteCardMatchKeys(ctx, cardId);
+  }
   const { toDelete, toInsert } = planCardPlayerLinks(existing, playerIds, sportId);
   for (const id of toDelete) await ctx.db.delete(id);
   if (!sportId) {
@@ -171,7 +196,11 @@ export async function syncCardPlayerLinks(
 export async function deleteCardPlayerLinks(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
+  removedMatchKeyIds?: Array<Id<"cardMatchKeys">>,
 ): Promise<Array<Id<"cardPlayerLinks">>> {
+  // NEO-939 — the card's player-and-number rows go with it.
+  const matchKeyIds = await deleteCardMatchKeys(ctx, cardId);
+  removedMatchKeyIds?.push(...matchKeyIds);
   const rows = await ctx.db
     .query("cardPlayerLinks")
     .withIndex("by_card", (q) => q.eq("cardChecklistId", cardId))

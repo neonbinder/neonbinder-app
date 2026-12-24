@@ -47,6 +47,11 @@ deployment you may raise it with `npx convex env set` for a day of reruns
 (say so in the report, and unset it after); never on shared dev or a preview,
 and never in a spec.
 
+Seeded runs count too: `/testing/seed-*` intake fixtures insert a job row, so a spec that
+drops no photo can still use one of the 12 starts. Read the window before a batch with
+`npx convex data placeholderJobs --order desc` (`createdAt`), and start a spec only when
+the window has room: a refused start otherwise waits out the 480 s pipeline ceiling.
+
 ## Add cards drop needs a set first
 
 Since NEO-452 a drop on Add cards with no set picked never uploads: it sits in a
@@ -94,3 +99,14 @@ Related: [[patterns_add_cards_run_start_caps]]
   Done) hold both slots. On your OWN deployment, once they are 30 min idle,
   `npx convex run placeholderStream:sweepIdleStreams '{}'` closes them now (it is the
   10-minute cron's own function); check with `npx convex data placeholderJobs`.
+
+**A lost photo upload hangs the "Sent N photos." wait for its whole ceiling, with two
+possible causes to tell apart.** Read the "Add cards status" line in `error-context.md`:
+- "Sent 7 of 8 photos. 1 failed." = storage answered one upload with an error. The trace's
+  `.network` file shows that POST with status -1 and the console a CORS message (an error
+  reply carries no CORS header, so the real status is hidden). Each photo is sent once and
+  the tile keeps saying "Uploading". Not the spec; one rerun.
+- No count and an empty tray = the page reloaded (somebody edited a file Vite serves,
+  `convex/lib/` included). Check file times.
+Either way the run stays "collecting" and holds one of the two active slots until it has
+been idle for its limit.

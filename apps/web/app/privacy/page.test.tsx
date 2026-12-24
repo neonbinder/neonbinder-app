@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 21, 2026").getAttribute("datetime")).toBe("2026-12-21");
+    expect(screen.getByText("December 23, 2026").getAttribute("datetime")).toBe("2026-12-23");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -61,6 +61,19 @@ describe("PrivacyPage", () => {
     expect(
       screen.getByText(/If you turn or crop a scan by hand before you save its card, the new crop is read again the same way\./),
     ).toBeTruthy();
+  });
+
+  it("says a saved front is compared privately, admins can stop it, removing or selling ends it, and Claude does the check (NEO-939)", () => {
+    renderPrivacy();
+    const collect = within(screen.getByRole("region", { name: "What we collect" }));
+    const text = collect.getByText(/may be compared privately with other collectors. scans/).textContent!.replace(/\s+/g, " ");
+    expect(text).toContain("The front photo of a card you save, whether it came from a scan or you added it yourself,");
+    expect(text).toContain("to work out which version a card is. Comparing it never shows it to another collector.");
+    expect(text).toContain("NeonBinder admins can view these scans and photos and stop them being used this way.");
+    expect(text).toContain("Removing the card or selling it ends that use.");
+    expect(text).toContain("checks its version with Anthropic's Claude.");
+    // Stock photos from scans are a later release: nothing is promised here.
+    expect(screen.queryByText(/stock (photo|image)/i)).toBeNull();
   });
 
   it("covers eBay and lets the visitor jump to each section", () => {

@@ -40,9 +40,27 @@ export interface RunDefaults {
   minPriceCents?: number;
 }
 
-export interface VariantPick {
-  variantId: Id<"selectorOptions">;
-  title: string;
+/** NEO-939: a pick above a single checklist, a catalog row or everything (`intakeRuns.scope`). */
+export type PickScope = { kind: "row"; rowId: Id<"selectorOptions"> } | { kind: "any" };
+
+/** What a run is matched in: one checklist, or a wider scope; never both. */
+export type VariantPick =
+  | { variantId: Id<"selectorOptions">; scope?: undefined; title: string }
+  | { scope: PickScope; variantId?: undefined; title: string };
+
+/**
+ * One string per pick, to tell two apart: the checklist's id, or the scope. An
+ * insert alone and the insert with its parallels share a row and differ here.
+ */
+export function pickKeyOf(pick: { variantId?: string; scope?: PickScope }): string | null {
+  if (pick.variantId) return pick.variantId;
+  if (!pick.scope) return null;
+  return pick.scope.kind === "any" ? "any" : `scope:${pick.scope.rowId}`;
+}
+
+/** The pick as the server takes it (`createIntakeRun`, `setIntakeRunVariant`). */
+export function pickArgs(pick: VariantPick): { variantId: Id<"selectorOptions"> } | { scope: PickScope } {
+  return pick.variantId !== undefined ? { variantId: pick.variantId } : { scope: pick.scope };
 }
 
 export interface HeldSetup {

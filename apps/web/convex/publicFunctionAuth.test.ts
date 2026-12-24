@@ -2719,6 +2719,8 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["intakeRuns.ts", "beginIntakePhotoRetry", "internalMutation"],
     ["intakeRuns.ts", "intakeRunSavedMatches", "internalQuery"],
     ["intakeRuns.ts", "recordIntakePhotoSide", "internalMutation"],
+    // NEO-939 — queues a run's card checks: it takes only a run id.
+    ["intakeRuns.ts", "queueRunIntakeChecks", "internalMutation"],
     ["intakePhotos.ts", "attachIntakePhotos", "internalAction"],
     ["intakePhotos.ts", "reattachIntakeRunPhotos", "internalAction"],
     // NEO-925 — the owned-parallel upkeep takes an ownerId argument.
@@ -3279,14 +3281,36 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       // NEO-795: the run's set changed, with the "match them again" answer.
       () =>
         t.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: sportId, matched: "again" }),
+      // NEO-939: the wider pick's writes.
+      () => t.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId, serialNumber: "1/1" }),
+      () => t.mutation(api.intakeRuns.retryIntakeMatchCheck, { runId, pairId }),
+      () => t.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
+      () =>
+        t.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
     ];
     for (const call of writes) await expect(call()).rejects.toThrow(/Not authenticated/);
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.photos).toBe("failed");
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.readKey).toBe("1");
     expect(await t.query(api.intakeRuns.getIntakeRun, { runId })).toBeNull();
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
+    // NEO-939: the same list read as rows and then cards.
+    expect(await t.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    expect(await t.query(api.intakeRuns.intakeMatchCards, { homeId, cardIds: [cardId] })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);
     expect(await t.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
+    expect(await t.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
+    // NEO-939: another collector is refused the same way, and reads nothing.
+    const them = t.withIdentity({ subject: "somebody-else" });
+    for (const call of [
+      () => them.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId, serialNumber: "1/1" }),
+      () => them.mutation(api.intakeRuns.retryIntakeMatchCheck, { runId, pairId }),
+      () => them.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
+      () =>
+        them.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
+    ]) {
+      await expect(call()).rejects.toThrow(/Intake run not found/);
+    }
+    expect(await them.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
     const copies = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
     expect(copies).toEqual([]);
   });
@@ -6609,5 +6633,178 @@ describe("NEO-928: the MCP layer calls only public functions", () => {
     gate("players.ts", "export const search = query(", "getCurrentUserId(ctx)");
     gate("teams.ts", "export const search = query(", "getCurrentUserId(ctx)");
     gate("leagues.ts", "export const list = query(", "getCurrentUserId(ctx)");
+  });
+});
+
+describe("NEO-939: reference scans are the admins' to see and stop; the rest is internal", () => {
+  const firstPage = { numItems: 1, cursor: null };
+  const CALLS: Array<[string, (t: ReturnType<typeof convexTest>, id: Id<"selectorOptions">) => Promise<unknown>]> = [
+    [
+      "matchReferences.listChecklistReferences",
+      (t, id) => t.query(api.matchReferences.listChecklistReferences, { checklistId: id, paginationOpts: firstPage }),
+    ],
+    [
+      "matchReferences.checklistReferenceSummary",
+      (t, id) => t.query(api.matchReferences.checklistReferenceSummary, { checklistId: id }),
+    ],
+    [
+      "matchReferences.stopChecklistReferences",
+      (t, id) => t.mutation(api.matchReferences.stopChecklistReferences, { checklistId: id }),
+    ],
+    [
+      "matchReferences.resumeChecklistReferences",
+      (t, id) => t.mutation(api.matchReferences.resumeChecklistReferences, { checklistId: id }),
+    ],
+  ];
+
+  test.each(CALLS)("%s is admin only", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const id = await seedSport(t);
+    await expect(call(t, id)).rejects.toThrow(/Not authenticated/);
+    await expect(call(t.withIdentity(SIGNED_IN), id)).rejects.toThrow(/Admin access required/);
+    await call(t.withIdentity(ADMIN), id);
+  });
+
+  // The hooks' tails, the byte readers and the backfill take ids or storage keys: never a client's.
+  test.each([
+    ["matchReferences.ts", "followMatchReferenceMoves", "internalMutation"],
+    ["matchReferences.ts", "queueMatchReferenceBorders", "internalMutation"],
+    ["matchReferences.ts", "borderTarget", "internalQuery"],
+    ["matchReferences.ts", "saveBorder", "internalMutation"],
+    ["matchReferences.ts", "backfillMatchReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "verifyMatchReferencesPage", "internalQuery"],
+    ["matchReferences.ts", "verifyMatchReferences", "internalAction"],
+    ["matchReferenceReads.ts", "referencesForCheck", "internalQuery"],
+    ["matchReferenceReads.ts", "baseBorders", "internalQuery"],
+    ["matchReferenceActions.ts", "computeMatchReferenceBorders", "internalAction"],
+    ["matchReferenceActions.ts", "backfillMatchReferences", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});
+
+describe("NEO-939: a scanned pair's check is internal; the wide-pick switch tells a stranger nothing", () => {
+  test("widePicksAvailable answers an anonymous caller false, whatever the deployment", async () => {
+    const t = convexTest(schema, modules);
+    vi.stubEnv("INTAKE_WIDE_PICKS_ENABLED", "true");
+    expect(await t.query(api.intakeIdentify.widePicksAvailable, {})).toBe(false);
+    expect(await t.withIdentity(SIGNED_IN).query(api.intakeIdentify.widePicksAvailable, {})).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  // Scheduled work has no caller, so none of it may be a client's to call.
+  test.each([
+    ["intakeIdentify.ts", "saveRead", "internalMutation"],
+    ["intakeIdentify.ts", "startVersionCheck", "internalMutation"],
+    ["intakeIdentify.ts", "passToSonnet", "internalMutation"],
+    ["intakeIdentify.ts", "commitVerdict", "internalMutation"],
+    ["intakeIdentify.ts", "failStep", "internalMutation"],
+    ["intakeIdentify.ts", "expireIntakeChecks", "internalMutation"],
+    ["intakeIdentifyReads.ts", "checkContext", "internalQuery"],
+    ["intakeIdentifyReads.ts", "findForCheck", "internalQuery"],
+    ["intakeIdentifyReads.ts", "versionCheckInputs", "internalQuery"],
+    ["intakeIdentifyActions.ts", "readPair", "internalAction"],
+    ["intakeIdentifyActions.ts", "checkHaiku", "internalAction"],
+    ["intakeIdentifyActions.ts", "checkSonnet", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+});
+
+describe("NEO-939: the wide run's panels are signed-in, and answer a stranger with nothing", () => {
+  test("every panel read gives an anonymous caller an empty page", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await t.run(async (ctx) => {
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: "someone",
+        kind: "box",
+        name: "B",
+        lastUpdated: 0,
+      });
+      return await ctx.db.insert("intakeRuns", {
+        userId: "someone",
+        jobId: "job-y",
+        homeId,
+        scope: { kind: "any" },
+        createdAt: 0,
+        lastActivityAt: 0,
+      });
+    });
+    const paginationOpts = { numItems: 10, cursor: null };
+    const gone = { page: [], isDone: true, continueCursor: "", state: "gone" };
+    expect(await t.query(api.intakeChecklistPanel.stockChecklists, { runId, paginationOpts })).toEqual(gone);
+    expect(
+      await t.query(api.intakeChecklistPanel.stockSectionCards, { runId, variantId: "x", paginationOpts }),
+    ).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts })).toEqual(gone);
+    // A later page skips the home read, never the caller's own run.
+    const later = { numItems: 10, cursor: "x" };
+    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts: later })).toEqual(gone);
+    // The one-item refreshes.
+    expect(await t.query(api.intakeChecklistPanel.stockChecklist, { runId, variantId: "x" })).toEqual({
+      state: "gone",
+      entry: null,
+    });
+    expect(await t.query(api.intakeChecklistPanel.stockCard, { runId, cardId: "x" })).toEqual({
+      state: "gone",
+      row: null,
+    });
+    const pairId = await t.run((ctx) =>
+      ctx.db.insert("placeholderPairs", {
+        jobId: "job-y",
+        userId: "someone",
+        frontIndex: 0,
+        backIndex: 1,
+        confidence: "side-only",
+        mechanism: "manual",
+        score: 0,
+      }),
+    );
+    expect(await t.query(api.intakeChecklistPanel.savedRunCard, { runId, pairId })).toEqual({
+      state: "gone",
+      row: null,
+    });
+  });
+});
+
+describe("NEO-939: the card find index and the test recordings", () => {
+  // The index's upkeep, backfill and verify take ids and cursors: never a client's.
+  test.each([
+    ["cardMatchKeys.ts", "resyncCardMatchKeys", "internalMutation"],
+    ["cardMatchKeys.ts", "backfillCardMatchKeysPage", "internalMutation"],
+    ["cardMatchKeys.ts", "backfillCardMatchKeys", "internalAction"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeyCardsPage", "internalQuery"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeyRowsPage", "internalQuery"],
+    ["cardMatchKeys.ts", "verifyCardMatchKeys", "internalAction"],
+    ["testing.ts", "intakeRecordingIdFor", "internalQuery"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+
+  describe("testing.storeMyTestIntakeRecording is locked like the other testing seeds", () => {
+    const recording = { read: { names: [], border: [] } };
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    test("refuses an anonymous caller", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      const t = convexTest(schema, modules);
+      await expect(t.action(api.testing.storeMyTestIntakeRecording, { recording })).rejects.toThrow(
+        /Not authenticated/,
+      );
+    });
+
+    test("throws when TESTING_RESET_SECRET is unset", async () => {
+      vi.stubEnv("TESTING_RESET_SECRET", "");
+      const t = convexTest(schema, modules);
+      await expect(
+        t.withIdentity(SIGNED_IN).action(api.testing.storeMyTestIntakeRecording, { recording }),
+      ).rejects.toThrow(/not enabled on this deployment/);
+    });
   });
 });

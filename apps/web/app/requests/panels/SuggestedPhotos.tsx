@@ -40,6 +40,7 @@ export function PhotoFrame({
   photo,
   state = "ready",
   accent = false,
+  lazy = false,
 }: {
   side: "front" | "back";
   alt: string;
@@ -47,13 +48,15 @@ export function PhotoFrame({
   state?: "ready" | "making" | "failed" | "gone";
   /** The suggestion's own frames carry the green edge; the photo they would replace stays neutral. */
   accent?: boolean;
+  /** Fetch the thumbnail only as it nears the screen: for a long grid. */
+  lazy?: boolean;
 }) {
   const edge = accent ? "border-neon-green-text" : "border-rule-strong";
   return (
     <figure className="flex flex-col gap-1">
       {photo && state === "ready" ? (
         <a href={photo.imageUrl} target="_blank" rel="noreferrer" className={`${FRAME} ${edge} focus-outline`}>
-          <img src={photo.thumbUrl} alt={alt} className={IMAGE} />
+          <img src={photo.thumbUrl} alt={alt} loading={lazy ? "lazy" : undefined} className={IMAGE} />
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       ) : state === "making" ? (

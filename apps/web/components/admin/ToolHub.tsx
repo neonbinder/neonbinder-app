@@ -5,6 +5,7 @@ import {
   ClipboardDocumentListIcon,
   InboxArrowDownIcon,
   PencilSquareIcon,
+  PhotoIcon,
   SignalIcon,
   SquaresPlusIcon,
   TagIcon,
@@ -84,6 +85,12 @@ const TOOL_DETAILS: Record<
       "Set the abbreviations and droppable words that fit a sticker caption on its label.",
     icon: PencilSquareIcon,
     accent: "text-neon-yellow-text hover:border-neon-yellow-text",
+  },
+  "/catalog/reference-scans": {
+    description:
+      "See the card scans NB matches a checklist against, and stop it using them.",
+    icon: PhotoIcon,
+    accent: "text-neon-electric-text hover:border-neon-electric-text",
   },
   "/admin/pipeline-runs": {
     description:

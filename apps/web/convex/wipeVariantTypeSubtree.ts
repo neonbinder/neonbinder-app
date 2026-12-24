@@ -227,14 +227,34 @@ export const SUBTREE_REFERENCE_GRAPH = {
       "NEO-378 a collector's common price for one variant. Never refuses the wipe and is untouched: every read starts from a variant the page shows, so a price for a gone variant is never read",
   },
   intakeRuns: {
-    fields: ["variantId"],
+    fields: ["variantId", "scope.rowId"],
     handling:
-      "NEO-379 the variant an intake run matches in. Never refuses the wipe and is untouched: a gone variant matches nothing and the run shows no variant name",
+      "NEO-379 the variant an intake run matches in, or (NEO-939) the row a wide run looks under. Never refuses the wipe and is untouched: a gone row matches nothing and the run shows no name for it",
   },
   intakeMatches: {
-    fields: ["cardId", "candidates[]", "variations[]"],
+    fields: ["cardId", "candidates[]", "variations[]", "scope.rowId"],
     handling:
       "NEO-379 the matcher's proposal for one scanned pair. Never refuses the wipe and is untouched: listIntakeMatches skips a card that is gone, and the next sync re-matches the pair",
+  },
+  intakePairChecks: {
+    fields: ["versions[]", "tiedSetIds[]", "runnerUpChecklistId"],
+    handling:
+      "NEO-939 the cards one scanned pair could be. Never refuses the wipe and is untouched: a reader skips a card or row that is gone, and the row goes with its intakeMatches row",
+  },
+  cardMatchKeys: {
+    fields: ["cardId", "checklistId", "setId", "sportId"],
+    handling:
+      "NEO-939 derived index of a player's cards by number: a wiped card's rows are deleted with it, in the same transaction (removeCardRow). setId and sportId are above the subtree",
+  },
+  matchReferences: {
+    fields: ["cardId", "checklistId"],
+    handling:
+      "NEO-939 a collector's front scan used as an example of its version. Untouched: a card with a copy already refuses the wipe (collectionCopies), and a reference goes with its copy, so a wiped card has none that a reader would use",
+  },
+  matchReferenceStops: {
+    fields: ["checklistId"],
+    handling:
+      "NEO-939 a checklist whose reference scans an admin stopped. Never refuses the wipe and is untouched: read only by a live checklist's id",
   },
   listingOutbox: {
     fields: ["cardId", "variantId"],
@@ -365,6 +385,8 @@ export const WIPED_TABLES = [
   "cardCrossListings",
   // NEO-313 — rows deleted with their card; see the graph above.
   "cardPlayerLinks",
+  // NEO-939 — likewise.
+  "cardMatchKeys",
   // NEO-358 — likewise.
   "cardTeamLinks",
   // NEO-528 — likewise.
@@ -391,7 +413,7 @@ const LIST_CHILDREN_GROUP = 100;
 
 /**
  * System operations one deleting mutation may spend before it ends its page.
- * A card costs ~8 through `removeCardRow` (variation-children read, collector
+ * A card costs ~9 through `removeCardRow` (variation-children read, collector
  * guard, cross-listing, variation, player-index, team-index and (NEO-359)
  * want reads, the delete) plus one per junction and index row, three per want
  * swept (at most `WANT_SWEEP_BATCH`) and one for a scheduled sweep; ~700
@@ -1214,6 +1236,7 @@ export const wipeCardsPage = internalMutation({
     const deletedCards: string[] = [];
     const deletedLinks: string[] = [];
     const deletedPlayerLinks: string[] = [];
+    const deletedMatchKeys: string[] = [];
     const deletedTeamLinks: string[] = [];
     const deletedSecondaryLinks: string[] = [];
     const dropCard = async (card: Doc<"cardChecklist">): Promise<void> => {
@@ -1223,23 +1246,25 @@ export const wipeCardsPage = internalMutation({
       const removed = await removeCardRow(ctx, card, countLedger);
       deletedLinks.push(...removed.crossListingIds);
       deletedPlayerLinks.push(...removed.playerLinkIds);
+      deletedMatchKeys.push(...removed.matchKeyIds);
       deletedTeamLinks.push(...removed.teamLinkIds);
       deletedSecondaryLinks.push(...removed.secondaryLinkIds);
       deleted.add(card._id);
       deletedCards.push(card._id);
-      // 10: the fixed reads and the delete, the want-index read, (NEO-528)
-      // the also-pictured index read and (NEO-381) the stock photo read
-      // included; each want swept costs 3 (its delete, its owner's Want List
+      // 11: the fixed reads and the delete, the want-index read, (NEO-528)
+      // the also-pictured index read, (NEO-381) the stock photo read and
+      // (NEO-939) the match-key read included; each want swept costs 3 (its delete, its owner's Want List
       // read and patch); scheduling the continuation costs 1; each stock
       // photo row costs 2 (its delete and an upload check), scheduling
       // their files' delete 1, and scheduling the rest's continuation 1.
       ops +=
-        10 +
+        11 +
         2 * removed.catalogPhotoIds.length +
         (removed.catalogPhotoIds.length > 0 ? 1 : 0) +
         (removed.catalogPhotoSweepScheduled ? 1 : 0) +
         removed.crossListingIds.length +
         removed.playerLinkIds.length +
+        removed.matchKeyIds.length +
         removed.teamLinkIds.length +
         removed.secondaryLinkIds.length +
         3 * removed.wantIds.length +
@@ -1302,6 +1327,7 @@ export const wipeCardsPage = internalMutation({
 
     logDeleted(args.variantTypeId, "cardCrossListings", deletedLinks);
     logDeleted(args.variantTypeId, "cardPlayerLinks", deletedPlayerLinks);
+    logDeleted(args.variantTypeId, "cardMatchKeys", deletedMatchKeys);
     logDeleted(args.variantTypeId, "cardTeamLinks", deletedTeamLinks);
     logDeleted(args.variantTypeId, "cardSecondaryPlayerLinks", deletedSecondaryLinks);
     logDeleted(args.variantTypeId, "cardChecklist", deletedCards);

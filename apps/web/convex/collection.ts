@@ -92,6 +92,7 @@ import {
 } from "./lib/catalogView";
 import { MAX_SET_VARIANTS, hiddenAsEmpty, walkSetVariants } from "./collectionCatalog";
 import { detachPhotos, reattachPhotos } from "./copyPhotos";
+import { referenceEnded, syncMatchReference } from "./matchReferences";
 import {
   collectionCopyConditionValidator,
   collectionCopyGradingValidator,
@@ -1015,6 +1016,15 @@ export async function applyCopyChanges(
     if (entry.setId) setCards.push({ setId: entry.setId, cards: delta });
   }
   await moveTally(ctx, ownerId, { copies, lines, cards });
+  // NEO-939 — a photographed line that left a card (removed, sold away, filed
+  // onto another card) takes its reference scan with it. A move between homes
+  // or a quantity change (both sides) changes no reference, and a removal by
+  // hand has ended its own already (`detachPhotos`, `dropPhotos`).
+  const left = new Set<Id<"collectionCopies">>();
+  for (const change of changes) {
+    if (change.photographedCopyId && (!change.before || !change.after)) left.add(change.photographedCopyId);
+  }
+  for (const copyId of left) if (!referenceEnded(ctx, copyId)) await syncMatchReference(ctx, copyId);
   await moveCounts(ctx, ownerId, changes);
   // NEO-815: a box's section rows (the big-box desk's per-row, per-variant counts).
   await moveSections(ctx, ownerId, changes);
@@ -1305,15 +1315,23 @@ export type CountChange = {
   setId?: Id<"selectorOptions">;
   before: Counted | null;
   after: Counted | null;
+  /** NEO-939 — the line, when it has photos: its reference scan may need to follow. */
+  photographedCopyId?: Id<"collectionCopies">;
 };
 
 /** A `CountChange` for one of `row`'s writes. */
 export function changeOf(
-  row: Pick<CopyRow, "cardId" | "setId">,
+  row: Pick<CopyRow, "cardId" | "setId"> & Partial<Pick<CopyRow, "_id" | "hasPhotos">>,
   before: Counted | null,
   after: Counted | null,
 ): CountChange {
-  return { cardId: row.cardId, setId: row.setId, before, after };
+  return {
+    cardId: row.cardId,
+    setId: row.setId,
+    before,
+    after,
+    ...(row.hasPhotos && row._id ? { photographedCopyId: row._id } : {}),
+  };
 }
 
 const TRADE_KEY = "trade";

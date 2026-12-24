@@ -10,6 +10,7 @@ import {
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 import { asPendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import type { CopyPhotos, PhotoUrls } from "../data/types";
+import type { Band } from "./sim";
 
 /**
  * NEO-382 — the signed-in intake screen's lanes, worked out from the three
@@ -21,15 +22,102 @@ import type { CopyPhotos, PhotoUrls } from "../data/types";
  *
  *   Reading:  uploaded, not cropped and read yet;
  *   Pairing:  read (or failed) and not in a pair: the loose pile;
- *   Matching: in a pair the matcher has not answered yet;
+ *   Matching: in a pair the matcher has not answered yet (NEO-939: or, on a wide
+ *             pick, one whose card check has not come back);
  *   Needs you: matched (or not), waiting for the collector;
  *   Saved:    saved by the collector. A pair or loose photo set aside sits apart.
  */
 
 export type IntakeImage = FunctionReturnType<typeof api.placeholderPipeline.listPlaceholderImages>[number];
 export type IntakePair = FunctionReturnType<typeof api.placeholderPipeline.listPlaceholderPairs>[number];
-export type IntakeMatchRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatches>[number];
-export type CardSummary = IntakeMatchRow["candidates"][number];
+type ListedRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatches>[number];
+/**
+ * A match row as the screen draws it. `cardPending` (NEO-939, a wide pick): the
+ * card it names, or the count of it in this run's home, is still being read, so
+ * it can't be saved yet.
+ */
+export type IntakeMatchRow = ListedRow & { cardPending?: boolean };
+export type CardSummary = ListedRow["candidates"][number];
+/** NEO-939 — a wide run's row, naming its cards by id (`listIntakeMatchRows`). */
+export type WideMatchRow = FunctionReturnType<typeof api.intakeRuns.listIntakeMatchRows>[number];
+/** NEO-939 — one card as `intakeMatchCards` describes it. */
+export type DescribedCard = FunctionReturnType<typeof api.intakeRuns.intakeMatchCards>[number];
+type CardId = DescribedCard["_id"];
+
+/** A card as it was last described, and the home its `haveHere` counts. null: the card is gone. */
+export interface CardEntry {
+  card: DescribedCard | null;
+  homeId: string;
+}
+
+const rowCardIds = (row: WideMatchRow): CardId[] => [
+  ...(row.cardId ? [row.cardId] : []),
+  ...row.candidateIds,
+  ...row.variationIds,
+];
+
+/** `seen` plus the ids `rows` name that it lacks, in first-seen order; `seen` itself when none. */
+export function seenCardIds(seen: readonly CardId[], rows: readonly WideMatchRow[]): readonly CardId[] {
+  const known = new Set(seen);
+  const fresh: CardId[] = [];
+  for (const row of rows) {
+    for (const id of rowCardIds(row)) {
+      if (known.has(id)) continue;
+      known.add(id);
+      fresh.push(id);
+    }
+  }
+  return fresh.length > 0 ? [...seen, ...fresh] : seen;
+}
+
+/**
+ * A wide run's rows with their cards, in the shape `listIntakeMatches` gives. A
+ * row naming a card not described yet stays as it was last drawn (`previous`),
+ * unsaveable; one never drawn is left out, so its pair still reads "Matching…"
+ * and no tile ever shows without its card. `complete`: nothing was left out.
+ */
+export function joinWideRows(
+  rows: readonly WideMatchRow[],
+  cards: ReadonlyMap<string, CardEntry>,
+  homeId: string,
+  previous: readonly IntakeMatchRow[] | undefined,
+): { rows: IntakeMatchRow[]; complete: boolean } {
+  const before = new Map((previous ?? []).map((row) => [row.pairId, row]));
+  const summary = (card: DescribedCard): CardSummary => ({
+    _id: card._id,
+    cardNumber: card.cardNumber,
+    cardName: card.cardName,
+    variation: card.variation,
+  });
+  const many = (ids: readonly CardId[]) =>
+    ids.flatMap((id) => {
+      const card = cards.get(id)?.card;
+      return card ? [summary(card)] : [];
+    });
+  const out: IntakeMatchRow[] = [];
+  let complete = true;
+  for (const listed of rows) {
+    if (rowCardIds(listed).some((id) => !cards.has(id))) {
+      const was = before.get(listed.pairId);
+      if (was) out.push({ ...was, cardPending: true });
+      else complete = false;
+      continue;
+    }
+    const { candidateIds, variationIds, ...row } = listed;
+    const entry = row.cardId ? cards.get(row.cardId) : undefined;
+    const card = entry?.card;
+    out.push({
+      ...row,
+      candidates: many(candidateIds),
+      variations: many(variationIds),
+      card: card ? summary(card) : null,
+      haveHere: card?.haveHere ?? 0,
+      ...(card ? { checklistId: card.checklistId, cardTitle: card.title } : {}),
+      ...(entry && entry.homeId !== homeId ? { cardPending: true } : {}),
+    });
+  }
+  return { rows: out, complete };
+}
 
 /** What was read off a pair: the number and the names, either side. */
 export interface PairRead {
@@ -52,13 +140,15 @@ export const EMPTY_LANES: Lanes = { reading: [], loose: [], matching: [], review
 
 const pairKey = (frontIndex: number, backIndex: number) => `${frontIndex}-${backIndex}`;
 
-export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: IntakeMatchRow[]): Lanes {
+export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: IntakeMatchRow[], wide = false): Lanes {
   const paired = new Set<number>();
   for (const p of pairs) {
     paired.add(p.frontIndex);
     paired.add(p.backIndex);
   }
-  const answered = new Set(matches.map((m) => pairKey(m.frontIndex, m.backIndex)));
+  // NEO-939: a wide pick's card is not answered until its check is.
+  const checking = (m: IntakeMatchRow) => wide && m.checkState === "pending" && m.savedAt === undefined && !m.setAside;
+  const answered = new Set(matches.filter((m) => !checking(m)).map((m) => pairKey(m.frontIndex, m.backIndex)));
   const byIndex = (a: IntakeImage, b: IntakeImage) => a.entryIndex - b.entryIndex;
   const unpaired = images.filter((i) => (i.status === "done" || i.status === "failed") && !paired.has(i.entryIndex));
   return {
@@ -68,7 +158,7 @@ export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: Inta
     matching: pairs
       .filter((p) => !answered.has(pairKey(p.frontIndex, p.backIndex)))
       .sort((a, b) => a.frontIndex - b.frontIndex),
-    review: matches.filter((m) => m.savedAt === undefined && !m.setAside),
+    review: matches.filter((m) => m.savedAt === undefined && !m.setAside && !checking(m)),
     saved: matches.filter((m) => m.savedAt !== undefined).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)),
     setAside: matches.filter((m) => m.savedAt === undefined && m.setAside),
   };
@@ -134,8 +224,11 @@ export function tileLabel(row: Pick<IntakeMatchRow, "card" | "frontIndex">, read
 }
 
 /** Why a card can't be saved yet; empty when it can. */
-export function whyNotSave(row: Pick<IntakeMatchRow, "cardId" | "repeatOfPairId" | "repeatIsSecondCopy">): string {
+export function whyNotSave(
+  row: Pick<IntakeMatchRow, "cardId" | "cardPending" | "repeatOfPairId" | "repeatIsSecondCopy">,
+): string {
   if (!row.cardId) return "Pick which card this is first.";
+  if (row.cardPending) return "Still loading this card.";
   if (row.repeatOfPairId && !row.repeatIsSecondCopy) return "Say whether this is a second copy first.";
   return "";
 }
@@ -159,6 +252,69 @@ export function reasonText(row: Pick<IntakeMatchRow, "reason" | "candidates">, r
     byUser: "You picked this card.",
   };
   return reasons[row.reason];
+}
+
+/** NEO-939: the pill a row wears. A wide pick's comes from its card check. */
+export function bandOfRow(row: Pick<IntakeMatchRow, "band" | "versionBand">): Band {
+  if (!row.versionBand) return row.band;
+  return row.versionBand === "checkThis" ? "check" : row.versionBand;
+}
+
+type VersionReason = NonNullable<IntakeMatchRow["versionReason"]>;
+
+const UNSURE = "Not sure which version this is.";
+
+const VERSION_REASONS: Record<VersionReason, string> = {
+  lookupFailed: "Couldn't finish looking this one up.",
+  notFound: "Couldn't find this card.",
+  tie: "More than one set has this card.",
+  serialDisagrees: "The serial number doesn't fit any version here.",
+  serialUnconfirmed: "Our best guess. We don't have a print run to check the serial against.",
+  serial: UNSURE,
+  singleVersion: UNSURE,
+  printedName: UNSURE,
+  confident: UNSURE,
+  baseLessSure: UNSURE,
+  unsure: UNSURE,
+};
+
+/**
+ * The line under a row's band that says why. A single checklist's is the
+ * matcher's. NEO-939: a wide pick's says why it is Check this, from the card
+ * check; its Matched and Likely Base rows say nothing more.
+ */
+export function rowReason(
+  row: Pick<IntakeMatchRow, "reason" | "candidates" | "byUser" | "band" | "versionBand" | "versionReason" | "checkState">,
+  read: PairRead,
+  wide: boolean,
+): string {
+  if (!wide || row.byUser) return reasonText(row, read);
+  if (bandOfRow(row) !== "check") return "";
+  // The version's cards that hold the number, when no one of them could be picked.
+  if (row.versionReason === "unsure" && row.candidates.length > 1) return "More than one card has this number.";
+  if (row.versionReason) return VERSION_REASONS[row.versionReason];
+  return row.checkState === "capped" ? "We hit the card-check limit, so this one wasn't checked." : "";
+}
+
+/**
+ * NEO-939: a wide pick reaches across sets, so two waiting cards can read the
+ * same. Those also say which checklist, so no two tiles share a name.
+ */
+export function wideNames(rows: readonly IntakeMatchRow[], images: Map<number, IntakeImage>): Map<string, string> {
+  const titles = new Map<string, Set<string>>();
+  const labelOf = (row: IntakeMatchRow) => tileLabel(row, readOf(images, row.frontIndex, row.backIndex));
+  for (const row of rows) {
+    if (!row.card || !row.cardTitle) continue;
+    const label = labelOf(row);
+    titles.set(label, (titles.get(label) ?? new Set()).add(row.cardTitle));
+  }
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    if (row.card && row.cardTitle && (titles.get(labelOf(row))?.size ?? 0) > 1) {
+      names.set(row.pairId, `${labelOf(row)}, ${row.cardTitle}`);
+    }
+  }
+  return names;
 }
 
 /** NEO-427 — the words on a Saved tile for where its photos are. Nothing for a pair saved before photos came along. */

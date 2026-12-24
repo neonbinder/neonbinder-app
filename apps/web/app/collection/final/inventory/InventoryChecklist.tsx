@@ -33,7 +33,14 @@ import { rangeWords } from "./targetBox";
 import { QUICK_ENTRY_HINT_ID } from "./TargetBoxPicker";
 
 /** The stock filter's three states: no filter, those in stock, those not. */
-type Show = "all" | "in" | "out";
+export type StockShow = "all" | "in" | "out";
+const STOCK_OPTIONS: readonly { value: StockShow; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "in", label: "In stock" },
+  { value: "out", label: "Not in stock" },
+];
+/** Keys that would move between the chips. */
+const CHIP_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 type Sort = "checklist" | "number" | "player" | "team";
 
 /**
@@ -87,26 +94,8 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   const copies = useCopiesInVariant(variantId, "inventory");
   const completion = useVariantCompletion(variantId, "inventory");
   const boxName = box?.name ?? "the box";
-  const defaultCondition = useDefaultCondition();
-  const lock = useListingLock({ homeId: box?.id ?? null, variantId, condition: defaultCondition });
-  const prices = useCommonPrices([variantId]);
-  /** The checklist's common price: `null` when none is set, `undefined` while it loads. */
-  const commonPrice = prices === undefined ? undefined : (prices[variantId] ?? null);
-  const priceLoading = commonPrice === undefined;
-  /** No common price: no raise, whoever the collector is. A syncing collector's own note leads (condition first, too). */
-  const noPrice = commonPrice === null;
-  const held = lock.locked || noPrice || priceLoading;
-  const showNote = (lock.locked || noPrice) && box !== undefined;
-  const gateNoteId = useId();
-  const lockedBy = showNote ? gateNoteId : undefined;
-  const raiseHeld = !held
-    ? undefined
-    : priceLoading && !lock.locked
-      ? { message: PRICE_LOADING_MESSAGE }
-      : {
-          noteId: gateNoteId,
-          message: raiseHeldMessage(lock.locked ? lock : { needsPrice: true, needsCondition: false }),
-        };
+  const hold = useChecklistHold(variantId);
+  const { commonPrice, held, lockedBy, raiseHeld } = hold;
 
   const byCard = useMemo(() => copiesByCard(copies), [copies]);
   const stockedIds = useMemo(() => new Set(byCard.keys()), [byCard]);
@@ -118,7 +107,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
   }, [copies, box]);
   const list = useMemo(() => cards ?? [], [cards]);
 
-  const [stock, setStock] = useState<Show>("all");
+  const [stock, setStock] = useState<StockShow>("all");
   const [sort, setSort] = useState<Sort>("checklist");
   const [query, setQuery] = useState("");
   const [rangeText, setRangeText] = useState("");
@@ -241,21 +230,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
         ) : (
           <SkeletonBars rows={1} className="w-48" />
         )}
-        <CommonPrice variantId={variantId} title={priceTitle ?? title} describedBy={showNote ? gateNoteId : undefined} />
-        {showNote &&
-          box &&
-          (noteInHost ? (
-            // The run bar above says it; the held controls still read it.
-            <p id={gateNoteId} className="sr-only">
-              {lock.locked ? checklistGateLine(box.name, lock) : NO_COMMON_PRICE_LINE}
-            </p>
-          ) : (
-            <ListingGateNote
-              id={gateNoteId}
-              label={lock.locked ? gateNoteLabel(lock) : undefined}
-              line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
-            />
-          ))}
+        <ChecklistPriceLine variantId={variantId} title={priceTitle ?? title} hold={hold} noteInHost={noteInHost} />
         {/* Nothing stocked: no strip. A row of empty pockets reads as missing
             glyphs, and the "0 of N" line above already says it. */}
         {!cards ? <SkeletonPips /> : stockedIds.size > 0 && <StockStrip cards={cards} stockedIds={stockedIds} />}
@@ -290,18 +265,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
             </select>
           </label>
           <div className="flex basis-full flex-wrap gap-x-4 gap-y-1.5 pb-1">
-            <ChipGroup
-              label="Show"
-              value={stock}
-              options={[
-                { value: "all", label: "All" },
-                { value: "in", label: "In stock" },
-                { value: "out", label: "Not in stock" },
-              ]}
-              onChange={setStock}
-              className="flex flex-wrap gap-1.5"
-              chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
-            />
+            <StockFilter value={stock} onChange={setStock} />
           </div>
         </div>
 
@@ -463,8 +427,133 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
 
 export default InventoryChecklist;
 
+/**
+ * NEO-844 — the "Show" chips: All / In stock / Not in stock. NEO-939: `locked`
+ * is for a list that only ever holds stocked cards (a wide-pick Add cards
+ * run): "In stock" stays on in the unavailable fill, the group and its radios
+ * say they are disabled, and neither a click nor an arrow key moves it. The
+ * one Tab stop stays, so it can be read.
+ */
+export function StockFilter({
+  value,
+  onChange,
+  locked = false,
+}: {
+  value: StockShow;
+  onChange: (next: StockShow) => void;
+  locked?: boolean;
+}) {
+  if (!locked) {
+    return (
+      <ChipGroup
+        label="Show"
+        value={value}
+        options={STOCK_OPTIONS}
+        onChange={onChange}
+        className="flex flex-wrap gap-1.5"
+        chipClass={(on) => `${CHIP} max-sm:min-h-11 ${on ? CHIP_ON : CHIP_OFF}`}
+      />
+    );
+  }
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Show"
+      aria-disabled="true"
+      className="flex flex-wrap gap-1.5"
+      onKeyDown={(e) => {
+        // Nothing moves, and the page doesn't scroll under a chip that looks pressable to the arrows.
+        if (CHIP_KEYS.has(e.key)) e.preventDefault();
+      }}
+    >
+      {STOCK_OPTIONS.map((option) => {
+        const on = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-disabled="true"
+            tabIndex={on ? 0 : -1}
+            className={`${CHIP} max-sm:min-h-11 cursor-not-allowed ${
+              on ? "border-control bg-button-neutral text-ink-2" : "border-field-rule text-ink-2 opacity-50"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * NEO-370, NEO-844 — whether raising a count on a checklist is held in the
+ * target box, and why: the listing gate, or no common price. Moved whole out of
+ * the checklist below so the wide-pick panel's sections hold by the same rule.
+ */
+export function useChecklistHold(variantId: string) {
+  const { box } = useQuickEntry();
+  const defaultCondition = useDefaultCondition();
+  const lock = useListingLock({ homeId: box?.id ?? null, variantId, condition: defaultCondition });
+  const prices = useCommonPrices([variantId]);
+  /** The checklist's common price: `null` when none is set, `undefined` while it loads. */
+  const commonPrice = prices === undefined ? undefined : (prices[variantId] ?? null);
+  const priceLoading = commonPrice === undefined;
+  /** No common price: no raise, whoever the collector is. A syncing collector's own note leads (condition first, too). */
+  const noPrice = commonPrice === null;
+  const held = lock.locked || noPrice || priceLoading;
+  const showNote = (lock.locked || noPrice) && box !== undefined;
+  const gateNoteId = useId();
+  const lockedBy = showNote ? gateNoteId : undefined;
+  const raiseHeld = !held
+    ? undefined
+    : priceLoading && !lock.locked
+      ? { message: PRICE_LOADING_MESSAGE }
+      : {
+          noteId: gateNoteId,
+          message: raiseHeldMessage(lock.locked ? lock : { needsPrice: true, needsCondition: false }),
+        };
+  return { box, lock, commonPrice, held, showNote, gateNoteId, lockedBy, raiseHeld };
+}
+
+/** The checklist's common price line, and the note that says what holds a raise (`useChecklistHold`). */
+export function ChecklistPriceLine({
+  variantId,
+  title,
+  hold,
+  noteInHost,
+}: {
+  variantId: string;
+  title: string;
+  hold: ReturnType<typeof useChecklistHold>;
+  noteInHost?: boolean;
+}) {
+  const { box, lock, showNote, gateNoteId } = hold;
+  return (
+    <>
+      <CommonPrice variantId={variantId} title={title} describedBy={showNote ? gateNoteId : undefined} />
+      {showNote &&
+        box &&
+        (noteInHost ? (
+          // The run bar above says it; the held controls still read it.
+          <p id={gateNoteId} className="sr-only">
+            {lock.locked ? checklistGateLine(box.name, lock) : NO_COMMON_PRICE_LINE}
+          </p>
+        ) : (
+          <ListingGateNote
+            id={gateNoteId}
+            label={lock.locked ? gateNoteLabel(lock) : undefined}
+            line={lock.locked ? <ChecklistGateText homeName={box.name} missing={lock} /> : NO_COMMON_PRICE_LINE}
+          />
+        ))}
+    </>
+  );
+}
+
 /** What an empty list says. A search is just "No cards match."; the stock filter alone has its own line. */
-function emptyMessage(stock: Show, query: string): string {
+function emptyMessage(stock: StockShow, query: string): string {
   if (query) return "No cards match.";
   if (stock === "in") return "Nothing from this checklist is in stock yet.";
   if (stock === "out") return "Every card here is in stock. Stacked.";

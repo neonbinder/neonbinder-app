@@ -26,6 +26,7 @@ import {
   STAGE_LABEL,
   bandOf,
   cardTitle,
+  cardVersionLine,
   cardsForPicking,
   needsDrawer,
   useIntakeSim,
@@ -37,13 +38,13 @@ import {
 } from "./sim";
 import {
   AddSources,
-  BandBadge,
   CardPicker,
   CommonPrice,
   DetailsFields,
   FIX_TOOLS,
   FixTools,
   HomeSelect,
+  ItemBadge,
   NeedsYou,
   demoScanUrl,
   PRICE_ATTR,
@@ -170,7 +171,9 @@ export default function AddCardsTab() {
     });
   };
 
-  const sim = useIntakeSim({ setChosen: setPick !== null, homeId, hadOf });
+  // NEO-939: above a single checklist, results read Matched, Likely Base or Check this.
+  const wide = setPick?.wide ?? false;
+  const sim = useIntakeSim({ setChosen: setPick !== null, wide, homeId, hadOf });
 
   // NEO-844 — the demo has no server, so the rule is held here: a box takes a card
   // only with a common price for its set (a price of the card's own is no stand-in).
@@ -196,6 +199,14 @@ export default function AddCardsTab() {
     }
   };
   const find = (id: string) => sim.items.find((i) => i.id === id);
+  /** A bulk save: every waiting card of one band, and only that band. */
+  const saveBand = (band: "matched" | "likelyBase") => {
+    if (heldVariant) return holdPress();
+    const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i, wide) === band);
+    if (band === "matched") sim.actions.saveAllConfident();
+    else sim.actions.saveLikelyBase();
+    write(ready);
+  };
   const intake: IntakeSim = {
     ...sim,
     actions: {
@@ -212,12 +223,8 @@ export default function AddCardsTab() {
         sim.actions.setQty(id, qty);
         if (item?.stage === "review" && item.match.cardId) write([{ ...item, qty: Math.max(0, qty) }]);
       },
-      saveAllConfident: () => {
-        if (heldVariant) return holdPress();
-        const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i) === "matched");
-        sim.actions.saveAllConfident();
-        write(ready);
-      },
+      saveAllConfident: () => saveBand("matched"),
+      saveLikelyBase: () => saveBand("likelyBase"),
     },
   };
 
@@ -509,11 +516,24 @@ export default function AddCardsTab() {
                 <NeonButton
                   size="1"
                   variant="primary"
-                  className="mb-2"
+                  className="mb-2 max-sm:min-h-11"
                   disabled={sim.counts.matched === 0}
                   onClick={intake.actions.saveAllConfident}
                 >
                   Save {sim.counts.matched} matched
+                </NeonButton>
+              )}
+              {isReview && wide && (
+                // Always there on a wide run, for the same reason.
+                <NeonButton
+                  size="1"
+                  variant="secondary"
+                  outline
+                  className="mb-2 max-sm:min-h-11"
+                  disabled={sim.counts.likelyBase === 0}
+                  onClick={intake.actions.saveLikelyBase}
+                >
+                  Save {sim.counts.likelyBase} Likely Base
                 </NeonButton>
               )}
               {pile && (
@@ -562,6 +582,7 @@ export default function AddCardsTab() {
                     ) : (
                       <MiniTile
                         item={i}
+                        wide={intake.wide}
                         selected={i.id === selectedId}
                         edit={editOf(i.id, "front")}
                         onOpenPhoto={(opener) => openPhoto(i.id, "front", opener)}
@@ -681,26 +702,31 @@ function PhotoButton({
   );
 }
 
-/** The border every tile shares: green when selected, else pink (no match) or orange (check it). */
-function edge(item: Item, selected: boolean): string {
+/** The border every tile shares: green when selected, else pink (no match), orange (check it) or blue (likely Base). */
+function edge(item: Item, selected: boolean, wide = false): string {
   if (selected) return "border-neon-green-text";
   if (item.stage !== "review") return "border-rule";
-  const band = bandOf(item);
+  const band = bandOf(item, wide);
+  if (band === "likelyBase") return "border-notice-info-rule";
   return band === "none" ? "border-neon-pink-text" : band === "check" ? "border-notice-warn-rule" : "border-rule";
 }
 
 function MiniTile({
   item,
+  wide,
   selected,
   edit,
   onOpenPhoto,
 }: {
   item: Item;
+  /** NEO-939: a wide pick's saved card names its checklist, and nothing is cut off. */
+  wide: boolean;
   selected: boolean;
   edit: PhotoEdit | undefined;
   onOpenPhoto: (opener: HTMLElement) => void;
 }) {
   const title = item.stage === "saved" ? cardTitle(item.match.cardId) : (item.read.player ?? "Reading…");
+  const wideSaved = wide && item.stage === "saved";
   // NEO-943: in Pairing & matching the file name is for a screen reader only.
   const inPairing = item.stage === "pairing" || item.stage === "matching";
   // The scan opens the viewer; the words beside it select the card. A narrow
@@ -717,7 +743,10 @@ function MiniTile({
         aria-pressed={selected}
         className={`relative min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
       >
-        <span className="block truncate font-medium text-ink-2">{title}</span>
+        <span className={`block font-medium text-ink-2 ${wideSaved ? "wrap-anywhere" : "truncate"}`}>{title}</span>
+        {wideSaved && item.match.cardId && (
+          <span className="block wrap-anywhere text-ink-2">{cardVersionLine(item.match.cardId)}</span>
+        )}
         <span className="block truncate text-ink-3">
           {item.stage === "saved"
             ? `qty ${item.qty}`
@@ -763,7 +792,7 @@ function ReviewTile({
   onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
 }) {
   return (
-    <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected)}`}>
+    <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected, sim.wide)}`}>
       <div className="flex flex-wrap gap-2">
         <div className="flex max-w-full shrink-0 flex-wrap gap-1">
           <PhotoButton item={item} side="front" size="sm" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
@@ -772,7 +801,10 @@ function ReviewTile({
         {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p className="m-0 truncate text-sm font-semibold text-ink">{cardTitle(item.match.cardId)}</p>
-          <BandBadge item={item} />
+          {sim.wide && item.match.cardId && (
+            <p className="m-0 text-xs text-ink-2 wrap-anywhere">{cardVersionLine(item.match.cardId)}</p>
+          )}
+          <ItemBadge item={item} wide={sim.wide} />
           {item.match.reason && <p className="m-0 line-clamp-3 text-xs text-ink-3">{item.match.reason}</p>}
         </div>
       </div>
@@ -822,48 +854,52 @@ function Drawer({
   const [picking, setPicking] = useState(false);
   const details = effectiveDetails(item, setup.defaults);
   return (
-    <div className="space-y-4 p-5">
-      <div className="flex items-start justify-between gap-2">
-        <h2 id="intake-drawer-title" tabIndex={-1} className="m-0 text-xl font-bold text-ink">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-start justify-between gap-2 border-b border-rule-strong px-5 py-3">
+        <h2 id="intake-drawer-title" tabIndex={-1} className="m-0 min-w-0 wrap-anywhere text-xl font-bold text-ink">
           {cardTitle(item.match.cardId)}
         </h2>
         <NeonButton size="1" variant="secondary" outline onClick={onClose}>
           Close
         </NeonButton>
       </div>
-      <BandBadge item={item} />
-      <div className="flex gap-3">
-        <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
-        <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
-      </div>
-      <NeedsYou item={item} sim={sim} onPick={() => setPicking(true)} />
-      {picking ? (
-        <CardPicker item={item} sim={sim} onDone={() => setPicking(false)} />
-      ) : (
-        <button type="button" onClick={() => setPicking(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
-          Wrong card? Find it
-        </button>
-      )}
-      <FixTools item={item} sim={sim} showKeys />
-      <HomeSelect
-        value={item.homeId}
-        homes={homes}
-        label="This card goes in"
-        onChange={(id) => sim.actions.moveHome(item.id, id)}
-      />
-      <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
-      <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
-        <QtyField item={item} sim={sim} onEnter={onClose} />
-        <NeonButton
-          variant="primary"
-          disabled={!item.match.cardId || item.stage !== "review"}
-          onClick={() => {
-            sim.actions.confirm(item.id);
-            onClose();
-          }}
-        >
-          Save this card
-        </NeonButton>
+      {/* Only this part scrolls, so Close is always in reach (as the card drawer does). */}
+      <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <ItemBadge item={item} wide={sim.wide} />
+        {/* Two large cards are wider than a phone's drawer; the back then goes under the front. */}
+        <div className="flex flex-wrap gap-3">
+          <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
+          <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
+        </div>
+        <NeedsYou item={item} sim={sim} onPick={() => setPicking(true)} />
+        {picking ? (
+          <CardPicker item={item} sim={sim} onDone={() => setPicking(false)} />
+        ) : (
+          <button type="button" onClick={() => setPicking(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
+            Wrong card? Find it
+          </button>
+        )}
+        <FixTools item={item} sim={sim} showKeys />
+        <HomeSelect
+          value={item.homeId}
+          homes={homes}
+          label="This card goes in"
+          onChange={(id) => sim.actions.moveHome(item.id, id)}
+        />
+        <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
+        <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
+          <QtyField item={item} sim={sim} onEnter={onClose} />
+          <NeonButton
+            variant="primary"
+            disabled={!item.match.cardId || item.stage !== "review"}
+            onClick={() => {
+              sim.actions.confirm(item.id);
+              onClose();
+            }}
+          >
+            Save this card
+          </NeonButton>
+        </div>
       </div>
     </div>
   );

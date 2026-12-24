@@ -567,7 +567,8 @@ describe("applyNameToAll — what one card costs (sizes APPLY_TO_ALL_PAGE_SIZE)"
     // change that moves them past the band must update both.
     const per = measured.tally.calls / APPLY_TO_ALL_PAGE_SIZE;
     expect(per).toBeGreaterThan(3);
-    expect(per).toBeLessThan(8);
+    // 8.5 measured: NEO-939's match-key row is one write a card.
+    expect(per).toBeLessThan(9);
     expect(measured.tally.writes).toBeLessThanOrEqual(3 * APPLY_TO_ALL_PAGE_SIZE);
     // calls + documents read + documents written, each once: far under ~900.
     expect(measured.tally.calls + measured.tally.reads + measured.tally.writes).toBeLessThan(900);

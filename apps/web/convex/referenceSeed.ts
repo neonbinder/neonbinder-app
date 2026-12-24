@@ -89,6 +89,29 @@ export const scanTableNumbers = internalQuery({
   },
 });
 
+/**
+ * Asks `read` for the numbers of `tables` in [first, end), a chunk at a time.
+ * The next chunk starts where the last one ended: chunks grow as tables are
+ * found, so stepping by the new size would leave numbers never probed.
+ */
+export async function scanInChunks(
+  tables: readonly string[],
+  first: number,
+  end: number,
+  read: (tables: string[], from: number, to: number) => Promise<Record<string, number>>,
+): Promise<Record<string, number>> {
+  const found: Record<string, number> = {};
+  let pending = [...tables];
+  let from = first;
+  while (from < end && pending.length > 0) {
+    const to = Math.min(end, from + scanChunk(pending.length));
+    Object.assign(found, await read(pending, from, to));
+    pending = pending.filter((t) => !(t in found));
+    from = to;
+  }
+  return found;
+}
+
 type Preflight = { tableNumbers: Record<string, number>; nonEmpty: Record<string, boolean> };
 
 export const preflight = internalAction({
@@ -104,16 +127,12 @@ export const preflight = internalAction({
     );
     const tableNumbers: Record<string, number> = { ...e.known };
     let pending = args.tables.filter((t) => !(t in tableNumbers));
-    const scan = async (from: number, to: number) => {
-      for (let at = from; at < to && pending.length > 0; at += scanChunk(pending.length)) {
-        const found: Record<string, number> = await ctx.runQuery(internal.referenceSeed.scanTableNumbers, {
-          tables: pending,
-          from: at,
-          to: Math.min(to, at + scanChunk(pending.length)),
-        });
-        Object.assign(tableNumbers, found);
-        pending = pending.filter((t) => !(t in tableNumbers));
-      }
+    const scan = async (first: number, end: number) => {
+      const found = await scanInChunks(pending, first, end, (tables, from, to) =>
+        ctx.runQuery(internal.referenceSeed.scanTableNumbers, { tables, from, to }),
+      );
+      Object.assign(tableNumbers, found);
+      pending = pending.filter((t) => !(t in tableNumbers));
     };
     // User tables first (the common case finds everything within a few
     // hundred numbers), then the low range, so a table that does not exist

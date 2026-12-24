@@ -19,6 +19,7 @@ import type { QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { requireSignedIn } from "./auth";
+import { intakeScopeTitle } from "./intakeRuns";
 import { collectionContainerKindValidator } from "./schema";
 
 /** No 0/O, 1/I/L: the code is read off a screen and typed by hand. */
@@ -78,6 +79,7 @@ const joinedRunValidator = v.object({
   jobId: v.string(),
   homeName: v.string(),
   homeKind: collectionContainerKindValidator,
+  // The run's set; on a wide run (NEO-939), its pick's title.
   variantName: v.optional(v.string()),
   // False once the run stops taking cards: the collector pressed done, or the
   // stream went idle and was closed. The script then asks for a new run.
@@ -109,7 +111,7 @@ export const joinIntakeRunByScannerCode = query({
       jobId: run.jobId,
       homeName: home.name,
       homeKind: home.kind,
-      variantName: variant?.value,
+      variantName: run.scope ? await intakeScopeTitle(ctx, run.scope) : variant?.value,
       collecting: job?.mode === "stream" && job.status === "collecting",
     };
   },
