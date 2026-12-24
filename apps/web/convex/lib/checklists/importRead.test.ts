@@ -155,6 +155,11 @@ describe("pieces of a checklist (NEO-941)", () => {
         "2 card lines in this piece sit under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).",
       );
     }
+    // One line reads in the singular.
+    const one = read(["FS-0\tA Guy\tNew York Mets", TEXT].join("\n"));
+    expect(pieceProblem(one.parsed, "next")).toBe(
+      "1 card line in this piece sits under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).",
+    );
     expect(pieceProblem(read(TEXT).parsed, "next")).toBeUndefined();
     expect(pieceProblem(read(TEXT).parsed, "last")).toBeUndefined();
   });

@@ -62,8 +62,26 @@ be more trusted than an uploaded checklist."
 
 1. Checklist: set_checklist_preview, then set_checklist_import.
    - Paste the text exactly as the source printed it: section headings, numbers,
-     names, teams. Never from memory, never completed or corrected by you. Text
-     over 50,000 characters cannot be passed here: leave the set for the admin.
+     names, teams. Never from memory, never completed or corrected by you.
+   - A checklist over 50,000 characters goes in pieces of whole sections, by
+     variant type or variant (never chunked at random), each call at most
+     50,000 characters. Each piece starts at its group or section heading (for
+     a table, repeat its column header line). Keep each piece to at least a
+     whole variant type: a piece of only a few lines can parse with the team
+     inside the player name. Merge a very small variant into its neighbour in
+     the same piece. Send the first piece with piece "first", then piece
+     "next" for each one after, and piece "last" for the final one, which
+     stores the checklist. Preview every piece with set_checklist_preview
+     (same piece) first and check its players and teams (sampleTeams must
+     show teams, not names with a team inside them); a next or last preview
+     also says what has been received. A piece never starts partway through a
+     section, and a section already sent is refused, so send each section
+     once. If an import stops partway (a refusal, or a call that never came
+     back), send the first piece again: it starts over. When it has finished,
+     check set_setup's checklistSectionCount and checklistCardCount against
+     the source; until then checklistUpload shows what has arrived. A single
+     section over 50,000 characters cannot be passed: leave the set for the
+     admin. Report every refusal.
    - set_checklist_preview writes nothing. Read the sections and counts, the
      skipped lines and the sample teams, and import only when canSave is true and
      the preview matches the source.
@@ -87,8 +105,13 @@ be more trusted than an uploaded checklist."
    - set_base_map links them and starts the Base's fetch: poll set_setup.
    - A Base the variant-type sync has already mapped (mapped is true in the
      options) is still yours to finish when a checklist was imported: the screen
-     skips Map Base there, so nothing else links the checklist's sections, and
-     those checklist cards would be dropped. Call set_base_map with only
+     skips Map Base there, so nothing else links the checklist's sections.
+     Linking them brings the checklist's names and teams to the Base's cards
+     (and, on a set no marketplace lists, its cards: the initial load). Jason,
+     2026-12-23: "checklists are only needed for initial load/teams. if there
+     are missing cards on BSC it will need to be a manual load". A card
+     BuySportsCards lacks is the admin's manual load, never one you add from a
+     checklist. Call set_base_map with only
      sectionKeys (the preselected ones, or the sections you judge the Base
      uses), and no handles or the handles marked current. It writes the sections
      and moves no marketplace link.

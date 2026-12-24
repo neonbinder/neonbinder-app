@@ -49,7 +49,7 @@ import {
   type ImportReadDeps,
   type PieceReceived,
 } from "./lib/checklists/importRead";
-import { MAX_CHECKLIST_ROWS, MAX_SECTIONS, sectionKeyOf } from "./lib/publishedChecklistSections";
+import { MAX_CHECKLIST_BYTES, MAX_CHECKLIST_ROWS, MAX_SECTIONS, sectionKeyOf } from "./lib/publishedChecklistSections";
 import { serverChecklistReaders } from "./lib/checklists/loadPdfjsServer";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
 
@@ -266,6 +266,18 @@ async function savePiece(
     return refuse(saveFailureMessage(new ConvexError(`A checklist can have at most ${MAX_CHECKLIST_ROWS} rows.`)));
   }
 
+  // The bytes too, planned the way `addSections` adds them up (an upper bound), so a piece that needs two
+  // `addSections` calls is refused whole instead of landing half of itself.
+  const batches = planChecklistBatches(read.parsed.sections);
+  const byteTotal = (received?.byteSize ?? 0) + batches.reduce((n, b) => n + b.byteSize, 0);
+  if (byteTotal > MAX_CHECKLIST_BYTES) {
+    return refuse(
+      saveFailureMessage(
+        new ConvexError(`This checklist is too large to store (over ${MAX_CHECKLIST_BYTES / (1024 * 1024)} MB).`),
+      ),
+    );
+  }
+
   try {
     let checklistId: Id<"publishedChecklists">;
     if (received) {
@@ -280,7 +292,7 @@ async function savePiece(
       }));
     }
     let counts = { sectionCount: sectionBase, rowCount: rowBase };
-    for (const batch of planChecklistBatches(read.parsed.sections)) {
+    for (const batch of batches) {
       const saved = await ctx.runMutation(api.publishedChecklists.addSections, {
         checklistId,
         firstOrdinal: sectionBase + batch.firstOrdinal,

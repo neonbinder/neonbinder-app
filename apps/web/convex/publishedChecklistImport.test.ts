@@ -11,6 +11,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { CHECKLIST_ALREADY_THERE } from "./publishedChecklists";
+import { MAX_CHECKLIST_BYTES } from "./lib/publishedChecklistSections";
 import { TEXT_TOO_BIG } from "./lib/checklists/pastedChecklistText";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
 import { STARTING_NAME_TAGS } from "../lib/cards/staff-code-tokens";
@@ -565,6 +566,26 @@ describe("a checklist sent in pieces", () => {
     expect(await sizes(t)).toEqual(before);
   });
 
+  test("a piece that would take the bytes past the checklist's limit is refused before anything is written", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    // The open upload says it already holds all but one byte of what one checklist may.
+    await t.run(async (ctx) => {
+      const [h] = await ctx.db.query("publishedChecklists").collect();
+      await ctx.db.patch(h._id, { byteSize: MAX_CHECKLIST_BYTES - 1 });
+    });
+    const before = await sizes(t);
+    for (const piece of ["next", "last"] as const) {
+      expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece })).toEqual({
+        ok: false,
+        message: "This checklist is too big to keep. Leave out the sections this set doesn't need, then upload it again.",
+      });
+    }
+    expect(await sizes(t)).toEqual(before);
+  });
+
   test("one read in flight per user applies to a piece, and the slot comes back", async () => {
     const t = newT();
     const f = await seedTree(t);
@@ -603,7 +624,7 @@ describe("a checklist sent in pieces", () => {
     expect(headless).toMatchObject({
       ok: true,
       received: { sectionCount: 1, rowCount: 2 },
-      preview: { canSave: false, problem: expect.stringContaining("1 card lines in this piece sit under no section heading") },
+      preview: { canSave: false, problem: expect.stringContaining("1 card line in this piece sits under no section heading") },
     });
     expect(await who.action(prev, { setId: f.set, text: PIECE_BASE })).not.toHaveProperty("received");
     // Another admin's preview of a next piece sees nothing received.

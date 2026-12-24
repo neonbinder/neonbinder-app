@@ -190,6 +190,21 @@ describe("the registry rows for the Set Up stages", () => {
     expect(Object.keys(toolByName("set_checklist_preview")!.inputSchema)).not.toContain("url");
   });
 
+  test("piece is one of first, next, last on the preview and the import, and optional (a whole checklist sends none)", () => {
+    const setId = "k1set0000000000000000000000000";
+    for (const name of ["set_checklist_preview", "set_checklist_import"]) {
+      const schema = z.object(toolByName(name)!.inputSchema);
+      for (const piece of ["first", "next", "last"]) {
+        expect(schema.safeParse({ setId, text: "x", piece }).success, `${name} ${piece}`).toBe(true);
+      }
+      expect(schema.safeParse({ setId, text: "x" }).success, name).toBe(true);
+      expect(schema.safeParse({ setId, text: "x", piece: "middle" }).success, name).toBe(false);
+    }
+    for (const name of STAGE_TOOLS.filter((n) => !n.startsWith("set_checklist_"))) {
+      expect(Object.keys(toolByName(name)!.inputSchema), name).not.toContain("piece");
+    }
+  });
+
   test("set_reconcile_preview is the dry run: a read row marked dryRun, with no way to turn it off", () => {
     const preview = toolByName("set_reconcile_preview")!;
     expect(preview.dryRun).toBe(true);
@@ -535,6 +550,47 @@ describe("the stage tools on the real functions", () => {
     });
   });
 
+  test("a checklist in pieces: each piece previewed, set_setup counts what arrived, the last stores it", async () => {
+    const t = newT();
+    const w = await seed(t);
+    const first = ["BASE SET", "1\tAna Test\tSan Diego Padres", "2\tBo Test\tSeattle Mariners"].join("\n");
+    const last = ["ACES", "A-1\tAna Test\tSan Diego Padres"].join("\n");
+
+    expect(
+      (await runTool(t, "set_checklist_preview", { setId: w.set, text: first, piece: "first" })).structured,
+    ).not.toHaveProperty("received");
+    expect(
+      (await runTool(t, "set_checklist_import", { setId: w.set, text: first, piece: "first" })).structured,
+    ).toMatchObject({ ok: true, sectionCount: 1, rowCount: 2, finished: false });
+    expect((await runTool(t, "set_setup", { setId: w.set })).structured).toMatchObject({
+      setup: { checklistStored: false, checklistUpload: { sectionCount: 1, cardCount: 2 } },
+    });
+    const setup = (await runTool(t, "set_setup", { setId: w.set })).structured.setup as Record<string, unknown>;
+    expect(setup).not.toHaveProperty("checklistSectionCount");
+
+    expect(
+      (await runTool(t, "set_checklist_preview", { setId: w.set, text: last, piece: "last" })).structured,
+    ).toMatchObject({ ok: true, received: { sectionCount: 1, rowCount: 2 }, preview: { canSave: true } });
+    expect(
+      (await runTool(t, "set_checklist_import", { setId: w.set, text: last, piece: "last" })).structured,
+    ).toMatchObject({ ok: true, sourceKind: "agentText", sectionCount: 2, rowCount: 3, finished: true });
+    const done = (await runTool(t, "set_setup", { setId: w.set })).structured.setup as Record<string, unknown>;
+    expect(done).toMatchObject({
+      checklistStored: true,
+      checklistSourceKind: "agentText",
+      checklistSectionCount: 2,
+      checklistCardCount: 3,
+    });
+    expect(done).not.toHaveProperty("checklistUpload");
+    // A whole checklist says it is finished too.
+    const whole = newT();
+    const w2 = await seed(whole);
+    expect((await runTool(whole, "set_checklist_import", { setId: w2.set, text: TEXT })).structured).toMatchObject({
+      ok: true,
+      finished: true,
+    });
+  });
+
   test("set_checklist_import wants exactly one of text and url", async () => {
     const t = newT();
     const w = await seed(t);
@@ -678,6 +734,25 @@ describe("the guide covers every Set Up stage before Build", () => {
     ].map((heading) => guide.indexOf(heading));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  test("a long checklist goes in pieces of whole variant types, and a missing card is the admin's manual load", () => {
+    expect(guide).toMatch(/pieces of whole sections, by variant type or variant \(never chunked at random\)/);
+    expect(guide).toContain('piece "first"');
+    expect(guide).toContain('piece "next"');
+    expect(guide).toContain('piece "last"');
+    expect(guide).toMatch(/at least a whole variant type/);
+    expect(guide).toMatch(/Merge a very small variant into its neighbour in the same piece/);
+    expect(guide).toMatch(/team inside the player name/);
+    expect(guide).toMatch(/Preview every piece/);
+    expect(guide).toMatch(/send the first piece again: it starts over/);
+    expect(guide).toContain("checklistSectionCount");
+    expect(guide).toContain("checklistUpload");
+    expect(guide).not.toMatch(/cards would be dropped/);
+    expect(guide).toContain(
+      "checklists are only needed for initial load/teams. if there are missing cards on BSC it will need to be a manual load",
+    );
+    expect(guide).toMatch(/A card BuySportsCards lacks is the admin's manual load, never one you add from a checklist/);
   });
 
   test("J3 is quoted as Jason said it, and BSC/SL win on membership, names and teams", () => {

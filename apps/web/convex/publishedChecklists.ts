@@ -648,6 +648,7 @@ export const ownAgentUpload = internalQuery({
       checklistId: v.id("publishedChecklists"),
       sectionCount: v.number(),
       rowCount: v.number(),
+      byteSize: v.number(),
     }),
   ),
   handler: async (ctx, args) => {
@@ -661,7 +662,7 @@ export const ownAgentUpload = internalQuery({
       (header) => header.createdByUserId === args.userId && header.sourceKind === "agentText",
     );
     if (!own) return null;
-    return { checklistId: own._id, sectionCount: own.sectionCount, rowCount: own.rowCount };
+    return { checklistId: own._id, sectionCount: own.sectionCount, rowCount: own.rowCount, byteSize: own.byteSize };
   },
 });
 

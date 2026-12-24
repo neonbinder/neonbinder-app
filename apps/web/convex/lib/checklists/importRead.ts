@@ -63,7 +63,7 @@ export type ImportReadDeps = {
 export type ImportPiece = "first" | "next" | "last";
 
 /** What an open piece upload holds so far (`publishedChecklists.ownAgentUpload`). */
-export type PieceReceived = { sectionCount: number; rowCount: number };
+export type PieceReceived = { sectionCount: number; rowCount: number; byteSize: number };
 
 /**
  * A `next` or `last` piece must start at a section heading: the parser marks
@@ -75,7 +75,8 @@ export function pieceProblem(parsed: ChecklistSections, piece: ImportPiece): str
   if (piece === "first") return undefined;
   const headless = parsed.skipped.filter((s) => s.reason === NOT_IN_A_SECTION).length;
   if (headless === 0) return undefined;
-  return `${headless} card lines in this piece sit under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).`;
+  const lines = headless === 1 ? "1 card line in this piece sits" : `${headless} card lines in this piece sit`;
+  return `${lines} under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).`;
 }
 
 /** A paste. Its invisible characters are removed; refused before it is parsed when it is blank or too big. */

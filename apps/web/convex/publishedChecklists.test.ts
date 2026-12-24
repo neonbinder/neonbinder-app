@@ -1428,13 +1428,17 @@ describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
 
     // `start` retires the caller's own earlier one, so only the agent's remains.
     const id = await begin(t, f.set, ADMIN, "agentText");
-    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 0, rowCount: 0 });
+    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 0, rowCount: 0, byteSize: 0 });
     await t.withIdentity(ADMIN).mutation(api.publishedChecklists.addSections, {
       checklistId: id,
       firstOrdinal: 0,
       sections: [{ name: "Base", rows: rows(3) }],
     });
-    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 1, rowCount: 3 });
+    const held = await own(ADMIN.subject);
+    expect(held).toEqual({ checklistId: id, sectionCount: 1, rowCount: 3, byteSize: expect.any(Number) });
+    // The header's stored byte total, the same one `addSections` adds up against the checklist's limit.
+    expect(held?.byteSize).toBeGreaterThan(0);
+    expect(held?.byteSize).toBe((await headers(t)).find((h) => h._id === id)?.byteSize);
 
     // Not another admin's, not another set's, and not one that has finished.
     expect(await own(ADMIN_B.subject)).toBeNull();
