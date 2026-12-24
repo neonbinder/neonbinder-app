@@ -546,7 +546,10 @@ beforeEach(() => {
   mocks.setCommon.mockReset().mockResolvedValue({ undo: mocks.undoCommon });
   mocks.undoCommon.mockReset().mockResolvedValue(undefined);
   notify.mockClear();
-  mocks.oneOff.mockReset().mockResolvedValue([]);
+  // NEO-939: a wide run's Review reads the card's versions; none unless a test says.
+  mocks.oneOff.mockReset().mockImplementation(async (ref: string) =>
+    ref === "intakeRuns.intakeVersionChoices" ? { versions: [], tiedSets: [], truncated: false } : [],
+  );
   mocks.oneOffReady.current = true;
 });
 afterEach(() => {
@@ -7739,6 +7742,243 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
       else fireEvent.change(picker, { target: { value: "gold" } });
       fireEvent.keyDown(picker, { key: "Enter" });
       expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1" }));
+    });
+  });
+
+  describe("the Version box on every card in Review", () => {
+    const gold = { ...card(1), _id: "card1g" };
+    const list = [
+      { versionId: "list1", label: "Acme Base", cards: [card(1)] },
+      { versionId: "list2", label: "Acme Gold", cards: [gold] },
+    ];
+    const byUser = () => rowOf(1, { byUser: true, versionBand: undefined, reason: "byUser", bulkGroup: undefined });
+    const cards = [
+      ["Matched", () => rowOf(1)],
+      ["Likely Base", () => likely(1)],
+      ["Check this", () => checkThis(1)],
+      ["the collector picked", byUser],
+    ] as const;
+    const pick = () => mocks.mutation("intakeRuns.pickIntakeCard");
+    const openBox = async (row: ReturnType<typeof rowOf>, choices: unknown = versions(list)) => {
+      answerVersions(choices);
+      const view = show([row]);
+      fireEvent.click(button("Review #1 Player 1"));
+      const picker = (await screen.findByRole("combobox", { name: "Version" })) as HTMLInputElement;
+      return { picker, view };
+    };
+    const openList = async (picker: HTMLInputElement) => {
+      act(() => picker.focus());
+      return await screen.findByRole("option", { name: "Acme Base" });
+    };
+
+    it.each(cards)("shows the current version, marked in the list, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      await waitFor(() => expect(picker.value).toBe("Acme Base"));
+      const current = await openList(picker);
+      expect(current.textContent).toBe("\u2713Acme Base");
+      expect(current.getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByRole("option", { name: "Acme Gold" }).textContent).toBe("Acme Gold");
+      fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Gold" }));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1g" }));
+    });
+
+    it.each(cards.filter(([is]) => is !== "Check this"))("changes nothing when the current version is picked, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      fireEvent.mouseDown(await openList(picker));
+      fireEvent.keyDown(picker, { key: "ArrowDown" });
+      fireEvent.keyDown(picker, { key: "ArrowUp" });
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      expect(picker.value).toBe("Acme Base");
+      expect(screen.getByRole("dialog")).toBeDefined();
+    });
+
+    it("takes the version NB guessed as the collector's own pick on a Check this card", async () => {
+      const { picker } = await openBox(checkThis(1));
+      fireEvent.mouseDown(await openList(picker));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1" }));
+    });
+
+    it.each(cards)("never picks with an untouched Enter, on a card that is %s", async (_, row) => {
+      const { picker } = await openBox(row());
+      await openList(picker);
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      expect(screen.getByRole("listbox")).toBeDefined();
+    });
+
+    it("asks nothing when the current version holds two cards", async () => {
+      const two = [card(1), { ...card(1), _id: "card1b", variation: "Sliding" }];
+      const { picker } = await openBox(rowOf(1), versions([{ versionId: "list1", label: "Acme Base", cards: two }]));
+      fireEvent.mouseDown(await openList(picker));
+      expect(screen.queryByText("Which card in Acme Base?")).toBeNull();
+      expect(pick()).not.toHaveBeenCalled();
+    });
+
+    it("asks which card, then lets the question go with the answer", async () => {
+      const two = [gold, { ...gold, _id: "card1gs", variation: "Sliding" }];
+      const { picker } = await openBox(byUser(), versions([list[0], { versionId: "list2", label: "Acme Gold", cards: two }]));
+      await openList(picker);
+      fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Gold" }));
+      expect(screen.getByText("Which card in Acme Gold?")).toBeDefined();
+      expect(pick()).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "#1 Player 1 (Sliding)" }));
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ cardId: "card1gs" }));
+      expect(screen.queryByText("Which card in Acme Gold?")).toBeNull();
+    });
+
+    it("puts the current version back when the box is left part-typed", async () => {
+      const { picker } = await openBox(rowOf(1));
+      await openList(picker);
+      fireEvent.change(picker, { target: { value: "gol" } });
+      expect(picker.value).toBe("gol");
+      act(() => picker.blur());
+      expect(picker.value).toBe("Acme Base");
+      expect(pick()).not.toHaveBeenCalled();
+    });
+
+    it("names the checklist of a card that is none of the listed versions", async () => {
+      const { picker } = await openBox(rowOf(1, { byUser: true, versionBand: undefined, checklistId: "other", cardTitle: "1999 Other Set" }));
+      await waitFor(() => expect(picker.value).toBe("1999 Other Set"));
+    });
+
+    it("names tied sets only on a card still to be checked", async () => {
+      const tied = { ...versions(list), tiedSets: [{ setId: "set1", title: "Acme" }] };
+      await openBox(byUser(), tied);
+      expect(screen.queryByText("It could be in: Acme.")).toBeNull();
+    });
+
+    it("keeps the tied sets on a Check this card", async () => {
+      await openBox(checkThis(1), { ...versions(list), tiedSets: [{ setId: "set1", title: "Acme" }] });
+      expect(await screen.findByText("It could be in: Acme.")).toBeDefined();
+    });
+
+    it("leaves a card with no versions as it was", async () => {
+      answerVersions(versions([]));
+      show([byUser()]);
+      fireEvent.click(button("Review #1 Player 1"));
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull());
+    });
+
+    it("shows none, and reads none, on a single checklist", () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [rowOf(1, { versionBand: undefined, checklistId: undefined, cardTitle: undefined })];
+      render(<Tab runId={runId} />);
+      fireEvent.click(button("Review #1 Player 1"));
+      expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+      expect(mocks.oneOff).not.toHaveBeenCalledWith("intakeRuns.intakeVersionChoices", expect.anything());
+    });
+  });
+
+  describe("a serial number that looks wrong", () => {
+    const HIGHER = "120/99 is higher than its print run. Check the card.";
+    const ODD = "That doesn't look like a serial number. Check the card.";
+    const field = (scope: HTMLElement = document.body) =>
+      within(scope).getByRole("textbox", { name: "Serial number, #1 Player 1" }) as HTMLInputElement;
+    const tile = () => button("Save #1 Player 1").closest("article")!;
+    const said = (input: HTMLInputElement) =>
+      describedByIds(input).map((id) => document.getElementById(id)!.textContent);
+    const tick = () => act(() => new Promise<void>((done) => setTimeout(done, 5)));
+    const write = () => mocks.mutation("intakeRuns.setIntakeMatchSerial");
+    // The row here never takes the write, so it stays on its way and the typed text stays up.
+    beforeEach(() => {
+      write().mockReturnValue(new Promise(() => {}));
+    });
+    const single = (rows: ReturnType<typeof rowOf>[]) => {
+      const runId = freshRunId();
+      setRun(runId, { images: rows.flatMap((r) => [photo(r.frontIndex), photo(r.backIndex)]), homeKind: "binder" });
+      mocks.data.pairs = rows.map((r) => ({ frontIndex: r.frontIndex, backIndex: r.backIndex }));
+      mocks.data.matches = rows.map((r) => ({ ...r, versionBand: undefined, checklistId: undefined, cardTitle: undefined }));
+      render(<Tab runId={runId} />);
+    };
+
+    it.each([
+      ["a wide pick", show],
+      ["one checklist", single],
+    ])("is judged when the field is left, not as it is typed, and said politely: %s", async (_, start) => {
+      start([rowOf(1)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      act(() => field().blur());
+      const line = await screen.findByText(HIGHER);
+      expect(line.getAttribute("aria-live")).toBe("polite");
+      expect(line.className).toContain("text-notice-warn-ink");
+      expect(said(field())).toEqual([HIGHER, "Enter saves and moves to the next card."]);
+      expect(field().getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it("goes as soon as the value is fine, and waits for the field to be left again", async () => {
+      show([rowOf(1, { serialNumber: "0/99" })]);
+      expect(screen.getByText(ODD)).toBeDefined();
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "1/99" } });
+      expect(screen.queryByText(ODD)).toBeNull();
+      expect(said(field())).toEqual(["Enter saves and moves to the next card."]);
+      fireEvent.change(field(), { target: { value: "1/9x" } });
+      await tick();
+      expect(screen.queryByText(ODD)).toBeNull();
+      act(() => field().blur());
+      expect(await screen.findByText(ODD)).toBeDefined();
+    });
+
+    it("waits for the click that left the field to land", async () => {
+      show([rowOf(1)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.pointerDown(button("Review #1 Player 1"));
+      act(() => field().blur());
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      fireEvent.pointerUp(button("Review #1 Player 1"));
+      expect(await screen.findByText(HIGHER)).toBeDefined();
+    });
+
+    it("is shown for a value NB read, on the tile and in Review, and follows the value typed there", async () => {
+      show([rowOf(1, { serialNumber: "120/99" })]);
+      expect(within(tile()).getByText(HIGHER)).toBeDefined();
+      fireEvent.click(button("Review #1 Player 1"));
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByText(HIGHER)).toBeDefined();
+      act(() => field(drawer).focus());
+      fireEvent.change(field(drawer), { target: { value: "1200/99" } });
+      await tick();
+      // Still odd: both say what they said, and neither judges the keystroke.
+      expect(screen.getAllByText(HIGHER)).toHaveLength(2);
+      fireEvent.change(field(drawer), { target: { value: "12/99" } });
+      expect(screen.queryByText(HIGHER)).toBeNull();
+    });
+
+    it("says nothing when the value NB read arrives fine", () => {
+      show([rowOf(1, { serialNumber: "12/99" })]);
+      expect(screen.queryByText(/Check the card\./)).toBeNull();
+    });
+
+    it("keeps focus, and the card still saves from its button and from Enter", async () => {
+      show([rowOf(1), rowOf(2)]);
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.keyDown(field(), { key: "Enter" });
+      expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair1", serialNumber: "120/99" }));
+      await tick();
+      expect(pageApi.notify).not.toHaveBeenCalled();
+    });
+
+    it("saves a card whose serial looks wrong from Save", () => {
+      show([rowOf(1, { serialNumber: "120/99" })]);
+      fireEvent.click(button("Save #1 Player 1"));
+      expect(save()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", quantity: 1 }));
+    });
+
+    it("saves it in bulk too", () => {
+      show([rowOf(1, { serialNumber: "120/99" }), rowOf(2, { serialNumber: "nope" })]);
+      expect(screen.getByText(HIGHER)).toBeDefined();
+      expect(screen.getByText(ODD)).toBeDefined();
+      fireEvent.click(button("Save 2 matched"));
+      expect(save()).toHaveBeenCalledTimes(2);
     });
   });
 

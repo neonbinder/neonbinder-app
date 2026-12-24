@@ -4570,22 +4570,20 @@ function Drawer({
           <EditLine jobId={run.jobId} image={images[1]} label={`the back of ${cardLabel(row.card)}`} />
         </div>
         <Prompts row={row} wide={wide} actions={actions} onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())} />
-        {checking && (
-          <>
-            <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />
-            {/* A card nothing was found for has no versions to offer. */}
-            {row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
-              <DrawerVersions
-                key={row.pairId}
-                runId={run._id}
-                row={row}
-                onPickCard={(cardId) => {
-                  actions.pick(row, cardId);
-                  toTitle();
-                }}
-              />
-            )}
-          </>
+        {checking && <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />}
+        {/* NEO-939: every waiting card of a wide pick, so a wrong one can be put right.
+            A card nothing was found for has no versions to offer. */}
+        {wide && row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
+          <DrawerVersions
+            key={row.pairId}
+            runId={run._id}
+            row={row}
+            checking={checking}
+            onPickCard={(cardId) => {
+              actions.pick(row, cardId);
+              toTitle();
+            }}
+          />
         )}
         {searching ? (
           <CardSearch

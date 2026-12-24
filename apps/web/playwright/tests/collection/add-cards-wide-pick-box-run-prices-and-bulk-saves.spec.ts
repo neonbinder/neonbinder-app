@@ -245,7 +245,16 @@ test(
       await expect(waiting.getByRole("textbox", { name: `Price, ${label(abe)}`, exact: true })).toHaveValue("0.75");
 
       // --- The serial number, corrected by hand ------------------------------------------------------------
+      // A number that can't be right is said, and is still the collector's to keep.
+      const odd = calTile.getByText("120/99 is higher than its print run. Check the card.", { exact: true });
+      await serial(cal).fill("120/99");
+      await page.keyboard.press("Tab");
+      await expect(odd).toBeVisible();
+      await expect(serial(cal)).toHaveAccessibleDescription(/higher than its print run/);
+      await expect(calTile.getByRole("button", { name: /^Save #/ })).toBeEnabled();
+      await expectAccessible(page, { within: calTile, label: "Add cards, a serial number that looks wrong" });
       await serial(cal).fill("58/99");
+      await expect(odd).toHaveCount(0);
       await page.keyboard.press("Tab");
       await expect(serial(cal)).toHaveValue("58/99");
       // This page holds the typed text either way, and saving would send it: only a second
@@ -294,7 +303,8 @@ test(
       await versions.getByRole("option", { name: new RegExp(`\\b${GOLD}$`) }).click();
       await expect(review.getByText("You picked", { exact: true })).toBeVisible();
       await expect(review.getByText(goldName, { exact: true })).toBeVisible();
-      await expect(version).toHaveCount(0);
+      // The box stays, on the version just picked, so a wrong click can be put right.
+      await expect(version).toHaveValue(new RegExp(`\\b${GOLD}$`));
       await review.getByRole("button", { name: "Save this card", exact: true }).click();
       copiesLeft.set("4", gold);
       await expect(review).toBeHidden();

@@ -1,9 +1,10 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { writeErrorMessage } from "../data/store";
+import { SerialWarning, useSerialJudge, type SerialJudge } from "./serialWarning";
 import { RING } from "./ui";
 
 /** NEO-939 — a card's serial number on the intake screen ("12/99"). */
@@ -35,6 +36,8 @@ export interface Serials {
   refused: (pairId: Id<"placeholderPairs">) => string | undefined;
   /** Drop what was typed. */
   drop: (pairId: Id<"placeholderPairs">) => void;
+  /** Whether a value looks odd; one for the run, so a card's tile and drawer say the same. */
+  judge: SerialJudge;
 }
 
 /** One run's typed serials, held above the tiles so a card that moves keeps its text. */
@@ -45,6 +48,7 @@ export function useSerials(runId: Id<"intakeRuns">, fail: (message: string) => v
   const [refusals, setRefusals] = useState<Record<string, string>>({});
   /** The value on its way, per pair: Enter and the blur it causes send it once. */
   const sending = useRef(new Map<string, string>());
+  const judge = useSerialJudge();
   const allow = (pairId: string) =>
     setRefusals((now) => {
       if (!(pairId in now)) return now;
@@ -58,11 +62,13 @@ export function useSerials(runId: Id<"intakeRuns">, fail: (message: string) => v
     setDrafts(Object.fromEntries(typed.current));
   };
   return {
+    judge,
     shown: (row) => drafts[row.pairId] ?? row.serialNumber ?? "",
     typed: (pairId) => typed.current.get(pairId)?.trim(),
     refused: (pairId) => refusals[pairId],
     change: (pairId, value) => {
       allow(pairId);
+      judge.change(pairId, value);
       put(pairId, value);
     },
     drop: (pairId) => {
@@ -111,6 +117,13 @@ export function SerialField({
   const value = serials.shown(row);
   const refused = serials.refused(row.pairId);
   const waiting = reading && value === "";
+  const odd = serials.judge.warning(row.pairId, value);
+  const focused = useRef(false);
+  // A field that goes while it has focus (its card saved, the drawer shut) gets no blur.
+  const leaveIfFocused = useEffectEvent(() => {
+    if (focused.current) serials.judge.leave();
+  });
+  useEffect(() => () => leaveIfFocused(), []);
   return (
     <div className="flex flex-wrap items-center gap-1 text-sm">
       <label htmlFor={id} className="whitespace-nowrap text-ink-3">
@@ -125,7 +138,15 @@ export function SerialField({
         placeholder={waiting ? "Reading…" : undefined}
         autoComplete="off"
         onChange={(e) => serials.change(row.pairId, e.target.value)}
-        onBlur={() => serials.keep(row.pairId, label)}
+        onFocus={() => {
+          focused.current = true;
+          serials.judge.arrive(row.pairId, value);
+        }}
+        onBlur={() => {
+          focused.current = false;
+          serials.judge.leave();
+          serials.keep(row.pairId, label);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -139,7 +160,9 @@ export function SerialField({
         }}
         className={`w-24 rounded-md border border-field-rule bg-field px-2 py-1 tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 aria-invalid:border-neon-pink-text ${RING}`}
         aria-invalid={refused ? true : undefined}
-        aria-describedby={[refused ? `${id}-refused` : null, `${id}-hint`, waiting ? `${id}-reading` : null].filter(Boolean).join(" ")}
+        aria-describedby={[refused ? `${id}-refused` : null, odd ? `${id}-odd` : null, `${id}-hint`, waiting ? `${id}-reading` : null]
+          .filter(Boolean)
+          .join(" ")}
         aria-keyshortcuts="Enter"
       />
       <span id={`${id}-hint`} className="sr-only">
@@ -155,6 +178,7 @@ export function SerialField({
           {refused}
         </span>
       )}
+      <SerialWarning id={`${id}-odd`} text={odd} />
     </div>
   );
 }

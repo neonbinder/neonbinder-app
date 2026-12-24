@@ -30,6 +30,7 @@ import {
 } from "./sim";
 import type { PhotoEdit } from "@/lib/photo-edit/geometry";
 import { priceProblem } from "./realLanes";
+import { SerialWarning, useSerialJudge } from "./serialWarning";
 
 /**
  * NEO-369 — the pieces of the demo's Add cards tab (`./AddCardsTab`): scans,
@@ -889,6 +890,8 @@ export function DetailsFields({
   const field = `rounded-md border border-field-rule bg-field px-2 py-1 text-sm text-ink ${RING}`;
   const grid = dense ? "grid grid-cols-2 gap-2" : "grid gap-3 sm:grid-cols-3";
   const g = value.grading;
+  const judge = useSerialJudge();
+  const odd = judge.warning("serial", value.serial);
   return (
     <div className={grid}>
       <label className="flex flex-col gap-1 text-xs text-ink-3">
@@ -924,10 +927,25 @@ export function DetailsFields({
           </label>
         </>
       )}
-      <label className="flex flex-col gap-1 text-xs text-ink-3">
-        Serial #
-        <Input bare className={field} placeholder="23/50" value={value.serial} onChange={(e) => onChange({ serial: e.target.value })} />
-      </label>
+      <div className="flex flex-col gap-1">
+        <label className="flex flex-col gap-1 text-xs text-ink-3">
+          Serial #
+          <Input
+            bare
+            className={field}
+            placeholder="23/50"
+            value={value.serial}
+            aria-describedby={odd ? `${id}-odd` : undefined}
+            onFocus={() => judge.arrive("serial", value.serial)}
+            onBlur={() => judge.leave()}
+            onChange={(e) => {
+              judge.change("serial", e.target.value);
+              onChange({ serial: e.target.value });
+            }}
+          />
+        </label>
+        <SerialWarning id={`${id}-odd`} text={odd} />
+      </div>
       <label className="flex flex-col gap-1 text-xs text-ink-3">
         Cost
         <Input bare

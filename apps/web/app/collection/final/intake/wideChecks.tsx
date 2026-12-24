@@ -178,6 +178,7 @@ function VersionPicker({
   failed,
   onRetry,
   guardEnter = false,
+  current,
   onPick,
 }: {
   label: string;
@@ -192,12 +193,15 @@ function VersionPicker({
    * typed, never the one the list opened on: it is a pick they haven't made.
    */
   guardEnter?: boolean;
+  /** The version the card is on: shown in the box, and marked in the list. */
+  current?: { id: string | undefined; label: string };
   onPick: (version: Version) => void;
 }) {
-  const [typed, setTyped] = useState("");
+  /** null: nothing typed, so the box shows the current version. */
+  const [typed, setTyped] = useState<string | null>(null);
   const [moved, setMoved] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const needle = typed.trim().toLowerCase();
+  const needle = (typed ?? "").trim().toLowerCase();
   const items = (versions ?? []).filter((v) => v.label.toLowerCase().includes(needle));
   const engaged = moved || needle !== "";
   const hintId = useId();
@@ -215,7 +219,7 @@ function VersionPicker({
       <Autocomplete<Version>
         label={label}
         placeholder="Type to narrow the list"
-        query={typed}
+        query={typed ?? current?.label ?? ""}
         onQueryChange={(next) => {
           setTyped(next);
           setMoved(false);
@@ -224,9 +228,13 @@ function VersionPicker({
         getKey={(v) => v.versionId}
         getLabel={(v) => v.label}
         onSelect={(v) => {
-          setTyped("");
+          setTyped(null);
           onPick(v);
         }}
+        selectedKey={current?.id}
+        // Typing replaces the version shown, and leaving puts it back.
+        selectOnFocus={!!current}
+        onDismiss={current ? () => setTyped(null) : undefined}
         holdEnter={guardEnter ? () => !engaged : undefined}
         describedBy={guardEnter ? hintId : undefined}
         loading={versions === undefined && !failed}
@@ -272,26 +280,38 @@ const TRUNCATED_LINE = "This set has more versions than fit here.";
 export function DrawerVersions({
   runId,
   row,
+  checking,
   onPickCard,
 }: {
   runId: Id<"intakeRuns">;
   row: IntakeMatchRow;
+  /**
+   * Still to be checked: a tie's sets are named, and picking the version NB
+   * already guessed confirms it. On any other card that pick changes nothing.
+   */
+  checking: boolean;
   onPickCard: (cardId: Id<"cardChecklist">) => void;
 }) {
   const { choices, failed, retry } = useVersionChoices(runId, row.pairId, true);
   // A new object each pick, so picking the same version again moves focus again.
-  const [chosen, setChosen] = useState<{ version: Version } | null>(null);
+  const [chosen, setChosen] = useState<{ version: Version; from: IntakeMatchRow["cardId"] } | null>(null);
+  // The card changed some other way: that question is over.
+  if (chosen && chosen.from !== row.cardId) setChosen(null);
   const firstCard = useRef<HTMLButtonElement>(null);
   const questionId = useId();
   useEffect(() => {
     if (chosen) firstCard.current?.focus();
   }, [chosen]);
   if (choices === null) return null;
-  if (choices && choices.versions.length === 0 && choices.tiedSets.length === 0) return null;
+  const ties = checking ? (choices?.tiedSets ?? []) : [];
+  if (choices && choices.versions.length === 0 && ties.length === 0) return null;
+  // The card's own checklist is its version. One that isn't listed (found by
+  // hand, elsewhere) reads as its checklist's title.
+  const onNow = choices ? (choices.versions.find((v) => v.versionId === row.checklistId)?.label ?? row.cardTitle ?? "") : "";
   return (
     <div className="space-y-2">
-      {choices && choices.tiedSets.length > 0 && (
-        <p className="m-0 text-sm text-ink-2">It could be in: {choices.tiedSets.map((s) => s.title).join(", ")}.</p>
+      {ties.length > 0 && (
+        <p className="m-0 text-sm text-ink-2">It could be in: {ties.map((s) => s.title).join(", ")}.</p>
       )}
       {(!choices || choices.versions.length > 0) && (
         <div>
@@ -305,10 +325,13 @@ export function DrawerVersions({
             failed={failed}
             onRetry={retry}
             guardEnter
+            current={{ id: row.checklistId, label: onNow }}
             onPick={(version) => {
+              setChosen(null);
+              if (version.versionId === row.checklistId && !checking) return;
               // One card of that version: that's the answer. Two or more: ask which.
               if (version.cards.length === 1) onPickCard(version.cards[0]._id);
-              else setChosen({ version });
+              else setChosen({ version, from: row.cardId });
             }}
           />
         </div>
@@ -324,7 +347,10 @@ export function DrawerVersions({
               variant="secondary"
               outline
               className={BUTTON}
-              onClick={() => onPickCard(card._id)}
+              onClick={() => {
+                setChosen(null);
+                onPickCard(card._id);
+              }}
             >
               {cardLabel(card)}
             </NeonButton>

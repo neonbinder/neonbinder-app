@@ -4,12 +4,12 @@
  * card to turn and crop; the tiles draw the same edit over the drawn face.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
-import type { Item } from "./sim";
-import { BandBadge, demoScanUrl, HomeSelect, ItemBadge, StageBadge } from "./ui";
+import type { Details, Item } from "./sim";
+import { BandBadge, demoScanUrl, DetailsFields, HomeSelect, ItemBadge, StageBadge } from "./ui";
 
 const svgOf = (url: string | undefined) => {
   expect(url?.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
@@ -120,5 +120,37 @@ describe("BandBadge (NEO-939)", () => {
     expect(textOf(<ItemBadge item={waiting} wide={false} />)).toBe("Matched 95%");
     cleanup();
     expect(textOf(<ItemBadge item={waiting} wide />)).toBe("Likely Base");
+  });
+});
+
+describe("DetailsFields' serial number (NEO-939)", () => {
+  const details = { condition: "Near Mint", grading: null, serial: "", costCents: null } as unknown as Details;
+  const HIGHER = "120/99 is higher than its print run. Check the card.";
+
+  it("warns once the field is left, and drops the warning when the value is fine", async () => {
+    let value = details;
+    const field = () => (
+      <DetailsFields
+        kind="binder"
+        value={value}
+        onChange={(patch) => {
+          value = { ...value, ...patch };
+          view.rerender(field());
+        }}
+      />
+    );
+    const view = render(field());
+    const serial = screen.getByRole("textbox", { name: "Serial #" });
+    fireEvent.focus(serial);
+    fireEvent.change(serial, { target: { value: "120/99" } });
+    expect(screen.queryByText(HIGHER)).toBeNull();
+    fireEvent.blur(serial);
+    const line = await screen.findByText(HIGHER);
+    expect(serial.getAttribute("aria-describedby")).toBe(line.id);
+    expect(serial.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.focus(serial);
+    fireEvent.change(serial, { target: { value: "12/99" } });
+    expect(screen.queryByText(HIGHER)).toBeNull();
+    expect(serial.getAttribute("aria-describedby")).toBeNull();
   });
 });

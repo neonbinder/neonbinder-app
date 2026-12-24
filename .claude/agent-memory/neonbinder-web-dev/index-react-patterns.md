@@ -82,3 +82,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Binder setting touches four places](reference_binder_setting_touches_four_places.md) — settings key lists in convexStore (x2), store.ts demoOps, MyBindersTab words; ShelfBinder lives in shelf-model.ts
 - [Side view outside the side pages](pattern_reuse_a_side_screen_outside_the_side_pages.md) — providers + PageHost; ParamLink ?tab= redirect; side follows an in-view pick (NEO-931)
 - [Hand-built convex mock needs a stable useConvex client](reference_hand_built_convex_mock_needs_a_stable_useconvex_client.md) — return one client object, or effects keyed on it refire every render
+- [A line shown on blur eats the click](reference_line_shown_on_blur_eats_the_click.md) — apply judge-on-leave results after pointerup; share edit state between tile and drawer
