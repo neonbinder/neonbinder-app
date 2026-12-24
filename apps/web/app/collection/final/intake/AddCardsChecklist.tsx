@@ -29,12 +29,8 @@ import { ScopedRows } from "../ScopedRows";
  * Its heading reads "Checklist, <title>", which names the region, so it is never
  * named like the set's own checklist on the Checklists tab.
  *
- * A long set scrolls inside its own box, so it never buries what is above or
- * below it. The box is capped at 70vh but never under 24rem, so at 200-400%
- * zoom or on a short landscape phone it is still a usable window (WCAG
- * 1.4.4/1.4.10), and it does not trap wheel or touch scroll at its edge
- * (no `overscroll-contain`). The box's padding leaves room for the sheet's offset shadow and
- * focus ring.
+ * It is the page's last block and scrolls with the page: no height cap and no
+ * scroll box of its own (NEO-965).
  *
  * The set's id is read off the checklist's cards (the picker holds the variant,
  * not its set); until they load, or if there are none, the id is empty, which
@@ -76,10 +72,10 @@ export default function AddCardsChecklist({
 }
 
 /**
- * What a list below the lanes needs to work on the run's home, and the box it
- * scrolls in: the quantity fields' box on the inventory, the page's scope on
- * the collection (see above), and the row actions under it. NEO-939: the
- * wide-pick panel (`./WidePickChecklist`) sits in the same one.
+ * What a list below the lanes needs to work on the run's home: the quantity
+ * fields' box on the inventory, the page's scope on the collection (see above),
+ * and the row actions under it. NEO-939: the wide-pick panel
+ * (`./WidePickChecklist`) sits in the same one, and scrolls with the page too.
  */
 export function RunRows({
   side,
@@ -95,11 +91,7 @@ export function RunRows({
   const binder = side === "collection" ? homeId : null;
   const rows = (
     <ScopedRows containers={containers} openCard={openCard} run={run}>
-      {(actions) => (
-        <div data-run-scroll="" className="-mx-2 max-h-[max(24rem,70vh)] overflow-y-auto p-2">
-          {children(actions)}
-        </div>
-      )}
+      {(actions) => children(actions)}
     </ScopedRows>
   );
   // The inventory's quantity rows count a target box (`QuickEntry`): the run's

@@ -41,7 +41,7 @@ export const SAVED_PAGE = 50;
 /** Cards whose lines are watched live at once: the ones the collector was last at. */
 export const WATCHED_CARDS = 30;
 
-/** How far below (or above) the panel's scroll box a section starts loading. */
+/** How far below (or above) the screen a section starts loading. */
 const NEAR_MARGIN = "400px 0px";
 
 type PanelCard = FunctionReturnType<typeof api.intakeChecklistPanel.savedRunCards>["page"][number];
@@ -269,7 +269,7 @@ function watchRows(rows: readonly PanelRow[], touch: (cardId: string) => void) {
   return { onFocusCapture: at, onPointerDownCapture: at, onClickCapture: at };
 }
 
-/** True once the element has come near the panel's scroll box; then it stays true. */
+/** True once the element has come near the screen; then it stays true. */
 function useNear(): [boolean, (el: Element) => (() => void) | undefined] {
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   const watch = useCallback((el: Element) => {
@@ -280,7 +280,7 @@ function useNear(): [boolean, (el: Element) => (() => void) | undefined] {
         setNear(true);
         observer.disconnect();
       },
-      { root: el.closest("[data-run-scroll]"), rootMargin: NEAR_MARGIN },
+      { rootMargin: NEAR_MARGIN },
     );
     observer.observe(el);
     return () => observer.disconnect();
