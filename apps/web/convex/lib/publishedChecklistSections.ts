@@ -146,6 +146,32 @@ export function checkFileName(fileName: string): string {
   return trimmed;
 }
 
+/**
+ * NEO-941 — a cheap fingerprint of a section's content: its rows' card
+ * numbers, players and card names, in order (a 53-bit string hash with the row
+ * count). The import compares a piece's section with the one already stored
+ * under its heading: the same fingerprint and row count is a resend, anything
+ * else is a different section that shares the heading. Both sides are read in
+ * their stored form (`checkPublishedChecklist`), so a resend always matches.
+ */
+export function sectionFingerprint(
+  rows: ReadonlyArray<{ number: string; players: string[]; cardName?: string }>,
+): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  const text = rows
+    .map((r) => `${r.number}\u0001${r.players.join("\u0002")}\u0001${r.cardName ?? ""}`)
+    .join("\n");
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${rows.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
+}
+
 /** One stored row's size as Convex counts it. */
 export function storedRowBytes(row: PublishedChecklistStoredRow): number {
   return getConvexSize(row);

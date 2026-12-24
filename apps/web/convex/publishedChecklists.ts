@@ -71,6 +71,7 @@ import {
   ownAgentUploadForSet,
   readyChecklistForSet,
   sectionByKey,
+  sectionFingerprint,
   sectionKeyOf,
   storedRowBytes,
 } from "./lib/publishedChecklistSections";
@@ -659,14 +660,29 @@ export const ownAgentUpload = internalQuery({
   },
 });
 
-/** NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the upload already holds. */
+/**
+ * NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the
+ * upload already holds, each with its stored row count and a fingerprint of its
+ * rows (`sectionFingerprint`), so the import can tell a resent section from a
+ * different one that shares the heading.
+ */
 export const receivedKeys = internalQuery({
   args: { checklistId: v.id("publishedChecklists"), keys: v.array(v.string()) },
-  returns: v.array(v.string()),
+  returns: v.array(v.object({ key: v.string(), rowCount: v.number(), fingerprint: v.string() })),
   handler: async (ctx, args) => {
-    const held: string[] = [];
+    const held: { key: string; rowCount: number; fingerprint: string }[] = [];
     for (const key of args.keys) {
-      if ((await sectionByKey(ctx.db, args.checklistId, key)) !== null) held.push(key);
+      const section = await sectionByKey(ctx.db, args.checklistId, key);
+      if (section === null) continue;
+      const chunks = await ctx.db
+        .query("publishedChecklistChunks")
+        .withIndex("by_section_and_seq", (q) => q.eq("sectionId", section._id))
+        .collect();
+      held.push({
+        key,
+        rowCount: section.rowCount,
+        fingerprint: sectionFingerprint(chunks.flatMap((c) => c.rows)),
+      });
     }
     return held;
   },

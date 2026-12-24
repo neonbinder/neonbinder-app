@@ -34,6 +34,8 @@ import { requireAdmin } from "./auth";
 import { CHECKLIST_ALREADY_THERE } from "./publishedChecklists";
 import { publishedChecklistFormatValidator, publishedChecklistSourceKindValidator } from "./schema";
 import { nameTagSetOf } from "../lib/cards/staff-code-tokens";
+import type { ChecklistSectionRow } from "../lib/checklists/checklist-sections";
+import { checkPublishedChecklist } from "./lib/publishedChecklistCheck";
 import {
   planChecklistBatches,
   rowBytes,
@@ -56,6 +58,7 @@ import {
   MAX_CHECKLIST_ROWS,
   MAX_SECTIONS,
   MAX_SECTION_BYTES,
+  sectionFingerprint,
   sectionKeyOf,
 } from "./lib/publishedChecklistSections";
 import { serverChecklistReaders } from "./lib/checklists/loadPdfjsServer";
@@ -68,6 +71,8 @@ const NO_OPEN_UPLOAD =
   'No checklist upload of yours is open on this set. Send the first piece with piece "first".';
 const duplicateSection = (name: string) =>
   `Section "${name}" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.`;
+const sectionCollision = (name: string) =>
+  `A section named "${name}" is already saved with different cards. Send the first piece again and put sections that share a heading together in one piece.`;
 const PARTLY_STORED =
   "Some of this piece's sections are already saved and some are not, so it is only partly stored. Send the first piece again to start over. Send sections that share a heading together in one piece.";
 
@@ -223,6 +228,22 @@ const sectionTooLarge = (name: string) =>
     new ConvexError(`Section “${name}” is too large to store (over ${MAX_SECTION_BYTES / (1024 * 1024)} MB).`),
   );
 
+/** True when the stored section (its row count and fingerprint) is exactly the incoming one. */
+function sameSection(
+  incoming: { rows: ChecklistSectionRow[] } | undefined,
+  stored: { rowCount: number; fingerprint: string },
+): boolean {
+  if (!incoming || incoming.rows.length !== stored.rowCount) return false;
+  try {
+    // The form `addSections` stores, so a resent section reads the same as the one it already saved.
+    const { rows } = checkPublishedChecklist({ rows: incoming.rows })!;
+    return sectionFingerprint(rows) === stored.fingerprint;
+  } catch {
+    // A row the server would refuse is not the section that was stored.
+    return false;
+  }
+}
+
 /** What the agent is told when a save call is refused. */
 function saveFailureMessage(error: unknown): string {
   if (error instanceof ConvexError && error.data === CHECKLIST_ALREADY_THERE) return CHECKLIST_ALREADY_THERE;
@@ -275,10 +296,15 @@ async function savePiece(
       checklistId: received.checklistId,
       keys: [...names.keys()],
     });
-    // Every section already stored: a resend of a piece that landed. Some of them: a piece that half-landed, or a
-    // heading sent in two pieces, which stores nothing more until the upload starts over.
+    // A held key that matches the incoming section exactly is a resend; one that differs is a different section
+    // under the same heading (two variant types), which would be skipped, so it is refused whatever else the piece holds.
     if (held.length > 0) {
-      return refuse(held.length === names.size ? duplicateSection(names.get(held[0]) ?? held[0]) : PARTLY_STORED);
+      const incoming = new Map(read.parsed.sections.map((s) => [sectionKeyOf(s.name), s]));
+      const differs = held.find((h) => !sameSection(incoming.get(h.key), h));
+      if (differs) return refuse(sectionCollision(names.get(differs.key) ?? differs.key));
+      // Every section already stored: a resend of a piece that landed. Some of them: a piece that half-landed, which
+      // stores nothing more until the upload starts over.
+      return refuse(held.length === names.size ? duplicateSection(names.get(held[0].key) ?? held[0].key) : PARTLY_STORED);
     }
   }
 

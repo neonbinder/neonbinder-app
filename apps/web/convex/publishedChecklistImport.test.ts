@@ -6,16 +6,23 @@
  */
 import { convexTest } from "convex-test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { CHECKLIST_ALREADY_THERE } from "./publishedChecklists";
-import { MAX_CHECKLIST_BYTES } from "./lib/publishedChecklistSections";
+import { planChecklistBatches } from "./lib/publishedChecklistUpload";
+import { MAX_CHECKLIST_BYTES, MAX_CHECKLIST_ROWS } from "./lib/publishedChecklistSections";
 import { TEXT_TOO_BIG } from "./lib/checklists/pastedChecklistText";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
 import { STARTING_NAME_TAGS } from "../lib/cards/staff-code-tokens";
 import { readChecklistSections } from "../lib/checklists/read-checklist-file";
+
+// Delegates to the real planner; one test makes it plan a call the server refuses, which no parse can produce.
+vi.mock("./lib/publishedChecklistUpload", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./lib/publishedChecklistUpload")>();
+  return { ...real, planChecklistBatches: vi.fn(real.planChecklistBatches) };
+});
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -302,6 +309,8 @@ const storedSections = (t: T) =>
     return all.sort((a, b) => a.ordinal - b.ordinal).map((s) => [s.name, s.rowCount] as const);
   });
 
+const collision = (name: string) =>
+  `A section named "${name}" is already saved with different cards. Send the first piece again and put sections that share a heading together in one piece.`;
 const PARTLY_STORED =
   "Some of this piece's sections are already saved and some are not, so it is only partly stored. Send the first piece again to start over. Send sections that share a heading together in one piece.";
 
@@ -439,14 +448,22 @@ describe("a checklist sent in pieces", () => {
       message:
         'Section "FUTURE STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
     });
-    // The same heading with different spacing, and a new section beside it.
+    // The same heading with different spacing and different cards, and a new section beside it: a different section
+    // under the same heading, so it is refused as a collision (it would be skipped), and nothing is written.
     const folded = await who.action(imp, {
       setId: f.set,
       text: ["FUTURE   STARS", "FS-9\tA Guy\tNew York Mets"].join("\n") + "\n" + PIECE_ROOKIES,
       piece: "last",
     });
-    // One of its two sections is held and one is not: only partly stored, so the agent is told to start over.
-    expect(folded).toEqual({ ok: false, message: PARTLY_STORED });
+    expect(folded).toEqual({ ok: false, message: collision("FUTURE STARS") });
+    // The same heading with the same cards, and a new section beside it: the resent section is held and one is
+    // new, so it is only partly stored and the agent is told to start over.
+    const mixed = await who.action(imp, {
+      setId: f.set,
+      text: [PIECE_STARS.replace("FUTURE STARS", "FUTURE   STARS"), PIECE_ROOKIES].join("\n"),
+      piece: "last",
+    });
+    expect(mixed).toEqual({ ok: false, message: PARTLY_STORED });
     expect(await headers(t)).toEqual(before);
     expect(await storedSections(t)).toEqual([["FUTURE STARS", 2]]);
     // A fresh section is still accepted afterwards.
@@ -470,10 +487,10 @@ describe("a checklist sent in pieces", () => {
         `${group[0]}-3\tGunnar Henderson\tNew York Mets`,
       ].join("\n");
     expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
-    // The second type's piece holds the colliding heading and another section: only partly stored, so refused with
-    // the start-over message and nothing more written.
+    // The second type's piece holds the colliding heading and another section: the held one has different cards, so it
+    // is refused as a collision and nothing more is written.
     const out = await who.action(imp, { setId: f.set, text: [stars("PARALLEL"), PIECE_ROOKIES].join("\n"), piece: "last" });
-    expect(out).toEqual({ ok: false, message: PARTLY_STORED });
+    expect(out).toEqual({ ok: false, message: collision("STARS") });
     expect(await storedSections(t)).toEqual([["STARS", 3]]);
     // Starting over works.
     expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
@@ -484,6 +501,131 @@ describe("a checklist sent in pieces", () => {
       await t2.withIdentity(ADMIN).action(imp, { setId: f2.set, text: [stars("INSERT"), stars("PARALLEL")].join("\n"), piece: "first" }),
     ).toMatchObject({ ok: true, sectionCount: 2, rowCount: 6 });
     expect(await storedSections(t2)).toEqual([["STARS", 3], ["PARALLEL STARS", 3]]);
+  });
+
+  test("a piece holding only a heading that is already stored with different cards is refused as a collision, not as a resend", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    const stars = (group: string) =>
+      [
+        group,
+        "STARS",
+        `${group[0]}-1\tJuan Soto\tNew York Mets`,
+        `${group[0]}-2\tAaron Judge\tNew York Yankees`,
+        `${group[0]}-3\tGunnar Henderson\tNew York Mets`,
+      ].join("\n");
+    await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    // A different variant type's STARS, alone in its piece, whether `next` or `last`.
+    for (const piece of ["next", "last"] as const) {
+      expect(await who.action(imp, { setId: f.set, text: stars("PARALLEL"), piece })).toEqual({
+        ok: false,
+        message: collision("STARS"),
+      });
+    }
+    // The same heading with the same number of rows but one different card is still a collision.
+    const oneOff = stars("INSERT").replace("Gunnar Henderson", "Jackson Holliday");
+    expect(await who.action(imp, { setId: f.set, text: oneOff, piece: "next" })).toEqual({
+      ok: false,
+      message: collision("STARS"),
+    });
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    // A true, exact resend of it is still the "already arrived" refusal.
+    expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "next" })).toEqual({
+      ok: false,
+      message:
+        'Section "STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
+    });
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+  });
+
+  test("a piece that would take the rows past the checklist's limit is refused with the row-limit sentence, and writes nothing", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    await t.run(async (ctx) => {
+      const [h] = await ctx.db.query("publishedChecklists").collect();
+      await ctx.db.patch(h._id, { rowCount: MAX_CHECKLIST_ROWS });
+    });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    for (const piece of ["next", "last"] as const) {
+      expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece })).toEqual({
+        ok: false,
+        message: "That's more than 50,000 cards, more than one set holds. Upload just this set's checklist.",
+      });
+    }
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    // A piece of two `addSections` calls whose first call fits and whose second goes over: refused before the first
+    // lands (the server alone would store that first call and then stop).
+    await t.run(async (ctx) => {
+      const [h] = await ctx.db.query("publishedChecklists").collect();
+      await ctx.db.patch(h._id, { rowCount: MAX_CHECKLIST_ROWS - 100 });
+    });
+    const two = Array.from({ length: 101 }, (_, i) => `SECTION ${i + 1}\n${i + 1}\tPlayer ${i + 1}\tNew York Mets`).join("\n");
+    const beforeTwo = { headers: await headers(t), sizes: await sizes(t) };
+    expect(await who.action(imp, { setId: f.set, text: two, piece: "next" })).toEqual({
+      ok: false,
+      message: "That's more than 50,000 cards, more than one set holds. Upload just this set's checklist.",
+    });
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(beforeTwo);
+  });
+
+  test("a next piece that takes several addSections calls lands its sections in order, after the ones already received", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    // 101 sections take two `addSections` calls (a call holds 100 sections): the second starts at batch ordinal 100.
+    const many = Array.from({ length: 101 }, (_, i) => `SECTION ${i + 1}\n${i + 1}\tPlayer ${i + 1}\tNew York Mets`).join("\n");
+    expect(await who.action(imp, { setId: f.set, text: many, piece: "next" })).toMatchObject({
+      ok: true,
+      sectionCount: 102,
+      rowCount: 103,
+      finished: false,
+    });
+    const stored = await t.run(async (ctx) => {
+      const [h] = await ctx.db.query("publishedChecklists").collect();
+      const sections = await ctx.db
+        .query("publishedChecklistSections")
+        .withIndex("by_checklist_and_ordinal", (q) => q.eq("checklistId", h._id))
+        .collect();
+      return { header: h, ordinals: sections.map((s) => s.ordinal), names: sections.map((s) => s.name) };
+    });
+    expect(stored.ordinals).toEqual(Array.from({ length: 102 }, (_, i) => i));
+    expect(stored.names).toEqual(["FUTURE STARS", ...Array.from({ length: 101 }, (_, i) => `SECTION ${i + 1}`)]);
+    expect(stored.header).toMatchObject({ status: "uploading", sectionCount: 102, rowCount: 103 });
+    // And the last piece after it finishes with the summed counts.
+    expect(await who.action(imp, { setId: f.set, text: PIECE_ROOKIES, piece: "last" })).toMatchObject({
+      ok: true,
+      sectionCount: 103,
+      rowCount: 105,
+      finished: true,
+    });
+  });
+
+  test("a piece the save refuses part way is refused with the save-failure message, and the upload is not finished", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    // No parse yields a call the server refuses, so the planner is made to start the batch at the wrong ordinal:
+    // `addSections` throws, inside the save's try.
+    for (const piece of ["next", "last"] as const) {
+      vi.mocked(planChecklistBatches).mockImplementationOnce((sections, limits) =>
+        planChecklistBatches.getMockImplementation()!(sections, limits).map((b) => ({ ...b, firstOrdinal: 5 })),
+      );
+      expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece })).toEqual({
+        ok: false,
+        message: "The save stopped partway. Try again and we'll pick up where it left off.",
+      });
+    }
+    // Nothing of the refused calls landed, and the upload is still open (not finished).
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    expect((await headers(t)).map((h) => h.status)).toEqual(["uploading"]);
+    expect(await who.query(api.publishedChecklists.getForSet, { setId: f.set })).toBeNull();
   });
 
   test("a piece that half-landed is refused when resent, with the start-over message and nothing written", async () => {

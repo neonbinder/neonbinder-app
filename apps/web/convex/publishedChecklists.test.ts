@@ -20,6 +20,7 @@ import {
   MAX_CHECKLIST_BYTES,
   MAX_CHECKLIST_ROWS,
   MAX_SECTIONS,
+  sectionFingerprint,
   sectionKeyOf,
   setRowChecklistSections,
 } from "./lib/publishedChecklistSections";
@@ -1466,7 +1467,16 @@ describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
       ],
     });
     const held = (keys: string[]) => t.query(internal.publishedChecklists.receivedKeys, { checklistId: id, keys });
-    expect(await held([sectionKeyOf("Future  Stars"), "rookies", "base"])).toEqual(["future stars", "base"]);
+    const stored = (await held([sectionKeyOf("Future  Stars"), "rookies", "base"])).map((h) => ({ key: h.key, rowCount: h.rowCount }));
+    expect(stored).toEqual([
+      { key: "future stars", rowCount: 2 },
+      { key: "base", rowCount: 2 },
+    ]);
+    // Each key carries a fingerprint of its rows: the same rows read the same, different cards read differently.
+    const prints = await held(["base", "future stars"]);
+    expect(prints[0].fingerprint).toBe(sectionFingerprint(rows(2)));
+    expect(prints[1].fingerprint).toBe(sectionFingerprint(rows(2, "FS-")));
+    expect(prints[0].fingerprint).not.toBe(prints[1].fingerprint);
     expect(await held(["rookies"])).toEqual([]);
     expect(await held([])).toEqual([]);
     await settle(t);
