@@ -867,6 +867,7 @@ describe("players.createCareerNewPlayers", () => {
     const ids = await seedSet(t);
     await expect(
       t.mutation(internal.players.createCareerNewPlayers, {
+        selectorOptionId: ids.sportId,
         sportId: ids.leafId,
         userId: "u",
         players: [{ ref: "r", name: "Bob Allen", stints: [] }],
@@ -885,6 +886,7 @@ describe("players.createCareerNewPlayers", () => {
     await t.run((ctx) => ctx.db.delete(gone));
 
     const result = await t.mutation(internal.players.createCareerNewPlayers, {
+      selectorOptionId: ids.sportId,
       sportId: ids.sportId,
       userId: "u",
       players: [

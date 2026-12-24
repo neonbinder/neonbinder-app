@@ -11,12 +11,12 @@ import type { Id } from "../../_generated/dataModel";
 import type {
   ChecklistConflict,
   TeamLookupOutcome,
-} from "../../../components/SetSelector/checklist-conflict";
+} from "../setUp/checklistConflict";
 import type {
   ServerPairedRow,
   ServerPairRevert,
   SourceNumbers,
-} from "../../../components/SetSelector/checklist-match-apply";
+} from "../setUp/checklistMatchApply";
 
 export type PairingCard = {
   cardNumber: string;

@@ -169,6 +169,17 @@ describe("Match Cards on a parked row", () => {
     expect(s.confirm).toHaveBeenCalledWith({ cards: [] });
   });
 
+  it("a Confirm the row's lease refused tells the Build step why, and closes", async () => {
+    const reason = "An agent is confirming this row. It updates here when that finishes.";
+    session({ confirm: vi.fn(async () => ({ kind: "refused", reason })) });
+    const onClose = vi.fn();
+    const onRefused = vi.fn();
+    render(<MatchCardsDialog job={job} onClose={onClose} onRefused={onRefused} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onRefused).toHaveBeenCalledExactlyOnceWith(reason);
+  });
+
   it("closing leaves the row parked: nothing is confirmed or fetched again", () => {
     const s = session();
     const onClose = vi.fn();

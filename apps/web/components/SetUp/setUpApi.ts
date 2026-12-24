@@ -76,6 +76,13 @@ export interface SetUpJobView {
   failure?: string;
   candidateBatchId?: string;
   sources?: Array<"bsc" | "sportlots" | "checklist">;
+  /**
+   * A parked row whose confirm lease is live: Match Cards waits until it lets go. `agent`: an agent's
+   * confirm is committing it; `browser`: the admin's own Match Cards (another tab) is.
+   */
+  confirming?: "agent" | "browser";
+  /** `confirming: "browser"` and the viewer is the admin whose Match Cards holds it (the run's actor). */
+  heldByYou?: true;
   attempts: number;
 }
 

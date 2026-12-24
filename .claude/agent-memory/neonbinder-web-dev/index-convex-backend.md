@@ -106,6 +106,7 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Clerk mcp-tools reporting in a Convex HTTP action](reference_clerk_mcp_tools_reporting_in_a_convex_http_action.md) — wrap + our verifyToken, substitute our refusals, recording fetch + scheduled action, 1 s refusal gather
 - [Paused query answers after the save line](reference_paused_query_answers_after_the_save_line.md) — skip-during-save speeds the save; ready needs !paused; gated UI lands one query later (NEO-626)
 - [One-off lane latency is the Clerk token wait](reference_one_off_lane_latency_is_clerk_token_wait.md) — on load getToken waits on Clerk's skip_cache refresh (0.4-1.6 s); measure with logs --success --jsonl + headless probe
+- [Moving a component rule into convex/lib](reference_moving_a_component_rule_into_convex_lib_needs_its_helper_chain.md) — convex tsc has no `@/` paths; helper chain and type imports of a .tsx must be relative and tsx-free
 - [Convex push exits silently on an unbundleable module](reference_convex_push_exits_silently_on_unbundleable_module.md) — no error text; ?url and modern pdfjs-dist stop it; pdf.js in an action = legacy build + fake worker + structuredClone shim
 - [Clerk revoked session tokens stay valid](reference_clerk_revoked_session_tokens_stay_valid.md) — 3600 s convex JWT, Convex checks signature+exp only; revoke stops new mints only
 - [Convex module names have no hyphens](reference_convex_module_names_have_no_hyphens.md) — port kebab-case helper into convex/lib: rename camelCase, leave `export *` stub; esbuild bundle-check
@@ -122,3 +123,6 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Single-flight create through a claim on the row](pattern_single_flight_create_through_a_claim_on_the_row.md) — one Clerk session per actor: claim field on the row, get-or-create in one mutation, waiters poll, 429 = typed wait
 - [Cleanup list on a delete-when-empty row](reference_a_cleanup_list_on_a_row_that_deletes_when_empty.md) — retiring list: audit release/detach/sweep deletes; store with no row = detached; sweep re-checks inside the drop; sweptAt order
 - [Single-flight claim needs a token](reference_single_flight_claim_needs_a_token_not_a_flag.md) — claim returns its own expiry as a token; store/release compare it (ABA); gate create on a full bounded list
+- [Lib type cycle and handle replay](convex-lib-type-cycle-and-handle-replay.md) — no type api import in lib; fold agent actions through the dialog reducer; loopback-client mock
+- [Confirm lease: one scheduled tail per row](convex-confirm-lease-one-scheduled-tail-per-row.md) — claim+schedule in one mutation, numeric lease, finally-release, fake timers in tests
+- [Commit lease check is mandatory when live](reference_commit_lease_check_is_mandatory_when_live.md) — an opt-in token check lets non-opting callers write through a live lease; refuse an absent token, bind it to the leaf

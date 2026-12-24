@@ -80,6 +80,8 @@ const openJobValidator = v.object({
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
+  /** NEO-942: a parked row whose Match Cards confirm is running: do not confirm it again, poll. */
+  confirming: v.optional(v.literal(true)),
   attempts: v.number(),
 });
 
@@ -236,6 +238,9 @@ export const forSet = query({
         status,
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
         ...(status === "parked" && job.sources !== undefined ? { sources: job.sources } : {}),
+        ...(status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
+          ? { confirming: true as const }
+          : {}),
         attempts: job.attempts,
       });
     }

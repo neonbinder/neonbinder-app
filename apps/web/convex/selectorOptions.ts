@@ -11,6 +11,12 @@ import {
 } from "./_generated/server";
 import type { FunctionReference } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
+import {
+  CONFIRM_LEASE_LOST_REFUSAL,
+  confirmLeaseValidator,
+  isRunActor,
+  requireConfirmLease,
+} from "./lib/setUp/confirmLease";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUserId, requireAdmin } from "./auth";
@@ -21966,6 +21972,13 @@ const autographFormatArg = v.union(v.literal("On Card"), v.literal("Sticker/Labe
 
 export const commitCardChecklistPrelude = internalMutation({
   args: {
+    /**
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
+     */
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     sportId: v.id("selectorOptions"),
     // Just the NAMES off the incoming cards — the prelude never needs the
@@ -22292,9 +22305,15 @@ export const commitCardChecklistPrelude = internalMutation({
     ),
   }),
   handler: async (ctx, args): Promise<CommitPrelude> => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     await requireAdmin(ctx);
     const userId = await getCurrentUserId(ctx);
     if (!userId) throw new Error("Not authenticated");
+    // A lease is the row's actor's to present: another admin holding the exact live lease is refused, in the same
+    // words as a lost lease. A run with no actor admits any admin (`isRunActor`).
+    if (args.confirmLease && !(await isRunActor(ctx, args.confirmLease.jobId, userId))) {
+      throw new ConvexError(CONFIRM_LEASE_LOST_REFUSAL);
+    }
 
     // NEO-96: read the sport row ONCE for its SKU code rather than per card.
     // This is the same row addCustomCard reads, which is what finally makes the
@@ -25048,6 +25067,13 @@ export function createCareerTeamFill(
  */
 export const commitCardChecklistChunk = internalMutation({
   args: {
+    /**
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
+     */
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     cards: v.array(commitChunkCardValidator),
     sportSkuCode: v.optional(v.string()),
@@ -25144,6 +25170,7 @@ export const commitCardChecklistChunk = internalMutation({
     insertedCardCount?: number;
     insertedBaseCardCount?: number;
   }> => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     // NEO-219 security condition 2 — fail closed on a row deleted mid-commit.
     //
     // `commitCardChecklist` is an ACTION: prelude, chunks and finalize are
@@ -26155,6 +26182,13 @@ export function chunksMayRunTogether(
  */
 export const commitCardChecklistLandCounts = internalMutation({
   args: {
+    /**
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
+     */
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     // Only the fallback for a leaf too big to recount; the recount decides otherwise.
     insertedCardCount: v.number(),
@@ -26162,6 +26196,7 @@ export const commitCardChecklistLandCounts = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     const leaf = await ctx.db.get(args.selectorOptionId);
     if (!leaf) return null;
     const ledger = createCardCountLedger();
@@ -26386,6 +26421,13 @@ export type FinalizePageResult = {
  */
 export const commitCardChecklistFinalize = internalMutation({
   args: {
+    /**
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
+     */
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     // Union of every chunk's stored ids, and every committed card number.
     // Nothing is deleted on the strength of these anymore (see
@@ -26469,6 +26511,7 @@ export const commitCardChecklistFinalize = internalMutation({
     ),
   }),
   handler: async (ctx, args): Promise<FinalizePageResult> => {
+    await requireConfirmLease(ctx, args.selectorOptionId, args.confirmLease);
     // Checked on every page rather than only the first: an internal mutation
     // must not depend on its caller having done it, and the list arrives whole
     // on each call.
@@ -28725,6 +28768,13 @@ export const validateCareerNewPlayers = internalQuery({
 
 export const commitCardChecklist = action({
   args: {
+    /**
+     * NEO-942 — the confirm lease the caller holds on the parked row (the browser's Match Cards Confirm, or the
+     * server's tail). Present: this write lands only while the row is parked, held with exactly this lease, still
+     * live, and the job is this leaf's. Absent: this write is refused while the leaf's job is parked with a live
+     * lease (`requireConfirmLease`, in the write's own transaction); with none live, nothing is checked.
+     */
+    confirmLease: v.optional(confirmLeaseValidator),
     selectorOptionId: v.id("selectorOptions"),
     sportId: v.id("selectorOptions"),
     // NEO-203: each card may carry the operator's per-field accept decision
@@ -29450,6 +29500,7 @@ export const commitCardChecklist = action({
     const preludeArgs = {
       selectorOptionId: args.selectorOptionId,
       sportId: args.sportId,
+      ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
       playerNames: Array.from(new Set(playerNames)),
       teamNames: Array.from(new Set(teamNames)),
       playerTeamNames: Array.from(
@@ -29645,6 +29696,8 @@ export const commitCardChecklist = action({
         stintsSkipped: number;
       } = await phase("career new players", () =>
         ctx.runMutation(internal.players.createCareerNewPlayers, {
+          selectorOptionId: args.selectorOptionId,
+          ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
           sportId: newPlayerSportId,
           userId: operatorUserId,
           players: toMint,
@@ -29707,7 +29760,11 @@ export const commitCardChecklist = action({
       const appended: { added: number; existing: number; skipped: number } =
         toAppend.length > 0
           ? await phase("career stints", () =>
-              ctx.runMutation(internal.players.appendCareerStints, { stints: toAppend }),
+              ctx.runMutation(internal.players.appendCareerStints, {
+                selectorOptionId: args.selectorOptionId,
+                ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
+                stints: toAppend,
+              }),
             )
           : { added: 0, existing: 0, skipped: 0 };
       careerStintsResult = {
@@ -30300,6 +30357,7 @@ export const commitCardChecklist = action({
           ctx.runMutation(internal.selectorOptions.commitCardChecklistChunk, {
             selectorOptionId: args.selectorOptionId,
             cards: slice.map(({ card }) => card),
+            ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
             sportSkuCode: prelude.sportSkuCode,
             sportValue: prelude.sportValue,
             setNameValue: prelude.setNameValue,
@@ -30359,6 +30417,7 @@ export const commitCardChecklist = action({
           ctx.runMutation(internal.selectorOptions.commitCardChecklistLandCounts, {
             selectorOptionId: args.selectorOptionId,
             insertedCardCount: insertedCards,
+            ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
             insertedBaseCardCount: insertedBaseCards,
           }),
         );
@@ -30556,6 +30615,7 @@ export const commitCardChecklist = action({
     let collectedDeleteCollectors: CollectorCount | null = null;
     const unmatchedExistingIds: Array<Id<"cardChecklist">> = [];
     const finalizeArgs = {
+      ...(args.confirmLease ? { confirmLease: args.confirmLease } : {}),
       selectorOptionId: args.selectorOptionId,
       committedIds,
       committedNumbers: Array.from(incomingNumbers),
