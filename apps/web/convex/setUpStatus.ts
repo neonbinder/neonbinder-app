@@ -51,7 +51,7 @@ import { MAX_JOBS_PER_RUN, displayStatus, eligibilityOf, runOfSet } from "./setU
 import { fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { executorPaused, fetchDriverStateOf } from "./lib/setUpRunState";
 import { baseIsMapped, setUpTitle, variantTypeOfKind } from "./lib/setUpFacts";
-import { readyChecklistForSet } from "./lib/publishedChecklistSections";
+import { ownAgentUploadForSet, readyChecklistForSet } from "./lib/publishedChecklistSections";
 import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
@@ -203,11 +203,7 @@ export const forSet = query({
     const readyChecklist = await readyChecklistForSet(ctx.db, args.setId);
     const checklistStored = readyChecklist !== null;
     // NEO-941: the caller's own unfinished agent upload (a checklist sent in pieces), as `ownAgentUpload` finds it.
-    const uploading = await ctx.db
-      .query("publishedChecklists")
-      .withIndex("by_set_and_status", (q) => q.eq("setId", args.setId).eq("status", "uploading"))
-      .take(50);
-    const openUpload = uploading.find((h) => h.createdByUserId === userId && h.sourceKind === "agentText");
+    const openUpload = await ownAgentUploadForSet(ctx.db, args.setId, userId);
 
     const headers = await ctx.db
       .query("marketplaceFetchCache")

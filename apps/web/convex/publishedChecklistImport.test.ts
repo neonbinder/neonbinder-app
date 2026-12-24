@@ -302,6 +302,9 @@ const storedSections = (t: T) =>
     return all.sort((a, b) => a.ordinal - b.ordinal).map((s) => [s.name, s.rowCount] as const);
   });
 
+const PARTLY_STORED =
+  "Some of this piece's sections are already saved and some are not, so it is only partly stored. Send the first piece again to start over. Send sections that share a heading together in one piece.";
+
 describe("a checklist sent in pieces", () => {
   test("first, next, last build one ready agentText checklist with summed counts, equal to the whole paste", async () => {
     const t = newT();
@@ -442,7 +445,8 @@ describe("a checklist sent in pieces", () => {
       text: ["FUTURE   STARS", "FS-9\tA Guy\tNew York Mets"].join("\n") + "\n" + PIECE_ROOKIES,
       piece: "last",
     });
-    expect(folded).toMatchObject({ ok: false, message: expect.stringContaining("already arrived in an earlier piece") });
+    // One of its two sections is held and one is not: only partly stored, so the agent is told to start over.
+    expect(folded).toEqual({ ok: false, message: PARTLY_STORED });
     expect(await headers(t)).toEqual(before);
     expect(await storedSections(t)).toEqual([["FUTURE STARS", 2]]);
     // A fresh section is still accepted afterwards.
@@ -466,13 +470,13 @@ describe("a checklist sent in pieces", () => {
         `${group[0]}-3\tGunnar Henderson\tNew York Mets`,
       ].join("\n");
     expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
-    const out = await who.action(imp, { setId: f.set, text: stars("PARALLEL"), piece: "last" });
-    expect(out).toEqual({
-      ok: false,
-      message:
-        'Section "STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
-    });
+    // The second type's piece holds the colliding heading and another section: only partly stored, so refused with
+    // the start-over message and nothing more written.
+    const out = await who.action(imp, { setId: f.set, text: [stars("PARALLEL"), PIECE_ROOKIES].join("\n"), piece: "last" });
+    expect(out).toEqual({ ok: false, message: PARTLY_STORED });
     expect(await storedSections(t)).toEqual([["STARS", 3]]);
+    // Starting over works.
+    expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
     // Sent in one piece, the same two types store both, the second named by its group.
     const t2 = newT();
     const f2 = await seedTree(t2);
@@ -480,6 +484,39 @@ describe("a checklist sent in pieces", () => {
       await t2.withIdentity(ADMIN).action(imp, { setId: f2.set, text: [stars("INSERT"), stars("PARALLEL")].join("\n"), piece: "first" }),
     ).toMatchObject({ ok: true, sectionCount: 2, rowCount: 6 });
     expect(await storedSections(t2)).toEqual([["STARS", 3], ["PARALLEL STARS", 3]]);
+  });
+
+  test("a piece that half-landed is refused when resent, with the start-over message and nothing written", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    // 101 sections take two `addSections` calls (a call holds 100). The action stopped after the first of them:
+    // the 101st section, and the counts that went with it, never landed.
+    const many = Array.from({ length: 101 }, (_, i) => `SECTION ${i + 1}\n${i + 1}\tPlayer ${i + 1}\tNew York Mets`).join("\n");
+    expect(await who.action(imp, { setId: f.set, text: many, piece: "next" })).toMatchObject({ ok: true, sectionCount: 102 });
+    await t.run(async (ctx) => {
+      const last = await ctx.db
+        .query("publishedChecklistSections")
+        .collect()
+        .then((all) => all.find((s) => s.name === "SECTION 101")!);
+      for (const chunk of await ctx.db.query("publishedChecklistChunks").collect()) {
+        if (chunk.sectionId === last._id) await ctx.db.delete(chunk._id);
+      }
+      await ctx.db.delete(last._id);
+      const [h] = await ctx.db.query("publishedChecklists").collect();
+      await ctx.db.patch(h._id, { sectionCount: h.sectionCount - 1, rowCount: h.rowCount - 1, byteSize: h.byteSize - last.byteSize });
+    });
+    const before = { headers: await headers(t), sections: await sizes(t) };
+    expect(await who.action(imp, { setId: f.set, text: many, piece: "next" })).toEqual({ ok: false, message: PARTLY_STORED });
+    expect(await who.action(imp, { setId: f.set, text: many, piece: "last" })).toEqual({ ok: false, message: PARTLY_STORED });
+    expect({ headers: await headers(t), sections: await sizes(t) }).toEqual(before);
+    // The first piece again starts over, as the message says.
+    expect(await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
+    expect((await headers(t)).map((h) => [h.status, h.sectionCount])).toEqual([
+      ["retired", 101],
+      ["uploading", 1],
+    ]);
   });
 
   test("a next or last piece that starts under no heading is refused, with the count", async () => {

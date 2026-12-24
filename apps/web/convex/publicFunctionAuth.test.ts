@@ -4209,6 +4209,9 @@ describe("NEO-941: the server's checklist import is admin-gated", () => {
       () => who.action(api.publishedChecklistImport.preview, { setId, text }),
       () => who.action(api.publishedChecklistImport.import, { setId, text }),
       () => who.action(api.publishedChecklistImport.import, { setId, url: "https://x.test/a.csv" }),
+      // NEO-941: a checklist sent in pieces goes through the same gate, whichever piece it is.
+      () => who.action(api.publishedChecklistImport.preview, { setId, text, piece: "next" }),
+      () => who.action(api.publishedChecklistImport.import, { setId, text, piece: "next" }),
     ];
     for (const call of calls(t)) await expect(call()).rejects.toThrow(/not authenticated/i);
     for (const call of calls(t.withIdentity({ subject: "member", role: "member" }))) {

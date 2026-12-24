@@ -36,6 +36,7 @@ import { publishedChecklistFormatValidator, publishedChecklistSourceKindValidato
 import { nameTagSetOf } from "../lib/cards/staff-code-tokens";
 import {
   planChecklistBatches,
+  rowBytes,
   uploadChecklist,
   uploadFailure,
   type ChecklistUploadApi,
@@ -49,7 +50,14 @@ import {
   type ImportReadDeps,
   type PieceReceived,
 } from "./lib/checklists/importRead";
-import { MAX_CHECKLIST_BYTES, MAX_CHECKLIST_ROWS, MAX_SECTIONS, sectionKeyOf } from "./lib/publishedChecklistSections";
+import {
+  BATCH_MAX_BYTES,
+  MAX_CHECKLIST_BYTES,
+  MAX_CHECKLIST_ROWS,
+  MAX_SECTIONS,
+  MAX_SECTION_BYTES,
+  sectionKeyOf,
+} from "./lib/publishedChecklistSections";
 import { serverChecklistReaders } from "./lib/checklists/loadPdfjsServer";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
 
@@ -60,6 +68,8 @@ const NO_OPEN_UPLOAD =
   'No checklist upload of yours is open on this set. Send the first piece with piece "first".';
 const duplicateSection = (name: string) =>
   `Section "${name}" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.`;
+const PARTLY_STORED =
+  "Some of this piece's sections are already saved and some are not, so it is only partly stored. Send the first piece again to start over. Send sections that share a heading together in one piece.";
 
 const pieceValidator = v.union(v.literal("first"), v.literal("next"), v.literal("last"));
 const receivedValidator = v.object({ sectionCount: v.number(), rowCount: v.number() });
@@ -207,6 +217,12 @@ async function readSource(
     : await readImportUrl(args.url as string, args.fileName, deps);
 }
 
+/** The refusal `addSections` would raise for one section over `MAX_SECTION_BYTES`, in the agent's words. */
+const sectionTooLarge = (name: string) =>
+  saveFailureMessage(
+    new ConvexError(`Section “${name}” is too large to store (over ${MAX_SECTION_BYTES / (1024 * 1024)} MB).`),
+  );
+
 /** What the agent is told when a save call is refused. */
 function saveFailureMessage(error: unknown): string {
   if (error instanceof ConvexError && error.data === CHECKLIST_ALREADY_THERE) return CHECKLIST_ALREADY_THERE;
@@ -240,6 +256,13 @@ async function savePiece(
 ): Promise<ImportResult> {
   const { read, piece } = args;
   const refuse = (message: string) => ({ ok: false as const, message });
+  // `addSections` does not look for a stored checklist (`start` and `finish` do), so a `next` piece asks first.
+  if (
+    piece === "next" &&
+    (await ctx.runQuery(api.publishedChecklists.getForSet, { setId: args.setId })) !== null
+  ) {
+    return refuse(CHECKLIST_ALREADY_THERE);
+  }
   let received: (PieceReceived & { checklistId: Id<"publishedChecklists"> }) | null = null;
   if (piece !== "first") {
     received = await ctx.runQuery(internal.publishedChecklists.ownAgentUpload, {
@@ -252,7 +275,11 @@ async function savePiece(
       checklistId: received.checklistId,
       keys: [...names.keys()],
     });
-    if (held.length > 0) return refuse(duplicateSection(names.get(held[0]) ?? held[0]));
+    // Every section already stored: a resend of a piece that landed. Some of them: a piece that half-landed, or a
+    // heading sent in two pieces, which stores nothing more until the upload starts over.
+    if (held.length > 0) {
+      return refuse(held.length === names.size ? duplicateSection(names.get(held[0]) ?? held[0]) : PARTLY_STORED);
+    }
   }
 
   const sectionBase = received?.sectionCount ?? 0;
@@ -269,6 +296,16 @@ async function savePiece(
   // The bytes too, planned the way `addSections` adds them up (an upper bound), so a piece that needs two
   // `addSections` calls is refused whole instead of landing half of itself.
   const batches = planChecklistBatches(read.parsed.sections);
+  // The per-section limits `addSections` enforces and the parser does not: one section's bytes, and the bytes of a
+  // section that has a call to itself. Checked now, so a planned piece never fails partway on a limit.
+  for (const section of read.parsed.sections) {
+    if (section.rows.reduce((n, r) => n + rowBytes(r), 0) > MAX_SECTION_BYTES) return refuse(sectionTooLarge(section.name));
+  }
+  for (const batch of batches) {
+    if (batch.sections.length === 1 && batch.byteSize > BATCH_MAX_BYTES) {
+      return refuse(sectionTooLarge(batch.sections[0].name));
+    }
+  }
   const byteTotal = (received?.byteSize ?? 0) + batches.reduce((n, b) => n + b.byteSize, 0);
   if (byteTotal > MAX_CHECKLIST_BYTES) {
     return refuse(

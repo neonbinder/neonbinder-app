@@ -199,6 +199,24 @@ export async function readyChecklistForSet(
     .first();
 }
 
+/**
+ * NEO-941 — the caller's own open (uploading) checklist on a set that came from
+ * an agent's text (`sourceKind: "agentText"`), or null. Another admin's upload
+ * and the operator's own browser upload (no `sourceKind`) are never found.
+ * One filter for `ownAgentUpload` and the set-up status.
+ */
+export async function ownAgentUploadForSet(
+  db: ReadCtx["db"],
+  setId: Id<"selectorOptions">,
+  userId: string,
+): Promise<Doc<"publishedChecklists"> | null> {
+  const uploading = await db
+    .query("publishedChecklists")
+    .withIndex("by_set_and_status", (q) => q.eq("setId", setId).eq("status", "uploading"))
+    .take(50);
+  return uploading.find((h) => h.createdByUserId === userId && h.sourceKind === "agentText") ?? null;
+}
+
 /** One section of a checklist by its key, or null. */
 export async function sectionByKey(
   db: ReadCtx["db"],

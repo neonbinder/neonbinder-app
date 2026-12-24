@@ -62,7 +62,7 @@ export type ChecklistBatch = {
  * stores for it (its re-check only trims strings and may add a flag), so a
  * call planned within the limit is never over it on the server.
  */
-function rowBytes(row: ChecklistSectionRow): number {
+export function rowBytes(row: ChecklistSectionRow): number {
   return storedRowBytes({
     number: row.number,
     players: row.players,

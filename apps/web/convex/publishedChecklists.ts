@@ -68,6 +68,7 @@ import {
   chunkRowsByBytes,
   linksForRow,
   linksUnderSet,
+  ownAgentUploadForSet,
   readyChecklistForSet,
   sectionByKey,
   sectionKeyOf,
@@ -652,15 +653,7 @@ export const ownAgentUpload = internalQuery({
     }),
   ),
   handler: async (ctx, args) => {
-    const uploading = await ctx.db
-      .query("publishedChecklists")
-      .withIndex("by_set_and_status", (q) =>
-        q.eq("setId", args.setId).eq("status", "uploading"),
-      )
-      .take(50);
-    const own = uploading.find(
-      (header) => header.createdByUserId === args.userId && header.sourceKind === "agentText",
-    );
+    const own = await ownAgentUploadForSet(ctx.db, args.setId, args.userId);
     if (!own) return null;
     return { checklistId: own._id, sectionCount: own.sectionCount, rowCount: own.rowCount, byteSize: own.byteSize };
   },
