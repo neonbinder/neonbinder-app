@@ -3501,20 +3501,43 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     expect(await canRetry()).toBe(false);
   });
 
+  /** A hand edit of one photo, as the edit's own write notes it. */
+  const editPhoto = (w: World, entryIndex: number, read: { players?: string[]; cardNumber?: string } = {}) =>
+    w.t.run(async (ctx) => {
+      const image = (await ctx.db
+        .query("placeholderImages")
+        .withIndex("by_job_and_index", (q) => q.eq("jobId", JOB).eq("entryIndex", entryIndex))
+        .first())!;
+      await ctx.db.patch(image._id, {
+        ...read,
+        edit: { turns: 1, crop: null, version: 1, editedAt: 1 } as never,
+      });
+      await noteIntakePairsChanged(ctx, JOB);
+    });
+
   test.each([
-    ["kept", "keep", 1],
+    ["kept", "keep", false, 1],
     // The one-checklist matcher answered it again, so the wide check no longer stands behind it.
-    ["matched again", "again", 2],
-  ] as const)("a wide Matched pair %s on narrowing earns its reference tier", async (_name, mode, tier) => {
+    ["matched again", "again", false, 2],
+    // New photos take the check's notes with them, so its card goes too: the matcher answers.
+    ["kept, then its photo edited", "keep", true, 2],
+  ] as const)("a wide Matched pair %s on narrowing earns its reference tier", async (_name, mode, edited, tier) => {
     const w = await world(scans);
     const runId = await startWide(w);
+    // Not the card the one-checklist matcher gives scan 0, so the two answers read apart.
     await verdict(w, 0, {
       band: "matched",
       versionId: w.fx.baseId,
-      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
     });
     await narrow(w, runId, mode);
     await drainScheduled(w.t);
+    if (edited) {
+      await editPhoto(w, 0);
+      await drainScheduled(w.t);
+    }
+    const card = tier === 1 ? w.fx.gooden1 : w.fx.strawberry2;
+    expect((await rowOf(w, 0)).cardId).toBe(card);
     const { copyId } = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
       runId,
       pairId: w.pairIds[0],
@@ -3533,6 +3556,149 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await w.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
 
     const refs = await w.t.run(async (ctx) => await ctx.db.query("matchReferences").collect());
-    expect(refs.map((r) => r.tier)).toEqual([tier]);
+    expect(refs.map((r) => ({ cardId: r.cardId, tier: r.tier }))).toEqual([{ cardId: card, tier }]);
+  });
+
+  describe("a pair brought back from set aside", () => {
+    /** The pair's read comes back: one checklist's check ends there. */
+    const finishRead = async (w: World, i: number) => {
+      const row = await rowOf(w, i);
+      await w.t.mutation(internal.intakeIdentify.saveRead, {
+        matchId: row._id,
+        attempt: row.checkAttempt!,
+        read: { names: [] },
+      });
+    };
+    const aside = (w: World, runId: Id<"intakeRuns">, setAside: boolean) =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[0], setAside });
+    const swap = async (w: World) => {
+      await w.me.mutation(api.placeholderPairing.swapPairSides, { jobId: JOB, frontIndex: 0, backIndex: 1 });
+      await drainScheduled(w.t);
+    };
+    const checksQueued = () => vi.mocked(intakeCheckPool.enqueueAction).mock.calls.length;
+    const save = (w: World, runId: Id<"intakeRuns">) =>
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+
+    test("read, then swapped while aside: it takes its new sides, and no save gets in first", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await finishRead(w, 0);
+      await aside(w, runId, true);
+      await swap(w);
+      expect(await rowOf(w, 0)).toMatchObject({ frontIndex: 0, backIndex: 1, checkState: "done" });
+
+      await aside(w, runId, false);
+      // Before the sync: waiting, in no bulk save, and a save is refused.
+      const listed = (await byPair(w, runId)).get(w.pairIds[0])!;
+      expect(listed).toMatchObject({ checkState: "pending" });
+      expect(listed.bulkGroup).toBeUndefined();
+      await expect(save(w, runId)).rejects.toThrow(/photos just changed/);
+
+      await drainScheduled(w.t);
+      expect(await rowOf(w, 0)).toMatchObject({
+        cardId: w.fx.strawberry2,
+        frontIndex: 1,
+        backIndex: 0,
+        checkState: "pending",
+        checkAttempt: 2,
+      });
+      await save(w, runId);
+      expect(await rowOf(w, 0)).toMatchObject({ frontIndex: 1, backIndex: 0 });
+    });
+
+    test("edited to a different read while aside: one checklist matches it again", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await finishRead(w, 0);
+      await aside(w, runId, true);
+      await w.t.run(async (ctx) => {
+        await ctx.db.patch(w.pairIds[0], { player: "Doc Gooden", cardNumber: "1" });
+      });
+      await editPhoto(w, 0, { players: ["Doc Gooden"] });
+      await editPhoto(w, 1, { cardNumber: "1" });
+      await drainScheduled(w.t);
+      expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
+
+      await aside(w, runId, false);
+      await drainScheduled(w.t);
+      expect((await rowOf(w, 0)).cardId).toBe(w.fx.gooden1);
+    });
+
+    test("a hand-picked card stays through a swap made while aside", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: w.fx.gooden1 });
+      await finishRead(w, 0);
+      await aside(w, runId, true);
+      await swap(w);
+      await aside(w, runId, false);
+      await drainScheduled(w.t);
+      expect(await rowOf(w, 0)).toMatchObject({ cardId: w.fx.gooden1, byUser: true, frontIndex: 1, backIndex: 0 });
+    });
+
+    test("nothing changed: its card and read stand, and no check is queued", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await finishRead(w, 0);
+      const before = await rowOf(w, 0);
+      const queued = checksQueued();
+      await aside(w, runId, true);
+      await aside(w, runId, false);
+      expect((await byPair(w, runId)).get(w.pairIds[0])).toMatchObject({ checkState: "done", bulkGroup: "matched" });
+      await drainScheduled(w.t);
+      expect(await rowOf(w, 0)).toEqual(before);
+      expect(checksQueued()).toBe(queued);
+    });
+
+    test("nothing changed on a wide run: the check's answer stands, unpaid for twice", async () => {
+      const w = await world(scans);
+      const runId = await startWide(w);
+      await verdict(w, 0, {
+        band: "matched",
+        versionId: w.fx.baseId,
+        versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+      });
+      const before = await rowOf(w, 0);
+      const queued = checksQueued();
+      await aside(w, runId, true);
+      await aside(w, runId, false);
+      await drainScheduled(w.t);
+      expect(await rowOf(w, 0)).toEqual(before);
+      expect(checksQueued()).toBe(queued);
+    });
+
+    test("kept on narrowing, then edited while aside: the one checklist answers it", async () => {
+      const w = await world(scans);
+      const runId = await startWide(w);
+      await verdict(w, 0, {
+        band: "matched",
+        versionId: w.fx.baseId,
+        versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
+      });
+      await narrow(w, runId);
+      await drainScheduled(w.t);
+      await aside(w, runId, true);
+      await editPhoto(w, 0);
+      await drainScheduled(w.t);
+      // Still aside: nothing is matched yet.
+      expect((await rowOf(w, 0)).cardId).toBe(w.fx.gooden1);
+
+      await aside(w, runId, false);
+      await drainScheduled(w.t);
+      expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
+    });
+
+    test("set aside before its check, then narrowed: the one checklist answers it", async () => {
+      const w = await world(scans);
+      const runId = await startWide(w);
+      await aside(w, runId, true);
+      await narrow(w, runId);
+      await drainScheduled(w.t);
+      expect((await rowOf(w, 0)).cardId).toBeUndefined();
+
+      await aside(w, runId, false);
+      await drainScheduled(w.t);
+      expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
+    });
   });
 });

@@ -527,6 +527,16 @@ export async function noteIntakeJobFinished(ctx: MutationCtx, jobId: string): Pr
   return await kickListingIfRunSettled(ctx, run);
 }
 
+/** Whether the run has a set, or (NEO-939) a wider scope, to match and check in. */
+const hasPick = (run: Pick<Doc<"intakeRuns">, "variantId" | "scope">) =>
+  run.variantId !== undefined || run.scope !== undefined;
+
+/** Whether the pairing has moved a pair's photos since its row last took them. */
+const sidesMoved = (
+  row: Pick<Doc<"intakeMatches">, "frontIndex" | "backIndex">,
+  pair: Pick<Doc<"placeholderPairs">, "frontIndex" | "backIndex">,
+) => row.frontIndex !== pair.frontIndex || row.backIndex !== pair.backIndex;
+
 async function queueSync(ctx: MutationCtx, run: Doc<"intakeRuns">): Promise<void> {
   if (run.matchScheduled) return;
   await ctx.db.patch(run._id, { matchScheduled: true });
@@ -1381,6 +1391,12 @@ export const saveIntakeMatch = mutation({
     if (row.savedCopyId) return { copyId: row.savedCopyId, alreadySaved: true };
     if (row.setAside) throw new Error("That card was set aside. Bring it back to save it.");
     if (!row.cardId) throw new Error("Pick the card first");
+    // NEO-939: brought back with its sides swapped, before the sync has taken
+    // them. A save now would put each photo on the other side of the copy.
+    if (row.checkState === undefined && hasPick(run)) {
+      const pair = await ctx.db.get(row.pairId);
+      if (pair && sidesMoved(row, pair)) throw new Error("That card's photos just changed. Save it again.");
+    }
     if (row.repeatOfPairId && !row.repeatIsSecondCopy) {
       throw new Error("This card is already in this run. Say whether it's a second copy first.");
     }
@@ -1593,19 +1609,23 @@ export const setIntakeMatchAside = mutation({
     if (row.savedAt !== undefined) throw new Error("That card is already saved");
     if (args.setAside) await setRowAside(ctx, run, row);
     else {
-      // Brought back, a re-scan asks its question again.
-      await ctx.db.patch(row._id, { setAside: undefined, repeatIsSecondCopy: undefined });
-      // NEO-939: a check dropped by the set-aside is queued again. A pair whose
-      // sides moved while it was aside is queued by the sync, which takes them:
-      // the queue leaves such a row alone.
-      if (row.setAside && row.checkState === undefined && (run.variantId || run.scope)) {
-        const pair = await ctx.db.get(row.pairId);
-        if (pair && (pair.frontIndex !== row.frontIndex || pair.backIndex !== row.backIndex)) {
-          await queueSync(ctx, run);
-        } else {
-          await scheduleCheckQueue(ctx, run._id);
-        }
-      }
+      // NEO-939: the sync passes over set-aside pairs, so it takes up what
+      // changed meanwhile now, and queues a check the set-aside dropped.
+      const back = row.setAside === true && hasPick(run);
+      const pair = back ? await ctx.db.get(row.pairId) : null;
+      await ctx.db.patch(row._id, {
+        setAside: undefined,
+        // Brought back, a re-scan asks its question again.
+        repeatIsSecondCopy: undefined,
+        // Sides swapped meanwhile: the pair waits, and `saveIntakeMatch` refuses it.
+        ...(pair && sidesMoved(row, pair) ? { checkState: undefined } : {}),
+        // Never matched, and the run since narrowed to one checklist, which
+        // matches every other unmatched pair again: this one too.
+        ...(back && run.variantId && run.wasWide && !row.byUser && row.cardId === undefined
+          ? { readKey: editMarkOf(row.readKey) }
+          : {}),
+      });
+      if (back) await queueSync(ctx, run);
     }
     await touchRun(ctx, run);
     if (args.setAside) await kickListingIfRunSettled(ctx, run);
@@ -2215,18 +2235,24 @@ function editMarkOf(readKey: string): string {
  * A pair's photos changed: take back what its check read and weighed. A serial
  * number the old read filled goes too, so the new read can fill it; one the
  * collector typed or cleared stays.
+ *
+ * `checkChose`: the card was a wide check's, not the collector's. On a row
+ * narrowed with "keep", `versions` is all that says so and it goes here, so the
+ * caller must have the pair matched again.
  */
 async function withdrawForNewPhotos(
   ctx: MutationCtx,
   run: Doc<"intakeRuns">,
   row: Doc<"intakeMatches">,
-): Promise<Doc<"intakeMatches">> {
-  const read = (await pairCheckOf(ctx, row._id))?.read;
+): Promise<{ row: Doc<"intakeMatches">; checkChose: boolean }> {
+  const check = await pairCheckOf(ctx, row._id);
+  const read = check?.read;
+  const checkChose = check?.versions !== undefined && !row.byUser;
   if (row.serialNumber && read?.serial?.trim() === row.serialNumber) {
     await ctx.db.patch(row._id, { serialNumber: undefined });
   }
   await invalidateIntakeChecks(ctx, run, "images", [row.pairId]);
-  return (await ctx.db.get(row._id)) ?? row;
+  return { row: (await ctx.db.get(row._id)) ?? row, checkChose };
 }
 
 /**
@@ -2375,12 +2401,13 @@ export const syncIntakeMatches = internalMutation({
         const mark = editMark(front.editVersion, back.editVersion);
         const held = editMarkOf(existing.readKey);
         if (moved || mark !== held) {
-          await ctx.db.patch(existing._id, {
-            frontIndex: sides.frontIndex,
-            backIndex: sides.backIndex,
-            readKey: existing.readKey.slice(0, existing.readKey.length - held.length) + mark,
-          });
-          byPair.set(pair._id, await withdrawForNewPhotos(ctx, run, existing));
+          const withdrawn = await withdrawForNewPhotos(ctx, run, existing);
+          // A check's card on a set-aside pair: with no read in its key, the
+          // sync matches it again once it is brought back.
+          const readPart = withdrawn.checkChose ? "" : existing.readKey.slice(0, existing.readKey.length - held.length);
+          const patch = { frontIndex: sides.frontIndex, backIndex: sides.backIndex, readKey: readPart + mark };
+          await ctx.db.patch(existing._id, patch);
+          byPair.set(pair._id, { ...withdrawn.row, ...patch });
         }
         continue;
       }
@@ -2417,8 +2444,9 @@ export const syncIntakeMatches = internalMutation({
         (existing.frontIndex !== pair.frontIndex ||
           existing.backIndex !== pair.backIndex ||
           editMarkOf(existing.readKey) !== mark);
-      const current = newPhotos ? await withdrawForNewPhotos(ctx, run, existing) : existing;
-      if (newPhotos) byPair.set(pair._id, current!);
+      const withdrawn = newPhotos ? await withdrawForNewPhotos(ctx, run, existing) : null;
+      const current = withdrawn ? withdrawn.row : existing;
+      if (withdrawn) byPair.set(pair._id, withdrawn.row);
       const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex, readKey };
 
       // NEO-939: a wide pair's answer is its check's, never this sync's.
@@ -2449,7 +2477,7 @@ export const syncIntakeMatches = internalMutation({
       // An edit that changed nothing the matcher reads keeps its answer, unless
       // that answer was a check's, withdrawn just now.
       const reread = !existing || existing.readKey.slice(0, existing.readKey.length - editMarkOf(existing.readKey).length) !== readPart;
-      if (current && !reread && existing?.versionBand === undefined) {
+      if (current && !reread && !withdrawn?.checkChose && existing?.versionBand === undefined) {
         await ctx.db.patch(current._id, { readKey });
         byPair.set(pair._id, { ...current, readKey });
         continue;
