@@ -626,6 +626,57 @@ describe("a checklist sent in pieces", () => {
     });
   });
 
+  test("an earlier piece resent as the last piece is refused and does not finish the upload", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "next" });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    // Piece 1 again, labelled last: its section is stored, but it is not the upload's final one.
+    expect(await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "last" })).toEqual({
+      ok: false,
+      message:
+        'Section "FUTURE STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
+    });
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    expect((await headers(t)).map((h) => h.status)).toEqual(["uploading"]);
+    expect(await who.query(api.publishedChecklists.getForSet, { setId: f.set })).toBeNull();
+    // The true last piece, resent, still finishes it.
+    expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "last" })).toMatchObject({
+      ok: true,
+      sectionCount: 2,
+      finished: true,
+    });
+    expect((await headers(t)).map((h) => h.status)).toEqual(["ready"]);
+  });
+
+  test("a resent last piece is refused when the set became ready between the resend and the finish", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    const other = t.withIdentity({ subject: "user_admin_b", role: "admin" });
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "next" });
+    const before = await headers(t);
+    // The resend passes the action's early look (no checklist yet); while it reads, another admin stores one.
+    vi.mocked(readImportText).mockImplementationOnce(((...args: Parameters<typeof readImportText>) =>
+      (async () => {
+        await other.action(imp, { setId: f.set, text: PIECE_ROOKIES, piece: "first" });
+        await other.action(imp, { setId: f.set, text: PIECE_BASE, piece: "last" });
+        return vi.mocked(readImportText).getMockImplementation()!(...args);
+      })()) as unknown as typeof readImportText);
+    expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "last" })).toEqual({
+      ok: false,
+      message: CHECKLIST_ALREADY_THERE,
+    });
+    // This upload stayed unfinished; the other admin's checklist is the one that is stored.
+    expect((await headers(t)).map((h) => h.status).sort()).toEqual(["ready", "uploading"]);
+    expect((await headers(t)).filter((h) => h.status === "uploading")).toEqual(
+      before.filter((h) => h.status === "uploading"),
+    );
+  });
+
   test("a piece over the section limit is refused before any held section is looked up", async () => {
     const t = newT();
     const f = await seedTree(t);

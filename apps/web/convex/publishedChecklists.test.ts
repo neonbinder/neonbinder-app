@@ -1473,12 +1473,13 @@ describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
       });
     const stored = (await held([[sectionKeyOf("Future  Stars"), 2], ["rookies", 2], ["base", 2]])).map((h) => ({
       key: h.key,
+      ordinal: h.ordinal,
       rowCount: h.rowCount,
       group: h.group,
     }));
     expect(stored).toEqual([
-      { key: "future stars", rowCount: 2, group: "Insert" },
-      { key: "base", rowCount: 2, group: undefined },
+      { key: "future stars", ordinal: 1, rowCount: 2, group: "Insert" },
+      { key: "base", ordinal: 0, rowCount: 2, group: undefined },
     ]);
     // Each key carries a fingerprint of its rows: the same rows read the same, different cards read differently.
     const prints = await held([["base", 2], ["future stars", 2]]);
@@ -1486,7 +1487,7 @@ describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
     expect(prints[1].fingerprint).toBe(sectionFingerprint(rows(2, "FS-")));
     expect(prints[0].fingerprint).not.toBe(prints[1].fingerprint);
     // A section whose stored count is not the incoming one is held and different already: its rows are not read.
-    expect(await held([["base", 3]])).toEqual([{ key: "base", rowCount: 2 }]);
+    expect(await held([["base", 3]])).toEqual([{ key: "base", ordinal: 0, rowCount: 2 }]);
     expect(await held([["rookies", 2]])).toEqual([]);
     expect(await held([])).toEqual([]);
     await settle(t);
@@ -1520,7 +1521,7 @@ describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
     });
     const held = (rowCount: number) =>
       t.query(internal.publishedChecklists.receivedKeys, { checklistId: id, keys: [{ key: "base", rowCount }] });
-    expect(await held(7)).toEqual([{ key: "base", rowCount: 60 }]);
+    expect(await held(7)).toEqual([{ key: "base", ordinal: 0, rowCount: 60 }]);
     await expect(held(60)).rejects.toThrow(/Scanned too many documents/);
     await settle(t);
   });

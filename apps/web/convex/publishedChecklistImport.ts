@@ -350,9 +350,13 @@ async function savePiece(
       const differs = held.find((h) => !sameSection(incoming.get(h.key), h));
       if (differs) return refuse(sectionCollision(names.get(differs.key) ?? differs.key));
       if (held.length === names.size) {
-        // Every section already stored: a resend of a piece that landed. When it is the last piece and the upload
-        // never finished (its finish did not reach the server), finish it now with what has arrived.
-        if (piece === "last") return await finishReceived(ctx, read, args.summary, received);
+        // Every section already stored: a resend of a piece that landed. When it is the last piece, the upload never
+        // finished (its finish did not reach the server) and the piece holds the upload's final section (ordinals run
+        // from 0, so the header's count less one), finish it now with what has arrived. An earlier piece resent
+        // with the `last` label would otherwise finish the upload short.
+        if (piece === "last" && Math.max(...held.map((h) => h.ordinal)) === received.sectionCount - 1) {
+          return await finishReceived(ctx, read, args.summary, received);
+        }
         return refuse(duplicateSection(names.get(held[0].key) ?? held[0].key));
       }
       // Some of them: a piece that half-landed, which stores nothing more until the upload starts over.

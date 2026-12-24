@@ -643,7 +643,7 @@ export const ownAgentUpload = internalQuery({
 /**
  * NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the
  * upload already holds. Each key comes with the row count of the incoming
- * section under it. A held section reports its stored row count and group, and,
+ * section under it. A held section reports its ordinal (its place in the upload), its stored row count and group, and,
  * only when that count equals the incoming one, a fingerprint of its rows
  * (`sectionFingerprint`; a section with another count is different already, so
  * its chunks are never read). The import tells a resent section from a different
@@ -657,18 +657,20 @@ export const receivedKeys = internalQuery({
   returns: v.array(
     v.object({
       key: v.string(),
+      ordinal: v.number(),
       rowCount: v.number(),
       group: v.optional(v.string()),
       fingerprint: v.optional(v.string()),
     }),
   ),
   handler: async (ctx, args) => {
-    const held: { key: string; rowCount: number; group?: string; fingerprint?: string }[] = [];
+    const held: { key: string; ordinal: number; rowCount: number; group?: string; fingerprint?: string }[] = [];
     for (const { key, rowCount } of args.keys) {
       const section = await sectionByKey(ctx.db, args.checklistId, key);
       if (section === null) continue;
       const entry = {
         key,
+        ordinal: section.ordinal,
         rowCount: section.rowCount,
         ...(section.group !== undefined ? { group: section.group } : {}),
       };
