@@ -298,7 +298,10 @@ function useKeepsFocus(home: RefObject<HTMLElement | null>) {
     (el: HTMLElement | null) => {
       if (!el) return undefined;
       return () => {
-        if (el.contains(document.activeElement)) home.current?.focus({ preventScroll: true });
+        if (!el.contains(document.activeElement)) return;
+        home.current?.focus({ preventScroll: true });
+        // The list scrolls with the page, so `home` can be screens away.
+        home.current?.scrollIntoView?.({ block: "nearest" });
       };
     },
     [home],

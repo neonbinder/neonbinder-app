@@ -429,6 +429,7 @@ describe("WidePickChecklist on a box run", () => {
   });
 
   it("keeps the keyboard when a row leaves, then when its section does", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     give("stockChecklists", [checklist()]);
     give("stockSectionCards:v-base", [row("c1", "1", "Sam Sample"), row("c2", "2", "Pat Example")]);
     server.lines.set("c1", [line("c1")]);
@@ -441,6 +442,8 @@ describe("WidePickChecklist on a box run", () => {
     server.lines.set("c2", []);
     await view.again();
     expect(document.activeElement).toBe(toggle);
+    // The list scrolls with the page, so where focus lands is brought into view.
+    expect(scrolled.mock.contexts).toContain(toggle);
 
     act(() => field("#1 Sam Sample").focus());
     server.lines.set("c1", []);

@@ -4401,7 +4401,7 @@ function Drawer({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-start justify-between gap-2 border-b border-rule-strong px-5 py-3">
-        <h2 id={DRAWER_TITLE_ID} tabIndex={-1} className="m-0 text-xl font-bold text-ink">
+        <h2 id={DRAWER_TITLE_ID} tabIndex={-1} className="m-0 min-w-0 wrap-anywhere text-xl font-bold text-ink">
           {cardLabel(row.card)}
         </h2>
         <NeonButton size="1" variant="secondary" outline onClick={onClose}>
