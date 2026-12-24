@@ -16,6 +16,18 @@
  *                                        one is owed, the parallels it can be (NB id and name, in the
  *                                        picker's order; `parallelSourcePickOf`);
  *   - `checklistStored`                  a ready published checklist exists;
+ *   - `checklistSourceKind`              where that checklist came from (NEO-941): `upload` (a file the
+ *                                        admin picked), `link` (the server read it from a link) or
+ *                                        `agentText` (an agent pasted its text). Absent when no checklist
+ *                                        is stored; a header with no stamp (made before the field) is an
+ *                                        `upload`. Read-only status for the agent (J3: it "must be aware of
+ *                                        the status" of a checklist when it conflicts with BSC/SportLots);
+ *   - `checklistSectionCount` / `checklistCardCount`  how many sections and cards the stored checklist
+ *                                        holds (NEO-941; absent when none is stored), so an agent can
+ *                                        check a checklist it sent in pieces against its source;
+ *   - `checklistUpload`                  the caller's own unfinished agent upload, a checklist sent in
+ *                                        pieces that the last piece has not finished: the sections and
+ *                                        cards received so far (absent when none is open);
  *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
  *                                        ledger's lines (side, kind, status, label, counts);
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
@@ -39,11 +51,12 @@ import { MAX_JOBS_PER_RUN, displayStatus, eligibilityOf, runOfSet } from "./setU
 import { fetchLineFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { executorPaused, fetchDriverStateOf } from "./lib/setUpRunState";
 import { baseIsMapped, setUpTitle, variantTypeOfKind } from "./lib/setUpFacts";
-import { readyChecklistForSet } from "./lib/publishedChecklistSections";
+import { ownAgentUploadForSet, readyChecklistForSet } from "./lib/publishedChecklistSections";
 import {
   fetchCacheKindValidator,
   fetchCacheSideValidator,
   fetchCacheStatusValidator,
+  publishedChecklistSourceKindValidator,
   setUpFetchSourceValidator,
   setUpJobKindValidator,
   setUpJobStatusValidator,
@@ -139,6 +152,10 @@ export const forSet = query({
         }),
       ),
       checklistStored: v.boolean(),
+      checklistSourceKind: v.optional(publishedChecklistSourceKindValidator),
+      checklistSectionCount: v.optional(v.number()),
+      checklistCardCount: v.optional(v.number()),
+      checklistUpload: v.optional(v.object({ sectionCount: v.number(), cardCount: v.number() })),
       fetch: v.object({
         driver: driverStateValidator,
         lines: v.array(fetchLineValidator),
@@ -152,7 +169,7 @@ export const forSet = query({
     }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const set = await ctx.db.get(args.setId);
     // Not a set (gone, or another level's row): there is nothing to set up.
     if (!set || set.level !== "setName") return null;
@@ -185,7 +202,10 @@ export const forSet = query({
           }
         : null;
 
-    const checklistStored = (await readyChecklistForSet(ctx.db, args.setId)) !== null;
+    const readyChecklist = await readyChecklistForSet(ctx.db, args.setId);
+    const checklistStored = readyChecklist !== null;
+    // NEO-941: the caller's own unfinished agent upload (a checklist sent in pieces), as `ownAgentUpload` finds it.
+    const openUpload = await ownAgentUploadForSet(ctx.db, args.setId, userId);
 
     const headers = await ctx.db
       .query("marketplaceFetchCache")
@@ -254,6 +274,13 @@ export const forSet = query({
       facts,
       parallelSource,
       checklistStored,
+      ...(readyChecklist ? { checklistSourceKind: readyChecklist.sourceKind ?? ("upload" as const) } : {}),
+      ...(readyChecklist
+        ? { checklistSectionCount: readyChecklist.sectionCount, checklistCardCount: readyChecklist.rowCount }
+        : {}),
+      ...(openUpload
+        ? { checklistUpload: { sectionCount: openUpload.sectionCount, cardCount: openUpload.rowCount } }
+        : {}),
       fetch: {
         driver: fetchDriverStateOf(run ?? {}),
         lines,

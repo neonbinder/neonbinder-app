@@ -35,6 +35,15 @@ export const PROJECT_IGNORE = {
   // the phone by the Set Up wizard specs and profile/api-keys. The phone run
   // adds no UI coverage.
   //
+  // NEO-941: desktop only, for the same reason. The stages before Build
+  // (set_checklist_*, set_base_*, set_reconcile_*, set_group_*,
+  // set_attributes*) are driven through the request API, and the screens the
+  // spec reads afterwards (each wizard step, the Set Builder, Profile -> API
+  // Keys) are checked on the phone by the Set Up wizard specs and
+  // profile/api-keys. The phone run adds no UI coverage. The same holds for
+  // the BSC-linked set's Map Base and Reconcile over the MCP (its screens are
+  // the wizard's Map Base and Reconcile Inserts, checked on the phone by their
+  // own specs).
   // NEO-942's mcp-match-cards-confirms-a-parked-row is NOT listed: besides the
   // request API it reads screens of its own (the Build step's held "Match
   // Cards for <row>" and its refusal alert), so it runs on the phone too.
@@ -42,6 +51,8 @@ export const PROJECT_IGNORE = {
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",
     "admin/mcp-set-up-fetches-and-builds-a-set-over-the-remote-endpoint.spec.ts",
+    "admin/mcp-set-setup-from-checklist-text-to-build.spec.ts",
+    "admin/mcp-set-setup-maps-base-and-reconciles-bsc-sets.spec.ts",
   ],
 };
 

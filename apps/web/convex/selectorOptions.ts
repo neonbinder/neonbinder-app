@@ -504,7 +504,9 @@ import { LEAF_READ_MAX_ROWS } from "./lib/publishedChecklistSections";
 import { sweepSetUpStateForDeletedRow } from "./setUp";
 import { classifySections } from "../lib/checklists/classify-sections";
 import {
+  linksForRow,
   newChecklistLinkWriteCache,
+  sectionKeyOf,
   setRowChecklistSections,
 } from "./lib/publishedChecklistSections";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
@@ -600,6 +602,7 @@ import {
 // read it) and threaded into `resolvableSides` as an argument, so a paused
 // marketplace is a side that is never asked and never covered.
 import { pausedSides } from "./marketplacePause";
+import { baseCurrentLinksOf, replacedLinkSide } from "./lib/baseSetScore";
 import { isUnnumberedPrintRun } from "../lib/cards/unnumbered-print-run";
 import { drainPhotos } from "./copyPhotos";
 import { drainCatalogPhotos } from "./lib/catalogPhotoRows";
@@ -620,6 +623,7 @@ import {
   slotIds,
   slotLabel,
   type PlatformSide,
+  type SlotBearingRow,
 } from "./platformSlots";
 import { queuedByField } from "./lib/bscGateKey";
 
@@ -11346,6 +11350,19 @@ export const applyParallelGroupings = mutation({
   },
 });
 
+/**
+ * NEO-941 (B5): the `data.code` of `setVariantTypePlatformData`'s refusal to replace a link the Base
+ * holds (`refuseReplacingLinks`); the error's `data.side` says which side ("sportlots" or "bsc").
+ */
+export const BASE_LINK_REPLACE_REFUSED = "BASE_LINK_REPLACE_REFUSED";
+
+/**
+ * NEO-941 (invariant 5): the `data.code` of `setVariantTypePlatformData`'s refusal, under
+ * `refuseReplacingLinks`, of a `checklistSectionKeys` that leaves out a section the Base links now.
+ * Sections are add-only for the MCP; only the operator, on the Set Up screen, removes one.
+ */
+export const BASE_SECTION_REMOVE_REFUSED = "BASE_SECTION_REMOVE_REFUSED";
+
 // Patches platformData (and optional metadata) onto a Base variantType row.
 // Base is the terminal node in the cascade — its platform mapping lives on
 // the variantType row itself, not on a child insert. Asserts the target is
@@ -11406,6 +11423,15 @@ export const setVariantTypePlatformData = mutation({
      * ready checklist.
      */
     checklistSectionKeys: v.optional(v.array(v.string())),
+    /**
+     * NEO-941 (invariant 5, "only the operator detaches"; plan D7/B5: refusals inside the writing
+     * mutation's transaction). The MCP's Map Base sends it: a marketplace side whose slot already
+     * holds an id is never given a different one, read from the row in this transaction so two
+     * racing calls cannot both land. Filling an empty side, the same id again and the checklist
+     * sections are all allowed. The web never sends it: changing a link stays the operator's own
+     * screen, where it is deliberate.
+     */
+    refuseReplacingLinks: v.optional(v.literal(true)),
   },
   returns: v.object({
     success: v.boolean(),
@@ -11429,6 +11455,25 @@ export const setVariantTypePlatformData = mutation({
         `setVariantTypePlatformData only operates on the set's Base variantType; ` +
           `that row is not titled Base`,
       );
+    }
+    // NEO-941 (B5): this caller may fill an empty side but never replace a link the Base holds. Read
+    // from the row inside this transaction, before anything is written.
+    if (args.refuseReplacingLinks) {
+      const replaced = replacedLinkSide(baseCurrentLinksOf(row as unknown as SlotBearingRow), {
+        slId: wireToIds(args.platformData.sportlots)[0],
+        bscId: wireToIds(args.platformData.bsc)[0],
+      });
+      if (replaced) throw new ConvexError({ code: BASE_LINK_REPLACE_REFUSED, side: replaced });
+      // Sections are add-only too: `checklistSectionKeys` REPLACES the row's links, so a set of keys
+      // that leaves out a section the Base links would detach it. Every held link counts, whichever set
+      // wrote it: `setRowChecklistSections` deletes every link that is not wanted.
+      if (args.checklistSectionKeys !== undefined) {
+        const wanted = new Set(args.checklistSectionKeys.map(sectionKeyOf));
+        const held = await linksForRow(ctx.db, row._id);
+        if (held.some((l) => !wanted.has(l.sectionKey))) {
+          throw new ConvexError({ code: BASE_SECTION_REMOVE_REFUSED });
+        }
+      }
     }
     // Freshness check runs after the structural ones: a caller aimed at the
     // wrong row should hear that, not "stale".

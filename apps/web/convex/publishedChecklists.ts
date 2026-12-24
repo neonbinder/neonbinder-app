@@ -40,12 +40,10 @@ import { getCurrentUserIdentity, requireAdmin } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
   publishedChecklistFormatValidator,
+  publishedChecklistSourceKindValidator,
   publishedChecklistStoredRowValidator,
 } from "./schema";
-import {
-  checkPublishedChecklist,
-  publishedChecklistRowValidator,
-} from "./lib/publishedChecklistCheck";
+import { publishedChecklistRowValidator } from "./lib/publishedChecklistCheck";
 import {
   ABANDON_MS,
   BATCH_MAX_BYTES,
@@ -58,7 +56,6 @@ import {
   MAX_CHECKLIST_BYTES,
   MAX_CHECKLIST_ROWS,
   MAX_SECTION_BYTES,
-  MAX_SECTION_ROWS,
   MAX_SECTIONS,
   PURGE_CHUNKS_PER_RUN,
   PURGE_SECTIONS_PER_RUN,
@@ -67,11 +64,14 @@ import {
   chunkRowsByBytes,
   linksForRow,
   linksUnderSet,
+  ownAgentUploadForSet,
   readyChecklistForSet,
   sectionByKey,
+  sectionFingerprint,
   sectionKeyOf,
   storedRowBytes,
 } from "./lib/publishedChecklistSections";
+import { checkSectionBody } from "./lib/publishedChecklistSectionCheck";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Return shapes
@@ -205,16 +205,30 @@ const tooBig = (sum: { rowCount: number; byteSize: number }) =>
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
+ * NEO-941 (D7, Jason 2026-12-22: the agent never replaces a checklist): said
+ * when an import that must not replace finds the set already has one.
+ */
+export const CHECKLIST_ALREADY_THERE =
+  "This set already has a checklist. Replacing or removing one is the operator's call: do it in the Checklist step.";
+
+/**
  * Begin an upload for a set. Retires the caller's own unfinished upload for
  * this set (a second tab, or a retry after a failed batch); another admin's
  * upload is left alone, and the last `finish` wins. The upload is abandoned
  * (retired and purged) after `ABANDON_MS` without a batch.
+ *
+ * NEO-941: `sourceKind` is stamped on the header (absent = an operator's
+ * browser upload). `refuseIfReady` (D7: "The agent never replaces or removes
+ * a checklist") refuses, in this same transaction, when the set already has a
+ * ready checklist; `finish` asks again, so two racing imports cannot both land.
  */
 export const start = mutation({
   args: {
     setId: v.id("selectorOptions"),
     fileName: v.string(),
     format: publishedChecklistFormatValidator,
+    sourceKind: v.optional(publishedChecklistSourceKindValidator),
+    refuseIfReady: v.optional(v.boolean()),
   },
   returns: v.object({ checklistId: v.id("publishedChecklists") }),
   handler: async (ctx, args) => {
@@ -224,6 +238,9 @@ export const start = mutation({
       throw new ConvexError("A checklist can only be added to a set.");
     }
     const fileName = checkFileName(args.fileName);
+    if (args.refuseIfReady === true && (await readyChecklistForSet(ctx.db, args.setId))) {
+      throw new ConvexError(CHECKLIST_ALREADY_THERE);
+    }
 
     const unfinished = await ctx.db
       .query("publishedChecklists")
@@ -241,6 +258,7 @@ export const start = mutation({
       status: "uploading",
       fileName,
       format: args.format,
+      ...(args.sourceKind !== undefined ? { sourceKind: args.sourceKind } : {}),
       createdByUserId: userId,
       startedAt: now,
       lastActivityAt: now,
@@ -319,30 +337,13 @@ export const addSections = mutation({
       const sent = args.sections[i];
       const position = header.sectionCount + i + 1;
       const name = checkSectionName(sent.name, `Section ${position}'s name`);
-      const label = `section “${name}”`;
       const sectionKey = sectionKeyOf(name);
       if (seenKeys.has(sectionKey) || (await sectionByKey(ctx.db, header._id, sectionKey))) {
         throw new ConvexError(`Two sections are named “${name}”.`);
       }
       seenKeys.add(sectionKey);
-      const groupText = sent.group?.trim();
-      const group =
-        groupText && groupText.length > 0
-          ? checkSectionName(groupText, `The group of ${label}`)
-          : undefined;
-      if (sent.rows.length === 0) {
-        throw new ConvexError(`Section “${name}” has no rows.`);
-      }
-      if (sent.rows.length > MAX_SECTION_ROWS) {
-        throw new ConvexError(
-          `Section “${name}” has ${sent.rows.length} rows; the limit is ${MAX_SECTION_ROWS}.`,
-        );
-      }
-      const checked = checkPublishedChecklist(
-        { rows: sent.rows },
-        { label },
-      )!;
-      const sizes = checked.rows.map(storedRowBytes);
+      const { group, rows: checkedRows } = checkSectionBody(sent, name);
+      const sizes = checkedRows.map(storedRowBytes);
       const byteSize = sizes.reduce((n, s) => n + s, 0);
       if (byteSize > MAX_SECTION_BYTES) {
         throw new ConvexError(
@@ -350,7 +351,7 @@ export const addSections = mutation({
         );
       }
       batchBytes += byteSize;
-      prepared.push({ name, sectionKey, group, rows: checked.rows, sizes, byteSize });
+      prepared.push({ name, sectionKey, group, rows: checkedRows, sizes, byteSize });
     }
     if (batchBytes > BATCH_MAX_BYTES) {
       throw new ConvexError(
@@ -425,11 +426,16 @@ export const finish = mutation({
     checklistId: v.id("publishedChecklists"),
     sectionCount: v.number(),
     rowCount: v.number(),
+    // NEO-941 (D7): refuse, here in the writing transaction, when the set has a ready checklist.
+    refuseIfReady: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
     const header = await ownUploadingHeader(ctx, args.checklistId, userId);
+    if (args.refuseIfReady === true && (await readyChecklistForSet(ctx.db, header.setId))) {
+      throw new ConvexError(CHECKLIST_ALREADY_THERE);
+    }
     if (header.sectionCount === 0) {
       throw new ConvexError("This checklist has no sections yet.");
     }
@@ -606,6 +612,79 @@ export const linksForSet = internalQuery({
   handler: async (ctx, args) => {
     const links = await linksUnderSet(ctx.db, args.setId);
     return links.map((l) => ({ selectorOptionId: l.selectorOptionId, sectionKey: l.sectionKey }));
+  },
+});
+
+/**
+ * NEO-941 — the caller's own open checklist upload on a set that came from an
+ * agent's text (`sourceKind: "agentText"`), for a checklist sent in pieces: the
+ * counts the earlier pieces have put there. Another admin's upload and the
+ * operator's own browser upload (no `sourceKind`) are never found. Null when
+ * there is none.
+ */
+export const ownAgentUpload = internalQuery({
+  args: { setId: v.id("selectorOptions"), userId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      checklistId: v.id("publishedChecklists"),
+      sectionCount: v.number(),
+      rowCount: v.number(),
+      byteSize: v.number(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const own = await ownAgentUploadForSet(ctx.db, args.setId, args.userId);
+    if (!own) return null;
+    return { checklistId: own._id, sectionCount: own.sectionCount, rowCount: own.rowCount, byteSize: own.byteSize };
+  },
+});
+
+/**
+ * NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the
+ * upload already holds. Each key comes with the row count of the incoming
+ * section under it. A held section reports its ordinal (its place in the upload), its stored row count and group, and,
+ * only when that count equals the incoming one, a fingerprint of its rows
+ * (`sectionFingerprint`; a section with another count is different already, so
+ * its chunks are never read). The import tells a resent section from a different
+ * one that shares the heading by these.
+ */
+export const receivedKeys = internalQuery({
+  args: {
+    checklistId: v.id("publishedChecklists"),
+    keys: v.array(v.object({ key: v.string(), rowCount: v.number() })),
+  },
+  returns: v.array(
+    v.object({
+      key: v.string(),
+      ordinal: v.number(),
+      rowCount: v.number(),
+      group: v.optional(v.string()),
+      fingerprint: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const held: { key: string; ordinal: number; rowCount: number; group?: string; fingerprint?: string }[] = [];
+    for (const { key, rowCount } of args.keys) {
+      const section = await sectionByKey(ctx.db, args.checklistId, key);
+      if (section === null) continue;
+      const entry = {
+        key,
+        ordinal: section.ordinal,
+        rowCount: section.rowCount,
+        ...(section.group !== undefined ? { group: section.group } : {}),
+      };
+      if (section.rowCount !== rowCount) {
+        held.push(entry);
+        continue;
+      }
+      const chunks = await ctx.db
+        .query("publishedChecklistChunks")
+        .withIndex("by_section_and_seq", (q) => q.eq("sectionId", section._id))
+        .collect();
+      held.push({ ...entry, fingerprint: sectionFingerprint(chunks.flatMap((c) => c.rows)) });
+    }
+    return held;
   },
 });
 

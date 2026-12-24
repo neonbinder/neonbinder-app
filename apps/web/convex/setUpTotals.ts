@@ -20,7 +20,7 @@
  */
 
 import { v } from "convex/values";
-import { mutation, type MutationCtx } from "./_generated/server";
+import { mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { insertTreeOf, readSelectorOptionRows, setSelectorOptionFeatureOf } from "./selectorOptions";
@@ -28,7 +28,8 @@ import { attributesRowsOf, type AttributesRow } from "./lib/attributesRows";
 import { loadRowCardCounts, type RowCardCountReader } from "./lib/rowCardCounts";
 import { variantTypeOfKind } from "./lib/setUpFacts";
 
-type Ctx = Pick<MutationCtx, "db">;
+// Reads only, so a query (the Attributes grid's `setUpAttributes.grid`, NEO-941) reads the same rows.
+type Ctx = Pick<QueryCtx, "db">;
 
 /**
  * The set's grid rows, read live from its own tree: its variant types by kind, the Base parallels

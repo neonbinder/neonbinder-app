@@ -80,3 +80,4 @@
 - [NEO-862 set pick tests](reference_neo862_set_pick_test_patterns.md) — run helper, _handler swap for page failure, hook macrotask wait, null action = failure
 - [NEO-935 workflow break checks](reference_neo935_workflow_break_checks.md) — plant in a scratch copy; `$'` replacement trap; pin whole lines
 - [NEO-940 executor work tests](reference_neo940_executor_work_test_patterns.md) — heartbeat under fake timers loses convex-test context; script the clock inside the action; limiter registration
+- [NEO-941 server parity tests](reference_neo941_server_parity_test_patterns.md) — convex-test under happy-dom, replay recipe, grid/modal extraction

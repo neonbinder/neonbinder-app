@@ -20,6 +20,7 @@ import {
   MAX_CHECKLIST_BYTES,
   MAX_CHECKLIST_ROWS,
   MAX_SECTIONS,
+  sectionFingerprint,
   sectionKeyOf,
   setRowChecklistSections,
 } from "./lib/publishedChecklistSections";
@@ -1294,5 +1295,234 @@ describe("account deletion: forgetUploader", () => {
     const after = [...(await headers(t)), ...(await allLinks(t))].map((r) => r.createdByUserId);
     expect(after).toEqual(before);
     expect(after.includes(DELETED_UPLOADER)).toBe(false);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-941 (D7): the agent never replaces a checklist, refused inside the write
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("refuseIfReady and sourceKind (NEO-941)", () => {
+  const ALREADY = /already has a checklist/;
+
+  test("start stamps sourceKind; a browser upload sends none and the header carries none", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    const browser = await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    expect((await headers(t)).find((h) => h._id === browser)).not.toHaveProperty("sourceKind");
+
+    for (const sourceKind of ["link", "agentText", "upload"] as const) {
+      const { checklistId } = await who.mutation(api.publishedChecklists.start, {
+        setId: f.otherSet,
+        fileName: "x.csv",
+        format: "paste",
+        sourceKind,
+      });
+      expect((await headers(t)).find((h) => h._id === checklistId)?.sourceKind).toBe(sourceKind);
+    }
+    await settle(t);
+  });
+
+  test("start with refuseIfReady refuses when the set has a ready checklist, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    const before = await tableSizes(t);
+
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.publishedChecklists.start, {
+        setId: f.set,
+        fileName: "x.csv",
+        format: "paste",
+        sourceKind: "agentText",
+        refuseIfReady: true,
+      }),
+    ).rejects.toThrow(ALREADY);
+    expect(await tableSizes(t)).toEqual(before);
+
+    // The same call for a set with none is fine, and without the flag a replace still works as before.
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.start, {
+      setId: f.otherSet,
+      fileName: "x.csv",
+      format: "paste",
+      refuseIfReady: true,
+    });
+    await upload(t, f.set, [{ name: "Base", rows: rows(3) }]);
+    await settle(t);
+  });
+
+  test("finish with refuseIfReady refuses when another checklist became ready after start, and leaves it ready", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const agent = t.withIdentity(ADMIN);
+    // The agent's import starts while the set has no checklist...
+    const { checklistId } = await agent.mutation(api.publishedChecklists.start, {
+      setId: f.set,
+      fileName: "x.csv",
+      format: "paste",
+      sourceKind: "agentText",
+      refuseIfReady: true,
+    });
+    await agent.mutation(api.publishedChecklists.addSections, {
+      checklistId,
+      firstOrdinal: 0,
+      sections: [{ name: "Base", rows: rows(2) }],
+    });
+    // ...an operator's upload lands first...
+    const theirs = await upload(t, f.set, [{ name: "Operator", rows: rows(5) }], ADMIN_B, "theirs.xlsx");
+    // ...so the agent's finish is refused in its own transaction, and theirs stays.
+    await expect(
+      agent.mutation(api.publishedChecklists.finish, {
+        checklistId,
+        sectionCount: 1,
+        rowCount: 2,
+        refuseIfReady: true,
+      }),
+    ).rejects.toThrow(ALREADY);
+    const all = await headers(t);
+    expect(all.find((h) => h._id === theirs)?.status).toBe("ready");
+    expect(all.find((h) => h._id === checklistId)?.status).toBe("uploading");
+    expect(all.filter((h) => h.status === "ready")).toHaveLength(1);
+    await settle(t);
+  });
+
+  test("finish without the flag still replaces, as the browser's upload does", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const first = await upload(t, f.set, [{ name: "Base", rows: rows(2) }]);
+    const second = await upload(t, f.set, [{ name: "Base", rows: rows(3) }]);
+    const all = await headers(t);
+    expect(all.find((h) => h._id === second)?.status).toBe("ready");
+    expect(all.find((h) => h._id === first)?.status).not.toBe("ready");
+    await settle(t);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-941: a checklist sent in pieces, the two internal reads
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
+  const begin = async (t: T, setId: SO, as = ADMIN, sourceKind?: "agentText" | "link") => {
+    const { checklistId } = await t.withIdentity(as).mutation(api.publishedChecklists.start, {
+      setId,
+      fileName: "x.csv",
+      format: "paste",
+      ...(sourceKind ? { sourceKind } : {}),
+    });
+    return checklistId;
+  };
+
+  test("finds only the caller's own open agent upload, with its counts", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const own = (userId: string, setId = f.set) =>
+      t.query(internal.publishedChecklists.ownAgentUpload, { setId, userId });
+    expect(await own(ADMIN.subject)).toBeNull();
+
+    // A browser upload (no sourceKind) and a link upload are not an agent's text.
+    await begin(t, f.set, ADMIN);
+    expect(await own(ADMIN.subject)).toBeNull();
+    const link = await begin(t, f.set, ADMIN, "link");
+    expect(await own(ADMIN.subject)).toBeNull();
+
+    // `start` retires the caller's own earlier one, so only the agent's remains.
+    const id = await begin(t, f.set, ADMIN, "agentText");
+    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 0, rowCount: 0, byteSize: 0 });
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.addSections, {
+      checklistId: id,
+      firstOrdinal: 0,
+      sections: [{ name: "Base", rows: rows(3) }],
+    });
+    const held = await own(ADMIN.subject);
+    expect(held).toEqual({ checklistId: id, sectionCount: 1, rowCount: 3, byteSize: expect.any(Number) });
+    // The header's stored byte total, the same one `addSections` adds up against the checklist's limit.
+    expect(held?.byteSize).toBeGreaterThan(0);
+    expect(held?.byteSize).toBe((await headers(t)).find((h) => h._id === id)?.byteSize);
+
+    // Not another admin's, not another set's, and not one that has finished.
+    expect(await own(ADMIN_B.subject)).toBeNull();
+    expect(await own(ADMIN.subject, f.otherSet)).toBeNull();
+    expect((await headers(t)).find((h) => h._id === link)?.status).toBe("retired");
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.finish, {
+      checklistId: id,
+      sectionCount: 1,
+      rowCount: 3,
+    });
+    expect(await own(ADMIN.subject)).toBeNull();
+    await settle(t);
+  });
+
+  test("receivedKeys names the keys the upload already holds, and no others", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const id = await begin(t, f.set, ADMIN, "agentText");
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.addSections, {
+      checklistId: id,
+      firstOrdinal: 0,
+      sections: [
+        { name: "Base", rows: rows(2) },
+        { name: "Future Stars", group: "Insert", rows: rows(2, "FS-") },
+      ],
+    });
+    const held = (keys: [string, number][]) =>
+      t.query(internal.publishedChecklists.receivedKeys, {
+        checklistId: id,
+        keys: keys.map(([key, rowCount]) => ({ key, rowCount })),
+      });
+    const stored = (await held([[sectionKeyOf("Future  Stars"), 2], ["rookies", 2], ["base", 2]])).map((h) => ({
+      key: h.key,
+      ordinal: h.ordinal,
+      rowCount: h.rowCount,
+      group: h.group,
+    }));
+    expect(stored).toEqual([
+      { key: "future stars", ordinal: 1, rowCount: 2, group: "Insert" },
+      { key: "base", ordinal: 0, rowCount: 2, group: undefined },
+    ]);
+    // Each key carries a fingerprint of its rows: the same rows read the same, different cards read differently.
+    const prints = await held([["base", 2], ["future stars", 2]]);
+    expect(prints[0].fingerprint).toBe(sectionFingerprint(rows(2)));
+    expect(prints[1].fingerprint).toBe(sectionFingerprint(rows(2, "FS-")));
+    expect(prints[0].fingerprint).not.toBe(prints[1].fingerprint);
+    // A section whose stored count is not the incoming one is held and different already: its rows are not read.
+    expect(await held([["base", 3]])).toEqual([{ key: "base", ordinal: 0, rowCount: 2 }]);
+    expect(await held([["rookies", 2]])).toEqual([]);
+    expect(await held([])).toEqual([]);
+    await settle(t);
+  });
+
+  test("receivedKeys reads a held section's chunks only when its row count matches the incoming one", async () => {
+    // A held section of 60 chunk documents, under a 40-document read cap: a count that differs from the incoming one
+    // reads the section alone and answers; a matching count reads all 60 chunks and goes over the cap.
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 40 } });
+    const f = await seedTree(t);
+    const id = await begin(t, f.set, ADMIN, "agentText");
+    await t.run(async (ctx) => {
+      const sectionId = await ctx.db.insert("publishedChecklistSections", {
+        checklistId: id,
+        ordinal: 0,
+        name: "Base",
+        sectionKey: "base",
+        rowCount: 60,
+        byteSize: 1,
+        chunkCount: 60,
+      });
+      for (let seq = 0; seq < 60; seq += 1) {
+        await ctx.db.insert("publishedChecklistChunks", {
+          checklistId: id,
+          sectionId,
+          seq,
+          firstRow: seq,
+          rows: rows(1, `${seq}-`),
+        });
+      }
+    });
+    const held = (rowCount: number) =>
+      t.query(internal.publishedChecklists.receivedKeys, { checklistId: id, keys: [{ key: "base", rowCount }] });
+    expect(await held(7)).toEqual([{ key: "base", ordinal: 0, rowCount: 60 }]);
+    await expect(held(60)).rejects.toThrow(/Scanned too many documents/);
+    await settle(t);
   });
 });

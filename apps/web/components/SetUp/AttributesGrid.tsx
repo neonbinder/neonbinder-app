@@ -8,7 +8,8 @@ import SetAttributesPanel, {
   setNameInTitlesFor,
   type parallelSampleTitleFor,
 } from "@/components/SetSelector/SetAttributesPanel";
-import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
+import type { ExpectedFeature } from "@/convex/features/expectedFeatures";
+import { ATTRIBUTE_FEATURES, fieldApplies } from "@/convex/lib/attributeFields";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
 import { attributesRowsOf, type AttributesRow } from "@/convex/lib/attributesRows";
 import { VARIANT_STRIPE, type VariantRole } from "@/lib/variants/colours";
@@ -22,8 +23,9 @@ import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
  * same mutations the Attributes panel calls, so the grid and the panel (a
  * row's name opens the real SetAttributesPanel in a drawer) always agree.
  *
- * The columns are the panel's own rows: its feature list (`EXPECTED_FEATURES`,
- * filtered the way the panel filters it), "Set name in titles" and the
+ * The columns are the panel's own rows: its feature list (`ATTRIBUTE_FEATURES`
+ * in `convex/lib/attributeFields.ts`, the panel's list filtered the way the
+ * panel filters it, the one list the MCP's attributes tools read too), "Set name in titles" and the
  * insert's "Self Titled Parallels" switch (NEO-619). A few rarely-set features
  * (era, material, language…) stay in the drawer so the grid fits. NEO-710
  * (Jason): Release Date, Total Cards and Card prefix are not useful in the main
@@ -74,15 +76,13 @@ const DRAWER_ONLY = new Set([
 
 /** The panel's feature rows (`applicable` there), less the drawer-only ones, in the panel's order. */
 function gridColumns(): Column[] {
-  const features = EXPECTED_FEATURES.filter(
+  const features = ATTRIBUTE_FEATURES.filter(
     (f) =>
-      !f.hiddenAtLevels?.includes("set") &&
-      f.key !== "autographFormat" &&
       f.key !== "league" &&
       !DRAWER_ONLY.has(f.key) &&
       !(TRAIT_KEYS as readonly string[]).includes(f.key),
   );
-  const traits = TRAIT_KEYS.flatMap((key) => EXPECTED_FEATURES.filter((f) => f.key === key));
+  const traits = TRAIT_KEYS.flatMap((key) => ATTRIBUTE_FEATURES.filter((f) => f.key === key));
   const toggles = features.filter((f) => f.inputType === "checkbox" || f.inputType === "toggleOptions");
   const others = features.filter((f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions");
   return [
@@ -198,20 +198,28 @@ function TextCell({
 }
 
 /**
- * Whether a column has anything to show for a row: the set row carries no print run (the default
- * for new cards: a card hangs from the Base, an insert or a parallel) or autograph format, and "Self Titled Parallels" belongs to an insert with a parallel beneath
- * it (the panel's own rule, `parallelsSwitchWanted`) or one already on.
+ * Whether a column has anything to show for a row. The rule is `fieldApplies` in
+ * `convex/lib/attributeFields.ts`, the one the MCP's attributes tools read too: the set row carries
+ * no print run (the default for new cards: a card hangs from the Base, an insert or a parallel) or
+ * autograph format, and "Self Titled Parallels" belongs to an insert with a parallel beneath it (the
+ * panel's own rule, `parallelsSwitchWanted`) or one already on.
  */
 function applies(row: GridRow, col: Column): boolean {
+  const fieldRow = {
+    isSet: row.isSet,
+    insertRole: !!row.insertRole,
+    parallelCount: row.parallels.length,
+    parallelsNameThemselves: row.option.metadata?.parallelsNameThemselves === true,
+  };
   switch (col.kind) {
     case "autographFormat":
-      return !row.isSet;
-    case "feature":
-      return col.feat.key !== "defaultPrintRun" || !row.isSet;
     case "parallelTitles":
-      return !!row.insertRole && (row.parallels.length > 0 || row.option.metadata?.parallelsNameThemselves === true);
+    case "shortName":
+      return fieldApplies(fieldRow, col.kind);
+    case "feature":
+      return fieldApplies(fieldRow, `feature:${col.feat.key}`);
     default:
-      return true;
+      return true; // the traits chips: every row has them
   }
 }
 

@@ -125,6 +125,88 @@ describe("setUpStatus.forSet", () => {
     });
   });
 
+  test("checklistSourceKind: absent with no checklist, `upload` for an unstamped header, and the stamp otherwise (NEO-941)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const header = (sourceKind?: "upload" | "link" | "agentText") =>
+      t.run(async (ctx) =>
+        ctx.db.insert("publishedChecklists", {
+          setId: w.set,
+          status: "ready",
+          fileName: "checklist.csv",
+          format: "csv",
+          ...(sourceKind ? { sourceKind } : {}),
+          createdByUserId: ADMIN.subject,
+          startedAt: NOW,
+          lastActivityAt: NOW,
+          finishedAt: NOW,
+          sectionCount: 0,
+          rowCount: 0,
+          byteSize: 1,
+        }),
+      );
+    const none = await forSet(t, w.set);
+    expect(none!.checklistStored).toBe(false);
+    expect(none).not.toHaveProperty("checklistSourceKind");
+
+    const first = await header();
+    expect((await forSet(t, w.set))!).toMatchObject({ checklistStored: true, checklistSourceKind: "upload" });
+
+    // Newest ready header wins, as `readyChecklistForSet` reads it.
+    await t.run(async (ctx) => ctx.db.delete(first));
+    await header("agentText");
+    expect((await forSet(t, w.set))!.checklistSourceKind).toBe("agentText");
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("publishedChecklists").first();
+      await ctx.db.patch(row!._id, { sourceKind: "link" });
+    });
+    expect((await forSet(t, w.set))!.checklistSourceKind).toBe("link");
+  });
+
+  test("checklist counts: the stored checklist's, and the caller's own open agent upload's (NEO-941)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const header = (over: Record<string, unknown>) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("publishedChecklists", {
+          setId: w.set,
+          status: "uploading",
+          fileName: "checklist.csv",
+          format: "paste",
+          createdByUserId: ADMIN.subject,
+          startedAt: NOW,
+          lastActivityAt: NOW,
+          sectionCount: 0,
+          rowCount: 0,
+          byteSize: 1,
+          ...over,
+        } as never),
+      );
+    const none = await forSet(t, w.set);
+    for (const key of ["checklistSectionCount", "checklistCardCount", "checklistUpload"]) {
+      expect(none).not.toHaveProperty(key);
+    }
+
+    // Another admin's open upload, and the caller's own browser upload, are not shown.
+    await header({ sourceKind: "agentText", createdByUserId: "user_admin_b", sectionCount: 9, rowCount: 90 });
+    await header({ sectionCount: 8, rowCount: 80 });
+    expect(await forSet(t, w.set)).not.toHaveProperty("checklistUpload");
+
+    // The caller's own agent upload: what has been received so far, and still no stored checklist.
+    const mine = await header({ sourceKind: "agentText", sectionCount: 3, rowCount: 41 });
+    expect(await forSet(t, w.set)).toMatchObject({
+      checklistStored: false,
+      checklistUpload: { sectionCount: 3, cardCount: 41 },
+    });
+    expect(await forSet(t, w.set)).not.toHaveProperty("checklistSectionCount");
+
+    // Once stored, the totals of the stored checklist and no open upload.
+    await t.run(async (ctx) => ctx.db.patch(mine, { status: "ready", finishedAt: NOW, sectionCount: 5, rowCount: 60 }));
+    const stored = await forSet(t, w.set);
+    expect(stored).toMatchObject({ checklistStored: true, checklistSectionCount: 5, checklistCardCount: 60 });
+    expect(stored).not.toHaveProperty("checklistUpload");
+  });
+
   test("counts by status and the rows that need someone, failed first", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });
@@ -136,7 +218,33 @@ describe("setUpStatus.forSet", () => {
       ["Zeds", "parked", undefined, ["bsc", "checklist"]],
     ]);
     expect(status!.fetch.lines).toEqual([{ side: "bsc", kind: "checklist", status: "ok", label: "2024 Chrome", rowCount: 42 }]);
+    // The run was made by a build alone: no fetch was ever asked for, which the wizard's driver reads as 0 asks.
     expect(status!.fetch.driver).toEqual({ listsState: "running", asks: 0, settledAsk: -1, askAgain: false, retrying: false });
+  });
+
+  test("a set never opened reads the driver's own state (0 asks, nothing settled); one asked for reads running, then what it settled as", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    expect((await forSet(t, w.set))!.fetch.driver).toEqual({
+      listsState: "running",
+      asks: 0,
+      settledAsk: -1,
+      askAgain: false,
+      retrying: false,
+    });
+    const runId = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: STARTER_SENTINEL,
+        startedAt: 1,
+        lastActivityAt: 1,
+        fetchAsks: 0,
+        fetchListsState: "running",
+      }),
+    );
+    expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "running", asks: 0 });
+    await t.run(async (ctx) => ctx.db.patch(runId, { fetchListsState: "done", fetchSettledAsk: 0 }));
+    expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "done", settledAsk: 0 });
   });
 
   test("an expired lease reads as queued, not building", async () => {

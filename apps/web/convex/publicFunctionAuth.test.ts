@@ -4182,6 +4182,58 @@ describe("NEO-496: the set's publisher checklist surface is admin-gated", () => 
   });
 });
 
+describe("NEO-941: the server's checklist import is admin-gated", () => {
+  /**
+   * `publishedChecklistImport.preview` and `.import` are public actions the
+   * MCP calls: they fetch a link and write a set's checklist, so
+   * `requireAdmin` runs before anything else (before the read limiter, the
+   * set read and the fetch). Neither writes a row for a refused caller.
+   */
+  async function seedSet(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Set",
+        platformData: {},
+        children: [],
+        lastUpdated: 0,
+      }),
+    );
+  }
+
+  test("an anonymous caller and a member are refused by both, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const setId = await seedSet(t);
+    const text = "BASE\n1\tA B\tC D";
+    const calls = (who: typeof t) => [
+      () => who.action(api.publishedChecklistImport.preview, { setId, text }),
+      () => who.action(api.publishedChecklistImport.import, { setId, text }),
+      () => who.action(api.publishedChecklistImport.import, { setId, url: "https://x.test/a.csv" }),
+      // NEO-941: a checklist sent in pieces goes through the same gate, whichever piece it is.
+      () => who.action(api.publishedChecklistImport.preview, { setId, text, piece: "next" }),
+      () => who.action(api.publishedChecklistImport.import, { setId, text, piece: "next" }),
+    ];
+    for (const call of calls(t)) await expect(call()).rejects.toThrow(/not authenticated/i);
+    for (const call of calls(t.withIdentity({ subject: "member", role: "member" }))) {
+      await expect(call()).rejects.toThrow(/admin access required/i);
+    }
+    expect(await t.run(async (ctx) => (await ctx.db.query("publishedChecklists").collect()).length)).toBe(0);
+  });
+
+  test("both are public actions whose handler calls requireAdmin first", () => {
+    const src = readFileSync(join(__dirname, "publishedChecklistImport.ts"), "utf8");
+    expect(src).toContain("export const preview = action({");
+    expect(src).toContain("const importAction = action({");
+    expect(src).toContain("export { importAction as import };");
+    for (const head of ["export const preview = action({", "const importAction = action({"]) {
+      const body = src.slice(src.indexOf("handler: async", src.indexOf(head)));
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeGreaterThan(-1);
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeLessThan(body.indexOf("takeChecklistRead"));
+      expect(body.indexOf("await requireAdmin(ctx)"), head).toBeLessThan(body.indexOf("ctx.run"));
+    }
+  });
+});
+
 /**
  * NEO-500 — the Pick List (`pickList.ts`). Every function is the signed-in
  * caller's own; the owner is never an argument. `open`, `soldPhotos` and
@@ -5561,6 +5613,24 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ["matchCards.releaseBrowserConfirm", (t, s) => t.mutation(api.matchCards.releaseBrowserConfirm, { jobId: s.jobId, lease: 1 })],
     ["setUpStatus.forSet", (t, s) => t.query(api.setUpStatus.forSet, { setId: s.setId })],
     ["setUpTotals.fillOfferedTotals", (t, s) => t.mutation(api.setUpTotals.fillOfferedTotals, { setId: s.setId })],
+    ["setUpBase.options", (t, s) => t.action(api.setUpBase.options, { setId: s.setId })],
+    ["setUpBase.map", (t, s) => t.action(api.setUpBase.map, { setId: s.setId })],
+    ["setUpReconcile.options", (t, s) => t.action(api.setUpReconcile.options, { setId: s.setId, which: "inserts" })],
+    [
+      "setUpReconcile.save",
+      (t, s) => t.action(api.setUpReconcile.save, { setId: s.setId, which: "inserts", accept: true }),
+    ],
+    ["setUpGroup.options", (t, s) => t.query(api.setUpGroup.options, { setId: s.setId })],
+    ["setUpGroup.save", (t, s) => t.action(api.setUpGroup.save, { setId: s.setId, acceptSuggested: true })],
+    ["setUpAttributes.grid", (t, s) => t.query(api.setUpAttributes.grid, { setId: s.setId })],
+    [
+      "setUpAttributes.save",
+      (t, s) =>
+        t.action(api.setUpAttributes.save, {
+          setId: s.setId,
+          changes: [{ rowId: s.setId, field: "shortName", value: "x" }],
+        }),
+    ],
     ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];
 
