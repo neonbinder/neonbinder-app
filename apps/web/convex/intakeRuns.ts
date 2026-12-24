@@ -1396,6 +1396,9 @@ export const saveIntakeMatch = mutation({
     if (pair && sidesMoved(row, pair)) {
       const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex };
       await ctx.db.patch(row._id, sides);
+      // Its border was measured off the photo that is now the back.
+      const check = await pairCheckOf(ctx, row._id);
+      if (check?.border) await ctx.db.patch(check._id, { border: undefined });
       row = { ...row, ...sides };
     }
     if (!row.cardId) throw new Error("Pick the card first");

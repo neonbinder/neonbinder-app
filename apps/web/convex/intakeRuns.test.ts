@@ -13,6 +13,7 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+import { pairCheckOf } from "./intakeIdentifyReads";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
@@ -3560,12 +3561,13 @@ describe("NEO-939 — a pick wider than one checklist", () => {
   });
 
   /** The pair's read comes back: one checklist's check ends there. */
-  const finishRead = async (w: World, i: number) => {
+  const finishRead = async (w: World, i: number, border?: number[]) => {
     const row = await rowOf(w, i);
     await w.t.mutation(internal.intakeIdentify.saveRead, {
       matchId: row._id,
       attempt: row.checkAttempt!,
       read: { names: [] },
+      border,
     });
   };
   const aside = (w: World, runId: Id<"intakeRuns">, setAside: boolean) =>
@@ -3608,11 +3610,17 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     test("swapped, then saved before the sync, on a row already read", async () => {
       const w = await world(scans);
       const runId = await startRun(w, w.fx.baseId);
-      await finishRead(w, 0);
+      await finishRead(w, 0, Array.from({ length: 12 }, (_, i) => i));
       await w.me.mutation(api.placeholderPairing.swapPairSides, { jobId: JOB, frontIndex: 0, backIndex: 1 });
       expect(await rowOf(w, 0)).toMatchObject({ frontIndex: 0, checkState: "done" });
+      const matchId = (await rowOf(w, 0))._id;
+      const checkOf = () => w.t.run((ctx) => pairCheckOf(ctx, matchId));
+      expect((await checkOf())?.border).toHaveLength(12);
 
       const { copyId } = await save(w, runId);
+      // The border was measured off the photo that is now the back; what was read stays.
+      expect((await checkOf())?.border).toBeUndefined();
+      expect((await checkOf())?.read).toEqual({ names: [] });
       await drainScheduled(w.t);
       expect(await rowOf(w, 0)).toMatchObject({ savedCopyId: copyId, frontIndex: 1, backIndex: 0 });
       expect(await attachedSides(w)).toMatchObject({ frontIndex: 1, backIndex: 0 });
