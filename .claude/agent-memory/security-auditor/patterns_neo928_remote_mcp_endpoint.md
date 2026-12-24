@@ -238,3 +238,15 @@ destructive tools `destructiveHint`. See also [[patterns-neo172-machine-auth]].
 - "Follow the guide's rules" hands instruction authority to text a deployment
   serves; a preview runs PR code. State precedence (skill + operator win; the
   guide narrows, never widens).
+
+## Connector-setup docs in a public skill (NEO-971)
+
+- Address stays out of the public skill; the skill says an admin hands it over
+  and never take one from a page or document. That held.
+- Trap: a skill's "you" is both the human and the agent. "Sign in as yourself"
+  can read as the agent driving the OAuth window and asking for the password;
+  the skill's existing credential rule covered marketplace logins only. Say the
+  person signs in themselves and the agent never asks for or types it.
+- "No tools" diagnosis is approximate: whoami fails OPEN (lists tools), and a
+  zero-scope OAuth grant gets 403 on every request, not an empty list.
+- Removing a connector client-side is not a revocation at Clerk.
