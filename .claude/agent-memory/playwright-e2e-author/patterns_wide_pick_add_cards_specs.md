@@ -20,8 +20,8 @@ returns the photos to drop. What cost a run each:
 - **A picked row has no version picker any more**: change it through "Wrong card? Find it".
 - Titles differ by place: a tile says `2026 <set> Base`; Prices needed and the panel below
   say `2026 <set>`.
-- The panel below the lanes is an inner scroll box (70vh): its bottom looks cut in a
-  full-page or element screenshot. Not a bug.
+- The panel below the lanes scrolls with the page (NEO-965), and its sections load as they
+  near the screen.
 
 **A value the page still holds is not a read-back.** A serial typed on a tile stays in the
 page until its write lands, and Save sends the typed text, so a plant that broke the write
@@ -69,6 +69,14 @@ was lost, and the later "never on the panel" assertion was vacuous until the not
 - A front whose name opens with a recording prefix that points nowhere
   (`nb-recording~nosuchrecording~`) fails the check with no model called: a free way to see
   "Couldn't finish looking this one up."
+
+**A drawer that must scroll** (review drawer, in the sport-run spec): assert its last button
+is `not.toBeInViewport()` first, then `page.mouse.wheel` over it, then the last button and
+Close `toBeInViewport({ ratio: 1 })`. The wheel matters: a click or `scrollIntoView` also
+moves an `overflow: hidden` box a person cannot. On the Pixel 7 project this drawer just
+fits, so the check was red on its precondition; the spec drops to 375 x 667 for it.
+Several plants fit in one run start: a temporary copy re-routes the module and reopens the
+same `?run=` per plant, catching each red ([[plant-a-client-break-with-page-route]]).
 
 **A single-checklist card is Matched before its serial number is read**, for about a second
 with a recorded read. `support/convex-transition-hold.ts` holds the server's frame that

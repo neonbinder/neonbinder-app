@@ -6,7 +6,9 @@
 //   #1 is on set A only: Matched.
 //   #5 is on both sets, under one number and one name, and the card names neither
 //      set: "More than one set has this card." Its drawer names the two sets, and
-//      "Find it" lists the card twice: the collector takes set B's.
+//      "Find it" lists the card twice. That drawer is longer than the screen: its last
+//      button is a scroll away and Close stays put. Set aside from there and brought back,
+//      it is the same card, still undecided; the collector then takes set B's.
 // The pick then moves to set A: "Switch to 2026 <A>?", answered "Keep my matches", so
 // #1 stays on its card. It moves again to set B, answered "Match them again": #1 isn't
 // in set B, so it is not found there (and is set aside at the end), while #5 keeps the
@@ -39,6 +41,7 @@ import {
   confirmRemoved,
   drillToCollectorChecklist,
   intakeDropzone,
+  nameOf,
   type CollectorSet,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -51,7 +54,7 @@ const PIPELINE = 480_000;
 test(
   "Add cards on a whole sport: a card two sets hold is settled in its drawer, changing the pick keeps the matches or matches them again, and the saved scan shows on the checklist's Reference Scans (NEO-939)",
   { tag: ["@collection"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const sport = `wts${T}`;
     const setA = `wta${T}`;
@@ -134,17 +137,52 @@ test(
       await band(tied, "Check this");
       await expect(tied.getByText("More than one set has this card.", { exact: true })).toBeVisible();
       await expect(waiting.getByRole("button", { name: "Save 1 matched", exact: true })).toBeEnabled();
-      await tied.getByRole("button", { name: /^Review Unmatched photo 3\b/ }).click();
+      const openTied = tied.getByRole("button", { name: /^Review Unmatched photo 3\b/ });
+      const tiedName = (await nameOf(openTied)).replace(/^Review /, "");
       const tiedReview = page.getByRole("dialog", { name: "No card picked", exact: true });
-      await expect(tiedReview.getByText(/^It could be in: /)).toHaveText(
-        new RegExp(`^It could be in: (${escapeRe(titleA)}, ${escapeRe(titleB)}|${escapeRe(titleB)}, ${escapeRe(titleA)})\\.$`),
-      );
-      await tiedReview.getByRole("button", { name: "Wrong card? Find it", exact: true }).click();
-      await tiedReview.getByRole("combobox", { name: `Find the card in ${sport}`, exact: true }).fill(lou.playerName);
       const found = tiedReview.getByRole("listbox", { name: "Cards", exact: true }).getByRole("option");
-      // The one name and number twice, told apart by the checklist.
-      await expect(found).toHaveCount(2);
+      /** Open the undecided card: its drawer says which sets hold it, and "Find it" lists it on both. */
+      const findBoth = async () => {
+        await openTied.click();
+        const couldBeIn = tiedReview.getByText(/^It could be in: /);
+        await expect(couldBeIn).toHaveText(
+          new RegExp(`^It could be in: (${escapeRe(titleA)}, ${escapeRe(titleB)}|${escapeRe(titleB)}, ${escapeRe(titleA)})\\.$`),
+        );
+        await tiedReview.getByRole("button", { name: "Wrong card? Find it", exact: true }).click();
+        await tiedReview.getByRole("combobox", { name: `Find the card in ${sport}`, exact: true }).fill(lou.playerName);
+        // The one name and number twice, told apart by the checklist.
+        await expect(found).toHaveCount(2);
+        return couldBeIn;
+      };
+      const couldBeIn = await findBoth();
       await expectAccessible(page, { within: tiedReview, label: "Add cards, a card two sets hold: its drawer with both" });
+
+      // --- That drawer is longer than the screen: it scrolls, and Close stays put ------------------
+      const close = tiedReview.getByRole("button", { name: "Close", exact: true });
+      const last = tiedReview.getByRole("button", { name: "Save this card", exact: true });
+      // On the suite's tall phone it just fits; on a small one (667 px high) it doesn't.
+      const viewport = page.viewportSize();
+      if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+      await expect(last, "the drawer is longer than the screen").not.toBeInViewport();
+      // By the wheel, as a person scrolls: a click would move a box a person can't.
+      await couldBeIn.hover();
+      await page.mouse.wheel(0, 2_000);
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(close).toBeInViewport({ ratio: 1 });
+
+      // --- Set aside with both cards listed, and brought back: the same card, still undecided -------
+      await tiedReview.getByRole("button", { name: /Set aside$/ }).click();
+      await expect(tiedReview).toBeHidden();
+      if (isMobile && viewport) await page.setViewportSize(viewport);
+      await expect(waiting).toHaveAccessibleName("Needs you, 1");
+      await expect(tied).toHaveCount(0);
+      await saved.getByRole("button", { name: `Bring back ${tiedName}`, exact: true }).click();
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      await expect(waiting.getByRole("article", { name: tiedName, exact: true })).toBeVisible();
+      await expect(saved.getByRole("button", { name: /^Bring back / })).toHaveCount(0);
+      await band(tied, "Check this");
+      await expect(tied.getByText("More than one set has this card.", { exact: true })).toBeVisible();
+      await findBoth();
       await found.filter({ hasText: `${titleB} Base` }).click();
       // The drawer goes by its card once it has one.
       const louReview = page.getByRole("dialog", { name: label(lou), exact: true });
