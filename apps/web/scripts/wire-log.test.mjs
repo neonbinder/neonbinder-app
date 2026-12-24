@@ -12,7 +12,12 @@ import {
   convexSlug,
   describeFrame,
   describeFrameByParse,
+  failureText,
+  hostLabel,
+  httpLine,
+  isClerkApi,
   isConvexSyncSocket,
+  maskedPath,
   pageTag,
   recordWire,
   runLiterals,
@@ -138,6 +143,25 @@ describe("wireLine", () => {
     expect(wireLine("CONSOLE.error [CONVEX M(binders:remove)] Server Error")).toBe(
       "CONSOLE.error [CONVEX M(binders:remove)] Server Error",
     );
+  });
+});
+
+describe("wireLine and Clerk's host (NEO-584)", () => {
+  const HOST = "quiet-elk-3.clerk.accounts.dev";
+
+  it("masks it in a console line, and still drops the URL's query and fragment", () => {
+    expect(wireLine(`[error] Failed to load https://${HOST}/v1/client?opaque#frag: 500`)).toBe(
+      "[error] Failed to load https://clerk-host/v1/client?[query removed] 500",
+    );
+    expect(wireLine("see https://quiet-elk-3.accounts.dev/sign-in")).toBe("see https://clerk-host/sign-in");
+    expect(wireLine("accounts.dev and example.dev")).toBe("accounts.dev and example.dev");
+  });
+
+  it("masks one that either cut would have split", () => {
+    expect(wireLine(`${"x ".repeat(245)}${HOST}`)).not.toContain("quiet-elk");
+    // A long token before it shrinks to a marker, which brings the first cut's end into the kept part.
+    const long = `${"a1".repeat(980)} `;
+    expect(wireLine(`${long}${"y ".repeat(10)}${HOST} tail`)).toBe(`[long token removed] ${"y ".repeat(10)}`);
   });
 });
 
@@ -307,6 +331,15 @@ describe("recordWire", () => {
     expect(body(read())).toEqual(["NAVIGATED <url?>"]);
   });
 
+  it("masks the token of a tracking link and a scan page in a navigation", () => {
+    const page = new FakePage();
+    const read = recordWire(new FakeContext([page]));
+    page.navigate("https://app.example/track/kQxTrBnWpLmZoAeRsYuIcD");
+    page.navigate("https://app.example/s/kQxTrBnWpL?x=1");
+    page.navigate("https://app.example/collection-tracking");
+    expect(body(read())).toEqual(["NAVIGATED /track/<id>", "NAVIGATED /s/<id>", "NAVIGATED /collection-tracking"]);
+  });
+
   it("tags a second page's lines [page 2] and leaves the first page and pageless events untagged", () => {
     const first = new FakePage();
     const ctx = new FakeContext([first]);
@@ -350,6 +383,267 @@ describe("recordWire", () => {
     expect(body(read())).toEqual(["CONSOLE.error lost deployment brisk-lynx-8"]);
     page.socket("wss://brisk-lynx-8.convex.cloud/api/1.39.1/sync");
     expect(body(read())).toEqual(["CONSOLE.error lost deployment <redacted>", "WS open #1"]);
+  });
+});
+
+// NEO-584: the HTTP lines. The ids and hosts below are made up.
+const APP_URL = "https://app.example";
+const FAPI = "https://example-clerk-1.clerk.accounts.dev";
+const SESSION = "sess_2aBcDeFgHiJkLmNoPqRsTuVwXyZ";
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+// Path style first (the bucket is in the path), then a bucket of its own host.
+const STORAGE_HOSTS = [
+  `${ACCOUNT}.r2.cloudflarestorage.com`,
+  "storage.googleapis.com",
+  "s3.amazonaws.com",
+  "s3.us-east-1.amazonaws.com",
+  `acme-photos.${ACCOUNT}.r2.cloudflarestorage.com`,
+  "acme-photos.s3.us-east-1.amazonaws.com",
+  "acme-photos.storage.googleapis.com",
+  "pub-1.r2.dev",
+  "abc.public.blob.vercel-storage.com",
+];
+
+describe("hostLabel / isClerkApi", () => {
+  it("names whose host it is", () => {
+    expect(hostLabel(`${APP_URL}/api/x`, APP_URL)).toBe("app");
+    expect(hostLabel(`${FAPI}/v1/client`, APP_URL)).toBe("clerk");
+    expect(hostLabel("https://clerk.example.com/v1/client", APP_URL)).toBe("clerk");
+    expect(hostLabel("https://img.clerk.com/x", APP_URL)).toBe("clerk");
+    expect(hostLabel("https://quiet-elk-3.convex.cloud/api/action", APP_URL)).toBe("convex");
+    expect(hostLabel("https://fonts.example/x", APP_URL)).toBe("other");
+    expect(hostLabel("https://notclerk.com/x", APP_URL)).toBe("other");
+    for (const host of STORAGE_HOSTS) expect(hostLabel(`https://${host}/x`, APP_URL), host).toBe("storage");
+    expect(hostLabel("https://clerk.s3.amazonaws.com/x", APP_URL)).toBe("storage"); // a bucket, not Clerk
+    expect(hostLabel("https://googleapis.com/x", APP_URL)).toBe("other");
+    expect(hostLabel("not a url", "not a url")).toBe("other");
+  });
+
+  it("counts only the sign-in API as what a page waits on", () => {
+    expect(isClerkApi(`${FAPI}/v1/client`)).toBe(true);
+    expect(isClerkApi("https://img.clerk.com/x")).toBe(false);
+    expect(isClerkApi("https://clerk-telemetry.com/v1/event")).toBe(false);
+  });
+});
+
+describe("maskedPath / failureText / httpLine", () => {
+  it("masks ids and tokens and keeps the words", () => {
+    const path = (p) => maskedPath(`${FAPI}${p}`);
+    expect(path(`/v1/client/sessions/${SESSION}/tokens/convex`)).toBe("/v1/client/sessions/<id>/tokens/convex");
+    for (const id of ["user_abc", "client_abc", "sia_abc", "sua_1", "org_x", "zzz_1aB2"]) expect(path(`/v1/x/${id}`)).toBe("/v1/x/<id>");
+    for (const p of ["/v1/client/sign_ins", "/v1/dev_browser", "/v1/environment", "/npm/@clerk/clerk-js@5/dist/clerk.browser.js"]) {
+      expect(path(p)).toBe(p);
+    }
+    expect(path(`/x/${JWT}`)).toBe("/x/<id>");
+    expect(path("/x/3f2a1b4c-1111-2222-3333-444455556666")).toBe("/x/<id>");
+    expect(path("/x/worker%40example.com")).toBe("/x/<id>");
+    expect(maskedPath(`${FAPI}/v1/client?__clerk_testing_token=${JWT}#x`)).toBe("/v1/client");
+  });
+
+  it("masks an id with no digit, an id with a file extension, and what follows a link route", () => {
+    const path = (p) => maskedPath(`${APP_URL}${p}`);
+    expect(path("/x/kQxTrBnWpLmZoAeR")).toBe("/x/<id>");
+    expect(path("/x/kQxTrBnWpLmZoAe")).toBe("/x/kQxTrBnWpLmZoAe"); // 15: under the length
+    for (const id of ["kQxTrBnWpLmZoAeR", "a1b2c3d4e5f60718", "3f2a1b4c-1111-2222-3333-444455556666", "zzz_1aB2", "20241223101112131"]) {
+      for (const ext of ["jpg", "png", "webp", "json", "js"]) expect(path(`/x/${id}.${ext}`)).toBe("/x/<id>");
+    }
+    expect(path("/track/abc")).toBe("/track/<id>");
+    expect(path("/track/kQxTrBnWpLmZoAeRsYuIcD")).toBe("/track/<id>");
+    expect(path("/s/abc/more")).toBe("/s/<id>");
+    expect(path("/api/track/abc")).toBe("/api/track/<id>");
+    expect(path("/track")).toBe("/track");
+    expect(path("/s/")).toBe("/s/");
+  });
+
+  it("keeps routes and asset names readable", () => {
+    for (const p of [
+      "/collection-tracking",
+      "/testing/seed-credentials",
+      "/profile/marketplace-credentials",
+      "/api/auth/testing",
+      "/assets/SetSelectorPage-DkJ3kd9_.js",
+      "/assets/CardDetailDrawer-a1B2c3D4.css",
+      "/app/collection/final/ChecklistCounts.tsx",
+      "/node_modules/.vite/deps/react_jsx-dev-runtime.js",
+      "/fonts/inter-latin-400-normal.woff2",
+      "/npm/@clerk/clerk-js@5.128.0/dist/clerk.browser.js",
+    ]) {
+      expect(path(p)).toBe(p);
+    }
+    function path(p) {
+      return maskedPath(`${APP_URL}${p}`);
+    }
+  });
+
+  it("gives storage and unknown hosts no path at all", () => {
+    const line = (url) => httpLine({ url, method: "PUT", what: "503", ms: 5 }, APP_URL);
+    expect(line("https://storage.googleapis.com/acme-photos/x")).toBe("HTTP storage PUT 503 after 5 ms");
+    expect(line("https://fonts.example/acme-photos/x")).toBe("HTTP other PUT 503 after 5 ms");
+  });
+
+  it("prints a network error by name and nothing else", () => {
+    expect(failureText("net::ERR_CONNECTION_RESET")).toBe("net::ERR_CONNECTION_RESET");
+    expect(failureText(`oops ${SECRET}`)).toBe("failed");
+    expect(failureText(undefined)).toBe("failed");
+  });
+
+  it("never carries the host or the query", () => {
+    const line = httpLine({ url: `${FAPI}/v1/client?t=${JWT}`, method: "GET", what: "500", ms: 19_999.6 }, APP_URL);
+    expect(line).toBe("HTTP clerk GET /v1/client 500 after 20000 ms");
+    expect(wireLine(line)).toBe(line);
+    expect(httpLine({ url: `${FAPI}/v1/client`, method: SECRET, what: "500", ms: 1 }, APP_URL)).toContain("HTTP clerk ? ");
+  });
+});
+
+describe("recordWire's HTTP lines", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A context at a fake clock, and `ask`, which sends one request from a page. */
+  const rig = () => {
+    vi.useFakeTimers();
+    const ctx = new FakeContext();
+    const read = recordWire(ctx, APP_URL);
+    const page = ctx.newPage();
+    const ask = (method, url, { from = page, navigation = false } = {}) => {
+      const frame = navigation ? from.mainFrame() : { url: () => "" };
+      frame.page = () => from;
+      let failure = null;
+      const request = {
+        url: () => url,
+        method: () => method,
+        frame: () => frame,
+        isNavigationRequest: () => navigation,
+        failure: () => failure,
+      };
+      ctx.emit("request", request);
+      return {
+        answer(status) {
+          ctx.emit("response", { status: () => status, request: () => request });
+          ctx.emit("requestfinished", request);
+        },
+        fail(errorText) {
+          failure = { errorText };
+          ctx.emit("requestfailed", request);
+        },
+      };
+    };
+    return { ctx, read, page, ask };
+  };
+
+  it("records a 5xx from anyone, once, with how long it took", () => {
+    const { read, ask } = rig();
+    const calls = [`${FAPI}/v1/client?x=${JWT}`, `${APP_URL}/api/auth/testing`, "https://quiet-elk-3.convex.cloud/api/action"].map((u) =>
+      ask("POST", u),
+    );
+    vi.advanceTimersByTime(20_000);
+    for (const c of calls) c.answer(500);
+    expect(body(read())).toEqual([
+      "HTTP clerk POST /v1/client 500 after 20000 ms",
+      "HTTP app POST /api/auth/testing 500 after 20000 ms",
+      "HTTP convex POST /api/action 500 after 20000 ms",
+    ]);
+  });
+
+  it("a storage 503 names no bucket, account, file or signature, whatever the address style", () => {
+    const { read, ask } = rig();
+    for (const host of STORAGE_HOSTS) ask("PUT", `https://${host}/acme-photos/front.jpg?X-Amz-Signature=${ACCOUNT}`).answer(503);
+    ask("GET", "https://images.example/acme-photos/front.jpg").answer(503);
+    expect(body(read())).toEqual([...STORAGE_HOSTS.map(() => "HTTP storage PUT 503 after 0 ms"), "HTTP other GET 503 after 0 ms"]);
+  });
+
+  it("a console error keeps no Clerk host", () => {
+    const { ctx, read } = rig();
+    ctx.emit("console", { type: () => "error", text: () => `Failed to fetch ${FAPI}/v1/environment?x=1`, page: () => null });
+    expect(read().join()).toContain("https://clerk-host/v1/environment?[query removed]");
+    expect(read().join()).not.toContain("example-clerk");
+  });
+
+  // Through the recorder, which cuts a line before the scrubber sees it: what wireLine
+  // alone would mask is already halved by then. The query before it shrinks to a marker.
+  it("a Clerk host the recorder's own cut goes through never reaches the line", () => {
+    const { ctx, read } = rig();
+    const say = (text) => ctx.emit("console", { type: () => "error", text: () => text, page: () => null });
+    for (let q = 1_900; q <= 1_990; q += 5) say(`https://a.b/?${"q".repeat(q)} https://happy-fox-12.clerk.accounts.dev/v1`);
+    // A path after it so long that dropping the cut word's last 300 characters stops inside the host.
+    for (let q = 1_600; q <= 1_720; q += 5) {
+      say(`https://a.b/?${"q".repeat(q)} https://happy-fox-12.clerk.accounts.dev/${"v1/".repeat(200)}`);
+    }
+    const lines = body(read());
+    expect(lines).toHaveLength(19 + 25);
+    for (const line of lines) {
+      expect(line).toContain("https://a.b/?[query removed]");
+      expect(line).not.toMatch(/happ|fox/);
+    }
+  });
+
+  it("records Clerk's failed and slow requests, masked, and no one else's", () => {
+    const { read, ask } = rig();
+    const slow = ask("POST", `${FAPI}/v1/client/sessions/${SESSION}/tokens`);
+    const other = ask("GET", "https://fonts.example/x");
+    ask("GET", `${FAPI}/v1/client`).answer(200);
+    ask("GET", `${FAPI}/v1/client`).answer(404);
+    ask("GET", `${FAPI}/v1/environment`).fail("net::ERR_CONNECTION_RESET");
+    ask("GET", "https://fonts.example/y").fail("net::ERR_FAILED");
+    vi.advanceTimersByTime(4_000);
+    slow.answer(200);
+    other.answer(200);
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/environment net::ERR_CONNECTION_RESET after 0 ms",
+      "HTTP clerk POST /v1/client/sessions/<id>/tokens 200 slow after 4000 ms",
+    ]);
+  });
+
+  it("an aborted request is not a failure; one dropped after 3 s says it was unanswered", () => {
+    const { read, ask } = rig();
+    ask("GET", `${FAPI}/v1/client`).fail("net::ERR_ABORTED");
+    const stalled = ask("GET", `${FAPI}/v1/client`);
+    vi.advanceTimersByTime(7_000);
+    stalled.fail("net::ERR_ABORTED");
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered, dropped by the page after 7000 ms"]);
+  });
+
+  it("lists what is still unanswered when read, and again if read later", () => {
+    const { read, ask } = rig();
+    ask("GET", `${FAPI}/v1/client`);
+    vi.advanceTimersByTime(1_000);
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered after 1000 ms"]);
+    vi.advanceTimersByTime(1_000);
+    expect(body(read())).toEqual(["HTTP clerk GET /v1/client unanswered after 2000 ms"]);
+  });
+
+  it("a page that closes or loads another document settles its open requests", () => {
+    const { ctx, read, page, ask } = rig();
+    const second = ctx.newPage();
+    ask("GET", `${FAPI}/v1/client`);
+    ask("GET", `${FAPI}/v1/environment`, { from: second });
+    vi.advanceTimersByTime(5_000);
+    ask("GET", `${FAPI}/v1/environment`); // too young to say anything
+    ask("GET", `${APP_URL}/dashboard`, { navigation: true });
+    second.emit("close");
+    page.emit("close");
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/client unanswered, dropped by the page after 5000 ms",
+      "[page 2] HTTP clerk GET /v1/environment unanswered, dropped by the page after 5000 ms",
+    ]);
+  });
+
+  it("a request with no page yet is recorded untagged", () => {
+    const { ctx, read } = rig();
+    const request = {
+      url: () => `${FAPI}/v1/client`,
+      method: () => "GET",
+      frame: () => {
+        throw new Error("Frame for this navigation request is not available");
+      },
+      isNavigationRequest: () => true,
+      failure: () => null,
+    };
+    ctx.emit("request", request);
+    ctx.emit("response", { status: () => 503, request: () => request });
+    expect(body(read())).toEqual([
+      "HTTP clerk GET /v1/client 503 after 0 ms",
+      "HTTP clerk GET /v1/client unanswered after 0 ms",
+    ]);
   });
 });
 

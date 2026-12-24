@@ -33,12 +33,14 @@
 //     its + still names the box its copy is in (NEO-844: one count over every
 //     box); then it goes back to 0. Details opens the page's card drawer
 //     (`detail=` pushed) and Back closes it. Last, with the whole list on All, the
-//     list scrolls inside its own box (proved, then read by axe page-wide, light
-//     and dark) and Tab from the range field still reaches its first row.
+//     list is printed on the page and scrolls with it, in no box of its own
+//     (NEO-965: proved, then read by axe page-wide, light and dark), and Tab from
+//     the range field still reaches its first row.
 //   - Binder half (a run into Main): it sits under the lanes; there is no
 //     Binder picker; the count line reads "In Main: ..." and a row's Have files
 //     into Main (Have 1), then Undo takes it back. The same row's Want is for
-//     Main ("... is on your Want List for Main"), then it comes off again.
+//     Main ("... is on your Want List for Main"), then it comes off again. It
+//     scrolls with the page here too (NEO-965).
 //
 // The keyboard landing on the note's 18¢ after a set pick, and the price on each
 // saved copy, are `add-cards-box-run-per-card-price`'s (its set is its own, so it
@@ -97,20 +99,21 @@ async function expectBelow(above: Locator, below: Locator): Promise<void> {
 }
 
 /**
- * NEO-750: the checklist scrolled inside a box of its own. A box has no role or
- * name, so it is read through what moved: once the last row is scrolled into
- * view the first is out of view, and the checklist's heading now sits above the
- * bottom edge of the block that `expectBelow` put above it. Page scrolling moves
- * both together and can never do that; only a scroller between them can.
+ * NEO-965: the checklist scrolls with the page, in no box of its own. A box has
+ * no role or name, so its absence is read through what moved: once the last row
+ * is scrolled into view the first is out of view, and the checklist's heading is
+ * still below the bottom edge of the block that `expectBelow` put above it. Page
+ * scrolling moves both together; a scroller between them would carry the heading
+ * up past that edge.
  */
-async function expectScrolledInItsOwnBox(above: Locator, heading: Locator, rows: Locator): Promise<void> {
+async function expectScrolledWithThePage(above: Locator, heading: Locator, rows: Locator): Promise<void> {
   await rows.last().scrollIntoViewIfNeeded();
   await expect(rows.last()).toBeInViewport();
-  await expect(rows.first(), "the list overflows its box").not.toBeInViewport();
+  await expect(rows.first(), "the list is longer than the screen").not.toBeInViewport();
   const a = await above.boundingBox();
   const h = await heading.boundingBox();
   expect(a && h, "both blocks are laid out").toBeTruthy();
-  expect(h!.y, "the checklist scrolled inside its own box, past the block above it").toBeLessThan(a!.y + a!.height);
+  expect(h!.y, "the checklist scrolled with the page, still below the block above it").toBeGreaterThanOrEqual(a!.y + a!.height);
 }
 
 /** "300 cards, 335 with variations" (`checklistCount`): the base and with-variations totals. */
@@ -253,18 +256,17 @@ test(
       await expect(page).not.toHaveURL(/[?&]detail=/);
       await expect(page).toHaveURL(/[?&]tab=add/);
       await expect(field).toBeVisible();
-      // The whole checklist (All): it overflows and scrolls inside its own box. Page-wide
-      // on purpose: the box wraps the "Checklist, <set>" region, so a read `within`
-      // that region never sees the box (axe's scrollable-region-focusable).
+      // The whole checklist (All) is printed on the page and scrolls with it. Page-wide
+      // on purpose: a scroller would wrap the "Checklist, <set>" region, so a read `within`
+      // that region would never see it (axe's scrollable-region-focusable).
       await expect(rows).toHaveCount(count.all);
-      await expectScrolledInItsOwnBox(
+      await expectScrolledWithThePage(
         intakeDropzone(page),
         checklist.getByRole("heading", { level: 3, name: `Checklist, ${title}`, exact: true }),
         rows,
       );
-      await expectAccessible(page, { label: "Add cards, the set's whole checklist scrolling in its box" });
-      // The keyboard reaches the box: Tab from the range field lands on the first
-      // row's field, scrolled back into view.
+      await expectAccessible(page, { label: "Add cards, the set's whole checklist scrolled with the page" });
+      // Tab from the range field lands on the first row's field, in view.
       await checklist.getByRole("textbox", { name: `Add a range to ${boxName}`, exact: true }).focus();
       await page.keyboard.press("Tab");
       const firstRowField = rows.first().getByRole("textbox");
@@ -380,6 +382,12 @@ test(
       const total = Number(/ of (\d+)/.exec((await progress.textContent()) ?? "")?.[1]);
       expect(total, "the Base checklist has cards").toBeGreaterThan(1);
       await expect(progress).toHaveText(`In Main: Have 0 of ${total} · Need ${total}`);
+      // NEO-965: the collection's rows scroll with the page too.
+      await expectScrolledWithThePage(
+        page.getByRole("region", { name: /^Saved, \d+$/ }),
+        binderChecklist.getByRole("heading", { level: 3, name: `Checklist, ${title}`, exact: true }),
+        binderChecklist.getByRole("button", { name: /^Details for / }),
+      );
       // The binder is the run's: no Binder picker, and the row actions are live (never All's lock).
       await expect(binderChecklist.getByRole("combobox", { name: "Binder" })).toHaveCount(0);
       await expect(binderChecklist.getByRole("textbox", { name: "Mark a range as Have" })).toBeEnabled();
