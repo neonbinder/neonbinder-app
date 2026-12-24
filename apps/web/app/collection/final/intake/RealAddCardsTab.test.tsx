@@ -5077,6 +5077,16 @@ describe("NEO-760: focus lands on the first card's Count", () => {
   };
 
   describe("from the card drawer", () => {
+    it("scrolls under its title and Close, which stay put", () => {
+      show([1]);
+      const dialog = openDrawer(1);
+      const scroller = dialog.querySelector<HTMLElement>(".overflow-y-auto")!;
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Save this card" }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: /Set aside/ }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Close" }))).toBe(false);
+      expect(scroller.contains(within(dialog).getByRole("heading", { level: 2 }))).toBe(false);
+    });
+
     it.each([
       ["Save this card", /^Save this card$/],
       ["Unpair", /Unpair/],
@@ -7232,6 +7242,14 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair2", quantity: 1 }));
     fireEvent.click(button("Save 1 matched"));
     expect(save()).toHaveBeenLastCalledWith(expect.objectContaining({ pairId: "pair1" }));
+  });
+
+  it("edges a Likely Base tile blue, as the demo does, and leaves a Matched one plain", () => {
+    show([rowOf(1), likely(2)]);
+    const tile = (n: number) => button(`Save #${n} Player ${n}`).closest("article")!;
+    expect(tile(2).classList.contains("border-notice-info-rule")).toBe(true);
+    expect(tile(1).classList.contains("border-notice-info-rule")).toBe(false);
+    expect(tile(1).classList.contains("border-rule")).toBe(true);
   });
 
   it("draws Save 0 Likely Base disabled, so the cards don't shift", () => {

@@ -2740,11 +2740,11 @@ function RunWorkspace({
           action={
             // Always there, so the cards below never shift when one would appear.
             <div className="mb-2 flex flex-wrap gap-2">
-              <NeonButton size="1" variant="primary" disabled={matched.length === 0} onClick={() => saveAll(matched)}>
+              <NeonButton size="1" variant="primary" className="max-sm:min-h-11" disabled={matched.length === 0} onClick={() => saveAll(matched)}>
                 Save {matched.length} matched
               </NeonButton>
               {wide && (
-                <NeonButton size="1" variant="secondary" outline disabled={likelyBase.length === 0} onClick={() => saveAll(likelyBase)}>
+                <NeonButton size="1" variant="secondary" outline className="max-sm:min-h-11" disabled={likelyBase.length === 0} onClick={() => saveAll(likelyBase)}>
                   Save {likelyBase.length} Likely Base
                 </NeonButton>
               )}
@@ -3846,6 +3846,7 @@ function edge(row: IntakeMatchRow, selected: boolean): string {
   if (selected) return "border-neon-green-text";
   if (row.byUser) return "border-rule";
   const band = bandOfRow(row);
+  if (band === "likelyBase") return "border-notice-info-rule";
   return band === "none" ? "border-neon-pink-text" : band === "check" ? "border-notice-warn-rule" : "border-rule";
 }
 
@@ -4398,8 +4399,8 @@ function Drawer({
   const toTitle = () => requestAnimationFrame(() => document.getElementById(DRAWER_TITLE_ID)?.focus());
   const tool = `min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`;
   return (
-    <div className="@container space-y-4 p-5">
-      <div className="flex items-start justify-between gap-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-start justify-between gap-2 border-b border-rule-strong px-5 py-3">
         <h2 id={DRAWER_TITLE_ID} tabIndex={-1} className="m-0 text-xl font-bold text-ink">
           {cardLabel(row.card)}
         </h2>
@@ -4407,155 +4408,158 @@ function Drawer({
           Close
         </NeonButton>
       </div>
-      {wide && row.cardTitle && <p className="m-0 text-sm text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
-      <RowBand row={row} wide={wide} />
-      <p className="m-0 text-sm text-ink-2">{readLine(read)}</p>
-      {why && <p className="m-0 text-sm text-ink-3">{why}</p>}
-      <div className="@container flex gap-3">
-        <ScanThumb
-          jobId={run.jobId}
-          entryIndex={row.frontIndex}
-          image={images[0]}
-          name={`Open front of ${cardLabel(row.card)}`}
-          alt={`Front of ${cardLabel(row.card)}`}
-          className={DRAWER_THUMB}
-          loadingClassName={DRAWER_THUMB_LOADING}
-          onOpen={(opener) => onOpenPhoto("front", opener)}
-        />
-        <ScanThumb
-          jobId={run.jobId}
-          entryIndex={row.backIndex}
-          image={images[1]}
-          name={`Open back of ${cardLabel(row.card)}`}
-          alt={`Back of ${cardLabel(row.card)}`}
-          className={DRAWER_THUMB}
-          loadingClassName={DRAWER_THUMB_LOADING}
-          onOpen={(opener) => onOpenPhoto("back", opener)}
-        />
-      </div>
-      <div className="text-sm empty:hidden">
-        <EditLine jobId={run.jobId} image={images[0]} label={`the front of ${cardLabel(row.card)}`} />
-        <EditLine jobId={run.jobId} image={images[1]} label={`the back of ${cardLabel(row.card)}`} />
-      </div>
-      <Prompts row={row} wide={wide} actions={actions} onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())} />
-      {checking && (
-        <>
-          <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />
-          {/* A card nothing was found for has no versions to offer. */}
-          {row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
-            <DrawerVersions
-              key={row.pairId}
-              runId={run._id}
-              row={row}
-              onPickCard={(cardId) => {
-                actions.pick(row, cardId);
+      {/* Only this part scrolls, so Close is always in reach (as the card drawer does). */}
+      <div className="@container relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        {wide && row.cardTitle && <p className="m-0 text-sm text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
+        <RowBand row={row} wide={wide} />
+        <p className="m-0 text-sm text-ink-2">{readLine(read)}</p>
+        {why && <p className="m-0 text-sm text-ink-3">{why}</p>}
+        <div className="@container flex gap-3">
+          <ScanThumb
+            jobId={run.jobId}
+            entryIndex={row.frontIndex}
+            image={images[0]}
+            name={`Open front of ${cardLabel(row.card)}`}
+            alt={`Front of ${cardLabel(row.card)}`}
+            className={DRAWER_THUMB}
+            loadingClassName={DRAWER_THUMB_LOADING}
+            onOpen={(opener) => onOpenPhoto("front", opener)}
+          />
+          <ScanThumb
+            jobId={run.jobId}
+            entryIndex={row.backIndex}
+            image={images[1]}
+            name={`Open back of ${cardLabel(row.card)}`}
+            alt={`Back of ${cardLabel(row.card)}`}
+            className={DRAWER_THUMB}
+            loadingClassName={DRAWER_THUMB_LOADING}
+            onOpen={(opener) => onOpenPhoto("back", opener)}
+          />
+        </div>
+        <div className="text-sm empty:hidden">
+          <EditLine jobId={run.jobId} image={images[0]} label={`the front of ${cardLabel(row.card)}`} />
+          <EditLine jobId={run.jobId} image={images[1]} label={`the back of ${cardLabel(row.card)}`} />
+        </div>
+        <Prompts row={row} wide={wide} actions={actions} onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())} />
+        {checking && (
+          <>
+            <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />
+            {/* A card nothing was found for has no versions to offer. */}
+            {row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
+              <DrawerVersions
+                key={row.pairId}
+                runId={run._id}
+                row={row}
+                onPickCard={(cardId) => {
+                  actions.pick(row, cardId);
+                  toTitle();
+                }}
+              />
+            )}
+          </>
+        )}
+        {searching ? (
+          <CardSearch
+            row={row}
+            run={run}
+            actions={actions}
+            onDone={() => {
+              setSearching(false);
+              toTitle();
+            }}
+          />
+        ) : (
+          <button type="button" onClick={() => setSearching(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
+            Wrong card? Find it
+          </button>
+        )}
+        <div role="group" aria-label="Fix this scan" className="flex flex-wrap gap-1.5">
+          <button type="button" className={tool} aria-keyshortcuts="s" onClick={() => actions.swap(row)}>
+            <kbd className="mr-1 font-mono">s</kbd>Swap sides
+          </button>
+          <button type="button" className={tool} aria-keyshortcuts="u" onClick={() => onMoveOn(() => actions.unpair(row))}>
+            <kbd className="mr-1 font-mono">u</kbd>Unpair
+          </button>
+          {row.byUser && (
+            <button
+              type="button"
+              className={tool}
+              onClick={() => {
+                actions.pick(row, null);
                 toTitle();
+              }}
+            >
+              Let the matcher pick again
+            </button>
+          )}
+          <NeonButton size="1" variant="negative" outline aria-keyshortcuts="d" className="min-h-11 sm:min-h-8" onClick={() => onMoveOn(() => actions.aside(row, true))}>
+            <kbd className="mr-1 font-mono">d</kbd>Set aside
+          </NeonButton>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
+          <CountField
+            row={row}
+            actions={actions}
+            disabled={!canSave}
+            held={serials.shown(row).trim() !== ""}
+            onEnter={() => onMoveOn(() => {})}
+            describedBy={pendingDescribedBy}
+          />
+          {price && (
+            <PriceInput
+              owner={row.pairId}
+              cardLabel={cardLabel(row.card)}
+              cents={row.minPriceCents ?? price.prefill(row)}
+              disabled={!row.cardId}
+              shortcuts={{ runCents: price.prefill(row) }}
+              onCommit={(text) => price.keep(row, text)}
+              onEnter={(text) => {
+                if (price.enter(row, text)) onMoveOn(() => {});
               }}
             />
           )}
-        </>
-      )}
-      {searching ? (
-        <CardSearch
-          row={row}
-          run={run}
-          actions={actions}
-          onDone={() => {
-            setSearching(false);
-            toTitle();
-          }}
-        />
-      ) : (
-        <button type="button" onClick={() => setSearching(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
-          Wrong card? Find it
-        </button>
-      )}
-      <div role="group" aria-label="Fix this scan" className="flex flex-wrap gap-1.5">
-        <button type="button" className={tool} aria-keyshortcuts="s" onClick={() => actions.swap(row)}>
-          <kbd className="mr-1 font-mono">s</kbd>Swap sides
-        </button>
-        <button type="button" className={tool} aria-keyshortcuts="u" onClick={() => onMoveOn(() => actions.unpair(row))}>
-          <kbd className="mr-1 font-mono">u</kbd>Unpair
-        </button>
-        {row.byUser && (
-          <button
-            type="button"
-            className={tool}
-            onClick={() => {
-              actions.pick(row, null);
-              toTitle();
-            }}
-          >
-            Let the matcher pick again
-          </button>
-        )}
-        <NeonButton size="1" variant="negative" outline aria-keyshortcuts="d" className="min-h-11 sm:min-h-8" onClick={() => onMoveOn(() => actions.aside(row, true))}>
-          <kbd className="mr-1 font-mono">d</kbd>Set aside
-        </NeonButton>
-      </div>
-      <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
-        <CountField
-          row={row}
-          actions={actions}
-          disabled={!canSave}
-          held={serials.shown(row).trim() !== ""}
-          onEnter={() => onMoveOn(() => {})}
-          describedBy={pendingDescribedBy}
-        />
-        {price && (
-          <PriceInput
-            owner={row.pairId}
-            cardLabel={cardLabel(row.card)}
-            cents={row.minPriceCents ?? price.prefill(row)}
-            disabled={!row.cardId}
-            shortcuts={{ runCents: price.prefill(row) }}
-            onCommit={(text) => price.keep(row, text)}
-            onEnter={(text) => {
-              if (price.enter(row, text)) onMoveOn(() => {});
+          <SerialField
+            row={row}
+            label={cardLabel(row.card)}
+            serials={serials}
+            reading={!wide && row.checkState === "pending"}
+            onEnter={() => {
+              if (!canSave) return void actions.save(row);
+              if (actions.save(row)) onMoveOn(() => {});
             }}
           />
-        )}
-        <SerialField
-          row={row}
+          <NeonButton
+            variant="primary"
+            className="max-sm:min-h-11 sm:min-h-8"
+            aria-disabled={!canSave}
+            aria-describedby={pendingDescribedBy}
+            onClick={() => {
+              if (!canSave) return void actions.save(row);
+              if (actions.save(row)) onMoveOn(() => {});
+            }}
+          >
+            Save this card
+          </NeonButton>
+          {pendingDescribedBy && (
+            <span id={pendingId} className="sr-only">
+              {whyNotSave(row)}
+            </span>
+          )}
+        </div>
+        <FitsRow
           label={cardLabel(row.card)}
-          serials={serials}
-          reading={!wide && row.checkState === "pending"}
-          onEnter={() => {
-            if (!canSave) return void actions.save(row);
-            if (actions.save(row)) onMoveOn(() => {});
+          fits={actions.fitsOf(row)}
+          pending={actions.fitsPending(row)}
+          canSave={canSave}
+          className="-mt-1"
+          buttonClassName="max-sm:min-h-11"
+          onFile={(binder) => {
+            if (!canSave) return void actions.fileIn(row, binder);
+            if (actions.fileIn(row, binder)) onMoveOn(() => {});
           }}
         />
-        <NeonButton
-          variant="primary"
-          className="max-sm:min-h-11 sm:min-h-8"
-          aria-disabled={!canSave}
-          aria-describedby={pendingDescribedBy}
-          onClick={() => {
-            if (!canSave) return void actions.save(row);
-            if (actions.save(row)) onMoveOn(() => {});
-          }}
-        >
-          Save this card
-        </NeonButton>
-        {pendingDescribedBy && (
-          <span id={pendingId} className="sr-only">
-            {whyNotSave(row)}
-          </span>
-        )}
+          {ask}
       </div>
-      <FitsRow
-        label={cardLabel(row.card)}
-        fits={actions.fitsOf(row)}
-        pending={actions.fitsPending(row)}
-        canSave={canSave}
-        className="-mt-1"
-        buttonClassName="max-sm:min-h-11"
-        onFile={(binder) => {
-          if (!canSave) return void actions.fileIn(row, binder);
-          if (actions.fileIn(row, binder)) onMoveOn(() => {});
-        }}
-      />
-      {ask}
     </div>
   );
 }

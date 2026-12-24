@@ -237,6 +237,7 @@ function Scans({ summary }: { summary: Summary }) {
               <li key={scan.referenceId} className="flex min-w-0 flex-col items-start gap-1 [&_figcaption]:hidden">
                 <PhotoFrame
                   side="front"
+                  lazy
                   // Two scans can be of one card, so each link's name carries its place.
                   alt={`Scan ${i + 1}, ${cardName(scan)}`}
                   photo={{ imageUrl: scan.imageUrl, thumbUrl: scan.thumbUrl }}

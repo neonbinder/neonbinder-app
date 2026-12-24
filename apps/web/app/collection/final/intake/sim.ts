@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { cards, getCard, type Card, type CardId } from "../../prototypes/_shared/data";
+import { cards, getCard, getSet, setLabel, variantLabel, type Card, type CardId } from "../../prototypes/_shared/data";
 import { intakeBandFor, type IntakeBand } from "@/convex/lib/intakeMatch";
 import { demoVariantId } from "../store";
 
@@ -752,6 +752,12 @@ export function cardTitle(id: CardId | null): string {
   const variant = c.variantPath.type === "Base" ? "" : ` ${c.variantPath.name}`;
   const variation = c.variation ? ` (${c.variation})` : "";
   return `#${c.cardNumber} ${playerName(c)}${variation}${variant}`;
+}
+
+/** NEO-939: the checklist a card is on, set and variant, as a wide pick's signed-in tile names it. */
+export function cardVersionLine(id: CardId): string {
+  const c = getCard(id);
+  return `${setLabel(getSet(c.setId))} ${variantLabel(c.variantPath)}`;
 }
 
 export function cardSetLine(id: CardId | null): string {

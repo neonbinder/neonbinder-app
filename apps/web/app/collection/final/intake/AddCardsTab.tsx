@@ -26,6 +26,7 @@ import {
   STAGE_LABEL,
   bandOf,
   cardTitle,
+  cardVersionLine,
   cardsForPicking,
   needsDrawer,
   useIntakeSim,
@@ -515,7 +516,7 @@ export default function AddCardsTab() {
                 <NeonButton
                   size="1"
                   variant="primary"
-                  className="mb-2"
+                  className="mb-2 max-sm:min-h-11"
                   disabled={sim.counts.matched === 0}
                   onClick={intake.actions.saveAllConfident}
                 >
@@ -528,7 +529,7 @@ export default function AddCardsTab() {
                   size="1"
                   variant="secondary"
                   outline
-                  className="mb-2"
+                  className="mb-2 max-sm:min-h-11"
                   disabled={sim.counts.likelyBase === 0}
                   onClick={intake.actions.saveLikelyBase}
                 >
@@ -792,6 +793,9 @@ function ReviewTile({
         {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p className="m-0 truncate text-sm font-semibold text-ink">{cardTitle(item.match.cardId)}</p>
+          {sim.wide && item.match.cardId && (
+            <p className="m-0 text-xs text-ink-2 wrap-anywhere">{cardVersionLine(item.match.cardId)}</p>
+          )}
           <ItemBadge item={item} wide={sim.wide} />
           {item.match.reason && <p className="m-0 line-clamp-3 text-xs text-ink-3">{item.match.reason}</p>}
         </div>
@@ -842,8 +846,8 @@ function Drawer({
   const [picking, setPicking] = useState(false);
   const details = effectiveDetails(item, setup.defaults);
   return (
-    <div className="space-y-4 p-5">
-      <div className="flex items-start justify-between gap-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-start justify-between gap-2 border-b border-rule-strong px-5 py-3">
         <h2 id="intake-drawer-title" tabIndex={-1} className="m-0 text-xl font-bold text-ink">
           {cardTitle(item.match.cardId)}
         </h2>
@@ -851,39 +855,43 @@ function Drawer({
           Close
         </NeonButton>
       </div>
-      <ItemBadge item={item} wide={sim.wide} />
-      <div className="flex gap-3">
-        <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
-        <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
-      </div>
-      <NeedsYou item={item} sim={sim} onPick={() => setPicking(true)} />
-      {picking ? (
-        <CardPicker item={item} sim={sim} onDone={() => setPicking(false)} />
-      ) : (
-        <button type="button" onClick={() => setPicking(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
-          Wrong card? Find it
-        </button>
-      )}
-      <FixTools item={item} sim={sim} showKeys />
-      <HomeSelect
-        value={item.homeId}
-        homes={homes}
-        label="This card goes in"
-        onChange={(id) => sim.actions.moveHome(item.id, id)}
-      />
-      <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
-      <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
-        <QtyField item={item} sim={sim} onEnter={onClose} />
-        <NeonButton
-          variant="primary"
-          disabled={!item.match.cardId || item.stage !== "review"}
-          onClick={() => {
-            sim.actions.confirm(item.id);
-            onClose();
-          }}
-        >
-          Save this card
-        </NeonButton>
+      {/* Only this part scrolls, so Close is always in reach (as the card drawer does). */}
+      <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <ItemBadge item={item} wide={sim.wide} />
+        {/* Two large cards are wider than a phone's drawer; the back then goes under the front. */}
+        <div className="flex flex-wrap gap-3">
+          <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
+          <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
+        </div>
+        <NeedsYou item={item} sim={sim} onPick={() => setPicking(true)} />
+        {picking ? (
+          <CardPicker item={item} sim={sim} onDone={() => setPicking(false)} />
+        ) : (
+          <button type="button" onClick={() => setPicking(true)} className={`text-sm text-neon-blue-text underline ${RING}`}>
+            Wrong card? Find it
+          </button>
+        )}
+        <FixTools item={item} sim={sim} showKeys />
+        <HomeSelect
+          value={item.homeId}
+          homes={homes}
+          label="This card goes in"
+          onChange={(id) => sim.actions.moveHome(item.id, id)}
+        />
+        <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
+        <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
+          <QtyField item={item} sim={sim} onEnter={onClose} />
+          <NeonButton
+            variant="primary"
+            disabled={!item.match.cardId || item.stage !== "review"}
+            onClick={() => {
+              sim.actions.confirm(item.id);
+              onClose();
+            }}
+          >
+            Save this card
+          </NeonButton>
+        </div>
       </div>
     </div>
   );

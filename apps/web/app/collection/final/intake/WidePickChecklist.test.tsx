@@ -578,7 +578,7 @@ describe("WidePickChecklist on a binder run", () => {
     expect(titles()).toEqual(["2031 Skyline BaseBaseball, Acme", "2031 Skyline Gold FoilBaseball, Acme"]);
     const base = screen.getByRole("list", { name: "Saved cards, 2031 Skyline Base" });
     expect(within(base).getAllByRole("button", { name: /^Have 2031 Skyline #2 Pat Example/ })).toHaveLength(1);
-    expect(base.className).toContain("[&_.truncate]:whitespace-normal");
+    expect(base.className).toContain("[&_[class*=truncate]]:whitespace-normal");
     expect(screen.getByRole("list", { name: "Saved cards, 2031 Skyline Gold Foil" })).toBeTruthy();
     // No stock filter on a binder run.
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
@@ -602,6 +602,37 @@ describe("WidePickChecklist on a binder run", () => {
     expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.getByText("1 card saved in this run")).toBeTruthy();
     expect(server.asked).toEqual(["savedRunCards", "savedRunCard:p1"]);
+  });
+
+  it("says so when none of the run's saved cards are in a binder any more", async () => {
+    give("savedRunCards", []);
+    const view = await show("binder", { savedRows: [saved("p1", "c1")] });
+    expect(screen.getByRole("status").textContent).toBe("None of this run's cards are in a binder now.");
+
+    // Undone: nothing is saved in the run at all.
+    await view.again({ savedRows: [] });
+    expect(screen.getByRole("status").textContent).toBe("No cards saved from this run yet.");
+  });
+
+  it("says so once the last listed card leaves its binder", async () => {
+    give("savedRunCards", [binderCard("c1", "1", "Sam Sample")]);
+    server.lines.set("c1", [binderLine("c1")]);
+    const view = await show("binder", { savedRows: [saved("p1", "c1")] });
+    act(() => screen.getByRole("button", { name: "Details for 2031 Skyline #1 Sam Sample" }).focus());
+    server.lines.set("c1", []);
+    await view.again();
+    expect(screen.getByRole("status").textContent).toBe("None of this run's cards are in a binder now.");
+  });
+
+  it("does not call a card gone from the binder while it is still being read", async () => {
+    give("savedRunCards", []);
+    const read = hold("savedRunCard:p1");
+    const view = await show("binder");
+    await view.again({ savedRows: [saved("p1", "c1")] });
+    expect(screen.getByRole("status").textContent).toBe("No cards saved from this run yet.");
+    await read({ state: "ok", row: binderCard("c1", "1", "Sam Sample") });
+    expect(screen.getByText("1 card saved in this run")).toBeTruthy();
+    expect(screen.queryByText(/are in a binder now/)).toBeNull();
   });
 
   it("a second copy of a card already listed reads that card once and lists it once", async () => {

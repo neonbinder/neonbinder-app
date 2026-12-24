@@ -188,6 +188,27 @@ describe("the demo's wide pick (NEO-939)", () => {
     });
   });
 
+  it("names the checklist on each tile of a wide pick, and on none of a single checklist's", async () => {
+    await whenRead(async () => {
+      expect(review().queryAllByText("2024 Topps Chrome Base")).toHaveLength(0);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      const lines = review().getAllByText("2024 Topps Chrome Base");
+      expect(lines.length).toBeGreaterThan(0);
+      for (const name of ["text-xs", "text-ink-2", "wrap-anywhere"]) expect(lines[0].classList.contains(name)).toBe(true);
+    });
+  }, 30_000);
+
+  it("scrolls the drawer under its title and Close, which stay put", async () => {
+    await whenRead(async () => {
+      await act(async () => void fireEvent.click(review().getAllByRole("button", { name: "Review" })[0]));
+      const dialog = screen.getByRole("dialog");
+      const scroller = dialog.querySelector<HTMLElement>(".overflow-y-auto")!;
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Save this card" }))).toBe(true);
+      expect(scroller.contains(within(dialog).getByRole("button", { name: "Close" }))).toBe(false);
+      expect(scroller.contains(within(dialog).getByRole("heading", { level: 2 }))).toBe(false);
+    });
+  }, 30_000);
+
   it("shows labels with no percentage, and each bulk button saves only its own band", async () => {
     await whenRead(async () => {
       const singleMatched = countOf(MATCHED);

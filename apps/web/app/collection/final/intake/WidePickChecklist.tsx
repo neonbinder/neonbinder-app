@@ -900,6 +900,8 @@ function SavedCards({
   /** Cards read again since a save. */
   const [again, setAgain] = useState<Record<string, PanelCard>>({});
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
+  /** Saved cards a read has answered for: those saved before now are in the first read. */
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set(savedRows.map((row) => row.cardId)));
 
   useEffect(() => {
     let wanted = true;
@@ -928,7 +930,9 @@ function SavedCards({
     for (const pairId of new Map(rows.map((row) => [row.cardId, row.pairId])).values()) {
       convex.query(api.intakeChecklistPanel.savedRunCard, { runId, pairId }).then(
         ({ row }) => {
-          if (!alive.current || !row) return;
+          if (!alive.current) return;
+          setAnswered((now) => new Set([...now, ...rows.map((saved) => saved.cardId)]));
+          if (!row) return;
           forget([row.card._id]);
           setAgain((now) => ({ ...now, [row.card._id]: row }));
         },
@@ -972,6 +976,8 @@ function SavedCards({
   const names = groups.map((group) => group.name);
   const list = groups.flatMap((group) => group.rows.map((row) => row.card));
   const none = ready && list.length === 0;
+  // A card still being read has not left the binder.
+  const allGone = savedRows.some((row) => answered.has(row.cardId));
 
   return (
     <div className="space-y-4">
@@ -979,7 +985,7 @@ function SavedCards({
       <ListLine
         reading={ready ? null : "Dealing out the saved cards…"}
         count={`${list.length} ${list.length === 1 ? "card" : "cards"} saved in this run`}
-        empty={none ? "No cards saved from this run yet." : null}
+        empty={none ? (allGone ? "None of this run's cards are in a binder now." : "No cards saved from this run yet.") : null}
       />
       {!ready ? (
         <div aria-busy="true">
@@ -1042,7 +1048,7 @@ function SavedGroup({
       {/* The row's set and team line wraps here rather than clipping. */}
       <ul
         aria-label={`Saved cards, ${name}`}
-        className="space-y-1.5 [&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+        className="space-y-1.5 [&_[class*=truncate]]:whitespace-normal [&_[class*=truncate]]:wrap-anywhere"
         {...watchRows(rows, touch)}
       >
         {rows.map(({ card, copies }) => (

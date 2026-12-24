@@ -276,7 +276,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
         </ul>
       )}
       {standing.map((one, i) => (
-        <p key={one.reason} id={`${sharedId}-${i}`} role="alert" className="text-sm text-neon-yellow-text wrap-anywhere">
+        <p key={one.reason} id={`${sharedId}-${i}`} role="alert" className="text-sm text-notice-danger-ink wrap-anywhere">
           {`Didn't save ${one.variantIds.length} ${one.variantIds.length === 1 ? "price" : "prices"}: ${one.reason}`}
         </p>
       ))}
@@ -403,7 +403,7 @@ function PriceRow({
         </div>
       )}
       {own !== null && (
-        <p id={errorId} role="alert" className="text-sm text-neon-yellow-text">
+        <p id={errorId} role="alert" className="text-sm text-notice-danger-ink">
           {own}
         </p>
       )}

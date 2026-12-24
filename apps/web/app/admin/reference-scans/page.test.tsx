@@ -228,6 +228,8 @@ describe("the scans", () => {
     const link = screen.getByRole("link", { name: "Scan 1, #1 Player 1 (opens in a new tab)" });
     expect(link.getAttribute("href")).toBe("https://photos.invalid/1.jpg");
     expect(link.querySelector("img")?.getAttribute("src")).toBe("https://photos.invalid/1-thumb.jpg");
+    // A long grid: each thumbnail is fetched only as it nears the screen.
+    expect(link.querySelector("img")?.getAttribute("loading")).toBe("lazy");
     await expectAccessibleInBothModes(view.container, { label: "reference scans, listed" });
   });
 
