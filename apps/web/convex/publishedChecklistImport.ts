@@ -36,6 +36,7 @@ import { publishedChecklistFormatValidator, publishedChecklistSourceKindValidato
 import { nameTagSetOf } from "../lib/cards/staff-code-tokens";
 import type { ChecklistSectionRow } from "../lib/checklists/checklist-sections";
 import { checkPublishedChecklist } from "./lib/publishedChecklistCheck";
+import { checkSectionBody } from "./lib/publishedChecklistSectionCheck";
 import {
   planChecklistBatches,
   rowBytes,
@@ -58,6 +59,7 @@ import {
   MAX_CHECKLIST_ROWS,
   MAX_SECTIONS,
   MAX_SECTION_BYTES,
+  checkSectionName,
   sectionFingerprint,
   sectionKeyOf,
 } from "./lib/publishedChecklistSections";
@@ -228,12 +230,17 @@ const sectionTooLarge = (name: string) =>
     new ConvexError(`Section “${name}” is too large to store (over ${MAX_SECTION_BYTES / (1024 * 1024)} MB).`),
   );
 
-/** True when the stored section (its row count and fingerprint) is exactly the incoming one. */
+/**
+ * True when the stored section (its group, row count and fingerprint) is exactly the incoming one. The group is
+ * compared as `addSections` stores it (trimmed, none when blank): the same cards under two variant types differ by it.
+ * A stored section with no fingerprint has another row count than the incoming one (`receivedKeys` reads no rows then).
+ */
 function sameSection(
-  incoming: { rows: ChecklistSectionRow[] } | undefined,
-  stored: { rowCount: number; fingerprint: string },
+  incoming: { group?: string; rows: ChecklistSectionRow[] } | undefined,
+  stored: { rowCount: number; group?: string; fingerprint?: string },
 ): boolean {
-  if (!incoming || incoming.rows.length !== stored.rowCount) return false;
+  if (!incoming || incoming.rows.length !== stored.rowCount || stored.fingerprint === undefined) return false;
+  if ((incoming.group?.trim() || undefined) !== stored.group) return false;
   try {
     // The form `addSections` stores, so a resent section reads the same as the one it already saved.
     const { rows } = checkPublishedChecklist({ rows: incoming.rows })!;
@@ -251,6 +258,39 @@ function saveFailureMessage(error: unknown): string {
 }
 
 /**
+ * A resent `last` piece whose sections are all stored already, on an upload that never finished (the call that
+ * finished it did not reach the server): finish it with what has arrived, so the checklist is stored and the agent
+ * is told so, instead of being told to send a piece there is none of.
+ */
+async function finishReceived(
+  ctx: ActionCtx,
+  read: Extract<ImportRead, { ok: true }>,
+  summary: string,
+  received: PieceReceived & { checklistId: Id<"publishedChecklists"> },
+): Promise<ImportResult> {
+  try {
+    await ctx.runMutation(api.publishedChecklists.finish, {
+      checklistId: received.checklistId,
+      sectionCount: received.sectionCount,
+      rowCount: received.rowCount,
+      refuseIfReady: true,
+    });
+  } catch (error) {
+    return { ok: false as const, message: saveFailureMessage(error) };
+  }
+  return {
+    ok: true as const,
+    fileName: read.fileName,
+    format: read.format,
+    sourceKind: read.sourceKind,
+    sectionCount: received.sectionCount,
+    rowCount: received.rowCount,
+    summary,
+    finished: true,
+  };
+}
+
+/**
  * NEO-941 — one piece of a checklist sent in pieces of whole sections. Every
  * piece goes through the panel's own `start` / `addSections` / `finish`:
  *
@@ -261,8 +301,10 @@ function saveFailureMessage(error: unknown): string {
  * It does not reuse `uploadChecklist`: that starts over when a resumed call is
  * refused, which would wipe the pieces already received. The totals are checked
  * before anything is written, so a piece that takes two `addSections` calls
- * cannot half-land on a limit; a section key already received is refused first
- * (a resent piece is refused, never doubled). `start` and `finish` still carry
+ * cannot half-land on a limit, and every per-section check `addSections` makes
+ * runs first (`checkSectionBody`); a section key already received is refused
+ * first (a resent piece is refused, never doubled; a resent last piece finishes
+ * an upload that never finished). `start` and `finish` still carry
  * `refuseIfReady`, so a piece never replaces a stored checklist.
  */
 async function savePiece(
@@ -277,6 +319,10 @@ async function savePiece(
 ): Promise<ImportResult> {
   const { read, piece } = args;
   const refuse = (message: string) => ({ ok: false as const, message });
+  // The most one checklist holds, refused before any section is looked up (the lookup is one read per section).
+  if (read.parsed.sections.length > MAX_SECTIONS) {
+    return refuse(saveFailureMessage(new ConvexError(`A checklist can have at most ${MAX_SECTIONS} sections.`)));
+  }
   // `addSections` does not look for a stored checklist (`start` and `finish` do), so a `next` piece asks first.
   if (
     piece === "next" &&
@@ -291,20 +337,26 @@ async function savePiece(
       userId: args.userId,
     });
     if (received === null) return refuse(NO_OPEN_UPLOAD);
+    const incoming = new Map(read.parsed.sections.map((s) => [sectionKeyOf(s.name), s]));
     const names = new Map(read.parsed.sections.map((s) => [sectionKeyOf(s.name), s.name]));
     const held = await ctx.runQuery(internal.publishedChecklists.receivedKeys, {
       checklistId: received.checklistId,
-      keys: [...names.keys()],
+      keys: [...incoming].map(([key, section]) => ({ key, rowCount: section.rows.length })),
     });
-    // A held key that matches the incoming section exactly is a resend; one that differs is a different section
-    // under the same heading (two variant types), which would be skipped, so it is refused whatever else the piece holds.
+    // A held key that matches the incoming section exactly (group, cards, every field) is a resend; one that differs
+    // is a different section under the same heading (two variant types), which would be skipped, so it is refused
+    // whatever else the piece holds.
     if (held.length > 0) {
-      const incoming = new Map(read.parsed.sections.map((s) => [sectionKeyOf(s.name), s]));
       const differs = held.find((h) => !sameSection(incoming.get(h.key), h));
       if (differs) return refuse(sectionCollision(names.get(differs.key) ?? differs.key));
-      // Every section already stored: a resend of a piece that landed. Some of them: a piece that half-landed, which
-      // stores nothing more until the upload starts over.
-      return refuse(held.length === names.size ? duplicateSection(names.get(held[0].key) ?? held[0].key) : PARTLY_STORED);
+      if (held.length === names.size) {
+        // Every section already stored: a resend of a piece that landed. When it is the last piece and the upload
+        // never finished (its finish did not reach the server), finish it now with what has arrived.
+        if (piece === "last") return await finishReceived(ctx, read, args.summary, received);
+        return refuse(duplicateSection(names.get(held[0].key) ?? held[0].key));
+      }
+      // Some of them: a piece that half-landed, which stores nothing more until the upload starts over.
+      return refuse(PARTLY_STORED);
     }
   }
 
@@ -317,6 +369,16 @@ async function savePiece(
   }
   if (rowTotal > MAX_CHECKLIST_ROWS) {
     return refuse(saveFailureMessage(new ConvexError(`A checklist can have at most ${MAX_CHECKLIST_ROWS} rows.`)));
+  }
+
+  // Every per-section check `addSections` makes of a name, group and rows, so a planned piece never fails partway.
+  try {
+    read.parsed.sections.forEach((section, i) => {
+      const name = checkSectionName(section.name, `Section ${sectionBase + i + 1}'s name`);
+      checkSectionBody(section, name);
+    });
+  } catch (error) {
+    return refuse(saveFailureMessage(error));
   }
 
   // The bytes too, planned the way `addSections` adds them up (an upper bound), so a piece that needs two

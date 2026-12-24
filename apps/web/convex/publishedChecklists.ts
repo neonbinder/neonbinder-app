@@ -43,10 +43,7 @@ import {
   publishedChecklistSourceKindValidator,
   publishedChecklistStoredRowValidator,
 } from "./schema";
-import {
-  checkPublishedChecklist,
-  publishedChecklistRowValidator,
-} from "./lib/publishedChecklistCheck";
+import { publishedChecklistRowValidator } from "./lib/publishedChecklistCheck";
 import {
   ABANDON_MS,
   BATCH_MAX_BYTES,
@@ -59,7 +56,6 @@ import {
   MAX_CHECKLIST_BYTES,
   MAX_CHECKLIST_ROWS,
   MAX_SECTION_BYTES,
-  MAX_SECTION_ROWS,
   MAX_SECTIONS,
   PURGE_CHUNKS_PER_RUN,
   PURGE_SECTIONS_PER_RUN,
@@ -75,6 +71,7 @@ import {
   sectionKeyOf,
   storedRowBytes,
 } from "./lib/publishedChecklistSections";
+import { checkSectionBody } from "./lib/publishedChecklistSectionCheck";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Return shapes
@@ -340,30 +337,13 @@ export const addSections = mutation({
       const sent = args.sections[i];
       const position = header.sectionCount + i + 1;
       const name = checkSectionName(sent.name, `Section ${position}'s name`);
-      const label = `section “${name}”`;
       const sectionKey = sectionKeyOf(name);
       if (seenKeys.has(sectionKey) || (await sectionByKey(ctx.db, header._id, sectionKey))) {
         throw new ConvexError(`Two sections are named “${name}”.`);
       }
       seenKeys.add(sectionKey);
-      const groupText = sent.group?.trim();
-      const group =
-        groupText && groupText.length > 0
-          ? checkSectionName(groupText, `The group of ${label}`)
-          : undefined;
-      if (sent.rows.length === 0) {
-        throw new ConvexError(`Section “${name}” has no rows.`);
-      }
-      if (sent.rows.length > MAX_SECTION_ROWS) {
-        throw new ConvexError(
-          `Section “${name}” has ${sent.rows.length} rows; the limit is ${MAX_SECTION_ROWS}.`,
-        );
-      }
-      const checked = checkPublishedChecklist(
-        { rows: sent.rows },
-        { label },
-      )!;
-      const sizes = checked.rows.map(storedRowBytes);
+      const { group, rows: checkedRows } = checkSectionBody(sent, name);
+      const sizes = checkedRows.map(storedRowBytes);
       const byteSize = sizes.reduce((n, s) => n + s, 0);
       if (byteSize > MAX_SECTION_BYTES) {
         throw new ConvexError(
@@ -371,7 +351,7 @@ export const addSections = mutation({
         );
       }
       batchBytes += byteSize;
-      prepared.push({ name, sectionKey, group, rows: checked.rows, sizes, byteSize });
+      prepared.push({ name, sectionKey, group, rows: checkedRows, sizes, byteSize });
     }
     if (batchBytes > BATCH_MAX_BYTES) {
       throw new ConvexError(
@@ -662,27 +642,45 @@ export const ownAgentUpload = internalQuery({
 
 /**
  * NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the
- * upload already holds, each with its stored row count and a fingerprint of its
- * rows (`sectionFingerprint`), so the import can tell a resent section from a
- * different one that shares the heading.
+ * upload already holds. Each key comes with the row count of the incoming
+ * section under it. A held section reports its stored row count and group, and,
+ * only when that count equals the incoming one, a fingerprint of its rows
+ * (`sectionFingerprint`; a section with another count is different already, so
+ * its chunks are never read). The import tells a resent section from a different
+ * one that shares the heading by these.
  */
 export const receivedKeys = internalQuery({
-  args: { checklistId: v.id("publishedChecklists"), keys: v.array(v.string()) },
-  returns: v.array(v.object({ key: v.string(), rowCount: v.number(), fingerprint: v.string() })),
+  args: {
+    checklistId: v.id("publishedChecklists"),
+    keys: v.array(v.object({ key: v.string(), rowCount: v.number() })),
+  },
+  returns: v.array(
+    v.object({
+      key: v.string(),
+      rowCount: v.number(),
+      group: v.optional(v.string()),
+      fingerprint: v.optional(v.string()),
+    }),
+  ),
   handler: async (ctx, args) => {
-    const held: { key: string; rowCount: number; fingerprint: string }[] = [];
-    for (const key of args.keys) {
+    const held: { key: string; rowCount: number; group?: string; fingerprint?: string }[] = [];
+    for (const { key, rowCount } of args.keys) {
       const section = await sectionByKey(ctx.db, args.checklistId, key);
       if (section === null) continue;
+      const entry = {
+        key,
+        rowCount: section.rowCount,
+        ...(section.group !== undefined ? { group: section.group } : {}),
+      };
+      if (section.rowCount !== rowCount) {
+        held.push(entry);
+        continue;
+      }
       const chunks = await ctx.db
         .query("publishedChecklistChunks")
         .withIndex("by_section_and_seq", (q) => q.eq("sectionId", section._id))
         .collect();
-      held.push({
-        key,
-        rowCount: section.rowCount,
-        fingerprint: sectionFingerprint(chunks.flatMap((c) => c.rows)),
-      });
+      held.push({ ...entry, fingerprint: sectionFingerprint(chunks.flatMap((c) => c.rows)) });
     }
     return held;
   },

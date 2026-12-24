@@ -12,6 +12,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { CHECKLIST_ALREADY_THERE } from "./publishedChecklists";
 import { planChecklistBatches } from "./lib/publishedChecklistUpload";
+import { readImportText } from "./lib/checklists/importRead";
 import { MAX_CHECKLIST_BYTES, MAX_CHECKLIST_ROWS } from "./lib/publishedChecklistSections";
 import { TEXT_TOO_BIG } from "./lib/checklists/pastedChecklistText";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
@@ -22,6 +23,13 @@ import { readChecklistSections } from "../lib/checklists/read-checklist-file";
 vi.mock("./lib/publishedChecklistUpload", async (importOriginal) => {
   const real = await importOriginal<typeof import("./lib/publishedChecklistUpload")>();
   return { ...real, planChecklistBatches: vi.fn(real.planChecklistBatches) };
+});
+
+// Delegates to the real reader; one test pads a parse with more sections than the parser ever returns (it stops at the
+// checklist's limit), to reach the server's own guard.
+vi.mock("./lib/checklists/importRead", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./lib/checklists/importRead")>();
+  return { ...real, readImportText: vi.fn(real.readImportText) };
 });
 
 const modules = (import.meta as unknown as {
@@ -538,6 +546,160 @@ describe("a checklist sent in pieces", () => {
         'Section "STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
     });
     expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+  });
+
+  test("the same cards under two variant types, sent in separate pieces, are a collision, not a resend", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    // Identical card lists under one heading; only the group (the variant type) differs.
+    const stars = (group: string) =>
+      [group, "STARS", "1\tJuan Soto\tNew York Mets", "2\tAaron Judge\tNew York Yankees"].join("\n");
+    expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "first" })).toMatchObject({ ok: true, sectionCount: 1 });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    for (const piece of ["next", "last"] as const) {
+      expect(await who.action(imp, { setId: f.set, text: stars("PARALLEL"), piece })).toEqual({
+        ok: false,
+        message: collision("STARS"),
+      });
+    }
+    // The same group's resend is still a resend, and a resent `last` finishes the upload.
+    expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "next" })).toEqual({
+      ok: false,
+      message:
+        'Section "STARS" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.',
+    });
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    expect(await who.action(imp, { setId: f.set, text: stars("INSERT"), piece: "last" })).toMatchObject({
+      ok: true,
+      finished: true,
+      sectionCount: 1,
+      rowCount: 2,
+    });
+  });
+
+  test("a section that differs from the stored one in a single field (its print run) is a collision, not a resend", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    // The stored section's second card carries a print run the resent text does not; every other field is equal.
+    await t.run(async (ctx) => {
+      const chunk = (await ctx.db.query("publishedChecklistChunks").collect())[0];
+      await ctx.db.patch(chunk._id, { rows: chunk.rows.map((r, i) => (i === 1 ? { ...r, printRun: 5 } : r)) });
+    });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    for (const piece of ["next", "last"] as const) {
+      expect(await who.action(imp, { setId: f.set, text: PIECE_STARS, piece })).toEqual({
+        ok: false,
+        message: collision("FUTURE STARS"),
+      });
+    }
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+  });
+
+  test("a resent last piece whose sections are all stored finishes an upload that never finished", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    // The last piece's sections landed but its finish never reached the server: the same as a `next` piece.
+    await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "next" });
+    expect((await headers(t)).map((h) => h.status)).toEqual(["uploading"]);
+    // Sent again as the last piece, it finishes with what arrived instead of saying "send the next one".
+    expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "last" })).toEqual({
+      ok: true,
+      fileName: expect.any(String),
+      format: "paste",
+      sourceKind: "agentText",
+      sectionCount: 2,
+      rowCount: 4,
+      summary: "1 section, 2 cards",
+      finished: true,
+    });
+    expect((await headers(t)).map((h) => [h.status, h.sectionCount, h.rowCount])).toEqual([["ready", 2, 4]]);
+    expect(await who.query(api.publishedChecklists.getForSet, { setId: f.set })).not.toBeNull();
+    // And once stored, a further resend is refused as before.
+    expect(await who.action(imp, { setId: f.set, text: PIECE_BASE, piece: "last" })).toEqual({
+      ok: false,
+      message: CHECKLIST_ALREADY_THERE,
+    });
+  });
+
+  test("a piece over the section limit is refused before any held section is looked up", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    // The parser stops at the limit, so the reader is made to hand back 1,001 sections. The first one's heading is
+    // held with different cards: were the held sections looked up first, this would be the collision refusal.
+    const colliding = ["FUTURE STARS", "FS-9\tA Guy\tNew York Mets"].join("\n");
+    for (const piece of ["next", "last"] as const) {
+      vi.mocked(readImportText).mockImplementationOnce((...args) => {
+        const real = vi.mocked(readImportText).getMockImplementation()!(...args);
+        if (!real.ok) return real;
+        const [first] = real.parsed.sections;
+        const rest = Array.from({ length: 1000 }, (_, i) => ({
+          name: `SECTION ${i + 1}`,
+          rows: [{ ...first.rows[0], number: `${i + 1}` }],
+        }));
+        return { ...real, parsed: { ...real.parsed, sections: [first, ...rest] } };
+      });
+      expect(await who.action(imp, { setId: f.set, text: colliding, piece })).toEqual({
+        ok: false,
+        message: "That's more than 1,000 sections, more than one set holds. Upload just this set's checklist.",
+      });
+    }
+    expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+    // Without the padding the same text is the collision it is.
+    expect(await who.action(imp, { setId: f.set, text: colliding, piece: "next" })).toEqual({
+      ok: false,
+      message: collision("FUTURE STARS"),
+    });
+  });
+
+  test("a piece holding a section `addSections` would refuse is refused up front, with none of its sections stored", async () => {
+    const t = newT();
+    const f = await seedTree(t);
+    const who = t.withIdentity(ADMIN);
+    await who.action(imp, { setId: f.set, text: PIECE_STARS, piece: "first" });
+    const before = { headers: await headers(t), sizes: await sizes(t) };
+    // 101 sections plan as two `addSections` calls; the last one is the bad one, so without the up-front check the
+    // first call would land 100 sections before the second refused. No parse yields such a section, so the reader is
+    // made to hand one back.
+    const fix = " Fix it in the file, then upload it again.";
+    type Damage = (s: { name: string; group?: string; rows: unknown[] }, row: unknown) => void;
+    const cases: Array<[string, Damage]> = [
+      [
+        `Row 1 of section “SECTION 101” has a card number with characters a card number never has.${fix}`,
+        (s, row) => void (s.rows = [{ ...(row as object), number: "1!" }]),
+      ],
+      [`Section “SECTION 101” has no rows.${fix}`, (s) => void (s.rows = [])],
+      [
+        "“SECTION 101” has 2,001 cards, and one section holds up to 2,000. Split it in the file, then upload it again.",
+        (s, row) => void (s.rows = Array.from({ length: 2001 }, () => row)),
+      ],
+      [
+        `Section 102's name has a hidden direction or zero-width character in it.${fix}`,
+        (s) => void (s.name = "BAD\u200bNAME"),
+      ],
+      [`The group of section “SECTION 101” is over 120 characters.${fix}`, (s) => void (s.group = "G".repeat(121))],
+    ];
+    const many = Array.from({ length: 101 }, (_, i) => `SECTION ${i + 1}\n${i + 1}\tPlayer ${i + 1}\tNew York Mets`).join("\n");
+    for (const [message, damage] of cases) {
+      for (const piece of ["next", "last"] as const) {
+        vi.mocked(readImportText).mockImplementationOnce((...args) => {
+          const real = vi.mocked(readImportText).getMockImplementation()!(...args);
+          if (!real.ok) return real;
+          const sections = real.parsed.sections.map((s) => ({ ...s }));
+          damage(sections[100] as never, sections[100].rows[0]);
+          return { ...real, parsed: { ...real.parsed, sections } };
+        });
+        expect(await who.action(imp, { setId: f.set, text: many, piece })).toEqual({ ok: false, message });
+        expect({ headers: await headers(t), sizes: await sizes(t) }).toEqual(before);
+      }
+    }
   });
 
   test("a piece that would take the rows past the checklist's limit is refused with the row-limit sentence, and writes nothing", async () => {
