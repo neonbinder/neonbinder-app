@@ -262,7 +262,7 @@ export function bandOfRow(row: Pick<IntakeMatchRow, "band" | "versionBand">): Ba
 
 type VersionReason = NonNullable<IntakeMatchRow["versionReason"]>;
 
-const UNSURE = "Not sure which one this is.";
+const UNSURE = "Not sure which version this is.";
 
 const VERSION_REASONS: Record<VersionReason, string> = {
   lookupFailed: "Couldn't finish looking this one up.",
@@ -290,6 +290,8 @@ export function rowReason(
 ): string {
   if (!wide || row.byUser) return reasonText(row, read);
   if (bandOfRow(row) !== "check") return "";
+  // The version's cards that hold the number, when no one of them could be picked.
+  if (row.versionReason === "unsure" && row.candidates.length > 1) return "More than one card has this number.";
   if (row.versionReason) return VERSION_REASONS[row.versionReason];
   return row.checkState === "capped" ? "We hit the card-check limit, so this one wasn't checked." : "";
 }

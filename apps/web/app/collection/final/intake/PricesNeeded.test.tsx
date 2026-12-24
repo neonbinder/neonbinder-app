@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PageApiContext, type PageApi } from "../pageApi";
 import PricesNeeded from "./PricesNeeded";
+import { goToPricesNeeded } from "./goToPrices";
 
 /**
  * NEO-939 — "Prices needed": the run's checklists with no common price. The
@@ -286,6 +287,25 @@ describe("PricesNeeded", () => {
       await (notify.mock.calls[0][1] as () => Promise<void>)();
     });
     expect(undo).toHaveBeenCalledTimes(3);
+  });
+
+  it("\"Go to Prices needed\" lands on the first empty price field, else the first field, else the heading", async () => {
+    expect(goToPricesNeeded()).toBe(false);
+    render(ui());
+    const list = screen.getByRole("region", { name: "Prices needed" });
+    list.scrollIntoView = vi.fn();
+    type("2031 Alpha Base", "0.25");
+    expect(goToPricesNeeded()).toBe(true);
+    expect(list.scrollIntoView).toHaveBeenCalled();
+    expect(document.activeElement).toBe(field("2031 Beta Base"));
+    type("2031 Beta Base", "0.5");
+    type("2031 Cargo Base", "1");
+    goToPricesNeeded();
+    expect(document.activeElement).toBe(field("2031 Alpha Base"));
+    fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base"));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    goToPricesNeeded();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Prices needed" }));
   });
 
   it("says when it can't check, and offers another go", () => {

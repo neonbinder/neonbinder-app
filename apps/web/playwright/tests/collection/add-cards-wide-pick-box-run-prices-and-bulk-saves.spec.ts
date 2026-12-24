@@ -189,7 +189,7 @@ test(
       await lands(benTile, "Likely Base", `${setTitle} Base`);
       await lands(calTile, "Matched", goldName);
       await lands(dovTile, "Check this", `${setTitle} Base`);
-      await expect(dovTile.getByText("Not sure which one this is.", { exact: true })).toBeVisible();
+      await expect(dovTile.getByText("Not sure which version this is.", { exact: true })).toBeVisible();
 
       // The serial number read off #3, one copy; the others have none.
       const serial = (card: typeof abe) => waiting.getByRole("textbox", { name: `Serial number, ${label(card)}`, exact: true });
@@ -219,11 +219,26 @@ test(
       await expect(prices.getByRole("listitem")).toHaveCount(2);
       // Needs you with its three bands, Prices needed and the empty panel, all in one read.
       await expectAccessible(page, { label: "Add cards on a set: three bands, Prices needed and the empty In stock panel" });
+
+      // --- A bulk save with nothing priced: one note for both checklists, and the way to the list ----------
+      await saveMatched.click();
+      const priceFirst = page.getByRole("group", { name: "Price tag first", exact: true });
+      await expect(priceFirst.getByText("2 checklists need a price first.", { exact: true })).toBeVisible();
+      await expect(waiting).toHaveAccessibleName("Needs you, 4");
+      await expectAccessible(page, { within: priceFirst, label: "Add cards, a bulk save waiting for prices" });
+      const goToPrices = priceFirst.getByRole("button", { name: "Go to Prices needed", exact: true });
+      await expect(goToPrices).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(basePrice).toBeFocused();
+      await expect(basePrice).toBeInViewport();
+
       await basePrice.fill("0.75");
       await prices.getByRole("button", { name: `Use this price for all of these, from ${baseName}`, exact: true }).click();
       await expect(priceRow(baseName).getByText("Priced at $0.75", { exact: true })).toBeVisible();
       await expect(priceRow(goldName).getByText("Priced at $0.75", { exact: true })).toBeVisible();
       await expect(prices.getByRole("textbox")).toHaveCount(0);
+      // Nothing holds the bulk save back any more, so its note is gone.
+      await expect(priceFirst).toHaveCount(0);
       await expectAccessible(page, { within: prices, label: "Prices needed, every checklist priced" });
       // Each card starts at its own checklist's price.
       await expect(waiting.getByRole("textbox", { name: `Price, ${label(cal)}`, exact: true })).toHaveValue("0.75");

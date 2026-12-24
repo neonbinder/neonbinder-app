@@ -82,6 +82,8 @@ const mocks = vi.hoisted(() => {
       userId: "u1" as string | null,
       /** The caller's common prices in dollars by variant; undefined = loading. */
       common: {} as Record<string, number> | undefined,
+      /** NEO-939 — the Prices needed stand-in isn't on the page. */
+      pricesGone: false,
       /** The store's cards by id, for the one a refused save names (NEO-844). */
       cards: {} as Record<string, unknown>,
       /** What the Cascade stand-in picks when "Pick it" is pressed. */
@@ -261,7 +263,17 @@ vi.mock("./WidePickChecklist", () => ({
     </section>
   ),
 }));
-vi.mock("./PricesNeeded", () => ({ default: () => <section aria-label="Prices needed stand-in" /> }));
+// It wears the marks "Go to Prices needed" looks for (PricesNeeded.test.tsx pins them on the real one).
+vi.mock("./PricesNeeded", () => ({
+  default: () =>
+    mocks.data.pricesGone ? null : (
+      <section aria-label="Prices needed stand-in" data-prices-needed="">
+        <h3 tabIndex={-1}>Prices</h3>
+        <input aria-label="Stand-in typed price" data-price-field="" defaultValue="0.25" />
+        <input aria-label="Stand-in empty price" data-price-field="" />
+      </section>
+    ),
+}));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
 // NEO-925 — the Fits suggestions are read on the one-off lane (plain HTTP); here a spy answers.
 vi.mock("@/src/hooks/useOneOffQuery", () => ({
@@ -519,6 +531,7 @@ beforeEach(() => {
   mocks.data.userId = "u1";
   mocks.data.usualCondition = "Near Mint";
   mocks.data.common = {};
+  mocks.data.pricesGone = false;
   mocks.data.asked = [];
   mocks.data.widePicks = false;
   mocks.data.cards = {};
@@ -7585,5 +7598,210 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     expect(screen.getByRole("region", { name: "Wide checklist stand-in" }).textContent).toBe("Any sport");
     expect(screen.getByRole("region", { name: "Prices needed stand-in" })).toBeDefined();
     expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
+  });
+
+  describe("a bulk save on a box with checklists missing a common price", () => {
+    const COMMON_LINE = "Set a common price for this checklist first.";
+    const refusal = () => Object.assign(new Error(COMMON_LINE), { data: { code: "COMMON_PRICE_NEEDED", message: COMMON_LINE } });
+    const onList = (n: number, list: string, extra: Record<string, unknown> = {}) => rowOf(n, { checklistId: list, ...extra });
+    /** The server's answer to each save: refused for these pairs, as late as a round trip. */
+    const refuse = (...pairs: string[]) =>
+      save().mockImplementation(({ pairId }: { pairId: string }) =>
+        pairs.includes(pairId) ? new Promise((_resolve, reject) => setTimeout(() => reject(refusal()), 30)) : Promise.resolve(null),
+      );
+    const rows = () => [onList(1, "list1"), onList(2, "list2"), onList(3, "list1"), onList(4, "list3")];
+    const go = () => screen.getByRole("button", { name: "Go to Prices needed" });
+    const gone = () => expect(screen.queryByRole("button", { name: "Go to Prices needed" })).toBeNull();
+
+    it("sends every save and says once how many checklists need a price", async () => {
+      mocks.data.common = { list3: 0.25 };
+      refuse("pair1", "pair2", "pair3");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      expect(save().mock.calls.map(([args]) => (args as { pairId: string }).pairId)).toEqual(["pair1", "pair2", "pair3", "pair4"]);
+      expect(await screen.findByText("2 checklists need a price first.")).toBeDefined();
+      expect(screen.getAllByText(/need a price first|needs a price first/)).toHaveLength(1);
+      expect(screen.queryByText(/Price tag first!/)).toBeNull();
+      expect(notify).not.toHaveBeenCalled();
+      // Announced as the single card's note is: focus lands in it, described by its line.
+      await waitFor(() => expect(document.activeElement).toBe(go()));
+      expect(document.getElementById(go().getAttribute("aria-describedby")!)!.textContent).toBe("2 checklists need a price first.");
+      await expectAccessibleInBothModes(view.container, { label: "Intake, a bulk save missing prices", rerender: view.again });
+    });
+
+    it("goes to the first empty price field of Prices needed", async () => {
+      refuse("pair1");
+      show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      expect(await screen.findByText("1 checklist needs a price first.")).toBeDefined();
+      const scroll = vi.fn();
+      screen.getByRole("region", { name: "Prices needed stand-in" }).scrollIntoView = scroll;
+      fireEvent.click(go());
+      expect(scroll).toHaveBeenCalled();
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Stand-in empty price" }));
+    });
+
+    it("counts down as prices land and goes once nothing is unpriced, focus kept on a card", async () => {
+      refuse("pair1", "pair2");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await screen.findByText("2 checklists need a price first.");
+      await waitFor(() => expect(document.activeElement).toBe(go()));
+      mocks.data.common = { list1: 0.25 };
+      view.again();
+      expect(screen.getByText("1 checklist needs a price first.")).toBeDefined();
+      mocks.data.common = { list1: 0.25, list2: 0.25 };
+      view.again();
+      gone();
+      await waitFor(() => expect(document.activeElement?.closest("[data-intake-tile]")).not.toBeNull());
+      // A price still being read back never brings it back.
+      mocks.data.common = undefined;
+      view.again();
+      gone();
+    });
+
+    it("Save N Likely Base says it the same way", async () => {
+      refuse("pair2");
+      show([rowOf(1), likely(2)], { homeKind: "box" });
+      fireEvent.click(button("Save 1 Likely Base"));
+      expect(await screen.findByText("1 checklist needs a price first.")).toBeDefined();
+      expect(screen.queryByText(/Price tag first!/)).toBeNull();
+    });
+
+    it("leaves focus on a card when the list has gone by the time it is pressed", async () => {
+      refuse("pair1");
+      const view = show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await screen.findByText("1 checklist needs a price first.");
+      mocks.data.pricesGone = true;
+      view.again();
+      fireEvent.click(go());
+      gone();
+      await waitFor(() => expect(document.activeElement?.closest("[data-intake-tile]")).not.toBeNull());
+    });
+
+    it("says any other refusal as before", async () => {
+      save().mockRejectedValueOnce(new Error("Nope."));
+      show(rows(), { homeKind: "box" });
+      fireEvent.click(button("Save 4 matched"));
+      await waitFor(() => expect(notify).toHaveBeenCalledWith("Nope."));
+      gone();
+    });
+
+    it("a single card's Save keeps its own note", async () => {
+      mocks.data.cards = { card1: { _id: "card1", set: { season: "2001", name: "Acme" }, variant: { id: "list1", kind: "base", name: "Base" } } };
+      refuse("pair1");
+      show([onList(1, "list1")], { homeKind: "box" });
+      fireEvent.click(button("Save #1 Player 1"));
+      expect(await screen.findByText(/^Price tag first! #1 Player 1 is in/)).toBeDefined();
+      expect(notify).toHaveBeenCalledWith(COMMON_LINE);
+      gone();
+    });
+
+    it("a single checklist's bulk save keeps the per-card note", async () => {
+      mocks.data.cards = { card1: { _id: "card1", set: { season: "2001", name: "Acme" }, variant: { id: "list1", kind: "base", name: "Base" } } };
+      refuse("pair1");
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "box" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [rowOf(1, { checklistId: undefined })];
+      render(<Tab runId={runId} />);
+      fireEvent.click(button("Save 1 matched"));
+      expect(await screen.findByText(/^Price tag first! #1 Player 1 is in/)).toBeDefined();
+      expect(notify).toHaveBeenCalledWith(COMMON_LINE);
+      gone();
+    });
+  });
+
+  describe("the drawer's Version box", () => {
+    const open = async () => {
+      answerVersions(versions([{ versionId: "list2", label: "Acme Gold", cards: [card(1)] }]));
+      show([checkThis(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      const picker = await screen.findByRole("combobox", { name: "Version" });
+      fireEvent.focus(picker);
+      await screen.findByRole("option", { name: "Acme Gold" });
+      return picker;
+    };
+    const pick = () => mocks.mutation("intakeRuns.pickIntakeCard");
+
+    it("never picks with Enter on the row the list opened on", async () => {
+      const picker = await open();
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).not.toHaveBeenCalled();
+      // Said to a screen reader, since a bare Enter does nothing.
+      expect(document.getElementById(picker.getAttribute("aria-describedby")!)!.textContent).toBe("Use the arrow keys, then Enter.");
+    });
+
+    it.each(["arrowed", "typed"])("picks with Enter once it was %s", async (how) => {
+      const picker = await open();
+      if (how === "arrowed") fireEvent.keyDown(picker, { key: "ArrowDown" });
+      else fireEvent.change(picker, { target: { value: "gold" } });
+      fireEvent.keyDown(picker, { key: "Enter" });
+      expect(pick()).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair1", cardId: "card1" }));
+    });
+  });
+
+  describe("an open Review whose card goes back to be checked", () => {
+    const byUser = (n: number) => rowOf(n, { byUser: true, versionBand: undefined, reason: "byUser", bulkGroup: undefined });
+    const pending = (n: number) => rowOf(n, { checkState: "pending", versionBand: undefined, bulkGroup: undefined });
+
+    const askAgain = () => {
+      const view = show([byUser(1), rowOf(2)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Let the matcher pick again" }));
+      mocks.data.matches = [pending(1), rowOf(2)];
+      view.again();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      return view;
+    };
+
+    it("moves focus to the first card left", async () => {
+      askAgain();
+      await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-intake-qty="pair2"]')));
+    });
+
+    it("is closed for good", () => {
+      const view = askAgain();
+      // The check answers: the card is back on its lane, and nothing opens by itself.
+      mocks.data.matches = [rowOf(1), rowOf(2)];
+      view.again();
+      expect(button("Review #1 Player 1")).toBeDefined();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("leaves another card's Review open", () => {
+      const view = show([byUser(1), rowOf(2)]);
+      fireEvent.click(button("Review #2 Player 2"));
+      mocks.data.matches = [pending(1), rowOf(2)];
+      view.again();
+      expect(screen.getByRole("dialog", { name: "#2 Player 2" })).toBeDefined();
+      mocks.data.matches = [rowOf(1), rowOf(2)];
+      view.again();
+      expect(screen.getByRole("dialog", { name: "#2 Player 2" })).toBeDefined();
+    });
+  });
+
+  describe("Saved tiles", () => {
+    const saved = (extra: Record<string, unknown> = {}) => rowOf(1, { savedAt: 1, savedQuantity: 1, ...extra });
+    const name = () => screen.getByText("#1 Player 1");
+
+    it("say which checklist, and wrap the card's name", () => {
+      show([saved()]);
+      expect(screen.getByText("2001 Acme Base")).toBeDefined();
+      expect(name().className).toContain("wrap-anywhere");
+      expect(name().className).not.toContain("truncate");
+    });
+
+    it("stay as they were on a single checklist", () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
+      mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+      mocks.data.matches = [saved()];
+      render(<Tab runId={runId} />);
+      expect(screen.queryByText("2001 Acme Base")).toBeNull();
+      expect(name().className).toContain("truncate");
+      expect(name().className).not.toContain("wrap-anywhere");
+    });
   });
 });

@@ -16,7 +16,7 @@
 // HOW THE SCREEN PROVES THE COMPARISON RAN. Three versions hold #315 ("Wrong card? Find it"
 // lists them), and the only rule that settles between them without a model is a printed serial
 // number, which this card lacks (its field is empty once the check is over). So a Matched, a
-// Likely Base or a "Not sure which one this is." can only be a model's answer. A comparison
+// Likely Base or a "Not sure which version this is." can only be a model's answer. A comparison
 // that never came back reads "Couldn't finish looking this one up." and one that was never
 // asked for "We hit the card-check limit": neither is accepted.
 //
@@ -156,7 +156,7 @@ test(
       await expect(waiting.getByText("Couldn't finish looking this one up.", { exact: true })).toHaveCount(0);
       if ((await band.innerText()) === "Check this") {
         // A model looked and would not say: not a card left unfound, a tie or an unchecked one.
-        await expect(card.getByText("Not sure which one this is.", { exact: true })).toBeVisible();
+        await expect(card.getByText("Not sure which version this is.", { exact: true })).toBeVisible();
       } else {
         await expect(card).toHaveAccessibleName(label(bowe));
         await expect(card.getByText(new RegExp(`^${escapeRe(setTitle)} (Base|${PARALLELS.join("|")})$`))).toBeVisible();

@@ -198,6 +198,20 @@ describe("the demo's wide pick (NEO-939)", () => {
     });
   }, 30_000);
 
+  it("names the checklist on a wide pick's saved tiles and wraps the name; a single checklist's stay as they were", async () => {
+    await whenRead(async () => {
+      const savedTiles = () => within(screen.getByRole("region", { name: /^Saved/ })).getAllByRole("button", { name: /qty \d/ });
+      const title = () => savedTiles()[0].querySelector("span")!;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: MATCHED })));
+      expect(savedTiles()[0].textContent).not.toContain("2024 Topps Chrome");
+      expect(title().classList.contains("truncate")).toBe(true);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      expect(savedTiles()[0].textContent).toContain("2024 Topps Chrome");
+      expect(title().classList.contains("wrap-anywhere")).toBe(true);
+      expect(title().classList.contains("truncate")).toBe(false);
+    });
+  }, 30_000);
+
   it("scrolls the drawer under its title and Close, which stay put", async () => {
     await whenRead(async () => {
       await act(async () => void fireEvent.click(review().getAllByRole("button", { name: "Review" })[0]));

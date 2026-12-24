@@ -910,6 +910,12 @@ describe("NEO-939: a wide pick's rows", () => {
     expect(why({ versionBand: "checkThis", checkState: "capped" })).toBe(
       "We hit the card-check limit, so this one wasn't checked.",
     );
+    expect(why({ versionBand: "checkThis", versionReason: "unsure" })).toBe("Not sure which version this is.");
+    // The version is known, and two of its cards share the number: it isn't the version NB can't tell.
+    const card = (id: string) => ({ _id: id as never, cardNumber: "315", cardName: `Card ${id}` });
+    expect(why({ versionBand: "checkThis", versionReason: "unsure", candidates: [card("a"), card("b")] })).toBe(
+      "More than one card has this number.",
+    );
     expect(why({ versionBand: "likelyBase", versionReason: "baseLessSure" })).toBe("");
     expect(why({ byUser: true, reason: "byUser" })).toBe("You picked this card.");
     expect(rowReason(match(0, 1), read, false)).toBe("The number and the player both match.");

@@ -125,6 +125,7 @@ import {
 import { BandBadge, HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import PricesNeeded from "./PricesNeeded";
+import { goToPricesNeeded } from "./goToPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
 import WidePickChecklist from "./WidePickChecklist";
@@ -2244,9 +2245,16 @@ function RunWorkspace({
    * The one save door. `into`: a smart binder the card fits (a "Fits" tap),
    * filed there instead of the run's home, at the count Save would use and
    * with no price (a binder holds nothing for sale, so the box's common price
-   * never holds it back).
+   * never holds it back). `bulk`: a bulk save of a wide box run, which says its
+   * common-price refusals once for them all (NEO-939).
    */
-  const saveRow = (row: IntakeMatchRow, total?: number, priceCents?: number, into?: SuggestedBinder): boolean => {
+  const saveRow = (
+    row: IntakeMatchRow,
+    total?: number,
+    priceCents?: number,
+    into?: SuggestedBinder,
+    bulk?: BulkSave,
+  ): boolean => {
     if (!canSave(row)) {
       notify(whyNotSave(row));
       return true;
@@ -2268,7 +2276,7 @@ function RunWorkspace({
     if (typedSerial !== undefined) args.serialNumber = typedSerial;
     if (into) args.homeId = into.id;
     else if (priceCents !== undefined) args.details = { minPriceCents: priceCents };
-    save(args)
+    const sent = save(args)
       .then(
         // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
         // It is asked again; the last answer stays shown until the new one lands.
@@ -2278,12 +2286,14 @@ function RunWorkspace({
         },
         (e: unknown) => {
           if (!into && isCommonPriceRefusal(e) && cardId) {
+            if (bulk && row.checklistId) return void bulk.unpriced.push(row.checklistId);
             setPriceAsk((now) => now ?? { pairId: row.pairId, cardId, label: cardLabel(row.card), focus: true });
           }
           fail(e);
         },
       )
       .finally(() => saving.current.delete(row.pairId));
+    bulk?.sent.push(sent);
     return true;
   };
   const actions: RowActions = {
@@ -2345,9 +2355,29 @@ function RunWorkspace({
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
   const matched = review.filter((r) => r.bulkGroup === "matched" && canSave(r));
   const likelyBase = review.filter((r) => r.bulkGroup === "likelyBase" && canSave(r));
+  /**
+   * NEO-939 — the checklists a wide box run's bulk save was refused for, said
+   * once; `focus` until the note has taken it, as the single card's note does.
+   */
+  const [bulkAsk, setBulkAsk] = useState<{ checklists: string[]; focus: boolean } | null>(null);
+  // Still unpriced and still holding a card here. One that has a price now is
+  // forgotten, so a price being read again never brings it back.
+  const unpriced =
+    bulkAsk?.checklists.filter(
+      (id) => typeof commonPrices?.[id] !== "number" && review.some((r) => r.checklistId === id),
+    ) ?? [];
+  if (bulkAsk && unpriced.length < bulkAsk.checklists.length) {
+    setBulkAsk(unpriced.length > 0 ? { ...bulkAsk, checklists: unpriced } : null);
+  }
   const saveAll = (rows: IntakeMatchRow[]) => {
-    rows.forEach((r) => actions.save(r));
+    const bulk: BulkSave | undefined = wide && priced ? { sent: [], unpriced: [] } : undefined;
+    rows.forEach((r) => saveRow(r, undefined, undefined, undefined, bulk));
     focusTile(review.find((r) => !rows.includes(r))?.pairId ?? null, true);
+    if (!bulk) return;
+    void Promise.all(bulk.sent).then(() => {
+      if (bulk.unpriced.length === 0) return;
+      setBulkAsk((now) => ({ checklists: [...new Set([...(now?.checklists ?? []), ...bulk.unpriced])], focus: true }));
+    });
   };
   // NEO-939: two waiting cards of a wide pick can read the same; those also say which checklist.
   const names = wide ? wideNames(review, byIndex) : undefined;
@@ -2440,6 +2470,24 @@ function RunWorkspace({
   const firstLeft = (id: Id<"placeholderPairs">) => review.find((r) => r.pairId !== id)?.pairId ?? null;
   /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
   const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
+  /**
+   * NEO-939: the open card left the lane to be checked again ("Let the matcher
+   * pick again"). Its drawer is closed for good, not held to reopen when the
+   * check answers, and focus moves on as after the drawer's other ways off the
+   * lane. Closed in render, so no answer can get in first.
+   */
+  const [leftForCheck, setLeftForCheck] = useState<{ pairId: Id<"placeholderPairs"> } | null>(null);
+  if (wide && openId !== null && !open && matches?.some((m) => m.pairId === openId && m.checkState === "pending")) {
+    setOpenId(null);
+    setLeftForCheck({ pairId: openId });
+  }
+  const moveOnFrom = useEffectEvent((pairId: Id<"placeholderPairs">) => landOnFirst(pairId));
+  useEffect(() => {
+    if (!leftForCheck) return;
+    // A frame on, after the drawer's own focus hand-back.
+    const frame = requestAnimationFrame(() => moveOnFrom(leftForCheck.pairId));
+    return () => cancelAnimationFrame(frame);
+  }, [leftForCheck]);
   /** NEO-939: a focused Try again or Look in all went: focus stays on its card, or moves on if the card left too. */
   const stayOnTile = (pairId: Id<"placeholderPairs">) => {
     if (document.querySelector(`[${TILE_ATTR}="${pairId}"]`)) focusTile(pairId, true);
@@ -2646,6 +2694,20 @@ function RunWorkspace({
 
       {/* While the drawer is open for the same card, the note sits in the drawer instead. */}
       {priceAsk && !(open && open.pairId === priceAsk.pairId) && priceAskNode}
+      {bulkAsk && unpriced.length > 0 && (
+        <BulkPriceAsk
+          count={unpriced.length}
+          focus={bulkAsk.focus}
+          onFocused={() => setBulkAsk((now) => (now ? { ...now, focus: false } : now))}
+          onGo={() => {
+            if (goToPricesNeeded()) return;
+            // The list has gone: there is nothing to go to.
+            setBulkAsk(null);
+            focusTile(review[0]?.pairId ?? null, true);
+          }}
+          onLost={() => focusTile(review[0]?.pairId ?? null, true)}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
         <Lane label={LANE_LABEL.reading} count={lanes.reading.length}>
@@ -2807,7 +2869,9 @@ function RunWorkspace({
                   onOpen={(target, opener) => openPhoto(target, opener, row.frontIndex)}
                 />
                 <span className={TILE_WORDS}>
-                  <span className="block truncate font-medium text-ink-2">{cardLabel(row.card)}</span>
+                  {/* NEO-939: a wide pick reaches across sets, so its saved cards say which, and nothing is cut off. */}
+                  <span className={`block font-medium text-ink-2 ${wide ? "wrap-anywhere" : "truncate"}`}>{cardLabel(row.card)}</span>
+                  {wide && row.cardTitle && <span className="block wrap-anywhere text-ink-2">{row.cardTitle}</span>}
                   {/* NEO-925: filed into a smart binder it fits, not the run's home. */}
                   <span className="block wrap-anywhere text-neon-green-text">
                     {`Saved +${row.savedQuantity ?? 1}${row.savedHomeName ? ` to ${row.savedHomeName}` : ""}`}
@@ -3217,6 +3281,71 @@ function CardPriceAsk({ ask, onFocused, onSet }: { ask: PriceAsk; onFocused: () 
     <div ref={box}>
       <ListingGateNote id={noteId} line={`Price tag first! ${ask.label} is in ${title}, which has no common price yet. Set one, then save it again.`}>
         <CommonPrice variantId={card.variant.id} title={title} />
+      </ListingGateNote>
+    </div>
+  );
+}
+
+/** NEO-939 — one bulk save of a wide box run: its writes, and the checklists refused for a common price. */
+interface BulkSave {
+  sent: Promise<unknown>[];
+  unpriced: string[];
+}
+
+/**
+ * NEO-939 — a wide box run's bulk save refused some cards for want of a common
+ * price: one note for them all, with the way to "Prices needed". Focus lands on
+ * it when it shows, as on the single card's note, so it is heard. `onLost`: the
+ * note went with the keyboard in it.
+ */
+function BulkPriceAsk({
+  count,
+  focus,
+  onFocused,
+  onGo,
+  onLost,
+}: {
+  count: number;
+  focus: boolean;
+  onFocused: () => void;
+  onGo: () => void;
+  onLost: () => void;
+}) {
+  const noteId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  // A frame on, after the bulk save's own focus move.
+  useEffect(() => {
+    if (!focus) return;
+    const frame = requestAnimationFrame(() => {
+      button.current?.focus();
+      onFocused();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  return (
+    <div
+      ref={(node) => {
+        if (!node) return;
+        return () => {
+          if (!node.contains(document.activeElement)) return;
+          requestAnimationFrame(() => {
+            if (focusFell()) onLost();
+          });
+        };
+      }}
+    >
+      <ListingGateNote id={noteId} line={`${count} ${count === 1 ? "checklist needs" : "checklists need"} a price first.`}>
+        <NeonButton
+          ref={button}
+          size="1"
+          variant="secondary"
+          outline
+          className="max-sm:min-h-11"
+          aria-describedby={noteId}
+          onClick={onGo}
+        >
+          Go to Prices needed
+        </NeonButton>
       </ListingGateNote>
     </div>
   );

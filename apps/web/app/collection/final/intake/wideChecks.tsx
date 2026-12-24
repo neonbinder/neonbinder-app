@@ -189,7 +189,7 @@ function VersionPicker({
   onRetry: () => void;
   /**
    * Enter takes the highlighted version only once the collector has moved or
-   * typed, never the one the list opened on: it answers more than one card.
+   * typed, never the one the list opened on: it is a pick they haven't made.
    */
   guardEnter?: boolean;
   onPick: (version: Version) => void;
@@ -304,6 +304,7 @@ export function DrawerVersions({
             versions={choices?.versions}
             failed={failed}
             onRetry={retry}
+            guardEnter
             onPick={(version) => {
               // One card of that version: that's the answer. Two or more: ask which.
               if (version.cards.length === 1) onPickCard(version.cards[0]._id);

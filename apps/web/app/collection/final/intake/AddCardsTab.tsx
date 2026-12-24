@@ -582,6 +582,7 @@ export default function AddCardsTab() {
                     ) : (
                       <MiniTile
                         item={i}
+                        wide={intake.wide}
                         selected={i.id === selectedId}
                         edit={editOf(i.id, "front")}
                         onOpenPhoto={(opener) => openPhoto(i.id, "front", opener)}
@@ -712,16 +713,20 @@ function edge(item: Item, selected: boolean, wide = false): string {
 
 function MiniTile({
   item,
+  wide,
   selected,
   edit,
   onOpenPhoto,
 }: {
   item: Item;
+  /** NEO-939: a wide pick's saved card names its checklist, and nothing is cut off. */
+  wide: boolean;
   selected: boolean;
   edit: PhotoEdit | undefined;
   onOpenPhoto: (opener: HTMLElement) => void;
 }) {
   const title = item.stage === "saved" ? cardTitle(item.match.cardId) : (item.read.player ?? "Reading…");
+  const wideSaved = wide && item.stage === "saved";
   // NEO-943: in Pairing & matching the file name is for a screen reader only.
   const inPairing = item.stage === "pairing" || item.stage === "matching";
   // The scan opens the viewer; the words beside it select the card. A narrow
@@ -738,7 +743,10 @@ function MiniTile({
         aria-pressed={selected}
         className={`relative min-h-6 min-w-24 flex-1 self-stretch rounded-sm px-1 text-left text-xs ${RING}`}
       >
-        <span className="block truncate font-medium text-ink-2">{title}</span>
+        <span className={`block font-medium text-ink-2 ${wideSaved ? "wrap-anywhere" : "truncate"}`}>{title}</span>
+        {wideSaved && item.match.cardId && (
+          <span className="block wrap-anywhere text-ink-2">{cardVersionLine(item.match.cardId)}</span>
+        )}
         <span className="block truncate text-ink-3">
           {item.stage === "saved"
             ? `qty ${item.qty}`

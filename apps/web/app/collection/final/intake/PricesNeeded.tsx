@@ -9,6 +9,7 @@ import { FOCUS } from "../../prototypes/p1/ui";
 import { useCollectionActions, writeErrorMessage } from "../data/store";
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
+import { PRICE_FIELD_ATTR, PRICES_NEEDED_ATTR } from "./goToPrices";
 import { startWrite, usePageApi } from "../pageApi";
 import { checklistName, compareChecklists, distinctName, LoadBoundary, useAllPages, type ChecklistName } from "./WidePickChecklist";
 
@@ -116,7 +117,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     if (!el) return undefined;
     return () => {
       if (!el.contains(document.activeElement)) return;
-      const fields = [...(listRef.current?.querySelectorAll<HTMLInputElement>("input[data-price-field]") ?? [])].filter(
+      const fields = [...(listRef.current?.querySelectorAll<HTMLInputElement>(`input[${PRICE_FIELD_ATTR}]`) ?? [])].filter(
         (field) => !el.contains(field),
       );
       const next =
@@ -240,6 +241,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
 
   return (
     <section
+      {...{ [PRICES_NEEDED_ATTR]: "" }}
       aria-labelledby={headingId}
       onFocus={() => setTouched(true)}
       className="space-y-3 rounded-lg bg-raised p-4 text-ink shadow-offset sm:p-6"
@@ -351,7 +353,7 @@ function PriceRow({
         <div ref={controlsRef} className="flex flex-wrap items-end gap-2">
           <div className="w-40 max-w-full">
             <Input
-              data-price-field=""
+              {...{ [PRICE_FIELD_ATTR]: "" }}
               surface="dark"
               label="Common price"
               aria-label={`Common price for ${name}`}
