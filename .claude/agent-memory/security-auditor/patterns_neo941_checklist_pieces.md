@@ -32,3 +32,12 @@ group read as a resend and be skipped. Also: a resend of the LAST piece whose se
 Cost of a comparator query that reads stored chunks: bounded by the caller's own upload bytes (internal, owner-
 derived id), but the stored cap can equal the platform per-function read cap, and key count is unchecked before
 the call; pass the incoming row counts and read chunks only for held keys whose row count already matches.
+
+**Delta 2 — what held.** Group compared in stored form; a typed mapped-type field list (`[K in keyof StoredRow]-?`)
+makes the fingerprint fail to compile when a stored field is added; the section cap runs before the per-key lookup,
+and chunks are read only on a row-count match; the per-section checks were extracted into one helper both the
+mutation and the pre-check call, in the same order. The resent-terminal-step finish is safe on identity because it
+reuses the owner-derived open-upload lookup and the public `finish` (owner + uploading + refuse-if-ready re-checked
+in its own transaction). Residual: "every key held and matching" does not bind the resend to the TAIL of the upload,
+so an earlier piece resent with the terminal label finishes a short checklist. When a resend may trigger a terminal
+write, also require the held sections to be the last ones stored (their ordinals end at the header's count).
