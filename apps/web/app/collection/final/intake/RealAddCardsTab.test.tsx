@@ -7860,6 +7860,19 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
       await waitFor(() => expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull());
     });
 
+    it("waits for the versions on a card that isn't being checked, so the box never goes once shown", async () => {
+      let answer!: (value: unknown) => void;
+      mocks.oneOff.mockImplementation((ref: string) =>
+        ref === "intakeRuns.intakeVersionChoices" ? new Promise((done) => (answer = done)) : Promise.resolve([]),
+      );
+      show([rowOf(1)]);
+      fireEvent.click(button("Review #1 Player 1"));
+      expect(screen.queryByRole("combobox", { name: "Version" })).toBeNull();
+      await waitFor(() => expect(answer).toBeDefined());
+      await act(async () => answer(versions(list)));
+      expect(await screen.findByRole("combobox", { name: "Version" })).toBeDefined();
+    });
+
     it("shows none, and reads none, on a single checklist", () => {
       const runId = freshRunId();
       setRun(runId, { images: [photo(2), photo(3)], homeKind: "binder" });
@@ -7904,10 +7917,11 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
       await tick();
       expect(screen.queryByText(HIGHER)).toBeNull();
       act(() => field().blur());
-      const line = await screen.findByText(HIGHER);
+      const line = (await screen.findByText(HIGHER)).parentElement!;
       expect(line.getAttribute("aria-live")).toBe("polite");
       expect(line.className).toContain("text-notice-warn-ink");
-      expect(said(field())).toEqual([HIGHER, "Enter saves and moves to the next card."]);
+      // Whose number it is, for a listener whose focus has moved on.
+      expect(said(field())).toEqual([`#1 Player 1: ${HIGHER}`, "Enter saves and moves to the next card."]);
       expect(field().getAttribute("aria-invalid")).toBeNull();
     });
 
@@ -7935,6 +7949,20 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
       expect(screen.queryByText(HIGHER)).toBeNull();
       fireEvent.pointerUp(button("Review #1 Player 1"));
       expect(await screen.findByText(HIGHER)).toBeDefined();
+    });
+
+    it("waits for a press on another card's serial field to end", async () => {
+      show([rowOf(1), rowOf(2)]);
+      const other = screen.getByRole("textbox", { name: "Serial number, #2 Player 2" });
+      act(() => field().focus());
+      fireEvent.change(field(), { target: { value: "120/99" } });
+      fireEvent.pointerDown(other);
+      act(() => other.focus());
+      await tick();
+      expect(screen.queryByText(HIGHER)).toBeNull();
+      fireEvent.pointerUp(other);
+      expect(await screen.findByText(HIGHER)).toBeDefined();
+      expect(document.activeElement).toBe(other);
     });
 
     it("is shown for a value NB read, on the tile and in Review, and follows the value typed there", async () => {

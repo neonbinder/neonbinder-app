@@ -3334,7 +3334,7 @@ function BulkPriceAsk({
         };
       }}
     >
-      <ListingGateNote id={noteId} line={`${count} ${count === 1 ? "checklist needs" : "checklists need"} a price first.`}>
+      <ListingGateNote id={noteId} label="Price tag first, bulk save" line={`${count} ${count === 1 ? "checklist needs" : "checklists need"} a price first.`}>
         <NeonButton
           ref={button}
           size="1"

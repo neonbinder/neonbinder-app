@@ -118,6 +118,13 @@ test(
     await expectAccessible(page, {
       label: "Add cards, drawer for a wrong variant",
     });
+    // A serial number that can't be right is said once the field is left (NEO-939).
+    const serial = drawer.getByRole("textbox", { name: "Serial #", exact: true });
+    await serial.fill("120/99");
+    await page.keyboard.press("Tab");
+    await expect(drawer.getByText("120/99 is higher than its print run. Check the card.", { exact: true })).toBeVisible();
+    await expect(serial).toHaveAccessibleDescription(/higher than its print run/);
+    await expectAccessible(page, { within: drawer, label: "Add cards demo, a serial number that looks wrong" });
     await drawer.getByRole("button", { name: /Reject card$/ }).click();
     await expect(drawer).toBeHidden();
     await expect(why).toBeHidden();
@@ -188,6 +195,10 @@ test(
     await expect(saved).toHaveAccessibleName("Saved, 0");
     await saveLikely.click();
     await expect(saved).toHaveAccessibleName("Saved, 3");
+    // Each says which checklist it went to.
+    const savedCards = saved.getByRole("button", { name: /qty \d/ });
+    await expect(savedCards).toHaveCount(3);
+    for (const card of await savedCards.all()) await expect(card).toContainText("2024 Topps Chrome");
     await expect(likely).toHaveCount(0);
     await expect(matched.first()).toBeVisible();
     await expect(review.getByRole("button", { name: "Save 0 Likely Base", exact: true })).toBeDisabled();

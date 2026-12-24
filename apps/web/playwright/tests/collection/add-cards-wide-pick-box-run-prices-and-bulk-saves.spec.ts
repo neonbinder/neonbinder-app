@@ -200,6 +200,24 @@ test(
       await expect(serial(abe)).toHaveValue("");
       await expect(abeTile.getByRole("textbox", { name: "Count", exact: true })).not.toHaveAttribute("readonly", "");
 
+      // --- Review names the version of a card NB is sure of, too; picking that one changes nothing -----------
+      for (const [card, words] of [[abe, "Matched"], [ben, "Likely Base"]] as const) {
+        await waiting.getByRole("button", { name: `Review ${label(card)}`, exact: true }).click();
+        const drawer = page.getByRole("dialog", { name: label(card), exact: true });
+        const box = drawer.getByRole("combobox", { name: "Version", exact: true });
+        await expect(box).toHaveValue("Base");
+        await box.click();
+        const current = drawer.getByRole("listbox", { name: "Version suggestions", exact: true }).getByRole("option", { name: "Base", exact: true });
+        await expect(current).toHaveAttribute("aria-selected", "true");
+        await expectAccessible(page, { within: drawer, label: `Add cards, a ${words} card's drawer with its versions` });
+        await current.click();
+        await expect(box).toHaveValue("Base");
+        await expect(drawer.getByText(words, { exact: true })).toBeVisible();
+        await expect(drawer.getByText("You picked", { exact: true })).toHaveCount(0);
+        await drawer.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(drawer).toBeHidden();
+      }
+
       const saveMatched = waiting.getByRole("button", { name: "Save 2 matched", exact: true });
       const saveLikely = waiting.getByRole("button", { name: "Save 1 Likely Base", exact: true });
       await expect(saveMatched).toBeEnabled();
@@ -222,7 +240,7 @@ test(
 
       // --- A bulk save with nothing priced: one note for both checklists, and the way to the list ----------
       await saveMatched.click();
-      const priceFirst = page.getByRole("group", { name: "Price tag first", exact: true });
+      const priceFirst = page.getByRole("group", { name: "Price tag first, bulk save", exact: true });
       await expect(priceFirst.getByText("2 checklists need a price first.", { exact: true })).toBeVisible();
       await expect(waiting).toHaveAccessibleName("Needs you, 4");
       await expectAccessible(page, { within: priceFirst, label: "Add cards, a bulk save waiting for prices" });
@@ -277,6 +295,9 @@ test(
       const savedTile = (card: typeof abe) => saved.getByRole("listitem").filter({ hasText: label(card) });
       await expect(savedTile(abe)).toHaveCount(1);
       await expect(savedTile(cal)).toHaveCount(1);
+      // A saved card says which checklist it went to.
+      await expect(savedTile(abe).getByText(baseName, { exact: true })).toBeVisible();
+      await expect(savedTile(cal).getByText(goldName, { exact: true })).toBeVisible();
       await expect(benTile).toBeVisible();
       await expect(dovTile).toBeVisible();
 

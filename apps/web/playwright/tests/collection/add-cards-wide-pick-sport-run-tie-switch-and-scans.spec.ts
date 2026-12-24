@@ -188,6 +188,17 @@ test(
       const louReview = page.getByRole("dialog", { name: label(lou), exact: true });
       await band(louReview, "You picked");
       await landedOn(louReview, `${titleB} Base`);
+
+      // --- Handed back to NB: Review closes for good, and the tie is as it was ------------------------
+      await louReview.getByRole("button", { name: "Let the matcher pick again", exact: true }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(kitTile.getByRole("textbox", { name: "Count", exact: true })).toBeFocused();
+      await expect(tied).toBeVisible({ timeout: PIPELINE });
+      await band(tied, "Check this");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await findBoth();
+      await found.filter({ hasText: `${titleB} Base` }).click();
+      await band(louReview, "You picked");
       await louReview.getByRole("button", { name: "Close", exact: true }).click();
       await expect(louReview).toBeHidden();
       await landedOn(louTile, `${titleB} Base`);

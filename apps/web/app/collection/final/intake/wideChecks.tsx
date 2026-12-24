@@ -303,6 +303,9 @@ export function DrawerVersions({
     if (chosen) firstCard.current?.focus();
   }, [chosen]);
   if (choices === null) return null;
+  // Only a card being checked is sure to have versions: on any other the box
+  // waits for the answer, so it never goes from under the keyboard.
+  if (!checking && !choices && !failed) return null;
   const ties = checking ? (choices?.tiedSets ?? []) : [];
   if (choices && choices.versions.length === 0 && ties.length === 0) return null;
   // The card's own checklist is its version. One that isn't listed (found by

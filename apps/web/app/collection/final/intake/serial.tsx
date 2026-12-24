@@ -178,7 +178,7 @@ export function SerialField({
           {refused}
         </span>
       )}
-      <SerialWarning id={`${id}-odd`} text={odd} />
+      <SerialWarning id={`${id}-odd`} text={odd} card={label} />
     </div>
   );
 }

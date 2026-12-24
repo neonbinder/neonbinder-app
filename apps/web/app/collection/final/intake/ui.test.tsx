@@ -146,7 +146,7 @@ describe("DetailsFields' serial number (NEO-939)", () => {
     expect(screen.queryByText(HIGHER)).toBeNull();
     fireEvent.blur(serial);
     const line = await screen.findByText(HIGHER);
-    expect(serial.getAttribute("aria-describedby")).toBe(line.id);
+    expect(serial.getAttribute("aria-describedby")).toBe(line.parentElement!.id);
     expect(serial.getAttribute("aria-invalid")).toBeNull();
     fireEvent.focus(serial);
     fireEvent.change(serial, { target: { value: "12/99" } });
