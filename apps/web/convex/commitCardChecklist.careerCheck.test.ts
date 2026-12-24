@@ -673,6 +673,7 @@ describe("players.appendCareerStints", () => {
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn");
 
     const out = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [
         { playerId: gwynn, teamId: padres, fromYear: 1982 },
         { playerId: gwynn, teamId: packers, fromYear: 1983 },
@@ -688,6 +689,7 @@ describe("players.appendCareerStints", () => {
       Array.from({ length: MAX_PLAYER_TEAM_YEARS }, (_, i) => ({ teamId: padres, fromYear: 1900 + i })),
     );
     const over = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [{ playerId: filler, teamId: padres, fromYear: 1999 }],
     });
     expect(over).toEqual({ added: 0, existing: 0, skipped: 1 });
@@ -701,6 +703,7 @@ describe("players.appendCareerStints", () => {
     const undated = await insertPlayer(t, ids.sportId, "Undated Guy", [{ teamId: padres }]);
 
     await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [{ playerId: undated, teamId: padres, fromYear: 1990, toYear: 1991 }],
     });
     // The undated stint stays, after the dated one (the one canonical order).
@@ -710,6 +713,7 @@ describe("players.appendCareerStints", () => {
     ]);
     await expect(
       t.mutation(internal.players.appendCareerStints, {
+        selectorOptionId: ids.sportId,
         stints: [{ playerId: undated, teamId: padres, fromYear: 1200 }],
       }),
     ).rejects.toThrow(/fromYear/);
@@ -723,6 +727,7 @@ describe("players.appendCareerStints adversarial", () => {
     const padres = await insertTeam(t, ids.sportId, "San Diego", "Padres");
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn");
     const out = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [
         { playerId: gwynn, teamId: padres, fromYear: 1982 },
         { playerId: gwynn, teamId: padres, fromYear: 1982, toYear: 1990 },
@@ -738,6 +743,7 @@ describe("players.appendCareerStints adversarial", () => {
     const padres = await insertTeam(t, ids.sportId, "San Diego", "Padres");
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn", [{ teamId: padres, fromYear: 1982, toYear: 1985 }]);
     const out = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [{ playerId: gwynn, teamId: padres, fromYear: 1982, toYear: 2001 }],
     });
     expect(out).toEqual({ added: 0, existing: 1, skipped: 0 });
@@ -751,6 +757,7 @@ describe("players.appendCareerStints adversarial", () => {
     await t.run((ctx) => ctx.db.delete(ghost));
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn");
     const out = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: ids.sportId,
       stints: [{ playerId: gwynn, teamId: ghost, fromYear: 1982 }],
     });
     expect(out).toEqual({ added: 0, existing: 0, skipped: 1 });
@@ -764,6 +771,7 @@ describe("players.appendCareerStints adversarial", () => {
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn");
     await expect(
       t.mutation(internal.players.appendCareerStints, {
+        selectorOptionId: ids.sportId,
         stints: [
           { playerId: gwynn, teamId: padres, fromYear: 1982 },
           { playerId: gwynn, teamId: padres, fromYear: 1990, toYear: 1985 },
@@ -780,10 +788,10 @@ describe("players.appendCareerStints adversarial", () => {
     const gwynn = await insertPlayer(t, ids.sportId, "Tony Gwynn");
     const mk = (n: number) =>
       Array.from({ length: n }, () => ({ playerId: gwynn, teamId: padres, fromYear: 1982 }));
-    const ok = await t.mutation(internal.players.appendCareerStints, { stints: mk(MAX_CAREER_STINT_APPENDS) });
+    const ok = await t.mutation(internal.players.appendCareerStints, { selectorOptionId: ids.sportId, stints: mk(MAX_CAREER_STINT_APPENDS) });
     expect(ok.added + ok.existing + ok.skipped).toBe(MAX_CAREER_STINT_APPENDS);
     await expect(
-      t.mutation(internal.players.appendCareerStints, { stints: mk(MAX_CAREER_STINT_APPENDS + 1) }),
+      t.mutation(internal.players.appendCareerStints, { selectorOptionId: ids.sportId, stints: mk(MAX_CAREER_STINT_APPENDS + 1) }),
     ).rejects.toThrow(/limit/);
   });
 });

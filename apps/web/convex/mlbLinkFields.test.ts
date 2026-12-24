@@ -272,6 +272,7 @@ describe("NEO-676: a manager stint is kept by the existing writers", () => {
       });
     });
     const out = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: w.sportId,
       stints: [{ playerId: w.playerId, teamId: w.parentId, fromYear: 1990, toYear: 1991 }],
     });
     expect(out).toEqual({ added: 1, existing: 0, skipped: 0 });
@@ -281,6 +282,7 @@ describe("NEO-676: a manager stint is kept by the existing writers", () => {
 
     // A second identical playing stint is now a duplicate.
     const again = await t.mutation(internal.players.appendCareerStints, {
+      selectorOptionId: w.sportId,
       stints: [{ playerId: w.playerId, teamId: w.parentId, fromYear: 1990, toYear: 1991 }],
     });
     expect(again).toEqual({ added: 0, existing: 1, skipped: 0 });
@@ -327,6 +329,7 @@ describe("NEO-676: a manager stint is kept by the existing writers", () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const args = {
+      selectorOptionId: w.sportId,
       sportId: w.sportId,
       userId: "user_seed",
       players: [

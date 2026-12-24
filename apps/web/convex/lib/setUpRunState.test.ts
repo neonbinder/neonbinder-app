@@ -233,8 +233,50 @@ describe("B1: no argument names an actor, a session or a token", () => {
       ]),
     );
     for (const call of seen) {
-      expect(call).toMatch(/^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/);
+      expect(call).toMatch(
+        /^(pump\(runId(: \w+(\._id)?)?\)|work\(jobId[^,]*, attempt[^,]*\)|confirmTail\(jobId: args\.jobId, attempt: args\.attempt, batchId: args\.batchId, lease(: taken\.lease)?, actions: args\.actions\)|\w+\(runId[^,]*(, lap[^,]*)?\))$/,
+      );
       expect(call).not.toMatch(/actor|session|jwt|token|userId/i);
     }
+  });
+
+  test("NEO-942: the Match Cards commit tail is handed {jobId, attempt, batchId, actions} and nothing else, from one place", () => {
+    // Where it is scheduled: exactly `matchCards.ts` (`confirm`), after the caller's own gate.
+    const schedulers = SOURCES.filter(({ text }) => /runAfter\([^,]+,\s*internal\.setUpExecutor\.confirmTail/.test(text)).map(
+      ({ file }) => file,
+    );
+    expect(schedulers).toEqual(["matchCards.ts"]);
+    const tail = SOURCES.find((s) => s.file === "setUpExecutor.ts")!.text;
+    const at = tail.indexOf("export const confirmTail = internalAction(");
+    expect(at).toBeGreaterThan(-1);
+    const argsBlock = tail.slice(at, tail.indexOf("returns:", at));
+    // The lease is a number and nothing else: no identity rides with it.
+    expect(argsBlock).toMatch(/lease: v\.number\(\)/);
+    // No actor, user, session or token in its args; the actor is read from the run row and acts through
+    // `withActorSession`, never from what the scheduler (or a caller) handed in.
+    expect(argsBlock).not.toMatch(FORBIDDEN);
+    expect(argsBlock).toMatch(/jobId: v\.id\("setUpJobs"\)/);
+    expect(tail.slice(at)).toMatch(/withActorSession\(ctx, job\.runId,/);
+    // The two public Match Cards functions never take a user or a session either.
+    const public_ = SOURCES.find((s) => s.file === "matchCards.ts")!.text;
+    for (const block of argsBlocks(public_)) expect(block).not.toMatch(FORBIDDEN);
+    expect(public_).not.toMatch(/api\.setUpExecutor\./);
+    // The lease's two mutations are internal and take a job and a number: no actor, session or token.
+    for (const name of ["claimConfirm", "releaseConfirm"]) {
+      expect(public_, name).toMatch(new RegExp(`export const ${name} = internalMutation\\(`));
+    }
+    // The one compare-and-set that stamps the lease is shared with the browser's own claim.
+    expect(public_).toMatch(/lease = now \+ CONFIRM_LEASE_MS/);
+    const claim = public_.slice(public_.indexOf("export const claimConfirm"), public_.indexOf("export const releaseConfirm"));
+    expect(claim).toMatch(/takeConfirmLease\(ctx, args, "tail"\)/);
+    const releaseAt = public_.indexOf("export const releaseConfirm");
+    const release = public_.slice(releaseAt, public_.indexOf("export const", releaseAt + 10));
+    expect(release.slice(0, release.indexOf("returns:"))).toMatch(/lease: v\.number\(\)/);
+    for (const block of [claim, release]) {
+      for (const argsBlock_ of argsBlocks(block)) expect(argsBlock_).not.toMatch(FORBIDDEN);
+    }
+    // And the scheduled tail's lease is the one the claim stamped, handed over by the claim only.
+    expect(claim).toMatch(/confirmTail, \{[^}]*lease: taken\.lease,/s);
+    expect(public_).not.toMatch(/runAfter\([^)]*setUpExecutor\.(settle|runActor|sessionBegin)/s);
   });
 });

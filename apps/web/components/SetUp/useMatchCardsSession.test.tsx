@@ -42,7 +42,8 @@ const convexStub = {
     },
     localQueryResult: () => batch,
   })),
-  mutation: vi.fn(async () => ({ ok: true })),
+  // The claim, each renew and the report all answer ok; the lease is whatever the row now holds.
+  mutation: vi.fn(async () => ({ ok: true, lease: 100 })),
   query: vi.fn(async () => [{ _id: "sport1", level: "sport", value: "baseball", platformData: {} }]),
   action: vi.fn(async (_ref: unknown, args: Record<string, unknown>) =>
     "pairs" in args ? [] : { batchId: "gate", gateLinks: [], unknownTeams: [] },
@@ -89,7 +90,7 @@ describe("the parked row's Match Cards", () => {
     await waitFor(() => expect(hook.result.current.status).toBe("gone"));
   });
 
-  test("Confirm runs the resume tail and reports built without an attempt (a parked job has none)", async () => {
+  test("Confirm runs the resume tail and reports built, bound to the row's attempt and the lease it holds", async () => {
     const hook = await session(parked);
     const result = { cards: [{ cardNumber: "1", cardName: "P1", platformData: {} }], conflictsByIndex: {} };
     let outcome: unknown;
@@ -99,7 +100,9 @@ describe("the parked row's Match Cards", () => {
     expect(outcome).toEqual({ kind: "built" });
     expect(convexStub.mutation).toHaveBeenCalledWith(expect.anything(), {
       jobId: "job1",
+      attempt: 1,
       outcome: { kind: "built" },
+      lease: 100,
     });
   });
 
@@ -115,7 +118,9 @@ describe("the parked row's Match Cards", () => {
     });
     expect(convexStub.mutation).toHaveBeenCalledWith(expect.anything(), {
       jobId: "job1",
+      attempt: 1,
       outcome: { kind: "failed", failure: "Commit failed: prelude: boom" },
+      lease: 100,
     });
   });
 

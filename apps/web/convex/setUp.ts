@@ -98,6 +98,7 @@ import {
   setUpJobStatusValidator,
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
+import { isRunActor } from "./lib/setUp/confirmLease";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
 import { recordUsageEvent } from "./usageEvents";
@@ -220,6 +221,17 @@ const jobRowValidator = v.object({
   failure: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
+  /**
+   * A parked row whose confirm lease is live: Match Cards waits. `agent`: an agent's confirm is committing it;
+   * `browser`: the admin's own Match Cards (another tab) is.
+   */
+  confirming: v.optional(v.union(v.literal("agent"), v.literal("browser"))),
+  /**
+   * `confirming: "browser"` and the caller is the admin whose Match Cards holds the row (the run's actor): the
+   * ledger may say "another tab". Computed against the caller on the server; never an identity. Absent for any
+   * other viewer.
+   */
+  heldByYou: v.optional(v.literal(true)),
   attempts: v.number(),
 });
 
@@ -1020,7 +1032,7 @@ export async function reportJob(
   job: Doc<"setUpJobs"> | null,
   attempt: number | undefined,
   outcome: typeof reportOutcomeValidator.type,
-  options: { pump?: boolean } = {},
+  options: { pump?: boolean; batchId?: string; lease?: number } = {},
 ): Promise<{ ok: true } | { ok: false; reason: "gone" | "stale" | "notBuilding" }> {
   // A validator cannot cap a string or an array, so the cap is here, before
   // anything is read or stored.
@@ -1045,6 +1057,28 @@ export async function reportJob(
       return { ok: false as const, reason: "stale" as const };
     }
     if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
+    // NEO-942: a report bound to a batch (the Match Cards tail's settle) lands only on the batch it was
+    // made for. A re-park on a fresh batch keeps the attempt, so the attempt alone cannot tell them apart.
+    if (options.batchId !== undefined && options.batchId !== job.candidateBatchId) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+    // NEO-942: a report that carries a confirm lease (the browser's Match Cards Confirm) lands only while that
+    // exact lease is still the row's. A lease that lapsed and was taken by another confirm differs, and the
+    // report neither settles the row nor clears the other holder's lease (the refusal returns before any patch).
+    if (options.lease !== undefined && options.lease !== job.confirmingUntil) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+    // NEO-942: a report bound to neither (a re-run's park, a plain report) must not clear a lease somebody holds
+    // right now: the tail's report carries its batch and the browser's confirm its lease, so neither lands here.
+    // Refused before any patch; once the lease has lapsed the report lands as it always did.
+    if (
+      options.lease === undefined &&
+      options.batchId === undefined &&
+      job.confirmingUntil !== undefined &&
+      job.confirmingUntil > Date.now()
+    ) {
+      return { ok: false as const, reason: "stale" as const };
+    }
   } else {
     return { ok: false as const, reason: "notBuilding" as const };
   }
@@ -1068,6 +1102,8 @@ export async function reportJob(
     leaseExpiresAt: undefined,
     candidateBatchId: undefined,
     sources: undefined,
+    confirmingUntil: undefined,
+    confirmingBy: undefined,
     failure: undefined,
     strandedLaps: undefined,
     clerkWait: undefined,
@@ -1116,14 +1152,37 @@ export const report = mutation({
     /** The `attempt` `claim` returned. Absent: any current `building` claim. */
     attempt: v.optional(v.number()),
     outcome: reportOutcomeValidator,
+    /**
+     * NEO-942: the confirm lease the browser's Match Cards Confirm holds (`matchCards.claimBrowserConfirm`).
+     * A parked row's report that carries one lands only while the row still holds exactly that lease.
+     */
+    lease: v.optional(v.number()),
   },
   returns: v.union(
     v.object({ ok: v.literal(true) }),
     v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    return await reportJob(ctx, await ctx.db.get(args.jobId), args.attempt, args.outcome);
+    const userId = await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    // NEO-942: a parked row whose confirm lease is live answers a report only to the admin whose run it is, as the
+    // lease mutations do (a run with no actor lets any admin in). Another admin's report is refused before the lease
+    // is compared, so a lease number in hand settles nothing and says nothing about the row.
+    if (
+      job?.status === "parked" &&
+      job.confirmingUntil !== undefined &&
+      job.confirmingUntil > Date.now() &&
+      !(await isRunActor(ctx, job._id, userId))
+    ) {
+      return { ok: false as const, reason: "stale" as const };
+    }
+    return await reportJob(
+      ctx,
+      job,
+      args.attempt,
+      args.outcome,
+      args.lease !== undefined ? { lease: args.lease } : {},
+    );
   },
 });
 
@@ -1333,6 +1392,9 @@ export async function orderedJobsOf(
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
         ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
         ...(job.sources !== undefined ? { sources: job.sources } : {}),
+        ...(job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
+          ? { confirming: job.confirmingBy === "browser" ? ("browser" as const) : ("agent" as const) }
+          : {}),
         attempts: job.attempts,
       },
     });
@@ -1354,10 +1416,13 @@ export const jobs = query({
   args: { setId: v.id("selectorOptions") },
   returns: v.array(jobRowValidator),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const run = await runOfSet(ctx, args.setId);
     if (!run) return [];
-    return (await orderedJobsOf(ctx, run, args.setId, Date.now())).map((entry) => entry.row);
+    const isActor = effectiveActorOf(run) === userId;
+    return (await orderedJobsOf(ctx, run, args.setId, Date.now())).map(({ row }) =>
+      isActor && row.confirming === "browser" ? { ...row, heldByYou: true as const } : row,
+    );
   },
 });
 

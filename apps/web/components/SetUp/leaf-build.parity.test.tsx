@@ -37,7 +37,12 @@ const CARD_CHECKLIST = read("../SetSelector/CardChecklist.tsx");
 // NEO-940: the job lives in convex/lib/setUp/leafBuild.ts; leaf-build.ts keeps
 // the Convex-client binding (`convexLeafBuildDeps`), so the pinned source is both.
 const LEAF_BUILD = read("../../convex/lib/setUp/leafBuild.ts") + read("./leaf-build.ts");
-const PAIRING_INPUTS = read("./pairing-inputs.ts");
+// NEO-942: the bodies live in convex/lib/matchCards/ (the server seeds Match Cards with them), so the
+// pinned source is the web's binding and both moved modules.
+const PAIRING_INPUTS =
+  read("./pairing-inputs.ts") +
+  read("../../convex/lib/matchCards/streamedPairing.ts") +
+  read("../../convex/lib/matchCards/checklistPairs.ts");
 
 /** The source between two markers (the first occurrence of each). */
 function between(source: string, from: string, to: string): string {

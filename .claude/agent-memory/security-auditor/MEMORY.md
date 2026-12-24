@@ -224,7 +224,7 @@
 - [Neo925 save-door home redirect](patterns_neo925_save_door_home_redirect.md) — optional target home on a save door: owner vs run identity, shelves, strip price; cards x binders cost
 - [Logging remote error bodies](patterns_logging_remote_error_bodies.md) — cap raw before tag-strip regex (quadratic); strip Cc/Cf; upstream echoes query; 403 retry vs Retry-After
 - [Neo925 capped count + page pool](patterns_neo925_capped_count_and_page_pool.md) — count past cap on shared owner/public validator; concurrent deduped page writes
-- [Server executor minted session](patterns_server_executor_minted_session.md) — row-id not userId; tombstone; detach-then-revoke; strict lookup; per-actor store; claim-token ABA; retiring cap evicts live
+- [Server executor minted session](patterns_server_executor_minted_session.md) — row-id not userId; tombstone; strict lookup; claim-token ABA; scheduled tail re-confirm race; lease late start; browser co-holder; mandatory leaf-bound lease
 - [Anchored refusal matcher](patterns_anchored_refusal_matcher.md) — anchoring an error classifier must admit every NB wrapper prefix; grep fix commits for planted throws
 - [Neo946 copy re-point in place](patterns_neo946_copy_repoint_in_place.md) — applyCopyChanges misses refreshPhotos and fold stamps; own price overrides the gate price
 - [Reducer replay membership + staged refusals](patterns_reducer_replay_membership_and_staged_refusals.md) — UI reducer skips pending check; id-as-title book entries; refusal on last store only; per-slot overwrite; manual redirect

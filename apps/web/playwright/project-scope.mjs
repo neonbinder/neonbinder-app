@@ -44,6 +44,9 @@ export const PROJECT_IGNORE = {
   // the BSC-linked set's Map Base and Reconcile over the MCP (its screens are
   // the wizard's Map Base and Reconcile Inserts, checked on the phone by their
   // own specs).
+  // NEO-942's mcp-match-cards-confirms-a-parked-row is NOT listed: besides the
+  // request API it reads screens of its own (the Build step's held "Match
+  // Cards for <row>" and its refusal alert), so it runs on the phone too.
   "e2e-mobile": [
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",

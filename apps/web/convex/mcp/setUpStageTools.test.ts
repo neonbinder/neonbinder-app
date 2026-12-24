@@ -752,7 +752,9 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(guide).toContain(
       "checklists are only needed for initial load/teams. if there are missing cards on BSC it will need to be a manual load",
     );
-    expect(guide).toMatch(/A card BuySportsCards lacks is the admin's manual load, never one you add from a checklist/);
+    expect(guide).toMatch(
+      /At this step,\s+never add cards from a checklist: a card BuySportsCards lacks is the\s+admin's manual load\. Match Cards has its own rule for checklist-only cards\./,
+    );
   });
 
   test("J3 is quoted as Jason said it, and BSC/SL win on membership, names and teams", () => {
@@ -812,9 +814,10 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(guide).toMatch(/PROMOTE_SOLO_MANY \(Keep all\) leaves the set-aside items out/);
   });
 
-  test("Match Cards is still the admin's, in the screen", () => {
-    expect(guide).toMatch(/Match Cards/);
-    expect(guide).toMatch(/until a later release/);
+  test("Match Cards goes through the match_cards tools, not the screen (NEO-942)", () => {
+    expect(guide).toMatch(/Match Cards for a row that parks goes through the\s+match_cards tools/);
+    expect(guide).not.toMatch(/until a later release/);
+    expect(guide).not.toMatch(/is still done by\s+the admin in the screen/);
   });
 
   test("the guide holds no backtick or template hole that would cut the text short", () => {
