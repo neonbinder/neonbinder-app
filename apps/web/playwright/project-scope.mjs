@@ -34,6 +34,10 @@ export const PROJECT_IGNORE = {
   // earlier steps, the Build step's ledger, Profile -> API Keys) are checked on
   // the phone by the Set Up wizard specs and profile/api-keys. The phone run
   // adds no UI coverage.
+  //
+  // NEO-942's mcp-match-cards-confirms-a-parked-row is NOT listed: besides the
+  // request API it reads screens of its own (the Build step's held "Match
+  // Cards for <row>" and its refusal alert), so it runs on the phone too.
   "e2e-mobile": [
     "profile/ebay-refusals-and-sign-out.spec.ts",
     "admin/mcp-set-building-clears-a-pending-name-over-the-remote-endpoint.spec.ts",

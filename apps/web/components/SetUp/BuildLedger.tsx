@@ -11,7 +11,9 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  * ledger. One line per insert or parallel, at most one action at the line's
  * end:
  *
- *   Match Cards   opens the real Match Cards dialog for that row.
+ *   Match Cards   opens the real Match Cards dialog for that row. Held (`aria-disabled`, still focusable,
+ *                 its reason under the row and described by it) while a confirm is saving that row (it
+ *                 holds the row's confirm lease).
  *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
  *   Skip          sets a failed row aside (beside Try again): it is not built,
@@ -25,6 +27,16 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  * demo feeds it its own clock-driven rows.
  */
 
+/** The reason line under a parked row's held Match Cards button: its confirm lease is live (`SetUpJobView.confirming`). */
+export const CONFIRMING_ROW_TEXT = "An agent is confirming this row.";
+/** The same line when the lease is the admin's own browser's (`confirming: "browser"`): never "an agent". */
+export const CONFIRMING_ROW_BROWSER_TEXT = "Match Cards is saving this row in another tab.";
+/** The browser's hold as another admin sees it (`confirming: "browser"`, no `heldByYou`): "another tab" is only the run's admin's. */
+export const CONFIRMING_ROW_BROWSER_OTHER_TEXT = "Match Cards is saving this row.";
+
+/** The id of a row's reason line, which its action button is described by (`aria-describedby`). */
+export const reasonId = (rowKey: string): string => `${rowKey}-reason`;
+
 export type BuildRowState = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed" | "skipped";
 
 export interface BuildLedgerAction {
@@ -33,6 +45,12 @@ export interface BuildLedgerAction {
   /** Its accessible name: names the row it acts on. */
   ariaLabel: string;
   onPress: () => void;
+  /**
+   * The button is held (`aria-disabled`, not native `disabled`, so it keeps focus) and this says why, on
+   * its own line under the row, which the button is described by (a parked row a confirm is saving:
+   * Match Cards waits until the confirm lets go).
+   */
+  disabledReason?: string;
 }
 
 export interface BuildLedgerRow {
@@ -185,7 +203,12 @@ export default function BuildLedger({
   const skippedText = skipped > 0 ? ` · ${skipped} skipped` : "";
 
   const focusFirstAction = () => {
-    const first = rows.find((row) => row.action && (row.state === "matching" || row.state === "tidy" || row.state === "failed"));
+    // The first row that needs you and can be acted on now; a row whose button is held (a confirm is saving it) is
+    // the fallback, so the shortcut still lands somewhere when every such row is held.
+    const needsYou = rows.filter(
+      (row) => row.action && (row.state === "matching" || row.state === "tidy" || row.state === "failed"),
+    );
+    const first = needsYou.find((row) => !row.action?.disabledReason) ?? needsYou[0];
     if (first) actionRefs?.current.get(first.key)?.focus();
   };
 
@@ -248,7 +271,13 @@ export default function BuildLedger({
                   outline
                   size="1"
                   aria-label={row.action.ariaLabel}
-                  onClick={row.action.onPress}
+                  aria-disabled={row.action.disabledReason !== undefined ? true : undefined}
+                  aria-describedby={row.action.disabledReason !== undefined ? reasonId(row.key) : undefined}
+                  onClick={() => {
+                    // Held: the button stays focusable and reachable, and does nothing.
+                    if (row.action?.disabledReason !== undefined) return;
+                    row.action?.onPress();
+                  }}
                 >
                   {row.action.label}
                 </NeonButton>
@@ -268,6 +297,11 @@ export default function BuildLedger({
                 </NeonButton>
               )}
             </div>
+            {row.action?.disabledReason !== undefined && (
+              <p id={reasonId(row.key)} className={`pb-0.5 text-ink-2 ${row.indented ? "pl-8" : "pl-5"}`}>
+                {row.action.disabledReason}
+              </p>
+            )}
           </li>
         ))}
       </ul>

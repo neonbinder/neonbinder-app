@@ -19,6 +19,8 @@
  *   settle    (internal mutation) the outcome, which never goes over loopback: an actor who lost admin
  *             still settles. aborted -> held (production's `useSetUpRunner`); actor refused -> the job
  *             fails with a fixed sentence and the actor is cleared, no reschedule; stranded -> a lap.
+ *   confirmTail (internal action, `{jobId, attempt, batchId, actions}`) Match Cards' Confirm on a parked
+ *             row, answered over the MCP (`matchCards.confirm`): replay the actions as the actor, commit.
  *   sweep     the hourly cron (`executorSessions.sweepSessions`) ends actor sessions past 24 h or whose
  *             user is no longer an admin.
  *
@@ -36,7 +38,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type MutationCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
 import {
   LEASE_MS,
   MAX_BUILDING_CHECKLIST_JOBS,
@@ -57,8 +59,17 @@ import { httpLeafBuildDeps } from "./lib/setUp/httpDeps";
 import {
   buildChecklistLeaf,
   buildParallelLeaf,
+  commitConfirmedCards,
   type JobOutcome,
 } from "./lib/setUp/leafBuild";
+import { checklistPairAnswers, checklistPairsArgs } from "./lib/matchCards/checklistPairs";
+import {
+  CONFIRM_ACTION_LIMIT_MS,
+  CONFIRM_TAIL_MARGIN_MS,
+  replayToResult,
+  serverActionValidator,
+  type ServerAction,
+} from "./lib/matchCards/serverMatch";
 import {
   ACTOR_REFUSED_FAILURE,
   HELD_RETRY_MS,
@@ -387,7 +398,17 @@ async function strandJob(ctx: MutationCtx, job: Doc<"setUpJobs">, now: number) {
  * The reports are `reportJob`'s; the three exits `report` cannot say are here.
  */
 export const settle = internalMutation({
-  args: { jobId: v.id("setUpJobs"), attempt: v.number(), outcome: settleOutcomeValidator },
+  args: {
+    jobId: v.id("setUpJobs"),
+    attempt: v.number(),
+    /**
+     * NEO-942: the batch the settling worker acted on (the Match Cards tail). A parked job settles only
+     * when it still sits on this batch: a re-park on a fresh batch keeps the attempt, so a stale tail
+     * must not land `built` over it. Absent for a build worker (its job is `building`, bound by attempt).
+     */
+    batchId: v.optional(v.string()),
+    outcome: settleOutcomeValidator,
+  },
   returns: v.union(
     v.object({ ok: v.literal(true) }),
     v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
@@ -395,13 +416,14 @@ export const settle = internalMutation({
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.jobId);
     const { outcome } = args;
+    const bound = args.batchId !== undefined ? { batchId: args.batchId } : {};
     switch (outcome.kind) {
       case "aborted":
         // `useSetUpRunner`: an abandoned job that wrote nothing goes back to the queue, no lease wait.
-        return await reportJob(ctx, job, args.attempt, { kind: "held" });
+        return await reportJob(ctx, job, args.attempt, { kind: "held" }, bound);
       case "actorRefused": {
         // B2: fixed sentence, the actor cleared (tombstoned), nothing rescheduled: Retry stamps a new one.
-        const res = await reportJob(ctx, job, args.attempt, { kind: "failed", failure: ACTOR_REFUSED_FAILURE }, { pump: false });
+        const res = await reportJob(ctx, job, args.attempt, { kind: "failed", failure: ACTOR_REFUSED_FAILURE }, { pump: false, ...bound });
         if (res.ok && job) {
           const run = await ctx.db.get(job.runId);
           // Compare-and-clear: a Retry that stamped a new actor since the refusal was read keeps it.
@@ -437,7 +459,7 @@ export const settle = internalMutation({
         return await strandJob(ctx, job, Date.now());
       }
       default:
-        return await reportJob(ctx, job, args.attempt, outcome);
+        return await reportJob(ctx, job, args.attempt, outcome, bound);
     }
   },
 });
@@ -474,3 +496,147 @@ export const runActor = internalQuery({
     return run ? { actor: effectiveActorOf(run) } : null;
   },
 });
+
+// ---------------------------------------------------------------------------
+// confirmTail: Match Cards' Confirm on a parked row (NEO-942)
+// ---------------------------------------------------------------------------
+
+/**
+ * `matchCards.confirm`'s commit, as the run's actor (S8). Scheduled with `{jobId, attempt, batchId,
+ * actions}` and nothing that names a user, a session or a token: the actions are the dialog's own choices
+ * by handle (capped at 500 and 256 KB by the caller), and a scheduled function's args are not where an
+ * answer lives (J4, Jason NEO-940: "We should not be keeping answers to anything"): they are gone once the
+ * tail has run.
+ *
+ * The tail checks the row again (still parked, at this attempt and this batch), acts as the actor
+ * (`withActorSession`: the role is read from Clerk before the session is used, as for a build job), re-reads
+ * the actor's own batch, replays the actions through the dialog's reducer (`replayToResult`: the same
+ * function the preview ran), builds the result as the dialog's Confirm does and commits it with
+ * `commitConfirmedCards`, the web's own resume tail over the loopback. The outcome is settled internally
+ * (never over loopback), so an actor who lost admin still ends the row's wait with the fixed sentence.
+ *
+ * Anything that is not a clear outcome leaves the row parked, which is where Match Cards waits: the row
+ * moved on, the batch is gone, Clerk or the limiter said wait, or a choice no longer applies. The agent
+ * (or the admin) asks again. Nothing is stored.
+ *
+ * ## One tail at a time (the confirm lease)
+ *
+ * A row that stays parked invites a second confirm, and two tails would insert the cards twice (the leaf's
+ * commit has no lock of its own). So `matchCards.claimConfirm` stamps `confirmingUntil` on the row, a number
+ * and nothing that names anyone, before it schedules this tail, and refuses a second confirm while it is
+ * live. The tail commits only while the row still carries the lease value it was handed and that lease has
+ * at least an action's limit (10 minutes) plus a minute's margin left (a tail started late commits nothing), and lets go of it
+ * (`releaseConfirm`, compare-and-clear) on every way out; a settle clears it with the rest of the row's
+ * fields. A tail that died leaves a lease that expires on its own, after which the row is confirmable again.
+ */
+export const confirmTail = internalAction({
+  args: {
+    jobId: v.id("setUpJobs"),
+    attempt: v.number(),
+    batchId: v.string(),
+    /** The confirm lease `matchCards.claimConfirm` stamped on the row: a number, never an identity. */
+    lease: v.number(),
+    actions: v.array(serverActionValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    try {
+      await runConfirmTail(ctx, args);
+    } finally {
+      // Every way out lets go of the lease (compare-and-clear on its value): a null or transient return, a
+      // throw, and a settle that did not land. A settle that did land already cleared it; this is then a
+      // no-op, and a newer lease (another confirm after this one expired) is never touched.
+      try {
+        await ctx.runMutation(internal.matchCards.releaseConfirm, { jobId: args.jobId, lease: args.lease });
+      } catch {
+        // A release that never lands leaves the lease to expire (`CONFIRM_LEASE_MS`).
+      }
+    }
+    return null;
+  },
+});
+
+async function runConfirmTail(
+  ctx: ActionCtx,
+  args: { jobId: Id<"setUpJobs">; attempt: number; batchId: string; lease: number; actions: ServerAction[] },
+): Promise<null> {
+  const job = await ctx.runQuery(internal.matchCards.parkedJob, { jobId: args.jobId });
+  if (!job || job.status !== "parked") return null;
+  if (job.attempts !== args.attempt || job.candidateBatchId !== args.batchId) return null;
+  // Only the confirm that holds the row's lease commits: a second tail (a second confirm slipping in, a
+  // lease that was released and re-taken) finds another value, or none, and does nothing.
+  if (job.confirmingUntil !== args.lease) return null;
+  // A tail the scheduler started late (the lease was stamped at claim time) could outlive its lease while a
+  // re-confirm takes a new one, and both would commit. Too little lease left to finish: commit nothing, and
+  // the caller lets go of the lease.
+  if (args.lease - Date.now() < CONFIRM_ACTION_LIMIT_MS + CONFIRM_TAIL_MARGIN_MS) return null;
+
+  let outcome: WorkOutcome | null;
+  try {
+    const result = await withActorSession(ctx, job.runId, async (client) => {
+      const batch = await client.readyCandidates({ selectorOptionId: job.leafId });
+      // The actor's own batch must still be this one: a refetch since the call replaced it.
+      if (batch.batchId !== args.batchId || batch.total === 0) return null;
+      const replayed = await replayToResult({
+        leafId: job.leafId,
+        batchId: args.batchId,
+        batch,
+        sources: job.sources,
+        actions: args.actions,
+        resolveChecklistPairs: async (pairs) =>
+          checklistPairAnswers(pairs, await client.applyPairs(checklistPairsArgs(job.leafId, pairs))),
+      });
+      // A choice that no longer applies, or links that could not be checked: nothing is committed.
+      if (!replayed.ok) return null;
+      // The commit's own writes compare the lease this tail holds in their transactions (the row refuses a commit
+      // that carries none while a lease is live): a lease that lapsed after the check above writes nothing.
+      const deps = httpLeafBuildDeps(client);
+      return await commitConfirmedCards(
+        {
+          ...deps,
+          commit: (commitArgs) =>
+            deps.commit({ ...commitArgs, confirmLease: { jobId: args.jobId, lease: args.lease } }),
+        },
+        job.leafId,
+        replayed.result,
+      );
+    });
+    switch (result.kind) {
+      case "gone":
+        return null;
+      case "actorRefused":
+        outcome = { kind: "actorRefused", observedActor: result.actor };
+        break;
+      case "transient":
+        // Clerk, the limiter or the kill switch said wait: the row stays parked, uncounted.
+        return null;
+      case "ok": {
+        const value: JobOutcome | null = result.value;
+        if (value === null) return null;
+        if (value.kind === "failed") {
+          const refused = await actorRefusedFailure(ctx, job.runId, value.failure);
+          outcome = refused ? { kind: "actorRefused", observedActor: refused.actor } : value;
+        } else {
+          outcome = value;
+        }
+        break;
+      }
+    }
+  } catch (error) {
+    const failure = `Error: ${error instanceof Error ? error.message : "Unknown error"}`;
+    const refused = await actorRefusedFailure(ctx, job.runId, failure);
+    outcome = refused ? { kind: "actorRefused", observedActor: refused.actor } : { kind: "failed", failure };
+  }
+  if (outcome.kind === "aborted" || outcome.kind === "held") return null;
+  try {
+    // Bound to the batch the tail acted on: a re-park on a fresh batch keeps the attempt, and a stale
+    // tail must not settle over it.
+    await ctx.runMutation(internal.setUpExecutor.settle, {
+      ...settleArgs(outcome, args),
+      batchId: args.batchId,
+    });
+  } catch {
+    // A settle that never lands leaves the row parked: Match Cards can be answered again.
+  }
+  return null;
+}

@@ -16,7 +16,13 @@ import {
 } from "@/components/SetSelector/BaseParallelsBuildSection";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
-import BuildLedger, { summarizeBuild, type BuildLedgerRow } from "@/components/SetUp/BuildLedger";
+import BuildLedger, {
+  CONFIRMING_ROW_BROWSER_OTHER_TEXT,
+  CONFIRMING_ROW_BROWSER_TEXT,
+  CONFIRMING_ROW_TEXT,
+  summarizeBuild,
+  type BuildLedgerRow,
+} from "@/components/SetUp/BuildLedger";
 import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
@@ -210,6 +216,16 @@ export default function BuildStep({
 
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
+  // Why a Match Cards Confirm was refused (a confirm holds the row), and for which row: said under the ledger
+  // until the next Match Cards press on any row (`onPress` clears it). It stays when the row's hold lets go or the
+  // row moves on, so the alert a screen reader was told about is never taken away under it. `count` keys the alert
+  // so an identical repeat is announced again.
+  const [matchRefusal, setMatchRefusal] = useState<{
+    name: string;
+    reason: string;
+    count: number;
+  } | null>(null);
+  const refusalCount = useRef(0);
   const matchingJob = matchingJobId ? jobs?.find((job) => job.jobId === matchingJobId && job.status === "parked") : undefined;
   // The row moved on (built, failed): a later park must not reopen a dialog nobody asked for.
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
@@ -314,8 +330,21 @@ export default function BuildStep({
                 ariaLabel: `Match Cards for ${job.name}`,
                 onPress: () => {
                   openedFor.current = job.jobId;
+                  setMatchRefusal(null);
                   setMatchingJobId(job.jobId);
                 },
+                // A confirm holds the row (an agent's, or this admin's own Match Cards in another tab):
+                // Match Cards waits for it to let go.
+                ...(job.confirming
+                  ? {
+                      disabledReason:
+                        job.confirming !== "browser"
+                          ? CONFIRMING_ROW_TEXT
+                          : job.heldByYou
+                            ? CONFIRMING_ROW_BROWSER_TEXT
+                            : CONFIRMING_ROW_BROWSER_OTHER_TEXT,
+                    }
+                  : {}),
               },
             };
           case "tidy":
@@ -434,7 +463,27 @@ export default function BuildStep({
         />
       )}
 
-      {matchingJob && <MatchCardsDialog job={matchingJob} onClose={closeMatch} restoreFocusRef={restoreRef} />}
+      {matchRefusal && (
+        // Keyed by the refusal's count: a second, identical refusal is a new element and is announced again.
+        <p key={matchRefusal.count} role="alert" className="text-sm text-neon-pink-text">
+          {`Match Cards for ${matchRefusal.name} wasn't saved. ${matchRefusal.reason}`}
+        </p>
+      )}
+
+      {matchingJob && (
+        <MatchCardsDialog
+          job={matchingJob}
+          onClose={closeMatch}
+          onRefused={(reason) =>
+            setMatchRefusal({
+              name: matchingJob.name,
+              reason,
+              count: ++refusalCount.current,
+            })
+          }
+          restoreFocusRef={restoreRef}
+        />
+      )}
 
       <BuildTidyHosts
         jobs={jobs}

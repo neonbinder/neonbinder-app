@@ -7,7 +7,11 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import BuildLedger, {
+  CONFIRMING_ROW_BROWSER_OTHER_TEXT,
+  CONFIRMING_ROW_BROWSER_TEXT,
+  CONFIRMING_ROW_TEXT,
   deriveBuildRows,
+  reasonId,
   skipKey,
   summarizeBuild,
   type BuildLedgerRow,
@@ -162,6 +166,46 @@ describe("BuildLedger", () => {
     { key: "4", name: "Stars", indented: false, state: "failed", text: "Didn't finish", action: { label: "Try again", ariaLabel: "Try again for Stars", onPress: press } },
   ];
 
+  it("holds an action that carries a reason (aria-disabled, focusable, described by it) and says the reason under its row", () => {
+    const held: BuildLedgerRow[] = [
+      {
+        key: "2",
+        name: "Rookies",
+        indented: false,
+        state: "matching",
+        text: "Needs matching",
+        action: { label: "Match Cards", ariaLabel: "Match Cards for Rookies", onPress: press, disabledReason: CONFIRMING_ROW_TEXT },
+      },
+    ];
+    press.mockClear();
+    render(<BuildLedger rows={held} />);
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" }) as HTMLButtonElement;
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.disabled).toBe(false);
+    // Reachable: it takes focus, and the reason is what describes it.
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const reason = screen.getByText("An agent is confirming this row.");
+    expect(reason.id).toBe(reasonId("2"));
+    expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+    // Pressing it (click, or Enter and Space, which click) does nothing.
+    fireEvent.click(button);
+    expect(press).not.toHaveBeenCalled();
+    expect(CONFIRMING_ROW_TEXT).toBe("An agent is confirming this row.");
+    expect(CONFIRMING_ROW_BROWSER_TEXT).toBe("Match Cards is saving this row in another tab.");
+    expect(CONFIRMING_ROW_BROWSER_OTHER_TEXT).toBe("Match Cards is saving this row.");
+  });
+
+  it("an action with no reason is a plain button: no aria-disabled, no description, and it presses", () => {
+    press.mockClear();
+    render(<BuildLedger rows={rows} />);
+    const button = screen.getByRole("button", { name: "Match Cards for Rookies" });
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
+    fireEvent.click(button);
+    expect(press).toHaveBeenCalledTimes(1);
+  });
+
   it("draws one line per row with its text, and an action only where the row has one", () => {
     render(<BuildLedger rows={rows} />);
     const list = screen.getByRole("list", { name: "Build results" });
@@ -212,6 +256,31 @@ describe("BuildLedger", () => {
     const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
     render(<BuildLedger rows={rows} actionRefs={actionRefs} />);
     expect(screen.getByRole("region").textContent).toContain("Building 1 of 4 · 2 need you");
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+  });
+
+  it("the need-you link prefers the first row whose action is not held, and falls back to the first held one", () => {
+    const heldRookies: BuildLedgerRow = {
+      key: "2",
+      name: "Rookies",
+      indented: false,
+      state: "matching",
+      text: "Needs matching",
+      action: { label: "Match Cards", ariaLabel: "Match Cards for Rookies", onPress: press, disabledReason: CONFIRMING_ROW_TEXT },
+    };
+    const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
+    // The first row that needs you is held; the second can be acted on: the link goes to the second.
+    const { unmount } = render(<BuildLedger rows={[rows[0], heldRookies, rows[2], rows[3]]} actionRefs={actionRefs} />);
+    fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again for Stars" }));
+    unmount();
+    // Every row that needs you is held: it still lands on the first of them.
+    const heldStars: BuildLedgerRow = {
+      ...rows[3],
+      action: { label: "Try again", ariaLabel: "Try again for Stars", onPress: press, disabledReason: CONFIRMING_ROW_TEXT },
+    };
+    render(<BuildLedger rows={[rows[0], heldRookies, rows[2], heldStars]} actionRefs={actionRefs} />);
     fireEvent.click(screen.getByRole("button", { name: "2 need you" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Match Cards for Rookies" }));
   });

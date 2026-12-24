@@ -352,4 +352,5 @@
 - [Capped count, step timings](patterns_capped_list_count_and_step_timings.md) — NEO-925 force under/past a 900 cap: pasted per-attempt set, rule set order = drawn slots; test.step durations
 - [Closed-tab spec](patterns_closed_tab_spec_and_convex_leave_prompt.md) — runBeforeUnload close; Convex in-flight "Leave site?" prompt; reopen off the kicking screen; conditional plant throw
 - [MCP Set Up tools spec](patterns_mcp_set_up_tools_spec_shape.md) — mcp-client.ts; refused call has no session echo; 250 ms set_setup poll, row per 7 s; conditional plant throw
+- [MCP Match Cards parked row](patterns_mcp_match_cards_parked_row_spec.md) — Map Base via the rail or no park; held door + refusal share one lease window; plants
 - [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2

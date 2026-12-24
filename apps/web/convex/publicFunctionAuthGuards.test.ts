@@ -1978,6 +1978,84 @@ describe("NEO-681: setUp's public surface is the nine admin-gated calls (NEO-940
 
 // NEO-940 — the Set Up status read and the Total Cards fill: each file's public surface is the one
 // admin-gated call, so a function added by copying a neighbour cannot ship without an entry here.
+// NEO-942 — Match Cards over the MCP: the module's public surface is the two actions and the three mutations
+// the browser's Confirm takes, extends and lets go of its lease with, each calls requireAdmin first, the three
+// lease mutations answer only to the row's own actor, and the commit tail is internal (never a public function).
+describe("NEO-942: matchCards exposes admin-gated calls only; the commit tail is internal", () => {
+  const src = readFileSync(join(__dirname, "matchCards.ts"), "utf8");
+  test("exactly questions, confirm and the browser's claim, renew and release are public", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["claimBrowserConfirm", "confirm", "questions", "releaseBrowserConfirm", "renewBrowserConfirm"]);
+  });
+  test.each([
+    ["questions", "action"],
+    ["confirm", "action"],
+    ["claimBrowserConfirm", "mutation"],
+    ["renewBrowserConfirm", "mutation"],
+    ["releaseBrowserConfirm", "mutation"],
+  ])("%s calls requireAdmin first", (name, kind) => {
+    const at = src.indexOf(`export const ${name} = ${kind}(`);
+    const handler = src.indexOf("handler: async (ctx", at);
+    expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+  });
+  test.each(["claimBrowserConfirm", "renewBrowserConfirm", "releaseBrowserConfirm"])(
+    "%s checks the row's actor is the caller before it reads or writes the lease",
+    (name) => {
+      const at = src.indexOf(`export const ${name} = mutation(`);
+      const handler = src.slice(src.indexOf("handler: async (ctx", at), src.indexOf("\n});", at));
+      const owner = handler.indexOf("isRunActor(ctx, args.jobId, userId)");
+      expect(owner).toBeGreaterThan(-1);
+      // The caller's identity is the one `requireAdmin` returned, and the check runs before any lease call.
+      expect(handler).toMatch(/const userId = await requireAdmin\(ctx\)/);
+      for (const call of ["takeConfirmLease(", "dropConfirmLease(", "ctx.db.patch("]) {
+        const first = handler.indexOf(call);
+        if (first !== -1) expect(first, call).toBeGreaterThan(owner);
+      }
+    },
+  );
+  test("the actor check reads the run through effectiveActorOf, as the MCP's gate does", () => {
+    // The check lives in lib/setUp/confirmLease.ts so `setUp.report` shares it.
+    const lib = readFileSync(join(__dirname, "lib/setUp/confirmLease.ts"), "utf8");
+    const at = lib.indexOf("export async function isRunActor(");
+    const body = lib.slice(at, lib.indexOf("\n}", at));
+    expect(body).toMatch(/effectiveActorOf\(run\)/);
+    // A run with no actor answers any admin; one with an actor answers only that admin.
+    expect(body).toMatch(/actor === null \|\| actor === userId/);
+    expect(src).toContain('import { isRunActor } from "./lib/setUp/confirmLease"');
+  });
+  test("setUp.report answers a parked row with a live lease only to the row's actor, before the lease compare", () => {
+    const setUp = readFileSync(join(__dirname, "setUp.ts"), "utf8");
+    const at = setUp.indexOf("export const report = mutation(");
+    const handler = setUp.slice(setUp.indexOf("handler: async (ctx, args)", at), setUp.indexOf("\n});", at));
+    expect(handler).toMatch(/const userId = await requireAdmin\(ctx\)/);
+    const gate = handler.indexOf("isRunActor(ctx, job._id, userId)");
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(handler.indexOf("reportJob("));
+  });
+  test("the commit's prelude answers a presented lease only to the row's actor, after requireAdmin", () => {
+    const sel = readFileSync(join(__dirname, "selectorOptions.ts"), "utf8");
+    const at = sel.indexOf("export const commitCardChecklistPrelude = internalMutation(");
+    const handler = sel.slice(sel.indexOf("handler: async (ctx, args)", at), at + 40_000);
+    const admin = handler.indexOf("await requireAdmin(ctx)");
+    const owner = handler.indexOf("args.confirmLease && !(await isRunActor(ctx, args.confirmLease.jobId, userId))");
+    expect(admin).toBeGreaterThan(-1);
+    expect(owner).toBeGreaterThan(admin);
+    expect(owner).toBeLessThan(handler.indexOf("commitSportRow"));
+  });
+  test("the browser's claim, renew and release carry no identity in their args", () => {
+    for (const name of ["claimBrowserConfirm", "renewBrowserConfirm", "releaseBrowserConfirm"]) {
+      const at = src.indexOf(`export const ${name} = mutation(`);
+      const args = src.slice(at, src.indexOf("returns:", at));
+      expect(args).not.toMatch(/user|session|token|actor/i);
+    }
+  });
+  test("the parked-row read and the commit tail are internal", () => {
+    expect(src).toContain("export const parkedJob = internalQuery({");
+    const exec = readFileSync(join(__dirname, "setUpExecutor.ts"), "utf8");
+    expect(exec).toContain("export const confirmTail = internalAction({");
+  });
+});
+
 describe("NEO-940: setUpStatus and setUpTotals each expose one admin-gated call", () => {
   test.each([
     ["setUpStatus.ts", "forSet", "query"],
