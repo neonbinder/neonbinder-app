@@ -15,6 +15,14 @@ then `last` (4 sections), each piece over four lines (see the tiny-piece parse m
 - `set_setup`: while open, `checklistUpload {sectionCount, cardCount}` and no `checklistSourceKind`
   / `checklistSectionCount`; once stored, the two counts and no `checklistUpload`.
 
+- A `next` with nothing open: "No checklist upload of yours is open" (the stored-checklist check
+  runs first, so only before any `first`). A headless piece's PREVIEW is `ok: true`,
+  `preview.canSave: false`, `problem` "...under no section heading", plus `received`.
+- **Proving `first` starts over needs a grown upload first.** `ownAgentUploadForSet` returns the
+  OLDEST open upload, so with `start` planted not to retire, a resend of piece one right after
+  piece one still reads piece one's counts (green). Land a `next` piece (STARS + GOLD) first, then
+  resend `first` and assert piece one's counts: the no-retire plant goes red there.
+
 **Plants:** dropping `savePiece`'s duplicate check still refuses the resend, one layer down
 (`addSections`: "Two sections are named “X”"), so the spec goes red on the message, not on a
 doubled count. Making `last` skip `finish` goes red at the FIRST assertion that needs a stored

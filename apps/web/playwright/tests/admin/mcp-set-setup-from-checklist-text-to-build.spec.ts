@@ -3,9 +3,11 @@
 // checklist it pastes as text to Build, and each stage shows in the screen it replaces. In order:
 //   1. Checklist: `set_checklist_preview` reads the pasted text and writes nothing; a link is
 //      refused as data (`ok: false`, a sentence: text only); `set_checklist_import` saves it in two
-//      pieces of whole sections, stamped `agentText`: `first` (the Base's two sections) leaves an
-//      open upload `set_setup` counts (`checklistUpload`) and no stored checklist; a headless piece
-//      and the first piece resent as `next` are refused and change nothing; the `last` piece's
+//      pieces of whole sections, stamped `agentText`: a `next` piece with no upload open is refused;
+//      `first` (the Base's two sections) leaves an open upload `set_setup` counts
+//      (`checklistUpload`) and no stored checklist; a headless piece's preview says it cannot be
+//      saved; after a `next` piece, `first` resent starts over (piece one's counts again); a
+//      headless piece and the first piece resent as `next` are refused and change nothing; the `last` piece's
 //      preview reports what was `received`, and its import finishes the checklist with the whole
 //      text's totals, which `set_setup` then reads (`checklistSectionCount`, `checklistCardCount`,
 //      `checklistSourceKind: "agentText"`). A second import, whole or a `next` piece, is refused.
@@ -243,6 +245,12 @@ test(
       // paste's do): the Base's two, then the inserts' four. Only `last` stores the checklist.
       const firstPiece = pieceText(PIECE_ONE);
       const lastPiece = pieceText(PIECE_TWO);
+      // R2: a later piece with no upload open is refused, and nothing opens.
+      expect(await client.call("set_checklist_import", { setId, text: lastPiece, fileName: FILE, piece: "next" }), "a piece before the first").toEqual({
+        ok: false,
+        message: expect.stringMatching(/No checklist upload of yours is open/),
+      });
+      expect(await setupNow(), "the refused piece opened no upload").not.toHaveProperty("checklistUpload");
       const pieceOne = await client.call("set_checklist_import", { setId, text: firstPiece, fileName: FILE, piece: "first" });
       expect(pieceOne).toMatchObject({
         ok: true,
@@ -259,15 +267,48 @@ test(
       });
       expect(open).not.toHaveProperty("checklistSourceKind");
       expect(open).not.toHaveProperty("checklistSectionCount");
+      // A piece that starts partway through a section (the inserts' piece without its STARS heading).
+      const headless = lastPiece.split("\n").slice(1).join("\n");
+      // Its preview says it cannot be saved and why, beside what the earlier piece put there.
+      const headlessPreview = (await client.call("set_checklist_preview", { setId, text: headless, fileName: FILE, piece: "last" })) as {
+        ok: boolean;
+        received?: { sectionCount: number; rowCount: number };
+        preview: { canSave: boolean; problem?: string };
+      };
+      expect(headlessPreview, "the headless piece's preview").toMatchObject({
+        ok: true,
+        received: { sectionCount: PIECE_ONE.length, rowCount: cardsOf(PIECE_ONE) },
+        preview: { canSave: false, problem: expect.stringMatching(/under no section heading/) },
+      });
+      // `first` again starts over: it retires the open upload and holds the resent piece alone. A
+      // `next` piece lands first (the open upload grows past piece one), so "back to piece one"
+      // fails if `first` appended or left the grown upload open (R2).
+      const midPiece = [SECTIONS.stars, SECTIONS.gold];
+      expect(
+        await client.call("set_checklist_import", { setId, text: pieceText(midPiece), fileName: FILE, piece: "next" }),
+        "a next piece adds to the open upload",
+      ).toMatchObject({
+        ok: true,
+        sectionCount: PIECE_ONE.length + midPiece.length,
+        rowCount: cardsOf(PIECE_ONE) + cardsOf(midPiece),
+        finished: false,
+      });
+      expect(await setupNow(), "the open upload holds both pieces").toMatchObject({
+        checklistStored: false,
+        checklistUpload: { sectionCount: PIECE_ONE.length + midPiece.length, cardCount: cardsOf(PIECE_ONE) + cardsOf(midPiece) },
+      });
+      expect(
+        await client.call("set_checklist_import", { setId, text: firstPiece, fileName: FILE, piece: "first" }),
+        "piece one resent as first starts over",
+      ).toMatchObject({ ok: true, sectionCount: PIECE_ONE.length, rowCount: cardsOf(PIECE_ONE), finished: false });
       /** Nothing a refused piece could have written: still the first piece alone, open. */
       const stillOnlyPieceOne = async (why: string) =>
         expect(await setupNow(), why).toMatchObject({
           checklistStored: false,
           checklistUpload: { sectionCount: PIECE_ONE.length, cardCount: cardsOf(PIECE_ONE) },
         });
-      // A piece that starts partway through a section (the inserts' piece without its STARS heading)
-      // is refused before anything is written.
-      const headless = lastPiece.split("\n").slice(1).join("\n");
+      await stillOnlyPieceOne("first started over: piece one alone, not doubled, the grown upload retired");
+      // The headless piece is refused before anything is written.
       expect(await client.call("set_checklist_import", { setId, text: headless, fileName: FILE, piece: "last" })).toEqual({
         ok: false,
         message: expect.stringMatching(new RegExp(`^${SECTIONS.stars.cards.length} card lines in this piece sit under no section heading`)),

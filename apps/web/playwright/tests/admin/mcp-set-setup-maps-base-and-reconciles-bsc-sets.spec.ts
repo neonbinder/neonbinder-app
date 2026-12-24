@@ -180,7 +180,7 @@ test(
       });
       expect(
         await read("set_checklist_import", { setId, text: CHECKLIST_TEXT, fileName: `mbk${env.ATTEMPT_TOKEN} checklist` }),
-      ).toMatchObject({ ok: true, sourceKind: "agentText", sectionCount: 3, rowCount: 3 });
+      ).toMatchObject({ ok: true, sourceKind: "agentText", sectionCount: 3, rowCount: 3, finished: true });
       expect(await read("set_fetch", { setId })).toEqual({ requested: true });
       // R5, BSC rule 2 (measured 11.4 s and 10.8 s, see the top comment): ceil(11.4 + 7) = 19 s.
       await settledAt(0, 19_000);
