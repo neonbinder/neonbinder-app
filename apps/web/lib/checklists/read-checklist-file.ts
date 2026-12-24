@@ -96,6 +96,9 @@ type Sniffed = "xlsx" | "pdf" | "xls" | "text" | "unknown";
 
 const MB = 1024 * 1024;
 
+/** What a caller that injected no PDF reader gets for a PDF. */
+const MALFORMED_PDF: PdfRead = { ok: false, reason: "malformed" };
+
 function startsWith(bytes: Uint8Array, signature: readonly number[], at = 0): boolean {
   return signature.every((b, i) => bytes[at + i] === b);
 }
@@ -218,8 +221,9 @@ export async function readChecklistFile(
       },
     };
   }
-  const read = readers.readPdf ?? (await import("./read-pdf-lines")).readPdfLines;
-  const out = await read(bytes);
+  // The PDF reader is injected (the browser's in `load-pdfjs.browser.ts`, the
+  // server's in `convex/lib/checklists`): this module imports no pdf.js loader.
+  const out = readers.readPdf ? await readers.readPdf(bytes) : MALFORMED_PDF;
   if (!out.ok) {
     switch (out.reason) {
       case "too-big":

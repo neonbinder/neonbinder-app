@@ -132,3 +132,4 @@
 - [Chip rules: birth vs saved cards](chip-rules-birth-vs-saved-cards.md) — birth-only chip rules need a re-check hook + backfill; isTeamCardShape also keys matching
 - [Set Up stage rules live in components](set-up-stage-rules-live-in-components.md) — Base/Reconcile/Group/Match Cards seeds+reducers, fetch/build drivers in tsx; port to convex/lib first
 - [Browser runner to server executor](browser-runner-to-server-executor.md) — bookkeeping internal, work over loopback as actor; legacy rows; kick for lost wake-ups; no @/ or tsx imports
+- [Injected loader stays inside the callee's catch](injected-loader-must-stay-inside-the-callees-catch.md) — injecting a once-lazy module moves its await out of try/timeout; inject the loader fn

@@ -2421,6 +2421,18 @@ function platformLabelMaps(
 }
 
 /**
+ * NEO-941 — the `ConvexError` code `storeReconciledOptions` throws under
+ * `refuseUnlink` when its unlink pass would detach a link. The error's data is
+ * `{ code, total, unlinked: [{ value, side }] }` (NB names only).
+ */
+export const RECONCILE_UNLINK_REFUSED = "RECONCILE_UNLINK_REFUSED";
+/**
+ * NEO-941 — what `storeReconciledOptions` throws under `unlinkCheckOnly` when the unlink pass found nothing to
+ * detach: a clean answer that is also a rollback, so the check keeps none of the inserts it made on the way.
+ */
+export const RECONCILE_UNLINK_CHECKED = "RECONCILE_UNLINK_CHECKED";
+
+/**
  * NEO-211 — additive, id-keyed store for the reconciled levels.
  *
  * Same rewrite as `storeSelectorOptions`, plus the two things only the
@@ -2515,6 +2527,25 @@ export const storeReconciledOptions = mutation({
      * already holds a BSC id is withheld, never rewritten.
      */
     bscAxisFrom: v.optional(v.id("selectorOptions")),
+    /**
+     * NEO-941 (plan B5, D7) — refuse, inside this transaction, any call that
+     * would detach a marketplace link. The MCP's Reconcile sets it: "The agent
+     * never replaces or removes a checklist, re-maps a mapped Base, deletes
+     * rows, or detaches links", and invariant 5 — "Every attached marketplace id
+     * stays attached unless the operator detaches it". When the unlink pass
+     * finds a stale id to detach, the call throws `RECONCILE_UNLINK_REFUSED`
+     * before the write pass, so nothing it inserted is kept. The pass reads the
+     * same rows on every page of a replay, so the first page refuses and
+     * nothing is written. Absent: the store behaves exactly as it always has.
+     */
+    refuseUnlink: v.optional(v.boolean()),
+    /**
+     * NEO-941 — a preflight for a save that stores in two steps (a placed store, then this one): run the same
+     * reads and the unlink pass, then ALWAYS throw, so nothing is written. `RECONCILE_UNLINK_REFUSED` when the
+     * pass would detach a link (needs `refuseUnlink`), `RECONCILE_UNLINK_CHECKED` when it would not. The save
+     * asks first, so a refusal arrives before the placed sets are committed.
+     */
+    unlinkCheckOnly: v.optional(v.literal(true)),
   },
   returns: v.object({
     success: v.boolean(),
@@ -3626,6 +3657,21 @@ export const storeReconciledOptions = mutation({
         }
       }
     }
+
+    // NEO-941 (B5): an agent's save refuses an unlink; nothing below has run, and
+    // the throw rolls back every insert above, so nothing is written.
+    if (args.refuseUnlink === true && unlinkedAll.length > 0) {
+      throw new ConvexError({
+        code: RECONCILE_UNLINK_REFUSED,
+        total: unlinkedAll.length,
+        unlinked: unlinkedAll
+          .slice(0, UNLINK_NOTICE_LIMIT)
+          .map((entry) => ({ value: entry.value, side: entry.side })),
+      });
+    }
+
+    // NEO-941: a preflight ends here, and the throw rolls back the inserts above.
+    if (args.unlinkCheckOnly === true) throw new ConvexError({ code: RECONCILE_UNLINK_CHECKED });
 
     // ── Write pass ────────────────────────────────────────────────────────
     //

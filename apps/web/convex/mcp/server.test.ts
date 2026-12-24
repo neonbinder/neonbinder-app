@@ -49,10 +49,27 @@ const INIT = {
   clientInfo: { name: "test", version: "1" },
 };
 
+/** The Set Up stages before Build (NEO-941), in stage order: the reads and the writes. */
+const STAGE_READS = [
+  "set_checklist_preview",
+  "set_base_options",
+  "set_reconcile_options",
+  "set_reconcile_preview",
+  "set_group_options",
+  "set_attributes",
+];
+const STAGE_WRITES = [
+  "set_checklist_import",
+  "set_base_map",
+  "set_reconcile_save",
+  "set_group_save",
+  "set_attributes_save",
+];
 const WRITE_TOOLS = [
   "set_fetch",
   "set_build",
   "set_build_job",
+  ...STAGE_WRITES,
   "match_cards_confirm",
   "set_autolink",
   "set_answer",
@@ -64,6 +81,8 @@ const ALL_TOOLS = [
   "set_fetch",
   "set_build",
   "set_build_job",
+  ...STAGE_READS,
+  ...STAGE_WRITES,
   "match_cards_questions",
   "match_cards_preview",
   "match_cards_confirm",
@@ -840,6 +859,13 @@ const callTool = (
   opts: Parameters<typeof post>[1] = {},
 ) => call(rpc("tools/call", { name, arguments: args }), opts, deps);
 
+const ROW = "k1row00000000000000000000000000";
+const RECONCILE_ACTION = {
+  type: "PROMOTE_PAIR",
+  a: { source: "bsc", handle: "h_0123456789ab" },
+  b: { source: "sportlots", handle: "h_ba9876543210" },
+};
+
 const NAME_ANSWER = {
   kind: "linkPlayer",
   key: "playerName:tony gwynn",
@@ -890,6 +916,83 @@ const HAPPY: Array<{
     fn: "setUp:retry",
     expectArgs: { jobId: JOB },
     result: { ok: true },
+  },
+  {
+    tool: "set_checklist_preview",
+    args: { setId: SET, text: "BASE SET\n1 Ana Test Padres", fileName: "page.txt" },
+    fn: "publishedChecklistImport:preview",
+    expectArgs: { setId: SET, text: "BASE SET\n1 Ana Test Padres", fileName: "page.txt" },
+    result: { ok: true, preview: { summary: "1 card", canSave: true }, alreadyHasChecklist: false },
+  },
+  {
+    tool: "set_checklist_import",
+    args: { setId: SET, text: "BASE SET\n1 Ana Test Padres" },
+    fn: "publishedChecklistImport:import",
+    expectArgs: { setId: SET, text: "BASE SET\n1 Ana Test Padres" },
+    result: { ok: true, fileName: "pasted.txt", format: "text", sourceKind: "agentText", sectionCount: 1, rowCount: 1, summary: "1 card" },
+  },
+  {
+    tool: "set_base_options",
+    args: { setId: SET },
+    fn: "setUpBase:options",
+    expectArgs: { setId: SET },
+    result: { ok: true, mapped: false, sportlots: [], bsc: [], pausedSides: [], notAskedSides: [], unansweredSides: [], checklist: null, preselected: { sportlots: null, bsc: null, sectionKeys: [] } },
+  },
+  {
+    tool: "set_base_map",
+    args: { setId: SET, bsc: "h_0123456789ab", sportlots: "h_ba9876543210", sectionKeys: ["base set"] },
+    fn: "setUpBase:map",
+    expectArgs: { setId: SET, bsc: "h_0123456789ab", sportlots: "h_ba9876543210", sectionKeys: ["base set"] },
+    result: { ok: true, wrote: true, mapped: true, fetchStarted: true },
+  },
+  {
+    tool: "set_reconcile_options",
+    args: { setId: SET, which: "parallels", showAll: true },
+    fn: "setUpReconcile:options",
+    expectArgs: { setId: SET, which: "parallels", showAll: true },
+    result: { ok: true, which: "parallels", kind: "idle", message: "Nothing came back to store, and nothing needs storing." },
+  },
+  {
+    tool: "set_reconcile_preview",
+    args: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
+    fn: "setUpReconcile:save",
+    expectArgs: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION], dryRun: true },
+    result: { ok: true, dryRun: true, wrote: false, kind: "confirmed", message: "Would save 1 set.", sets: [], refusals: [], unfinished: false },
+  },
+  {
+    tool: "set_reconcile_save",
+    args: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
+    fn: "setUpReconcile:save",
+    expectArgs: { setId: SET, which: "inserts", actions: [RECONCILE_ACTION] },
+    result: { ok: true, dryRun: false, wrote: true, kind: "confirmed", message: "Saved 1 set.", sets: [], refusals: [], unfinished: false },
+  },
+  {
+    tool: "set_group_options",
+    args: { setId: SET },
+    fn: "setUpGroup:options",
+    expectArgs: { setId: SET },
+    result: { ok: true, inserts: [{ rowId: ROW, name: "Aces", parallels: [] }] },
+  },
+  {
+    tool: "set_group_save",
+    args: { setId: SET, acceptSuggested: true, placements: [{ rowId: ROW, parentRowId: null }] },
+    fn: "setUpGroup:save",
+    expectArgs: { setId: SET, acceptSuggested: true, placements: [{ rowId: ROW, parentRowId: null }] },
+    result: { ok: true, promoted: 1, skipped: [] },
+  },
+  {
+    tool: "set_attributes",
+    args: { setId: SET, cursor: "100" },
+    fn: "setUpAttributes:grid",
+    expectArgs: { setId: SET, cursor: "100" },
+    result: { ok: true, rows: [{ rowId: ROW, name: "Aces" }], nextCursor: null, catalog: [{ key: "isRelic", label: "Relic" }], autographFormats: ["On Card"] },
+  },
+  {
+    tool: "set_attributes_save",
+    args: { setId: SET, changes: [{ rowId: ROW, field: "shortName", value: "Chrome" }] },
+    fn: "setUpAttributes:save",
+    expectArgs: { setId: SET, changes: [{ rowId: ROW, field: "shortName", value: "Chrome" }] },
+    result: { ok: true, applied: 1, results: [{ index: 0, ok: true }] },
   },
   {
     tool: "match_cards_questions",

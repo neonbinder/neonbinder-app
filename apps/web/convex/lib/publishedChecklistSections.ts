@@ -146,6 +146,59 @@ export function checkFileName(fileName: string): string {
   return trimmed;
 }
 
+/**
+ * NEO-941 — what `sectionFingerprint` reads of one stored row: every field the
+ * row stores, in this order (an explicit list, not a serialised row, so a key
+ * order never changes it). Typed over `PublishedChecklistStoredRow`, so a field
+ * added to the stored row fails to compile until it is listed here. Each value
+ * is written as JSON so an absent field, an empty list and a blank string read
+ * differently.
+ */
+const FINGERPRINT_FIELDS: {
+  [K in keyof PublishedChecklistStoredRow]-?: (row: PublishedChecklistStoredRow) => unknown;
+} = {
+  number: (r) => r.number,
+  players: (r) => r.players,
+  teams: (r) => r.teams,
+  noNumber: (r) => r.noNumber,
+  noTeam: (r) => r.noTeam,
+  printRun: (r) => r.printRun,
+  unnumberedPrintRun: (r) => r.unnumberedPrintRun,
+  prospect: (r) => r.prospect,
+  rookie: (r) => r.rookie,
+  manager: (r) => r.manager,
+  chips: (r) => r.chips,
+  prospectTeams: (r) => r.prospectTeams,
+  prospectClaimedTeams: (r) => r.prospectClaimedTeams,
+  variationName: (r) => r.variationName,
+  cardName: (r) => r.cardName,
+};
+const FINGERPRINT_ORDER = Object.values(FINGERPRINT_FIELDS);
+
+/**
+ * NEO-941 — a cheap fingerprint of a section's content: every stored field of
+ * its rows, in order (`FINGERPRINT_FIELDS`; a 53-bit string hash with the row
+ * count). The import compares a piece's section with the one already stored
+ * under its heading: the same fingerprint and row count is a resend, anything
+ * else is a different section that shares the heading. Both sides are read in
+ * their stored form (`checkPublishedChecklist`), so a resend always matches.
+ */
+export function sectionFingerprint(rows: ReadonlyArray<PublishedChecklistStoredRow>): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  const text = rows
+    .map((r) => FINGERPRINT_ORDER.map((read) => JSON.stringify(read(r) ?? null)).join("\u0001"))
+    .join("\n");
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${rows.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
+}
+
 /** One stored row's size as Convex counts it. */
 export function storedRowBytes(row: PublishedChecklistStoredRow): number {
   return getConvexSize(row);
@@ -197,6 +250,24 @@ export async function readyChecklistForSet(
     )
     .order("desc")
     .first();
+}
+
+/**
+ * NEO-941 — the caller's own open (uploading) checklist on a set that came from
+ * an agent's text (`sourceKind: "agentText"`), or null. Another admin's upload
+ * and the operator's own browser upload (no `sourceKind`) are never found.
+ * One filter for `ownAgentUpload` and the set-up status.
+ */
+export async function ownAgentUploadForSet(
+  db: ReadCtx["db"],
+  setId: Id<"selectorOptions">,
+  userId: string,
+): Promise<Doc<"publishedChecklists"> | null> {
+  const uploading = await db
+    .query("publishedChecklists")
+    .withIndex("by_set_and_status", (q) => q.eq("setId", setId).eq("status", "uploading"))
+    .take(50);
+  return uploading.find((h) => h.createdByUserId === userId && h.sourceKind === "agentText") ?? null;
 }
 
 /** One section of a checklist by its key, or null. */
