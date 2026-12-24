@@ -342,6 +342,7 @@ import type * as lib_playerSplitPlan from "../lib/playerSplitPlan.js";
 import type * as lib_preprocessBaseline from "../lib/preprocessBaseline.js";
 import type * as lib_preprocessWarmup from "../lib/preprocessWarmup.js";
 import type * as lib_publishedChecklistCheck from "../lib/publishedChecklistCheck.js";
+import type * as lib_publishedChecklistSectionCheck from "../lib/publishedChecklistSectionCheck.js";
 import type * as lib_publishedChecklistSections from "../lib/publishedChecklistSections.js";
 import type * as lib_publishedChecklistUpload from "../lib/publishedChecklistUpload.js";
 import type * as lib_r2 from "../lib/r2.js";
@@ -893,6 +894,7 @@ declare const fullApi: ApiFromModules<{
   "lib/preprocessBaseline": typeof lib_preprocessBaseline;
   "lib/preprocessWarmup": typeof lib_preprocessWarmup;
   "lib/publishedChecklistCheck": typeof lib_publishedChecklistCheck;
+  "lib/publishedChecklistSectionCheck": typeof lib_publishedChecklistSectionCheck;
   "lib/publishedChecklistSections": typeof lib_publishedChecklistSections;
   "lib/publishedChecklistUpload": typeof lib_publishedChecklistUpload;
   "lib/r2": typeof lib_r2;
