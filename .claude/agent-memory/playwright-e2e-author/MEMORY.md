@@ -353,3 +353,4 @@
 - [Closed-tab spec](patterns_closed_tab_spec_and_convex_leave_prompt.md) — runBeforeUnload close; Convex in-flight "Leave site?" prompt; reopen off the kicking screen; conditional plant throw
 - [MCP Set Up tools spec](patterns_mcp_set_up_tools_spec_shape.md) — mcp-client.ts; no session echo on refusal; 250 ms poll; never open the wizard before set_fetch; stage screens
 - [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2
+- [NEO-941 checklist pieces](patterns_neo941_checklist_pieces_spec_and_plants.md) — refusal texts, set_setup counts; --expect from the first assertion a plant reaches

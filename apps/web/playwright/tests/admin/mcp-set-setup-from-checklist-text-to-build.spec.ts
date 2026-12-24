@@ -1,10 +1,14 @@
 // R1, NEO-941: an LLM client signed in with an admin's own API key takes a brand-new set through
 // every Set Up stage over NeonBinder's remote MCP endpoint (`POST <convex site>/mcp`), from a
 // checklist it pastes as text to Build, and each stage shows in the screen it replaces. In order:
-//   1. Checklist: `set_checklist_preview` reads the pasted text and writes nothing;
-//      `set_checklist_import` saves it, stamped `agentText`; a second import is refused as data
-//      (`ok: false`, a sentence), as is a link (text only), and `set_setup` reads
-//      `checklistSourceKind: "agentText"`.
+//   1. Checklist: `set_checklist_preview` reads the pasted text and writes nothing; a link is
+//      refused as data (`ok: false`, a sentence: text only); `set_checklist_import` saves it in two
+//      pieces of whole sections, stamped `agentText`: `first` (the Base's two sections) leaves an
+//      open upload `set_setup` counts (`checklistUpload`) and no stored checklist; a headless piece
+//      and the first piece resent as `next` are refused and change nothing; the `last` piece's
+//      preview reports what was `received`, and its import finishes the checklist with the whole
+//      text's totals, which `set_setup` then reads (`checklistSectionCount`, `checklistCardCount`,
+//      `checklistSourceKind: "agentText"`). A second import, whole or a `next` piece, is refused.
 //   2. Fetch: `set_fetch`, polled through `set_setup` until the ask it started settles.
 //   3. Map Base: `set_base_options` offers the checklist's BASE CARDS preselected; `set_base_map`
 //      with exactly its preselected picks links it (the options then read it linked).
@@ -135,7 +139,13 @@ type AttrRow = {
 
 const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
 const line = (c: Card) => `${c.number} ${c.player} - No Team`;
-const CHECKLIST_TEXT = [...ORDER.flatMap((s) => [s.section, ...s.cards.map(line)]), ""].join("\n");
+const pieceText = (sections: readonly (typeof ORDER)[number][]) =>
+  [...sections.flatMap((s) => [s.section, ...s.cards.map(line)]), ""].join("\n");
+const CHECKLIST_TEXT = pieceText(ORDER);
+/** The checklist sent in two pieces of whole sections (variant types): the Base's, then the inserts'. */
+const PIECE_ONE = [SECTIONS.base, SECTIONS.red];
+const PIECE_TWO = [SECTIONS.stars, SECTIONS.gold, SECTIONS.starsRed, SECTIONS.icons];
+const cardsOf = (sections: readonly (typeof ORDER)[number][]) => sections.reduce((n, s) => n + s.cards.length, 0);
 
 test(
   "MCP — an admin's API key takes a set from pasted checklist text through Map Base, Reconcile, Group Parallels and Attributes to Build, and each stage shows in its screen (NEO-941)",
@@ -229,12 +239,83 @@ test(
         message: expect.stringMatching(/Paste the checklist's text instead\./),
       });
       expect((await setupNow()).checklistStored, "the refused link stored nothing").toBe(false);
-      const imported = await client.call("set_checklist_import", { setId, text: CHECKLIST_TEXT, fileName: FILE });
-      expect(imported).toMatchObject({ ok: true, fileName: FILE, sourceKind: "agentText", sectionCount: ORDER.length, rowCount: CARD_TOTAL });
+      // In two pieces of whole sections (each over four lines, so its columns read as the whole
+      // paste's do): the Base's two, then the inserts' four. Only `last` stores the checklist.
+      const firstPiece = pieceText(PIECE_ONE);
+      const lastPiece = pieceText(PIECE_TWO);
+      const pieceOne = await client.call("set_checklist_import", { setId, text: firstPiece, fileName: FILE, piece: "first" });
+      expect(pieceOne).toMatchObject({
+        ok: true,
+        fileName: FILE,
+        sourceKind: "agentText",
+        sectionCount: PIECE_ONE.length,
+        rowCount: cardsOf(PIECE_ONE),
+        finished: false,
+      });
+      const open = await setupNow();
+      expect(open, "an open piece upload is not a stored checklist").toMatchObject({
+        checklistStored: false,
+        checklistUpload: { sectionCount: PIECE_ONE.length, cardCount: cardsOf(PIECE_ONE) },
+      });
+      expect(open).not.toHaveProperty("checklistSourceKind");
+      expect(open).not.toHaveProperty("checklistSectionCount");
+      /** Nothing a refused piece could have written: still the first piece alone, open. */
+      const stillOnlyPieceOne = async (why: string) =>
+        expect(await setupNow(), why).toMatchObject({
+          checklistStored: false,
+          checklistUpload: { sectionCount: PIECE_ONE.length, cardCount: cardsOf(PIECE_ONE) },
+        });
+      // A piece that starts partway through a section (the inserts' piece without its STARS heading)
+      // is refused before anything is written.
+      const headless = lastPiece.split("\n").slice(1).join("\n");
+      expect(await client.call("set_checklist_import", { setId, text: headless, fileName: FILE, piece: "last" })).toEqual({
+        ok: false,
+        message: expect.stringMatching(new RegExp(`^${SECTIONS.stars.cards.length} card lines in this piece sit under no section heading`)),
+      });
+      await stillOnlyPieceOne("the headless piece wrote nothing");
+      // A resent piece is refused, never doubled.
+      expect(await client.call("set_checklist_import", { setId, text: firstPiece, fileName: FILE, piece: "next" })).toEqual({
+        ok: false,
+        message: expect.stringMatching(new RegExp(`^Section "${SECTIONS.base.section}" already arrived in an earlier piece\\.`)),
+      });
+      await stillOnlyPieceOne("the resent piece wrote nothing");
+      const lastPreview = (await client.call("set_checklist_preview", { setId, text: lastPiece, fileName: FILE, piece: "last" })) as {
+        ok: boolean;
+        received?: { sectionCount: number; rowCount: number };
+        preview: { sectionCount: number; cardCount: number; canSave: boolean; sections: Array<{ name: string; cards: number }> };
+      };
+      expect(lastPreview).toMatchObject({
+        ok: true,
+        alreadyHasChecklist: false,
+        received: { sectionCount: PIECE_ONE.length, rowCount: cardsOf(PIECE_ONE) },
+        preview: { sectionCount: PIECE_TWO.length, cardCount: cardsOf(PIECE_TWO), canSave: true },
+      });
+      expect(lastPreview.preview.sections.map((s) => [s.name, s.cards])).toEqual(PIECE_TWO.map((s) => [s.section, s.cards.length]));
+      await stillOnlyPieceOne("the piece's preview wrote nothing");
+      const pieceTwo = await client.call("set_checklist_import", { setId, text: lastPiece, fileName: FILE, piece: "last" });
+      expect(pieceTwo, "the last piece's counts are the totals").toMatchObject({
+        ok: true,
+        fileName: FILE,
+        sourceKind: "agentText",
+        sectionCount: ORDER.length,
+        rowCount: CARD_TOTAL,
+        finished: true,
+      });
       const again = (await client.call("set_checklist_import", { setId, text: CHECKLIST_TEXT })) as { ok: boolean; message: string };
       expect(again).toEqual({ ok: false, message: expect.stringMatching(/already has a checklist/) });
+      expect(await client.call("set_checklist_import", { setId, text: lastPiece, fileName: FILE, piece: "next" }), "a piece after the last").toEqual({
+        ok: false,
+        message: expect.stringMatching(/already has a checklist/),
+      });
       const stored = await setupNow();
-      expect(stored).toMatchObject({ checklistStored: true, checklistSourceKind: "agentText", jobs: { counts: NONE } });
+      expect(stored, "the stored checklist holds the whole text's sections and cards").toMatchObject({
+        checklistStored: true,
+        checklistSourceKind: "agentText",
+        checklistSectionCount: ORDER.length,
+        checklistCardCount: CARD_TOTAL,
+        jobs: { counts: NONE },
+      });
+      expect(stored, "no piece upload is open once the last is in").not.toHaveProperty("checklistUpload");
 
       // ══ 4. FETCH: the set's first ask, started by set_fetch, settles ══
       // Nothing has asked yet: the wizard was never opened, so no run exists and no ask has answered
