@@ -33,7 +33,9 @@ export function useSerialJudge(): SerialJudge {
   const turn = useRef(0);
   const pressed = useRef(false);
   useEffect(() => {
-    const down = () => {
+    const down = (e: PointerEvent) => {
+      // A right click's menu can swallow its release.
+      if (e.button > 0) return;
       pressed.current = true;
     };
     const up = () => {

@@ -1393,13 +1393,19 @@ export const saveIntakeMatch = mutation({
     // rewrites a pair's indexes (`swapPairSides`), so these are the same two
     // photos, and each goes on the side of the copy the pair now says.
     const pair = await ctx.db.get(row.pairId);
-    if (pair && sidesMoved(row, pair)) {
+    const moved = !!pair && sidesMoved(row, pair);
+    if (moved) {
       const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex };
       await ctx.db.patch(row._id, sides);
-      // Its border was measured off the photo that is now the back.
-      const check = await pairCheckOf(ctx, row._id);
-      if (check?.border) await ctx.db.patch(check._id, { border: undefined });
       row = { ...row, ...sides };
+    }
+    // Its border was measured off the photo that is now the back, or off a
+    // front edited since.
+    const check = await pairCheckOf(ctx, row._id);
+    if (check?.border) {
+      const [front, back] = [await imagePlayers(ctx, run.jobId, row.frontIndex), await imagePlayers(ctx, run.jobId, row.backIndex)];
+      const edited = editMark(front.editVersion, back.editVersion) !== editMarkOf(row.readKey);
+      if (moved || edited) await ctx.db.patch(check._id, { border: undefined });
     }
     if (!row.cardId) throw new Error("Pick the card first");
     if (row.repeatOfPairId && !row.repeatIsSecondCopy) {

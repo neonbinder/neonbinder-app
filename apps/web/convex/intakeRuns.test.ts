@@ -3626,6 +3626,29 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       expect(await attachedSides(w)).toMatchObject({ frontIndex: 1, backIndex: 0 });
     });
 
+    test("its front edited, then saved before the sync: the old crop's border goes", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await finishRead(w, 0, Array.from({ length: 12 }, (_, i) => i));
+      const matchId = (await rowOf(w, 0))._id;
+      const checkOf = () => w.t.run((ctx) => pairCheckOf(ctx, matchId));
+      await editPhoto(w, 0);
+      expect((await checkOf())?.border).toHaveLength(12);
+
+      await save(w, runId);
+      expect((await checkOf())?.border).toBeUndefined();
+      expect((await checkOf())?.read).toEqual({ names: [] });
+    });
+
+    test("untouched, then saved: its border stays", async () => {
+      const w = await world(scans);
+      const runId = await startRun(w, w.fx.baseId);
+      await finishRead(w, 0, Array.from({ length: 12 }, (_, i) => i));
+      const matchId = (await rowOf(w, 0))._id;
+      await save(w, runId);
+      expect((await w.t.run((ctx) => pairCheckOf(ctx, matchId)))?.border).toHaveLength(12);
+    });
+
     test.each([
       ["saved at once", false],
       ["saved after its sync", true],
