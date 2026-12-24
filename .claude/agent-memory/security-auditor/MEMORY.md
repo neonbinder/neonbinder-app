@@ -228,3 +228,4 @@
 - [Anchored refusal matcher](patterns_anchored_refusal_matcher.md) — anchoring an error classifier must admit every NB wrapper prefix; grep fix commits for planted throws
 - [Neo946 copy re-point in place](patterns_neo946_copy_repoint_in_place.md) — applyCopyChanges misses refreshPhotos and fold stamps; own price overrides the gate price
 - [Reducer replay membership + staged refusals](patterns_reducer_replay_membership_and_staged_refusals.md) — UI reducer skips pending check; id-as-title book entries; refusal on last store only; per-slot overwrite; manual redirect
+- [Neo941 checklist pieces](patterns_neo941_checklist_pieces.md) — multi-txn piece half-lands; "already received, send next" on partial overlap skips sections
