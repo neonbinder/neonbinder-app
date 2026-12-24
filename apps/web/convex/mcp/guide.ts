@@ -109,9 +109,9 @@ be more trusted than an uploaded checklist."
      Linking them brings the checklist's names and teams to the Base's cards
      (and, on a set no marketplace lists, its cards: the initial load). Jason,
      2026-12-23: "checklists are only needed for initial load/teams. if there
-     are missing cards on BSC it will need to be a manual load". At this step,
-     never add cards from a checklist: a card BuySportsCards lacks is the
-     admin's manual load. Match Cards has its own rule for checklist-only cards.
+     are missing cards on BSC it will need to be a manual load". At this step, a
+     card BuySportsCards lacks is the admin's manual load, never one you add
+     from a checklist. Match Cards has its own rule for checklist-only cards.
      Call set_base_map with only
      sectionKeys (the preselected ones, or the sections you judge the Base
      uses), and no handles or the handles marked current. It writes the sections

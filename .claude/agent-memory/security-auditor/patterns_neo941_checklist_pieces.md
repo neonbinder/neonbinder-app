@@ -41,3 +41,12 @@ reuses the owner-derived open-upload lookup and the public `finish` (owner + upl
 in its own transaction). Residual: "every key held and matching" does not bind the resend to the TAIL of the upload,
 so an earlier piece resent with the terminal label finishes a short checklist. When a resend may trigger a terminal
 write, also require the held sections to be the last ones stored (their ordinals end at the header's count).
+
+**Delta 3 — tail binding.** The terminal-resend finish now requires the piece's highest held ordinal to equal the
+header's arrived count less one (ordinals are contiguous because `addSections` refuses a `firstOrdinal` other than
+the header's count). The count is read in an earlier query than the held keys; a concurrent append makes it stale,
+but `finish` re-compares both counts in its own transaction, so the race fails closed. What it cannot bind: the
+server never learns the file's total, so the most recent `next` piece resent as `last` before the true last piece
+is sent still finishes short. Owner-only, own data, no exposure; the guard is the agent checking stored counts
+against the source. A declared total on `first` would close it. When auditing a "finish on resend" path, ask whether
+the server knows the total, not just whether the piece is the tail of what arrived.

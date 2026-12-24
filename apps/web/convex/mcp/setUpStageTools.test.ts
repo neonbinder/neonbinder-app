@@ -753,7 +753,7 @@ describe("the guide covers every Set Up stage before Build", () => {
       "checklists are only needed for initial load/teams. if there are missing cards on BSC it will need to be a manual load",
     );
     expect(guide).toMatch(
-      /At this step,\s+never add cards from a checklist: a card BuySportsCards lacks is the\s+admin's manual load\. Match Cards has its own rule for checklist-only cards\./,
+      /At this step, a\s+card BuySportsCards lacks is the admin's manual load, never one you add\s+from a checklist\. Match Cards has its own rule for checklist-only cards\./,
     );
   });
 
