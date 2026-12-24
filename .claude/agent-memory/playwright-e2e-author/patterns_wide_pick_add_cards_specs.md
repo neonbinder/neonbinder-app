@@ -55,5 +55,24 @@ was lost, and the later "never on the panel" assertion was vacuous until the not
 - A pair with NO recording is not refused on a test deployment: the read goes to the real
   service. Only a recording that is broken or lacks an answer fails closed.
 
+**The live card check** (`add-cards-wide-pick-live-card-check`, nothing recorded):
+
+- Which model answers follows the VERSION NAMES the set offers. For #315, which carries a
+  "Hot 100" mark: Base + `Hot 100` or Base + `Gold` were settled by the first model (80, 72);
+  Base + `Hot 100` + `Hot 100 Black` went on to the second one, every run. Close names buy
+  the second call.
+- The screen never says which model answered. Two or more versions plus an empty serial
+  number is what makes any verdict a model's; read `decidedBy` on the match row with
+  `npx convex data intakeMatches` in development.
+- A card no model would name is an `Unmatched photo N, read #315 …` tile: match the end of
+  the article's name, not the whole.
+- A front whose name opens with a recording prefix that points nowhere
+  (`nb-recording~nosuchrecording~`) fails the check with no model called: a free way to see
+  "Couldn't finish looking this one up."
+
+**A single-checklist card is Matched before its serial number is read**, for about a second
+with a recorded read. `support/convex-transition-hold.ts` holds the server's frame that
+carries it, so "Reading…" and "Save 0 matched" are asserted on cue.
+
 Each run is one job start of the 12 per hour ([[patterns_add_cards_run_start_caps]]): two
 specs, two projects and plants fit once an hour, so plan the runs.

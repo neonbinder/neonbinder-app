@@ -14,6 +14,15 @@ import { LAUNCH_GATE } from "./fixtures";
 
 const SCANS = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "intake");
 
+/**
+ * Scan fixtures (`fixtures/intake/`) to drop as they are. Nothing is recorded for them, so
+ * the card check asks the real models: every such pair costs money. For
+ * `add-cards-wide-pick-live-card-check` only; every other wide spec uses `recordScans`.
+ */
+export function scanPaths(...names: string[]): string[] {
+  return names.map((name) => path.join(SCANS, name));
+}
+
 /** A version check's answer: a version's label ("Base", "Parallel > Gold") or "unsure", and how sure, 0 to 100. */
 export interface RecordedCheck {
   version: string;

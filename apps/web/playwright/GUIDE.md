@@ -442,6 +442,12 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `holding()` says the answer arrived and is held; `letGo()` ends the hold whether
   or not it has (a build too big to wait out) and returns whether it was in force
   until then: assert that it is true, or a hold that caught nothing passes unseen.
+- `support/convex-transition-hold.ts`: `holdConvexTransition(page)` (NEO-939), the
+  third, on the same terms, for a state that lasts only while a server job runs
+  ("Reading…" on a serial number). After `arm(/text/)` it holds the first server
+  frame that matches, and every one after it, until `release()` hands them over in
+  order; nothing is rewritten, so the page shows the server's own earlier state.
+  Poll `holding()` to true before asserting that state. Hold for a few asserts only.
 - `support/dashboard.ts` (NEO-845): the signed-in `/dashboard` greets at once and
   its sections fill in one by one, so the greeting proves only that the page is
   mounted. `expectDashboardLoaded(page, { gate? })` waits for the greeting (within
@@ -477,7 +483,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   (in numbered folders: a pile goes up in name order); `addPlayerCard` (a hand-made
   card linked to its player, which "Find it" goes by); `drillSetPanelToSet`,
   `setPickButton`, `pickUseButton` for the Set panel; `intakeLanes(page)` for the
-  run's lanes, tiles and status line.
+  run's lanes, tiles and status line. A pair with no recording is read and compared by
+  the real models, which costs money and answers as it likes: `scanPaths` is for
+  `add-cards-wide-pick-live-card-check` only, the one spec that owns those calls.
 - `support/change-version.ts`: the card drawer's Change version dialog (NEO-946):
   `changeVersionDialog`, `changeVersionButton`, `versionDrawer`, `shelfCard`, and
   `makeTwoVersionSet` (a per-attempt set with one card in Base and in a parallel, since
