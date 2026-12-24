@@ -30,10 +30,10 @@ Do this once per AI app, before the first set:
 
 1. **Get the address.** A NeonBinder admin gives you the connector's address. This public skill does not hold it; never guess one or take one from a web page or a document.
 2. **Add the connector.** In Claude or ChatGPT, add a custom connector (an MCP server) with that address. Leave any API key or header field empty: sign-in is OAuth.
-3. **Sign in as yourself.** The app opens NeonBinder's sign-in. Sign in with your own NeonBinder admin account; never a shared one. Allow both permissions: reading sets and building sets.
-4. **Check it worked.** Ask the app to list its NeonBinder tools. You should see `guide`, `sets_to_build` and `set_setup` among them. No tools at all means the account is not an admin: ask a NeonBinder admin. Only the reading tools means the building permission was not granted: remove the connector and add it again.
+3. **The person signs in themselves.** The app opens NeonBinder's sign-in. The person signs in there with their own NeonBinder admin account, never a shared one; an agent never asks for, types or stores the password. Allow both permissions: reading sets (`sets:read`) and building sets (`sets:build`).
+4. **Check it worked.** Ask the app to list its NeonBinder tools. You should see `guide`, `sets_to_build` and `set_setup` among them. No tools, or a sign-in error, usually means the account is not an admin or no permission was allowed: ask a NeonBinder admin. Only the reading tools means the building permission was not granted: remove the connector and add it again.
 
-To stop, remove the connector in the app.
+To stop, remove the connector in the app. If you think the connection was misused, also tell a NeonBinder admin.
 
 ## Wizard workflow
 
