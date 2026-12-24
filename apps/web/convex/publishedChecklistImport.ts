@@ -44,14 +44,25 @@ import {
   previewOf,
   readImportText,
   readImportUrl,
+  type ImportPiece,
   type ImportRead,
   type ImportReadDeps,
+  type PieceReceived,
 } from "./lib/checklists/importRead";
+import { MAX_CHECKLIST_ROWS, MAX_SECTIONS, sectionKeyOf } from "./lib/publishedChecklistSections";
 import { serverChecklistReaders } from "./lib/checklists/loadPdfjsServer";
 import { READ_IN_FLIGHT, releaseChecklistRead, takeChecklistRead } from "./lib/checklists/readLimiter";
 
 const NOT_A_SET = "A checklist can only be added to a set. Pick the set, then import it there.";
 const ONE_SOURCE = "Give either the checklist's text or a link to it, not both and not neither.";
+const PIECE_NEEDS_TEXT = "A link is read whole; send pieces as text.";
+const NO_OPEN_UPLOAD =
+  'No checklist upload of yours is open on this set. Send the first piece with piece "first".';
+const duplicateSection = (name: string) =>
+  `Section "${name}" already arrived in an earlier piece. Send each section once; if this piece was already saved, send the next one.`;
+
+const pieceValidator = v.union(v.literal("first"), v.literal("next"), v.literal("last"));
+const receivedValidator = v.object({ sectionCount: v.number(), rowCount: v.number() });
 
 const previewValidator = v.object({
   fileName: v.string(),
@@ -96,6 +107,8 @@ const previewResultValidator = v.union(
     preview: previewValidator,
     /** The set already has a checklist, so an import would be refused (D7). */
     alreadyHasChecklist: v.boolean(),
+    /** NEO-941: for a `next` or `last` piece, what the earlier pieces put there; absent otherwise. */
+    received: v.optional(receivedValidator),
   }),
   refusalValidator,
 );
@@ -109,6 +122,8 @@ const importResultValidator = v.union(
     sectionCount: v.number(),
     rowCount: v.number(),
     summary: v.string(),
+    /** NEO-941: false for a `first` or `next` piece (the checklist is not stored yet); true otherwise. */
+    finished: v.boolean(),
   }),
   refusalValidator,
 );
@@ -145,7 +160,12 @@ function uploadApiFor(
 }
 
 export const preview = action({
-  args: { setId: v.id("selectorOptions"), text: v.string(), fileName: v.optional(v.string()) },
+  args: {
+    setId: v.id("selectorOptions"),
+    text: v.string(),
+    fileName: v.optional(v.string()),
+    piece: v.optional(pieceValidator),
+  },
   returns: previewResultValidator,
   handler: async (ctx, args): Promise<PreviewResult> => {
     const userId = await requireAdmin(ctx);
@@ -159,7 +179,17 @@ export const preview = action({
         api.publishedChecklists.getForSet,
         { setId: args.setId },
       );
-      return { ok: true as const, preview: previewOf(read), alreadyHasChecklist: existing !== null };
+      // NEO-941: a `next` or `last` piece says what the earlier pieces have put there.
+      const own =
+        args.piece === "next" || args.piece === "last"
+          ? await ctx.runQuery(internal.publishedChecklists.ownAgentUpload, { setId: args.setId, userId })
+          : null;
+      return {
+        ok: true as const,
+        preview: previewOf(read, args.piece),
+        alreadyHasChecklist: existing !== null,
+        ...(own ? { received: { sectionCount: own.sectionCount, rowCount: own.rowCount } } : {}),
+      };
     } finally {
       await releaseChecklistRead(ctx, userId);
     }
@@ -183,16 +213,116 @@ function saveFailureMessage(error: unknown): string {
   return uploadFailure(error).message;
 }
 
+/**
+ * NEO-941 — one piece of a checklist sent in pieces of whole sections. Every
+ * piece goes through the panel's own `start` / `addSections` / `finish`:
+ *
+ *   first   `start` (retiring the caller's own unfinished upload), then this piece's sections
+ *   next    this piece's sections, on the caller's own open agent upload
+ *   last    this piece's sections, then `finish`
+ *
+ * It does not reuse `uploadChecklist`: that starts over when a resumed call is
+ * refused, which would wipe the pieces already received. The totals are checked
+ * before anything is written, so a piece that takes two `addSections` calls
+ * cannot half-land on a limit; a section key already received is refused first
+ * (a resent piece is refused, never doubled). `start` and `finish` still carry
+ * `refuseIfReady`, so a piece never replaces a stored checklist.
+ */
+async function savePiece(
+  ctx: ActionCtx,
+  args: {
+    setId: Id<"selectorOptions">;
+    userId: string;
+    piece: ImportPiece;
+    read: Extract<ImportRead, { ok: true }>;
+    summary: string;
+  },
+): Promise<ImportResult> {
+  const { read, piece } = args;
+  const refuse = (message: string) => ({ ok: false as const, message });
+  let received: (PieceReceived & { checklistId: Id<"publishedChecklists"> }) | null = null;
+  if (piece !== "first") {
+    received = await ctx.runQuery(internal.publishedChecklists.ownAgentUpload, {
+      setId: args.setId,
+      userId: args.userId,
+    });
+    if (received === null) return refuse(NO_OPEN_UPLOAD);
+    const names = new Map(read.parsed.sections.map((s) => [sectionKeyOf(s.name), s.name]));
+    const held = await ctx.runQuery(internal.publishedChecklists.receivedKeys, {
+      checklistId: received.checklistId,
+      keys: [...names.keys()],
+    });
+    if (held.length > 0) return refuse(duplicateSection(names.get(held[0]) ?? held[0]));
+  }
+
+  const sectionBase = received?.sectionCount ?? 0;
+  const rowBase = received?.rowCount ?? 0;
+  const sectionTotal = sectionBase + read.parsed.sections.length;
+  const rowTotal = rowBase + read.parsed.rowCount;
+  if (sectionTotal > MAX_SECTIONS) {
+    return refuse(saveFailureMessage(new ConvexError(`A checklist can have at most ${MAX_SECTIONS} sections.`)));
+  }
+  if (rowTotal > MAX_CHECKLIST_ROWS) {
+    return refuse(saveFailureMessage(new ConvexError(`A checklist can have at most ${MAX_CHECKLIST_ROWS} rows.`)));
+  }
+
+  try {
+    let checklistId: Id<"publishedChecklists">;
+    if (received) {
+      checklistId = received.checklistId;
+    } else {
+      ({ checklistId } = await ctx.runMutation(api.publishedChecklists.start, {
+        setId: args.setId,
+        fileName: read.fileName,
+        format: read.format,
+        sourceKind: "agentText",
+        refuseIfReady: true,
+      }));
+    }
+    let counts = { sectionCount: sectionBase, rowCount: rowBase };
+    for (const batch of planChecklistBatches(read.parsed.sections)) {
+      const saved = await ctx.runMutation(api.publishedChecklists.addSections, {
+        checklistId,
+        firstOrdinal: sectionBase + batch.firstOrdinal,
+        sections: batch.sections,
+      });
+      counts = { sectionCount: saved.sectionCount, rowCount: saved.rowCount };
+    }
+    if (piece === "last") {
+      await ctx.runMutation(api.publishedChecklists.finish, {
+        checklistId,
+        sectionCount: counts.sectionCount,
+        rowCount: counts.rowCount,
+        refuseIfReady: true,
+      });
+    }
+    return {
+      ok: true as const,
+      fileName: read.fileName,
+      format: read.format,
+      sourceKind: read.sourceKind,
+      sectionCount: counts.sectionCount,
+      rowCount: counts.rowCount,
+      summary: args.summary,
+      finished: piece === "last",
+    };
+  } catch (error) {
+    return refuse(saveFailureMessage(error));
+  }
+}
+
 const importAction = action({
   args: {
     setId: v.id("selectorOptions"),
     text: v.optional(v.string()),
     url: v.optional(v.string()),
     fileName: v.optional(v.string()),
+    piece: v.optional(pieceValidator),
   },
   returns: importResultValidator,
   handler: async (ctx, args): Promise<ImportResult> => {
     const userId = await requireAdmin(ctx);
+    if (args.piece !== undefined && args.url !== undefined) return { ok: false as const, message: PIECE_NEEDS_TEXT };
     if (!(await takeChecklistRead(ctx, userId))) return { ok: false as const, message: READ_IN_FLIGHT };
     try {
       const deps = await readDeps(ctx, args.setId);
@@ -207,8 +337,12 @@ const importAction = action({
       }
       const read = await readSource(args, deps);
       if (!read.ok) return read;
-      const preview = previewOf(read);
+      const preview = previewOf(read, args.piece);
       if (!preview.canSave) return { ok: false as const, message: preview.problem ?? "Nothing to save." };
+
+      if (args.piece !== undefined) {
+        return await savePiece(ctx, { setId: args.setId, userId, piece: args.piece, read, summary: preview.summary });
+      }
 
       // A parse that failed above wrote nothing: `start` is the first write.
       const saved = await uploadChecklist(uploadApiFor(ctx, read.sourceKind), {
@@ -231,6 +365,7 @@ const importAction = action({
         sectionCount: saved.sectionCount,
         rowCount: saved.rowCount,
         summary: preview.summary,
+        finished: true,
       };
     } finally {
       await releaseChecklistRead(ctx, userId);

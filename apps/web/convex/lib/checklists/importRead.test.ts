@@ -5,7 +5,7 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import { STARTING_NAME_TAGS } from "../../../lib/cards/staff-code-tokens";
-import { previewOf, readImportFile, readImportText, readImportUrl } from "./importRead";
+import { pieceProblem, previewOf, readImportFile, readImportText, readImportUrl } from "./importRead";
 import { NO_SECTIONS_FOUND } from "./checklistPreview";
 
 const deps = { nameTags: STARTING_NAME_TAGS, setYear: "2026" };
@@ -136,5 +136,42 @@ describe("previewOf", () => {
     if (!read.ok) throw new Error("read");
     const p = previewOf(read);
     expect(p).toMatchObject({ canSave: false, sectionCount: 0, problem: NO_SECTIONS_FOUND });
+  });
+});
+
+describe("pieces of a checklist (NEO-941)", () => {
+  const read = (text: string) => {
+    const out = readImportText(text, undefined, deps);
+    if (!out.ok) throw new Error("read");
+    return out;
+  };
+  const HEADLESS = ["FS-0\tA Guy\tNew York Mets", "FS-9\tB Guy\tNew York Yankees", TEXT].join("\n");
+
+  test("pieceProblem: only a next or last piece with card lines under no heading", () => {
+    const r = read(HEADLESS);
+    expect(pieceProblem(r.parsed, "first")).toBeUndefined();
+    for (const piece of ["next", "last"] as const) {
+      expect(pieceProblem(r.parsed, piece)).toBe(
+        "2 card lines in this piece sit under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).",
+      );
+    }
+    expect(pieceProblem(read(TEXT).parsed, "next")).toBeUndefined();
+    expect(pieceProblem(read(TEXT).parsed, "last")).toBeUndefined();
+  });
+
+  test("previewOf: a headless next or last piece can't be saved, a first piece and a whole read can", () => {
+    const r = read(HEADLESS);
+    expect(previewOf(r, "next")).toMatchObject({ canSave: false, problem: expect.stringContaining("2 card lines") });
+    expect(previewOf(r, "last")).toMatchObject({ canSave: false });
+    expect(previewOf(r, "first")).toMatchObject({ canSave: true });
+    expect(previewOf(r)).toMatchObject({ canSave: true });
+    expect(previewOf(r)).not.toHaveProperty("problem");
+    expect(previewOf(read(TEXT), "next")).toMatchObject({ canSave: true });
+  });
+
+  test("a piece of only headless lines says the heading problem, not 'no sections'", () => {
+    const r = read("1\tJuan Soto\tNew York Mets\n2\tAaron Judge\tNew York Yankees");
+    expect(previewOf(r)).toMatchObject({ canSave: false, problem: NO_SECTIONS_FOUND });
+    expect(previewOf(r, "next")).toMatchObject({ canSave: false, problem: expect.stringContaining("under no section heading") });
   });
 });

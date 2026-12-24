@@ -163,6 +163,50 @@ describe("setUpStatus.forSet", () => {
     expect((await forSet(t, w.set))!.checklistSourceKind).toBe("link");
   });
 
+  test("checklist counts: the stored checklist's, and the caller's own open agent upload's (NEO-941)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t);
+    const header = (over: Record<string, unknown>) =>
+      t.run(async (ctx) =>
+        ctx.db.insert("publishedChecklists", {
+          setId: w.set,
+          status: "uploading",
+          fileName: "checklist.csv",
+          format: "paste",
+          createdByUserId: ADMIN.subject,
+          startedAt: NOW,
+          lastActivityAt: NOW,
+          sectionCount: 0,
+          rowCount: 0,
+          byteSize: 1,
+          ...over,
+        } as never),
+      );
+    const none = await forSet(t, w.set);
+    for (const key of ["checklistSectionCount", "checklistCardCount", "checklistUpload"]) {
+      expect(none).not.toHaveProperty(key);
+    }
+
+    // Another admin's open upload, and the caller's own browser upload, are not shown.
+    await header({ sourceKind: "agentText", createdByUserId: "user_admin_b", sectionCount: 9, rowCount: 90 });
+    await header({ sectionCount: 8, rowCount: 80 });
+    expect(await forSet(t, w.set)).not.toHaveProperty("checklistUpload");
+
+    // The caller's own agent upload: what has been received so far, and still no stored checklist.
+    const mine = await header({ sourceKind: "agentText", sectionCount: 3, rowCount: 41 });
+    expect(await forSet(t, w.set)).toMatchObject({
+      checklistStored: false,
+      checklistUpload: { sectionCount: 3, cardCount: 41 },
+    });
+    expect(await forSet(t, w.set)).not.toHaveProperty("checklistSectionCount");
+
+    // Once stored, the totals of the stored checklist and no open upload.
+    await t.run(async (ctx) => ctx.db.patch(mine, { status: "ready", finishedAt: NOW, sectionCount: 5, rowCount: 60 }));
+    const stored = await forSet(t, w.set);
+    expect(stored).toMatchObject({ checklistStored: true, checklistSectionCount: 5, checklistCardCount: 60 });
+    expect(stored).not.toHaveProperty("checklistUpload");
+  });
+
   test("counts by status and the rows that need someone, failed first", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });

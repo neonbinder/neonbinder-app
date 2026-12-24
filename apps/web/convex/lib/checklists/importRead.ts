@@ -14,6 +14,7 @@ import {
   type ChecklistFileReaders,
 } from "../../../lib/checklists/read-checklist-file";
 import type { ChecklistSections } from "../../../lib/checklists/checklist-sections";
+import { NOT_IN_A_SECTION } from "../../../lib/checklists/parse-published-checklist";
 import type { NameTagSet } from "../../../lib/cards/staff-code-tokens";
 import type { StoredChecklistFormat } from "../publishedChecklistUpload";
 import { fetchChecklistFile, type FetchChecklistOptions } from "../checklistUrlFetch";
@@ -54,6 +55,28 @@ export type ImportReadDeps = {
   setYear: string | null;
   readers?: ChecklistFileReaders;
 };
+
+/**
+ * NEO-941 — which part of a checklist sent in pieces a call carries: the first
+ * starts the upload, `next` adds to it, `last` adds and finishes it.
+ */
+export type ImportPiece = "first" | "next" | "last";
+
+/** What an open piece upload holds so far (`publishedChecklists.ownAgentUpload`). */
+export type PieceReceived = { sectionCount: number; rowCount: number };
+
+/**
+ * A `next` or `last` piece must start at a section heading: the parser marks
+ * card lines under no heading `NOT_IN_A_SECTION`, and any such line means the
+ * piece starts partway through a section. A `first` piece reads exactly like a
+ * whole paste, so it is never refused here.
+ */
+export function pieceProblem(parsed: ChecklistSections, piece: ImportPiece): string | undefined {
+  if (piece === "first") return undefined;
+  const headless = parsed.skipped.filter((s) => s.reason === NOT_IN_A_SECTION).length;
+  if (headless === 0) return undefined;
+  return `${headless} card lines in this piece sit under no section heading, so it starts partway through a section. Start each piece at a section heading (for a table, repeat its column header line).`;
+}
 
 /** A paste. Its invisible characters are removed; refused before it is parsed when it is blank or too big. */
 export function readImportText(
@@ -142,7 +165,11 @@ export type ChecklistPreview = {
 const SAMPLE_TEAMS = 10;
 
 /** The panel's preview as data: its table, its left-out sections and its skipped lines, grouped as it groups them. */
-export function previewOf(read: Extract<ImportRead, { ok: true }>): ChecklistPreview {
+export function previewOf(
+  read: Extract<ImportRead, { ok: true }>,
+  /** NEO-941: the piece this read is, when the checklist comes in pieces. */
+  piece?: ImportPiece,
+): ChecklistPreview {
   const { parsed } = read;
   const teams: string[] = [];
   const seen = new Set<string>();
@@ -156,7 +183,8 @@ export function previewOf(read: Extract<ImportRead, { ok: true }>): ChecklistPre
       }
     }
   }
-  const canSave = parsed.sections.length > 0;
+  const headless = piece === undefined ? undefined : pieceProblem(parsed, piece);
+  const canSave = parsed.sections.length > 0 && headless === undefined;
   return {
     fileName: read.fileName,
     format: read.format,
@@ -165,7 +193,7 @@ export function previewOf(read: Extract<ImportRead, { ok: true }>): ChecklistPre
     sectionCount: parsed.sections.length,
     cardCount: parsed.rowCount,
     canSave,
-    ...(canSave ? {} : { problem: NO_SECTIONS_FOUND }),
+    ...(canSave ? {} : { problem: headless ?? NO_SECTIONS_FOUND }),
     sections: parsed.sections.map((s) => ({
       name: s.name,
       ...(s.group ? { group: s.group } : {}),

@@ -22,6 +22,12 @@
  *                                        is stored; a header with no stamp (made before the field) is an
  *                                        `upload`. Read-only status for the agent (J3: it "must be aware of
  *                                        the status" of a checklist when it conflicts with BSC/SportLots);
+ *   - `checklistSectionCount` / `checklistCardCount`  how many sections and cards the stored checklist
+ *                                        holds (NEO-941; absent when none is stored), so an agent can
+ *                                        check a checklist it sent in pieces against its source;
+ *   - `checklistUpload`                  the caller's own unfinished agent upload, a checklist sent in
+ *                                        pieces that the last piece has not finished: the sections and
+ *                                        cards received so far (absent when none is open);
  *   - `fetch`                            the fetch driver's state (`fetchDriverStateOf`) and the fetch
  *                                        ledger's lines (side, kind, status, label, counts);
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
@@ -145,6 +151,9 @@ export const forSet = query({
       ),
       checklistStored: v.boolean(),
       checklistSourceKind: v.optional(publishedChecklistSourceKindValidator),
+      checklistSectionCount: v.optional(v.number()),
+      checklistCardCount: v.optional(v.number()),
+      checklistUpload: v.optional(v.object({ sectionCount: v.number(), cardCount: v.number() })),
       fetch: v.object({
         driver: driverStateValidator,
         lines: v.array(fetchLineValidator),
@@ -158,7 +167,7 @@ export const forSet = query({
     }),
   ),
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const set = await ctx.db.get(args.setId);
     // Not a set (gone, or another level's row): there is nothing to set up.
     if (!set || set.level !== "setName") return null;
@@ -193,6 +202,12 @@ export const forSet = query({
 
     const readyChecklist = await readyChecklistForSet(ctx.db, args.setId);
     const checklistStored = readyChecklist !== null;
+    // NEO-941: the caller's own unfinished agent upload (a checklist sent in pieces), as `ownAgentUpload` finds it.
+    const uploading = await ctx.db
+      .query("publishedChecklists")
+      .withIndex("by_set_and_status", (q) => q.eq("setId", args.setId).eq("status", "uploading"))
+      .take(50);
+    const openUpload = uploading.find((h) => h.createdByUserId === userId && h.sourceKind === "agentText");
 
     const headers = await ctx.db
       .query("marketplaceFetchCache")
@@ -259,6 +274,12 @@ export const forSet = query({
       parallelSource,
       checklistStored,
       ...(readyChecklist ? { checklistSourceKind: readyChecklist.sourceKind ?? ("upload" as const) } : {}),
+      ...(readyChecklist
+        ? { checklistSectionCount: readyChecklist.sectionCount, checklistCardCount: readyChecklist.rowCount }
+        : {}),
+      ...(openUpload
+        ? { checklistUpload: { sectionCount: openUpload.sectionCount, cardCount: openUpload.rowCount } }
+        : {}),
       fetch: {
         driver: fetchDriverStateOf(run ?? {}),
         lines,

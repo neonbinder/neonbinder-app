@@ -1397,3 +1397,74 @@ describe("refuseIfReady and sourceKind (NEO-941)", () => {
     await settle(t);
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-941: a checklist sent in pieces, the two internal reads
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("ownAgentUpload and receivedKeys (NEO-941)", () => {
+  const begin = async (t: T, setId: SO, as = ADMIN, sourceKind?: "agentText" | "link") => {
+    const { checklistId } = await t.withIdentity(as).mutation(api.publishedChecklists.start, {
+      setId,
+      fileName: "x.csv",
+      format: "paste",
+      ...(sourceKind ? { sourceKind } : {}),
+    });
+    return checklistId;
+  };
+
+  test("finds only the caller's own open agent upload, with its counts", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const own = (userId: string, setId = f.set) =>
+      t.query(internal.publishedChecklists.ownAgentUpload, { setId, userId });
+    expect(await own(ADMIN.subject)).toBeNull();
+
+    // A browser upload (no sourceKind) and a link upload are not an agent's text.
+    await begin(t, f.set, ADMIN);
+    expect(await own(ADMIN.subject)).toBeNull();
+    const link = await begin(t, f.set, ADMIN, "link");
+    expect(await own(ADMIN.subject)).toBeNull();
+
+    // `start` retires the caller's own earlier one, so only the agent's remains.
+    const id = await begin(t, f.set, ADMIN, "agentText");
+    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 0, rowCount: 0 });
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.addSections, {
+      checklistId: id,
+      firstOrdinal: 0,
+      sections: [{ name: "Base", rows: rows(3) }],
+    });
+    expect(await own(ADMIN.subject)).toEqual({ checklistId: id, sectionCount: 1, rowCount: 3 });
+
+    // Not another admin's, not another set's, and not one that has finished.
+    expect(await own(ADMIN_B.subject)).toBeNull();
+    expect(await own(ADMIN.subject, f.otherSet)).toBeNull();
+    expect((await headers(t)).find((h) => h._id === link)?.status).toBe("retired");
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.finish, {
+      checklistId: id,
+      sectionCount: 1,
+      rowCount: 3,
+    });
+    expect(await own(ADMIN.subject)).toBeNull();
+    await settle(t);
+  });
+
+  test("receivedKeys names the keys the upload already holds, and no others", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    const id = await begin(t, f.set, ADMIN, "agentText");
+    await t.withIdentity(ADMIN).mutation(api.publishedChecklists.addSections, {
+      checklistId: id,
+      firstOrdinal: 0,
+      sections: [
+        { name: "Base", rows: rows(2) },
+        { name: "Future Stars", rows: rows(2, "FS-") },
+      ],
+    });
+    const held = (keys: string[]) => t.query(internal.publishedChecklists.receivedKeys, { checklistId: id, keys });
+    expect(await held([sectionKeyOf("Future  Stars"), "rookies", "base"])).toEqual(["future stars", "base"]);
+    expect(await held(["rookies"])).toEqual([]);
+    expect(await held([])).toEqual([]);
+    await settle(t);
+  });
+});

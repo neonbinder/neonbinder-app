@@ -634,6 +634,51 @@ export const linksForSet = internalQuery({
 });
 
 /**
+ * NEO-941 — the caller's own open checklist upload on a set that came from an
+ * agent's text (`sourceKind: "agentText"`), for a checklist sent in pieces: the
+ * counts the earlier pieces have put there. Another admin's upload and the
+ * operator's own browser upload (no `sourceKind`) are never found. Null when
+ * there is none.
+ */
+export const ownAgentUpload = internalQuery({
+  args: { setId: v.id("selectorOptions"), userId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      checklistId: v.id("publishedChecklists"),
+      sectionCount: v.number(),
+      rowCount: v.number(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const uploading = await ctx.db
+      .query("publishedChecklists")
+      .withIndex("by_set_and_status", (q) =>
+        q.eq("setId", args.setId).eq("status", "uploading"),
+      )
+      .take(50);
+    const own = uploading.find(
+      (header) => header.createdByUserId === args.userId && header.sourceKind === "agentText",
+    );
+    if (!own) return null;
+    return { checklistId: own._id, sectionCount: own.sectionCount, rowCount: own.rowCount };
+  },
+});
+
+/** NEO-941 — which of these section keys (as `sectionKeyOf` folds them) the upload already holds. */
+export const receivedKeys = internalQuery({
+  args: { checklistId: v.id("publishedChecklists"), keys: v.array(v.string()) },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const held: string[] = [];
+    for (const key of args.keys) {
+      if ((await sectionByKey(ctx.db, args.checklistId, key)) !== null) held.push(key);
+    }
+    return held;
+  },
+});
+
+/**
  * NEO-591 — a row stored while a "Prospect (X)" cell's X was held apart
  * (`prospectTeams`) reads as it does now: X is one of the row's teams. Only a
  * row written by that earlier build carries the field; nothing writes it.
