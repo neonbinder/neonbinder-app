@@ -288,3 +288,20 @@ See also [[patterns-neo928-remote-mcp-endpoint]], [[patterns-neo906-llm-facing-s
 - A multi-phase action whose lease check sits only in its main writes still
   runs its side writes (player creates between prelude and chunk) in the race
   window; note-level when those writes are adopt-on-rerun.
+
+# Delta 7 (actor bound in the first phase only)
+
+- An identity check placed only in a multi-phase action's FIRST mutation is
+  sound for the whole action when: every phase mutation is internal, the public
+  action is their only caller, no runMutation precedes the first phase, and the
+  phase wrapper rethrows. The action's auth is fixed for its life, so later
+  phases inherit the bind. Grep for other callers of each phase to confirm.
+- What it does not cover: the stored actor changing mid-action (a re-stamp by
+  another admin's go/retry). The lease compare in each phase still guards
+  concurrency; only re-checking the actor per phase closes the identity drift
+  (note-level behind requireAdmin).
+- Put the actor check AFTER the lease check and throw the same text: then a
+  non-actor learns nothing about whether their lease value was right.
+- A required leaf-id arg on an internal writer is caller-asserted, not derived
+  from the payload (stints carry player ids, not the leaf). Safe with one
+  caller; the shared *Impl stays reachable unleased through public doors.
