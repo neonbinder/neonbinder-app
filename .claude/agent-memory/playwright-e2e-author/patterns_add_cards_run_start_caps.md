@@ -111,8 +111,6 @@ possible causes to tell apart.** Read the "Add cards status" line in `error-cont
 Either way the run stays "collecting" and holds one of the two active slots until it has
 been idle for its limit.
 
-**A run opened with no set picked names itself by the variant alone.** Opened from Recent runs
-(or reloaded), the page has only the run to go by, so its button reads "Set: Base" and its
-checklist region "Checklist, Base"; the full "2024 Topps Chrome Base" shows only while the same
-set is still picked on the page. After a `page.reload()` a locator built from `pickIntakeSet`'s
-title finds nothing on an opened run, and a `toHaveCount(0)` scoped to it passes for no reason.
+**A run opened with no set picked names itself by the full set title** (`variantTitle`,
+NEO-975), the same words the picker uses. It falls back to the bare variant name only when no
+title can be built, so a locator built from `pickIntakeSet`'s title holds after a reload.
