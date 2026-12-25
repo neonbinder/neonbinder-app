@@ -815,6 +815,16 @@ export const SAVED_SCANS_LINE =
   "This card's saved, so these scans can't be turned or cropped here. Change its photos in your collection.";
 
 /**
+ * NEO-974 — the line a Saved tile shows, opens and edits the photos of: the
+ * one the server names on a split save (`savedPhotoCopyId`), else the only one.
+ */
+export function savedPhotoLine(
+  row: Pick<IntakeMatchRow, "savedCopyId" | "savedPhotoCopyId">,
+): IntakeMatchRow["savedCopyId"] {
+  return row.savedPhotoCopyId ?? row.savedCopyId;
+}
+
+/**
  * What a Saved tile's photo opens. `linePhotos` is whether the saved line has
  * a photo to show: `true`, `false` (the answer came and it has none), or
  * `"loading"` (no answer yet).
@@ -827,13 +837,14 @@ export const SAVED_SCANS_LINE =
  * - Anything else opens the scans, and the server says whether they edit.
  */
 export function savedPhotoTarget(
-  row: Pick<IntakeMatchRow, "photos" | "savedCopyId" | "frontIndex" | "backIndex" | "card">,
+  row: Pick<IntakeMatchRow, "photos" | "savedCopyId" | "savedPhotoCopyId" | "frontIndex" | "backIndex" | "card">,
   linePhotos: boolean | "loading",
   onTheWay: string,
 ): PhotoViewerTarget {
   const label = cardLabel(row.card);
-  if (row.photos === "attached" && row.savedCopyId && linePhotos !== false) {
-    return { kind: "copy", copyId: row.savedCopyId, label, side: "front" };
+  const copyId = savedPhotoLine(row);
+  if (row.photos === "attached" && copyId && linePhotos !== false) {
+    return { kind: "copy", copyId, label, side: "front" };
   }
   const viewOnly = row.photos === "pending" ? onTheWay : row.photos === "attached" ? SAVED_SCANS_LINE : undefined;
   return { ...pairTarget(row, label, "front"), ...(viewOnly ? { viewOnly } : {}) };

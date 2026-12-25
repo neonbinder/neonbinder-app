@@ -493,10 +493,16 @@ export function canRetryIntakePhotos(
  * Past that it is a plain line again.
  */
 export async function lineAwaitingScans(ctx: Pick<QueryCtx, "db">, copyId: Id<"collectionCopies">): Promise<boolean> {
-  const match = await ctx.db
-    .query("intakeMatches")
-    .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
-    .first();
+  // NEO-974: a split save's run-home line waits on the same scans.
+  const match =
+    (await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
+      .first()) ??
+    (await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copyId))
+      .first());
   return match !== null && (match.photos === "pending" || canRetryIntakePhotos(match));
 }
 
