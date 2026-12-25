@@ -697,14 +697,18 @@ function AddCardsScreen({
   const conditionRef = useRef<HTMLSelectElement>(null);
   /** The note: its common price choices are one fix for a missing price (the other is on each card). */
   const noteRef = useRef<HTMLDivElement>(null);
+  /** NEO-975: the note's other fix, focused when the condition is what's still missing. */
+  const conditionButton = useRef<HTMLButtonElement>(null);
   /** NEO-975: where the keyboard goes once a refused save's price is set; false when that card has gone. */
   const barReturn = useRef<(() => boolean) | null>(null);
   /** NEO-975: a save was refused for the run's own common price, which the note already offers. */
-  const focusPriceBar = (back: () => boolean) => {
+  const focusPriceBar = (back: () => boolean, typedSince: TypedSince) => {
     barReturn.current = back;
-    // A frame on, after the save's own focus move. An open dialog keeps the keyboard.
+    // A frame on, after the save's own focus move. An open dialog keeps the keyboard, and so
+    // does a tile field typed in since the save went: leaving it would keep a half-typed price.
     requestAnimationFrame(() => {
-      if (document.activeElement?.closest('[role="dialog"]')) return;
+      const at = document.activeElement;
+      if (at?.closest('[role="dialog"]') || (at?.closest(`[${TILE_ATTR}]`) && typedSince(at))) return;
       noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
     });
   };
@@ -1133,9 +1137,9 @@ function AddCardsScreen({
   if (gateNews && !gateShown) setGateNews("");
   /**
    * A set pick that leaves the photos waiting on a condition, with no common price
-   * either, moves focus to the note's common price choices, whose note says so.
+   * either, moves focus to the note's "Pick a condition", which the note describes.
    * The tray's region is muted from the pick until then, or it talks over the
-   * choices ("2 photos waiting on a condition"). A pick that needs nothing has the
+   * note ("2 photos waiting on a condition"). A pick that needs nothing has the
    * tray say it again instead, remounting its words so the region speaks.
    * NEO-975: a missing price alone never takes focus (nothing waits on it); the
    * status line says it.
@@ -1242,29 +1246,34 @@ function AddCardsScreen({
       const focused = document.activeElement;
       const free = !focused || focused === document.body || focused === setButton.current;
       // A home change never moves focus (WCAG 3.2.2).
-      const firstChoice = noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)");
-      if (opened.takeFocus && free && firstChoice) firstChoice.focus();
+      const fix = conditionButton.current;
+      if (opened.takeFocus && free && fix) fix.focus();
       else setGateNews(latest.current.gateLine);
-      // Either way something has said it: the field and its note, or the status line.
+      // Either way something has said it: the button and its note, or the news region.
       setTrayQuiet(false);
     });
     return () => cancelAnimationFrame(frame);
   }, [opened]);
   // The note goes once its price is set, and the control that was pressed goes with it:
   // focus lands on the drop zone, the next thing to do, unless the collector already moved it.
-  // NEO-975: after a refused save it goes back to that card instead.
+  // NEO-975: with a condition missing too, the note stays but its price choices go, so focus
+  // lands on "Pick a condition". After a refused save either way goes back to that card instead.
   const wasShown = useRef(gateShown);
+  const wasPriceless = useRef(lock.needsPrice);
   useEffect(() => {
-    const was = wasShown.current;
+    const noteWent = wasShown.current && !gateShown;
+    const priceSet = wasPriceless.current && !lock.needsPrice && gateShown;
     wasShown.current = gateShown;
-    if (!was || gateShown) return;
+    wasPriceless.current = lock.needsPrice;
+    if (!noteWent && !priceSet) return;
     const frame = requestAnimationFrame(() => {
       const back = barReturn.current;
       barReturn.current = null;
-      if (focusFell() && !back?.()) (dropInput.current ?? statusLine.current)?.focus();
+      if (!focusFell() || back?.()) return;
+      (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [gateShown]);
+  }, [gateShown, lock.needsPrice]);
 
   /* ---------------------------------------------------------------- */
 
@@ -1376,7 +1385,15 @@ function AddCardsScreen({
             {/* A box takes a card with no price of its own only at its checklist's common price: set it right here. */}
             {lock.needsPrice && targetVariantId && <CommonPrice variantId={targetVariantId} title={targetTitle ?? "this set"} />}
             {lock.needsCondition && (
-              <NeonButton size="1" variant="secondary" outline className="max-sm:min-h-11" onClick={openCondition}>
+              <NeonButton
+                ref={conditionButton}
+                size="1"
+                variant="secondary"
+                outline
+                className="max-sm:min-h-11"
+                aria-describedby={gateNoteId}
+                onClick={openCondition}
+              >
                 Pick a condition
               </NeonButton>
             )}
@@ -1388,6 +1405,7 @@ function AddCardsScreen({
           <DefaultsFields
             value={shownDefaults}
             showPrice={homeKind === "box"}
+            noCommonPrice={lock.needsPrice}
             conditionRef={conditionRef}
             onChange={writeDefaults}
             onRefused={(e) => notify(writeErrorMessage(e))}
@@ -1559,7 +1577,10 @@ function AddCardsScreen({
           >
             {/* Heard here, seen in the drop zone: never in view twice. */}
             {refusalSaid ? <span className="sr-only">{held.note}</span> : held.note}
-            {gateShown && gateNews && <span className="sr-only"> {gateNews}</span>}
+          </p>
+          {/* NEO-975: a region of its own, or the status line, read whole, says it again on every later change. */}
+          <p role="status" aria-live="polite" className="sr-only">
+            {gateShown ? gateNews : ""}
           </p>
         </div>
         {run ? (
@@ -1729,6 +1750,7 @@ function DefaultsFields({
   onChange,
   onRefused,
   showPrice,
+  noCommonPrice,
   conditionRef,
 }: {
   value: RunDefaults;
@@ -1737,6 +1759,8 @@ function DefaultsFields({
   onRefused: (error: unknown) => void;
   /** A box run: the cards can carry a Min price (NEO-378). */
   showPrice: boolean;
+  /** NEO-975: the set has no common price yet, so a blank Min price falls back to none. */
+  noCommonPrice: boolean;
   conditionRef?: Ref<HTMLSelectElement>;
 }) {
   const priceHelpId = useId();
@@ -1833,7 +1857,7 @@ function DefaultsFields({
               className={FIELD}
               type="text"
               inputMode="decimal"
-              placeholder="Common price"
+              placeholder={noCommonPrice ? "Price each card" : "Common price"}
               value={priceText}
               aria-invalid={priceBad || undefined}
               aria-describedby={[priceBad ? priceErrorId : null, priceHelpId].filter(Boolean).join(" ")}
@@ -1852,7 +1876,9 @@ function DefaultsFields({
               Type a price like 1.50
             </span>
           )}
-          <span id={priceHelpId}>Leave it blank to sell at your common price.</span>
+          <span id={priceHelpId}>
+            {noCommonPrice ? "Leave it blank to price each card yourself." : "Leave it blank to sell at your common price."}
+          </span>
         </div>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">
@@ -2081,7 +2107,7 @@ function RunWorkspace({
   /** This commit's close just moved focus to the Pairing & matching heading (NEO-459). */
   focusParked: RefObject<boolean>;
   /** NEO-975: send focus to the run's own common price choices; `back` returns to the card. */
-  onPriceBar: (back: () => boolean) => void;
+  onPriceBar: (back: () => boolean, typedSince: TypedSince) => void;
 }) {
   const { notify, inform } = usePageApi();
   const doneWhyId = useId();
@@ -2242,6 +2268,7 @@ function RunWorkspace({
   const saving = useRef(new Set<string>());
 
   const fail = (e: unknown) => notify(writeErrorMessage(e));
+  const markSent = useTypedSince();
   const serials = useSerials(run._id, notify);
   const setPhotoAside = (image: IntakeImage, setAside: boolean) => {
     const label = labels.get(image.entryIndex) ?? image.originalName;
@@ -2307,6 +2334,7 @@ function RunWorkspace({
     const own = priced ? ownPriceOf(row) : undefined;
     if (into) args.homeId = into.id;
     else if (own !== undefined) args.details = { minPriceCents: own };
+    const typedSince = markSent();
     const sent = save(args)
       .then(
         // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
@@ -2323,8 +2351,9 @@ function RunWorkspace({
             // NEO-975: the run's own set. Its choices are on the note already, so no second copy of them.
             if (checklist !== undefined && checklist === run.variantId) {
               if (bulk) return void bulk.own.push(row.pairId);
-              fail(e);
-              onPriceBar(() => backToCard(row.pairId));
+              // Focus may have moved on since the press, so the line names its card.
+              notify(`${cardLabel(row.card)}: ${writeErrorMessage(e)}`);
+              onPriceBar(() => backToCard(row.pairId), typedSince);
               return;
             }
             if (bulk && row.checklistId) return void bulk.unpriced.push(row.checklistId);
@@ -2417,6 +2446,7 @@ function RunWorkspace({
   }
   const saveAll = (rows: IntakeMatchRow[]) => {
     const bulk: BulkSave | undefined = priced ? { sent: [], unpriced: [], own: [] } : undefined;
+    const typedSince = markSent();
     rows.forEach((r) => saveRow(r, undefined, undefined, bulk));
     focusTile(review.find((r) => !rows.includes(r))?.pairId ?? null, true);
     if (!bulk) return;
@@ -2425,7 +2455,7 @@ function RunWorkspace({
       const [first] = bulk.own;
       if (first) {
         notify(unpricedCardsLine(bulk.own.length));
-        onPriceBar(() => backToCard(first));
+        onPriceBar(() => backToCard(first), typedSince);
       }
       if (bulk.unpriced.length === 0) return;
       setBulkAsk((now) => ({ checklists: [...new Set([...(now?.checklists ?? []), ...bulk.unpriced])], focus: true }));
@@ -3171,6 +3201,30 @@ const REVIEW_BUTTON = 'button[aria-label^="Review "]:not(:disabled)';
 /** Focus has nowhere to be: it fell to the page with something that unmounted. */
 const focusFell = () => !document.activeElement || document.activeElement === document.body;
 
+/** NEO-975 — whether the collector has typed in a field since a write was sent. */
+type TypedSince = (field: Element) => boolean;
+
+/**
+ * NEO-975 — call the returned function as a write is sent; its answer says which
+ * fields have been typed in since, so a late refusal never takes the keyboard
+ * from one.
+ */
+function useTypedSince(): () => TypedSince {
+  const strokes = useRef(0);
+  const typedAt = useRef(new WeakMap<EventTarget, number>());
+  useEffect(() => {
+    const mark = (e: Event) => {
+      if (e.target) typedAt.current.set(e.target, ++strokes.current);
+    };
+    document.addEventListener("input", mark, true);
+    return () => document.removeEventListener("input", mark, true);
+  }, []);
+  return () => {
+    const sent = strokes.current;
+    return (field) => (typedAt.current.get(field) ?? 0) > sent;
+  };
+}
+
 /** Input types a collector types into: focus in one is theirs, never taken by an arrival. */
 const TEXT_ENTRY_TYPES = new Set([
   "text", "number", "search", "date", "datetime-local", "month", "week", "time", "email", "url", "tel", "password",
@@ -3337,7 +3391,11 @@ function CardPriceAsk({ ask, onFocused, onSet }: { ask: PriceAsk; onFocused: () 
   if (!card || priced) return null;
   return (
     <div ref={box}>
-      <ListingGateNote id={noteId} line={`Price tag first! ${ask.label} is in ${title}, which has no common price yet. Set one, or price this card, then save it again.`}>
+      <ListingGateNote
+        id={noteId}
+        label={`Price tag first, ${ask.label}`}
+        line={`Price tag first! ${ask.label} is in ${title}, which has no common price yet. Set one, or price this card, then save it again.`}
+      >
         <CommonPrice variantId={card.variant.id} title={title} />
       </ListingGateNote>
     </div>

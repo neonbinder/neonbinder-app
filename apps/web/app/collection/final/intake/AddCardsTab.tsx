@@ -292,7 +292,8 @@ export default function AddCardsTab() {
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
   const savePriced = (id: string, priceCents: number | null) => {
-    if (heldVariant && priceCents === null) return holdPress();
+    // NEO-975: a blank falls back to the Min price in Defaults.
+    if (heldVariant && (priceCents ?? setup.defaults.priceCents) === null) return holdPress();
     const item = find(id);
     sim.actions.setDetails(id, { priceCents });
     sim.actions.confirm(id);

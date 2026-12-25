@@ -438,10 +438,19 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
     expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
   });
 
-  test("NEO-975: only an intake save takes a price of the copy's own; a line item naming one is still refused", async () => {
+  // Every other public door that adds into a box. `addHave` and `addHaves` take no price; an Undo
+  // is not an add. `fileAs` and `changeVersion` are pinned beside their own fixtures.
+  test("NEO-975: only an intake save takes a price of the copy's own: a new line, a raise and a move in are still refused", async () => {
     const s = await begin();
-    await watch(s);
+    const line = await stocked(s, homeOf(s), 1);
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.strawberry2,
+      details: { quantity: 1, homeId: s.binder, minPriceCents: 500 },
+    });
+    const inBinder = (await copies(s)).find((c) => c.homeId === s.binder)!;
     for (const minPriceCents of [0, 500]) {
+      await s.t.run((ctx) => ctx.db.patch(line._id, { minPriceCents }));
+      await watch(s);
       await refused(
         s,
         s.me.mutation(api.collection.addLineItem, {
@@ -449,6 +458,16 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
           details: { quantity: 1, homeId: homeOf(s), minPriceCents },
         }),
       );
+      await refused(
+        s,
+        s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 2, minPriceCents } }),
+      );
+      await refused(s, raise(s, homeOf(s), 2));
+      await refused(
+        s,
+        s.me.mutation(api.collection.moveCopy, { copyId: inBinder._id, toHomeId: homeOf(s), minPriceCents }),
+      );
+      await refused(s, s.me.mutation(api.collection.moveCopy, { copyId: inBinder._id, toHomeId: homeOf(s) }));
     }
   });
 

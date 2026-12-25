@@ -1278,6 +1278,8 @@ const noPriceNote = () => screen.queryByRole("group", { name: "Price tag first" 
 const choice = (cents: string, title = TITLE) => screen.getByRole("button", { name: `Set the common price for ${title} to ${cents}` });
 const inStatusLine = (line: string) => (screen.getByRole("status", { name: "Add cards status" }).textContent ?? "").includes(line);
 const describedByIds = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+/** NEO-975: the note's other fix, where focus goes when a condition is what holds the photos. */
+const conditionFix = () => screen.getByRole("button", { name: "Pick a condition" });
 const addressNow = () => screen.getByRole("status", { name: "Page address" }).textContent;
 
 describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
@@ -1320,7 +1322,8 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     expect(screen.getByRole("button", { name: "Other common price for 1988 Topps Base" })).toBeTruthy();
     // Nothing waits on it: no focus move, the status line says it, and the drop zone isn't described by it.
     expect(document.activeElement).not.toBe(choice("18¢"));
-    expect(inStatusLine(gateLine)).toBe(true);
+    expect(statusTexts()).toContain(gateLine);
+    expect(inStatusLine(gateLine)).toBe(false);
     expect(describedByIds(zone())).not.toContain(note.id);
     expect(noMinPrice()).toBeNull();
     expect(screen.queryByRole("button", { name: "Set a Min price" })).toBeNull();
@@ -1390,6 +1393,41 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     expect(mocks.setCommon).not.toHaveBeenCalled();
   });
 
+  it("NEO-975: the note's news has a region of its own, there before and after it, so the status line never says it again", async () => {
+    const view = newRunIntoBox(HELD);
+    const before = screen.getAllByRole("status");
+    await pickSet();
+    const news = screen.getAllByRole("status").find((el) => el.textContent === gateLine)!;
+    expect(before).toContain(news);
+    expect(news.getAttribute("aria-live")).toBe("polite");
+    expect(news.classList.contains("sr-only")).toBe(true);
+    expect(news).not.toBe(screen.getByRole("status", { name: "Add cards status" }));
+    // A later line of the status line's carries none of it.
+    await dropOnZone([new File(["x"], "notes.txt", { type: "text/plain" })]);
+    await frames();
+    expect(inStatusLine(gateLine)).toBe(false);
+    mocks.data.gate = PRICED;
+    mocks.data.common = { v1: 0.25 };
+    view.rerender(<NewRun />);
+    await frames();
+    expect(news.isConnected).toBe(true);
+    expect(news.textContent).toBe("");
+  });
+
+  it("NEO-975: with no common price, Min price promises none", async () => {
+    newRunIntoBox(HELD);
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    expect(minPrice().placeholder).toBe("Price each card");
+    expect(document.getElementById(describedByIds(minPrice())[0])?.textContent).toBe("Leave it blank to price each card yourself.");
+    cleanup();
+    newRunIntoBox(PRICED);
+    await pickSet();
+    fireEvent.click(defaultsButton());
+    expect(minPrice().placeholder).toBe("Common price");
+    expect(document.getElementById(describedByIds(minPrice())[0])?.textContent).toBe("Leave it blank to sell at your common price.");
+  });
+
   it("Defaults is never opened by a pick; by hand, its Min price is only an optional price of its own", async () => {
     newRunIntoBox(HELD);
     await pickSet();
@@ -1397,7 +1435,7 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     fireEvent.click(defaultsButton());
     await frames();
     const help = document.getElementById(describedByIds(minPrice())[0])?.textContent;
-    expect(help).toBe("Leave it blank to sell at your common price.");
+    expect(help).toBe("Leave it blank to price each card yourself.");
     expect(screen.queryByRole("button", { name: /Save as common price|Replace .* common price/ })).toBeNull();
     // A new pick shows the note again and leaves the panel as the collector left it.
     fireEvent.click(defaultsButton());
@@ -1429,12 +1467,13 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     elsewhere.remove();
   });
 
-  it("with a condition missing too, focus does go to the first choice when it is still on the Set button", async () => {
+  it("with a condition missing too, focus does go to Pick a condition when it is still on the Set button", async () => {
     mocks.data.usualCondition = undefined;
     newRunIntoBox(HELD);
     await pickSet();
-    expect(within(screen.getByRole("group", { name: "Price and condition first" })).getByText(bothLine)).toBeTruthy();
-    expect(document.activeElement).toBe(choice("18¢"));
+    const note = within(screen.getByRole("group", { name: "Price and condition first" })).getByText(bothLine);
+    expect(document.activeElement).toBe(conditionFix());
+    expect(describedByIds(conditionFix())).toContain(note.closest("p")!.id);
     // The warning is read by the note, not a second time by the status line.
     expect(statusTexts().some((text) => text.includes(bothLine))).toBe(false);
   });
@@ -1458,6 +1497,27 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     await frames();
     expect(document.activeElement).toBe(home);
     expect(statusTexts().some((text) => text.includes("Price tag first! 1988 Topps Base has no common price yet."))).toBe(true);
+  });
+
+  it.each([
+    ["focus that fell with the price choices lands on Pick a condition", false],
+    ["a collector who moved on keeps their place", true],
+  ])("NEO-975: with a condition still missing, once the price is set %s", async (_name, movedOn) => {
+    mocks.data.usualCondition = undefined;
+    const view = newRunIntoBox(HELD);
+    await pickSet();
+    const first = choice("18¢");
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    (movedOn ? elsewhere : first).focus();
+    mocks.data.gate = PRICED;
+    mocks.data.common = { v1: 0.18 };
+    view.rerender(<NewRun />);
+    await frames();
+    expect(first.isConnected).toBe(false);
+    expect(screen.getByRole("group", { name: "Condition first" })).toBeTruthy();
+    expect(document.activeElement).toBe(movedOn ? elsewhere : conditionFix());
+    elsewhere.remove();
   });
 
   it("after the price is set, focus that fell with the note lands on the drop zone, and a collector who moved on keeps theirs", async () => {
@@ -1583,7 +1643,7 @@ describe("RealAddCardsTab holds dropped photos until the run is ready (NEO-452)"
     return event.defaultPrevented;
   };
 
-  it("a pick that leaves them waiting on a condition, with no price either, mutes the tray while focus goes to the choices, then unmutes it", async () => {
+  it("a pick that leaves them waiting on a condition, with no price either, mutes the tray while focus goes to the note, then unmutes it", async () => {
     mocks.data.usualCondition = undefined;
     newRunIntoBox(HELD);
     await dropOnZone([photoOf("a.jpg")]);
@@ -1598,7 +1658,7 @@ describe("RealAddCardsTab holds dropped photos until the run is ready (NEO-452)"
     watch.disconnect();
     expect(heard.length).toBeGreaterThan(0);
     expect(heard.every((h) => h.startsWith("off: "))).toBe(true);
-    expect(document.activeElement).toBe(choice("18¢"));
+    expect(document.activeElement).toBe(conditionFix());
     expect(region.getAttribute("aria-live")).toBe("polite");
     expect(region.textContent).toBe("1 photo waiting on a condition.");
   });
@@ -4699,6 +4759,8 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         await waitFor(() => expect(notify).toHaveBeenCalledWith(COMMON_LINE));
         const line = "Price tag first! #47 Le'Veon Bell is in 1989 Topps Base, which has no common price yet. Set one, or price this card, then save it again.";
         expect(await screen.findByText(line)).toBeTruthy();
+        // NEO-975: named for its card, so it is never confused with the run's own note.
+        expect(screen.getByRole("group", { name: "Price tag first, #47 Le'Veon Bell" }).textContent).toContain(line);
         const choice = screen.getByRole("button", { name: "Set the common price for 1989 Topps Base to 25¢" });
         await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set the common price for 1989 Topps Base to 18¢" })));
         await expectAccessibleInBothModes(container, { label: "Intake, a refused save offers the card's common price", rerender: () => rerender(<Tab runId={runId} />) });
@@ -4756,6 +4818,8 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
     describe("a price of the card's own instead of the common price (NEO-975)", () => {
       const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
       const INTAKE_LINE = "Set a common price for this checklist, or price this card, first.";
+      /** The run's own set refused: the line names its card, since focus may have moved on. */
+      const NAMED_LINE = `${CARD}: ${INTAKE_LINE}`;
       /** The server's refusal of an intake save, naming the checklist that has no price. */
       const refusal = () =>
         Object.assign(new Error(INTAKE_LINE), { data: { code: "COMMON_PRICE_NEEDED", message: INTAKE_LINE, variantId: "v1" } });
@@ -4817,7 +4881,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         const { runId, rerender } = boxWithMin(undefined);
         save().mockImplementationOnce(() => new Promise((_resolve, reject) => setTimeout(() => reject(refusal()), 50)));
         fireEvent.click(yes());
-        await waitFor(() => expect(notify).toHaveBeenCalledWith(INTAKE_LINE));
+        await waitFor(() => expect(notify).toHaveBeenCalledWith(NAMED_LINE));
         await waitFor(() => expect(document.activeElement).toBe(barChoice()));
         expect(notify).toHaveBeenCalledTimes(1);
         // One set of choices: the bar's.
@@ -4850,6 +4914,170 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 200 } });
         expect(notify.mock.calls).toEqual([["2 cards need a price first. Set a common price, or price each one."]]);
         expect(mocks.setCommon).not.toHaveBeenCalled();
+      });
+
+      /** A save whose answer the test gives when it likes. */
+      const heldSave = () => {
+        let refuse!: () => void;
+        save().mockImplementationOnce(() => new Promise((_resolve, reject) => (refuse = () => reject(refusal()))));
+        return async () => {
+          await act(async () => refuse());
+          await frames();
+        };
+      };
+
+      it("a refusal of the drawer's Save this card names the card and goes to the bar", async () => {
+        boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        await act(async () => {
+          fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save this card" }));
+        });
+        await frames();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await refuse();
+        expect(notify.mock.calls).toEqual([[NAMED_LINE]]);
+        expect(document.activeElement).toBe(barChoice());
+      });
+
+      it("an open dialog keeps the keyboard when a save is refused", async () => {
+        boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(yes());
+        await frames();
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        const inDialog = within(screen.getByRole("dialog")).getByRole("button", { name: "Save this card" });
+        act(() => inDialog.focus());
+        await refuse();
+        expect(notify).toHaveBeenCalledWith(NAMED_LINE);
+        expect(document.activeElement).toBe(inDialog);
+      });
+
+      it("the refused card's tile gone before the price is set: focus lands on the drop zone", async () => {
+        const { runId, rerender } = boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(yes());
+        await frames();
+        await refuse();
+        expect(document.activeElement).toBe(barChoice());
+        mocks.data.matches = [];
+        rerender(<Tab runId={runId} />);
+        await frames();
+        expect(screen.queryByRole("button", { name: `Save ${CARD}` })).toBeNull();
+        mocks.data.gate = PRICED;
+        mocks.data.common = { v1: 0.18 };
+        rerender(<Tab runId={runId} />);
+        await frames();
+        expect(document.activeElement).toBe(zone());
+      });
+
+      it("with a condition missing too: the price set after a refusal goes back to the card first", async () => {
+        mocks.data.usualCondition = undefined;
+        const { runId, rerender } = boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(yes());
+        await frames();
+        await refuse();
+        const note = screen.getByRole("group", { name: "Price and condition first" });
+        expect(document.activeElement).toBe(within(note).getByRole("button", { name: `Set the common price for ${TITLE} to 18¢` }));
+        mocks.data.gate = PRICED;
+        mocks.data.common = { v1: 0.18 };
+        rerender(<Tab runId={runId} />);
+        await frames();
+        expect(screen.getByRole("group", { name: "Condition first" })).toBeTruthy();
+        expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Count" }));
+      });
+
+      /** Two cards of the run's set waiting in Needs you. */
+      const twoWaiting = () => {
+        const runId = freshRunId();
+        setRun(runId, { images: [photo(0), photo(1), photo(2), photo(3)], homeKind: "box" });
+        mocks.data.pairs = [
+          { frontIndex: 0, backIndex: 1 },
+          { frontIndex: 2, backIndex: 3 },
+        ];
+        const card = { _id: "card2", cardNumber: "48", cardName: "Antonio Brown" };
+        mocks.data.matches = [reviewRow(), reviewRow({ _id: "match2", pairId: "pair2", frontIndex: 2, backIndex: 3, cardId: "card2", card })];
+        render(<Tab runId={runId} />);
+        return screen.getByRole<HTMLInputElement>("textbox", { name: "Price, #48 Antonio Brown" });
+      };
+
+      it.each([
+        ["typed in since the save went keeps the keyboard", "after"],
+        ["only focused gives it up", "never"],
+        ["typed in before the save went gives it up", "before"],
+      ])("a late refusal: another card's price field %s", async (_name, typed) => {
+        const other = twoWaiting();
+        const refuse = heldSave();
+        if (typed === "before") fireEvent.input(other, { target: { value: "2" } });
+        fireEvent.click(yes());
+        await frames();
+        act(() => other.focus());
+        if (typed === "after") fireEvent.input(other, { target: { value: "1" } });
+        await refuse();
+        expect(notify).toHaveBeenCalledWith(NAMED_LINE);
+        expect(document.activeElement).toBe(typed === "after" ? other : barChoice());
+        if (typed === "after") {
+          // Never left, so the half-typed price was not kept.
+          expect(other.value).toBe("1");
+          expect(setPrice()).not.toHaveBeenCalled();
+        }
+      });
+
+      it("a bulk save's late refusal leaves a price being typed alone too", async () => {
+        const other = twoWaiting();
+        const answers: (() => void)[] = [];
+        save().mockImplementation(() => new Promise((_resolve, reject) => answers.push(() => reject(refusal()))));
+        fireEvent.click(screen.getByRole("button", { name: "Save 2 matched" }));
+        await frames();
+        act(() => other.focus());
+        fireEvent.input(other, { target: { value: "1" } });
+        await act(async () => answers.forEach((answer) => answer()));
+        await frames();
+        expect(notify.mock.calls).toEqual([["2 cards need a price first. Set a common price, or price each one."]]);
+        expect(document.activeElement).toBe(other);
+      });
+
+      it("a kept price gives way to the row once the write lands", async () => {
+        const { runId, rerender } = boxWithMin(undefined);
+        await typeThen("3", () => document.body);
+        expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 300 });
+        mocks.data.matches = [reviewRow({ minPriceCents: 500 })];
+        rerender(<Tab runId={runId} />);
+        expect(priceField()?.value).toBe("5.00");
+        await act(async () => {
+          fireEvent.click(yes());
+        });
+        expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 500 } });
+      });
+
+      it("a price whose write was refused still rides on the save", async () => {
+        const { runId } = boxWithMin(undefined);
+        setPrice().mockRejectedValueOnce(new Error("Nope."));
+        await typeThen("3", yes);
+        expect(notify).toHaveBeenCalledWith("Nope.");
+        await act(async () => {
+          fireEvent.click(yes());
+        });
+        expect(save()).toHaveBeenLastCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 300 } });
+      });
+
+      it("a card of another checklist, refused then priced on its tile and saved, clears its note", async () => {
+        mocks.data.cards = { card1: { _id: "card1", set: { season: "1989", name: "Topps" }, variant: { id: "v9", kind: "base", name: "Base" } } };
+        const { runId } = boxWithMin(undefined);
+        save().mockRejectedValueOnce(
+          Object.assign(new Error(INTAKE_LINE), { data: { code: "COMMON_PRICE_NEEDED", message: INTAKE_LINE, variantId: "v9" } }),
+        );
+        await act(async () => {
+          fireEvent.click(yes());
+        });
+        const ask = { name: `Price tag first, ${CARD}` };
+        expect(screen.getByRole("group", ask)).toBeTruthy();
+        // Another checklist's refusal names no card in the line: the note does.
+        expect(notify.mock.calls).toEqual([[INTAKE_LINE]]);
+        await typeThen("3", yes);
+        expect(save()).toHaveBeenLastCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 300 } });
+        expect(screen.queryByRole("group", ask)).toBeNull();
       });
     });
   });
@@ -5540,7 +5768,7 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Drill to the next" }));
     };
 
-    it("a live commit leaves the choices unfocused until the panel folds, and Defaults stays shut throughout", async () => {
+    it("a live commit leaves the note unfocused until the panel folds, and Defaults stays shut throughout", async () => {
       // A missing condition as well: a missing price alone takes no focus (NEO-975).
       mocks.data.usualCondition = undefined;
       openNew();
@@ -5553,7 +5781,7 @@ describe("RealAddCardsTab set pick settles live (NEO-781)", () => {
       });
       await frames();
       expect(noMinPrice()).toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢` }));
+      expect(document.activeElement).toBe(conditionFix());
     });
 
     it("a fold that changed nothing does not open Defaults", async () => {
