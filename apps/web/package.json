@@ -105,7 +105,7 @@
     "pngjs": "7.0.0",
     "tailwindcss": "^4.1.11",
     "typescript": "^6.0.3",
-    "vite": "^8.3.5",
+    "vite": "^8.4.6",
     "vite-plugin-mkcert": "^2.1.0",
     "vitest": "^5.0.3"
   },
