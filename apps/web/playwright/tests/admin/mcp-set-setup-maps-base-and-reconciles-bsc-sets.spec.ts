@@ -52,7 +52,6 @@
 // ("Set up this set" is gone once a run exists): rerun with --fresh. It writes the set's checklist,
 // the Base's set-listing link and BASE CARDS, and the insert `Relics Orange`; nothing removes them,
 // the next seed is the cleanup. No card is written.
-import type { APIRequestContext } from "@playwright/test";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { type Json, MCP_BUDGET, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
@@ -125,10 +124,9 @@ const sorted = (list: readonly string[]) => [...list].sort();
 test(
   "MCP — an admin's API key maps a BuySportsCards-linked set's Base and reconciles its BSC inserts and parallels by handle, with no marketplace id in any answer, and Map Base and Reconcile Inserts show it (NEO-941)",
   { tag: ["@admin"] },
-  async ({ page, signIn, playwright, env }) => {
+  async ({ page, signIn, env }) => {
     const keyName = `mbk${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
-    let api: APIRequestContext | undefined;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -146,8 +144,7 @@ test(
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
       const key = await createApiKey(page, keyName);
       keyLive = true;
-      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
-      const client = mcpClient(api, key);
+      const client = mcpClient(await mcpSiteUrl(page), key);
       await client.initialize();
 
       /** Every answer the client reads, checked for a marketplace id (B4). */
@@ -350,7 +347,6 @@ test(
       await revokeApiKey(page, keyName);
       keyLive = false;
     } finally {
-      await api?.dispose();
       if (keyLive) {
         await page.goto("/profile/api-keys").catch(() => {});
         await revokeApiKey(page, keyName).catch(() => {});

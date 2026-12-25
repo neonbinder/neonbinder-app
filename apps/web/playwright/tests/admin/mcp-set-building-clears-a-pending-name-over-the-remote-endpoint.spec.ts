@@ -24,7 +24,7 @@
 // result is checked whole for the fields the client acts on (key, status, dryRun).
 //
 // DESKTOP ONLY (project-scope.mjs): the endpoint has no screen of its own; it is driven through
-// Playwright's request API, and the screens read here (the walk, the drawer, API Keys) are covered
+// Node's `fetch`, and the screens read here (the walk, the drawer, API Keys) are covered
 // on the phone by their own specs.
 //
 // SECRET (GUIDE hard rule 7): the key is revealed once inside `createApiKey`, which blanks the page
@@ -43,7 +43,6 @@
 // NOT PROVED HERE (convex/mcp/*.test.ts are the proof): OAuth access tokens and their audience,
 // scope narrowing and the 403 `insufficient_scope` answer, rate limits, a non-admin's empty tool
 // list, batch refusal, the 405s, and every other tool.
-import type { APIRequestContext } from "@playwright/test";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { anyPlayerChip, cardTitle, closeCardDrawer, openCardDrawer, playerChip } from "../../support/also-pictured";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
@@ -69,14 +68,13 @@ type AnswerResult = { key: string; status: string; cards: { applied: number }; t
 test(
   "MCP — an admin's API key reads the set-builder skill and clears a set's pending player name over the remote endpoint, previewed first, and the card shows the player linked (NEO-928)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env, playwright }) => {
+  async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
     const SPORT = `mcp${T}`;
     const SET = `mcs${T}`;
     const NAME = `Mia Mcp${T}`;
     const keyName = `mcp${T}`;
     let keyLive = false;
-    let api: APIRequestContext | undefined;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -119,8 +117,7 @@ test(
       keyLive = true;
 
       // The endpoint lives on the deployment's site host (support/mcp-client.ts: post, rpc, call).
-      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
-      const client = mcpClient(api, key);
+      const client = mcpClient(await mcpSiteUrl(page), key);
       const unauthorized = async (why: string) => {
         const res = await client.post(
           { jsonrpc: "2.0", id: client.nextId(), method: "initialize", params: MCP_INIT_PARAMS },
@@ -206,7 +203,6 @@ test(
       await revokeApiKey(page, keyName);
       keyLive = false;
     } finally {
-      await api?.dispose();
       if (keyLive) {
         // The body failed after making the key: revoke it here (it would expire in a day anyway).
         await page.goto("/profile/api-keys").catch(() => {});

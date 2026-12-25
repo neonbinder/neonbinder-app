@@ -62,7 +62,6 @@
 // `set_build` COMMITS 19 cards. Hockey's catalogue players are NHL-only, so no name links and the
 // row is left to tidy, which this spec does not walk. Nothing removes what it writes: the next seed
 // is its cleanup.
-import type { APIRequestContext } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
@@ -105,11 +104,10 @@ const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, s
 test(
   "MCP — an admin's API key answers Match Cards on a parked Set Up row over the remote endpoint: questions, a preview that saves nothing, a confirm that builds the row with the chosen number and the kept checklist card (NEO-942)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env, playwright, isMobile }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const ONLY = `mcc${env.ATTEMPT_TOKEN}`;
     const keyName = `mcc${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
-    let api: APIRequestContext | undefined;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -194,8 +192,7 @@ test(
       const key = await createApiKey(page, keyName);
       keyLive = true;
 
-      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
-      const client = mcpClient(api, key);
+      const client = mcpClient(await mcpSiteUrl(page), key);
       await client.initialize();
       expect(await client.toolNames()).toEqual(
         expect.arrayContaining(["set_setup", "set_build", "match_cards_questions", "match_cards_preview", "match_cards_confirm"]),
@@ -378,7 +375,6 @@ test(
       await search.fill(ONLY);
       await expect(page.getByRole("button", { name: `Edit card ${ONLY_NUMBER}, ${ONLY}`, exact: true })).toBeVisible();
     } finally {
-      await api?.dispose();
       if (keyLive) {
         // The body failed after making the key: revoke it here (it would expire in a day anyway).
         await page.goto("/profile/api-keys").catch(() => {});
