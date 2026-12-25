@@ -22,6 +22,7 @@ import { boundShipments, carrierFromCode, readTrackingNumber, type SaleShipment 
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
 import { tagMeaningOf, type AttributeTagEntry } from "./attributeTags";
 import { parseCardThickness } from "../features/deriveCardFeatures";
@@ -166,7 +167,10 @@ export interface EbayTarget {
   quantity: number;
   /** Highest floor among the folded copies, raised to eBay's minimum; null = no floor at all. */
   priceCents: number | null;
-  /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they are the listing's. With
+   * none, the oldest lender's (`listingPhotoLender`, NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
 }
 
@@ -201,8 +205,10 @@ export interface EbayHold {
  * bucket). Quantity is the sum; price is the highest floor
  * (`listingFloorCents`, the add gate's rule) raised to `EBAY_MIN_PRICE_CENTS`.
  * A group with no floor is held back `noPrice`, a copy with no condition
- * `noCondition`, a group where no copy has a photo `noPhoto` (eBay needs a
- * picture; NEO-427: any copy in the group can supply it). Targets come back for held groups too (`held`), so the
+ * `noCondition`, a group with no photo to show `noPhoto` (eBay needs a
+ * picture; NEO-427: any copy in the group can supply it; NEO-973: failing
+ * that, a raw copy of the card outside the listed boxes in the same bucket
+ * lends its own). Targets come back for held groups too (`held`), so the
  * drain can leave a live listing alone rather than read the hold as zero.
  */
 export function foldEbayTargets(input: {
@@ -218,8 +224,17 @@ export function foldEbayTargets(input: {
     holds.push(h);
   };
   const groups = new Map<string, { cardId: Id<"cardChecklist">; code: EbayConditionCode; copies: EbayListingCopy[] }>();
+  // NEO-973: copies outside the listed boxes, by the same key: photos only.
+  const lenders = new Map<string, EbayListingCopy[]>();
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue;
+    if (!copy.homeIsBox) {
+      if (!canLendPhoto(copy)) continue;
+      const key = `${copy.cardId}|${ebayBucketOf(copy.condition)}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     if (copy.graded) {
       hold({ cardId: copy.cardId, reason: "graded" });
@@ -251,7 +266,7 @@ export function foldEbayTargets(input: {
       sku: buildEbaySku(cardId, code),
       quantity,
       priceCents: floor === null ? null : Math.max(floor, EBAY_MIN_PRICE_CENTS),
-      photoCopyId: sorted.find((c) => c.hasPhotos)?.copyId ?? null,
+      photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${code}`)),
     });
   }
   return { targets, holds };

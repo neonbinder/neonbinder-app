@@ -1675,3 +1675,37 @@ describe("MySlabs drain: NB's own words", () => {
     }
   });
 });
+
+// NEO-973 — the photos stay with the binder line when copies move to a box, so
+// the boxed ones use them; take the binder line away and the slab is held.
+describe("MySlabs drain: boxed copies use a binder copy's photos (NEO-973)", () => {
+  test("3 with photos in a binder, 2 moved to a box: one slab with those photos; without the binder line, held not taken down", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    const stack = await addWithPhoto(s, card, { homeId: binder, condition: "Near Mint", minPriceCents: 2500, quantity: 3 });
+    await addedWithPrice(s.t, OWNER, [card], () =>
+      s.me.mutation(api.collection.moveCopy, { copyId: stack.copyId as Id<"collectionCopies">, toHomeId: s.box, quantity: 2 }),
+    );
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+    expect(myslabs.callsTo("POST", "/slabs")).toHaveLength(1);
+    expect(myslabs.bySku(skuOf(card, "R-A"))?.body.slab_image_1).toBe(
+      `https://example.convex.site/copy-photo/${stack.token}/image`,
+    );
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+
+    myslabs.calls = [];
+    await s.me.mutation(api.collection.removeCopy, { copyId: stack.copyId as Id<"collectionCopies"> });
+    expect(await outbox(s)).toHaveLength(1);
+
+    await drain(s);
+
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
+  });
+});

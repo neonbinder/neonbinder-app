@@ -15,7 +15,11 @@
  * by the order poll included) for the cards whose copy lived in a box before
  * or after the write, from `copyPhotos` when a copy in a LISTED box changes
  * its photos, and from `listingSync` when a collector starts listing,
- * presses Sync, or flips a box's listed setting. Two copy writers skip
+ * presses Sync, or flips a box's listed setting. NEO-973: a copy outside the
+ * listed boxes can lend its photos to a boxed copy of the same card
+ * (`lib/listingPhotoLender`), so `copyPhotos` and the copy writers also queue
+ * a card when such a lender changes and reaches a boxed copy with no photo
+ * (`copyPhotos.cardsALenderReaches`). Two copy writers skip
  * `applyCopyChanges` and call in here themselves: an operator's card move
  * (`setShapeMove`, through `enqueueMovedListingCards`) and the condition
  * backfill (`backfillCopyCondition`, through `queueOwnerCards`). It is cheap

@@ -38,6 +38,7 @@ import {
 } from "./bscConditions";
 import { bscDollarsToCents, centsToBscDollars, checkBscPrice } from "./bscMoney";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { buildListingSku } from "./listingSku";
 
@@ -83,7 +84,7 @@ export interface ListingProblem {
 
 // ── Step 1: fold copies into targets ───────────────────────────────────────
 
-/** A copy as the fold reads it. `homeIsBox` false = a binder copy, never for sale. */
+/** A copy as the fold reads it. `homeIsBox` false = a binder copy, never for sale (it may lend photos). */
 export interface ListingCopy extends AgedCopy {
   copyId: Id<"collectionCopies">;
   homeId: Id<"collectionContainers">;
@@ -110,7 +111,10 @@ export interface BscTarget {
   sku: string;
   /** The oldest copy folded in: its box is the SKU's. */
   oldestCopyId: Id<"collectionCopies">;
-  /** The oldest copy folded in that has photos: they list. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they list. With none, the
+   * oldest lender's (`listingPhotoLender`, NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
 }
 
@@ -129,8 +133,19 @@ export function foldBscTargets(input: FoldBscTargetsInput): {
   const problems = new ProblemList();
   const groups = new Map<string, { cardId: Id<"cardChecklist">; bscCondition: BscRawCondition; copies: ListingCopy[] }>();
 
+  // NEO-973: catalog copies outside the listed boxes, by the same key: photos only.
+  const lenders = new Map<string, ListingCopy[]>();
+
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue; // a binder copy is never for sale
+    if (!copy.homeIsBox) {
+      // A binder copy is never for sale.
+      if (copy.card.kind !== "catalog" || input.era === null || !canLendPhoto(copy)) continue;
+      const key = `${copy.card.id}|${bscConditionFor(copy.condition, input.era)}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     if (copy.card.kind === "private") {
       problems.add({ reason: "private_card", cardId: copy.card.id });
@@ -175,7 +190,7 @@ export function foldBscTargets(input: FoldBscTargetsInput): {
       priceCents,
       sku: buildListingSku({ cardId, bscCondition, boxId: oldest.homeId }),
       oldestCopyId: oldest.copyId,
-      photoCopyId: sorted.find((c) => c.hasPhotos)?.copyId ?? null,
+      photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${bscCondition}`)),
     });
   }
   return { targets, problems: problems.list() };

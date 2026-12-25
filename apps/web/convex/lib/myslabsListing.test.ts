@@ -269,6 +269,45 @@ describe("the fold: one listing per (card, key)", () => {
     expect(some.ready[0].photoCopyId).toBe(second.copyId);
   });
 
+  // NEO-973: the lender supplies the photos and nothing else.
+  const boxedBare = () => copy({ hasPhotos: false, quantity: 2 });
+  const lender = (over: Partial<MyslabsListingCopy> = {}) =>
+    copy({ homeIsBox: false, hasPhotos: true, creationTime: 1, minPriceCents: 999_999, ...over });
+
+  test("boxed copies with no photo use a binder copy's, and nothing else of it", () => {
+    const boxed = boxedBare();
+    const binder = lender({ quantity: 7 });
+    const without = fold([boxed]);
+    const withLender = fold([boxed, binder]);
+    const { held: _held, ...bare } = without.targets[0];
+    expect(withLender.targets).toEqual([{ ...bare, photoCopyId: binder.copyId }]);
+    expect(withLender.ready).toEqual(withLender.targets);
+    expect(withLender.holds).toEqual([]);
+    expect(withLender.targets[0]).toMatchObject({ count: 2, priceCents: 2500 });
+  });
+
+  test("a lender needs the same condition letter, raw, with a condition", () => {
+    const photoOf = (over: Partial<MyslabsListingCopy>) =>
+      fold([boxedBare(), lender(over)]).targets[0].photoCopyId;
+    expect(photoOf({ condition: "Mint" })).not.toBeNull();
+    expect(photoOf({ condition: "Excellent" })).toBeNull();
+    expect(photoOf({ condition: undefined })).toBeNull();
+    expect(photoOf({ graded: true, grading: { grader: "PSA", grade: "9" } })).toBeNull();
+    expect(photoOf({ cardId: card(2) })).toBeNull();
+  });
+
+  test("two lenders: the oldest supplies them", () => {
+    const newer = lender({ creationTime: 9_000_000_000 });
+    const older = lender({ creationTime: 1_000 });
+    expect(fold([boxedBare(), newer, older]).targets[0].photoCopyId).toBe(older.copyId);
+  });
+
+  test("a slab never borrows a photo", () => {
+    const slab = copy({ graded: true, grading: { grader: "PSA", grade: "9" }, hasPhotos: false, condition: undefined });
+    const f = fold([slab, lender(), lender({ graded: true, grading: { grader: "PSA", grade: "9" }, condition: undefined })]);
+    expect(f.targets.map((t) => [t.photoCopyId, t.held])).toEqual([[null, "noPhoto"]]);
+  });
+
   test("copies outside a listed box and zero quantities are not stock", () => {
     const f = fold([copy({ homeIsBox: false }), copy({ quantity: 0 })]);
     expect(f.targets).toEqual([]);

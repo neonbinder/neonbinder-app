@@ -20,6 +20,7 @@ import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
 
@@ -217,7 +218,11 @@ export interface MyslabsTarget {
    * takes the common price (Jason, Q1). Null = none (held `noPrice`, never reported).
    */
   priceCents: number | null;
-  /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they are the listing's. With
+   * none, a raw target takes the oldest lender's (`listingPhotoLender`,
+   * NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
   held?: MyslabsTargetHold;
 }
@@ -256,6 +261,8 @@ export interface MyslabsHold {
  * grader, grade, cert). A group is held back when it has no price of its own
  * (`noPrice`; a slab never takes the common price), a price under the owner's
  * minimum (`belowMinimum`, counted once per card), or no photo (`noPhoto`).
+ * NEO-973: a raw group with none borrows from a raw copy of the card outside
+ * the listed boxes with the same condition letter; a slab never borrows.
  * Held targets come back too (`targets`), so the drain leaves a live listing
  * alone rather than read a hold as zero; `ready` is what may be sent. A
  * `noPrice` target produces no entry in `holds`: it is NB's decision not to
@@ -279,8 +286,20 @@ export function foldMyslabsTargets(input: {
     string,
     { cardId: Id<"cardChecklist">; listingKey: string; target: MyslabsListingTarget; sku: string; copies: MyslabsListingCopy[] }
   >();
+  // NEO-973: raw copies outside the listed boxes, by the same key: photos only.
+  // A raw key never equals a graded one, so no slab finds a lender.
+  const lenders = new Map<string, MyslabsListingCopy[]>();
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue;
+    if (!copy.homeIsBox) {
+      if (!canLendPhoto(copy)) continue;
+      const lentKey = myslabsListingKey({ kind: "raw", condition: myslabsConditionOf(copy.condition) });
+      if (lentKey === null) continue;
+      const key = `${copy.cardId}|${lentKey}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     let target: MyslabsListingTarget;
     if (copy.graded) {
@@ -330,7 +349,7 @@ export function foldMyslabsTargets(input: {
       const p = c.minPriceCents ?? null;
       if (p !== null && (price === null || p > price)) price = p;
     }
-    const photoCopyId = sorted.find((c) => c.hasPhotos)?.copyId ?? null;
+    const photoCopyId = pickPhotoCopy(sorted, lenders.get(`${cardId}|${listingKey}`));
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (price === null) {
       // NB's own decision not to list a common (MySlabs never takes the common

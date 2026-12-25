@@ -128,12 +128,58 @@ describe("foldBscTargets (NEO-370)", () => {
     expect([...byCondition.values()].filter((id) => id !== null)).toEqual([good.copyId]);
   });
 
-  test("a zero-quantity or binder copy with photos never supplies them", () => {
+  test("a boxed photo wins over an older binder copy; a zero-quantity copy never supplies one", () => {
     const empty = copy({ creationTime: 0, quantity: 0, hasPhotos: true });
     const binder = copy({ creationTime: 1, homeIsBox: false, hasPhotos: true });
     const live = copy({ creationTime: 9_000_000_000, hasPhotos: true });
     const { targets } = foldBscTargets({ copies: [empty, binder, live], era: "modern", commonPriceCents: 40 });
     expect(targets[0].photoCopyId).toBe(live.copyId);
+  });
+
+  // NEO-973: the lender supplies the photos and nothing else.
+  test("boxed copies with no photo use a binder copy's; quantity, price, SKU and oldest copy stay the box's", () => {
+    const boxed = copy({ quantity: 2, minPriceCents: 500 });
+    const binder = copy({ boxN: 9, homeIsBox: false, hasPhotos: true, creationTime: 1, quantity: 7, minPriceCents: 9999 });
+    const without = foldBscTargets({ copies: [boxed], era: "modern", commonPriceCents: 40 });
+    const withLender = foldBscTargets({ copies: [boxed, binder], era: "modern", commonPriceCents: 40 });
+    expect(withLender.targets).toEqual([{ ...without.targets[0], photoCopyId: binder.copyId }]);
+    expect(withLender.targets[0]).toMatchObject({ quantity: 2, priceCents: 500, oldestCopyId: boxed.copyId });
+    expect(withLender.problems).toEqual(without.problems);
+  });
+
+  test("the lender needs the same BSC condition for the era: modern folds Mint into near mint, vintage doesn't", () => {
+    const boxed = copy({ condition: "Near Mint" });
+    const mint = copy({ condition: "Mint", homeIsBox: false, hasPhotos: true });
+    const photoOf = (era: "modern" | "vintage") =>
+      foldBscTargets({ copies: [boxed, mint], era, commonPriceCents: 40 }).targets[0].photoCopyId;
+    expect(photoOf("modern")).toBe(mint.copyId);
+    expect(photoOf("vintage")).toBeNull();
+  });
+
+  test("another condition, a slab, a copy with no condition, another card and a private card don't lend", () => {
+    const boxed = copy();
+    for (const over of [
+      { condition: "Excellent" as const },
+      { graded: true },
+      { condition: undefined },
+      { cardN: 2 },
+      { card: { kind: "private" as const, id: privateCard(1) } },
+    ]) {
+      const { targets, problems } = foldBscTargets({
+        copies: [boxed, copy({ homeIsBox: false, hasPhotos: true, ...over })],
+        era: "modern",
+        commonPriceCents: 40,
+      });
+      expect(targets.map((t) => t.photoCopyId)).toEqual([null]);
+      expect(problems).toEqual([]);
+    }
+  });
+
+  test("two lenders: the oldest supplies them", () => {
+    const newer = copy({ homeIsBox: false, hasPhotos: true, creationTime: 9_000_000_000 });
+    const older = copy({ homeIsBox: false, hasPhotos: true, creationTime: 1_000 });
+    const { targets } = foldBscTargets({ copies: [copy(), newer, older], era: "modern", commonPriceCents: 40 });
+    expect(targets[0].photoCopyId).toBe(older.copyId);
   });
 
   test("two photo copies on one age day: the earlier created supplies them, then the lower id", () => {

@@ -91,7 +91,13 @@ import {
   setRefValidator,
 } from "./lib/catalogView";
 import { MAX_SET_VARIANTS, hiddenAsEmpty, walkSetVariants } from "./collectionCatalog";
-import { detachPhotos, reattachPhotos } from "./copyPhotos";
+import {
+  cardsALenderReaches,
+  detachPhotos,
+  lendingCondition,
+  reattachPhotos,
+  type PhotoLender,
+} from "./copyPhotos";
 import { referenceEnded, syncMatchReference } from "./matchReferences";
 import {
   collectionCopyConditionValidator,
@@ -974,7 +980,8 @@ async function collectionLinesOf(
  *   3. the building-set `cards` (the same gained/lost cards, by set),
  *   4. NEO-815: a box's section rows (`moveSections`),
  *   5. NEO-370: the listing outbox, for every card a write touched in a box
- *      (`enqueueListingCards`).
+ *      (`enqueueListingCards`), and NEO-973: for a card whose photographed
+ *      line left a binder while boxed copies could be showing its photos.
  *
  * A card's collection presence before the write is its collection lines now
  * minus the net collection lines the changes added, so a card is read only
@@ -1049,15 +1056,35 @@ export async function applyCopyChanges(
   // through here too, which is how it reaches the others). Any box, listed
   // or in-person: the drain reads the whole variant and counts only the
   // listed boxes, so a move from one to the other is pushed as a 0 or a
-  // count. Binder-only writes queue nothing; an owner who lists nowhere
-  // costs one read.
+  // count. Binder-only writes queue nothing, except NEO-973: a photographed
+  // line that leaves a binder (deleted, sold, filed onto another card) queues
+  // its card when a boxed copy could have been showing its photos. A move
+  // between binders changes nothing. An owner who lists nowhere costs one read.
   const forSale: CopyCardId[] = [];
+  const lendersGone: PhotoLender[] = [];
   for (const change of changes) {
     const wasBoxed = change.before !== null && (await sides.is(change.before.homeId, "inventory"));
     const isBoxed = change.after !== null && (await sides.is(change.after.homeId, "inventory"));
     if (wasBoxed || isBoxed) forSale.push(change.cardId);
+    else if (change.after === null && change.photographedCondition !== undefined) {
+      lendersGone.push({ cardId: change.cardId, condition: change.photographedCondition });
+    }
   }
+  forSale.push(...(await cardsALenderReaches(ctx, ownerId, lendersGone)));
   await enqueueListingCards(ctx, { ownerId, cardIds: forSale });
+}
+
+/**
+ * NEO-973: queue the cards where one of these lenders reaches a listing
+ * (`copyPhotos.cardsALenderReaches`). No photo refresh: nothing was
+ * re-shot, the listing only picks its photos again.
+ */
+export async function queueLentPhotos(
+  ctx: MutationCtx,
+  ownerId: string,
+  lenders: readonly PhotoLender[],
+): Promise<void> {
+  await enqueueListingCards(ctx, { ownerId, cardIds: await cardsALenderReaches(ctx, ownerId, lenders) });
 }
 
 /**
@@ -1317,20 +1344,24 @@ export type CountChange = {
   after: Counted | null;
   /** NEO-939 — the line, when it has photos: its reference scan may need to follow. */
   photographedCopyId?: Id<"collectionCopies">;
+  /** NEO-973 — that line's `lendingCondition`, when it has one: boxed copies may show its photos. */
+  photographedCondition?: PhotoLender["condition"];
 };
 
 /** A `CountChange` for one of `row`'s writes. */
 export function changeOf(
-  row: Pick<CopyRow, "cardId" | "setId"> & Partial<Pick<CopyRow, "_id" | "hasPhotos">>,
+  row: Pick<CopyRow, "cardId" | "setId"> & Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading">>,
   before: Counted | null,
   after: Counted | null,
 ): CountChange {
+  const condition = row.hasPhotos ? lendingCondition(row) : undefined;
   return {
     cardId: row.cardId,
     setId: row.setId,
     before,
     after,
     ...(row.hasPhotos && row._id ? { photographedCopyId: row._id } : {}),
+    ...(condition !== undefined ? { photographedCondition: condition } : {}),
   };
 }
 
@@ -2776,6 +2807,18 @@ export const updateCopy = mutation({
         counted({ ...row, quantity: cleaned.quantity, upForTrade: cleaned.upForTrade, slot: cleaned.slot }),
       ),
     ]);
+    // NEO-973: a photographed binder line whose condition or grading changed
+    // may stop lending to one group of boxed copies and start on another. A
+    // boxed line is queued above already.
+    const was = lendingCondition(row);
+    const is = lendingCondition(cleaned);
+    if (row.hasPhotos && home && home.kind !== "box" && was !== is) {
+      await queueLentPhotos(
+        ctx,
+        ownerId,
+        [was, is].flatMap((condition) => (condition ? [{ cardId: row.cardId, condition }] : [])),
+      );
+    }
     return { previous };
   },
 });
@@ -2868,10 +2911,16 @@ export const restoreCopy = mutation({
       homeId: home._id,
       lastUpdated: Date.now(),
     });
-    if (args.photoIds) await reattachPhotos(ctx, ownerId, args.photoIds, copyId);
+    const photosBack = args.photoIds ? await reattachPhotos(ctx, ownerId, args.photoIds, copyId) : false;
     await applyCopyChanges(ctx, ownerId, [
       changeOf({ cardId: args.cardId, setId: place.setId }, null, countedNew({ ...cleaned, homeId: home._id }, place)),
     ]);
+    // NEO-973: a binder line back with its photos may lend them again. A boxed
+    // line is queued above already.
+    const condition = lendingCondition(cleaned);
+    if (photosBack && home.kind !== "box" && condition !== undefined) {
+      await queueLentPhotos(ctx, ownerId, [{ cardId: args.cardId, condition }]);
+    }
     return { copyId };
   },
 });

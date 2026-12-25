@@ -1395,7 +1395,8 @@ export type CopyOut = typeof copyOutValidator.type;
 /**
  * One page of the owner's copies in the variant, with whether each one lists
  * (`homeIsBox`: its home is a LISTED box, `listingOutbox.listsOnMarketplaces`;
- * a binder copy and an in-person box copy both count 0 on the platform).
+ * a binder copy and an in-person box copy both count 0 on the platform, but
+ * may lend their photos, NEO-973 `lib/listingPhotoLender`).
  * Private-card copies carry no variant, so none reach here.
  */
 export const variantCopiesPage = internalQuery({

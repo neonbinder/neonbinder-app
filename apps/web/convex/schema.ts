@@ -1568,8 +1568,9 @@ export const myslabsListingTargetValidator = v.union(
  *                  one NB can fill for this card; `detail` is eBay's aspect
  *                  name as eBay sent it: it describes eBay's requirement,
  *                  never NB data
- *   noPhoto        (eBay) no copy in the (card, condition) group has a photo;
- *                  eBay needs one
+ *   noPhoto        (eBay) no copy in the (card, condition) group has a photo,
+ *                  and no raw copy of the card outside the listed boxes in
+ *                  that group has one to lend (NEO-973); eBay needs one
  *   setupIncomplete (eBay) the collector's eBay settings (shipping, payment,
  *                  returns, location) are not complete, so nothing was sent
  *   noLeague       (eBay, NEO-569) the card carries no NB league yet

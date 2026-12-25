@@ -860,6 +860,29 @@ describe("saved copies: listings are queued at the commit, never at the reserve"
     expect(byPlatform(await outbox(w))).toEqual(flagged(w));
   });
 
+  // NEO-973: a binder copy that a boxed copy with no photo is using.
+  test("a lender's edit queues the card when a boxed copy of it has no photo", async () => {
+    const w = await copyWorld();
+    const binderId = (await w.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.copyId, { homeId: binderId, condition: "Near Mint" });
+      await ctx.db.insert("collectionCopies", {
+        ownerId: OWNER,
+        cardId: w.fx.gooden1,
+        variantId: w.fx.baseId,
+        setId: w.fx.setId,
+        homeId: w.homeId,
+        quantity: 2,
+        condition: "Near Mint",
+        lastUpdated: 0,
+      });
+    });
+    await listEverywhere(w);
+    await save(w);
+    await drainScheduled(w.t);
+    expect(byPlatform(await outbox(w))).toEqual(flagged(w));
+  });
+
   test("a binder copy's edit lands and queues nothing", async () => {
     const w = await copyWorld();
     await w.t.run((ctx) => ctx.db.patch(w.homeId, { kind: "binder" }));

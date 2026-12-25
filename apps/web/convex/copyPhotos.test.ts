@@ -716,7 +716,7 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
       photographedFirst: true,
       change: async (s: S, copyId: Id<"collectionCopies">) => {
         await s.me.mutation(api.copyPhotos.swap, { copyId });
-        expect((await photoRows(s))[0].side).toBe("back");
+        expect((await photoRows(s)).find((photo) => photo.copyId === copyId)?.side).toBe("back");
       },
     },
   ];
@@ -761,6 +761,77 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
     expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.ownerId === ME.subject)).toBe(true);
     // NEO-481: a photo change asks the drains to send the photo again, over a seller photo too.
     expect(rows.every((r) => r.refreshPhotos === true)).toBe(true);
+  });
+
+  // NEO-973: a binder photo that a boxed copy with no photo can use does reach a listing.
+  describe("NEO-973: a binder copy lends its photos to a boxed copy with none", () => {
+    /** A binder copy (the lender) beside a boxed copy of the same card. */
+    async function lenderAndBoxed(
+      s: S,
+      photographedFirst: boolean,
+      boxed: { photographed?: boolean; condition?: string } = {},
+    ): Promise<Id<"collectionCopies">> {
+      const binder = await makeHome(s, "binder");
+      const box = await makeHome(s, "listed box");
+      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      const boxedCopy = await addCopy(s, { homeId: box, condition: boxed.condition ?? "Near Mint" });
+      if (boxed.photographed) await photograph(s, boxedCopy, "front");
+      if (photographedFirst) await photograph(s, lender, "front");
+      await listEverywhere(s);
+      expect(await outboxRows(s)).toEqual([]);
+      return lender;
+    }
+
+    test.each(CHANGES)("$name queues the card when the boxed copy has no photo", async ({ photographedFirst, change }) => {
+      const s = await setup();
+      const lender = await lenderAndBoxed(s, photographedFirst);
+      await change(s, lender);
+      const rows = await outboxRows(s);
+      expect(rows.map((r) => r.platform).sort()).toEqual(["bsc", "ebay"]);
+      expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === true)).toBe(true);
+    });
+
+    test.each(CHANGES)("$name queues nothing when the boxed copy has its own photo", async ({ photographedFirst, change }) => {
+      const s = await setup();
+      const lender = await lenderAndBoxed(s, photographedFirst, { photographed: true });
+      await change(s, lender);
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test.each(CHANGES)("$name queues nothing when the boxed copy is another condition", async ({ photographedFirst, change }) => {
+      const s = await setup();
+      const lender = await lenderAndBoxed(s, photographedFirst, { condition: "Poor" });
+      await change(s, lender);
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test("another collector's boxed copy never counts", async () => {
+      const s = await setup();
+      const binder = await makeHome(s, "binder");
+      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      await priceEveryVariant(s.t, THEM.subject);
+      const { containerId: theirBox } = await s.them.mutation(api.collectionContainers.create, {
+        kind: "box",
+        name: "Their box",
+      });
+      await s.them.mutation(api.collection.addLineItem, {
+        cardId: s.fx.gooden1,
+        details: { quantity: 1, condition: "Near Mint", homeId: theirBox },
+      });
+      await listEverywhere(s);
+      await photograph(s, lender, "front");
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test("an owner who lists nowhere queues nothing", async () => {
+      const s = await setup();
+      const binder = await makeHome(s, "binder");
+      const box = await makeHome(s, "listed box");
+      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      await addCopy(s, { homeId: box, condition: "Near Mint" });
+      await photograph(s, lender, "front");
+      expect(await outboxRows(s)).toEqual([]);
+    });
   });
 
   test("a copy pointing at another collector's listed box queues nothing", async () => {

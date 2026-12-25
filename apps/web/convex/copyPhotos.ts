@@ -60,12 +60,14 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, httpAction, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { getCurrentUserId, requireSignedIn } from "./auth";
-import { COLLECTION_ERRORS, refuse } from "./collection";
-import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
+import { COLLECTION_ERRORS, MAX_LINES_PER_CARD, refuse } from "./collection";
+import { enqueueListingCards, listsAnywhere, listsOnMarketplaces } from "./listingOutbox";
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
+import { lenderReachesListing, type LenderCopy } from "./lib/listingPhotoLender";
+import { hasListingCondition } from "./lib/listingReadiness";
 // NEO-939 — a copy's front photo may be a reference scan; every change to it keeps the reference in step.
 import { endMatchReference, syncMatchReference } from "./matchReferences";
 
@@ -204,18 +206,86 @@ export async function ownerPhotoUrlsByCopyId(
 }
 
 /**
- * NEO-432: a photo change queues the card only when the copy's home lists on
- * marketplaces, the test `listingDrain.variantCopiesPage` uses. Both listing
- * plans skip every other copy, so a photo on a binder or in-person box copy
- * can't reach a listing and must not show as queued on the Sync status tab.
+ * NEO-973: the condition a copy lends photos under: a raw copy's listing
+ * condition. A graded copy, or one with no condition, lends to nothing.
+ */
+export function lendingCondition(copy: Pick<CopyRow, "condition" | "grading">): CopyRow["condition"] {
+  return copy.grading === undefined && hasListingCondition(copy.condition) ? copy.condition : undefined;
+}
+
+/** A copy that may lend photos: its card and its `lendingCondition`. */
+export type PhotoLender = { cardId: CopyRow["cardId"]; condition: NonNullable<CopyRow["condition"]> };
+
+/**
+ * NEO-973: the cards among `lenders` where a copy outside the listed boxes
+ * reaches a listing: the owner lists somewhere, and the card has boxed copies
+ * of that condition with no photo of their own (`lenderReachesListing`).
+ * Reads only the owner's lines and homes. A private card never lists.
+ */
+export async function cardsALenderReaches(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  lenders: readonly PhotoLender[],
+): Promise<Array<CopyRow["cardId"]>> {
+  if (lenders.length === 0 || !(await listsAnywhere(ctx, ownerId))) return [];
+  const homeListed = new Map<Id<"collectionContainers">, boolean>();
+  const homeLists = async (homeId: Id<"collectionContainers">): Promise<boolean> => {
+    let listed = homeListed.get(homeId);
+    if (listed === undefined) {
+      const home = await ctx.db.get(homeId);
+      listed = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
+      homeListed.set(homeId, listed);
+    }
+    return listed;
+  };
+  const boxedByCard = new Map<CopyRow["cardId"], LenderCopy[]>();
+  const reached = new Set<CopyRow["cardId"]>();
+  for (const lender of lenders) {
+    if (reached.has(lender.cardId) || ctx.db.normalizeId("cardChecklist", lender.cardId) === null) continue;
+    let boxed = boxedByCard.get(lender.cardId);
+    if (!boxed) {
+      const rows = await ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", lender.cardId))
+        .take(MAX_LINES_PER_CARD + 1);
+      boxed = [];
+      for (const row of rows) {
+        if (!(await homeLists(row.homeId))) continue;
+        boxed.push({
+          homeIsBox: true,
+          graded: row.grading !== undefined,
+          quantity: row.quantity,
+          condition: row.condition,
+          hasPhotos: row.hasPhotos === true,
+        });
+      }
+      boxedByCard.set(lender.cardId, boxed);
+    }
+    if (lenderReachesListing(lender, boxed)) reached.add(lender.cardId);
+  }
+  return [...reached];
+}
+
+/**
+ * NEO-432: a photo change queues the card when the copy's home lists on
+ * marketplaces, the test `listingDrain.variantCopiesPage` uses. NEO-973: a
+ * copy anywhere else can still supply a listing's photos, so its change queues
+ * too, but only when it reaches a boxed copy with no photo of its own
+ * (`cardsALenderReaches`). Any other binder or in-person box photo can't reach
+ * a listing and must not show as queued on the Sync status tab.
  */
 export async function queueIfHomeLists(
   ctx: MutationCtx,
   ownerId: string,
-  copy: Pick<CopyRow, "cardId" | "homeId">,
+  copy: Pick<CopyRow, "cardId" | "homeId" | "condition" | "grading">,
 ): Promise<void> {
   const home = await ctx.db.get(copy.homeId);
-  if (!home || home.ownerId !== ownerId || !listsOnMarketplaces(home)) return;
+  if (!home || home.ownerId !== ownerId) return;
+  if (!listsOnMarketplaces(home)) {
+    const condition = lendingCondition(copy);
+    if (condition === undefined) return;
+    if ((await cardsALenderReaches(ctx, ownerId, [{ cardId: copy.cardId, condition }])).length === 0) return;
+  }
   // NEO-481: every caller here changed a photo, so the row is flagged for a
   // photo refresh: BSC re-uploads even over a seller photo it already has.
   await enqueueListingCards(ctx, { ownerId, cardIds: [copy.cardId], refreshPhotos: true });
@@ -490,9 +560,9 @@ export const commitUpload = internalMutation({
     if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
     if (photo.side === "front") await syncMatchReference(ctx, copy._id);
     // NEO-415: a card-level listing shows the copy's photos, so a photo
-    // change queues the card on every listing platform, but only for a copy
-    // in a listed box (NEO-432, `queueIfHomeLists`). Intake's "Done adding
-    // photos" lands here too.
+    // change queues the card on every listing platform, but only when the
+    // photo can reach a listing (NEO-432 and NEO-973, `queueIfHomeLists`).
+    // Intake's "Done adding photos" lands here too.
     await queueIfHomeLists(ctx, args.ownerId, copy);
     return null;
   },

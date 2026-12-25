@@ -258,6 +258,29 @@ describe("changeVersion refreshes listing photos", () => {
     const { queued } = await listed("binder", true);
     expect(queued).toEqual([]);
   });
+
+  // NEO-973: a binder copy that boxed copies with no photo may be using.
+  test.each([
+    ["the card it left", "gooden1"],
+    ["the card it joined", "gold1"],
+  ] as const)("a binder lender flags %s when a boxed copy there has no photo", async (_name, boxedCard) => {
+    const s = await setup();
+    const { copyId } = await add(s, s.fx.gooden1, { homeId: s.binder, condition: "Near Mint" });
+    await addPhotos(s, copyId);
+    await add(s, s.fx[boxedCard], { homeId: s.box, condition: "Near Mint" });
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject,
+        platform: "ebay",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    await move(s, copyId, s.fx.gold1);
+    const queued = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    expect(queued.map((r) => [r.cardId, r.refreshPhotos])).toEqual([[s.fx[boxedCard], true]]);
+  });
 });
 
 describe("changeVersion and the common price", () => {

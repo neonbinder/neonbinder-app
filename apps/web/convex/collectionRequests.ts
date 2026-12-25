@@ -63,13 +63,14 @@ import {
   foldTargetOf,
   foldsInto,
   placeOf,
+  queueLentPhotos,
   refuse,
   foldShape,
   type FoldShape,
   newerAdded,
   newerListed,
 } from "./collection";
-import { dropPhotos } from "./copyPhotos";
+import { dropPhotos, lendingCondition } from "./copyPhotos";
 import { queueCardRequestPhotos } from "./catalogPhotos";
 import { pendingCatalogSourceIds } from "./lib/catalogPhotoRows";
 import { MAX_SET_VARIANTS, walkSetVariants } from "./collectionCatalog";
@@ -449,6 +450,17 @@ export async function moveOntoCatalogCard(
     });
   }
   await applyCopyChanges(ctx, ownerId, changes);
+  // NEO-973: photographed lines that arrived on the card may now lend their
+  // photos to its boxed copies (`rows` still read as they were: a line with
+  // photos never folds).
+  await queueLentPhotos(
+    ctx,
+    ownerId,
+    rows.flatMap((row) => {
+      const condition = row.hasPhotos ? lendingCondition(row) : undefined;
+      return condition ? [{ cardId, condition }] : [];
+    }),
+  );
   return rows.length;
 }
 

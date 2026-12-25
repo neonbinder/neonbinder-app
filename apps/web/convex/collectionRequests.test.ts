@@ -650,6 +650,36 @@ describe("filing a private card into a catalog card with copies in a box (NEO-84
     expect((await copies(s)).map((r) => r.cardId)).toEqual([canseco.privateCardId, canseco.privateCardId]);
   });
 
+  // NEO-973: photographed binder lines that arrive on a card may be the only photos its boxed copies have.
+  test.each([
+    ["has no photo", false, 1],
+    ["has its own photo", true, 0],
+  ] as const)("filing a photographed binder line queues the card when its boxed copy %s", async (_name, photos, queued) => {
+    const { s, canseco, built, box, binder, price } = await setUp86();
+    await price(built.baseId);
+    const boxed = await s.me.mutation(api.collection.addHave, { cardId: built.b20, homeId: box });
+    const lender = await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(boxed.copyId, { condition: "Near Mint", ...(photos ? { hasPhotos: true as const } : {}) });
+      await ctx.db.patch(lender.copyId, { condition: "Near Mint", hasPhotos: true });
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject,
+        platform: "ebay",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    // 20T is on two checklists, so the approval leaves it for the collector to file.
+    await s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 });
+    const rows = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    expect(rows.map((r) => [r.cardId, r.refreshPhotos])).toEqual(queued ? [[built.b20, undefined]] : []);
+  });
+
   test("the crew's approvals are not held by the collector's missing price", async () => {
     const { s, requestId, bonds, box } = await setUp86();
     await s.me.mutation(api.collection.addHave, { cardId: bonds.privateCardId, homeId: box });

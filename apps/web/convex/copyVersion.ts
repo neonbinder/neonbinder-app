@@ -307,7 +307,7 @@ export const changeVersion = mutation({
     // folds, so `row`'s home is the line's home.
     if (row.hasPhotos) {
       for (const cardId of [fromCardId, args.cardId]) {
-        await queueIfHomeLists(ctx, ownerId, { cardId, homeId: row.homeId });
+        await queueIfHomeLists(ctx, ownerId, { ...row, cardId });
       }
     }
     await copyVersionChangedEvent(ctx, ownerId);
