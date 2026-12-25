@@ -89,7 +89,7 @@ export default function LivePhotoPairField({
 
   /** `done` may be read after the work, when what happened decides the words. */
   const run = async (doing: string, done: string | (() => string), work: () => Promise<void>, after?: () => void) => {
-    const before = { status, error, undo };
+    const before = { status, undo };
     setBusy(true);
     setError(null);
     // A new write takes the last one's Undo with it.
@@ -99,10 +99,11 @@ export default function LivePhotoPairField({
       await work();
       setStatus(typeof done === "function" ? done() : done);
     } catch (e) {
-      // NEO-973 — a no at the take-down warning: the box reads as it did.
+      // NEO-973 — a no at the take-down warning. Old words put back into a live
+      // region are announced again, so only a status with an Undo to describe
+      // comes back, and no old error.
       if (isTakeDownDeclined(e)) {
-        setStatus(before.status);
-        setError(before.error);
+        setStatus(before.undo ? before.status : "");
         setUndo(before.undo);
         setBusy(false);
         return;

@@ -81,7 +81,6 @@ import {
   type TakeDownArgs,
   type TakeDownPrompt,
 } from "@/lib/marketplace/take-down";
-import type { ListingPlatformKey } from "@/lib/marketplace/listing-copy";
 import { variantWords } from "@/lib/collection/variant-words";
 import { assignStableChunks } from "@/lib/collection/stable-chunks";
 import { finishForVariant } from "./finish";
@@ -205,9 +204,9 @@ const CARDS_PER_CALL = 200;
 /** Line items one `collection.ownedCards` page asks for (the server reads at most 64). */
 const OWNED_LINES_PER_PAGE = 60;
 /**
- * Copies one `removeCopies` call is sent. Under the server's cap (200): the
- * take-down check reads each card's listings, and a part of about 180 lines can
- * run out of Convex's index ranges (NEO-973).
+ * Copies one `removeCopies` call is sent: the server's cap. The take-down check
+ * reads each card's listings, and a part of about 180 lines can run out of
+ * Convex's index ranges (NEO-973).
  */
 const REMOVE_BATCH = 100;
 /** Card ids per `copiesOfMany` call (the server's cap). */
@@ -2576,12 +2575,12 @@ function useConvexActions(prompt: () => TakeDownPrompt): CollectionActions {
       ),
     };
     // NEO-973 — a write the server may refuse because it would take a listing
-    // down: ask, then send it again with what was confirmed. `confirmed` is one
-    // action's set, for an action of several writes.
+    // down: ask, then send it again with what was confirmed. Each write asks
+    // for itself, a batch's too: the server's words count only what it was sent.
     const asks =
       <A extends TakeDownArgs, R>(send: (args: A) => Promise<R>) =>
-      (args: A, confirmed?: Set<ListingPlatformKey>) =>
-        writeWithTakeDown(send, args, prompt(), confirmed, (a, takeDown) => {
+      (args: A) =>
+        writeWithTakeDown(send, args, prompt(), (a, takeDown) => {
           const next = { ...a, takeDown };
           drawsAs(a, next);
           return next;
@@ -2742,57 +2741,53 @@ function useConvexActions(prompt: () => TakeDownPrompt): CollectionActions {
                 });
               }
             }
-            // NEO-973 — one action sent in parts: a platform confirmed for one
-            // part covers the later ones, and a no stops there.
-            const confirmed = new Set<ListingPlatformKey>();
+            // NEO-973 — one action sent in parts: each part asks for itself,
+            // and a no stops there.
             const removals: Awaited<ReturnType<typeof m.removeCopies>>[] = [];
             const unstacks: { copyId: RawCopy["_id"]; was: Awaited<ReturnType<typeof m.updateCopy>> }[] = [];
             let done = 0;
             try {
               for (const part of chunk(inserted, REMOVE_BATCH)) {
-                removals.push(await m.removeCopies({ copyIds: part.map((r) => r.copyId) }, confirmed));
+                removals.push(await m.removeCopies({ copyIds: part.map((r) => r.copyId) }));
                 done += part.length;
               }
               for (const r of results) {
                 if (r.merged && r.previous) {
-                  unstacks.push({ copyId: r.copyId, was: await m.updateCopy({ copyId: r.copyId, details: r.previous }, confirmed) });
+                  unstacks.push({ copyId: r.copyId, was: await m.updateCopy({ copyId: r.copyId, details: r.previous }) });
                   done += 1;
                 }
               }
             } catch (error) {
               if (!isTakeDownDeclined(error) || done === 0) throw error;
               const total = inserted.length + results.filter((r) => r.merged && r.previous).length;
-              // The Undo of what did come off. One action too, and a no partway
-              // through it leaves only what is still out for the next press.
+              // The Undo of what did come off. A no partway through it leaves
+              // only what is still out for the next press.
               const out = [
-                ...removals
-                  .flatMap((r) => r.removed)
-                  .map((removed) => (again: Set<ListingPlatformKey>) => m.restoreCopy(removed, again)),
+                ...removals.flatMap((r) => r.removed).map((removed) => () => m.restoreCopy(removed)),
                 ...unstacks.map(
                   ({ copyId, was }) =>
-                    (again: Set<ListingPlatformKey>) =>
-                      m.updateCopy({ copyId, details: was.previous, undo: true }, again),
+                    () =>
+                      m.updateCopy({ copyId, details: was.previous, undo: true }),
                 ),
               ];
               const taken = out.length;
               const putBack = async (): Promise<void> => {
-                const again = new Set<ListingPlatformKey>();
                 const before = out.length;
                 try {
                   while (out.length > 0) {
-                    await out[0](again);
+                    await out[0]();
                     out.shift();
                   }
                 } catch (refused) {
                   if (!isTakeDownDeclined(refused) || out.length === before) throw refused;
                   throw new TakeDownPartly(
-                    `Put back ${(taken - out.length).toLocaleString("en-US")} of ${taken.toLocaleString("en-US")} cards. The rest are still off.`,
+                    `Put back ${(taken - out.length).toLocaleString("en-US")} of ${taken.toLocaleString("en-US")} cards. The rest are still out of your collection.`,
                     putBack,
                   );
                 }
               };
               throw new TakeDownPartly(
-                `Took back ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} cards. The rest stay.`,
+                `Took back ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} cards. The rest are still in your collection.`,
                 putBack,
               );
             }

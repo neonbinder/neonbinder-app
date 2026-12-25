@@ -1226,7 +1226,10 @@ export function CopyList({
     if (!landed) return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      const fell = !active || active === document.body || !document.contains(active);
+      // NEO-973: the take-down warning parks a lost keyboard on this list's
+      // heading before the move has answered. That counts as fallen too.
+      const fell =
+        !active || active === document.body || !document.contains(active) || active === headingRef.current;
       if (!fell) {
         setLanded(null);
         return;

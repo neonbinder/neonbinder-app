@@ -76,12 +76,16 @@ describe("PrivacyPage", () => {
     expect(screen.queryByText(/stock (photo|image)/i)).toBeNull();
   });
 
-  it("says a sold or removed copy's photos can move to another copy of the card (NEO-973)", () => {
+  it("says a sold or removed copy's photos can go on another copy, and what removing one there leaves (NEO-973)", () => {
     renderPrivacy();
     const collect = within(screen.getByRole("region", { name: "What we collect" }));
-    const text = collect.getByText(/its photos can move to another copy/).textContent!.replace(/\s+/g, " ");
+    const text = collect.getByText(/its photos can also go on another copy/).textContent!.replace(/\s+/g, " ");
     expect(text).toContain(
-      "If you sell or remove a copy, its photos can move to another copy of the same card in the same condition that has none.",
+      "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if none of those has a photo.",
+    );
+    const sold = collect.getByText(/its photos stay with the sale/).textContent!.replace(/\s+/g, " ");
+    expect(sold).toContain(
+      "If that photo also moved to another copy, removing it there leaves the one kept with the sale.",
     );
   });
 

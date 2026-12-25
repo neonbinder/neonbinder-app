@@ -100,15 +100,14 @@ describe("writeWithTakeDown", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("a set carried between an action's writes is sent with the first try of the next", async () => {
-    const confirmed = new Set<"bsc" | "ebay" | "myslabs">();
+  it("carries nothing confirmed to the next write", async () => {
+    const { p, asked } = prompt(true, true);
     const first = server(refusal(data(["ebay"])));
-    const { p, asked } = prompt(true);
-    await writeWithTakeDown(first.send, { copyId: "c1" }, p, confirmed);
-    const second = server();
-    await writeWithTakeDown(second.send, { copyId: "c2" }, p, confirmed);
-    expect(second.sent).toEqual([{ copyId: "c2", takeDown: ["ebay"] }]);
-    expect(asked).toHaveLength(1);
+    await writeWithTakeDown(first.send, { copyId: "c1" }, p);
+    const second = server(refusal(data(["ebay"])));
+    await writeWithTakeDown(second.send, { copyId: "c2" }, p);
+    expect(second.sent).toEqual([{ copyId: "c2" }, { copyId: "c2", takeDown: ["ebay"] }]);
+    expect(asked).toHaveLength(2);
   });
 
   it("any other refusal is thrown as it came", async () => {

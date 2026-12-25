@@ -3622,10 +3622,10 @@ describe("NEO-973 — a write that would take a listing down asks first", () => 
     const removedFor = (args: { copyIds: string[] }) => ({
       removed: args.copyIds.map((id) => ({ cardId: `of-${id}`, details: { quantity: 1, homeId: "home1" } })),
     });
-    /** Refuses the part that holds `id` until eBay is confirmed. */
-    const refusingPart = (id: string) =>
+    /** Refuses each part that holds one of `held` until eBay is confirmed. */
+    const refusingPart = (...held: string[]) =>
       calls.answers.set("collection:removeCopies", (args: { copyIds: string[]; takeDown?: string[] }) => {
-        if (args.copyIds.includes(id) && !args.takeDown) throw refusal("ebay");
+        if (held.some((id) => args.copyIds.includes(id)) && !args.takeDown) throw refusal("ebay");
         return removedFor(args);
       });
     const undoBatch = async () => {
@@ -3647,19 +3647,37 @@ describe("NEO-973 — a write that would take a listing down asks first", () => 
         takeDown: (w.args as { takeDown?: string[] }).takeDown,
       }));
 
-    it("goes 100 lines at a time, and one yes covers the later parts", async () => {
-      refusingPart("n100");
-      calls.answers.set("collection:updateCopy", { previous: { quantity: 2 } });
+    it("goes 100 lines at a time, and each part asks for itself", async () => {
+      refusingPart("n100", "n200");
+      calls.answers.set("collection:updateCopy", (args: { takeDown?: string[] }) => {
+        if (!args.takeDown) throw refusal("ebay");
+        return { previous: { quantity: 2 } };
+      });
       const { settled } = await undoBatch();
+      await press(YES);
+      // The second part's yes says nothing about the third, or the stacked line.
+      await press(YES);
       await press(YES);
       expect(await settled).toBeNull();
       expect(sent()).toEqual([
         { name: "collection:removeCopies", lines: 100, takeDown: undefined },
         { name: "collection:removeCopies", lines: 100, takeDown: undefined },
         { name: "collection:removeCopies", lines: 100, takeDown: ["ebay"] },
+        { name: "collection:removeCopies", lines: 50, takeDown: undefined },
         { name: "collection:removeCopies", lines: 50, takeDown: ["ebay"] },
+        { name: "collection:updateCopy", lines: undefined, takeDown: undefined },
         { name: "collection:updateCopy", lines: undefined, takeDown: ["ebay"] },
       ]);
+    });
+
+    it("a no to a later part, after a yes to an earlier one, keeps the earlier parts", async () => {
+      refusingPart("n100", "n200");
+      const { settled } = await undoBatch();
+      await press(YES);
+      await press("Cancel");
+      const error = (await settled) as TakeDownPartly;
+      expect(error.words).toBe("Took back 200 of 251 cards. The rest are still in your collection.");
+      expect(writes()).toHaveLength(4);
     });
 
     it("a no to the first part changes nothing", async () => {
@@ -3679,7 +3697,7 @@ describe("NEO-973 — a write that would take a listing down asks first", () => 
       await press("Cancel");
       const error = (await settled) as TakeDownPartly;
       expect(error).toBeInstanceOf(TakeDownPartly);
-      expect(error.words).toBe("Took back 200 of 251 cards. The rest stay.");
+      expect(error.words).toBe("Took back 200 of 251 cards. The rest are still in your collection.");
       expect(writes()).toHaveLength(3);
 
       calls.list.length = 0;
@@ -3696,7 +3714,7 @@ describe("NEO-973 — a write that would take a listing down asks first", () => 
     it("a no partway through putting them back leaves only the rest for the next press", async () => {
       refusingPart("n100");
       calls.answers.set("collection:restoreCopy", (args: { cardId: string; takeDown?: string[] }) => {
-        if (args.cardId === "of-n3" && !args.takeDown) throw refusal("bsc");
+        if (["of-n3", "of-n7"].includes(args.cardId) && !args.takeDown) throw refusal("bsc");
         return { copyId: "back" };
       });
       const { settled } = await undoBatch();
@@ -3711,17 +3729,21 @@ describe("NEO-973 — a write that would take a listing down asks first", () => 
       await act(async () => {});
       await press("Cancel");
       const second = (await again) as TakeDownPartly;
-      expect(second.words).toBe("Put back 3 of 100 cards. The rest are still off.");
+      expect(second.words).toBe("Put back 3 of 100 cards. The rest are still out of your collection.");
 
       calls.list.length = 0;
       const last = second.undo();
       await act(async () => {});
       await press(YES);
+      // That yes was one card's own: the next refused one asks for itself.
+      await press(YES);
       await act(async () => {
         await last;
       });
       expect((writes()[0].args as { cardId: string }).cardId).toBe("of-n3");
-      expect(writes()[writes().length - 1].args).toMatchObject({ cardId: "of-n99", takeDown: ["bsc"] });
+      expect(writes()[1].args).toMatchObject({ cardId: "of-n3", takeDown: ["bsc"] });
+      expect(writes()[2].args).not.toHaveProperty("takeDown");
+      expect((writes()[writes().length - 1].args as { cardId: string }).cardId).toBe("of-n99");
     });
   });
 });

@@ -219,8 +219,8 @@ export default function PrivacyPage() {
                 stay until you replace or remove them. These photos, scanned or added yourself, can go on your
                 marketplace listings for that card, including when another copy of it in the same
                 condition is the one for sale. They show on your public profile if you show that copy
-                there. If you sell or remove a copy, its photos can move to another copy of the same card
-                in the same condition that has none.
+                there. If you sell or remove a copy, its photos can also go on another copy of the same
+                card in the same condition, if none of those has a photo.
               </P>
               <P>
                 The front photo of a card you save, whether it came from a scan or you added it yourself,
@@ -233,7 +233,8 @@ export default function PrivacyPage() {
               <P>
                 When a copy sells, its photos stay with the sale, so your Pick List can show you the exact
                 card to pull. Only you see them there. They&apos;re kept until you delete your account; to
-                have them removed sooner, email <ContactLink />.
+                have them removed sooner, email <ContactLink />. If that photo also moved to another copy,
+                removing it there leaves the one kept with the sale.
               </P>
             </Sub>
             <Sub title="Marketplace connections">

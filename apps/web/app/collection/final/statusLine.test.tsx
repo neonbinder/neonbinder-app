@@ -928,11 +928,11 @@ describe("NEO-973 — a no at the take-down warning is nothing happening", () =>
 
   it("an Undo stopped partway says how far it got, with an Undo of that", async () => {
     const back = vi.fn(async () => {});
-    const undo = vi.fn(() => Promise.reject(new TakeDownPartly("Took back 200 of 251 cards. The rest stay.", back)));
+    const undo = vi.fn(() => Promise.reject(new TakeDownPartly("Took back 200 of 251 cards. The rest are still in your collection.", back)));
     const { result } = renderHook(() => useStatusLine());
     act(() => result.current.notify("Lit up 251 cards.", undo));
     await act(async () => result.current.undo());
-    expect(result.current.notice).toMatchObject({ message: "Took back 200 of 251 cards. The rest stay.", undo: back });
+    expect(result.current.notice).toMatchObject({ message: "Took back 200 of 251 cards. The rest are still in your collection.", undo: back });
     await act(async () => result.current.undo());
     expect(back).toHaveBeenCalledTimes(1);
     expect(result.current.notice?.message).toBe("Undone.");

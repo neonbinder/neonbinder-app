@@ -61,10 +61,10 @@ export type TakeDownArgs = { takeDown?: ListingPlatformKey[] };
 
 /**
  * Sends a gated write, asking as often as the server refuses it. A yes adds
- * the refused platforms to `confirmed` and sends the same args again with
- * `takeDown`; a no throws `TakeDownDeclined`. Pass the same `confirmed` set to
- * every write of one action (a batch sent in parts), so a platform is asked
- * about once.
+ * the refused platforms to what this write has confirmed and sends the same
+ * args again with `takeDown`; a no throws `TakeDownDeclined`. Nothing confirmed
+ * carries to another write, not even to the next part of a batch: the server's
+ * words count only what that write was sent.
  *
  * The first send happens before the first await, so a Convex optimistic update
  * is drawn in the same tick the write was asked for.
@@ -73,10 +73,10 @@ export async function writeWithTakeDown<A extends TakeDownArgs, R>(
   send: (args: A) => Promise<R>,
   args: A,
   prompt: TakeDownPrompt,
-  confirmed: Set<ListingPlatformKey> = new Set(),
   withTakeDown: (args: A, takeDown: ListingPlatformKey[]) => A = (a, takeDown) => ({ ...a, takeDown }),
 ): Promise<R> {
-  let sent = confirmed.size > 0 ? withTakeDown(args, [...confirmed]) : args;
+  const confirmed = new Set<ListingPlatformKey>();
+  let sent = args;
   let asked = false;
   for (;;) {
     try {
