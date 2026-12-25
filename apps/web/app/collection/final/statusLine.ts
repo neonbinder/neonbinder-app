@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isTakeDownDeclined, TakeDownPartly } from "@/lib/marketplace/take-down";
 import { spokenNotices, type Notice, type SpokenNotices } from "../prototypes/p1/notice";
 import { writeErrorMessage } from "./data/store";
 import type { Undo } from "./data/types";
@@ -199,7 +200,12 @@ export function useStatusLine(): StatusLine {
       },
       (error) => {
         undoing.current = false;
-        refuse(undoFailed(error), ran);
+        // NEO-973 — a no at the take-down warning: the Undo is still to do.
+        // Partway through one, the line says how far it got, with its own Undo.
+        if (error instanceof TakeDownPartly) land(error.words, error.undo);
+        else if (isTakeDownDeclined(error)) {
+          setNotice((prev) => (prev && prev.id === ran ? { ...prev, undoing: false } : prev));
+        } else refuse(undoFailed(error), ran);
       },
     );
   };
@@ -231,6 +237,7 @@ export function useStatusLine(): StatusLine {
   const beginWrite = (): WriteTicket => {
     const mine = ++lastWrite.current;
     saving.current.add(mine);
+    const floorBefore = undoFloor.current;
     undoFloor.current = lastId.current;
     const settle = () => saving.current.delete(mine);
     // NEO-460: a new write is under way, so the line's Undo (the write before
@@ -238,7 +245,12 @@ export function useStatusLine(): StatusLine {
     // Ctrl/⌘+Z ("Still saving."), in that gap must never take back the
     // earlier write. An undo already running keeps its inert button: its
     // "Undone." is on the way.
-    setNotice((prev) => (prev?.undo && !prev.undoing ? { ...prev, undo: undefined } : prev));
+    let taken: Notice | null = null;
+    setNotice((prev) => {
+      if (!prev?.undo || prev.undoing) return prev;
+      taken = prev;
+      return { ...prev, undo: undefined };
+    });
     return {
       // Only the newest write's answer brings its Undo. One a later write
       // overtook is an aside: said while that write is still saving (no Undo
@@ -253,6 +265,18 @@ export function useStatusLine(): StatusLine {
         refuse(message);
       },
       refusedElsewhere: settle,
+      // NEO-973 — nothing happened: the line this write took the Undo from gets
+      // it back (the whole line, if it timed out while the question was up),
+      // unless a later write has the line.
+      declined: () => {
+        settle();
+        if (mine !== lastWrite.current) return;
+        undoFloor.current = floorBefore;
+        setNotice((prev) => {
+          if (!taken || (prev && prev.id !== taken.id)) return prev;
+          return prev ? { ...prev, undo: taken.undo } : taken;
+        });
+      },
     };
   };
   const run = async <T extends { undo: Undo }>(
@@ -265,7 +289,8 @@ export function useStatusLine(): StatusLine {
       ticket.done(message(result), result.undo);
       return result;
     } catch (error) {
-      ticket.refused(writeErrorMessage(error));
+      if (isTakeDownDeclined(error)) ticket.declined();
+      else ticket.refused(writeErrorMessage(error));
       return null;
     }
   };

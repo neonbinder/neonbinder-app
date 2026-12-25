@@ -11,6 +11,7 @@
 
 import { useState, type ReactNode } from "react";
 import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { isTakeDownDeclined } from "@/lib/marketplace/take-down";
 import PhotoPairBox, { SIDE_WORD, type PhotoPair, type PhotoPairSide } from "./PhotoPairBox";
 
 /** Puts back what a write changed. Rejects with the words to show. */
@@ -88,6 +89,7 @@ export default function LivePhotoPairField({
 
   /** `done` may be read after the work, when what happened decides the words. */
   const run = async (doing: string, done: string | (() => string), work: () => Promise<void>, after?: () => void) => {
+    const before = { status, error, undo };
     setBusy(true);
     setError(null);
     // A new write takes the last one's Undo with it.
@@ -97,12 +99,19 @@ export default function LivePhotoPairField({
       await work();
       setStatus(typeof done === "function" ? done() : done);
     } catch (e) {
+      // NEO-973 — a no at the take-down warning: the box reads as it did.
+      if (isTakeDownDeclined(e)) {
+        setStatus(before.status);
+        setError(before.error);
+        setUndo(before.undo);
+        setBusy(false);
+        return;
+      }
       setStatus("");
       setError(writeErrorMessage(e));
-    } finally {
-      setBusy(false);
-      after?.();
     }
+    setBusy(false);
+    after?.();
   };
 
   return (

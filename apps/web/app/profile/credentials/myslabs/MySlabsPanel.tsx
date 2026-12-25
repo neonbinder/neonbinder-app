@@ -6,6 +6,8 @@ import { api } from "@/convex/_generated/api";
 import NeonButton from "@/components/modules/NeonButton";
 import CopyButton from "@/components/modules/CopyButton";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
+import { useTakeDownHost } from "@/components/modules/TakeDownDialog";
+import { isTakeDownDeclined, writeWithTakeDown } from "@/lib/marketplace/take-down";
 import { Input } from "@/components/primitives/Input";
 import { Switch } from "@/components/primitives/Switch";
 import {
@@ -537,6 +539,8 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
   const headingId = useId();
   const switchId = useId();
   const setMinimum = useMutation(api.myslabsConnect.setMinimum);
+  // NEO-973 — a higher minimum that takes listings down asks first.
+  const takeDown = useTakeDownHost();
   const setShipping = useMutation(api.myslabsConnect.setShipping);
   const setMinimumOffer = useMutation(api.myslabsConnect.setMinimumOffer);
   const setOffers = useMutation(api.myslabsConnect.setOffers).withOptimisticUpdate((local, args) => {
@@ -613,7 +617,7 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
     setErrors({});
     setLine({ kind: "saving", text: "Saving…" });
     try {
-      if (minimumCents !== settings.minimumCents) await setMinimum({ cents: minimumCents });
+      if (minimumCents !== settings.minimumCents) await writeWithTakeDown(setMinimum, { cents: minimumCents }, takeDown.prompt());
       if (shippingCents !== settings.shippingCents) await setShipping({ cents: shippingCents });
       if (offerPercentValue !== settings.minimumOfferPercent) await setMinimumOffer({ percent: offerPercentValue });
       setMinimumText(centsToField(minimumCents));
@@ -622,7 +626,9 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
       setDirty(false);
       setLine({ kind: "saved", text: "Saved. These apply to every slab NeonBinder makes." });
     } catch (error) {
-      setLine({ kind: "error", text: refusalSentence(error) ?? `That didn't save. Give it another try.` });
+      // A no: nothing was saved, the other two settings are not sent, and what was typed stays.
+      if (isTakeDownDeclined(error)) setLine(null);
+      else setLine({ kind: "error", text: refusalSentence(error) ?? `That didn't save. Give it another try.` });
     }
   };
 
@@ -706,6 +712,7 @@ function SettingsSection({ settings }: { settings: Connection["settings"] }) {
           {line?.kind === "saving" ? "" : (line?.text ?? "")}
         </p>
       </form>
+      {takeDown.dialog}
     </section>
   );
 }

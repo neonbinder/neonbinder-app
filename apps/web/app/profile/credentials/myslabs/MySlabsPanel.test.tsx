@@ -658,3 +658,67 @@ describe("Profile → Credentials → MySlabs, accessibility", () => {
     await expectAccessibleInBothModes(view.container, { label: "MySlabs panel, connected", rerender: view.rerenderFresh });
   });
 });
+
+describe("Profile → Credentials → MySlabs, a minimum that takes listings down (NEO-973)", () => {
+  const MESSAGE = "2 MySlabs listings are priced under $25.00. They come down on the next sync.";
+  const refusal = () =>
+    Object.assign(new Error("refused"), {
+      data: {
+        code: "LISTING_COMES_DOWN",
+        platforms: ["myslabs"],
+        reasons: [{ platform: "myslabs", reason: "belowMinimum", count: 2, minimumCents: 2500, capped: false }],
+        message: MESSAGE,
+      },
+    });
+  const minimumField = () => screen.getByLabelText("Minimum price ($)") as HTMLInputElement;
+
+  async function saveAll() {
+    connection = state({ connected: true });
+    fn("myslabsConnect:setMinimum").mockImplementation(async (args: { takeDown?: string[] }) => {
+      if (!args.takeDown) throw refusal();
+      return null;
+    });
+    renderPanel();
+    fireEvent.change(minimumField(), { target: { value: "25" } });
+    fireEvent.change(screen.getByLabelText("Shipping ($)"), { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Minimum offer (%)"), { target: { value: "80" } });
+    const save = screen.getByRole("button", { name: "Save settings" });
+    save.focus();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    return screen.getByRole("dialog", { name: "Take these off MySlabs?" });
+  }
+
+  it("asks first; a no saves none of the three and keeps what was typed", async () => {
+    const dialog = await saveAll();
+    expect(within(dialog).getByText(MESSAGE)).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    });
+    expect(fns["myslabsConnect:setMinimum"]).toHaveBeenCalledTimes(1);
+    expect(fn("myslabsConnect:setShipping")).not.toHaveBeenCalled();
+    expect(fn("myslabsConnect:setMinimumOffer")).not.toHaveBeenCalled();
+    expect(minimumField().value).toBe("25");
+    expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("4");
+    expect(spokenAlerts()).toEqual([]);
+    expect(screen.queryByText("Saving…")).toBeNull();
+    expect(screen.queryByText(/^Saved\./)).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save settings" })));
+  });
+
+  it("a yes sends the minimum again with takeDown and saves the rest", async () => {
+    const dialog = await saveAll();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Yes, take them down" }));
+    });
+    expect(fns["myslabsConnect:setMinimum"].mock.calls.map((c) => c[0])).toEqual([
+      { cents: 2500 },
+      { cents: 2500, takeDown: ["myslabs"] },
+    ]);
+    expect(fns["myslabsConnect:setShipping"]).toHaveBeenCalledWith({ cents: 400 });
+    expect(fns["myslabsConnect:setMinimumOffer"]).toHaveBeenCalledWith({ percent: 80 });
+    expect(screen.getByText("Saved. These apply to every slab NeonBinder makes.")).toBeTruthy();
+  });
+});

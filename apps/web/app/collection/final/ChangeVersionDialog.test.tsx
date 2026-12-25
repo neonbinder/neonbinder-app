@@ -1,3 +1,4 @@
+import { TakeDownDeclined } from "@/lib/marketplace/take-down";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
@@ -129,7 +130,7 @@ function setup(
           : { needed: !!stub.needsPrice, price: stub.needsPrice ? null : (stub.priceThere ?? null) },
     change,
   };
-  const ticket: WriteTicket = { done: vi.fn(), refused: vi.fn(), refusedElsewhere: vi.fn() };
+  const ticket: WriteTicket = { done: vi.fn(), refused: vi.fn(), refusedElsewhere: vi.fn(), declined: vi.fn() };
   const pageApi = {
     notify: vi.fn(),
     beginWrite: () => ticket,
@@ -461,6 +462,29 @@ describe("ChangeVersionDialog", () => {
     expect(ticket.done).toHaveBeenCalledWith(
       "Moved from 2024 Topps Chrome Base #13 to 2024 Topps Chrome Gold #13. It joined your matching line.",
     );
+  });
+
+  it("NEO-973: a no at the take-down warning says nothing and keeps the picks", async () => {
+    const match = card("g13", "13", "Elly De La Cruz");
+    const { dialog, ticket, onChanged, onClose } = setup({
+      target: { gold: { match, sameNumber: [match], moreSameNumber: false } },
+      change: async () => {
+        throw new TakeDownDeclined();
+      },
+    });
+    pickVersion(/^Gold/);
+    await act(async () => {
+      fireEvent.click(confirm());
+    });
+    expect(ticket.declined).toHaveBeenCalledTimes(1);
+    expect(ticket.done).not.toHaveBeenCalled();
+    expect(ticket.refused).not.toHaveBeenCalled();
+    expect(within(dialog).queryAllByRole("alert").map((a) => a.textContent).join("")).toBe("");
+    expect(field()).toHaveProperty("value", "Gold");
+    expect(confirm().textContent).toBe("Change to Gold #13");
+    expect(confirm().getAttribute("aria-disabled")).toBeNull();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("shows the server's refusal beside the button and stays open", async () => {
