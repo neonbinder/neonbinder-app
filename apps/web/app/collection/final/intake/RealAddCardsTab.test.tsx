@@ -2585,6 +2585,24 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     mocks.data.matches = [];
   });
 
+  it("asks for stickers for both lines of a split save (NEO-974)", async () => {
+    const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box" });
+    mocks.data.listing = {};
+    mocks.data.matches = [
+      { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 3, savedCopyId: "copy1", savedQuantity: 1, savedRestCopyId: "rest1", savedRestQuantity: 2, savedAt: 5 },
+    ];
+    render(<Tab runId={runId} />);
+    await pressDone();
+    fireEvent.click(screen.getByRole("button", { name: "Print stickers for this run" }));
+    await waitFor(() =>
+      expect(mocks.mutation("saleStickers.mint")).toHaveBeenCalledWith(expect.objectContaining({ copyIds: ["copy1", "rest1"] })),
+    );
+    mocks.data.listing = undefined;
+    mocks.data.matches = [];
+  });
+
   it("passes axe in light and dark with the link showing", async () => {
     const runId = freshRunId();
     setRun(runId, { homeKind: "box" });
@@ -2669,6 +2687,12 @@ describe("NEO-427: a Saved tile says where its photos are", () => {
     await waitFor(() => expect(notify).toHaveBeenCalledWith("That card left your collection."));
     fireEvent.click(again);
     expect(retryPhotos()).toHaveBeenCalledTimes(2);
+  });
+
+  it("a split save's Add a photo opens the line still short of one (NEO-974)", async () => {
+    show({ photos: "failed", photoFailure: "scanGone", savedRestCopyId: "rest1", savedRestQuantity: 2, photoAskCopyId: "rest1" });
+    fireEvent.click(await screen.findByRole("button", { name: `Add a photo to ${CARD}` }));
+    expect(openCard).toHaveBeenCalledWith("card1", { copyId: "rest1", edit: true });
   });
 
   it("the scans aged out: no Try again, Add a photo opens that copy's form on the card", async () => {
@@ -5817,6 +5841,51 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     fireEvent.blur(qty);
     fireEvent.click(await fileButton(1, "Rookies"));
     await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 3, homeId: "b1" }));
+  });
+
+  it("NEO-974: a tap the box's share is refused for asks for the common price, as Save does, and saves nothing again", async () => {
+    mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
+    mocks.data.cards = {
+      card1: { _id: "card1", set: { season: "1989", name: "Topps" }, variant: { id: "v9", kind: "base", name: "Base" } },
+    };
+    mocks.data.common = {};
+    const line = "Set a common price for this checklist first.";
+    // After the click's landing frame, as a server's refusal comes back.
+    save().mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(Object.assign(new Error(line), { data: { code: "COMMON_PRICE_NEEDED", message: line } })), 50),
+        ),
+    );
+    const { runId } = show([1], (n) => rowOf(n), "box");
+    const qty = document.querySelector<HTMLInputElement>('[data-intake-qty="pair1"]')!;
+    fireEvent.change(qty, { target: { value: "3" } });
+    fireEvent.blur(qty);
+    fireEvent.click(await fileButton(1, "Rookies"));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(line));
+    expect(
+      await screen.findByText(
+        `Price tag first! ${label(1)} is in 1989 Topps Base, which has no common price yet. Set one, then save it again.`,
+      ),
+    ).toBeTruthy();
+    expect(save()).toHaveBeenCalledTimes(1);
+    expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 3, homeId: "b1" });
+  });
+
+  it("NEO-974: a split save's line names both homes, the binder first", async () => {
+    const split = (n: number, extra: Record<string, unknown>) =>
+      rowOf(n, { savedAt: n, savedCopyId: `copy${n}`, savedQuantity: 1, savedRestCopyId: `rest${n}`, savedRestQuantity: 2, ...extra });
+    show([1, 2, 3], (n) =>
+      n === 1
+        ? split(1, { savedHomeId: "b1", savedHomeName: "Rookies", savedRestHomeName: "For sale" })
+        : n === 2
+          ? split(2, { savedHomeId: "gone", savedRestHomeName: "For sale" })
+          : split(3, { savedHomeId: "b1", savedHomeName: "Rookies" }),
+    );
+    expect(screen.getByText("Saved +1 to Rookies, +2 to For sale")).toBeTruthy();
+    // A home since deleted goes unnamed.
+    expect(screen.getByText("Saved +1, +2 to For sale")).toBeTruthy();
+    expect(screen.getByText("Saved +1 to Rookies, +2")).toBeTruthy();
   });
 
   it("follows Save: held while the card can't be saved, saying why", async () => {

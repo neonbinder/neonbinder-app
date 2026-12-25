@@ -498,6 +498,45 @@ describe("finding a restored copy's pair", () => {
   });
 });
 
+describe("NEO-974: a split save's two lines carry one scan", () => {
+  /** A saved pair on two lines, both with its front scan, attached rest line first. */
+  async function splitCopies(s: S) {
+    const binder = await add(s, s.fx.gooden1);
+    const rest = await add(s, s.fx.gooden1, { quantity: 2, homeId: s.box });
+    const scan = await savedPair(s, binder, s.fx.gooden1);
+    await s.t.run(async (ctx) => {
+      const match = (await ctx.db.query("intakeMatches").collect()).find((m) => m.savedCopyId === binder)!;
+      await ctx.db.patch(match._id, { savedRestCopyId: rest, savedRestQuantity: 2 });
+    });
+    await photo(s, rest, "front", scan);
+    await photo(s, binder, "front", scan);
+    return { binder, rest, scan };
+  }
+
+  test("only the binder's line is a reference", async () => {
+    const s = await setup();
+    const { binder } = await splitCopies(s);
+    expect((await refs(s)).map((r) => r.copyId)).toEqual([binder]);
+  });
+
+  test("the run home's line put back by Undo is still not a second one", async () => {
+    const s = await setup();
+    const { binder, rest } = await splitCopies(s);
+    const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId: rest });
+    await s.me.mutation(api.collection.restoreCopy, removed);
+    expect((await refs(s)).map((r) => r.copyId)).toEqual([binder]);
+  });
+
+  test("with the binder's line gone and put back, it is the reference again", async () => {
+    const s = await setup();
+    const { binder } = await splitCopies(s);
+    const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId: binder });
+    expect(await refs(s)).toEqual([]);
+    const restored = await s.me.mutation(api.collection.restoreCopy, removed);
+    expect((await refs(s)).map((r) => r.copyId)).toEqual([restored.copyId]);
+  });
+});
+
 describe("a copy removed, restored or sold away", () => {
   test("removing ends the reference; Undo brings it back at the tier its pair earned", async () => {
     const s = await setup();

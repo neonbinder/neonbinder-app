@@ -5247,6 +5247,15 @@ export default defineSchema({
     // home (a "Fits" tap on a smart binder). Where it went, like
     // `savedCopyId`; absent = the run's home.
     savedHomeId: v.optional(v.id("collectionContainers")),
+    // NEO-974 — a "Fits" save of more than one copy is two lines: one copy in
+    // that binder (`savedCopyId`, `savedQuantity`, `savedHomeId` above) and the
+    // rest in the run's home. These are the run home's line: the copy, how many
+    // went on it, the home it was then, and its own `photoSidesAttached`.
+    // Absent on every other save.
+    savedRestCopyId: v.optional(v.id("collectionCopies")),
+    savedRestQuantity: v.optional(v.number()),
+    savedRestHomeId: v.optional(v.id("collectionContainers")),
+    savedRestPhotoSides: v.optional(v.array(v.union(v.literal("front"), v.literal("back")))),
     // NEO-427 — the pair's scans going onto the saved line
     // (`intakePhotos.attachIntakePhotos`). "pending" from the save until the
     // attach reports, and it holds the run's listing kick; a row saved before
@@ -5298,7 +5307,9 @@ export default defineSchema({
     .index("by_run_and_group", ["runId", "groupKey"])
     .index("by_pair", ["pairId"])
     // A line whose scans are still due stays out of the fold (`lineAwaitingScans`).
-    .index("by_saved_copy", ["savedCopyId"]),
+    .index("by_saved_copy", ["savedCopyId"])
+    // NEO-974 — the same, for a split save's run-home line.
+    .index("by_saved_rest_copy", ["savedRestCopyId"]),
 
   /**
    * ── NEO-939: what an intake pair's check read and weighed ──────────────────

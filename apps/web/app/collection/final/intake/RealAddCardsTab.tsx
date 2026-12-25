@@ -2144,12 +2144,16 @@ function RunWorkspace({
     () => [...new Set(lanes.saved.flatMap((r) => (r.photos === "attached" && r.savedCopyId ? [r.savedCopyId] : [])))].slice(0, MAX_LINE_PHOTOS),
     [lanes.saved],
   );
-  // NEO-831 — the saved lines as stickers: one per copy the run put on each line.
-  const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) =>
-    r.savedCopyId && r.card
-      ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, caption: stickerCaption(r.card.cardNumber, r.card.cardName) }]
-      : [],
-  );
+  // NEO-831 — the saved lines as stickers: one per copy the run put on each line
+  // (NEO-974: a split save put them on two).
+  const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) => {
+    if (!r.card) return [];
+    const caption = stickerCaption(r.card.cardNumber, r.card.cardName);
+    return [
+      ...(r.savedCopyId ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, caption }] : []),
+      ...(r.savedRestCopyId ? [{ copyId: r.savedRestCopyId, quantity: r.savedRestQuantity ?? 1, caption }] : []),
+    ];
+  });
   const savedKey = savedCopyIds.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `savedKey` is `savedCopyIds`, spelled stably
   const linePhotoArgs = useMemo(() => (savedCopyIds.length > 0 ? { copyIds: savedCopyIds } : "skip"), [savedKey]);
@@ -2243,10 +2247,11 @@ function RunWorkspace({
 
   /**
    * The one save door. `into`: a smart binder the card fits (a "Fits" tap),
-   * filed there instead of the run's home, at the count Save would use and
-   * with no price (a binder holds nothing for sale, so the box's common price
-   * never holds it back). `bulk`: a bulk save of a wide box run, which says its
-   * common-price refusals once for them all (NEO-939).
+   * sent at the count Save would use and with no price typed here. NEO-974: the
+   * server files one copy in that binder, with no price, and any others in the
+   * run's home as Save would, so a box's common price can refuse the whole
+   * save. `bulk`: a bulk save of a wide box run, which says its common-price
+   * refusals once for them all (NEO-939).
    */
   const saveRow = (
     row: IntakeMatchRow,
@@ -2285,7 +2290,7 @@ function RunWorkspace({
           if (cardId) fits.forget(cardId);
         },
         (e: unknown) => {
-          if (!into && isCommonPriceRefusal(e) && cardId) {
+          if (isCommonPriceRefusal(e) && cardId) {
             if (bulk && row.checklistId) return void bulk.unpriced.push(row.checklistId);
             setPriceAsk((now) => now ?? { pairId: row.pairId, cardId, label: cardLabel(row.card), focus: true });
           }
@@ -2872,9 +2877,9 @@ function RunWorkspace({
                   {/* NEO-939: a wide pick reaches across sets, so its saved cards say which, and nothing is cut off. */}
                   <span className={`block font-medium text-ink-2 ${wide ? "wrap-anywhere" : "truncate"}`}>{cardLabel(row.card)}</span>
                   {wide && row.cardTitle && <span className="block wrap-anywhere text-ink-2">{row.cardTitle}</span>}
-                  {/* NEO-925: filed into a smart binder it fits, not the run's home. */}
+                  {/* NEO-925, NEO-974: how many went where (`savedLine`). */}
                   <span className="block wrap-anywhere text-neon-green-text">
-                    {`Saved +${row.savedQuantity ?? 1}${row.savedHomeName ? ` to ${row.savedHomeName}` : ""}`}
+                    {savedLine(row)}
                   </span>
                   <PhotoLine row={row} />
                   <LineEditLine photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined} />
@@ -3131,6 +3136,17 @@ const holdsFocusAgainstArrival = (el: Element | null): boolean => {
 };
 
 /**
+ * A Saved tile's first word: how many copies went where. NEO-925: a card filed
+ * into a smart binder it fits names it. NEO-974: a split save names both, the
+ * binder and then the run's home. A home since deleted goes unnamed.
+ */
+function savedLine(row: IntakeMatchRow): string {
+  const part = (copies: number, home: string | undefined) => `+${copies}${home ? ` to ${home}` : ""}`;
+  const rest = row.savedRestQuantity ? `, ${part(row.savedRestQuantity, row.savedRestHomeName)}` : "";
+  return `Saved ${part(row.savedQuantity ?? 1, row.savedHomeName)}${rest}`;
+}
+
+/**
  * NEO-427 — a Saved tile's second word: its photos on their way, on the line,
  * or what to do about them. Failing never touches the save above it. A press
  * takes its own button away: Try again as the row goes back to pending, Add a
@@ -3208,7 +3224,7 @@ function PhotoLine({ row }: { row: IntakeMatchRow }) {
           onClick={() => {
             if (!row.cardId) return;
             addedFrom.current = true;
-            openCard(row.cardId, { copyId: row.savedCopyId, edit: true });
+            openCard(row.cardId, { copyId: row.photoAskCopyId ?? row.savedCopyId, edit: true });
           }}
         >
           Add a photo
@@ -3224,7 +3240,7 @@ interface RowActions {
    * False when the card waits for a price: focus went to its Price field, so the caller leaves it there.
    */
   save: (row: IntakeMatchRow, total?: number, priceCents?: number) => boolean;
-  /** NEO-925 — save the card into a smart binder it fits instead of the run's home (a "Fits" tap). */
+  /** NEO-925 — a "Fits" tap: one copy into a smart binder the card fits, any others into the run's home (NEO-974). */
   fileIn: (row: IntakeMatchRow, binder: SuggestedBinder) => boolean;
   /** NEO-925 — the smart binders the card fits; undefined while asked, or with nothing to ask. */
   fitsOf: (row: IntakeMatchRow) => SuggestedBinder[] | undefined;
@@ -4130,7 +4146,7 @@ function ReviewTile({
           if (actions.fileIn(row, binder) && canSave) onSaved();
         }}
       />
-      {/* A box run's own price, under the Fits row: a Fits save files to a binder, where no price applies. */}
+      {/* A box run's own price, under the Fits row: the binder's copy takes no price; copies left for the box do (NEO-974). */}
       {price && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <PriceInput
@@ -4166,7 +4182,7 @@ export const FITS_CHECKING_LINE = "Checking your binders…";
 
 /**
  * NEO-925 — one button per smart binder the card fits: "Fits: <binder>",
- * a tap files the card there instead of the run's home. Every binder is
+ * a tap files one copy there; any others go in the run's home (NEO-974). Every binder is
  * shown (Jason, 2026-12-21: "show them all"), wrapping, never clipped. A
  * card that fits a binder only as a cameo wears the Cameo tag; a screen
  * reader hears it as the button's description. They follow Save: held

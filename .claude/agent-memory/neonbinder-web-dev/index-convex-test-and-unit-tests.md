@@ -86,3 +86,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [vi.mock of an action module can miss one export](reference_vi_mock_of_an_action_module_can_miss_one_export.md) — mock the adapter underneath; SL ids are digits
 - [A React hook cannot move under convex/](reference_a_react_hook_cannot_move_under_convex.md) — extract pure settle/run fns, export-star stub at the old path
 - [Concurrent actions skip the vi.mock](reference_convex_test_concurrent_actions_skip_the_vi_mock.md) — two parallel runAction calls to a mocked module hit the real one; test budgets with one batch in flight
+- [Nested t.run deadlocks](reference_convex_test_nested_t_run_deadlocks.md) — helper calling t.run inside t.run hangs; looks like load timeouts plus stray errors after
