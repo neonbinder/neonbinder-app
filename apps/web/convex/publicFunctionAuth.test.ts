@@ -2707,6 +2707,8 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["collectionWants.ts", "sweepWantsOfDeletedCard", "internalMutation"],
     // NEO-377 — the upload bookkeeping takes an ownerId argument, so it must never be public.
     ["copyPhotos.ts", "reserveUpload", "internalMutation"],
+    // NEO-973 — the drains' re-check before a withdrawal takes an ownerId argument.
+    ["listingDrain.ts", "withdrawalRecheckInput", "internalQuery"],
     ["copyPhotos.ts", "pendingUpload", "internalQuery"],
     ["copyPhotos.ts", "commitUpload", "internalMutation"],
     ["copyPhotos.ts", "liveByToken", "internalQuery"],

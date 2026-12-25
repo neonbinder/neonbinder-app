@@ -143,3 +143,48 @@ describe("pickPhotoHeir (NEO-973)", () => {
     expect(pickPhotoHeir(lines, "Near Mint")).toBeNull();
   });
 });
+
+// Jason: "we should not use one serial numbered photo for a different listing.
+// We should however keep it as a stock photo."
+describe("a serial-numbered copy (NEO-973)", () => {
+  const serialNumber = "12/99";
+  const aged = (copyId: string, creationTime: number, over: Partial<LenderCopy> = {}) => ({
+    ...boxed(over),
+    copyId,
+    homeId: "h",
+    creationTime,
+  });
+
+  test("never lends", () => {
+    expect(canLendPhoto(binder({ serialNumber }))).toBe(false);
+  });
+
+  test("never borrows: a lender needs a boxed copy of its condition with no serial number", () => {
+    const lender = aged("lender", 1, { homeIsBox: false, hasPhotos: true });
+    expect(pickPhotoCopy([aged("a", 2, { serialNumber })], [lender])).toBeNull();
+    expect(pickPhotoCopy([aged("a", 2, { serialNumber }), aged("b", 3, { condition: "Mint" })], [lender])).toBeNull();
+    expect(pickPhotoCopy([aged("a", 2, { serialNumber }), aged("b", 3)], [lender])).toBe("lender");
+  });
+
+  test("boxed copies of one listing still share its photo", () => {
+    expect(pickPhotoCopy([aged("a", 1), aged("b", 2, { serialNumber, hasPhotos: true })], [])).toBe("b");
+  });
+
+  test("is never given a departed copy's photos", () => {
+    expect(pickPhotoHeir([aged("a", 1, { serialNumber })], "Near Mint")).toBeNull();
+    expect(pickPhotoHeir([aged("a", 1, { serialNumber }), aged("b", 2)], "Near Mint")).toBe("b");
+  });
+
+  test("outside the listed boxes its photo supplies nothing, so another still takes them", () => {
+    const serialLender = aged("s", 1, { homeIsBox: false, hasPhotos: true, serialNumber });
+    expect(pickPhotoHeir([serialLender, aged("b", 2)], "Near Mint")).toBe("b");
+    expect(pickPhotoHeir([aged("s", 1, { hasPhotos: true, serialNumber }), aged("b", 2)], "Near Mint")).toBeNull();
+  });
+
+  test("a lender reaches only a condition with a boxed copy that may borrow", () => {
+    const lender = { condition: "Near Mint" as const };
+    expect(lenderReachesListing(lender, [boxed({ serialNumber })])).toBe(false);
+    expect(lenderReachesListing(lender, [boxed({ serialNumber }), boxed()])).toBe(true);
+    expect(lenderReachesListing(lender, [boxed({ serialNumber, hasPhotos: true }), boxed()])).toBe(false);
+  });
+});

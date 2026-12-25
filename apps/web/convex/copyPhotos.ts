@@ -233,10 +233,15 @@ export async function ownerPhotoUrlsByCopyId(
 
 /**
  * NEO-973: the condition a copy lends photos under: a raw copy's listing
- * condition. A graded copy, or one with no condition, lends to nothing.
+ * condition. A graded copy, a serial-numbered one (`lib/listingPhotoLender`),
+ * or one with no condition, lends to nothing and passes nothing on.
  */
-export function lendingCondition(copy: Pick<CopyRow, "condition" | "grading">): CopyRow["condition"] {
-  return copy.grading === undefined && hasListingCondition(copy.condition) ? copy.condition : undefined;
+export function lendingCondition(
+  copy: Pick<CopyRow, "condition" | "grading" | "serialNumber">,
+): CopyRow["condition"] {
+  return copy.grading === undefined && !copy.serialNumber && hasListingCondition(copy.condition)
+    ? copy.condition
+    : undefined;
 }
 
 /** A copy that may lend photos: its card and its `lendingCondition`. */
@@ -284,6 +289,7 @@ export async function cardsALenderReaches(
           quantity: row.quantity,
           condition: row.condition,
           hasPhotos: row.hasPhotos === true,
+          ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
         });
       }
       boxedByCard.set(lender.cardId, boxed);
@@ -307,7 +313,7 @@ export async function cardsALenderReaches(
 export async function queueIfHomeLists(
   ctx: MutationCtx,
   ownerId: string,
-  copy: Pick<CopyRow, "cardId" | "homeId" | "condition" | "grading">,
+  copy: Pick<CopyRow, "cardId" | "homeId" | "condition" | "grading" | "serialNumber">,
 ): Promise<void> {
   const home = await ctx.db.get(copy.homeId);
   if (!home || home.ownerId !== ownerId) return;
@@ -420,7 +426,7 @@ export type DepartedPhotoCopy = AgedCopy & {
   copyId: Id<"collectionCopies">;
   homeId: Id<"collectionContainers">;
   cardId: CopyRow["cardId"];
-  /** Its `lendingCondition`: a graded line, or one with none, passes nothing on. */
+  /** Its `lendingCondition`: a graded or serial-numbered line, or one with none, passes nothing on. */
   condition: NonNullable<CopyRow["condition"]>;
 };
 
@@ -481,6 +487,7 @@ export async function passPhotosOn(
         quantity: row.quantity,
         condition: row.condition,
         hasPhotos: row.hasPhotos === true,
+        ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
       });
     }
     const heir = pickPhotoHeir(left, condition);

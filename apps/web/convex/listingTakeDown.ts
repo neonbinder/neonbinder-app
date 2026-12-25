@@ -12,10 +12,13 @@
  * A listing is LIVE as the Inventory card panel reads it
  * (`lib/collection/listed-on.ts`): a `live` eBay or MySlabs link row, or a
  * BSC state `bscListedOn` calls listed (BSC keeps no per-card row, so each
- * BSC condition the card's stock sits in stands for one listing).
+ * BSC condition the card's stock sits in stands for one listing). One
+ * difference, here only: where the panel reads BSC "off" just because the set's
+ * last run failed or its problems overflow the kept list, the listing counts as
+ * up once the set has synced and no stored problem names the card.
  *
  * Cost. A gated mutation has to fit beside its own writes in one transaction
- * (a batch removes up to 200 lines), so the reads are ordered to be spent only
+ * (`collection.removeCopies` takes up to 100 lines), so the reads are ordered to be spent only
  * where an answer could change:
  *  - an owner who never listed anywhere, or who confirmed every platform they
  *    list on: one index read;
@@ -67,12 +70,17 @@ type Card = Doc<"cardChecklist">;
 const PLATFORMS: readonly Platform[] = ["bsc", "ebay", "myslabs"];
 /** A card has at most one eBay link per condition bucket (four today). */
 const EBAY_LINKS_PER_CARD = 8;
-/** One MySlabs link per raw condition (five) and per graded copy. */
-const MYSLABS_LINKS_PER_CARD = 30;
-/** Live MySlabs links a minimum change looks through, plus one to say there are more. */
+/** Live MySlabs links a minimum change looks through once it has found one to report. */
 export const MINIMUM_CHECK_LINKS = 200;
-/** Card lines a minimum change reads before it stops and says "at least". */
-const MINIMUM_CHECK_LINES = 8000;
+/**
+ * The furthest a minimum change walks while it has found none under the new
+ * minimum: one index read per card, inside a transaction's 4,096.
+ */
+export const MINIMUM_WALK_LINKS = 2000;
+/** Card lines a minimum change reads before it stops short. */
+export const MINIMUM_CHECK_LINES = 8000;
+/** Cards of one variant read to see whether a BSC id is held twice. */
+const SHARED_REF_SCAN_CARDS = 3000;
 /** Past this many cards, the owner's queued BSC changes are read once, not per card. */
 const OUTBOX_SCAN_FROM_CARDS = 20;
 /** The most queued rows that one read takes; with more, it is per card again. */
@@ -89,7 +97,8 @@ class Reads {
   /** A card's variant as its lines file it (the drains read lines by it). */
   private readonly variants = new Map<string, Id<"selectorOptions">>();
   private readonly ebayLive = new Map<string, Set<string>>();
-  private readonly myslabsLive = new Map<string, Set<string>>();
+  private readonly myslabsLive = new Map<string, boolean>();
+  private readonly bscRefs = new Map<Id<"selectorOptions">, Map<string, number>>();
   private readonly syncs = new Map<string, Doc<"marketplaceListingSyncs"> | null>();
   private skuPart: string | undefined;
   private minimum: number | undefined;
@@ -197,16 +206,20 @@ class Reads {
       return live.has(key);
     }
     if (platform === "myslabs") {
-      let live = this.myslabsLive.get(cardId);
-      if (!live) {
-        const links = await this.ctx.db
+      // The one link of this listing: a card keeps a link for every slab it ever had.
+      const linkKey = `${cardId}|${key}`;
+      let live = this.myslabsLive.get(linkKey);
+      if (live === undefined) {
+        const link = await this.ctx.db
           .query("myslabsListingLinks")
-          .withIndex("by_owner_card_key", (q) => q.eq("ownerId", this.ownerId).eq("cardId", cardId))
-          .take(MYSLABS_LINKS_PER_CARD);
-        live = new Set(links.filter((l) => l.status === "live").map((l) => l.listingKey));
-        this.myslabsLive.set(cardId, live);
+          .withIndex("by_owner_card_key", (q) =>
+            q.eq("ownerId", this.ownerId).eq("cardId", cardId).eq("listingKey", key),
+          )
+          .unique();
+        live = link?.status === "live";
+        this.myslabsLive.set(linkKey, live);
       }
-      return live.has(key);
+      return live;
     }
     // BSC keeps no row per card: the card is listed, in each condition it has stock in.
     const conditions = [...before.reasons.keys()].filter((k) => !isUnlistedKey(k));
@@ -223,17 +236,51 @@ class Reads {
         .unique();
       this.syncs.set(card.selectorOptionId, record);
     }
+    const sync = record ? bscSyncFactsOf(record) : null;
+    const bscRef = card.platformData?.bsc?.ref;
+    const listedOn = bscListedOn({
+      cardId,
+      bscRef,
+      hasBscLink: true,
+      syncing: true,
+      pushableConditions: conditions.length,
+      outboxPending: false,
+      sync,
+    });
+    if (listedOn === "listed") return true;
+    // The panel reads "off" for what it cannot confirm: the set's last run
+    // failed, or it has more problems than are kept. The listing may well be
+    // up, so this check (only this one) counts it, when the set has ever
+    // synced and no stored problem names the card.
+    if (sync === null || sync.lastSuccessAt === undefined) return false;
+    const unconfirmed = sync.status === "error" || (sync.problemsTotal ?? 0) > sync.problems.length;
     return (
-      bscListedOn({
-        cardId,
-        bscRef: card.platformData?.bsc?.ref,
-        hasBscLink: true,
-        syncing: true,
-        pushableConditions: conditions.length,
-        outboxPending: false,
-        sync: record ? bscSyncFactsOf(record) : null,
-      }) === "listed"
+      unconfirmed &&
+      !sync.problems.some((p) => p.cardId === cardId || (bscRef !== undefined && p.platformCardId === bscRef))
     );
+  }
+
+  /**
+   * Whether another card of its variant holds this card's BSC id: the drain
+   * lists neither of them (`planBscSheet`, `shared_bsc_id`).
+   */
+  async sharesBscRef(card: Card): Promise<boolean> {
+    const ref = card.platformData?.bsc?.ref;
+    if (!ref) return false;
+    let holders = this.bscRefs.get(card.selectorOptionId);
+    if (!holders) {
+      const rows = await this.ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", card.selectorOptionId))
+        .take(SHARED_REF_SCAN_CARDS);
+      holders = new Map();
+      for (const row of rows) {
+        const held = row.platformData?.bsc?.ref;
+        if (held) holders.set(held, (holders.get(held) ?? 0) + 1);
+      }
+      this.bscRefs.set(card.selectorOptionId, holders);
+    }
+    return (holders.get(ref) ?? 0) > 1;
   }
 
   /**
@@ -415,6 +462,11 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
             const newListing = onto !== cardId || !(await isLive(nextKey));
             const reasons = new Set(view.reasons.get(nextKey) ?? []);
             for (const r of await reads.cardReasons(platform, card, nextKey, view, newListing)) reasons.add(r);
+            // Only a version change can land on a card whose BSC id another
+            // card holds too; looked up only when the old listing is up.
+            if (platform === "bsc" && onto !== cardId && (await isLive(key)) && (await reads.sharesBscRef(card))) {
+              reasons.add("noLink");
+            }
             options.push(reasons);
           }
           const card = options.length === 0 ? null : await reads.card(cardId);
@@ -467,7 +519,8 @@ export async function refuseTakeDown(
     code: LISTING_COMES_DOWN,
     platforms,
     reasons,
-    message: takeDownMessage(reasons, new Set(down.map((d) => d.listing)).size),
+    // Only `copyVersion.changeVersion` moves a line onto another card.
+    message: takeDownMessage(reasons, new Set(down.map((d) => d.listing)).size, moved.length > 0),
   };
   throw new ConvexError(data);
 }
@@ -475,9 +528,10 @@ export async function refuseTakeDown(
 /**
  * `myslabsConnect.setMinimum`, raising: refuse when live slabs the old minimum
  * let through are priced under the new one, unless `takeDown` has `myslabs`.
- * A slab's price is what the fold reads off its copies (the drain's own). At
- * most `MINIMUM_CHECK_LINKS` live links are looked at; `capped` says there may
- * be more.
+ * A slab's price is what the fold reads off its copies (the drain's own).
+ * `MINIMUM_CHECK_LINKS` live links are looked at; with none found there the
+ * walk goes on, to `MINIMUM_WALK_LINKS` or `MINIMUM_CHECK_LINES`. `capped`
+ * says there may be more, and a walk cut short with none found still refuses.
  */
 export async function refuseMinimumTakeDown(
   ctx: MutationCtx,
@@ -490,14 +544,18 @@ export async function refuseMinimumTakeDown(
   const links = await ctx.db
     .query("myslabsListingLinks")
     .withIndex("by_owner_status", (q) => q.eq("ownerId", ownerId).eq("status", "live"))
-    .take(MINIMUM_CHECK_LINKS + 1);
+    .take(MINIMUM_WALK_LINKS + 1);
   if (links.length === 0) return;
-  let capped = links.length > MINIMUM_CHECK_LINKS;
+  let capped = links.length > MINIMUM_WALK_LINKS;
   const reads = new Reads(ctx, ownerId);
   const skuPart = await myslabsSkuOwnerPart(ownerId);
   const views = new Map<string, { before: ListingView; after: ListingView }>();
   let count = 0;
-  for (const link of links.slice(0, MINIMUM_CHECK_LINKS)) {
+  for (const [index, link] of links.slice(0, MINIMUM_WALK_LINKS).entries()) {
+    if (index === MINIMUM_CHECK_LINKS && count > 0) {
+      capped = true;
+      break;
+    }
     let view = views.get(link.cardId);
     if (!view) {
       if (reads.linesRead >= MINIMUM_CHECK_LINES) {
@@ -514,7 +572,7 @@ export async function refuseMinimumTakeDown(
     ]);
     if (lost.length > 0) count += 1;
   }
-  if (count === 0) return;
+  if (count === 0 && !capped) return;
   const data: ListingComesDownData = {
     code: LISTING_COMES_DOWN,
     platforms: ["myslabs"],

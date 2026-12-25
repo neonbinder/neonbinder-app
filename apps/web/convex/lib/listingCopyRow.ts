@@ -25,6 +25,7 @@ export function listingCopyOf(
     ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
     creationTime: row._creationTime,
     hasPhotos: row.hasPhotos === true,
+    ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
     ...(row.grading !== undefined ? { grading: row.grading } : {}),
   };
 }

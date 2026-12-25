@@ -157,6 +157,8 @@ export interface EbayListingCopy extends AgedCopy {
   condition?: NbCondition;
   minPriceCents?: number;
   hasPhotos: boolean;
+  /** One of a kind: it neither lends nor borrows a photo (`listingPhotoLender`). */
+  serialNumber?: string;
 }
 
 /** One eBay listing's worth of NB stock. */

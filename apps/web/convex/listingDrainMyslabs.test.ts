@@ -1851,7 +1851,7 @@ describe("MySlabs drain: a card NB can no longer list is taken down (NEO-973)", 
   });
 
   /** Drains, running `change` once at the run's first "still held?" ask: after the plan, before the DELETE. */
-  async function drainWith(l: L, change: () => Promise<unknown>) {
+  async function drainWith(l: Pick<L, "s">, change: () => Promise<unknown>) {
     const base = stubCtx(l.s.t);
     let ran = false;
     const ctx: DrainCtx = {
@@ -1876,8 +1876,6 @@ describe("MySlabs drain: a card NB can no longer list is taken down (NEO-973)", 
       l.s.t.run((ctx) =>
         ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, minimumCents: 300, lastUpdated: NOW } as never),
       )],
-    ["an Undo putting the removed copy back", (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 0 })), (l: L) =>
-      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 1 }))],
   ] as const)("%s between the plan and the DELETE leaves the slab up", async (_why, lose, change) => {
     const l = await live();
     await lose(l);
@@ -1888,5 +1886,31 @@ describe("MySlabs drain: a card NB can no longer list is taken down (NEO-973)", 
     expect(myslabs.callsTo("DELETE")).toEqual([]);
     expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "live", slabId: l.slabId });
     expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 1, zeroed: 0 } });
+  });
+
+  // Stock that went to 0 is taken down as planned, with no second read.
+  test("three live, all sold, one added mid-run: all taken down, and that one is posted again on the next run", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }, { number: "3" }] });
+    const details = { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 };
+    const copies = [];
+    for (const card of v.cardIds) copies.push(await addWithPhoto(s, card, details));
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    await drain(s);
+    const first = (await linkFor(s, v.cardIds[0], "R-A"))!.slabId as string;
+    for (const copy of copies) {
+      await s.me.mutation(api.collection.removeCopy, { copyId: copy.copyId as Id<"collectionCopies"> });
+    }
+    myslabs.calls = [];
+
+    await drainWith({ s }, () => addWithPhoto(s, v.cardIds[0], details));
+
+    expect(myslabs.callsTo("DELETE")).toHaveLength(3);
+    expect((await links(s)).map((l) => l.status)).toEqual(["ended", "ended", "ended"]);
+
+    await drain(s);
+
+    expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "live", previousSlabIds: [first] });
+    expect((await linkFor(s, v.cardIds[1], "R-A"))?.status).toBe("ended");
   });
 });

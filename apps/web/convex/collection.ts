@@ -119,8 +119,13 @@ export const MAX_COPY_QUANTITY = 999;
 export const MAX_LINES_PER_CARD = 200;
 /** At the line limit. A line with photos can't stack, so removing one is always on offer. */
 export const TOO_MANY_LINES = `You already have ${MAX_LINES_PER_CARD} lines of this card. Remove one, or stack any without photos, to make room.`;
-/** Cards `addHaves` and copies `removeCopies` take per call. */
+/** Cards `addHaves` takes per call. */
 export const MAX_BATCH = 200;
+/**
+ * Lines `removeCopies` takes per call. Fewer: beside its own writes a removal
+ * hands photos on (NEO-973 `passPhotosOn`) and runs the take-down check.
+ */
+export const MAX_REMOVE_BATCH = 100;
 /** Lines one variant's copy list reads. */
 export const MAX_VARIANT_COPIES = 2000;
 /** Lines `setCompletion` reads for one set. */
@@ -1379,7 +1384,7 @@ export type CountChange = {
 /** A `CountChange` for one of `row`'s writes. */
 export function changeOf(
   row: Pick<CopyRow, "cardId" | "setId"> &
-    Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading" | "acquiredOn">>,
+    Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading" | "serialNumber" | "acquiredOn">>,
   before: Counted | null,
   after: Counted | null,
 ): CountChange {
@@ -2873,14 +2878,14 @@ export const removeCopy = mutation({
   },
 });
 
-/** Remove up to `MAX_BATCH` line items. All are checked before any is removed. */
+/** Remove up to `MAX_REMOVE_BATCH` line items. All are checked before any is removed. */
 export const removeCopies = mutation({
   args: { copyIds: v.array(v.id("collectionCopies")), takeDown: takeDownArg },
   returns: v.object({ removed: v.array(removedCopyValidator) }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    if (args.copyIds.length > MAX_BATCH) {
-      refuse(COLLECTION_ERRORS.limit, `That's more than ${MAX_BATCH} lines at once. Remove them in smaller bites.`);
+    if (args.copyIds.length > MAX_REMOVE_BATCH) {
+      refuse(COLLECTION_ERRORS.limit, `That's more than ${MAX_REMOVE_BATCH} lines at once. Remove them in smaller bites.`);
     }
     const unique = [...new Set(args.copyIds)];
     const rows = [];

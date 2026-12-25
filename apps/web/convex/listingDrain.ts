@@ -1389,6 +1389,8 @@ const copyOutValidator = v.object({
   acquiredOn: v.optional(v.string()),
   creationTime: v.number(),
   hasPhotos: v.boolean(),
+  /** NEO-973: a serial-numbered copy neither lends nor borrows a photo. */
+  serialNumber: v.optional(v.string()),
   /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
   grading: v.optional(collectionCopyGradingValidator),
 });
@@ -1843,13 +1845,16 @@ function bscCopyOf(c: CopyOut): ListingCopy {
     ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
     creationTime: c.creationTime,
     hasPhotos: c.hasPhotos,
+    ...(c.serialNumber !== undefined ? { serialNumber: c.serialNumber } : {}),
   };
 }
 
 /**
  * NEO-973: the rows of a PUT chunk about to go to 0 that NB can list after all,
- * read now (an Undo, or a price added since the run planned). They are not
- * sent; the change queued the card, so the next run sets the row.
+ * read now (a price added since the run planned). Only a row the plan had a
+ * target for with no price is asked about: stock that went to 0 is sent as
+ * planned. A row left out is not sent; the change queued the card, so the next
+ * run sets it.
  */
 async function bscZeroesCancelled(
   ctx: DrainCtx,
@@ -1860,9 +1865,11 @@ async function bscZeroesCancelled(
     era: BscEra;
     cards: readonly NbVariantCard[];
     puts: readonly PlannedBscPut[];
+    /** `photoKeyFor(ref, condition)` of the plan's targets with no price. */
+    unpriced: ReadonlySet<string>;
   },
 ): Promise<Set<PlannedBscPut>> {
-  const zeroes = args.puts.filter((p) => p.kind === "zero");
+  const zeroes = args.puts.filter((p) => p.kind === "zero" && args.unpriced.has(photoKeyFor(p.bscCardId, p.condition)));
   const refs = new Set(zeroes.map((p) => p.bscCardId));
   const refOf = new Map<string, string>();
   for (const card of args.cards) {
@@ -2162,8 +2169,14 @@ async function syncVariant(
     ledger.add(confirms.steps);
     await ledger.start("send");
   }
-  // NEO-973: zeroes not sent after all.
+  // NEO-973: zeroes not sent after all, out of the rows the plan could not price.
   const cancelled = new Set<PlannedBscPut>();
+  const refByCard = new Map(cards.map((c) => [c.cardId as string, c.bscRef]));
+  const unpriced = new Set<string>();
+  for (const t of fold.targets) {
+    const ref = refByCard.get(t.cardId);
+    if (ref && !checkBscPrice(t.priceCents).ok) unpriced.add(photoKeyFor(ref, t.bscCondition));
+  }
   if (plan.puts.length > 0) {
     if (sellerId === null) {
       return await fail(
@@ -2226,6 +2239,7 @@ async function syncVariant(
         era,
         cards,
         puts: chunk,
+        unpriced,
       });
       for (const p of restocked) cancelled.add(p);
       const listings = chunk.filter((p) => !restocked.has(p)).map((p) => p.row);

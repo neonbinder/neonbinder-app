@@ -40,7 +40,7 @@ export type TakeDownReason =
   | "titleTooLong"
   /** eBay only. */
   | "noLeague"
-  /** BSC only: the card carries no BuySportsCards id. */
+  /** BSC only: the card carries no BuySportsCards id, or shares it with another card of its variant. */
   | "noLink"
   /** MySlabs and BSC: the card's set gives no year the platform can use. */
   | "noYear";
@@ -53,7 +53,7 @@ export type TakeDownEntry = {
   count: number;
   /** `belowMinimum` only: the minimum, whole cents. */
   minimumCents?: number;
-  /** `setMinimum` only: there may be more than `count`. */
+  /** `setMinimum` only: there may be more than `count`, which can then be 0. */
   capped?: boolean;
 };
 
@@ -218,47 +218,101 @@ function dollars(cents: number): string {
   return `$${centsToMyslabsValue(cents)}`;
 }
 
-function sentence(reason: TakeDownReason, platforms: string, minimumCents: number | undefined): string {
-  switch (reason) {
+/** A reason said for one group of marketplaces; MySlabs words two of its own. */
+interface ReasonSaid {
+  reason: TakeDownReason;
+  platforms: ListingPlatformKey[];
+  count: number;
+  minimumCents?: number;
+}
+
+/**
+ * MySlabs means something else by these: its price is the card's own only, and
+ * it takes slabs, just not every grade or cert.
+ */
+const MYSLABS_OWN_WORDS: ReadonlySet<TakeDownReason> = new Set<TakeDownReason>(["noPrice", "graded"]);
+
+/**
+ * `versionChange`: the write put a copy on another card
+ * (`copyVersion.changeVersion`), so what the card itself lacks is said of "the
+ * version you picked". Any other write names "this card": it can be why a
+ * title is too long too (a slab's grade ends a MySlabs title).
+ */
+function sentence(said: ReasonSaid, versionChange: boolean): string {
+  const platforms = joined(said.platforms.map((p) => PLATFORM_NAME[p]));
+  const myslabsOnly = said.platforms.length === 1 && said.platforms[0] === "myslabs";
+  switch (said.reason) {
     case "noPhoto":
-      return `${platforms} listings need a photo, and this is the last one.`;
+      return `${platforms} listings need a photo, and this leaves none.`;
     case "noPrice":
-      return `${platforms} listings need a price, and this leaves none.`;
+      return myslabsOnly
+        ? `${platforms} needs the card's own price. The common price doesn't count there.`
+        : `${platforms} listings need a price, and this leaves none.`;
     case "belowMinimum":
-      return `That price is under your ${platforms} minimum of ${dollars(minimumCents ?? 0)}.`;
+      return `This leaves ${said.count === 1 ? "it" : "them"} priced under your ${platforms} minimum of ${dollars(said.minimumCents ?? 0)}.`;
     case "graded":
-      return `NeonBinder can't list this graded card on ${platforms}.`;
+      return myslabsOnly
+        ? `${platforms} can't take this slab's grade or cert number.`
+        : `NeonBinder can't list this graded card on ${platforms}.`;
     case "noCondition":
       return `${platforms} listings need a condition, and this card would have none.`;
     case "titleTooLong":
-      return `This card's title is too long for ${platforms}.`;
+      return versionChange
+        ? `The version you picked has a title too long for ${platforms}.`
+        : `This card's title is too long for ${platforms}.`;
     case "noLeague":
-      return `${platforms} needs a league, and this card doesn't have one yet.`;
+      return `${platforms} listings need a league, and this card doesn't have one yet. Our crew sets it.`;
     case "noLink":
-      return `This card isn't linked to ${platforms} yet.`;
+      return versionChange
+        ? `The version you picked isn't linked to ${platforms} yet.`
+        : `This card isn't linked to ${platforms} yet.`;
     case "noYear":
-      return `${platforms} needs a year, and this card has none it can use.`;
+      return versionChange
+        ? `${platforms} needs a year, and the version you picked has none it can use.`
+        : `${platforms} needs a year, and this card has none it can use.`;
   }
 }
 
 /**
  * The refusal in plain words: one sentence per reason, naming the
- * marketplaces, then when it happens.
+ * marketplaces, then when it happens, then (eBay) what going back up costs.
+ * `listings` is how many come down.
  */
-export function takeDownMessage(entries: readonly TakeDownEntry[], listings: number): string {
-  const byReason = new Map<TakeDownReason, { names: string[]; minimumCents?: number }>();
+export function takeDownMessage(
+  entries: readonly TakeDownEntry[],
+  listings: number,
+  versionChange = false,
+): string {
+  const groups = new Map<string, ReasonSaid>();
   for (const e of entries) {
-    const group = byReason.get(e.reason) ?? { names: [], minimumCents: e.minimumCents };
-    group.names.push(PLATFORM_NAME[e.platform]);
-    byReason.set(e.reason, group);
+    const own = e.platform === "myslabs" && MYSLABS_OWN_WORDS.has(e.reason);
+    const key = own ? `${e.reason}|myslabs` : e.reason;
+    const group = groups.get(key) ?? { reason: e.reason, platforms: [], count: 0, minimumCents: e.minimumCents };
+    group.platforms.push(e.platform);
+    group.count += e.count;
+    groups.set(key, group);
   }
-  const said = [...byReason].map(([reason, g]) => sentence(reason, joined(g.names), g.minimumCents));
-  said.push(listings === 1 ? "The listing comes down on the next sync." : "The listings come down on the next sync.");
+  const said = [...groups.values()].map((group) => sentence(group, versionChange));
+  const one = listings === 1;
+  said.push(one ? "The listing comes down on the next sync." : `${listings} listings come down on the next sync.`);
+  if (entries.some((e) => e.platform === "ebay")) {
+    said.push(
+      one
+        ? "If it goes back up, eBay gives it a new item number and no watchers."
+        : "If they go back up, eBay gives them new item numbers and no watchers.",
+    );
+  }
   return said.join(" ");
 }
 
-/** `setMinimum`'s refusal: how many live MySlabs listings the new minimum takes down. */
+/**
+ * `setMinimum`'s refusal: how many live MySlabs listings the new minimum takes
+ * down. A walk cut short before it found one (`count` 0) says there may be some.
+ */
 export function minimumTakeDownMessage(count: number, minimumCents: number, capped: boolean): string {
+  if (count === 0) {
+    return `Some ${PLATFORM_NAME.myslabs} listings may be priced under ${dollars(minimumCents)}. Any priced under it come down on the next sync.`;
+  }
   const what = `${capped ? "At least " : ""}${count} ${PLATFORM_NAME.myslabs} ${count === 1 ? "listing is" : "listings are"} priced under ${dollars(minimumCents)}.`;
   return `${what} ${count === 1 ? "It comes" : "They come"} down on the next sync.`;
 }

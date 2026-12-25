@@ -1214,8 +1214,9 @@ async function syncMyslabsVariant(
   }
 
   /**
-   * NEO-973: the card read again right before its slab comes down, so an Undo,
-   * or a photo or price added since the plan, leaves it up.
+   * NEO-973: the card read again right before a slab the plan still had a
+   * target for (held for price, minimum or photo) comes down, so a photo or
+   * price added since the plan leaves it up. A count at 0 is not re-read.
    */
   const listableAgain = async (link: LinkOut): Promise<boolean> => {
     const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
@@ -1230,8 +1231,7 @@ async function syncMyslabsVariant(
       copies: now.copies,
       minimumCents: latest.kind === "ok" ? latest.settings.minimumCents : settings.minimumCents,
     });
-    // The plan's rule: a `posting` slab waits on any target, a live one needs a listable one.
-    return (link.status === "posting" ? again.targets : again.ready).some((t) => t.sku === link.sku);
+    return again.ready.some((t) => t.sku === link.sku);
   };
 
   // 3. Take down live slabs whose count went to 0 or whose card NB can no
@@ -1266,7 +1266,8 @@ async function syncMyslabsVariant(
       slabId = found.value.slab.id;
       await write([{ ...linkWriteOf(link, "live"), slabId }]);
     }
-    if (await listableAgain(link)) continue;
+    // A `posting` slab with a target waits and is never here (`toWithdraw`).
+    if (targetSkus.has(link.sku) && (await listableAgain(link))) continue;
     const r = await deleteSlab(ctx, session, slabId);
     if (!r.ok && STOPPING.has(r.failure.kind)) return await fail(r.failure);
     if (!r.ok && r.failure.httpStatus === 403) {

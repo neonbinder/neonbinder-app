@@ -480,6 +480,70 @@ describe("a removal, and its Undo (NEO-973)", () => {
   });
 });
 
+// Jason: one serial numbered photo is never used for a different listing.
+describe("a serial-numbered copy (NEO-973)", () => {
+  test("sold or removed, it passes nothing on", async () => {
+    const s = await setup();
+    const donor = await add(s, { day: "2026-01-01", serialNumber: "1/99" });
+    const left = await add(s, { day: "2026-02-01" });
+    await photograph(s, donor);
+
+    await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+
+    expect(await liveOf(s, left)).toEqual([]);
+    expect((await copy(s, left))?.hasPhotos).toBeUndefined();
+  });
+
+  test("it is never the one that takes them", async () => {
+    const s = await setup();
+    const donor = await add(s, { day: "2026-01-01" });
+    const serial = await add(s, { day: "2026-02-01", serialNumber: "2/99" });
+    const plain = await add(s, { day: "2026-03-01" });
+    const { token } = await photograph(s, donor);
+
+    await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+
+    expect(await liveOf(s, serial)).toEqual([]);
+    expect(await liveOf(s, plain)).toEqual([{ side: "front", token, source: "passedOn" }]);
+  });
+
+  test("in a binder its new photo queues nothing", async () => {
+    const s = await setup();
+    await add(s, {});
+    const serial = await add(s, { homeId: s.binder, serialNumber: "3/99" });
+    await clearOutbox(s);
+    await photograph(s, serial);
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("an heir photo whose edit is still rendering at Undo is kept, and the donor gets its photo back", async () => {
+    const s = await setup();
+    const donor = await add(s, { day: "2026-01-01" });
+    const heir = await add(s, { day: "2026-02-01" });
+    const { token } = await photograph(s, donor);
+    const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+    await s.t.run(async (ctx) => {
+      await reserveEditPhoto(ctx, {
+        ownerId: OWNER,
+        copyId: heir,
+        side: "front",
+        expectToken: token,
+        pendingEdit: { status: "rendering", turns: 1, crop: null, version: 1, requestedAt: Date.now() },
+      });
+    });
+
+    const back = await s.me.mutation(api.collection.restoreCopy, {
+      cardId: removed.cardId,
+      details: removed.details,
+      photoIds: removed.photoIds,
+    });
+
+    expect(await liveOf(s, back.copyId)).toEqual([{ side: "front", token, source: undefined }]);
+    expect(await liveOf(s, heir)).toEqual([{ side: "front", token, source: "passedOn" }]);
+    expect((await copy(s, heir))?.hasPhotos).toBe(true);
+  });
+});
+
 describe("one file, two rows (NEO-973)", () => {
   test("removing or replacing the copy's photo leaves the sold copy's picture", async () => {
     const s = await setup();

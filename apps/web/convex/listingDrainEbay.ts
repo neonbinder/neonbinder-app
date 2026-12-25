@@ -1733,8 +1733,10 @@ async function syncEbayVariant(
   await flushLinks();
 
   // 7. Withdraw live listings whose count went to 0, or whose card NB can no
-  //    longer list (NEO-973). Each card is read again right before: an Undo,
-  //    or a photo or price added since the plan, leaves the listing up.
+  //    longer list (NEO-973). A count at 0 is withdrawn at once. A listing the
+  //    plan still had a target for (held for price or photo) has its card read
+  //    again right before: a photo or price added since the plan leaves it up.
+  const targetSkus = new Set(fold.targets.map((t) => t.sku));
   let zeroed = 0;
   const withdrawn = new Set<string>();
   await step("withdraw", toWithdraw.length > 0);
@@ -1743,14 +1745,16 @@ async function syncEbayVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
-    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
-      ownerId,
-      setId: input.setId,
-      variantId,
-      cardIds: [link.cardId],
-    });
-    const { targets } = foldEbayTargets({ copies: now.copies, commonPriceCents: now.commonPriceCents });
-    if (targets.some((t) => t.sku === link.sku && ebayCanList(t))) continue;
+    if (targetSkus.has(link.sku)) {
+      const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+        ownerId,
+        setId: input.setId,
+        variantId,
+        cardIds: [link.cardId],
+      });
+      const { targets } = foldEbayTargets({ copies: now.copies, commonPriceCents: now.commonPriceCents });
+      if (targets.some((t) => t.sku === link.sku && ebayCanList(t))) continue;
+    }
     const r = await withdrawOffer(ctx, session, link.offerId as string);
     if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
     // 404: eBay no longer has the offer live (ended or sold out elsewhere).

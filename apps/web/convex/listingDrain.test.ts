@@ -1015,7 +1015,7 @@ describe("drainOwner: a card NB can no longer list goes to 0 (NEO-973)", () => {
   });
 
   /** Drains, running `change` once at the send's first "still held?" ask: after the plan, before the PUT. */
-  async function drainWith(l: L, change: () => Promise<unknown>) {
+  async function drainWith(l: Pick<L, "s">, change: () => Promise<unknown>) {
     const base = stubCtx(l.s.t);
     let ran = false;
     const ctx: DrainCtx = {
@@ -1043,8 +1043,6 @@ describe("drainOwner: a card NB can no longer list goes to 0 (NEO-973)", () => {
           lastUpdated: NOW,
         } as never),
       )],
-    ["an Undo putting the removed copy back", (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 0 })), (l: L) =>
-      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 1 }))],
   ] as const)("%s between the plan and the PUT leaves the row up, with nothing called refused", async (_why, lose, change) => {
     const l = await live();
     await lose(l);
@@ -1056,6 +1054,34 @@ describe("drainOwner: a card NB can no longer list goes to 0 (NEO-973)", () => {
     expect(l.bsc.qty("bsc-1", "excellent")).toBe(1);
     expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).not.toContain("rejected");
     expect(await record(l.s, l.v.variantId)).toMatchObject({ status: "idle", counts: { zeroed: 0 } });
+  });
+
+  // Stock that went to 0 is sent as planned, with no second read.
+  test("three live, all sold, one added mid-run: all go to 0, and that one is set again on the next run", async () => {
+    const s = await setup();
+    const refs = ["bsc-1", "bsc-2", "bsc-3"];
+    const v = await seedVariant(s.t, { cards: refs.map((ref, i) => ({ number: `${i + 1}`, ref })) });
+    const bsc = new FakeBsc(refs.map((bscCardId, i) => ({ bscCardId, cardNo: `${i + 1}` })), MODERN);
+    vi.stubGlobal("fetch", bsc.fetch);
+    const details = { homeId: s.box, condition: "Excellent", minPriceCents: 40 };
+    const copies = [];
+    for (const card of v.cardIds) copies.push(await add(s, card, details));
+    await listOnBsc(s);
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    await drain(s);
+    for (const copy of copies) {
+      await s.me.mutation(api.collection.removeCopy, { copyId: copy.copyId as Id<"collectionCopies"> });
+    }
+    const listed = () => refs.map((ref) => bsc.qty(ref, "excellent"));
+    expect(listed()).toEqual([1, 1, 1]);
+
+    await drainWith({ s }, () => add(s, v.cardIds[0], details));
+
+    expect(listed()).toEqual([0, 0, 0]);
+
+    await drain(s);
+
+    expect(listed()).toEqual([1, 0, 0]);
   });
 });
 
@@ -1817,6 +1843,47 @@ describe("drainOwner: the run's steps (NEO-415)", () => {
     expect(bsc.puts.flatMap((p) => p.listings)).toEqual([
       expect.objectContaining({ availableQuantity: 2, sellerImgFront: "seller/photo-1.jpg" }),
     ]);
+  });
+
+  // Jason: one serial numbered photo is never used for a different listing.
+  test("NEO-973: a serial-numbered binder copy's photo is never sent for the boxed copy", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1", ref: "bsc-1" }] });
+    const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: "1" }], MODERN);
+    const lender = await add(s, v.cardIds[0], { homeId: s.binder, condition: "Near Mint", serialNumber: "12/99" });
+    await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 50 });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(lender.copyId as Id<"collectionCopies">, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: lender.copyId as Id<"collectionCopies">,
+        side: "front",
+        token: "tokserial",
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        status: "live",
+        since: NOW,
+      });
+    });
+    await listOnBsc(s);
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    vi.stubGlobal("fetch", bsc.fetch);
+    const fetched: string[] = [];
+
+    await drainOwnerImpl(
+      stubCtx(s.t),
+      { ownerId: OWNER, platform: "bsc" },
+      {
+        fetchPhoto: async (key) => {
+          fetched.push(key);
+          return new ArrayBuffer(8);
+        },
+      },
+    );
+
+    expect(fetched).toEqual([]);
+    expect(bsc.puts.flatMap((p) => p.listings)).toEqual([expect.objectContaining({ availableQuantity: 1 })]);
   });
 
   test("a sign-in BSC refuses on the first read fails that read and leaves nothing waiting", async () => {

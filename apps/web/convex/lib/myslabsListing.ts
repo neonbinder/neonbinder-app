@@ -194,6 +194,8 @@ export interface MyslabsListingCopy extends AgedCopy {
   condition?: NbCondition;
   minPriceCents?: number;
   hasPhotos: boolean;
+  /** One of a kind: it neither lends nor borrows a photo (`listingPhotoLender`). */
+  serialNumber?: string;
 }
 
 /**

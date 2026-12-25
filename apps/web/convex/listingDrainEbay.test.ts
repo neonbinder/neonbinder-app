@@ -3071,6 +3071,24 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
   });
 
+  // Jason: one serial numbered photo is never used for a different listing.
+  test("a serial-numbered binder copy lends nothing: the boxed copy is held for a photo", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    await addWithPhoto(s, card, { homeId: binder, condition: "Near Mint", serialNumber: "12/99" }, "tserial");
+    await add(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500 });
+    await listOnEbay(s);
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+
+    await drain(s);
+
+    expect(photoFetches).toEqual([]);
+    expect(ebay.writes()).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
+  });
+
   test("the binder line removed: the box takes its photos, so the listing stays live and no photo is sent again", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
@@ -3288,7 +3306,7 @@ describe("eBay drain: a card NB can no longer list is taken down (NEO-973)", () 
   });
 
   /** Drains, running `change` once at the run's first "still held?" ask: after the plan, before the withdraw. */
-  async function drainWith(l: L, change: () => Promise<unknown>) {
+  async function drainWith(l: Pick<L, "s">, change: () => Promise<unknown>) {
     const base = stubCtx(l.s.t);
     let ran = false;
     const ctx: DrainCtx = {
@@ -3317,9 +3335,6 @@ describe("eBay drain: a card NB can no longer list is taken down (NEO-973)", () 
           lastUpdated: NOW,
         } as never),
       )],
-    ["an Undo putting the removed copy back", (l: L) =>
-      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { homeId: l.s.inPerson })), (l: L) =>
-      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { homeId: l.s.box }))],
   ] as const)("%s between the plan and the withdraw leaves the listing up", async (_why, lose, change) => {
     const l = await live();
     await lose(l);
@@ -3330,5 +3345,33 @@ describe("eBay drain: a card NB can no longer list is taken down (NEO-973)", () 
     expect(withdraws()).toEqual([]);
     expect(await linkOf(l.s, l.card, "NM")).toMatchObject({ status: "live", listingId: l.listingId });
     expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 1, zeroed: 0 } });
+  });
+
+  // Stock that went to 0 is withdrawn as planned, with no second read.
+  test("three live, all sold, one added mid-run: all withdrawn, and that one lists again on the next run", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }, { number: "3" }] });
+    const details = { homeId: s.box, condition: "Near Mint", minPriceCents: 500 };
+    const copies = [];
+    for (const card of v.cardIds) copies.push(await addWithPhoto(s, card, details));
+    await listOnEbay(s);
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    await drain(s);
+    const first = (await linkOf(s, v.cardIds[0], "NM"))!;
+    for (const copy of copies) {
+      await s.me.mutation(api.collection.removeCopy, { copyId: copy.copyId as Id<"collectionCopies"> });
+    }
+    ebay.calls = [];
+
+    await drainWith({ s }, () => addWithPhoto(s, v.cardIds[0], details, "tokBack"));
+
+    expect(withdraws()).toHaveLength(3);
+    expect((await links(s)).map((l) => l.status)).toEqual(["ended", "ended", "ended"]);
+
+    await drain(s);
+
+    const again = (await linkOf(s, v.cardIds[0], "NM"))!;
+    expect(again).toMatchObject({ status: "live", previousListingIds: [first.listingId] });
+    expect((await linkOf(s, v.cardIds[1], "NM"))?.status).toBe("ended");
   });
 });

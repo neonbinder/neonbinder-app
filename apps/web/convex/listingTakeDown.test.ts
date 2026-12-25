@@ -14,7 +14,14 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
-import { LISTING_COMES_DOWN, type ListingComesDownData } from "./lib/listingTakeDown";
+import {
+  LISTING_COMES_DOWN,
+  takeDownMessage,
+  type ListingComesDownData,
+  type TakeDownEntry,
+} from "./lib/listingTakeDown";
+import { MINIMUM_CHECK_LINES, MINIMUM_WALK_LINKS } from "./listingTakeDown";
+import { MAX_LINES_PER_CARD, MAX_REMOVE_BATCH } from "./collection";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
@@ -202,7 +209,8 @@ describe("the last photo is removed", () => {
     expect(data.platforms).toEqual(["ebay", "myslabs"]);
     expect(why(data)).toEqual(["ebay:noPhoto:1", "myslabs:noPhoto:1"]);
     expect(data.message).toBe(
-      "eBay and MySlabs listings need a photo, and this is the last one. The listings come down on the next sync.",
+      "eBay and MySlabs listings need a photo, and this leaves none. 2 listings come down on the next sync. " +
+        "If they go back up, eBay gives them new item numbers and no watchers.",
     );
     expect(await world(s)).toEqual(before);
 
@@ -219,7 +227,7 @@ describe("the last photo is removed", () => {
     const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId, side: "front", takeDown: ["ebay"] }));
 
     expect(data.platforms).toEqual(["myslabs"]);
-    expect(data.message).toBe("MySlabs listings need a photo, and this is the last one. The listing comes down on the next sync.");
+    expect(data.message).toBe("MySlabs listings need a photo, and this leaves none. The listing comes down on the next sync.");
     expect(await world(s)).toEqual(before);
   });
 
@@ -264,7 +272,8 @@ describe("a raw copy is graded", () => {
     expect(data.platforms).toEqual(["bsc", "ebay"]);
     expect(why(data)).toEqual(["bsc:graded:1", "ebay:graded:1"]);
     expect(data.message).toBe(
-      "NeonBinder can't list this graded card on BuySportsCards and eBay. The listings come down on the next sync.",
+      "NeonBinder can't list this graded card on BuySportsCards and eBay. 2 listings come down on the next sync. " +
+        "If they go back up, eBay gives them new item numbers and no watchers.",
     );
     expect(await world(s)).toEqual(before);
 
@@ -334,7 +343,9 @@ describe("the price", () => {
     const data = await refusal(update(s, copyId, { minPriceCents: undefined }));
 
     expect(why(data)).toEqual(["myslabs:noPrice:1"]);
-    expect(data.message).toBe("MySlabs listings need a price, and this leaves none. The listing comes down on the next sync.");
+    expect(data.message).toBe(
+      "MySlabs needs the card's own price. The common price doesn't count there. The listing comes down on the next sync.",
+    );
     expect(await world(s)).toEqual(before);
   });
 
@@ -355,7 +366,9 @@ describe("the price", () => {
     await live(s, { myslabs: ["R-A"] });
     const data = await refusal(update(s, copyId, { minPriceCents: 500 }));
     expect(why(data)).toEqual(["myslabs:belowMinimum:1"]);
-    expect(data.message).toBe("That price is under your MySlabs minimum of $10.00. The listing comes down on the next sync.");
+    expect(data.message).toBe(
+      "This leaves it priced under your MySlabs minimum of $10.00. The listing comes down on the next sync.",
+    );
     await update(s, copyId, { minPriceCents: 500 }, ["myslabs"]);
     expect((await copyRow(s, copyId))?.minPriceCents).toBe(500);
   });
@@ -419,6 +432,129 @@ describe("copies leave the listed boxes", () => {
     await live(s, { ebay: ["NM"] });
     const other = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "Two" })).containerId;
     await s.me.mutation(api.collection.moveCopy, { copyId: lender, toHomeId: other });
+  });
+
+  test("moveCopy: the only priced copy to a binder, an unpriced one left: refused", async () => {
+    const s = await setup();
+    const priced = await addShown(s);
+    await add(s, { minPriceCents: undefined });
+    await live(s, { myslabs: ["R-A"] });
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.collection.moveCopy, { copyId: priced, toHomeId: s.binder }));
+
+    expect(why(data)).toEqual(["myslabs:noPrice:1"]);
+    expect(await world(s)).toEqual(before);
+    await s.me.mutation(api.collection.moveCopy, { copyId: priced, toHomeId: s.binder, takeDown: ["myslabs"] });
+    expect((await copyRow(s, priced))?.homeId).toBe(s.binder);
+  });
+
+  test("setBoxQuantity to 0 takes the photographed line and leaves one with no photo: refused", async () => {
+    const s = await setup();
+    // The quick count takes plain lines only: the default condition, no price of its own.
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("userProfiles", { userId: OWNER, preferences: { defaultCondition: "Near Mint" } } as never);
+    });
+    const shown = await addShown(s, { minPriceCents: undefined });
+    await add(s, { condition: "Mint" });
+    await live(s, { ebay: ["NM"] });
+    const before = await world(s);
+    const lower = { cardId: s.card, boxId: s.box, quantity: 0 };
+
+    const data = await refusal(s.me.mutation(api.collectionInventory.setBoxQuantity, lower));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1"]);
+    expect(await world(s)).toEqual(before);
+    await s.me.mutation(api.collectionInventory.setBoxQuantity, { ...lower, takeDown: ["ebay"] });
+    expect(await copyRow(s, shown)).toBeNull();
+  });
+
+  // Jason: one serial numbered photo is never used for a different listing.
+  test("a serial number added to the lending binder copy: queued, and asked first", async () => {
+    const s = await setup();
+    await add(s);
+    const lender = await addShown(s, { homeId: s.binder });
+    await live(s, { ebay: ["NM"], myslabs: ["R-A"] });
+    const serial = { homeId: s.binder, serialNumber: "12/99" };
+
+    const data = await refusal(update(s, lender, serial));
+    expect(why(data)).toEqual(["ebay:noPhoto:1", "myslabs:noPhoto:1"]);
+
+    await update(s, lender, serial, ["ebay", "myslabs"]);
+    expect((await world(s)).outbox.map((row) => row.cardId)).toContain(s.card);
+
+    // Cleared, it lends again: queued, with nothing to ask.
+    await live(s, {});
+    await update(s, lender, { homeId: s.binder });
+    expect((await world(s)).outbox.map((row) => row.cardId)).toContain(s.card);
+  });
+
+  test("a serial number added to the boxed copy that was borrowing: asked first", async () => {
+    const s = await setup();
+    const boxed = await add(s);
+    await addShown(s, { homeId: s.binder });
+    await live(s, { ebay: ["NM"], myslabs: ["R-A"] });
+
+    const data = await refusal(update(s, boxed, { serialNumber: "12/99" }));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1", "myslabs:noPhoto:1"]);
+    await update(s, boxed, { serialNumber: "12/99" }, ["ebay", "myslabs"]);
+    expect((await world(s)).outbox.map((row) => row.cardId)).toContain(s.card);
+  });
+
+  test("with more than 20 cards and more than 200 queued rows, a queued card is still not asked about", async () => {
+    const s = await setup();
+    const template = (await s.t.run(async (ctx) => ctx.db.get(s.card)))!;
+    const made = await s.t.run(async (ctx) => {
+      // No common price: removing the priced line leaves the other with none.
+      for (const row of await ctx.db.query("variantCommonPrices").collect()) await ctx.db.delete(row._id);
+      const { _id, _creationTime, ...card } = template;
+      const out: Array<{ cardId: CardId; copyId: CopyId }> = [];
+      for (let i = 0; i < 21; i += 1) {
+        const cardId = await ctx.db.insert("cardChecklist", {
+          ...card,
+          cardNumber: `Q-${i}`,
+          platformData: { bsc: { ref: `bsc-q-${i}`, src: "b0" } },
+        });
+        const line = {
+          ownerId: OWNER,
+          cardId,
+          variantId: card.selectorOptionId,
+          setId: s.fx.setId,
+          quantity: 1,
+          condition: "Near Mint" as const,
+          homeId: s.box,
+          lastUpdated: 0,
+        };
+        const copyId = await ctx.db.insert("collectionCopies", { ...line, minPriceCents: 2500 });
+        await ctx.db.insert("collectionCopies", line);
+        out.push({ cardId, copyId });
+      }
+      return out;
+    });
+    await live(s, { bsc: true });
+    await s.t.run(async (ctx) => {
+      const queue = (cardId: CardId, seq: number) =>
+        ctx.db.insert("listingOutbox", {
+          ownerId: OWNER,
+          platform: "bsc",
+          cardId,
+          variantId: template.selectorOptionId,
+          seq,
+          changedAt: 1,
+        });
+      for (let i = 0; i < 201; i += 1) await queue(s.card2, i);
+      await queue(made[20].cardId, 1000);
+    });
+
+    const data = await refusal(
+      s.me.mutation(api.collection.removeCopies, { copyIds: made.map((m) => m.copyId) }),
+    );
+
+    expect(why(data)).toEqual(["bsc:noPrice:20"]);
+    expect(data.message).toBe(
+      "BuySportsCards listings need a price, and this leaves none. 20 listings come down on the next sync.",
+    );
   });
 
   test("setBoxQuantity lowers without asking while copies keep their price and photo", async () => {
@@ -518,7 +654,9 @@ describe("the version changes", () => {
     const data = await refusal(change(s, copyId));
 
     expect(why(data)).toEqual(["bsc:noLink:1"]);
-    expect(data.message).toBe("This card isn't linked to BuySportsCards yet. The listing comes down on the next sync.");
+    expect(data.message).toBe(
+      "The version you picked isn't linked to BuySportsCards yet. The listing comes down on the next sync.",
+    );
     expect(await world(s)).toEqual(before);
     await change(s, copyId, ["bsc"]);
   });
@@ -530,6 +668,10 @@ describe("the version changes", () => {
     await live(s, { ebay: ["NM"], myslabs: ["R-A"] });
     const data = await refusal(change(s, copyId));
     expect(why(data)).toEqual(["ebay:titleTooLong:1"]);
+    expect(data.message).toBe(
+      "The version you picked has a title too long for eBay. The listing comes down on the next sync. " +
+        "If it goes back up, eBay gives it a new item number and no watchers.",
+    );
   });
 
   test("the new card has no league", async () => {
@@ -548,6 +690,10 @@ describe("the version changes", () => {
     await live(s, { ebay: ["NM"] });
     const data = await refusal(change(s, copyId));
     expect(why(data)).toEqual(["ebay:noLeague:1"]);
+    expect(data.message).toBe(
+      "eBay listings need a league, and this card doesn't have one yet. Our crew sets it. " +
+        "The listing comes down on the next sync. If it goes back up, eBay gives it a new item number and no watchers.",
+    );
   });
 
   test("the new card has no year", async () => {
@@ -557,6 +703,46 @@ describe("the version changes", () => {
     await live(s, { myslabs: ["R-A"] });
     const data = await refusal(change(s, copyId));
     expect(why(data)).toEqual(["myslabs:noYear:1"]);
+    expect(data.message).toBe(
+      "MySlabs needs a year, and the version you picked has none it can use. The listing comes down on the next sync.",
+    );
+  });
+
+  /** A third card of the second card's variant, holding its BuySportsCards id too. */
+  const shareRef = (s: S, variant: "same" | "other") =>
+    s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...twin } = (await ctx.db.get(s.card2))!;
+      await ctx.db.insert("cardChecklist", {
+        ...twin,
+        cardNumber: "2b",
+        ...(variant === "other" ? { selectorOptionId: s.fx.futureStarsId } : {}),
+      });
+    });
+
+  test("the new card shares its BuySportsCards id with another card: asked, as not linked is", async () => {
+    const s = await setup();
+    const copyId = await addShown(s);
+    await shareRef(s, "same");
+    await live(s, { bsc: true });
+    const before = await world(s);
+
+    const data = await refusal(change(s, copyId));
+
+    expect(why(data)).toEqual(["bsc:noLink:1"]);
+    expect(data.message).toBe(
+      "The version you picked isn't linked to BuySportsCards yet. The listing comes down on the next sync.",
+    );
+    expect(await world(s)).toEqual(before);
+    await change(s, copyId, ["bsc"]);
+    expect((await copyRow(s, copyId))?.cardId).toBe(s.card2);
+  });
+
+  test("the same id on a card of another variant is not shared: no question", async () => {
+    const s = await setup();
+    const copyId = await addShown(s);
+    await shareRef(s, "other");
+    await live(s, { bsc: true });
+    await change(s, copyId);
   });
 
   test("the copy borrowed its photo from a binder copy of the old card", async () => {
@@ -618,6 +804,140 @@ describe("the MySlabs minimum is raised", () => {
     expect(data.reasons[0]).toMatchObject({ count: 200, capped: true });
     expect(data.message).toBe("At least 200 MySlabs listings are priced under $20.00. They come down on the next sync.");
   });
+
+  /** `n` more live links of a card, all for its one raw listing. */
+  const liveSlabs = (s: S, n: number, cardId: CardId = s.card) =>
+    live(s, { myslabs: Array.from({ length: n }, () => "R-A") }, cardId);
+
+  test("the under-priced ones past the first 200 are still found, and counted", async () => {
+    const s = await setup();
+    await addShown(s, { minPriceCents: 9000 });
+    await addShown(s, { minPriceCents: 1500 }, s.card2);
+    await liveSlabs(s, 200);
+    await liveSlabs(s, 1, s.card2);
+
+    const data = await refusal(raise(s, 2000));
+
+    expect(data.reasons).toEqual([
+      { platform: "myslabs", reason: "belowMinimum", count: 1, minimumCents: 2000, capped: false },
+    ]);
+    expect(data.message).toBe("1 MySlabs listing is priced under $20.00. It comes down on the next sync.");
+  });
+
+  const SOME = "Some MySlabs listings may be priced under $20.00. Any priced under it come down on the next sync.";
+  const SOME_REASON = [{ platform: "myslabs", reason: "belowMinimum", count: 0, minimumCents: 2000, capped: true }];
+
+  test("a walk that runs out of links with none found still asks", async () => {
+    const s = await setup();
+    await addShown(s, { minPriceCents: 9000 });
+    await addShown(s, { minPriceCents: 1500 }, s.card2);
+    await liveSlabs(s, MINIMUM_WALK_LINKS);
+    await liveSlabs(s, 1, s.card2);
+    const before = await world(s);
+
+    const data = await refusal(raise(s, 2000));
+
+    expect(data.reasons).toEqual(SOME_REASON);
+    expect(data.message).toBe(SOME);
+    expect(await world(s)).toEqual(before);
+    await raise(s, 2000, ["myslabs"]);
+  }, 60_000);
+
+  test("a walk that runs out of card lines with none found still asks", async () => {
+    const s = await setup();
+    await addShown(s, { minPriceCents: 1500 }, s.card2);
+    const template = (await s.t.run(async (ctx) => ctx.db.get(s.card)))!;
+    const cards = Math.ceil(MINIMUM_CHECK_LINES / MAX_LINES_PER_CARD);
+    await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...card } = template;
+      for (let i = 0; i < cards; i += 1) {
+        const cardId = await ctx.db.insert("cardChecklist", { ...card, cardNumber: `L-${i}` });
+        for (let line = 0; line < MAX_LINES_PER_CARD; line += 1) {
+          await ctx.db.insert("collectionCopies", {
+            ownerId: OWNER,
+            cardId,
+            variantId: card.selectorOptionId,
+            setId: s.fx.setId,
+            quantity: 1,
+            condition: "Near Mint",
+            minPriceCents: 9000,
+            homeId: s.box,
+            lastUpdated: 0,
+          });
+        }
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId: OWNER,
+          cardId,
+          listingKey: "R-A",
+          target: { kind: "raw", condition: "A" } as never,
+          sku: `NB3-L-${i}`,
+          status: "live",
+          lastUpdated: 0,
+        });
+      }
+    });
+    await live(s, { myslabs: ["R-A"] }, s.card2);
+
+    const data = await refusal(raise(s, 2000));
+
+    expect(data.reasons).toEqual(SOME_REASON);
+    expect(data.message).toBe(SOME);
+  }, 60_000);
+});
+
+describe("the words", () => {
+  const entry = (platform: TakeDownEntry["platform"], reason: TakeDownEntry["reason"], count = 1): TakeDownEntry => ({
+    platform,
+    reason,
+    count,
+    ...(reason === "belowMinimum" ? { minimumCents: 1000 } : {}),
+  });
+  const ONE = "The listing comes down on the next sync.";
+  const EBAY_ONE = "If it goes back up, eBay gives it a new item number and no watchers.";
+
+  test("MySlabs says its own thing for a price and a slab, beside the other marketplaces", () => {
+    expect(takeDownMessage([entry("ebay", "noPrice"), entry("myslabs", "noPrice")], 2)).toBe(
+      "eBay listings need a price, and this leaves none. MySlabs needs the card's own price. " +
+        "The common price doesn't count there. 2 listings come down on the next sync. " +
+        "If they go back up, eBay gives them new item numbers and no watchers.",
+    );
+    expect(takeDownMessage([entry("bsc", "graded"), entry("myslabs", "graded")], 2)).toBe(
+      "NeonBinder can't list this graded card on BuySportsCards. " +
+        "MySlabs can't take this slab's grade or cert number. 2 listings come down on the next sync.",
+    );
+  });
+
+  test("several listings under the minimum, and the real count", () => {
+    expect(takeDownMessage([entry("myslabs", "belowMinimum", 12)], 12)).toBe(
+      "This leaves them priced under your MySlabs minimum of $10.00. 12 listings come down on the next sync.",
+    );
+  });
+
+  test("the version you picked only for a version change", () => {
+    const entries = [entry("myslabs", "titleTooLong")];
+    expect(takeDownMessage(entries, 1)).toBe(`This card's title is too long for MySlabs. ${ONE}`);
+    expect(takeDownMessage(entries, 1, true)).toBe(`The version you picked has a title too long for MySlabs. ${ONE}`);
+  });
+
+  test("the eBay line comes last, and only with eBay", () => {
+    expect(takeDownMessage([entry("ebay", "noCondition")], 1)).toBe(
+      `eBay listings need a condition, and this card would have none. ${ONE} ${EBAY_ONE}`,
+    );
+    expect(takeDownMessage([entry("bsc", "noCondition")], 1)).toBe(
+      `BuySportsCards listings need a condition, and this card would have none. ${ONE}`,
+    );
+  });
+
+  test("a slab grade MySlabs cannot take, from an edit", async () => {
+    const s = await setup();
+    const copyId = await addShown(s);
+    await live(s, { myslabs: ["R-A"] });
+    const data = await refusal(
+      update(s, copyId, { grading: { grader: "PSA", grade: "Authentic" }, condition: undefined }),
+    );
+    expect(why(data)).toEqual(["myslabs:graded:1"]);
+    expect(data.message).toBe(`MySlabs can't take this slab's grade or cert number. ${ONE}`);
+  });
 });
 
 describe("whose listing", () => {
@@ -636,26 +956,79 @@ describe("whose listing", () => {
     await s.me.mutation(api.copyPhotos.remove, { copyId, side: "front" });
   });
 
-  test("BSC: a change already queued, or a set whose last run failed, is not listed: no question", async () => {
+  test("BSC: a change already queued is not listed: no question", async () => {
+    const s = await setup();
+    await live(s, { bsc: true });
+    const copyId = await addShown(s);
+    // The add left its own change queued.
+    expect((await world(s)).outbox.length).toBeGreaterThan(0);
+    await update(s, copyId, { grading: { grader: "PSA", grade: "10" }, condition: undefined });
+  });
+
+  /** The set's BSC sync record, patched after the listing was seeded. */
+  const patchSync = (s: S, patch: Record<string, unknown>) =>
+    s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("marketplaceListingSyncs").collect()) {
+        await ctx.db.patch(row._id, patch as never);
+      }
+    });
+  const grade = { grading: { grader: "PSA", grade: "10" }, condition: undefined };
+
+  test.each([
+    ["the last run failed", { status: "error" }],
+    ["there are more problems than are kept", { problems: [], problemsTotal: 250 }],
+    ["the last run failed with another card's problem", {
+      status: "error",
+      problems: [{ platformCardId: "bsc-2", reason: "noPrice" }],
+      problemsTotal: 1,
+    }],
+  ] as const)("BSC, a set that synced once, where %s: counted as up, so asked", async (_why, patch) => {
     const s = await setup();
     const copyId = await addShown(s);
     await live(s, { bsc: true });
-    await s.t.run(async (ctx) => {
-      for (const row of await ctx.db.query("marketplaceListingSyncs").collect()) {
-        await ctx.db.patch(row._id, { status: "error" });
-      }
-    });
-    await update(s, copyId, { grading: { grader: "PSA", grade: "10" }, condition: undefined });
+    await patchSync(s, patch);
+    const data = await refusal(update(s, copyId, grade));
+    expect(why(data)).toEqual(["bsc:graded:1"]);
+  });
 
-    const other = await addShown(s);
+  test.each([
+    ["the set never synced", { status: "error", lastSuccessAt: undefined }],
+    ["a stored problem names the card by its BuySportsCards id", {
+      status: "error",
+      problems: [{ platformCardId: "bsc-1", reason: "notOnSheet" }],
+      problemsTotal: 1,
+    }],
+    ["the set is over the kept problems and one names the card", {
+      problems: [{ platformCardId: "bsc-1", reason: "rejected" }],
+      problemsTotal: 250,
+    }],
+  ] as const)("BSC, where %s: not up, so no question", async (_why, patch) => {
+    const s = await setup();
+    const copyId = await addShown(s);
+    await live(s, { bsc: true });
+    await patchSync(s, patch);
+    await update(s, copyId, grade);
+  });
+
+  test("MySlabs: thirty ended slabs of a card don't hide its live one", async () => {
+    const s = await setup();
+    const copyId = await addShown(s);
     await s.t.run(async (ctx) => {
-      for (const row of await ctx.db.query("marketplaceListingSyncs").collect()) {
-        await ctx.db.patch(row._id, { status: "idle" });
+      for (let i = 0; i < 30; i += 1) {
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId: OWNER,
+          cardId: s.card,
+          listingKey: `G-PSA-10-${i}`,
+          target: { kind: "graded", grader: "PSA", grade: "10", cert: String(i) },
+          sku: `NB3-old-${i}`,
+          status: "ended",
+          lastUpdated: 0,
+        });
       }
     });
-    // The add above left its own change queued.
-    expect((await world(s)).outbox.length).toBeGreaterThan(0);
-    await update(s, other, { grading: { grader: "PSA", grade: "10" }, condition: undefined });
+    await live(s, { myslabs: ["R-A"] });
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId, side: "front" }));
+    expect(why(data)).toEqual(["myslabs:noPhoto:1"]);
   });
 
   test("a listing that is not live (draft, ended) is not asked about", async () => {
@@ -673,13 +1046,14 @@ describe("whose listing", () => {
 
 describe("a full batch", () => {
   // Every card live everywhere, each in a variant of its own.
-  test("200 lines of 200 live cards in 200 variants fit one transaction, asked and confirmed", async () => {
+  test("100 lines of 100 live cards in 100 variants fit one transaction with every photo handed on", async () => {
+    expect(MAX_REMOVE_BATCH).toBe(100);
     const s = await setup({ transactionLimits: true });
     const template = (await s.t.run(async (ctx) => ctx.db.get(s.card)))!;
     const made: Array<{ cardId: CardId; copyId: CopyId }> = [];
     // Seeded in small transactions: the limits are on for every one.
     const variants: Array<Id<"selectorOptions">> = [];
-    for (let start = 0; start < 200; start += 50) {
+    for (let start = 0; start < MAX_REMOVE_BATCH; start += 50) {
       variants.push(
         ...(await s.t.run(async (ctx) => {
           const { _id, _creationTime, ...row } = (await ctx.db.get(s.fx.futureStarsId))!;
@@ -703,7 +1077,7 @@ describe("a full batch", () => {
         })),
       );
     }
-    for (let start = 0; start < 200; start += 50) {
+    for (let start = 0; start < MAX_REMOVE_BATCH; start += 50) {
       made.push(
         ...(await s.t.run(async (ctx) => {
           const out: Array<{ cardId: CardId; copyId: CopyId }> = [];
@@ -715,7 +1089,8 @@ describe("a full batch", () => {
               cardNumber: `B-${i}`,
               platformData: { bsc: { ref: `bsc-b-${i}`, src: "b0" } },
             });
-            // Two boxed lines, one priced; the priced one is removed.
+            // Two boxed lines, one priced and photographed; it is removed, and its
+            // photo is handed to the one left.
             const line = {
               ownerId: OWNER,
               cardId,
@@ -727,20 +1102,18 @@ describe("a full batch", () => {
               lastUpdated: 0,
             };
             const copyId = await ctx.db.insert("collectionCopies", { ...line, minPriceCents: 2500, hasPhotos: true });
-            const kept = await ctx.db.insert("collectionCopies", { ...line, hasPhotos: true });
-            for (const owner of [copyId, kept]) {
-              await ctx.db.insert("collectionCopyPhotos", {
-                ownerId: OWNER,
-                copyId: owner,
-                side: "front",
-                token: `batch-${i}-${owner}`,
-                contentType: "image/jpeg",
-                imageBytes: 1,
-                thumbBytes: 1,
-                status: "live",
-                since: 0,
-              });
-            }
+            await ctx.db.insert("collectionCopies", line);
+            await ctx.db.insert("collectionCopyPhotos", {
+              ownerId: OWNER,
+              copyId,
+              side: "front",
+              token: `batch-${i}`,
+              contentType: "image/jpeg",
+              imageBytes: 1,
+              thumbBytes: 1,
+              status: "live",
+              since: 0,
+            });
             await ctx.db.insert("myslabsListingLinks", {
               ownerId: OWNER,
               cardId,
@@ -769,8 +1142,14 @@ describe("a full batch", () => {
     const copyIds = made.map((m) => m.copyId);
 
     const data = await refusal(s.me.mutation(api.collection.removeCopies, { copyIds }));
-    expect(why(data)).toEqual(["myslabs:noPrice:200"]);
+    expect(why(data)).toEqual(["myslabs:noPrice:100"]);
 
     await s.me.mutation(api.collection.removeCopies, { copyIds, takeDown: ["myslabs"] });
+    const left = await s.t.run(async (ctx) => await ctx.db.query("collectionCopies").collect());
+    expect(left.filter((row) => row.hasPhotos === true)).toHaveLength(MAX_REMOVE_BATCH);
+
+    await expect(
+      s.me.mutation(api.collection.removeCopies, { copyIds: [...copyIds, ...copyIds.slice(0, 1)] }),
+    ).rejects.toThrow("more than 100 lines at once");
   }, 60_000);
 });
