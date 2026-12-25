@@ -279,8 +279,23 @@ describe("matching a run's pairs", () => {
     row = (await byPair(w, runId)).get(w.pairIds[0])!;
     expect(row).toMatchObject({ cardId: w.fx.gooden1, band: "matched" });
     const run = await w.me.query(api.intakeRuns.getIntakeRun, { runId });
-    expect(run).toMatchObject({ variantName: "Base", variantPinned: true, homeKind: "box" });
+    expect(run).toMatchObject({ variantName: "Base", variantTitle: "2024 Topps Chrome Base", variantPinned: true, homeKind: "box" });
     expect(run?.defaults).toMatchObject({ condition: "Near Mint", costCents: 10, location: "Shelf 2" });
+  });
+
+  test("NEO-975: a run's summary names its checklist by the full title too, from the set selector's parts", async () => {
+    const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
+    const runId = await startRun(w, w.fx.goldId);
+    const names = { variantName: "Gold Refractor", variantTitle: "2024 Topps Chrome Gold Refractor" };
+    expect(await w.me.query(api.intakeRuns.getIntakeRun, { runId })).toMatchObject(names);
+    expect(await w.me.query(api.intakeRuns.listMyIntakeRuns, {})).toMatchObject([names]);
+
+    // Gone from the catalog: no title to build, and the run still opens.
+    await w.t.run(async (ctx) => await ctx.db.delete(w.fx.goldId));
+    const orphaned = await w.me.query(api.intakeRuns.getIntakeRun, { runId });
+    expect(orphaned).not.toBeNull();
+    expect(orphaned?.variantName).toBeUndefined();
+    expect(orphaned?.variantTitle).toBeUndefined();
   });
 
   test("free text defaults are trimmed when a run starts", async () => {
@@ -2584,7 +2599,11 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     expect(await titleOf({ kind: "any" })).toMatchObject({ pickTitle: "Any sport" });
 
     const only = await titleOf(row(w.fx.goldId));
-    expect(only).toMatchObject({ variantId: w.fx.goldId, variantName: "Gold Refractor" });
+    expect(only).toMatchObject({
+      variantId: w.fx.goldId,
+      variantName: "Gold Refractor",
+      variantTitle: "2024 Topps Chrome Gold Refractor",
+    });
     expect(only?.scope).toBeUndefined();
 
     // Once it has a row beneath, the same pick is it and its parallels, and reads apart from it alone.

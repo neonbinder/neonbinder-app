@@ -5167,6 +5167,80 @@ describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
   });
 });
 
+describe("NEO-975: an opened run names its set by the full title, with no set picked on the page", () => {
+  const FULL = "2024 Topps Chrome Base";
+  const CARD = "#47 Le'Veon Bell";
+  /** A box run as the server summarizes it: the checklist's own name, and its full title. */
+  const openBox = (names: Record<string, string> = { variantName: "Base", variantTitle: FULL }) => {
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box", images: [photo(0), photo(1)] });
+    mocks.data.run = { ...(mocks.data.run as object), variantName: undefined, ...names };
+    mocks.data.side = "inventory";
+    mocks.data.gate = HELD;
+    mocks.data.common = {};
+    mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
+    mocks.data.matches = [
+      {
+        _id: "match1",
+        pairId: "pair1",
+        frontIndex: 0,
+        backIndex: 1,
+        cardId: "card1",
+        card: { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" },
+        candidates: [],
+        variations: [],
+        band: "matched",
+        setAside: false,
+        byUser: false,
+      },
+    ];
+    return render(<Tab runId={runId} />);
+  };
+
+  it("on the Set button, the price note and the checklist", async () => {
+    openBox();
+    await frames();
+    expect(screen.getByRole("button", { name: /^Set: / }).textContent).toContain(`Set: ${FULL}`);
+    expect(
+      within(priceNote()).getByText(`Price tag first! ${FULL} has no common price yet. Set one, or price each card as you go.`),
+    ).toBeTruthy();
+    expect(choice("25¢", FULL)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Checklist stand-in" }).textContent).toBe(FULL);
+  });
+
+  it("on the card search", async () => {
+    openBox();
+    fireEvent.click(await screen.findByRole("button", { name: `Review ${CARD}` }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Wrong card? Find it" }));
+    expect(screen.getByRole("combobox", { name: `Find the card in ${FULL}` })).toBeTruthy();
+  });
+
+  it("falls back to the checklist's own name when there is no full title", async () => {
+    openBox({ variantName: "Base" });
+    await frames();
+    expect(screen.getByRole("button", { name: /^Set: / }).textContent).toContain("Set: Base");
+    expect(screen.getByRole("region", { name: "Checklist stand-in" }).textContent).toBe("Base");
+  });
+
+  it("in Recent runs, a wide pick keeping its own title", () => {
+    const recent = (n: number, names: Record<string, string>) => ({
+      _id: `intakerun000000000097${n}0`,
+      homeKind: "binder",
+      homeName: "Binder",
+      lastActivityAt: 0,
+      ...names,
+    });
+    mocks.data.run = null;
+    mocks.data.job = null;
+    mocks.data.recent = [recent(1, { variantName: "Base", variantTitle: FULL }), recent(2, { pickTitle: "2024 Baseball" })];
+    render(<NewRun />);
+    const when = new Date(0).toLocaleString();
+    expect(
+      within(screen.getByRole("region", { name: "Recent runs" })).getAllByRole("button").map((b) => b.textContent),
+    ).toEqual([`Into Binder, ${FULL}, ${when}`, `Into Binder, 2024 Baseball, ${when}`]);
+  });
+});
+
 describe("NEO-760: focus lands on the first card's Count", () => {
   const heading = () => screen.getByRole("heading", { name: "Needs you" });
   const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({

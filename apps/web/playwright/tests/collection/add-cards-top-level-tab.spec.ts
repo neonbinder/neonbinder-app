@@ -384,9 +384,10 @@ test(
       await expect(waitingForNewRun).toBeVisible();
       await expect(tryAgain).toHaveCount(0);
       await expect(doneButton).toBeVisible();
-      // Main's run brings its own set's checklist, with no set picked since the load. The page
-      // then has only the run to name it by, which is the variant alone ("Checklist, Base").
-      const runChecklist = page.getByRole("region", { name: /^Checklist, (2024 Topps Chrome )?Base$/ });
+      // Main's run brings its own set's checklist, with no set picked since the load: the run
+      // itself names it by the same full title the pick did (NEO-975).
+      await expect(page.getByRole("button", { name: `Set: ${title}`, exact: true })).toBeVisible();
+      const runChecklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
       const runShow = runChecklist.getByRole("radiogroup", { name: "Show" });
       await expect(runChecklist.getByText(/^In Main: Have \d+ of \d+/)).toBeVisible();
       // Axe on the narrowed list again: Main holds none of the set.

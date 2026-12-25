@@ -623,6 +623,8 @@ const runSummaryValidator = v.object({
   homeKind: collectionContainerKindValidator,
   variantId: v.optional(v.id("selectorOptions")),
   variantName: v.optional(v.string()),
+  /** NEO-975 — the checklist's full title ("2024 Topps Chrome Base", `rowTitle`); `variantName` is its own name alone. */
+  variantTitle: v.optional(v.string()),
   variantPinned: v.optional(v.boolean()),
   /** NEO-939 — a wide run's pick; absent on a single-checklist run. */
   scope: v.optional(intakeScopeValidator),
@@ -635,11 +637,12 @@ const runSummaryValidator = v.object({
   lastActivityAt: v.number(),
 });
 
-async function summarize(ctx: QueryCtx, run: Doc<"intakeRuns">) {
+/** `reader` is shared across a list, so runs in one set read its rows once. */
+async function summarize(ctx: QueryCtx, reader: CatalogReader, run: Doc<"intakeRuns">) {
   const home = await ctx.db.get(run.homeId);
-  const variant = run.variantId ? await ctx.db.get(run.variantId) : null;
   if (!home) return null;
-  const reader = new CatalogReader(ctx);
+  const variant = run.variantId ? await reader.row(run.variantId) : null;
+  const variantTitle = run.variantId ? await rowTitle(reader, run.variantId) : undefined;
   const pickTitle = run.scope ? await scopeTitle(ctx, reader, run.scope) : undefined;
   return {
     ...(run.scope ? { scope: run.scope } : {}),
@@ -652,6 +655,7 @@ async function summarize(ctx: QueryCtx, run: Doc<"intakeRuns">) {
     homeKind: home.kind,
     variantId: run.variantId,
     variantName: variant?.value,
+    ...(variantTitle !== undefined ? { variantTitle } : {}),
     variantPinned: run.variantPinned,
     defaults: run.defaults,
     createdAt: run.createdAt,
@@ -667,7 +671,7 @@ export const getIntakeRun = query({
     const userId = await getCurrentUserId(ctx);
     if (!userId) return null;
     const run = await ownedRun(ctx, args.runId, userId);
-    return run ? await summarize(ctx, run) : null;
+    return run ? await summarize(ctx, new CatalogReader(ctx), run) : null;
   },
 });
 
@@ -683,9 +687,10 @@ export const listMyIntakeRuns = query({
       .withIndex("by_user_and_activity", (q) => q.eq("userId", userId))
       .order("desc")
       .take(MAX_RECENT_RUNS);
+    const reader = new CatalogReader(ctx);
     const out = [];
     for (const run of runs) {
-      const s = await summarize(ctx, run);
+      const s = await summarize(ctx, reader, run);
       if (s) out.push(s);
     }
     return out;

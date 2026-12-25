@@ -623,7 +623,7 @@ function AddCardsScreen({
   const targetTitle = run
     ? variant && pickKeyOf(variant) === targetKey
       ? variant.title
-      : (run.variantName ?? run.pickTitle ?? null)
+      : (runSetName(run) ?? null)
     : (variant?.title ?? null);
   const lock = useIntakeRunLock({
     homeId: targetHome,
@@ -1904,6 +1904,11 @@ function useRunSummaryType() {
   return useQuery(api.intakeRuns.getIntakeRun, "skip");
 }
 
+/** NEO-975: what a run's set is called: its checklist's full title, else (NEO-939) its wide pick's. */
+function runSetName(run: RunSummary): string | undefined {
+  return run.variantTitle ?? run.variantName ?? run.pickTitle;
+}
+
 function RecentRuns({
   runs,
   withKind,
@@ -1925,7 +1930,7 @@ function RecentRuns({
           <li key={r._id}>
             <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline [overflow-wrap:anywhere] ${RING}`}>
               Into {withKind ? homeLabel(r.homeName, r.homeKind) : r.homeName}
-              {(r.variantName ?? r.pickTitle) ? `, ${r.variantName ?? r.pickTitle}` : ""},{" "}
+              {runSetName(r) ? `, ${runSetName(r)}` : ""},{" "}
               {new Date(r.lastActivityAt).toLocaleString()}
             </button>
           </li>
@@ -4543,7 +4548,7 @@ function CardSearch({ row, run, actions, onDone }: { row: IntakeMatchRow; run: R
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
-        Find the card in {run.variantName ?? run.pickTitle ?? "this set"}
+        Find the card in {runSetName(run) ?? "this set"}
       </label>
       <Input
         bare
