@@ -16,6 +16,9 @@
 //     the note, never to a second set of choices. 25¢ there takes the note down and
 //     brings the keyboard back to him; he saves at the common price.
 // The card drawer then shows each line's price: two of their own, one common.
+// Last, Bowe's own price blanked in the drawer's Edit form, now that the set has a
+// common one, saves and clears it: his line sells at the 25¢, Undo puts the $1.25
+// back, and blanked again it is still gone after a fresh load.
 //
 // On the way, McFadden's field (NEO-481): a quick price kept in the drawer is his own
 // and saves nothing, `p` jumps to the field, a text that isn't a price stays with an
@@ -496,8 +499,42 @@ test(
         const { drawer, yourCopies } = await openDrawer("315");
         await expect(yourCopies.getByRole("button", { name: /^Remove #315\b/ })).toHaveCount(1);
         // The run's Min price, as this copy's own price: not the 25¢ common price.
-        await expect(yourCopies.getByText(/(^|· )\$1\.25( ·|$)/)).toBeVisible();
+        const ownPrice = yourCopies.getByText(/(^|· )\$1\.25( ·|$)/);
+        const atCommon = yourCopies.getByText(/(^|· )\$0\.25, common( ·|$)/);
+        await expect(ownPrice).toBeVisible();
         await expect(yourCopies.getByText(/, common/)).toHaveCount(0);
+
+        // With a common price set, a blank Price isn't held: saving it clears his own, and the line sells at 25¢.
+        const editForm = yourCopies.getByRole("form", { name: /^Edit / });
+        const editPrice = editForm.getByRole("spinbutton", { name: "Price", exact: true });
+        const blankAndSave = async () => {
+          await yourCopies.getByRole("button", { name: /^Edit #315\b/ }).click();
+          await expect(editPrice).toHaveValue("1.25");
+          await editPrice.fill("");
+          await expect(editForm.getByText("Blank sells at your common price, $0.25.", { exact: true })).toBeVisible();
+          await expect(editForm.getByText(/Price tag first!/)).toHaveCount(0);
+          await editForm.getByRole("button", { name: "Save copy", exact: true }).click();
+          // Said once the server has answered; the row alone could be ahead of it.
+          await expect(drawer.getByRole("status").filter({ hasText: /^Saved #315, / })).toBeVisible();
+          await expect(editForm).toHaveCount(0);
+          await expect(atCommon).toBeVisible();
+          await expect(ownPrice).toHaveCount(0);
+        };
+        await blankAndSave();
+        // Undo gives him his own price back; blanked again, it stays gone.
+        await drawer.getByRole("button", { name: "Undo", exact: true }).click();
+        await expect(drawer.getByRole("status").filter({ hasText: /^Undone\.$/ })).toBeVisible();
+        await expect(ownPrice).toBeVisible();
+        await expect(atCommon).toHaveCount(0);
+        await blankAndSave();
+        await drawer.getByRole("button", { name: "Close card detail" }).click();
+        await expect(drawer).toBeHidden();
+      }
+      {
+        // A fresh load reads the server's copy: his own price is gone there too.
+        const { drawer, yourCopies } = await openDrawer("315");
+        await expect(yourCopies.getByText(/(^|· )\$0\.25, common( ·|$)/)).toBeVisible();
+        await expect(yourCopies.getByText(/\$1\.25/)).toHaveCount(0);
         await drawer.getByRole("button", { name: "Close card detail" }).click();
         await expect(drawer).toBeHidden();
       }
