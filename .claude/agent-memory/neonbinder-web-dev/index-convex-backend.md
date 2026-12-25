@@ -127,6 +127,7 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Pure port of a component effect + rendered parity test](pure-port-of-a-component-effect-with-rendered-parity-test.md) — move a UI pre-select to convex/lib; render the real component to pin it; opaque h_ handles
 - [Replay agent actions through the dialog's own reducer](pattern_replay_agent_actions_through_the_dialogs_own_reducer.md) — handles resolved against a rebuilt seed, no-op = refusal, dry run lists all, store refuses a detach in-transaction
 - [MCP stage rows and mirror tests](pattern_mcp_stage_tool_rows_and_mirror_tests.md) — preview as a read row, output schema lists every key, 64 KiB body cap, zod-vs-Convex mirror via convex-test, guide pins fold whitespace
+- [Generated module from files outside apps/web](pattern_generated_module_from_files_outside_apps_web.md) — *.generated.ts is no Convex entry point; staleness test in scripts/; source path in the CI web filter
 - [Lib type cycle and handle replay](convex-lib-type-cycle-and-handle-replay.md) — no type api import in lib; fold agent actions through the dialog reducer; loopback-client mock
 - [Confirm lease: one scheduled tail per row](convex-confirm-lease-one-scheduled-tail-per-row.md) — claim+schedule in one mutation, numeric lease, finally-release, fake timers in tests
 - [Commit lease check is mandatory when live](reference_commit_lease_check_is_mandatory_when_live.md) — an opt-in token check lets non-opting callers write through a live lease; refuse an absent token, bind it to the leaf

@@ -35,6 +35,7 @@ import type { McpScope } from "./auth";
 import { buildIsFinished } from "../lib/setUpFacts";
 import { mcpGuide } from "./guide";
 import { sanitizeDeep } from "./sanitize";
+import { SET_BUILDER_SKILL_FILE_NAMES } from "./setBuilderSkill.generated";
 
 /** What a READ tool may reach: queries and actions, never a mutation (S6). */
 export type ReadClient = Pick<ConvexHttpClient, "query" | "action">;
@@ -466,6 +467,40 @@ const guide = defineTool({
   annotations: READ_ANNOTATIONS,
   inputSchema: {},
   run: async (_args, ctx) => ({ text: mcpGuide(ctx.feedbackOffered) }),
+});
+
+const setBuilderSkill = defineTool({
+  name: "set_builder_skill",
+  title: "Set-builder skill",
+  description:
+    "NeonBinder's current set-building skill: the full instructions for building a set. Read it before the first set. With no file it returns SKILL.md; call it again with file for each reference when the skill points at it.",
+  role: "admin",
+  scope: "sets:read",
+  writes: false,
+  annotations: READ_ANNOTATIONS,
+  inputSchema: {
+    file: z
+      .enum(SET_BUILDER_SKILL_FILE_NAMES)
+      .optional()
+      .describe("Which of the skill's files to read. Leave it out for SKILL.md."),
+  },
+  // Text only: a structured copy would send the whole file twice. The text is this
+  // repo's own, so it keeps its line breaks (`output()` would strip them).
+  run: async (args, ctx) => {
+    const convex = await ctx.convex();
+    const { file, text, files } = await convex.query(
+      api.mcpAccess.setBuilderSkill,
+      args.file ? { file: args.file } : {},
+    );
+    const others = files.filter((name) => name !== file).join(", ");
+    return {
+      text: `NeonBinder set-builder skill, current version: ${file}
+Other files: ${others}. Read each by calling set_builder_skill again with file set to its name.
+Links to repository files, such as CLAUDE.md, are not served here.
+
+${text}`,
+    };
+  },
 });
 
 const setsToBuild = defineTool({
@@ -1343,6 +1378,7 @@ const setAttributesSave = defineTool({
 
 export const MCP_TOOLS: readonly McpToolRow[] = [
   guide,
+  setBuilderSkill,
   setsToBuild,
   setSetup,
   setFetch,

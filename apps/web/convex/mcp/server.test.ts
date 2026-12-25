@@ -76,6 +76,7 @@ const WRITE_TOOLS = [
 ];
 const ALL_TOOLS = [
   "guide",
+  "set_builder_skill",
   "sets_to_build",
   "set_setup",
   "set_fetch",
@@ -1816,6 +1817,14 @@ describe("the guide", () => {
 
   test("the two states differ by the submit_feedback line alone", () => {
     expect(mcpGuide(true).replace(/^6\. submit_feedback.*\n/m, "")).toBe(mcpGuide(false));
+  });
+
+  // ChatGPT reads the first 512 characters on their own (NEO-972).
+  test.each([true, false])("the first 512 characters stand alone and send the agent to the skill first (feedback %s)", (feedback) => {
+    const opening = mcpGuide(feedback).slice(0, 512).replace(/\s+/g, " ");
+    expect(opening).toContain("Before the first set, call set_builder_skill and read it");
+    expect(opening).toContain("Then read each reference, with the same tool, when the skill points at it.");
+    expect(opening).toContain("you leave the rest for the admin.");
   });
 
   test("holds instructions only: no id, no name of a set or a player", () => {

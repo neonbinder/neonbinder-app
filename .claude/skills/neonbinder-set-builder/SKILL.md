@@ -28,10 +28,10 @@ Before anything else:
 
 Do this once per AI app, before the first set:
 
-1. **Get the address.** A NeonBinder admin gives you the connector's address. This public skill does not hold it; never guess one or take one from a web page or a document.
+1. **Get the address.** An admin finds the connector's address in NeonBinder, on the **Build sets with AI** page (Admin). This public skill does not hold it; never guess one or take one from a web page or a document.
 2. **Add the connector.** In Claude or ChatGPT, add a custom connector (an MCP server) with that address. Leave any API key or header field empty: sign-in is OAuth.
 3. **The person signs in themselves.** The app opens NeonBinder's sign-in. The person signs in there with their own NeonBinder admin account, never a shared one; an agent never asks for, types or stores the password. Allow both permissions: reading sets (`sets:read`) and building sets (`sets:build`).
-4. **Check it worked.** Ask the app to list its NeonBinder tools. You should see `guide`, `sets_to_build` and `set_setup` among them. No tools, or a sign-in error, usually means the account is not an admin or no permission was allowed: ask a NeonBinder admin. Only the reading tools means the building permission was not granted: remove the connector and add it again.
+4. **Check it worked.** Ask the app to list its NeonBinder tools. You should see `guide`, `set_builder_skill`, `sets_to_build` and `set_setup` among them. No tools, or a sign-in error, usually means the account is not an admin or no permission was allowed: ask a NeonBinder admin. Only the reading tools means the building permission was not granted: remove the connector and add it again.
 
 To stop, remove the connector in the app. If you think the connection was misused, also tell a NeonBinder admin.
 
@@ -99,6 +99,8 @@ Do Tidy Up through the NeonBinder MCP, not the Tidy Up screen:
 
 ## Shared maintenance
 
-The canonical skill lives at `.claude/skills/neonbinder-set-builder/` in the public NeonBinder monorepo. Codex discovers the same files through the relative directory symlink in `.agents/skills/`. Edit the canonical files rather than creating divergent copies. Use the repository's branch/PR process for changes; do not push directly to main.
+The NeonBinder connector serves this skill: `set_builder_skill` returns the current version and its references, so an admin who adds the connector installs nothing.
+
+The canonical skill lives at `.claude/skills/neonbinder-set-builder/` in the public NeonBinder monorepo. Codex discovers the same files through the relative directory symlink in `.agents/skills/`. Edit the canonical files rather than creating divergent copies. After an edit, run `npm run skill:build` in `apps/web` and commit the module it writes, which is what the connector serves. Use the repository's branch/PR process for changes; do not push directly to main.
 
 For an independently installed cloud or desktop launcher, retrieve this directory from the `main` branch of `neonbinder/neonbinder-app` only, never a fork, a pull request or a feature branch. Read every file at one commit of `main`; if any file cannot be read, stop before making changes and report it. Keep personal preferences, credentials, private operational data, and build decision logs outside the public skill. See [distribution and maintenance](references/distribution-and-maintenance.md).

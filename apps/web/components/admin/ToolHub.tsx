@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   ArrowPathIcon,
   BuildingOffice2Icon,
+  ChatBubbleLeftRightIcon,
   ClipboardDocumentListIcon,
   InboxArrowDownIcon,
   PencilSquareIcon,
@@ -109,6 +110,12 @@ const TOOL_DETAILS: Record<
       "See every collector's marketplace sync: what's running, what's queued, and each set's last result. Read-only.",
     icon: ArrowPathIcon,
     accent: "text-neon-yellow-text hover:border-neon-yellow-text",
+  },
+  "/admin/build-with-ai": {
+    description:
+      "Hook up Claude or ChatGPT to NeonBinder, name a set, and let it do the building.",
+    icon: ChatBubbleLeftRightIcon,
+    accent: "text-neon-purple-text hover:border-neon-purple-text",
   },
 };
 
