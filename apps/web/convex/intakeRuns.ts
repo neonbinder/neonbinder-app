@@ -85,6 +85,7 @@ import {
   isPriceCents,
   MAX_COPY_QUANTITY,
   MAX_INTAKE_PHOTO_ATTEMPTS,
+  cleanDetails,
   refuse,
 } from "./collection";
 import {
@@ -898,6 +899,12 @@ const matchStateFields = {
   savedRestCopyId: v.optional(v.id("collectionCopies")),
   savedRestQuantity: v.optional(v.number()),
   savedRestHomeName: v.optional(v.string()),
+  /**
+   * NEO-974 — a split save only: the one line the saved tile shows, opens and
+   * edits the photos of. The run home's line while it stands (it is the one
+   * that lists for sale), else the binder's.
+   */
+  savedPhotoCopyId: v.optional(v.id("collectionCopies")),
   /** NEO-974 — a failed split row: the line still short of a photo. */
   photoAskCopyId: v.optional(v.id("collectionCopies")),
   /** NEO-939 — the serial number the save puts on the copy; "" once cleared. */
@@ -1061,6 +1068,7 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
             savedRestCopyId: row.savedRestCopyId,
             savedRestQuantity: row.savedRestQuantity,
             savedRestHomeName: row.savedRestHomeId ? await savedHomeName(row.savedRestHomeId) : undefined,
+            savedPhotoCopyId: (await ctx.db.get(row.savedRestCopyId)) ? row.savedRestCopyId : row.savedCopyId,
           }
         : {}),
       serialNumber: row.serialNumber,
@@ -1517,7 +1525,7 @@ export const saveIntakeMatch = mutation({
     const gate = new ListingGate(ctx, run.userId);
     const cardId = row.cardId;
     const rowMinPriceCents = row.minPriceCents;
-    const addLine = async (homeId: Id<"collectionContainers">, copies: number) => {
+    const detailsFor = (homeId: Id<"collectionContainers">, copies: number) => {
       // A tile's own price is a box run's only: a binder holds no cards for sale,
       // so a row price left on a binder run's tile (one moved, or written before
       // the run moved) is never applied.
@@ -1526,32 +1534,30 @@ export const saveIntakeMatch = mutation({
       const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
       // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
       if (!inBox) delete d.minPriceCents;
-      // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
-      // but it no longer stands in for the common price (it superseded NEO-481's
-      // allowance, which let a card in with a price of its own): `addOne` refuses
-      // a save into a box with no common price for the card's variant, and the
-      // throw undoes anything this save wrote before it (`listingGate.ts`).
-      return await addOne(
-        ctx,
-        run.userId,
-        cardId,
-        {
-          quantity: copies,
-          condition: d.condition,
-          grading: d.grading,
-          costCents: d.costCents,
-          acquiredOn: d.acquiredOn,
-          location: d.location,
-          notes: d.notes,
-          serialNumber,
-          ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
-          homeId,
-        },
-        defaultCondition,
-        gate,
-        { keepsOwnLine: true },
-      );
+      return {
+        quantity: copies,
+        condition: d.condition,
+        grading: d.grading,
+        costCents: d.costCents,
+        acquiredOn: d.acquiredOn,
+        location: d.location,
+        notes: d.notes,
+        serialNumber,
+        ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
+        homeId,
+      };
     };
+    // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
+    // but it no longer stands in for the common price (it superseded NEO-481's
+    // allowance, which let a card in with a price of its own): `addOne` refuses
+    // a save into a box with no common price for the card's variant, and the
+    // throw undoes anything this save wrote before it (`listingGate.ts`).
+    const addLine = (homeId: Id<"collectionContainers">, copies: number) =>
+      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, { keepsOwnLine: true });
+    // NEO-974: a cert is one of a kind, and a split would hand it to two lines
+    // that each pass on their own. The whole count is checked first, as one
+    // line of it would be.
+    if (restQuantity > 0) cleanDetails(detailsFor(targetId, quantity), defaultCondition);
     const { result, change } = await addLine(targetId, binderQuantity);
     const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity) : null;
     const changes = rest ? [change, rest.change] : [change];
@@ -2192,6 +2198,8 @@ export const recordIntakePhotoSide = internalMutation({
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.matchId);
     if (!row) return null;
+    // NEO-974: a line this row didn't save records nothing.
+    if (args.copyId !== undefined && args.copyId !== row.savedCopyId && args.copyId !== row.savedRestCopyId) return null;
     const onRest = args.copyId !== undefined && args.copyId === row.savedRestCopyId;
     const copyId = onRest ? row.savedRestCopyId : row.savedCopyId;
     if (!copyId || !(await ctx.db.get(copyId))) {

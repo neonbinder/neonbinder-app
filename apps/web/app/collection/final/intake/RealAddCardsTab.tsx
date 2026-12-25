@@ -81,6 +81,7 @@ import {
   type PhotoViewerTarget,
   pressEnterIn,
   pricePrefill,
+  savedPhotoLine,
   savedPhotoTarget,
   tilePrice,
   failedText,
@@ -2141,7 +2142,15 @@ function RunWorkspace({
   };
   // NEO-481 — the saved lines' own photos, for the Saved tiles (a line with none is absent).
   const savedCopyIds = useMemo(
-    () => [...new Set(lanes.saved.flatMap((r) => (r.photos === "attached" && r.savedCopyId ? [r.savedCopyId] : [])))].slice(0, MAX_LINE_PHOTOS),
+    () =>
+      [
+        ...new Set(
+          lanes.saved.flatMap((r) => {
+            const copyId = savedPhotoLine(r);
+            return r.photos === "attached" && copyId ? [copyId] : [];
+          }),
+        ),
+      ].slice(0, MAX_LINE_PHOTOS),
     [lanes.saved],
   );
   // NEO-831 — the saved lines as stickers: one per copy the run put on each line
@@ -2226,6 +2235,7 @@ function RunWorkspace({
       });
   };
   const photoLiveLine = usePhotoNews(matches);
+  const splitNews = useSplitNews(matches);
   const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
 
   /**
@@ -2645,6 +2655,7 @@ function RunWorkspace({
           {loading ? "" : working > 0 ? "Working on your photos." : summary}
         </p>
         <LiveLine text={photoLiveLine} />
+        <LiveLine text={splitNews} />
         <LiveLine text={editNews} />
         <LiveLine text={closeLanded ? RUN_CLOSED_LINE : ""} />
         <div className="ml-auto flex flex-wrap items-center gap-3">
@@ -2862,31 +2873,34 @@ function RunWorkspace({
           ))}
         </Lane>
         <Lane label={LANE_LABEL.saved} count={lanes.saved.length}>
-          {lanes.saved.map((row) => (
-            <li key={row.pairId} className="intake-arrive intake-saved rounded-md">
-              <div className={`${TILE_ROW} border-rule`}>
-                <SavedPhoto
-                  row={row}
-                  jobId={run.jobId}
-                  image={byIndex.get(row.frontIndex)}
-                  photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined}
-                  photosLoading={linePhotosLoading(row.savedCopyId)}
-                  onOpen={(target, opener) => openPhoto(target, opener, row.frontIndex)}
-                />
-                <span className={TILE_WORDS}>
-                  {/* NEO-939: a wide pick reaches across sets, so its saved cards say which, and nothing is cut off. */}
-                  <span className={`block font-medium text-ink-2 ${wide ? "wrap-anywhere" : "truncate"}`}>{cardLabel(row.card)}</span>
-                  {wide && row.cardTitle && <span className="block wrap-anywhere text-ink-2">{row.cardTitle}</span>}
-                  {/* NEO-925, NEO-974: how many went where (`savedLine`). */}
-                  <span className="block wrap-anywhere text-neon-green-text">
-                    {savedLine(row)}
+          {lanes.saved.map((row) => {
+            const photoCopyId = savedPhotoLine(row);
+            return (
+              <li key={row.pairId} className="intake-arrive intake-saved rounded-md">
+                <div className={`${TILE_ROW} border-rule`}>
+                  <SavedPhoto
+                    row={row}
+                    jobId={run.jobId}
+                    image={byIndex.get(row.frontIndex)}
+                    photos={photoCopyId ? linePhotos.get(photoCopyId) : undefined}
+                    photosLoading={linePhotosLoading(photoCopyId)}
+                    onOpen={(target, opener) => openPhoto(target, opener, row.frontIndex)}
+                  />
+                  <span className={TILE_WORDS}>
+                    {/* NEO-939: a wide pick reaches across sets, so its saved cards say which, and nothing is cut off. */}
+                    <span className={`block font-medium text-ink-2 ${wide ? "wrap-anywhere" : "truncate"}`}>{cardLabel(row.card)}</span>
+                    {wide && row.cardTitle && <span className="block wrap-anywhere text-ink-2">{row.cardTitle}</span>}
+                    {/* NEO-925, NEO-974: how many went where (`savedLine`). */}
+                    <span className="block wrap-anywhere text-neon-green-text">
+                      {savedLine(row)}
+                    </span>
+                    <PhotoLine row={row} />
+                    <LineEditLine photos={photoCopyId ? linePhotos.get(photoCopyId) : undefined} />
                   </span>
-                  <PhotoLine row={row} />
-                  <LineEditLine photos={row.savedCopyId ? linePhotos.get(row.savedCopyId) : undefined} />
-                </span>
-              </div>
-            </li>
-          ))}
+                </div>
+              </li>
+            );
+          })}
           {lanes.setAside.length + lanes.looseAside.length > 0 && (
             <li className="list-none border-t border-rule pt-2">
               <h3 className="m-0 mb-1 text-xs font-semibold text-ink-2">Set aside</h3>
@@ -3012,6 +3026,35 @@ function useEditNews(images: IntakeImage[] | undefined, labels: ReadonlyMap<numb
     };
     if (lines.length) say();
   }, [images, labels]);
+  return news;
+}
+
+/**
+ * NEO-974 — what to say out loud when a card saved into two homes: its name and
+ * its tile's line. Only a row seen unsaved first, so a run opened with saved
+ * cards says nothing. The same words twice differ by a trailing space the ear
+ * can't hear (as `usePhotoNews` does).
+ */
+function useSplitNews(matches: IntakeMatchRow[] | undefined): string {
+  const [news, setNews] = useState("");
+  const unsaved = useRef(new Set<string>());
+  const said = useRef(0);
+  useEffect(() => {
+    if (!matches) return;
+    const lines: string[] = [];
+    for (const row of matches) {
+      if (row.savedAt === undefined) unsaved.current.add(row.pairId);
+      else if (unsaved.current.delete(row.pairId) && row.savedRestCopyId) {
+        lines.push(`${cardLabel(row.card)}: ${savedLine(row)}`);
+      }
+    }
+    const say = () => {
+      said.current += 1;
+      const line = lines.join(". ");
+      setNews(said.current % 2 === 0 ? `${line}\u00A0` : line);
+    };
+    if (lines.length) say();
+  }, [matches]);
   return news;
 }
 

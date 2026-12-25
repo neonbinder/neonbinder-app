@@ -4317,6 +4317,33 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       expect(screen.getByText("Store says hi.")).toBeTruthy();
     });
 
+    it("NEO-974: a split save shows, opens and reads the edits of the one line the server names", () => {
+      const rest = { imageUrl: "https://photos.example/rest.jpg", thumbUrl: "https://photos.example/rest-thumb.jpg" };
+      const split = { ...saved, savedRestCopyId: "rest1", savedRestQuantity: 2, savedPhotoCopyId: "rest1" };
+      // Not answered yet: the tile has asked for that line, so it opens that line's photos.
+      mocks.data.linePhotos = undefined;
+      showPair(split);
+      fireEvent.click(screen.getByRole("button", { name: `Open saved photo of ${CARD}` }));
+      expect(within(viewerOf(`Front of ${CARD}`)!).getByText("Loading the photo…")).toBeTruthy();
+      cleanup();
+      mocks.data.linePhotos = [
+        { copyId: "copy1", front: urls },
+        { copyId: "rest1", front: rest, edits: [{ side: "front", status: "rendering", turns: 1, crop, requestedAt: 1 }] },
+      ];
+      const usePhotoSource = vi.fn((_copy: { id: string }, label: string) => ({
+        label,
+        front: { imageUrl: rest.imageUrl, previewKey: "copy:rest1:front", viewOnly: "Store says hi." },
+      }));
+      mocks.data.copyPhotos = { usePhotoSource };
+      showPair(split);
+      expect(screen.getByText("Touching it up…")).toBeTruthy();
+      const open = screen.getByRole("button", { name: `Open saved photo of ${CARD}` });
+      expect(within(open).getByRole("img", { name: `Front of ${CARD}` }).getAttribute("src")).toBe(rest.thumbUrl);
+      fireEvent.click(open);
+      expect(usePhotoSource).toHaveBeenCalledWith({ id: "rest1" }, CARD, expect.anything());
+      expect(usePhotoSource).not.toHaveBeenCalledWith({ id: "copy1" }, CARD, expect.anything());
+    });
+
     it("a store with no viewer source opens them to look at only", () => {
       mocks.data.linePhotos = [{ copyId: "copy1", front: urls }];
       showPair(saved);
@@ -5825,7 +5852,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     expect(mocks.oneOff.mock.calls.map((c) => (c[1] as { cardIds: string[] }).cardIds)).toEqual([["card1"], ["card2"]]);
   });
 
-  it("a tap files the card in that binder at Save's count, with no price, even on a box run with a price typed", async () => {
+  it("a tap sends Save's count and that binder, with no price, even on a box run with a price typed", async () => {
     mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
     mocks.data.common = { v1: 0.25 };
     const { runId } = show([1], (n) => rowOf(n, { haveHere: 2, minPriceCents: 300 }), "box");
@@ -5868,6 +5895,8 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
         `Price tag first! ${label(1)} is in 1989 Topps Base, which has no common price yet. Set one, then save it again.`,
       ),
     ).toBeTruthy();
+    const note = screen.getByRole("group", { name: "Price tag first" });
+    await waitFor(() => expect(note.contains(document.activeElement)).toBe(true));
     expect(save()).toHaveBeenCalledTimes(1);
     expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 3, homeId: "b1" });
   });
@@ -5886,6 +5915,46 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     // A home since deleted goes unnamed.
     expect(screen.getByText("Saved +1, +2 to For sale")).toBeTruthy();
     expect(screen.getByText("Saved +1 to Rookies, +2")).toBeTruthy();
+  });
+
+  const splitSave = (n: number) =>
+    rowOf(n, {
+      savedAt: n,
+      savedCopyId: `copy${n}`,
+      savedQuantity: 1,
+      savedHomeId: "b1",
+      savedHomeName: "Rookies",
+      savedRestCopyId: `rest${n}`,
+      savedRestQuantity: 2,
+      savedRestHomeName: "For sale",
+    });
+  const heard = () => statusTexts().map((text) => text.trim());
+
+  it("NEO-974: says a card went to two homes when it saves, once per card", async () => {
+    const view = show([1, 2, 3]);
+    const said = `${label(1)}: Saved +1 to Rookies, +2 to For sale`;
+    expect(heard()).not.toContain(said);
+    mocks.data.matches = [splitSave(1), rowOf(2), rowOf(3)];
+    view.rerender();
+    await waitFor(() => expect(heard()).toContain(said));
+    // A save into one home says nothing: the line still holds the last split.
+    mocks.data.matches = [splitSave(1), rowOf(2, { savedAt: 2, savedCopyId: "copy2", savedQuantity: 3 }), rowOf(3)];
+    view.rerender();
+    await act(async () => {});
+    expect(heard()).toContain(said);
+    expect(heard().join(" ")).not.toContain(`${label(2)}: Saved`);
+    mocks.data.matches = [splitSave(1), rowOf(2, { savedAt: 2, savedCopyId: "copy2", savedQuantity: 3 }), splitSave(3)];
+    view.rerender();
+    await waitFor(() => expect(heard()).toContain(`${label(3)}: Saved +1 to Rookies, +2 to For sale`));
+  });
+
+  it("NEO-974: cards already saved when the run is opened say nothing", async () => {
+    const view = show([1], () => splitSave(1));
+    await act(async () => {});
+    mocks.data.matches = [splitSave(1)];
+    view.rerender();
+    await act(async () => {});
+    expect(heard().join(" ")).not.toContain(`${label(1)}: Saved`);
   });
 
   it("follows Save: held while the card can't be saved, saying why", async () => {

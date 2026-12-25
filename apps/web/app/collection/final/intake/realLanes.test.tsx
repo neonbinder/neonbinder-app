@@ -806,6 +806,9 @@ describe("NEO-481: a scan's hand edit on the tiles", () => {
     expect(savedPhotoTarget(row("pending"), "loading", WAY)).toMatchObject({ kind: "scan", viewOnly: WAY });
     expect(savedPhotoTarget(row("failed"), false, WAY)).not.toHaveProperty("viewOnly");
     expect(savedPhotoTarget(row("failed"), "loading", WAY)).toMatchObject({ kind: "scan" });
+    // NEO-974: a split save opens the line the server names.
+    const split = { ...row("attached"), savedPhotoCopyId: "rest1" as IntakeMatchRow["savedCopyId"] };
+    expect(savedPhotoTarget(split, true, WAY)).toMatchObject({ kind: "copy", copyId: "rest1" });
   });
 
   test("a line's photos carry each side's newest edit in flight", () => {
