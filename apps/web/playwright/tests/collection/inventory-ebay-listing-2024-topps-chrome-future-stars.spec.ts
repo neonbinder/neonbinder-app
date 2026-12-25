@@ -73,6 +73,19 @@
 //      untouched. Pull it by hand." eBay's orders page is one link away, Back
 //      returns to Sync status, and the first card's quick count reads 1 (the
 //      sale lowered its oldest line, the plain copy; the scanned line stays).
+//   5b. NEO-973, a listing whose card can no longer be listed (Jason: "we should
+//      warn the user that it will get taken down and if they say yes then we take
+//      the listing down"). In the second card's drawer, "Remove front" on its
+//      only photo is answered by "Take this off eBay?": eBay needs a photo, this
+//      is the last one, the listing comes down on the next sync; the keyboard is
+//      on Cancel. Escape closes the warning alone (the drawer stays), and Cancel
+//      changes nothing: the photo is there and the panel still reads "eBay, on".
+//      "Yes, take it down" takes the photo off, and the next Sync withdraws the
+//      listing: "Synced, 1 listed", the tile one lower, and on Admin the card
+//      taken to 0 and held back for no photo beside the third (the seller's tab
+//      says nothing of either: a missing photo is no error, NEO-759). They add
+//      the photo again, Sync, and the set reads "Synced, 2 listed": the card is
+//      back up, so step 6 meets the box as step 5 left it.
 //   6. They turn the box's "Listed on marketplaces" off in its Box settings. NEO-433: Sync status,
 //      left open, shows a run the platform killed under "Syncing now", then
 //      flips by itself to the set's last result, "Synced, 2 listed" (a seed hop
@@ -244,6 +257,7 @@ import {
   setCommonPrice,
   syncRun,
   syncStatusTab,
+  takeDownWarning,
   walkForCleanup,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
@@ -303,10 +317,14 @@ const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when i
 const NOT_CONNECTED_NOTE = "eBay isn't connected, so nothing lists there.";
 /** Admin's read-only reason for a card held back for a photo (`problemCopyReadOnly("ebay").noPhoto`): about the collector, not to them. */
 const ADMIN_NO_PHOTO = "No photo on a copy of this card yet, and eBay listings need one.";
+/** NEO-973: the warning when a listed card's only photo is removed (`takeDownMessage`, convex/lib/listingTakeDown.ts). */
+const LAST_PHOTO_WARNING = "eBay listings need a photo, and this is the last one. The listing comes down on the next sync.";
 /** The error pink (`--notice-danger-ink`), dark or light: the colour of a tile's blocker lines (NEO-759). */
 const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 /** What the seller's tab never says since NEO-759 (a card that doesn't meet the criteria for listing is no error and is not shown). */
 const HELD_OR_SKIPPED = /held back|skipped/;
+/** What an Add cards run says once "Done adding photos" closed it. */
+const RUN_CLOSED = "This run's photos are all in. To add more, start a new run.";
 /** A sale line NeonBinder did not list (SalesTab, `saleItemProblem`). */
 const WHY_SALES = "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
 
@@ -355,7 +373,11 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
         await clean.goto(written.runUrl);
         await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
         const done = clean.getByRole("button", { name: "Done adding photos" });
+        const closed = clean.getByText(RUN_CLOSED);
+        // The run loads after the heading: wait for either state before asking which, and for the close to land.
+        await expect(done.or(closed).first()).toBeVisible();
         if (await done.isVisible()) await done.click();
+        await expect(closed).toBeVisible();
         written.runUrl = undefined;
       }
       if (failed && written.priced) {
@@ -385,7 +407,7 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
 });
 
 test(
-  "Inventory: eBay lists a box's 2024 Topps Chrome Future Stars cards when they Sync, a buyer's order lowers the box and shows on Sales, and an in-person box takes them down",
+  "Inventory: eBay lists a box's 2024 Topps Chrome Future Stars cards when they Sync, a buyer's order lowers the box and shows on Sales, removing a listed card's last photo warns and takes it down, and an in-person box takes the rest down",
   { tag: ["@collection"] },
   async ({ page, context, signIn, env, isMobile, ebayFake }) => {
     // The hook's record of how far this run got starts empty.
@@ -936,6 +958,98 @@ test(
     await expect(fieldB).toHaveValue("1");
     await expect(fieldC).toHaveValue("1");
 
+    // --- 5b. NEO-973: a listed card's last photo removed: a warning, then the listing comes down ---
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
+      await checklist.getByRole("button", { name: `Details for ${b}`, exact: true }).click();
+      const editForm = drawer.getByRole("region", { name: `Your copies of ${b}`, exact: true }).getByRole("form", { name: /^Edit Raw, / });
+      const photos = editForm.getByRole("region", { name: /^Photos of / });
+      const frontPhoto = photos.getByRole("button", { name: /^Open front of Raw, / });
+      const noFront = photos.getByText("No front photo yet");
+      const removeFront = photos.getByRole("button", { name: "Remove front", exact: true });
+      // The preconditions: listed, and the front is its only photo.
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, on", MYSLABS_OFF]);
+      await expect(frontPhoto).toBeVisible();
+      await expect(photos.getByText("No back photo yet")).toBeAttached();
+      const warning = takeDownWarning(page, EBAY);
+      await removeFront.click();
+      await expect(warning.dialog).toBeVisible();
+      await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
+      // The keyboard starts on the button that changes nothing.
+      await expect(warning.cancel).toBeFocused();
+      await expectAccessible(page, { within: warning.dialog, label: "Card drawer, removing a listed card's last photo takes it off eBay" });
+      // A no puts the box back as it was: its line says nothing, and Remove works again. Read first, since it
+      // says "Removing the front photo…" while a write is out: only then is the photo below the settled one.
+      const nothingRemoved = async () => {
+        await expect(photos.getByRole("status")).toHaveText("");
+        await expect(photos.getByRole("button", { name: "Remove front", exact: true, disabled: false })).toBeVisible();
+        await expect(frontPhoto).toBeVisible();
+        await expect(noFront).toHaveCount(0);
+      };
+      // Escape is a no, and closes the warning alone: the drawer under it stays, its photo with it.
+      await page.keyboard.press("Escape");
+      await expect(warning.dialog).toBeHidden();
+      await expect(drawer).toBeVisible();
+      await nothingRemoved();
+      // Cancel is the same no: the photo and the listing are as they were.
+      await removeFront.click();
+      await expect(warning.dialog).toBeVisible();
+      await warning.cancel.click();
+      await expect(warning.dialog).toBeHidden();
+      await nothingRemoved();
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, on", MYSLABS_OFF]);
+      // Yes: the photo goes.
+      await removeFront.click();
+      await expect(warning.dialog).toBeVisible();
+      await warning.yes.click();
+      await expect(warning.dialog).toBeHidden();
+      await expect(photos.getByRole("status")).toHaveText("Front photo removed.");
+      await expect(noFront).toBeAttached();
+      await expect(frontPhoto).toHaveCount(0);
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+    // The next Sync takes the listing down (or the poll's drain does first: the header's three outcomes).
+    const noPhotoPress = await pressSync(page, sync, TITLE);
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await followRunToRest(page, relist, queueSettled(page, SET_LABEL, EBAY));
+    await expect(relist.listed(1)).toBeVisible();
+    await tileReads(listedBefore + 1);
+    // A missing photo is the seller's to fix, not an error (NEO-759): the tab says nothing of either card.
+    await expect(setItem.getByText(HELD_OR_SKIPPED)).toHaveCount(0);
+    await onAdmin(page, collector, async (off) => {
+      await expect(off.last).toBeVisible();
+      await expect(off.gathered()).toBeVisible();
+      // Held back now: the second card beside the third, both for no photo.
+      await expect(off.row.getByText("2 held back:", { exact: true })).toBeVisible();
+      const heldBack = off.row.getByRole("listitem").filter({ hasText: ADMIN_NO_PHOTO });
+      await expect(heldBack).toHaveCount(2);
+      for (const short of [b, c]) await expect(heldBack.filter({ hasText: short.split(" ")[0] })).toHaveCount(1);
+      const takenLine = off.row.getByText(/^1 listed(, \d+ updated)?, 1 taken to 0, 2 skipped$/);
+      const takeDownStep = off.step("Take down sold-out cards");
+      if (noPhotoPress === "throttled" || (await takeDownStep.isVisible())) {
+        // The run read here withdrew the one card (a press turned away ran nothing: the poll's run is read).
+        await expect(takeDownStep).toBeVisible();
+        await expect(takenLine).toBeVisible();
+        await expect(off.nothingNew()).toHaveCount(0);
+      } else {
+        // Poll first: it had already taken the card down, so the press read and sent nothing.
+        await expect(off.row.getByText(/^1 listed, 2 skipped$/)).toBeVisible();
+        await expectNothingSent(off);
+      }
+    });
+    // The photo back on, the card lists again on the next Sync.
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
+    await attachPhoto(b, HAND_PHOTO);
+    await pressSync(page, sync, TITLE);
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await followRunToRest(page, relist, queueSettled(page, SET_LABEL, EBAY));
+    await expect(relist.listed(2)).toBeVisible();
+    await tileReads(listedBefore + 2);
 
     // --- 6. The box goes in-person: Sync takes both down ----------------------------------
     await page.goto("/inventory?tab=boxes");
@@ -1110,7 +1224,7 @@ test(
     await page.goto(written.runUrl!);
     await expect(page.getByRole("button", { name: "Done adding photos" })).toBeVisible({ timeout: LAUNCH_GATE });
     await page.getByRole("button", { name: "Done adding photos" }).click();
-    await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
+    await expect(page.getByText(RUN_CLOSED)).toBeVisible();
     written.runUrl = undefined;
 
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();

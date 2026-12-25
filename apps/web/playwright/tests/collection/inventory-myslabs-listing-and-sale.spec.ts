@@ -2,6 +2,8 @@
 // card and condition, at the card's own price; a card priced under the
 // collector's MySlabs minimum is no error and is not on Sync status (NEO-759),
 // nor is a card with no price of its own, which stays off MySlabs (NEO-803);
+// raising that minimum over a live slab's price warns first, and on a yes the
+// slab comes down on the next sync (NEO-973);
 // and a paid MySlabs sale lands on Sales and the Pick List under MySlabs, while a
 // sale still waiting on payment does not. On a test deployment MySlabs is the
 // stand-in (services/fake-bsc, `MYSLABS_ENVIRONMENT=fake`), one seller per test
@@ -130,31 +132,36 @@
 //   6. Card C boxed: one copy with a front photo and NO price of its own (its
 //      Price field blank, "Blank sells at your common price, $20.00."). Then
 //      the minimum raised to $15 (card B at its own $12, not the $20 common
-//      price, is now under it; A sold its only copy). The save re-queues the
-//      box and runs MySlabs' sync; walked to rest, the set reads "Synced, 1
-//      listed" (B's live slab stays up: a hold never takes a live slab down,
-//      A's sold slab is not live, and C is held), and NOTHING on Sync status
-//      speaks of the minimum. NEO-759, Jason's ruling 2: "Cards that do not
+//      price, is now under it; A sold its only copy). NEO-973 (Jason: "we
+//      should warn the user that it will get taken down and if they say yes
+//      then we take the listing down"): Save settings is answered by "Take this
+//      off MySlabs?", which says one listing is priced under $15.00 and comes
+//      down on the next sync, with the keyboard on Cancel. "Yes, take it down"
+//      saves the minimum, re-queues the box and runs MySlabs' sync; walked to
+//      rest, the set reads "Synced, 0 listed" (B's slab came down, A's sold
+//      slab is not live, and C is held), the fake no longer holds B's slab, and
+//      NOTHING on Sync status speaks of the minimum. NEO-759, Jason's ruling 2: "Cards that do not
 //      meet our criteria for listing do not qualify as errors or even
 //      information that the user wants to see." So no "under your $N MySlabs
 //      minimum" line, no "Change your minimum" link, and no error on the set's
 //      line. Card C (NEO-803): MySlabs never takes the common price, so C is
 //      held, and a hold of that kind is no error either (Jason: "only errors
 //      should show there and these are not errors, they are simply commons
-//      which don't go on MySlabs."): the fake holds no slab for C (B's is still
-//      up), Sync status names C nowhere (no held lead, no tile, no error list
+//      which don't go on MySlabs."): the fake holds no slab for C, Sync status names C nowhere (no held lead, no tile, no error list
 //      on the set's line), and the dashboard's Sync status has no article for
 //      the set at all: after this run the set holds nothing that counts (B's
 //      minimum hold is a summary number, never a stored hold; A sold), so a
 //      reported C would be the only thing to bring it back.
-//   7. Tidy up: the minimum back to $10 and the minimum offer to 70% (A's box count already 0: the sale
-//      took its only copy), B's and C's copies out through their drawers, the common price
+//   7. The minimum back to $10 (and the minimum offer at 70%): no warning, since nothing comes down, and the
+//      save's own sync lists card B again (NEO-973): the set reads "Synced, 1 listed" and the fake holds a
+//      new slab for B at its $12. Then the tidy-up (A's box count already 0: the sale
+//      took its only copy): B's and C's copies out through their drawers, the common price
 //      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and the
 //      minimum offer and disconnects on a failure.
 // axe (light and dark) on Sync status with a card held back from MySlabs, on the Inventory card panel held back as
 // maybe listed, on that panel queued for MySlabs, on Sync status with the cards listed, on A's panel listed on MySlabs, on Sync status with
-// the one refusal, on the dashboard's Sync status with it, on Sales with the order, on the buyer's tracking page
+// the one refusal, on the take-down warning over the MySlabs settings (NEO-973), on the dashboard's Sync status with the refusal, on Sales with the order, on the buyer's tracking page
 // with MySlabs' tracking read back (NEO-810), on Out the Door with it, on the Pick
 // List and on Sync status after the minimum's run (card C held there too: no new state, the same clean line). Card
 // C's drawer is the same edit form A's and B's were, and the dashboard after step 6 only lacks one article.
@@ -171,7 +178,9 @@
 // another marketplace, a paid order that stays in Out the Door (or on the Pick List) after its last
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), a new minimum offer percent that re-sends no live slab,
-// a card under the minimum shown on Sync status (a line, a link or an error on
+// a minimum raised over a live slab's price without the warning, a warned slab
+// still up after the yes and a sync, a slab that does not go up again once the
+// minimum is back, a card under the minimum shown on Sync status (a line, a link or an error on
 // the set), a card with no price of its own listed on MySlabs (at the $20
 // common price, say) or named on Sync status or the dashboard, a refused update that says nothing of MySlabs' own reason (the
 // stock "didn't take the update" sentence) or is no error on the set's line, a
@@ -233,6 +242,7 @@ import {
   setCommonPrice,
   syncRun,
   syncStatusTab,
+  takeDownWarning,
   walkForCleanup,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -269,6 +279,8 @@ const NOT_HOOKED_UP = "MySlabs isn't hooked up on this NeonBinder yet.";
 const PAUSED_LINE = "MySlabs is on a break. Your changes wait here and go up when it's back.";
 const CONNECTED = "Rockin' on MySlabs.";
 const SETTINGS_SAVED = "Saved. These apply to every slab NeonBinder makes.";
+/** NEO-973: what the warning says when the new minimum prices one live slab out (`minimumTakeDownMessage`, convex/lib/listingTakeDown.ts). */
+const MINIMUM_TAKES_ONE_DOWN = `1 MySlabs listing is priced under $${RAISED_MINIMUM}.00. It comes down on the next sync.`;
 const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up there is down.";
 /**
  * NEO-762: a refused card's error on Sync status, problemCopy("myslabs").rejected
@@ -410,7 +422,7 @@ async function restoreAccount(context: BrowserContext): Promise<void> {
 }
 
 test(
-  "Inventory: boxed cards list on MySlabs at their own price, a card under the MySlabs minimum or with no price of its own is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
+  "Inventory: boxed cards list on MySlabs at their own price, a slab a raised MySlabs minimum prices out comes down after a warning, a card under the minimum or with no price of its own is no error on Sync status, and a MySlabs sale shows on Sales as payment pending until it is paid, then on the Pick List",
   { tag: ["@collection"] },
   async ({ page, browser, baseURL, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
@@ -1076,7 +1088,21 @@ test(
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
     // The minimum offer stays at the 70% step 4d saved: only the minimum moves.
-    await saveSettings(page, { minimum: RAISED_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    await c.minimum.fill(RAISED_MINIMUM);
+    await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
+    await c.saveSettings.click();
+    // NEO-973: card B's live slab is priced under the new minimum, so the save asks first. One listing:
+    // A's slab sold and C never had one.
+    const warning = takeDownWarning(page, MYSLABS);
+    await expect(warning.dialog).toBeVisible();
+    await expect(warning.dialog).toHaveAccessibleDescription(MINIMUM_TAKES_ONE_DOWN);
+    // The keyboard starts on the button that changes nothing.
+    await expect(warning.cancel).toBeFocused();
+    await expectAccessible(page, { within: warning.dialog, label: "Profile, a raised MySlabs minimum takes a live slab down" });
+    await warning.yes.click();
+    await expect(warning.dialog).toBeHidden();
+    await expect(c.said(SETTINGS_SAVED)).toBeVisible();
+    await expect(c.minimum).toHaveValue(RAISED_MINIMUM);
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
     // (the set's queued card gone, `queueSettled`), and the line read next is
@@ -1086,10 +1112,10 @@ test(
     await expect(tab.drawn).toBeVisible();
     const minimumRun = syncRun(page, SET_LABEL, MYSLABS);
     await followRunToRest(page, minimumRun, queueSettled(page, SET_LABEL, MYSLABS));
-    // The positive (R2): the run finished with no error and 1 listed. B sits
-    // under the minimum, so the run held it, and a hold leaves a live slab up
-    // (convex/listingDrainMyslabs.ts); A's slab sold, so it is not live.
-    await expect(minimumRun.listed(1)).toBeVisible();
+    // The positive (R2): the run finished with no error and 0 listed. B sits
+    // under the minimum the collector said yes to, so the run took its slab down
+    // (NEO-973); A's slab sold, so it is not live, and C never went up.
+    await expect(minimumRun.listed(0)).toBeVisible();
     // NEO-759, Jason's ruling 2: a card under the minimum is neither an error nor
     // information the seller wants, so nothing on the tab speaks of the minimum:
     // no "1 card under your $15 MySlabs minimum." line, no "Change your minimum" link.
@@ -1097,20 +1123,23 @@ test(
     await expect(tab.main.getByRole("link", { name: /minimum/i })).toHaveCount(0);
     // NEO-803, card C: held (no price of its own; MySlabs never takes the common price) and not reported.
     // Jason: "only errors should show there and these are not errors, they are simply commons which don't
-    // go on MySlabs." The clean "Synced, 1 listed" above is the positive; under it, no held lead, no tile
+    // go on MySlabs." The clean "Synced, 0 listed" above is the positive; under it, no held lead, no tile
     // and no error list, and C's name nowhere on the tab.
     await expect(minimumRun.line.getByText(new RegExp(`held back from ${MYSLABS}`))).toHaveCount(0);
     await expect(minimumRun.line.getByRole("link")).toHaveCount(0);
     await expect(minimumRun.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${MYSLABS}`, exact: true })).toHaveCount(0);
     await expect(tab.main.getByText(players.c)).toHaveCount(0);
-    await expectAccessible(page, { label: "Inventory Sync status, a card under the MySlabs minimum left off" });
-    // MySlabs' side, read after the run's walk to rest (its queued rows cleared, so any create is in): B's
-    // slab is still up (the positive), and no slab of any status was ever made for C: not at the $20 common
-    // price, not at all.
+    await expectAccessible(page, { label: "Inventory Sync status, a slab taken down for the raised MySlabs minimum" });
+    // MySlabs' side, read after the run's walk to rest (its queued rows cleared, so any create is in): A's
+    // sold slab is still in the seller's history (the positive: the hop answered with this seller's slabs),
+    // B's is gone (a taken-down slab leaves the fake), and no slab of any status was ever made for C: not at
+    // the $20 common price, not at all.
     const afterMinimum = await myslabsFake.slabs();
-    const slabsB = slabsFor(afterMinimum, players.b);
-    expect(slabsB, "card B's one slab is still on the fake").toHaveLength(1);
-    expect(slabsB[0].status, "card B's slab is still for sale (a hold never takes a live slab down)").toBe("ON_SALE");
+    expect(slabsFor(afterMinimum, players.a).map((s) => s.id), "card A's sold slab is still in the seller's history").toEqual([slabA.id]);
+    expect(
+      slabsFor(afterMinimum, players.b).map((s) => `${s.title} ${s.status} ${s.priceCents}`),
+      "card B's slab came down on the sync after the yes",
+    ).toEqual([]);
     expect(
       slabsFor(afterMinimum, players.c).map((s) => `${s.title} ${s.status} ${s.priceCents}`),
       "no slab on the fake for card C, which has no price of its own (never the $20 common price)",
@@ -1126,12 +1155,27 @@ test(
     await expect(dashSync.getByRole("link").filter({ hasText: players.c })).toHaveCount(0);
     await expect(setOnDash).toHaveCount(0);
 
-    // --- 7. Tidy up: the minimum and minimum offer, the copies, the box, MySlabs -------------------------------------------
+    // --- 7. The minimum back: card B lists again. Then the tidy-up: the copies, the box, MySlabs ------------
     await page.goto(CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimum).toHaveValue(RAISED_MINIMUM);
+    // A lower minimum takes nothing down, so it saves with no warning (`saveSettings` reads the saved line).
     await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     written.minimumRaised = false;
     written.offerRaised = false;
+    // NEO-973: B's $12 is over the minimum again, so the save's own sync puts it back up. Walked to rest, so no
+    // run is under way when the copies go out and MySlabs is disconnected.
+    await page.goto("/inventory?tab=sync");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(tab.drawn).toBeVisible();
+    const backUpRun = syncRun(page, SET_LABEL, MYSLABS);
+    await followRunToRest(page, backUpRun, queueSettled(page, SET_LABEL, MYSLABS));
+    await expect(backUpRun.listed(1)).toBeVisible();
+    const backUpB = slabsFor(await myslabsFake.slabs(), players.b);
+    expect(backUpB, "card B has one slab on the fake again").toHaveLength(1);
+    expect(backUpB[0].id, "card B's slab is a new one (the first was taken down)").not.toBe(slabB.id);
+    expect(backUpB[0].status, "card B's new slab is for sale").toBe("ON_SALE");
+    expect(backUpB[0].priceCents, "card B's new slab went up at its own $12.00").toBe(Number(PRICE) * 100);
 
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });

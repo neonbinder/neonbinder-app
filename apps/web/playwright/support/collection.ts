@@ -1318,6 +1318,21 @@ export async function pressSync(page: Page, sync: Locator, title: string): Promi
 }
 
 /**
+ * NEO-973: the warning a change gets when it would take ONE live listing down on
+ * `platformName` ("Take this off eBay?"), and its two buttons. Portalled over
+ * whatever asked for the change (a card drawer, a settings form), all of which is
+ * inert while it is up, so read the page behind it only once it has gone.
+ */
+export function takeDownWarning(page: Page, platformName: string) {
+  const dialog = page.getByRole("dialog", { name: `Take this off ${platformName}?`, exact: true });
+  return {
+    dialog,
+    cancel: dialog.getByRole("button", { name: "Cancel", exact: true }),
+    yes: dialog.getByRole("button", { name: "Yes, take it down", exact: true }),
+  };
+}
+
+/**
  * NEO-433: a finished run that sent and changed nothing (the sales poll got
  * there first, so the press was a full read) shows exactly two folded lines, in
  * this order: "Gathering data, done", then "Nothing new to send". That pair is
