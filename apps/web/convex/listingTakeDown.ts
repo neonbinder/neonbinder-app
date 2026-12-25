@@ -81,10 +81,23 @@ export const MINIMUM_WALK_LINKS = 2000;
 export const MINIMUM_CHECK_LINES = 8000;
 /** Cards of one variant read to see whether a BSC id is held twice. */
 const SHARED_REF_SCAN_CARDS = 3000;
+/** How often that read asks what is left of the transaction's read limit. */
+const SHARED_REF_CHECK_EVERY = 50;
+/**
+ * The read bytes every open-ended read here leaves unspent of the transaction's
+ * 16 MiB. Past the limit Convex throws an error the collector cannot confirm
+ * past, so these reads stop first and answer from what they have.
+ */
+export const READ_BYTES_RESERVE = 4 * 1024 * 1024;
 /** Past this many cards, the owner's queued BSC changes are read once, not per card. */
 const OUTBOX_SCAN_FROM_CARDS = 20;
 /** The most queued rows that one read takes; with more, it is per card again. */
 const OUTBOX_SCAN_ROWS = 200;
+
+/** Whether there is room for one more read (`READ_BYTES_RESERVE`). */
+async function roomToRead(ctx: MutationCtx): Promise<boolean> {
+  return (await ctx.meta.getTransactionMetrics()).bytesRead.remaining >= READ_BYTES_RESERVE;
+}
 
 /** One transaction's reads, each made once. Homes, prices, years and settings are not written by a gated mutation. */
 class Reads {
@@ -262,21 +275,26 @@ class Reads {
 
   /**
    * Whether another card of its variant holds this card's BSC id: the drain
-   * lists neither of them (`planBscSheet`, `shared_bsc_id`).
+   * lists neither of them (`planBscSheet`, `shared_bsc_id`). A variant too big
+   * to read whole is judged on the cards read: a twin past them goes unasked.
    */
   async sharesBscRef(card: Card): Promise<boolean> {
     const ref = card.platformData?.bsc?.ref;
     if (!ref) return false;
     let holders = this.bscRefs.get(card.selectorOptionId);
     if (!holders) {
-      const rows = await this.ctx.db
-        .query("cardChecklist")
-        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", card.selectorOptionId))
-        .take(SHARED_REF_SCAN_CARDS);
       holders = new Map();
-      for (const row of rows) {
-        const held = row.platformData?.bsc?.ref;
-        if (held) holders.set(held, (holders.get(held) ?? 0) + 1);
+      let read = 0;
+      if (await roomToRead(this.ctx)) {
+        for await (const row of this.ctx.db
+          .query("cardChecklist")
+          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", card.selectorOptionId))) {
+          const held = row.platformData?.bsc?.ref;
+          if (held) holders.set(held, (holders.get(held) ?? 0) + 1);
+          read += 1;
+          if (read >= SHARED_REF_SCAN_CARDS) break;
+          if (read % SHARED_REF_CHECK_EVERY === 0 && !(await roomToRead(this.ctx))) break;
+        }
       }
       this.bscRefs.set(card.selectorOptionId, holders);
     }
@@ -530,7 +548,8 @@ export async function refuseTakeDown(
  * let through are priced under the new one, unless `takeDown` has `myslabs`.
  * A slab's price is what the fold reads off its copies (the drain's own).
  * `MINIMUM_CHECK_LINKS` live links are looked at; with none found there the
- * walk goes on, to `MINIMUM_WALK_LINKS` or `MINIMUM_CHECK_LINES`. `capped`
+ * walk goes on, to `MINIMUM_WALK_LINKS`, `MINIMUM_CHECK_LINES` or the
+ * transaction's read limit (`READ_BYTES_RESERVE`). `capped`
  * says there may be more, and a walk cut short with none found still refuses.
  */
 export async function refuseMinimumTakeDown(
@@ -558,7 +577,7 @@ export async function refuseMinimumTakeDown(
     }
     let view = views.get(link.cardId);
     if (!view) {
-      if (reads.linesRead >= MINIMUM_CHECK_LINES) {
+      if (reads.linesRead >= MINIMUM_CHECK_LINES || !(await roomToRead(ctx))) {
         capped = true;
         break;
       }

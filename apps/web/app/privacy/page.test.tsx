@@ -81,7 +81,7 @@ describe("PrivacyPage", () => {
     const collect = within(screen.getByRole("region", { name: "What we collect" }));
     const text = collect.getByText(/its photos can also go on another copy/).textContent!.replace(/\s+/g, " ");
     expect(text).toContain(
-      "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if none of those has a photo.",
+      "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if there's no other photo NeonBinder can use for it.",
     );
     const sold = collect.getByText(/its photos stay with the sale/).textContent!.replace(/\s+/g, " ");
     expect(sold).toContain(

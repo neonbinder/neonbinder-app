@@ -220,7 +220,7 @@ export default function PrivacyPage() {
                 marketplace listings for that card, including when another copy of it in the same
                 condition is the one for sale. They show on your public profile if you show that copy
                 there. If you sell or remove a copy, its photos can also go on another copy of the same
-                card in the same condition, if none of those has a photo.
+                card in the same condition, if there&apos;s no other photo NeonBinder can use for it.
               </P>
               <P>
                 The front photo of a card you save, whether it came from a scan or you added it yourself,

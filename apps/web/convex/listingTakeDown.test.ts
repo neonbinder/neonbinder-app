@@ -20,7 +20,7 @@ import {
   type ListingComesDownData,
   type TakeDownEntry,
 } from "./lib/listingTakeDown";
-import { MINIMUM_CHECK_LINES, MINIMUM_WALK_LINKS } from "./listingTakeDown";
+import { MINIMUM_CHECK_LINES, MINIMUM_WALK_LINKS, READ_BYTES_RESERVE } from "./listingTakeDown";
 import { MAX_LINES_PER_CARD, MAX_REMOVE_BATCH } from "./collection";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
@@ -47,9 +47,9 @@ afterEach(async () => {
   for (const t of settle) await cancelScheduled(t);
 });
 
-async function setup(options: { transactionLimits?: boolean } = {}) {
+async function setup(options: { transactionLimits?: boolean | { bytesRead: number } } = {}) {
   vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
-  const t = convexTest({ schema, modules, ...(options.transactionLimits ? { transactionLimits: true } : {}) });
+  const t = convexTest({ schema, modules, ...(options.transactionLimits ? { transactionLimits: options.transactionLimits } : {}) });
   instances.push(t);
   const fx = await seedCollectionCatalog(t);
   const me = t.withIdentity({ subject: OWNER });
@@ -745,6 +745,28 @@ describe("the version changes", () => {
     await change(s, copyId);
   });
 
+  test("a variant too big to read whole: the move is saved, not lost to the read limit", async () => {
+    const MiB = 1024 * 1024;
+    const s = await setup({ transactionLimits: { bytesRead: READ_BYTES_RESERVE + MiB } });
+    const copyId = await addShown(s);
+    // 8 MiB of cards, past the whole limit; the twin is at the far end.
+    const fat = "x".repeat(20_000);
+    for (let start = 0; start < 420; start += 60) {
+      await s.t.run(async (ctx) => {
+        const { _id, _creationTime, ...row } = (await ctx.db.get(s.card2))!;
+        for (let i = start; i < start + 60; i += 1) {
+          await ctx.db.insert("cardChecklist", { ...row, cardNumber: `F-${i}`, cardName: fat, platformData: {} } as never);
+        }
+      });
+    }
+    await shareRef(s, "same");
+    await live(s, { bsc: true });
+
+    await change(s, copyId);
+
+    expect((await copyRow(s, copyId))?.cardId).toBe(s.card2);
+  }, 60_000);
+
   test("the copy borrowed its photo from a binder copy of the old card", async () => {
     const s = await setup();
     const copyId = await add(s);
@@ -876,6 +898,47 @@ describe("the MySlabs minimum is raised", () => {
         });
       }
     });
+    await live(s, { myslabs: ["R-A"] }, s.card2);
+
+    const data = await refusal(raise(s, 2000));
+
+    expect(data.reasons).toEqual(SOME_REASON);
+    expect(data.message).toBe(SOME);
+  }, 60_000);
+
+  test("a walk that nears the transaction's read limit with none found still asks", async () => {
+    const s = await setup({ transactionLimits: { bytesRead: READ_BYTES_RESERVE + 256 * 1024 } });
+    await addShown(s, { minPriceCents: 1500 }, s.card2);
+    // 40 cards at a good price, 160 KB of lines each: past the whole limit together.
+    for (let i = 0; i < 40; i += 1) {
+      await s.t.run(async (ctx) => {
+        const { _id, _creationTime, ...card } = (await ctx.db.get(s.card))!;
+        const cardId = await ctx.db.insert("cardChecklist", { ...card, cardNumber: `B-${i}` });
+        for (let line = 0; line < 8; line += 1) {
+          await ctx.db.insert("collectionCopies", {
+            ownerId: OWNER,
+            cardId,
+            variantId: card.selectorOptionId,
+            setId: s.fx.setId,
+            quantity: 1,
+            condition: "Near Mint",
+            minPriceCents: 9000,
+            notes: "x".repeat(20_000),
+            homeId: s.box,
+            lastUpdated: 0,
+          });
+        }
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId: OWNER,
+          cardId,
+          listingKey: "R-A",
+          target: { kind: "raw", condition: "A" } as never,
+          sku: `NB3-B-${i}`,
+          status: "live",
+          lastUpdated: 0,
+        });
+      });
+    }
     await live(s, { myslabs: ["R-A"] }, s.card2);
 
     const data = await refusal(raise(s, 2000));
