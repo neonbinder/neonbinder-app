@@ -9,8 +9,10 @@ metadata:
 on the context, press the Copy button, assert its own `role=status` text, then open a second page
 in the SAME context, `setContent('<label>Message to the buyer <input type="text"></label>')`,
 `getByLabel(...).focus()`, `keyboard.press("ControlOrMeta+V")`, `toHaveValue(origin + href)`.
-Not yet proven green on headless Chromium when written: if the paste lands empty, report it rather
-than switching to `evaluate(() => navigator.clipboard.readText())` (banned).
+Proven green on headless Chromium, desktop and mobile projects (NEO-972). Use a `<textarea>`, not an
+input, when "exactly this text" matters: an input drops line breaks. A select-on-focus box is proven
+the same way: `focus()`, `ControlOrMeta+C`, paste. Order the copies so the clipboard held another
+text before each one, or a copy that did nothing stays green. Never `evaluate` a clipboard read.
 
 **Why:** the perceivable-handles rule bans `evaluate`; a paste is what the user actually does.
 

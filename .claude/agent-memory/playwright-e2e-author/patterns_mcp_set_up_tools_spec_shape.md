@@ -5,7 +5,7 @@ metadata:
   type: feedback
 ---
 
-**Client:** `support/mcp-client.ts` (`mcpClient(api, key)`, `mcpSiteUrl(page)`,
+**Client:** `support/mcp-client.ts` (`mcpClient(await mcpSiteUrl(page), key)`, over Node `fetch`: Playwright's request API prints the key into the reports on a timeout, `mcpSiteUrl(page)`,
 `initialize()`, `call`, `toolError`, `toolNames`, `post(body, { anonymous })`). Both
 MCP specs use it; never re-inline post/rpc/call.
 

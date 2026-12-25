@@ -20,7 +20,9 @@
 # NOT services/fake-bsc/CONTRACT.md: services/browser's tests read it.
 # Verified when this list was written: no apps/web source, build or test
 # config, no workflow and no service reads any of these paths at build or test
-# time (references are comments, runbook pointers and error-message text).
+# time (references are comments, runbook pointers and error-message text). The
+# one exception since, .claude/skills/neonbinder-set-builder/** (NEO-972: a web
+# unit test reads it), is in the `web` filter, so e2e-inert-final.sh catches it.
 # Before adding a path, grep for readers; before trusting one, re-grep.
 #
 # Output (stdout, append to $GITHUB_OUTPUT), exactly two lines, in this order:

@@ -68,6 +68,8 @@ const ADMIN_TOOLS = [
   // NEO-370.
   ["Sync Status", "/admin/sync-status"],
   ["Pipeline Runs", "/admin/pipeline-runs"],
+  // NEO-972.
+  ["Build sets with AI", "/admin/build-with-ai"],
 ];
 
 function renderAt(path: string) {
