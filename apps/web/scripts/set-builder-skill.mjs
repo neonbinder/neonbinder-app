@@ -11,7 +11,7 @@
 //   npm run skill:build
 //   npm run skill:check
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,11 +30,20 @@ export function skillFileNames(dir = SKILL_DIR) {
   return ["SKILL.md", ...references];
 }
 
+/** A skill file's text. Refuses a symlink, which could publish a file from outside the skill. */
+function readSkillFile(dir, name) {
+  const file = path.join(dir, name);
+  if (!lstatSync(file).isFile()) {
+    throw new Error(`${name} is not a regular file. The set-builder skill serves regular files only, never a symlink.`);
+  }
+  return readFileSync(file, "utf8");
+}
+
 /** The module's whole source. One string per line of text, so a skill edit reads as a line diff. */
 export function renderModule(dir = SKILL_DIR) {
   const names = skillFileNames(dir);
   const files = names.map((name) => {
-    const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
+    const lines = readSkillFile(dir, name).split("\n");
     return `  ${JSON.stringify(name)}: [\n${lines.map((l) => `    ${JSON.stringify(l)},\n`).join("")}  ].join("\\n"),\n`;
   });
   return `/**

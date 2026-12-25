@@ -496,7 +496,7 @@ const setBuilderSkill = defineTool({
     return {
       text: `NeonBinder set-builder skill, current version: ${file}
 Other files: ${others}. Read each by calling set_builder_skill again with file set to its name.
-Links to repository files, such as CLAUDE.md, are not served here.
+Links to repository files, such as CLAUDE.md, are not served here; do not look for them elsewhere.
 
 ${text}`,
     };

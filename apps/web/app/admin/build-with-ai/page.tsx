@@ -7,8 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 /**
  * /admin/build-with-ai — NEO-972. Where an admin who isn't a developer learns
  * that Claude or ChatGPT can build sets in NeonBinder, and connects one: the
- * address to paste, the steps for each app, a prompt that proves it worked and
- * one to start with.
+ * address to paste, the steps for each app and a prompt that proves it worked.
  *
  * The address comes from the server, which gives it to admins only. It is
  * never written here: this file ships to every visitor and sits in a public
@@ -24,12 +23,9 @@ const CLAUDE_CONNECTORS = "https://claude.ai/customize/connectors";
 const CHATGPT_PLUGINS = "https://chatgpt.com/plugins";
 
 const CHECK_PROMPT = "List your NeonBinder tools, then show me the sets to build.";
-const START_PROMPT = "Build 2026 Topps Chrome Baseball in NeonBinder.";
 
 const COPY_FAILED = "Couldn't copy. Select the text and copy it by hand.";
 
-/** Text to paste somewhere else: one click selects all of it, and it wraps. */
-const PASTEABLE = "select-all rounded-md border border-field-rule bg-field px-3 py-2 text-ink wrap-anywhere";
 const STEPS = "list-decimal space-y-2 pl-6 marker:font-semibold marker:text-neon-orange-text";
 
 export default function BuildWithAiPage() {
@@ -47,7 +43,10 @@ export default function BuildWithAiPage() {
       <Section title="NeonBinder's address">
         {address ? (
           <div className="space-y-3">
-            <p className={PASTEABLE}>{address}</p>
+            {/* ph-no-capture: session recordings never hold the address. */}
+            <Pasteable label="Address to copy" className="ph-no-capture">
+              {address}
+            </Pasteable>
             <CopyButton tone="blue" value={address} copiedMessage="Address copied." failedMessage={COPY_FAILED}>
               Copy address
             </CopyButton>
@@ -95,14 +94,14 @@ export default function BuildWithAiPage() {
               Connect it and sign in to NeonBinder with your own admin account. Allow both permissions: reading sets and
               building sets.
             </li>
-            <li>In a chat, type @ and pick NeonBinder. ChatGPT asks before each change it makes.</li>
+            <li>In a chat, type @ and pick NeonBinder. ChatGPT asks before each change unless you tell it not to.</li>
           </ol>
         </Section>
       </div>
 
       <Section title="Check it worked">
         <p>Paste this into a new chat:</p>
-        <p className={PASTEABLE}>{CHECK_PROMPT}</p>
+        <Pasteable label="Prompt to copy">{CHECK_PROMPT}</Pasteable>
         <div>
           <CopyButton tone="blue" value={CHECK_PROMPT} copiedMessage="Prompt copied." failedMessage={COPY_FAILED}>
             Copy prompt
@@ -112,11 +111,6 @@ export default function BuildWithAiPage() {
           You should see a list of tools, then the sets that still need work. No tools usually means the account you
           signed in with isn&apos;t an admin.
         </p>
-      </Section>
-
-      <Section title="Start building">
-        <p>Name the set you want:</p>
-        <p className={PASTEABLE}>{START_PROMPT}</p>
         <p>There&apos;s nothing else to install. NeonBinder brings its own set-building instructions.</p>
       </Section>
     </div>
@@ -132,6 +126,24 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       </h3>
       {children}
     </section>
+  );
+}
+
+/**
+ * Text to paste somewhere else. A click or a Tab onto it selects all of it, so
+ * it can be copied by hand; a long one wraps.
+ */
+function Pasteable({ label, className = "", children }: { label: string; className?: string; children: string }) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      tabIndex={0}
+      onFocus={(e) => window.getSelection()?.selectAllChildren(e.currentTarget)}
+      className={`select-all rounded-md border border-field-rule bg-field px-3 py-2 text-ink wrap-anywhere focus-outline ${className}`}
+    >
+      {children}
+    </div>
   );
 }
 

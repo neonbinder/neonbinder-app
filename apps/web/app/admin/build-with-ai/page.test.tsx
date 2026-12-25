@@ -3,7 +3,7 @@
  * copied, its loading and not-set-up states say so, and both apps' steps show
  * whatever the address does.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
@@ -63,6 +63,11 @@ describe("the address", () => {
     expect(await screen.findByText("Couldn't copy. Select the text and copy it by hand.")).toBeTruthy();
   });
 
+  it("keeps the address, and only the address, out of session recordings", () => {
+    const { container } = render(<BuildWithAiPage />);
+    expect([...container.querySelectorAll(".ph-no-capture")].map((el) => el.textContent)).toEqual([ADDRESS]);
+  });
+
   it.each([
     ["loading", undefined, "Loading the address…"],
     ["not set up", { address: null }, "This NeonBinder has no address for AI apps yet."],
@@ -74,6 +79,19 @@ describe("the address", () => {
     expect(steps("Claude")).toHaveLength(3);
     expect(steps("ChatGPT")).toHaveLength(5);
   });
+});
+
+it.each([
+  ["Address to copy", ADDRESS],
+  ["Prompt to copy", CHECK_PROMPT],
+])("selects all of %s when the keyboard reaches it", (name, text) => {
+  render(<BuildWithAiPage />);
+  const pasteable = screen.getByRole("group", { name });
+  expect(pasteable.tabIndex).toBe(0);
+  expect(pasteable.className).toContain("focus-outline");
+  window.getSelection()?.removeAllRanges();
+  act(() => pasteable.focus());
+  expect(window.getSelection()?.toString()).toBe(text);
 });
 
 describe("the steps", () => {
@@ -93,7 +111,7 @@ describe("the steps", () => {
       "Name it NeonBinder, paste the address in Server URL and leave Authentication on OAuth.",
       "Tick I understand and want to continue, then choose Create as a plugin.",
       "Connect it and sign in to NeonBinder with your own admin account. Allow both permissions: reading sets and building sets.",
-      "In a chat, type @ and pick NeonBinder. ChatGPT asks before each change it makes.",
+      "In a chat, type @ and pick NeonBinder. ChatGPT asks before each change unless you tell it not to.",
     ]);
   });
 
@@ -109,7 +127,7 @@ describe("the steps", () => {
   });
 });
 
-describe("the prompts", () => {
+describe("the check prompt", () => {
   it("copies the check prompt, and says what no tools means", async () => {
     render(<BuildWithAiPage />);
     const check = section("Check it worked");
@@ -120,11 +138,11 @@ describe("the prompts", () => {
     expect(check.getByText(/No tools usually means the account you signed in with isn't an admin\./)).toBeTruthy();
   });
 
-  it("gives one prompt that names a set, with nothing to install", () => {
+  it("ends the section by saying there is nothing to install", () => {
     render(<BuildWithAiPage />);
-    const start = section("Start building");
-    expect(start.getByText("Build 2026 Topps Chrome Baseball in NeonBinder.")).toBeTruthy();
-    expect(start.getByText(/nothing else to install/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Check it worked" }).lastElementChild?.textContent).toBe(
+      "There's nothing else to install. NeonBinder brings its own set-building instructions.",
+    );
   });
 });
 
@@ -137,12 +155,27 @@ it("heads the page with an h2, leaves the h1 to the section, and titles the tab"
     "Claude",
     "ChatGPT",
     "Check it worked",
-    "Start building",
   ]);
   expect(document.title).toBe("Build sets with AI · Admin");
 });
 
-it("passes axe in both modes", async () => {
-  const { container } = render(<BuildWithAiPage />);
-  await expectAccessibleInBothModes(container, { label: "build sets with AI" });
+describe("axe, in both modes", () => {
+  it("passes with an address", async () => {
+    const { container } = render(<BuildWithAiPage />);
+    await expectAccessibleInBothModes(container, { label: "build sets with AI" });
+  });
+
+  it("passes with no address", async () => {
+    server.answer = { address: null };
+    const { container } = render(<BuildWithAiPage />);
+    await expectAccessibleInBothModes(container, { label: "build sets with AI, no address" });
+  });
+
+  it("passes after the clipboard refuses", async () => {
+    writeText.mockRejectedValue(new Error("denied"));
+    const { container } = render(<BuildWithAiPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy address" }));
+    await screen.findByText("Couldn't copy. Select the text and copy it by hand.");
+    await expectAccessibleInBothModes(container, { label: "build sets with AI, copy refused" });
+  });
 });

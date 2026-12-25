@@ -102,7 +102,7 @@ describe("the set_builder_skill tool", () => {
     const intro = out.text.slice(0, -SET_BUILDER_SKILL_FILES["SKILL.md"].length);
     for (const name of REFERENCES) expect(intro).toContain(name);
     expect(intro).toContain("calling set_builder_skill again with file");
-    expect(intro).toContain("CLAUDE.md, are not served");
+    expect(intro).toContain("Links to repository files, such as CLAUDE.md, are not served here; do not look for them elsewhere.");
   });
 
   test("with a reference, answers that file and lists SKILL.md among the others", async () => {

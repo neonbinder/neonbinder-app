@@ -16,6 +16,12 @@
 /.github/                                            @edvedafi
 /apps/web/.github/                                   @edvedafi
 
+# Set-builder skill + the MCP server that serves it: text and tools an admin's AI
+# app acts on (skill source, generator, Convex side)
+/.claude/skills/neonbinder-set-builder/              @edvedafi
+/apps/web/convex/mcp/                                @edvedafi
+/apps/web/scripts/set-builder-skill.mjs              @edvedafi
+
 # Credential proxy + marketplace-adapter security boundary (Convex side)
 /apps/web/convex/credentials.ts                      @edvedafi
 /apps/web/convex/adapters/                           @edvedafi
