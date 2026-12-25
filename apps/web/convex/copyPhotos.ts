@@ -227,7 +227,8 @@ export async function cardsALenderReaches(
   ownerId: string,
   lenders: readonly PhotoLender[],
 ): Promise<Array<CopyRow["cardId"]>> {
-  if (lenders.length === 0 || !(await listsAnywhere(ctx, ownerId))) return [];
+  const catalog = lenders.filter((l) => ctx.db.normalizeId("cardChecklist", l.cardId) !== null);
+  if (catalog.length === 0 || !(await listsAnywhere(ctx, ownerId))) return [];
   const homeListed = new Map<Id<"collectionContainers">, boolean>();
   const homeLists = async (homeId: Id<"collectionContainers">): Promise<boolean> => {
     let listed = homeListed.get(homeId);
@@ -240,8 +241,8 @@ export async function cardsALenderReaches(
   };
   const boxedByCard = new Map<CopyRow["cardId"], LenderCopy[]>();
   const reached = new Set<CopyRow["cardId"]>();
-  for (const lender of lenders) {
-    if (reached.has(lender.cardId) || ctx.db.normalizeId("cardChecklist", lender.cardId) === null) continue;
+  for (const lender of catalog) {
+    if (reached.has(lender.cardId)) continue;
     let boxed = boxedByCard.get(lender.cardId);
     if (!boxed) {
       const rows = await ctx.db

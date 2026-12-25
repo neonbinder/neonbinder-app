@@ -13,7 +13,13 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { MAX_LINES_PER_CARD } from "./collection";
-import { MAX_COPY_PHOTO_BYTES, MAX_COPY_PHOTO_UPLOADS_PER_HOUR, PHOTO_HOLD_MS, copyPhotoObjectKey } from "./copyPhotos";
+import {
+  MAX_COPY_PHOTO_BYTES,
+  MAX_COPY_PHOTO_UPLOADS_PER_HOUR,
+  PHOTO_HOLD_MS,
+  cardsALenderReaches,
+  copyPhotoObjectKey,
+} from "./copyPhotos";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
@@ -969,6 +975,26 @@ describe("two retry URLs and parallel checks (NEO-466)", () => {
   });
 });
 
+
+describe("NEO-973: lending photos to a listing", () => {
+  test("lenders that are all private cards read nothing: a private card never lists", async () => {
+    const s = await setup();
+    const { privateCardId } = await s.me.mutation(api.collectionRequests.requestCard, {
+      setId: s.fx.setId,
+      variantId: s.fx.baseId,
+      cardNumber: "7",
+      player: "Mike Piazza",
+    });
+    const reads = await s.t.run(async (ctx) => {
+      const query = vi.fn();
+      const get = vi.fn();
+      const db = { normalizeId: ctx.db.normalizeId.bind(ctx.db), query, get } as unknown as typeof ctx.db;
+      expect(await cardsALenderReaches({ db }, ME.subject, [{ cardId: privateCardId, condition: "Near Mint" }])).toEqual([]);
+      return query.mock.calls.length + get.mock.calls.length;
+    });
+    expect(reads).toBe(0);
+  });
+});
 
 describe("NEO-381: cardPhotos falls back to the card's stock photo", () => {
   /** A stock photo row on a catalog card, written straight in. */

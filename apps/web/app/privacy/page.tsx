@@ -216,9 +216,10 @@ export default function PrivacyPage() {
               <P>
                 When you save a scanned card, a full-size image and a thumbnail made from the scans of its
                 front and back go on that copy in Cloudflare R2, just like a photo you add yourself. They
-                stay until you replace or remove them. They can go on your marketplace listings for that
-                card, including when another copy of it in the same condition is the one for sale. They
-                show on your public profile if you show that copy there.
+                stay until you replace or remove them. These photos, scanned or added yourself, can go on your
+                marketplace listings for that card, including when another copy of it in the same
+                condition is the one for sale. They show on your public profile if you show that copy
+                there.
               </P>
               <P>
                 The front photo of a card you save, whether it came from a scan or you added it yourself,
