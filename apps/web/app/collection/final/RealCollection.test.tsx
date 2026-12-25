@@ -1982,6 +1982,68 @@ describe("the drawer holds a box until the checklist has a common price (NEO-844
     expect((raised as HTMLInputElement).value).toBe("5");
   });
 
+  /** The Edit form of a boxed Ohtani whose own price is `minPrice` (dollars; none when undefined). */
+  const editBoxed = async (minPrice: number | undefined, commonPrices: Record<string, number>) => {
+    const inBox: Copy = {
+      ...COPY_OHTANI,
+      id: "copy-box",
+      homeId: "box-show",
+      homeKind: "box",
+      homeName: "Show box",
+      ...(minPrice !== undefined ? { minPrice } : {}),
+    };
+    const store = makeStore({ commonPrices, extraCopies: [inBox] });
+    renderAt(`/inventory?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    const edits = within(drawer).getAllByRole("button", { name: /^Edit #1 Shohei Ohtani/ });
+    fireEvent.click(edits[edits.length - 1]);
+    const form = within(drawer).getByRole("form", { name: /edit/i });
+    // The opened form takes the keyboard a frame later; wait, so it can't take it back afterwards.
+    await afterFrame();
+    const price = within(form).getByRole("spinbutton", { name: "Price" });
+    return { store, drawer, form, price };
+  };
+  const REMOVAL_LINE = /^Price tag first! .* has no common price yet\. Set one before you clear this card's price\.$/;
+
+  it.each([1.5, 0])("clearing a boxed card's own price of %s is held: Save says why and nothing is written (NEO-975)", async (minPrice) => {
+    const { store, drawer, form, price } = await editBoxed(minPrice, NO_PRICE);
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.change(price, { target: { value: "" } });
+    expect(within(form).getByText(REMOVAL_LINE)).toBeTruthy();
+    fireEvent.submit(form);
+    await act(async () => {});
+    expect(store.actions.updateCopy).not.toHaveBeenCalled();
+    expect(within(drawer).getAllByRole("status").some((s) => /^Set a common price for .* first\.$/.test(s.textContent ?? ""))).toBe(true);
+    expect(document.activeElement).toBe(within(form).getAllByRole("button").find((b) => /Set the common price for/.test(b.getAttribute("aria-label") ?? "")));
+  });
+
+  it("typing a price again takes the hold away and Save goes with it (NEO-975)", async () => {
+    const { store, form, price } = await editBoxed(1.5, NO_PRICE);
+    fireEvent.change(price, { target: { value: "" } });
+    expect(within(form).getByText(REMOVAL_LINE)).toBeTruthy();
+    fireEvent.change(price, { target: { value: "2" } });
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+    expect(store.actions.updateCopy).toHaveBeenCalledWith(expect.objectContaining({ id: "copy-box" }), expect.objectContaining({ minPrice: 2 }));
+  });
+
+  it("a boxed card that never had a price of its own is saved as before (NEO-975)", async () => {
+    const { store, form } = await editBoxed(undefined, NO_PRICE);
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+  });
+
+  it("with a common price, blanking a boxed card's price is not held (NEO-975)", async () => {
+    const { store, form, price } = await editBoxed(1.5, { [BASE.id]: 0.25 });
+    fireEvent.change(price, { target: { value: "" } });
+    expect(within(form).queryByText(/Price tag first/)).toBeNull();
+    fireEvent.submit(form);
+    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+  });
+
   it("a Sell with a common price has no note and goes", async () => {
     const store = makeStore({ commonPrices: { [BASE.id]: 0.25 } });
     renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`, store);

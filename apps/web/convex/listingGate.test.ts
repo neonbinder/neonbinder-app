@@ -536,6 +536,58 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
     );
   });
 
+  test("NEO-975: removing a boxed copy's own price with no common price is refused, zero included, and nothing changes", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    for (const minPriceCents of [0, 500]) {
+      await s.t.run((ctx) => ctx.db.patch(line._id, { minPriceCents }));
+      await watch(s);
+      await refused(s, s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1 } }));
+      await refused(
+        s,
+        s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, notes: "corner ding" } }),
+      );
+    }
+    await priceBase(s);
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
+  });
+
+  test("NEO-975: removing a graded boxed copy's own price is refused too", async () => {
+    const s = await begin();
+    await priceBase(s);
+    const grading = { grader: "PSA", grade: "9" };
+    const { copyId } = await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 1, homeId: homeOf(s), grading, minPriceCents: 500 },
+    });
+    await unprice(s);
+    await watch(s);
+    await refused(s, s.me.mutation(api.collection.updateCopy, { copyId, details: { quantity: 1, grading } }));
+  });
+
+  test("NEO-975: with no common price a boxed copy's own price still changes, to zero too, and a line that never had one is still edited", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, notes: "corner ding" } });
+    expect((await copies(s))[0]).toMatchObject({ notes: "corner ding" });
+    for (const minPriceCents of [900, 500, 0]) {
+      await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, minPriceCents } });
+      expect((await copies(s))[0].minPriceCents).toBe(minPriceCents);
+    }
+  });
+
+  test("NEO-975: an Undo of an edit that first priced a boxed copy takes the price off again with no common price", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    const priced = await s.me.mutation(api.collection.updateCopy, {
+      copyId: line._id,
+      details: { quantity: 1, minPriceCents: 500 },
+    });
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: priced.previous, undo: true });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
+  });
+
   test("an Undo of an edit that lowered a quantity raises it again with no common price; a fresh raise is refused", async () => {
     const s = await begin();
     const line = await stocked(s, homeOf(s), 3);
@@ -623,6 +675,21 @@ describe("a binder and a private card are never held", () => {
     const [row] = await copies(s);
     await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3 } });
     expect((await copies(s))[0]).toMatchObject({ homeId: s.box, quantity: 3 });
+    // NEO-975: nor is taking its own price off again.
+    await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3, minPriceCents: 500 } });
+    await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
+  });
+
+  test("NEO-975: a binder card's own price comes off with no common price", async () => {
+    const s = await setup();
+    await syncOn(s);
+    const { copyId } = await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 1, homeId: s.binder, minPriceCents: 500 },
+    });
+    await s.me.mutation(api.collection.updateCopy, { copyId, details: { quantity: 1 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
   });
 });
 

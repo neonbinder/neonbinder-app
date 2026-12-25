@@ -25,8 +25,8 @@
  *
  * Not held: a binder (Main included), a copy of the owner's own private card
  * (it has no variant), lowering, removing, editing a copy without raising its
- * quantity, moving out of a box, and a move from one box to another (already
- * in inventory; see below).
+ * quantity or removing its own price, moving out of a box, and a move from one
+ * box to another (already in inventory; see below).
  *
  * **A condition, only when the card would list (NEO-370, unchanged).** Jason,
  * 2026-11-01: a saved marketplace sign-in lists the collector's cards, and a
@@ -42,7 +42,8 @@
  *
  * The rule lives here, once (`ListingGate.require`); the screens only mirror
  * it (`forHome`, through `lib/listingReadiness.ts`). It guards the ADD doors,
- * the writes that put cards into a box:
+ * the writes that put cards into a box, and one edit that would leave a boxed
+ * card with no price at all:
  *   - every add into a home (`collection.addOne`: Have, a range, a line
  *     item, an intake save);
  *   - a line put back (`collection.restoreCopy`, the undo of a removal; by
@@ -50,6 +51,11 @@
  *   - an edit that RAISES the quantity of a copy in a box
  *     (`collection.updateCopy`; the price only, its condition is the line's
  *     own and was never held there);
+ *   - an edit that REMOVES the own price of a copy in a box (NEO-975,
+ *     `collection.updateCopy`; the price only): a card boxed on its own price
+ *     would be left with none. Jason, asked whether NB should stop that while
+ *     the set has no common price: "yes". Changing the price is free, and so
+ *     is editing a line that never had one;
  *   - a move into a box from a binder (`collection.moveCopyCore`, so
  *     `moveCopy`, Sell included). Sell can name the moving cards' own price
  *     (`minPriceCents`, NEO-479), but that price no longer stands in for the
@@ -91,7 +97,8 @@
  * It is not the only line. State that changes AFTER cards are in can still
  * leave a copy with no price or condition: a box emptied into Unsorted, a
  * box's "Listed on marketplaces" turned back on (`setContainerListed` off →
- * on), a copy's own price cleared. Those are not refused here; the drain's
+ * on), a copy's own price cleared by a move between boxes (`moveCopy` with
+ * `minPriceCents: null`) or an Undo. Those are not refused here; the drain's
  * `noPrice` / `noCondition` hold (`lib/bscSheetPlan.ts`) is the backstop: such
  * a copy is held back from the marketplace and shown on Sync status, never
  * listed without a price.
@@ -188,7 +195,7 @@ export interface RequireOptions {
    * copy's own price or the common price, and a condition.
    */
   from?: Pick<ContainerRow, "kind" | "listedOnMarketplaces"> | null;
-  /** Hold only the common price, never the condition: an edit raising a copy's quantity (its condition was never held there). */
+  /** Hold only the common price, never the condition: an edit raising a copy's quantity or removing its own price (NEO-975). Its condition was never held there. */
   priceOnly?: boolean;
   /**
    * An undo (NEO-844): cards boxed before the common-price rule may have no

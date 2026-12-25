@@ -2740,9 +2740,15 @@ export const updateCopy = mutation({
     const home = await ctx.db.get(row.homeId);
     // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
     // in that box, so it needs the owner's common price as an add does (the
-    // price only: the line's condition was never held here). A plain edit, or
-    // a lower, or an Undo, never is.
-    if (args.undo !== true && home?.kind === "box" && cleaned.quantity > row.quantity) {
+    // price only: the line's condition was never held here).
+    // NEO-975: a boxed card may have gone in on its own price alone, so an edit
+    // that REMOVES that price needs the common price too (Jason, asked whether
+    // NB should stop that while the set has no common price: "yes"). Changing
+    // it is not held, nor is a line that never had one. Any other edit, a
+    // lower, or an Undo, never is.
+    const raises = cleaned.quantity > row.quantity;
+    const removesOwnPrice = row.minPriceCents !== undefined && cleaned.minPriceCents === undefined;
+    if (args.undo !== true && home?.kind === "box" && (raises || removesOwnPrice)) {
       await new ListingGate(ctx, ownerId).require(home, gatedCopy(row, cleaned), { priceOnly: true });
     }
     if (home) {

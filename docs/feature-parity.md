@@ -101,7 +101,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
 | Inventory list | Search, quantity rows, quick entry, target box | `/inventory?tab=cards` | `collectionInventory`, `collection` | KEY | L6 | shipped | — | — |
-| Common price | Per-set price, required before boxing (except a card saved from Add Cards with its own price) | inventory, intake | `commonPrices` | — | — | shipped | — | — |
+| Common price | Per-set price, required before boxing (except a card saved from Add Cards with its own price), and before removing a boxed card's own price | inventory, intake | `commonPrices` | — | — | shipped | — | — |
 | My Boxes desk | Boxes, big box, box stack, sort, listed toggle, public box | `/inventory?tab=boxes` | `collectionContainers`, `boxPages`, `collectionBoxSections` | DND | L6 (box order) | shipped | — | — |
 | Quick count into a box | Checklist counts typed straight into a target box | `/inventory?tab=checklists&box=` | `collection`, `collectionInventory` | KEY | — | shipped | — | — |
 | Marketplace listing | Listing gate, held cards, Sync, listed-on, MySlabs hold release | card drawer, Sync status | `listingSync`, `listingGate`, `listingDrainMyslabs`, `cardListedOn` | — | L5, L14 | shipped | — | — |

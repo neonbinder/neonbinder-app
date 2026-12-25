@@ -87,3 +87,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [A React hook cannot move under convex/](reference_a_react_hook_cannot_move_under_convex.md) — extract pure settle/run fns, export-star stub at the old path
 - [Concurrent actions skip the vi.mock](reference_convex_test_concurrent_actions_skip_the_vi_mock.md) — two parallel runAction calls to a mocked module hit the real one; test budgets with one batch in flight
 - [fireEvent.change sends no native input event](reference_fireevent_change_sends_no_native_input_event.md) — own document `input` listeners need fireEvent.input
+- [Let the opening focus frame run](reference_let_the_opening_focus_frame_run_before_asserting_focus.md) — a just-opened form refocuses in a rAF and steals focus from a held press; await a frame before acting
