@@ -947,6 +947,118 @@ describe("drainOwner: a card the planner holds back", () => {
   });
 });
 
+// NEO-973 — Jason: "yes take it down if nobody is there to confirm". On BSC a
+// card NB has no price for goes to 0; every other hold leaves its row.
+describe("drainOwner: a card NB can no longer list goes to 0 (NEO-973)", () => {
+  /** One Excellent copy listed at 40¢, its PUTs forgotten. */
+  async function live() {
+    const s = await setup();
+    const one = await oneExcellent(s);
+    await drain(s);
+    expect(one.bsc.qty("bsc-1", "excellent")).toBe(1);
+    one.bsc.puts = [];
+    return { s, ...one, copyId: one.copy.copyId as Id<"collectionCopies">, card: one.v.cardIds[0] };
+  }
+  type L = Awaited<ReturnType<typeof live>>;
+  const requeue = (l: L, seq: number) => queue(l.s, [{ cardId: l.card, variantId: l.v.variantId, seq }]);
+  const setPrice = (l: L, cents: number | undefined) =>
+    l.s.t.run((ctx) => ctx.db.patch(l.copyId, { minPriceCents: cents }));
+
+  test("no price: the row goes to 0 once, the status says why, and it lists again with a price", async () => {
+    const l = await live();
+    await setPrice(l, undefined);
+    await requeue(l, 2);
+
+    await drain(l.s);
+
+    expect(l.bsc.puts).toHaveLength(1);
+    expect(l.bsc.qty("bsc-1", "excellent")).toBe(0);
+    expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 0, zeroed: 1, skipped: 1 } });
+    expect((await record(l.s, l.v.variantId))?.problems).toEqual([
+      { cardId: l.card, platformCardId: "bsc-1", reason: "noPrice" },
+    ]);
+
+    await requeue(l, 3);
+    await drain(l.s);
+    expect(l.bsc.puts).toHaveLength(1);
+    expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).toEqual(["noPrice"]);
+
+    await setPrice(l, 40);
+    await requeue(l, 4);
+    await drain(l.s);
+    expect(l.bsc.qty("bsc-1", "excellent")).toBe(1);
+    expect((await record(l.s, l.v.variantId))?.problems).toEqual([]);
+  });
+
+  test("never for a photo: BSC lists without one, so losing it changes nothing", async () => {
+    const l = await live();
+    await l.s.t.run((ctx) => ctx.db.patch(l.copyId, { hasPhotos: undefined }));
+    await requeue(l, 2);
+    await drain(l.s);
+    expect(l.bsc.puts).toEqual([]);
+    expect(l.bsc.qty("bsc-1", "excellent")).toBe(1);
+  });
+
+  test("never for a row that is not on the sheet or a sign-in that is refused", async () => {
+    const l = await live();
+    await setPrice(l, undefined);
+    l.bsc.rows.delete("bsc-1|excellent");
+    await requeue(l, 2);
+    await drain(l.s);
+    expect(l.bsc.puts).toEqual([]);
+    expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).toEqual(["notOnSheet"]);
+
+    l.bsc.unauthorized = 10;
+    await requeue(l, 3);
+    await drain(l.s);
+    expect(l.bsc.puts).toEqual([]);
+  });
+
+  /** Drains, running `change` once at the send's first "still held?" ask: after the plan, before the PUT. */
+  async function drainWith(l: L, change: () => Promise<unknown>) {
+    const base = stubCtx(l.s.t);
+    let ran = false;
+    const ctx: DrainCtx = {
+      ...base,
+      runQuery: (async (ref: never, args: never) => {
+        if (!ran && getFunctionName(ref) === getFunctionName(internal.listingDrain.drainHeld)) {
+          ran = true;
+          await change();
+        }
+        return await (base.runQuery as (r: unknown, a: unknown) => Promise<unknown>)(ref, args);
+      }) as DrainCtx["runQuery"],
+    };
+    await drainOwnerImpl(ctx, { ownerId: OWNER, platform: "bsc" });
+    expect(ran).toBe(true);
+  }
+
+  test.each([
+    ["a price added", (l: L) => setPrice(l, undefined), (l: L) => setPrice(l, 40)],
+    ["a common price set", (l: L) => setPrice(l, undefined), (l: L) =>
+      l.s.t.run((ctx) =>
+        ctx.db.insert("variantCommonPrices", {
+          ownerId: OWNER,
+          variantId: l.v.variantId,
+          priceCents: 70,
+          lastUpdated: NOW,
+        } as never),
+      )],
+    ["an Undo putting the removed copy back", (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 0 })), (l: L) =>
+      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 1 }))],
+  ] as const)("%s between the plan and the PUT leaves the row up, with nothing called refused", async (_why, lose, change) => {
+    const l = await live();
+    await lose(l);
+    await requeue(l, 2);
+
+    await drainWith(l, () => change(l));
+
+    expect(l.bsc.puts).toEqual([]);
+    expect(l.bsc.qty("bsc-1", "excellent")).toBe(1);
+    expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).not.toContain("rejected");
+    expect(await record(l.s, l.v.variantId)).toMatchObject({ status: "idle", counts: { zeroed: 0 } });
+  });
+});
+
 describe("drainOwner: a push BSC did not take", () => {
   test("is reported as rejected with an NB-only detail: NB's condition and quantity, never BSC's", async () => {
     const s = await setup();

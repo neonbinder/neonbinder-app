@@ -14,6 +14,7 @@
  * `lib/ebayListing.test.ts` pins the real SKU codec.
  */
 import { convexTest } from "convex-test";
+import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -77,6 +78,19 @@ await import("./credentials");
 vi.mock("./lib/convexIdCodec", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/convexIdCodec")>();
   return { ...actual, tableNumberOf: (id: string) => (/^\d+[A-Za-z]+$/.test(id) ? 1 : null) };
+});
+
+// The SKU reader wants a real Convex id's shape, which convex-test's are not
+// (as in `listingSales.ebay.test.ts`); only the sale path reads it here.
+vi.mock("./lib/ebayListing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/ebayListing")>();
+  return {
+    ...actual,
+    parseEbaySku: (sku: string | null | undefined) => {
+      const m = typeof sku === "string" ? /^NB2-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/.exec(sku) : null;
+      return m ? { cardId: m[1], conditionCode: m[2] as "NM" | "EX" | "VG" | "PR" } : null;
+    },
+  };
 });
 
 const OWNER = "collector_ebay_001";
@@ -1249,23 +1263,6 @@ describe("eBay drain: held-back cards", () => {
     const rec = await record(s, v.variantId);
     expect(rec?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "missingAspect", detail: "Team" })]);
     expect(ebay.writes()).toEqual([]);
-  });
-
-  test("a held card with a live listing is left alone, never read as zero", async () => {
-    const s = await setup();
-    const { v, card, copy } = await oneCard(s);
-    await drain(s);
-    ebay.calls = [];
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
-    });
-    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
-
-    await drain(s);
-
-    expect(ebay.writes()).toEqual([]);
-    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
-    expect((await record(s, v.variantId))?.problems[0]).toMatchObject({ reason: "noPrice" });
   });
 
   test("NEO-427: the oldest copy with photos supplies them when the oldest copy has none", async () => {
@@ -3040,7 +3037,7 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
 // the boxed ones use them. Take the photo off and the listing is held; remove
 // the line and the boxed copy takes its photos.
 describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => {
-  test("3 with photos in a binder, 2 moved to a box: lists 2 with those photos; without the binder photo, held not ended", async () => {
+  test("3 with photos in a binder, 2 moved to a box: lists 2 with those photos; without the binder photo, held and withdrawn", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
     const card = v.cardIds[0];
@@ -3069,8 +3066,8 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
 
     await drain(s);
 
-    expect(ebay.writes()).toEqual([]);
-    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
+    expect(ebay.writes().map((c) => c.path)).toEqual([expect.stringMatching(/\/withdraw$/)]);
+    expect((await linkOf(s, card, "NM"))?.status).toBe("ended");
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
   });
 
@@ -3102,5 +3099,236 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
     expect(photoFetches).toEqual([]);
     expect((await linkOf(s, card, "NM"))?.status).toBe("live");
     expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+});
+
+// NEO-973 — Jason: "yes take it down if nobody is there to confirm". A live
+// listing whose card NB can no longer list at all (no price, no copy with a
+// photo) is withdrawn; every other hold keeps it.
+describe("eBay drain: a card NB can no longer list is taken down (NEO-973)", () => {
+  /** A live listing, its calls forgotten. */
+  async function live() {
+    const s = await setup();
+    const one = await oneCard(s);
+    await drain(s);
+    const link = (await linkOf(s, one.card, "NM"))!;
+    ebay.calls = [];
+    return { s, ...one, copyId: one.copy.copyId as Id<"collectionCopies">, offerId: link.offerId!, listingId: link.listingId! };
+  }
+  type L = Awaited<ReturnType<typeof live>>;
+  const requeue = (l: L, seq: number) => queue(l.s, [{ cardId: l.card, variantId: l.v.variantId, seq }]);
+  const withdraws = () => ebay.calls.filter((c) => c.path.endsWith("/withdraw"));
+
+  const losePrice = (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { minPriceCents: undefined }));
+  const addPrice = (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { minPriceCents: 500 }));
+  const losePhoto = (l: L) =>
+    l.s.t.run(async (ctx) => {
+      for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.delete(p._id);
+      await ctx.db.patch(l.copyId, { hasPhotos: undefined });
+    });
+  const addPhoto = (l: L, token = "tokNew") =>
+    l.s.t.run(async (ctx) => {
+      await ctx.db.patch(l.copyId, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: l.copyId,
+        side: "front",
+        token,
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        status: "live",
+        since: NOW,
+      });
+    });
+
+  test.each([
+    ["noPrice", losePrice, addPrice],
+    ["noPhoto", losePhoto, addPhoto],
+  ] as const)(
+    "%s: withdrawn once, the status still says why, and it lists again under a new number once fixed",
+    async (reason, lose, fix) => {
+      const l = await live();
+      await lose(l);
+      await requeue(l, 2);
+
+      await drain(l.s);
+
+      expect(ebay.writes().map((c) => c.path)).toEqual([`/sell/inventory/v1/offer/${l.offerId}/withdraw`]);
+      expect(await linkOf(l.s, l.card, "NM")).toMatchObject({ status: "ended", offerId: l.offerId, pushed: { quantity: 0 } });
+      expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 0, zeroed: 1, skipped: 1 } });
+      expect((await record(l.s, l.v.variantId))?.problems).toEqual([{ cardId: l.card, reason }]);
+
+      // A second pass, queued or a full read, withdraws nothing and still says why.
+      ebay.calls = [];
+      await requeue(l, 3);
+      await drain(l.s);
+      await drain(l.s, { fullVariantIds: [l.v.variantId] });
+      expect(ebay.writes()).toEqual([]);
+      expect((await record(l.s, l.v.variantId))?.problems).toEqual([{ cardId: l.card, reason }]);
+
+      await fix(l);
+      await requeue(l, 4);
+      await drain(l.s);
+
+      const link = await linkOf(l.s, l.card, "NM");
+      expect(link).toMatchObject({ status: "live", offerId: l.offerId, previousListingIds: [l.listingId] });
+      expect(link?.listingId).not.toBe(l.listingId);
+      expect((await record(l.s, l.v.variantId))?.problems).toEqual([]);
+    },
+  );
+
+  test("the unattended case: a sale takes the only priced copy, and the listing comes down", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    const details = { homeId: s.box, condition: "Near Mint" };
+    await addWithPhoto(s, card, { ...details, minPriceCents: 500, acquiredOn: "2020-01-01" });
+    const unpriced = await add(s, card, { ...details, minPriceCents: 500, acquiredOn: "2021-01-01" });
+    await s.t.run((ctx) => ctx.db.patch(unpriced.copyId as Id<"collectionCopies">, { minPriceCents: undefined }));
+    await listOnEbay(s);
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    const link = (await linkOf(s, card, "NM"))!;
+    expect(link).toMatchObject({ status: "live", pushed: { quantity: 2 } });
+    ebay.calls = [];
+
+    const recorded = await s.t.mutation(internal.listingSales.recordOrder, {
+      ownerId: OWNER,
+      platform: "ebay",
+      order: {
+        orderId: "order-1",
+        orderNo: "order-1",
+        orderDate: NOW + 1000,
+        status: "NOT_STARTED",
+        totals: {},
+        items: [
+          { platformCardId: link.listingId!, condition: "NM", quantity: 1, priceCents: 500, sellerSku: link.sku, graded: false },
+        ],
+      },
+    });
+    await s.t.mutation(internal.listingSales.applySaleItems, {
+      ownerId: OWNER,
+      saleId: recorded.saleId!,
+      indexes: recorded.toApply,
+    });
+    await drain(s);
+
+    expect(withdraws()).toHaveLength(1);
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "ended" });
+    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "noPrice" }]);
+  });
+
+  test.each([
+    ["the photo row is gone though the copy says it has one", async (l: L) => {
+      await l.s.t.run(async (ctx) => {
+        for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.delete(p._id);
+      });
+    }, "noPhoto"],
+    ["the photo is too large to send", async (l: L) => {
+      await l.s.t.run(async (ctx) => {
+        for (const p of await ctx.db.query("collectionCopyPhotos").collect()) {
+          await ctx.db.patch(p._id, { imageBytes: 100_000_000 });
+        }
+      });
+    }, "noPhoto"],
+    ["eBay wants an aspect NB cannot fill", async () => {
+      ebay.required = ["Sport", "Team"];
+    }, "missingAspect"],
+    ["the title is too long", async (l: L) => {
+      await l.s.t.run((ctx) => ctx.db.patch(l.card, { listingTitle: "t".repeat(81) }));
+    }, "titleTooLong"],
+  ] as const)("never withdrawn: %s", async (_why, arrange, reason) => {
+    const l = await live();
+    await arrange(l);
+    await requeue(l, 2);
+
+    await drain(l.s);
+
+    expect(withdraws()).toEqual([]);
+    expect((await linkOf(l.s, l.card, "NM"))?.status).toBe("live");
+    expect((await record(l.s, l.v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: l.card, reason })]);
+  });
+
+  test("never withdrawn: a changed photo NB cannot fetch this run", async () => {
+    const l = await live();
+    await losePhoto(l);
+    await addPhoto(l, "tokUnfetchable");
+    await requeue(l, 2);
+
+    await drainOwnerImpl(stubCtx(l.s.t), { ownerId: OWNER, platform: "ebay" }, { fetchPhoto: async () => null, pause });
+
+    expect(withdraws()).toEqual([]);
+    expect((await linkOf(l.s, l.card, "NM"))?.status).toBe("live");
+  });
+
+  test.each([
+    ["eBay is paused", async () => {
+      vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "ebay");
+    }],
+    ["there is no sign-in", async () => {
+      creds.token = null;
+    }],
+    ["the eBay settings are not complete", async (l: L) => {
+      await l.s.t.run(async (ctx) => {
+        for (const row of await ctx.db.query("ebaySellerSettings").collect()) await ctx.db.delete(row._id);
+      });
+    }],
+  ] as const)("never withdrawn while %s: the listing and the queued row wait", async (_why, arrange) => {
+    const l = await live();
+    await losePrice(l);
+    await arrange(l);
+    await requeue(l, 2);
+
+    await drain(l.s);
+
+    expect(withdraws()).toEqual([]);
+    expect((await linkOf(l.s, l.card, "NM"))?.status).toBe("live");
+    expect(await outbox(l.s)).toHaveLength(1);
+  });
+
+  /** Drains, running `change` once at the run's first "still held?" ask: after the plan, before the withdraw. */
+  async function drainWith(l: L, change: () => Promise<unknown>) {
+    const base = stubCtx(l.s.t);
+    let ran = false;
+    const ctx: DrainCtx = {
+      ...base,
+      runQuery: (async (ref: never, args: never) => {
+        if (!ran && getFunctionName(ref) === getFunctionName(internal.listingDrain.drainHeld)) {
+          ran = true;
+          await change();
+        }
+        return await (base.runQuery as (r: unknown, a: unknown) => Promise<unknown>)(ref, args);
+      }) as DrainCtx["runQuery"],
+    };
+    await drainOwnerImpl(ctx, { ownerId: OWNER, platform: "ebay" }, { fetchPhoto, pause });
+    expect(ran).toBe(true);
+  }
+
+  test.each([
+    ["a price added", losePrice, addPrice],
+    ["a photo added", losePhoto, addPhoto],
+    ["a common price set", losePrice, (l: L) =>
+      l.s.t.run((ctx) =>
+        ctx.db.insert("variantCommonPrices", {
+          ownerId: OWNER,
+          variantId: l.v.variantId,
+          priceCents: 700,
+          lastUpdated: NOW,
+        } as never),
+      )],
+    ["an Undo putting the removed copy back", (l: L) =>
+      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { homeId: l.s.inPerson })), (l: L) =>
+      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { homeId: l.s.box }))],
+  ] as const)("%s between the plan and the withdraw leaves the listing up", async (_why, lose, change) => {
+    const l = await live();
+    await lose(l);
+    await requeue(l, 2);
+
+    await drainWith(l, () => change(l));
+
+    expect(withdraws()).toEqual([]);
+    expect(await linkOf(l.s, l.card, "NM")).toMatchObject({ status: "live", listingId: l.listingId });
+    expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 1, zeroed: 0 } });
   });
 });

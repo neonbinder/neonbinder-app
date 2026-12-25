@@ -78,6 +78,7 @@ import {
 import { resolvableSides, type ResolvableRow } from "./marketplaceResolvability";
 import { getObjectBytes, r2Config } from "./lib/r2";
 import { commonPriceCentsOf } from "./listingGate";
+import { MAX_LINES_PER_CARD } from "./collection";
 import { listingCopyOf } from "./lib/listingCopyRow";
 import { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL } from "./lib/bscSyncFacts";
 import {
@@ -88,7 +89,10 @@ import {
   type BscEra,
   type NbCondition,
 } from "./lib/bscConditions";
+import { checkBscPrice } from "./lib/bscMoney";
 import {
+  BSC_PUT_CHUNK_SIZE,
+  chunkRows,
   foldBscTargets,
   joinNarrowedSheets,
   photoKeyFor,
@@ -1431,6 +1435,44 @@ export const variantCopiesPage = internalQuery({
   },
 });
 
+/**
+ * NEO-973 — some cards' stock in the variant as it is NOW, for the re-check a
+ * drain makes right before it takes a listing down: an Undo, or a photo or
+ * price added since the run planned, cancels that withdrawal. The same copies
+ * `variantCopiesPage` reads (this owner, set and variant), and the common
+ * price as it now stands.
+ */
+export const withdrawalRecheckInput = internalQuery({
+  args: {
+    ownerId: v.string(),
+    setId: v.union(v.id("selectorOptions"), v.null()),
+    variantId: v.id("selectorOptions"),
+    cardIds: v.array(v.id("cardChecklist")),
+  },
+  returns: v.object({ copies: v.array(copyOutValidator), commonPriceCents: v.union(v.number(), v.null()) }),
+  handler: async (ctx, args) => {
+    const listed = new Map<string, boolean>();
+    const copies: CopyOut[] = [];
+    for (const cardId of args.cardIds) {
+      const rows = await ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", args.ownerId).eq("cardId", cardId))
+        .take(MAX_LINES_PER_CARD);
+      for (const row of rows) {
+        if (row.setId !== args.setId || row.variantId !== args.variantId) continue;
+        let lists = listed.get(row.homeId);
+        if (lists === undefined) {
+          const home = await ctx.db.get(row.homeId);
+          lists = home !== null && home.ownerId === args.ownerId && listsOnMarketplaces(home);
+          listed.set(row.homeId, lists);
+        }
+        copies.push(listingCopyOf(row, cardId, lists));
+      }
+    }
+    return { copies, commonPriceCents: await commonPriceCentsOf(ctx, args.ownerId, args.variantId) };
+  },
+});
+
 /** The live photos of some copies (each row's photo copy, when the row needs one). */
 export const copyPhotosForListing = internalQuery({
   args: { ownerId: v.string(), copyIds: v.array(v.id("collectionCopies")) },
@@ -1787,6 +1829,65 @@ export function settleRows(snapshot: readonly SnapshotRow[], variantId: Id<"sele
   };
 }
 
+/** A drain copy as BSC's fold reads it. */
+function bscCopyOf(c: CopyOut): ListingCopy {
+  return {
+    copyId: c.copyId,
+    homeId: c.homeId,
+    card: { kind: "catalog", id: c.cardId },
+    homeIsBox: c.homeIsBox,
+    graded: c.graded,
+    quantity: c.quantity,
+    ...(c.condition !== undefined ? { condition: c.condition } : {}),
+    ...(c.minPriceCents !== undefined ? { minPriceCents: c.minPriceCents } : {}),
+    ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
+    creationTime: c.creationTime,
+    hasPhotos: c.hasPhotos,
+  };
+}
+
+/**
+ * NEO-973: the rows of a PUT chunk about to go to 0 that NB can list after all,
+ * read now (an Undo, or a price added since the run planned). They are not
+ * sent; the change queued the card, so the next run sets the row.
+ */
+async function bscZeroesCancelled(
+  ctx: DrainCtx,
+  args: {
+    ownerId: string;
+    setId: Id<"selectorOptions"> | null;
+    variantId: Id<"selectorOptions">;
+    era: BscEra;
+    cards: readonly NbVariantCard[];
+    puts: readonly PlannedBscPut[];
+  },
+): Promise<Set<PlannedBscPut>> {
+  const zeroes = args.puts.filter((p) => p.kind === "zero");
+  const refs = new Set(zeroes.map((p) => p.bscCardId));
+  const refOf = new Map<string, string>();
+  for (const card of args.cards) {
+    if (card.bscRef !== null && refs.has(card.bscRef)) refOf.set(card.cardId, card.bscRef);
+  }
+  if (refOf.size === 0) return new Set();
+  const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+    ownerId: args.ownerId,
+    setId: args.setId,
+    variantId: args.variantId,
+    cardIds: [...refOf.keys()] as Array<Id<"cardChecklist">>,
+  });
+  const { targets } = foldBscTargets({
+    copies: now.copies.map(bscCopyOf),
+    era: args.era,
+    commonPriceCents: now.commonPriceCents,
+  });
+  const listable = new Set(
+    targets
+      .filter((t) => checkBscPrice(t.priceCents).ok)
+      .map((t) => photoKeyFor(refOf.get(t.cardId) ?? "", t.bscCondition)),
+  );
+  return new Set(zeroes.filter((p) => listable.has(photoKeyFor(p.bscCardId, p.condition))));
+}
+
 /** One variant, start to finish. Never throws for a BSC failure. */
 async function syncVariant(
   ctx: DrainCtx,
@@ -1901,25 +2002,7 @@ async function syncVariant(
     }
   }
   const era: BscEra = input.era;
-  const fold = foldBscTargets({
-    copies: copies.map(
-      (c): ListingCopy => ({
-        copyId: c.copyId,
-        homeId: c.homeId,
-        card: { kind: "catalog", id: c.cardId },
-        homeIsBox: c.homeIsBox,
-        graded: c.graded,
-        quantity: c.quantity,
-        ...(c.condition !== undefined ? { condition: c.condition } : {}),
-        ...(c.minPriceCents !== undefined ? { minPriceCents: c.minPriceCents } : {}),
-        ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
-        creationTime: c.creationTime,
-        hasPhotos: c.hasPhotos,
-      }),
-    ),
-    era,
-    commonPriceCents: input.commonPriceCents,
-  });
+  const fold = foldBscTargets({ copies: copies.map(bscCopyOf), era, commonPriceCents: input.commonPriceCents });
 
   // Which condition sheets to read (NEO-475, Jason 2026-11-09): the targets'
   // conditions plus every condition NB has pushed before (so a row NB once
@@ -2079,6 +2162,8 @@ async function syncVariant(
     ledger.add(confirms.steps);
     await ledger.start("send");
   }
+  // NEO-973: zeroes not sent after all.
+  const cancelled = new Set<PlannedBscPut>();
   if (plan.puts.length > 0) {
     if (sellerId === null) {
       return await fail(
@@ -2117,7 +2202,7 @@ async function syncVariant(
       }
     }
     let putFailure: BscSellerFailure | null = null;
-    for (const chunk of plan.chunks) {
+    for (const chunk of chunkRows(plan.puts, BSC_PUT_CHUNK_SIZE)) {
       // Stopped mid-variant: push nothing more ("what the platform lists
       // is left as it is"). The variant's record is closed rather than left
       // "running"; it keeps the conditions this run may already have pushed,
@@ -2133,7 +2218,19 @@ async function syncVariant(
         );
         return { kind: "off" };
       }
-      const put = await putBscListings(ctx, session, { sellerId, listings: chunk });
+      // NEO-973: read the cards again right before a row goes to 0.
+      const restocked = await bscZeroesCancelled(ctx, {
+        ownerId,
+        setId: input.setId,
+        variantId,
+        era,
+        cards,
+        puts: chunk,
+      });
+      for (const p of restocked) cancelled.add(p);
+      const listings = chunk.filter((p) => !restocked.has(p)).map((p) => p.row);
+      if (listings.length === 0) continue;
+      const put = await putBscListings(ctx, session, { sellerId, listings });
       if (!put.ok) {
         putFailure = put.failure;
         if (put.failure.kind === "signed_out") break;
@@ -2155,8 +2252,9 @@ async function syncVariant(
     if (!back.ok) return await fail(back.failure, problems);
     const after = new Map<string, number>();
     for (const row of back.sheet.rows) after.set(photoKeyFor(row.bscCardId, row.condition), row.quantity);
-    logPhotoConfirm(plan.puts, back.sheet.rows);
-    for (const put of plan.puts) {
+    const sent = plan.puts.filter((p) => !cancelled.has(p));
+    logPhotoConfirm(sent, back.sheet.rows);
+    for (const put of sent) {
       const shown = after.get(photoKeyFor(put.bscCardId, put.condition));
       if (shown === put.row.availableQuantity) {
         if (put.kind === "zero") zeroed += 1;

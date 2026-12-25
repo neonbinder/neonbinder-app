@@ -1554,7 +1554,8 @@ export const myslabsListingTargetValidator = v.union(
  *                  (the exactly-one guard; never list the wrong card)
  *   numberMismatch historical only (NEO-719): old sync records carry it;
  *                  nothing produces it now, the card's link is trusted
- *   noPrice        no floor: no `minPriceCents` and no common price
+ *   noPrice        no floor: no `minPriceCents` and no common price; a live
+ *                  listing is taken down (NEO-973)
  *   priceTooHigh   historical only (NEO-809): nothing produces it now, BSC has
  *                  no price ceiling; old sync records carry it
  *   noCondition    a copy with no condition NB can map to the platform's
@@ -1570,7 +1571,9 @@ export const myslabsListingTargetValidator = v.union(
  *                  never NB data
  *   noPhoto        (eBay) no copy in the (card, condition) group has a photo,
  *                  and no raw copy of the card outside the listed boxes in
- *                  that group has one to lend (NEO-973); eBay needs one
+ *                  that group has one to lend (NEO-973); eBay needs one and a
+ *                  live listing is withdrawn. Also a photo NB holds but cannot
+ *                  send this run, which never withdraws
  *   setupIncomplete (eBay) the collector's eBay settings (shipping, payment,
  *                  returns, location) are not complete, so nothing was sent
  *   noLeague       (eBay, NEO-569) the card carries no NB league yet

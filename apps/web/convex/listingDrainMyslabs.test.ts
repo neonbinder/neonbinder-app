@@ -2,12 +2,14 @@
  * NEO-749 — the MySlabs drain against a fake MySlabs seller API: the first
  * list, only what changed is sent (PUT only when `pushed` differs), relisting
  * after an end or a sale, adoption after a crash, a throttle, a slab pending
- * payment left alone, a hold that leaves a live slab alone, the withdraw at
- * zero, the owner's minimum counted into the finish, and the seller binding.
+ * payment left alone, a live slab whose card NB can no longer list (no price,
+ * under the minimum, no photo) taken down and every other hold leaving it
+ * alone (NEO-973), the withdraw at zero, the owner's minimum counted into the finish, and the seller binding.
  * Nothing reaches MySlabs: `fetch` is the fake, tokens come from a stubbed
  * credentials module.
  */
 import { convexTest } from "convex-test";
+import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -770,53 +772,6 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     await drain(s);
     expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
-  });
-
-  test("a hold leaves a live slab alone: nothing is deleted or changed when the card is held back", async () => {
-    const s = await setup();
-    const { v, card, copy } = await oneCard(s);
-    await drain(s);
-    // The copy loses its photo: noPhoto holds the card, the slab stays up.
-    await s.t.run(async (ctx) => {
-      const photo = (await ctx.db.query("collectionCopyPhotos").collect())[0];
-      await ctx.db.delete(photo._id);
-      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { hasPhotos: undefined });
-    });
-    myslabs.calls = [];
-    await queue(s, [{ cardId: card, variantId: v.variantId }]);
-    await drain(s);
-    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
-    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
-  });
-
-  test("a price that is taken away leaves the live slab alone and reports nothing (NEO-803)", async () => {
-    const s = await setup();
-    const { v, card, copy } = await oneCard(s);
-    await drain(s);
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
-    });
-    myslabs.calls = [];
-    await queue(s, [{ cardId: card, variantId: v.variantId }]);
-    await drain(s);
-    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
-    expect((await record(s, v.variantId))?.problems).toEqual([]);
-  });
-
-  test("a price that falls under the minimum leaves the live slab alone (the count is only a number)", async () => {
-    const s = await setup();
-    const { v, card, copy } = await oneCard(s);
-    await drain(s);
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 400 });
-    });
-    myslabs.calls = [];
-    await queue(s, [{ cardId: card, variantId: v.variantId }]);
-    await drain(s);
-    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
-    expect(await record(s, v.variantId)).toMatchObject({ belowMinimum: 1 });
   });
 
   test("a DELETE refused 403 (sold or being paid for) leaves the link pending, never retried as a failure", async () => {
@@ -1680,7 +1635,7 @@ describe("MySlabs drain: NB's own words", () => {
 // the boxed ones use them. Take the photo off and the slab is held; remove the
 // line and the boxed copy takes its photos.
 describe("MySlabs drain: boxed copies use a binder copy's photos (NEO-973)", () => {
-  test("3 with photos in a binder, 2 moved to a box: one slab with those photos; without the binder photo, held not taken down", async () => {
+  test("3 with photos in a binder, 2 moved to a box: one slab with those photos; without the binder photo, held and taken down", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
     const card = v.cardIds[0];
@@ -1710,8 +1665,8 @@ describe("MySlabs drain: boxed copies use a binder copy's photos (NEO-973)", () 
 
     await drain(s);
 
-    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
-    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect(myslabs.callsTo("DELETE")).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
   });
 
@@ -1743,5 +1698,195 @@ describe("MySlabs drain: boxed copies use a binder copy's photos (NEO-973)", () 
     expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
     expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+});
+
+// NEO-973 — Jason: "yes take it down if nobody is there to confirm". A live
+// slab whose card NB can no longer list at all (no price of its own, under the
+// minimum, no copy with a photo) is taken down; every other hold keeps it.
+describe("MySlabs drain: a card NB can no longer list is taken down (NEO-973)", () => {
+  /** A live slab, its calls forgotten. */
+  async function live() {
+    const s = await setup();
+    const one = await oneCard(s);
+    await drain(s);
+    const slabId = (await linkFor(s, one.card, "R-A"))!.slabId as string;
+    myslabs.calls = [];
+    return { s, ...one, copyId: one.copy.copyId as Id<"collectionCopies">, slabId };
+  }
+  type L = Awaited<ReturnType<typeof live>>;
+  const requeue = (l: L) => queue(l.s, [{ cardId: l.card, variantId: l.v.variantId }]);
+  const writes = () => myslabs.calls.filter((c) => c.method !== "GET");
+
+  const setPrice = (cents: number | undefined) => (l: L) =>
+    l.s.t.run((ctx) => ctx.db.patch(l.copyId, { minPriceCents: cents }));
+  const losePhoto = (l: L) =>
+    l.s.t.run(async (ctx) => {
+      for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.delete(p._id);
+      await ctx.db.patch(l.copyId, { hasPhotos: undefined });
+    });
+  const addPhoto = (l: L) =>
+    l.s.t.run(async (ctx) => {
+      await ctx.db.patch(l.copyId, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: l.copyId,
+        side: "front",
+        token: nextToken(),
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        status: "live",
+        since: NOW,
+      });
+    });
+
+  test.each([
+    ["no price of its own (never reported, NEO-803)", setPrice(undefined), setPrice(2500), [], {}],
+    ["a price under the minimum", setPrice(400), setPrice(2500), [], { belowMinimum: 1 }],
+    ["no copy with a photo", losePhoto, addPhoto, ["noPhoto"], {}],
+  ] as const)(
+    "%s: the slab is taken down once, and a new one is posted once fixed",
+    async (_why, lose, fix, reasons, counted) => {
+      const l = await live();
+      await lose(l);
+      await requeue(l);
+
+      await drain(l.s);
+
+      expect(writes().map((c) => `${c.method} ${c.path}`)).toEqual([`DELETE /slabs/${l.slabId}`]);
+      expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "ended" });
+      expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 0, zeroed: 1 }, ...counted });
+      expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).toEqual(reasons);
+
+      myslabs.calls = [];
+      await requeue(l);
+      await drain(l.s);
+      await drain(l.s, { fullVariantIds: [l.v.variantId] });
+      expect(writes()).toEqual([]);
+      expect((await record(l.s, l.v.variantId))?.problems.map((p) => p.reason)).toEqual(reasons);
+
+      await fix(l);
+      await requeue(l);
+      await drain(l.s);
+
+      expect(myslabs.callsTo("POST", "/slabs")).toHaveLength(1);
+      const link = await linkFor(l.s, l.card, "R-A");
+      expect(link).toMatchObject({ status: "live", previousSlabIds: [l.slabId] });
+      expect(link?.slabId).not.toBe(l.slabId);
+    },
+  );
+
+  test("a minimum raised over the price takes the slab down", async () => {
+    const l = await live();
+    await l.s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, minimumCents: 3000, lastUpdated: NOW } as never);
+    });
+    await requeue(l);
+    await drain(l.s);
+    expect(myslabs.callsTo("DELETE")).toHaveLength(1);
+    expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "ended" });
+  });
+
+  test.each([
+    ["the photo row is gone though the copy says it has one", async (l: L) => {
+      await l.s.t.run(async (ctx) => {
+        for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.delete(p._id);
+      });
+    }, "noPhoto"],
+    ["the card has no year", async (l: L) => {
+      await l.s.t.run((ctx) => ctx.db.patch(l.card, { features: {} }));
+    }, "missingAspect"],
+    ["the title is too long", async (l: L) => {
+      await l.s.t.run((ctx) => ctx.db.patch(l.card, { listingTitle: "t".repeat(151) }));
+    }, "titleTooLong"],
+  ] as const)("never taken down: %s", async (_why, arrange, reason) => {
+    const l = await live();
+    await arrange(l);
+    await requeue(l);
+
+    await drain(l.s);
+
+    expect(writes()).toEqual([]);
+    expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(l.s, l.v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: l.card, reason })]);
+  });
+
+  test.each(["pending", "posting"] as const)("never taken down: a %s slab of a card with no price", async (status) => {
+    const l = await live();
+    await l.s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { status, ...(status === "posting" ? { slabId: undefined } : {}) });
+    });
+    await setPrice(undefined)(l);
+    await requeue(l);
+
+    await drain(l.s);
+
+    expect(myslabs.calls).toEqual([]);
+    expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status });
+  });
+
+  test.each([
+    ["MySlabs is paused", async () => {
+      vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "myslabs");
+    }],
+    ["there is no sign-in", async () => {
+      creds.token = null;
+    }],
+    ["MySlabs throttles the DELETE", async () => {
+      myslabs.fail("DELETE /slabs/{id}", 429, { detail: "slow down" });
+    }],
+  ] as const)("still live, and still queued, while %s", async (_why, arrange) => {
+    const l = await live();
+    await setPrice(undefined)(l);
+    await arrange();
+    await requeue(l);
+
+    await drain(l.s);
+
+    expect(myslabs.slabs.has(Number(l.slabId))).toBe(true);
+    expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "live" });
+    expect(await outbox(l.s)).toHaveLength(1);
+  });
+
+  /** Drains, running `change` once at the run's first "still held?" ask: after the plan, before the DELETE. */
+  async function drainWith(l: L, change: () => Promise<unknown>) {
+    const base = stubCtx(l.s.t);
+    let ran = false;
+    const ctx: DrainCtx = {
+      ...base,
+      runQuery: (async (ref: never, args: never) => {
+        if (!ran && getFunctionName(ref) === getFunctionName(internal.listingDrain.drainHeld)) {
+          ran = true;
+          await change();
+        }
+        return await (base.runQuery as (r: unknown, a: unknown) => Promise<unknown>)(ref, args);
+      }) as DrainCtx["runQuery"],
+    };
+    await drainOwnerImpl(ctx, { ownerId: OWNER, platform: "myslabs" }, {});
+    expect(ran).toBe(true);
+  }
+
+  test.each([
+    ["a price added", setPrice(undefined), setPrice(2500)],
+    ["a price raised over the minimum", setPrice(400), setPrice(2500)],
+    ["a photo added", losePhoto, addPhoto],
+    ["a lower minimum", setPrice(400), (l: L) =>
+      l.s.t.run((ctx) =>
+        ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, minimumCents: 300, lastUpdated: NOW } as never),
+      )],
+    ["an Undo putting the removed copy back", (l: L) => l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 0 })), (l: L) =>
+      l.s.t.run((ctx) => ctx.db.patch(l.copyId, { quantity: 1 }))],
+  ] as const)("%s between the plan and the DELETE leaves the slab up", async (_why, lose, change) => {
+    const l = await live();
+    await lose(l);
+    await requeue(l);
+
+    await drainWith(l, () => change(l));
+
+    expect(myslabs.callsTo("DELETE")).toEqual([]);
+    expect(await linkFor(l.s, l.card, "R-A")).toMatchObject({ status: "live", slabId: l.slabId });
+    expect(await record(l.s, l.v.variantId)).toMatchObject({ counts: { listed: 1, zeroed: 0 } });
   });
 });

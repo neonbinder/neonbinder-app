@@ -511,12 +511,26 @@ describe("planBscSheet (NEO-370)", () => {
     expect(plan.problems).toEqual([
       { reason: "no_price", cardId: card(1), bscCardId: "bsc-1", bscCondition: "near_mint" },
     ]);
-    // The refused row stays as it is on BSC (not zeroed); card 2 is set at $1,500 and card 3 at 25¢.
-    expect(plan.puts).toHaveLength(2);
+    // Card 2 is set at $1,500, card 3 at 25¢, and card 1, which NB cannot list
+    // with no price, goes to 0 (NEO-973).
+    expect(plan.puts).toHaveLength(3);
     expect(plan.puts[0]).toMatchObject({ kind: "set", bscCardId: "bsc-2" });
     expect(plan.puts[0].row.price).toBe(1500);
     expect(plan.puts[1]).toMatchObject({ kind: "set", bscCardId: "bsc-3" });
     expect(plan.puts[1].row.price).toBe(0.25);
+    expect(plan.puts[2]).toMatchObject({ kind: "zero", bscCardId: "bsc-1", row: { availableQuantity: 0 } });
+    expect(plan.counts).toMatchObject({ listed: 2, toSet: 2, toZero: 1 });
+  });
+
+  test("a card with no price whose row is at 0 already, or whose id is shared, sends nothing (NEO-973)", () => {
+    const plan = planBscSheet({
+      sheetRows: [sheetRow("bsc-1", "1", "near_mint"), sheetRow("bsc-2", "2", "near_mint", { availableQuantity: 3 })],
+      conditionsRead: MODERN,
+      targets: [target({ cardN: 1, priceCents: null }), target({ cardN: 2, priceCents: null })],
+      cards: [nbCard(1, "1", "bsc-1"), nbCard(2, "2", "bsc-2"), nbCard(3, "3", "bsc-2")],
+    });
+    expect(plan.puts).toEqual([]);
+    expect(plan.problems.map((p) => p.reason).sort()).toEqual(["no_price", "shared_bsc_id"]);
   });
 
   test("a target whose BSC id is not on the sheet, or whose condition was not read", () => {

@@ -197,11 +197,10 @@ export interface MyslabsListingCopy extends AgedCopy {
 }
 
 /**
- * Why a target is not listed yet. NB's own: the target still exists, so a LIVE
- * listing is left as it is (production's rule: a hold is "NB can't say", never
- * zero). `noPrice` and `belowMinimum` are NB's own decisions not to list a
- * card (MySlabs never takes the common price): neither is reported card by
- * card, and `belowMinimum` is counted.
+ * Why a target is not listed. NB's own: NB cannot list the card at all, so the
+ * drain withdraws a live slab of it (NEO-973). `noPrice` and `belowMinimum`
+ * are NB's own decisions not to list a card (MySlabs never takes the common
+ * price): neither is reported card by card, and `belowMinimum` is counted.
  */
 export type MyslabsTargetHold = "noPrice" | "belowMinimum" | "noPhoto";
 
@@ -251,7 +250,7 @@ export interface MyslabsHold {
   reason: MyslabsHoldReason;
   /** NB-written. */
   detail?: string;
-  /** The key held back, when one is known (a held listing keeps its live state). */
+  /** The key held back, when one is known. */
   listingKey?: string;
 }
 
@@ -264,8 +263,8 @@ export interface MyslabsHold {
  * NEO-973: a raw group with none borrows from a raw copy of the card outside
  * the listed boxes in the exact condition of one of its boxed copies; a slab
  * never borrows.
- * Held targets come back too (`targets`), so the drain leaves a live listing
- * alone rather than read a hold as zero; `ready` is what may be sent. A
+ * Held targets come back too (`targets`), so the drain can tell them from a
+ * count at zero (a held `posting` slab waits); `ready` is what may be sent. A
  * `noPrice` target produces no entry in `holds`: it is NB's decision not to
  * list a common, never reported card by card (NEO-803, NEO-762).
  */
@@ -354,8 +353,8 @@ export function foldMyslabsTargets(input: {
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (price === null) {
       // NB's own decision not to list a common (MySlabs never takes the common
-      // price): the target is held, so a live listing stays, and nothing is
-      // reported card by card (NEO-762, NEO-803).
+      // price): the target is held, so the drain takes a live slab down
+      // (NEO-973), and nothing is reported card by card (NEO-762, NEO-803).
       t.held = "noPrice";
     } else if (price < input.minimumCents) {
       t.held = "belowMinimum";

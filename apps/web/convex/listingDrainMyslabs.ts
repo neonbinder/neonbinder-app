@@ -32,15 +32,18 @@
  *      (`posting` still on the row) first looks for the SKU on the seller's
  *      own slabs before posting again, so a slab made but never recorded is
  *      adopted, never duplicated;
- *   4. withdraws a live slab whose count went to 0 (`DELETE`, offers
- *      rejected; the link goes `ended`);
+ *   4. withdraws a live slab whose count went to 0, or whose card NB can no
+ *      longer list (`DELETE`, offers rejected; the link goes `ended`);
  *   5. writes the link rows as each step lands and the variant's summary.
  *
- * A held card with a live slab is left as it is (production's rule): a hold is
- * "NB can't say", never "zero". A slab `pending` payment is never PUT or
- * DELETEd. A 429 parks the owner until MySlabs' own time (`throttledUntil`)
- * and schedules the drain for then. Errors are per variant; a dead session, a
- * pause, a non-seller account or a throttle stops the whole drain.
+ * A live slab whose card NB can no longer list at all (no price of its own,
+ * under the minimum, no copy with a photo) is withdrawn like a count at zero,
+ * and posts again once that is fixed (NEO-973). Every other hold leaves a live
+ * slab as it is: a hold is "NB can't say", never "zero". A slab `pending`
+ * payment is never PUT or DELETEd. A 429 parks the owner until MySlabs' own
+ * time (`throttledUntil`) and schedules the drain for then. Errors are per
+ * variant; a dead session, a pause, a non-seller account or a throttle stops
+ * the whole drain.
  */
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -791,8 +794,9 @@ async function syncMyslabsVariant(
       cursor = page.cursor;
     }
   }
+  const skuOwnerPart = await myslabsSkuOwnerPart(ownerId);
   const fold = foldMyslabsTargets({
-    skuOwnerPart: await myslabsSkuOwnerPart(ownerId),
+    skuOwnerPart,
     copies,
     minimumCents: settings.minimumCents,
   });
@@ -838,11 +842,15 @@ async function syncMyslabsVariant(
   };
   for (const h of fold.holds) addHold(h);
 
-  // Every target (held ones too) keeps its live slab; a live or half-made slab
-  // with no target left is taken down.
+  // A live or half-made slab with no target left is taken down, and so is a
+  // live slab whose target NB can no longer list (`held`: no price, under the
+  // minimum, no copy with a photo; NEO-973). A held card's `posting` slab may
+  // or may not exist, so it waits. Later holds (the photo URL, the year, the
+  // title) keep a live slab.
   const targetSkus = new Set(fold.targets.map((t) => t.sku));
-  const toWithdraw = [...links.values()].filter(
-    (l) => !targetSkus.has(l.sku) && ((l.status === "live" && l.slabId !== null) || l.status === "posting"),
+  const readySkus = new Set(fold.ready.map((t) => t.sku));
+  const toWithdraw = [...links.values()].filter((l) =>
+    l.status === "live" ? l.slabId !== null && !readySkus.has(l.sku) : l.status === "posting" && !targetSkus.has(l.sku),
   );
   const belowMinimum = fold.belowMinimum > 0 ? { belowMinimum: fold.belowMinimum } : {};
   const liveCount = () => [...links.values()].filter((l) => l.status === "live").length;
@@ -1205,8 +1213,30 @@ async function syncMyslabsVariant(
     return await fail(r.failure);
   }
 
-  // 3. Take down live slabs whose count went to 0 (offers rejected), and look
-  //    for the slab a crashed POST may have made when nothing is left to list.
+  /**
+   * NEO-973: the card read again right before its slab comes down, so an Undo,
+   * or a photo or price added since the plan, leaves it up.
+   */
+  const listableAgain = async (link: LinkOut): Promise<boolean> => {
+    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+      ownerId,
+      setId: input.setId,
+      variantId,
+      cardIds: [link.cardId],
+    });
+    const latest = await ctx.runQuery(internal.listingDrainMyslabs.myslabsVariantInput, { ownerId, variantId });
+    const again = foldMyslabsTargets({
+      skuOwnerPart,
+      copies: now.copies,
+      minimumCents: latest.kind === "ok" ? latest.settings.minimumCents : settings.minimumCents,
+    });
+    // The plan's rule: a `posting` slab waits on any target, a live one needs a listable one.
+    return (link.status === "posting" ? again.targets : again.ready).some((t) => t.sku === link.sku);
+  };
+
+  // 3. Take down live slabs whose count went to 0 or whose card NB can no
+  //    longer list (offers rejected), and look for the slab a crashed POST may
+  //    have made when nothing is left to list.
   await step("withdraw", toWithdraw.length > 0);
   for (const link of toWithdraw) {
     if (!(await drainHeld())) {
@@ -1236,6 +1266,7 @@ async function syncMyslabsVariant(
       slabId = found.value.slab.id;
       await write([{ ...linkWriteOf(link, "live"), slabId }]);
     }
+    if (await listableAgain(link)) continue;
     const r = await deleteSlab(ctx, session, slabId);
     if (!r.ok && STOPPING.has(r.failure.kind)) return await fail(r.failure);
     if (!r.ok && r.failure.httpStatus === 403) {

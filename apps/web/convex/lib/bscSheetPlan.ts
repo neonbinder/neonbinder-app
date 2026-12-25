@@ -23,8 +23,10 @@
  * that ref is never compared with NB's, so a wrong link within this variant's
  * sheet lists as linked. The guards that remain are on the link itself: no
  * ref, a ref shared by two NB cards, a ref not on this sheet, a duplicate or
- * unreadable row, a condition not read, no price. Each is a problem and
- * leaves that BSC row untouched.
+ * unreadable row, a condition not read. Each is a problem and leaves that BSC
+ * row untouched. No price is a problem too, but NB cannot list the card at
+ * all, so its row goes to 0 (NEO-973, Jason: "yes take it down if nobody is
+ * there to confirm").
  *
  * Never two rows with the same (card.id, condition) in one push: BSC answered
  * that with a 500 that was half applied (NEO-370 spike).
@@ -506,7 +508,8 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
     }
     const price = checkBscPrice(target.priceCents);
     if (!price.ok) {
-      blockedKeys.add(key);
+      // NEO-973: with no price NB lists none of it, so pass 3 takes the row to 0.
+      handledKeys.delete(key);
       problems.add({ reason: price.reason, cardId: target.cardId, bscCardId: ref, bscCondition: target.bscCondition });
       continue;
     }

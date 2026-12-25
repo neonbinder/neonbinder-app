@@ -195,7 +195,7 @@ export interface EbayHold {
   reason: EbayHoldReason;
   /** NB-written; for `missingAspect` it names the field. */
   detail?: string;
-  /** The bucket held back, when one is known (a held listing keeps its live state). */
+  /** The bucket held back, when one is known. */
   conditionCode?: EbayConditionCode;
 }
 
@@ -208,8 +208,9 @@ export interface EbayHold {
  * `noCondition`, a group with no photo to show `noPhoto` (eBay needs a
  * picture; NEO-427: any copy in the group can supply it; NEO-973: failing
  * that, a raw copy of the card outside the listed boxes, in the exact
- * condition of one of the group's boxed copies, lends its own). Targets come back for held groups too (`held`), so the
- * drain can leave a live listing alone rather than read the hold as zero.
+ * condition of one of the group's boxed copies, lends its own). Targets come
+ * back for those groups too, with a null price or photo copy: the drain holds
+ * them and withdraws a live listing of one (NEO-973).
  */
 export function foldEbayTargets(input: {
   copies: readonly EbayListingCopy[];

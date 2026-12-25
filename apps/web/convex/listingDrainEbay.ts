@@ -43,9 +43,12 @@
  * in the structured log lines.
  *
  * Only what changed is sent (eBay limits revisions per listing per day). A
- * held-back card with a live listing is left as it is (the BSC rule): a hold
- * is "NB can't say", never "zero". Errors are per variant, a dead session or
- * a pause stops the whole drain.
+ * live listing whose card NB can no longer list at all (no price, no copy
+ * with a photo) is withdrawn like a count at zero, and lists again once that
+ * is fixed (NEO-973). Every other hold (a photo file NB cannot send, an
+ * aspect, the title, the league) leaves a live listing as it is: a hold is
+ * "NB can't say", never "zero". Errors are per variant, a dead session or a
+ * pause stops the whole drain.
  */
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -945,6 +948,11 @@ async function withdrawLiveForCards(
   return { kind: "done", failedCards: [...failedCards] };
 }
 
+/** NEO-973: whether NB can list the target at all: it has a price and a copy with a photo. */
+function ebayCanList(t: EbayTarget): boolean {
+  return t.priceCents !== null && t.photoCopyId !== null;
+}
+
 async function syncEbayVariant(
   ctx: DrainCtx,
   args: { ownerId: string; variantId: Id<"selectorOptions">; full: boolean; leaseToken: string },
@@ -1073,12 +1081,16 @@ async function syncEbayVariant(
   // Targets eBay can take, after the price and photo holds.
   const priced: EbayTarget[] = [];
   for (const t of fold.targets) {
-    if (t.priceCents === null) addHold({ cardId: t.cardId, reason: "noPrice", conditionCode: t.conditionCode });
-    else if (t.photoCopyId === null) addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode });
-    else priced.push(t);
+    if (ebayCanList(t)) priced.push(t);
+    else {
+      addHold({ cardId: t.cardId, reason: t.priceCents === null ? "noPrice" : "noPhoto", conditionCode: t.conditionCode });
+    }
   }
-  const targetSkus = new Set(fold.targets.map((t) => t.sku));
-  const toWithdraw = [...links.values()].filter((l) => l.status === "live" && !targetSkus.has(l.sku) && l.offerId);
+  // NEO-973: a live listing with no target left, or whose target NB can no
+  // longer list (no price, no copy with a photo), is withdrawn. A later hold
+  // (the photo itself unreadable, an aspect, the title, the league) keeps it.
+  const listableSkus = new Set(priced.map((t) => t.sku));
+  const toWithdraw = [...links.values()].filter((l) => l.status === "live" && !listableSkus.has(l.sku) && l.offerId);
 
   if (priced.length === 0 && toWithdraw.length === 0) {
     const listed = [...links.values()].filter((l) => l.status === "live").length;
@@ -1208,7 +1220,7 @@ async function syncEbayVariant(
       // NEO-535: never cut a title to fit (a cut would chop the print run).
       // The card is held back as NB's own hold, `titleTooLong`, never as an
       // eBay refusal; the web says why. It keeps any live listing as it is
-      // (it is still a target).
+      // (NB can still list the target: it has a price and a photo).
       console.log(
         JSON.stringify({
           msg: "ebay_title_over_limit",
@@ -1720,7 +1732,9 @@ async function syncEbayVariant(
   // A listing that failed after its offer existed keeps its link, unchanged.
   await flushLinks();
 
-  // 7. Withdraw live listings whose count went to 0.
+  // 7. Withdraw live listings whose count went to 0, or whose card NB can no
+  //    longer list (NEO-973). Each card is read again right before: an Undo,
+  //    or a photo or price added since the plan, leaves the listing up.
   let zeroed = 0;
   const withdrawn = new Set<string>();
   await step("withdraw", toWithdraw.length > 0);
@@ -1729,6 +1743,14 @@ async function syncEbayVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
+    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+      ownerId,
+      setId: input.setId,
+      variantId,
+      cardIds: [link.cardId],
+    });
+    const { targets } = foldEbayTargets({ copies: now.copies, commonPriceCents: now.commonPriceCents });
+    if (targets.some((t) => t.sku === link.sku && ebayCanList(t))) continue;
     const r = await withdrawOffer(ctx, session, link.offerId as string);
     if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
     // 404: eBay no longer has the offer live (ended or sold out elsewhere).

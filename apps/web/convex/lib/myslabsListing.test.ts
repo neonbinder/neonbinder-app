@@ -251,7 +251,7 @@ describe("the fold: one listing per (card, key)", () => {
     expect(f.belowMinimum).toBe(2);
     expect(f.ready.map((t) => t.cardId)).toEqual([card(3)]);
     expect(f.holds).toEqual([]);
-    // The held targets still come back: a live listing is left alone, never read as zero.
+    // The held targets still come back, marked held: the drain tells them from a count at zero.
     expect(f.targets.filter((t) => t.held === "belowMinimum")).toHaveLength(3);
   });
 
