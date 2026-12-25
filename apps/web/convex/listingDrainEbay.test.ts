@@ -3037,9 +3037,10 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
 });
 
 // NEO-973 — the photos stay with the binder line when copies move to a box, so
-// the boxed ones use them; take the binder line away and the listing is held.
+// the boxed ones use them. Take the photo off and the listing is held; remove
+// the line and the boxed copy takes its photos.
 describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => {
-  test("3 with photos in a binder, 2 moved to a box: lists 2 with those photos; without the binder line, held not ended", async () => {
+  test("3 with photos in a binder, 2 moved to a box: lists 2 with those photos; without the binder photo, held not ended", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
     const card = v.cardIds[0];
@@ -3058,7 +3059,7 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
     expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", pushed: { quantity: 2 } });
 
     ebay.calls = [];
-    await s.me.mutation(api.collection.removeCopy, { copyId: stack.copyId as Id<"collectionCopies"> });
+    await s.me.mutation(api.copyPhotos.remove, { copyId: stack.copyId as Id<"collectionCopies">, side: "front" });
     expect(await outbox(s)).toHaveLength(1);
 
     await drain(s);
@@ -3066,5 +3067,35 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
     expect(ebay.writes()).toEqual([]);
     expect((await linkOf(s, card, "NM"))?.status).toBe("live");
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: card, reason: "noPhoto" })]);
+  });
+
+  test("the binder line removed: the box takes its photos, so the listing stays live and no photo is sent again", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    const stack = await addWithPhoto(s, card, { homeId: binder, condition: "Near Mint", minPriceCents: 500, quantity: 3 }, "tbinder");
+    await listOnEbay(s);
+    await addedWithPrice(s.t, OWNER, [card], () =>
+      s.me.mutation(api.collection.moveCopy, { copyId: stack.copyId as Id<"collectionCopies">, toHomeId: s.box, quantity: 2 }),
+    );
+
+    await drain(s);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+    expect(photoFetches).toEqual(["copy-photos/tbinder/image.jpg"]);
+    expect(ebay.offerFor(`NB2-${card}-NM`)?.status).toBe("PUBLISHED");
+    expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", pushed: { quantity: 2 } });
+
+    ebay.calls = [];
+    photoFetches = [];
+    await s.me.mutation(api.collection.removeCopy, { copyId: stack.copyId as Id<"collectionCopies"> });
+    expect(await outbox(s)).toHaveLength(1);
+
+    await drain(s);
+
+    expect(photoFetches).toEqual([]);
+    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
   });
 });

@@ -43,6 +43,15 @@
  * `sweepCopyPhotos` (hourly) deletes pending, detached and replaced rows over
  * an hour old, with their objects.
  *
+ * NEO-973: when a photographed copy sells or is removed and a boxed copy of the
+ * card in the same condition is left with no photo to show, the photos go on to
+ * it (`passPhotosOn`, from `collection.applyCopyChanges`, in the same
+ * transaction). The new rows are `source: "passedOn"` and SHARE the old rows'
+ * tokens, so two rows name one stored file: a file is deleted only with the
+ * last row of its token (`deletePhotoRows`), and a token lookup never assumes
+ * one row (`rowsOfToken`). The Undo of a removal takes them back
+ * (`takeBackPassedOn`).
+ *
  * ## Reading
  *
  * A photo's URL is `<site>/copy-photo/<token>/<image|thumb>`, stable for
@@ -66,7 +75,8 @@ import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
-import { lenderReachesListing, type LenderCopy } from "./lib/listingPhotoLender";
+import { lenderReachesListing, pickPhotoHeir, type LenderCopy } from "./lib/listingPhotoLender";
+import { compareCopiesOldestFirst, type AgedCopy } from "./lib/listingCopyOrder";
 import { hasListingCondition } from "./lib/listingReadiness";
 // NEO-939 — a copy's front photo may be a reference scan; every change to it keeps the reference in step.
 import { endMatchReference, syncMatchReference } from "./matchReferences";
@@ -94,6 +104,11 @@ const UPLOAD_URL_TTL_SECONDS = 5 * 60;
 const READ_URL_TTL_SECONDS = 60 * 60;
 /** Copies one `photosOf` call may ask about. */
 export const MAX_PHOTOS_OF = 100;
+/**
+ * Rows read for one token, newest first. One per copy line that ever held the
+ * picture (NEO-973 `passPhotosOn`), so a handful in practice.
+ */
+const ROWS_PER_TOKEN = 200;
 /** Rows one sweep run looks at. */
 const SWEEP_BATCH = 100;
 /** A token: 32 lowercase hex characters (`newToken`). */
@@ -173,6 +188,15 @@ async function livePhotosOf(ctx: Pick<QueryCtx, "db">, copyId: Id<"collectionCop
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "live"))
     .take(2);
+}
+
+/** The rows that name one stored picture (NEO-973: more than one can). */
+async function rowsOfToken(ctx: Pick<QueryCtx, "db">, token: string): Promise<PhotoRow[]> {
+  return await ctx.db
+    .query("collectionCopyPhotos")
+    .withIndex("by_token", (q) => q.eq("token", token))
+    .order("desc")
+    .take(ROWS_PER_TOKEN);
 }
 
 /** A line's photo URLs, both sides (the owner's read and the public one). */
@@ -297,16 +321,28 @@ export async function queueIfHomeLists(
   await enqueueListingCards(ctx, { ownerId, cardIds: [copy.cardId], ...(lists ? { refreshPhotos: true } : {}) });
 }
 
-/** Delete photo rows now, and their objects in the background. */
+/**
+ * Delete photo rows now, and their objects in the background. NEO-973: a
+ * picture another row still names (a sold copy's, passed on) keeps its files.
+ */
 async function deletePhotoRows(ctx: MutationCtx, rows: readonly PhotoRow[]): Promise<void> {
   if (rows.length === 0) return;
-  const keys: string[] = [];
+  const tokens = new Map<string, PhotoRow["contentType"]>();
   for (const row of rows) {
-    keys.push(copyPhotoObjectKey(row.token, "image", row.contentType));
-    keys.push(copyPhotoObjectKey(row.token, "thumb", row.contentType));
+    tokens.set(row.token, row.contentType);
     await ctx.db.delete(row._id);
   }
-  await ctx.scheduler.runAfter(0, internal.copyPhotos.deleteObjects, { keys });
+  const keys: string[] = [];
+  for (const [token, contentType] of tokens) {
+    const kept = await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .first();
+    if (kept) continue;
+    keys.push(copyPhotoObjectKey(token, "image", contentType));
+    keys.push(copyPhotoObjectKey(token, "thumb", contentType));
+  }
+  if (keys.length > 0) await ctx.scheduler.runAfter(0, internal.copyPhotos.deleteObjects, { keys });
 }
 
 /**
@@ -344,7 +380,8 @@ const PHOTOS_ALREADY_BACK = "Those photos are already back on a line, so there's
  * One of the caller's that is already live means this Undo already ran (a
  * double click, a retried request) or was forged: that is refused, and the
  * throw takes the line just put back with it, so a replay writes nothing.
- * Returns whether any went back.
+ * NEO-973: a photo that went on to another line when this one left comes back
+ * off it (`takeBackPassedOn`). Returns whether any went back.
  */
 export async function reattachPhotos(
   ctx: MutationCtx,
@@ -353,6 +390,7 @@ export async function reattachPhotos(
   copyId: Id<"collectionCopies">,
 ): Promise<boolean> {
   const seen = new Set<Side>();
+  const tokens: string[] = [];
   const now = Date.now();
   for (const id of photoIds.slice(0, 2)) {
     const photo = await ctx.db.get(id);
@@ -360,13 +398,170 @@ export async function reattachPhotos(
     if (photo.status === "live") refuse(COLLECTION_ERRORS.invalid, PHOTOS_ALREADY_BACK);
     if (photo.status !== "detached" || seen.has(photo.side)) continue;
     seen.add(photo.side);
+    tokens.push(photo.token);
     await ctx.db.patch(photo._id, { copyId, status: "live", since: now });
   }
   if (seen.size > 0) {
     await ctx.db.patch(copyId, { hasPhotos: true });
     await syncMatchReference(ctx, copyId);
+    await takeBackPassedOn(ctx, ownerId, tokens, copyId);
   }
   return seen.size > 0;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-973: passing a departed copy's photos on
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A photographed line a write may have taken away, as it last stood. */
+export type DepartedPhotoCopy = AgedCopy & {
+  copyId: Id<"collectionCopies">;
+  homeId: Id<"collectionContainers">;
+  cardId: CopyRow["cardId"];
+  /** Its `lendingCondition`: a graded line, or one with none, passes nothing on. */
+  condition: NonNullable<CopyRow["condition"]>;
+};
+
+/**
+ * A photographed line sold or was removed: give its photos to the boxed copy of
+ * the card that now has none to show (`lib/listingPhotoLender.pickPhotoHeir`),
+ * in this same transaction, so a sync never sees the gap. The departed line's
+ * own rows stay as they are (the Pick List reads a sold copy's by its id; the
+ * Undo of a remove reattaches them), and the new rows share their files.
+ *
+ * Call AFTER every line of the write is deleted or lowered: a line still there
+ * is not departed, and none that is going takes photos. Where several lines of
+ * one card and condition went at once, the one whose photos the listing showed
+ * gives them (a listed box's first, else the oldest). Returns the cards whose
+ * copy took photos, for the caller to queue; no photo refresh, since the
+ * picture is the same.
+ */
+export async function passPhotosOn(
+  ctx: MutationCtx,
+  ownerId: string,
+  departed: readonly DepartedPhotoCopy[],
+): Promise<Array<CopyRow["cardId"]>> {
+  const groups = new Map<string, DepartedPhotoCopy[]>();
+  for (const line of departed) {
+    if (await ctx.db.get(line.copyId)) continue;
+    const key = `${line.cardId}|${line.condition}`;
+    const group = groups.get(key);
+    if (group) group.push(line);
+    else groups.set(key, [line]);
+  }
+  if (groups.size === 0) return [];
+  const listed = new Map<Id<"collectionContainers">, boolean>();
+  const homeLists = async (homeId: Id<"collectionContainers">): Promise<boolean> => {
+    let lists = listed.get(homeId);
+    if (lists === undefined) {
+      const home = await ctx.db.get(homeId);
+      lists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
+      listed.set(homeId, lists);
+    }
+    return lists;
+  };
+  const took: Array<CopyRow["cardId"]> = [];
+  for (const group of groups.values()) {
+    const { cardId, condition } = group[0];
+    const lines = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+      .take(MAX_LINES_PER_CARD + 1);
+    const left = [];
+    for (const row of lines) {
+      left.push({
+        copyId: row._id,
+        homeId: row.homeId,
+        ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
+        creationTime: row._creationTime,
+        homeIsBox: await homeLists(row.homeId),
+        graded: row.grading !== undefined,
+        quantity: row.quantity,
+        condition: row.condition,
+        hasPhotos: row.hasPhotos === true,
+      });
+    }
+    const heir = pickPhotoHeir(left, condition);
+    if (heir === null) continue;
+    const donors: Array<{ line: DepartedPhotoCopy; boxed: boolean }> = [];
+    for (const line of group) donors.push({ line, boxed: await homeLists(line.homeId) });
+    donors.sort((a, b) => Number(b.boxed) - Number(a.boxed) || compareCopiesOldestFirst(a.line, b.line));
+    for (const { line } of donors) {
+      // A sold line's rows stay live; a removed line's were just detached.
+      const photos: PhotoRow[] = [];
+      for (const status of ["live", "detached"] as const) {
+        const rows = await ctx.db
+          .query("collectionCopyPhotos")
+          .withIndex("by_copy_and_status", (q) => q.eq("copyId", line.copyId).eq("status", status))
+          .take(2);
+        photos.push(...rows.filter((row) => row.ownerId === ownerId));
+      }
+      if (photos.length === 0) continue;
+      const now = Date.now();
+      for (const photo of photos) {
+        // No `scan`: it is not this copy's own scan, so it is no match reference.
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId,
+          copyId: heir,
+          side: photo.side,
+          token: photo.token,
+          contentType: photo.contentType,
+          imageBytes: photo.imageBytes,
+          thumbBytes: photo.thumbBytes,
+          status: "live",
+          since: now,
+          source: "passedOn",
+        });
+      }
+      await ctx.db.patch(heir, { hasPhotos: true });
+      await syncMatchReference(ctx, heir);
+      took.push(cardId);
+      break;
+    }
+  }
+  return took;
+}
+
+/**
+ * The Undo of a remove, the other half: the pictures that are back on their own
+ * line come off the lines they were passed on to. Only untouched ones: a row
+ * the collector has replaced, edited or removed is no longer a live `passedOn`
+ * row, one with an edit still rendering stays, and any photo they added
+ * themselves is left alone. A sold line keeps its own (the Pick List shows it).
+ */
+async function takeBackPassedOn(
+  ctx: MutationCtx,
+  ownerId: string,
+  tokens: readonly string[],
+  restoredTo: Id<"collectionCopies">,
+): Promise<void> {
+  const taken = new Map<Id<"collectionCopies">, PhotoRow[]>();
+  for (const token of tokens) {
+    for (const row of await rowsOfToken(ctx, token)) {
+      if (row.source !== "passedOn" || row.status !== "live") continue;
+      if (row.ownerId !== ownerId || row.copyId === restoredTo) continue;
+      const rows = taken.get(row.copyId);
+      if (rows) rows.push(row);
+      else taken.set(row.copyId, [row]);
+    }
+  }
+  const cardIds: Array<CopyRow["cardId"]> = [];
+  for (const [copyId, rows] of taken) {
+    const holder = await ctx.db.get(copyId);
+    if (!holder) continue;
+    const rendering = new Set(
+      (await pendingEditRowsOf(ctx, copyId))
+        .filter((row) => isRendering(row, Date.now()))
+        .map((row) => row.side),
+    );
+    const back = rows.filter((row) => !rendering.has(row.side));
+    if (back.length === 0) continue;
+    await deletePhotoRows(ctx, back);
+    if ((await livePhotosOf(ctx, copyId)).length === 0) await ctx.db.patch(copyId, { hasPhotos: undefined });
+    await syncMatchReference(ctx, copyId);
+    cardIds.push(holder.cardId);
+  }
+  await enqueueListingCards(ctx, { ownerId, cardIds });
 }
 
 /** Every one of an owner's photos, any status (the per-account test reset). */
@@ -557,7 +752,9 @@ export const commitUpload = internalMutation({
     const now = Date.now();
     const old = (await livePhotosOf(ctx, copy._id)).filter((row) => row.side === photo.side);
     // NEO-427: a scanner photo never replaces a live one. The collector's stands.
-    if (photo.source === "intake" && old.length > 0) {
+    // NEO-973: one passed on from a departed copy is not this line's own, so
+    // the line's scan does take its place.
+    if (photo.source === "intake" && old.some((row) => row.source !== "passedOn")) {
       await deletePhotoRows(ctx, [photo]);
       return null;
     }
@@ -678,6 +875,13 @@ async function pendingEditRowsOf(ctx: Pick<QueryCtx, "db">, copyId: Id<"collecti
   return rows.filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
 }
 
+/** An edit whose render is still on its way (not failed, not stale). */
+function isRendering(row: PhotoRow, now: number): boolean {
+  return (
+    row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS
+  );
+}
+
 /** The newest edit in flight or failed per side, for the owner's read. */
 async function editStatesOf(
   ctx: Pick<QueryCtx, "db">,
@@ -737,7 +941,7 @@ export async function reserveEditPhoto(
   }
   const now = Date.now();
   for (const row of await pendingEditRowsOf(ctx, args.copyId)) {
-    if (row.side === args.side && row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS) {
+    if (row.side === args.side && isRendering(row, now)) {
       refuse(COLLECTION_ERRORS.invalid, "Your last change to this photo is still being made. Give it a moment.");
     }
   }
@@ -804,11 +1008,11 @@ export async function commitEditedPhoto(
     }
   }
   const copy = await ctx.db.get(photo.copyId);
-  const live = await ctx.db
-    .query("collectionCopyPhotos")
-    .withIndex("by_token", (q) => q.eq("token", args.expectToken))
-    .unique();
-  if (!copy || copy.ownerId !== args.ownerId || !live || live.status !== "live" || live.copyId !== photo.copyId) {
+  // NEO-973: the token may name other lines' rows too; this line's is the one edited.
+  const live = (await rowsOfToken(ctx, args.expectToken)).find(
+    (row) => row.copyId === photo.copyId && row.status === "live",
+  );
+  if (!copy || copy.ownerId !== args.ownerId || !live) {
     return { ok: false, error: "This photo changed while it was being touched up. Open it again to edit the new one." };
   }
   const now = Date.now();
@@ -993,11 +1197,9 @@ export const liveByToken = internalQuery({
   args: { token: v.string() },
   returns: v.union(v.null(), v.object({ contentType: contentTypeValidator })),
   handler: async (ctx, args) => {
-    const row = await ctx.db
-      .query("collectionCopyPhotos")
-      .withIndex("by_token", (q) => q.eq("token", args.token))
-      .unique();
-    return row && row.status === "live" ? { contentType: row.contentType } : null;
+    // NEO-973: served while any row of the token is live (they share the files).
+    const row = (await rowsOfToken(ctx, args.token)).find((r) => r.status === "live");
+    return row ? { contentType: row.contentType } : null;
   },
 });
 

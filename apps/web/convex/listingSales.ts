@@ -38,8 +38,11 @@
  *      A sold copy's photos are KEPT (Jason, 2026-11-01), unlike a manual
  *      delete: a sale that removes a line leaves its `collectionCopyPhotos`
  *      rows (and R2 objects) behind, pointing at a copy that is gone. Every
- *      reader goes through a live copy, so none shows them; the per-user test
- *      reset and the global drain clear them by owner / by table. A cleanup
+ *      reader goes through a live copy but the Pick List, which reads them by
+ *      the sold copy's id; the per-user test
+ *      reset and the global drain clear them by owner / by table. NEO-973: a
+ *      boxed copy of the card left with no photo gets a second row on the same
+ *      files (`copyPhotos.passPhotosOn`). A cleanup
  *      (or a use for them on the sold record, NEO-371) is expected later.
  *
  * eBay (NEO-415) polls the same way per owner with its own read
@@ -1034,6 +1037,8 @@ async function lowerCopies(
     if (d.by >= row.quantity) {
       // The sold copy's photos are kept on purpose (no `dropPhotos`, unlike
       // a manual delete): see the module comment. A cleanup comes later.
+      // NEO-973: `applyCopyChanges` also passes them on to a boxed copy left
+      // with none.
       await ctx.db.delete(row._id);
       await pocketEmptied(ctx, row.homeId, row.slot);
       changes.push(changeOf(row, counted(row), null));

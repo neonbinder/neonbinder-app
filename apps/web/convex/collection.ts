@@ -95,7 +95,9 @@ import {
   cardsALenderReaches,
   detachPhotos,
   lendingCondition,
+  passPhotosOn,
   reattachPhotos,
+  type DepartedPhotoCopy,
   type PhotoLender,
 } from "./copyPhotos";
 import { referenceEnded, syncMatchReference } from "./matchReferences";
@@ -982,6 +984,8 @@ async function collectionLinesOf(
  *   5. NEO-370: the listing outbox, for every card a write touched in a box
  *      (`enqueueListingCards`), and NEO-973: for a card whose photographed
  *      line left a binder while boxed copies could be showing its photos.
+ *      Before that, a photographed line that is gone passes its photos on to a
+ *      boxed copy left with none (`copyPhotos.passPhotosOn`).
  *
  * A card's collection presence before the write is its collection lines now
  * minus the net collection lines the changes added, so a card is read only
@@ -1050,6 +1054,23 @@ export async function applyCopyChanges(
       inserted: c.before === null,
     })),
   );
+  // NEO-973: a photographed line that sold or was removed passes its photos on
+  // to a boxed copy left with none. Here, after every write of the call, so no
+  // line that is going takes them and no sync sees the listing without a photo.
+  const departed: DepartedPhotoCopy[] = [];
+  for (const change of changes) {
+    const { photographedCopyId: copyId, photographedCondition: condition, before } = change;
+    if (!copyId || condition === undefined || change.after !== null || before === null) continue;
+    departed.push({
+      copyId,
+      homeId: before.homeId,
+      cardId: change.cardId,
+      condition,
+      creationTime: before.at ?? 0,
+      ...(change.photographedAcquiredOn !== undefined ? { acquiredOn: change.photographedAcquiredOn } : {}),
+    });
+  }
+  const passedOn = await passPhotosOn(ctx, ownerId, departed);
   // NEO-370: a box copy is for sale, so a write whose row lived in a box
   // before or after may change what the collector lists. Queue those cards
   // for every platform they list on (a sale applied from one platform comes
@@ -1071,6 +1092,8 @@ export async function applyCopyChanges(
     }
   }
   forSale.push(...(await cardsALenderReaches(ctx, ownerId, lendersGone)));
+  // A boxed copy that took photos changed what its card's listing shows.
+  forSale.push(...passedOn);
   await enqueueListingCards(ctx, { ownerId, cardIds: forSale });
 }
 
@@ -1346,11 +1369,14 @@ export type CountChange = {
   photographedCopyId?: Id<"collectionCopies">;
   /** NEO-973 — that line's `lendingCondition`, when it has one: boxed copies may show its photos. */
   photographedCondition?: PhotoLender["condition"];
+  /** NEO-973 — that line's `acquiredOn`, for the order its photos are passed on in. */
+  photographedAcquiredOn?: string;
 };
 
 /** A `CountChange` for one of `row`'s writes. */
 export function changeOf(
-  row: Pick<CopyRow, "cardId" | "setId"> & Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading">>,
+  row: Pick<CopyRow, "cardId" | "setId"> &
+    Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading" | "acquiredOn">>,
   before: Counted | null,
   after: Counted | null,
 ): CountChange {
@@ -1362,6 +1388,7 @@ export function changeOf(
     after,
     ...(row.hasPhotos && row._id ? { photographedCopyId: row._id } : {}),
     ...(condition !== undefined ? { photographedCondition: condition } : {}),
+    ...(condition !== undefined && row.acquiredOn !== undefined ? { photographedAcquiredOn: row.acquiredOn } : {}),
   };
 }
 

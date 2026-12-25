@@ -12,6 +12,9 @@
  * Mint copy never lends to a Near Mint one, though a listing may hold both.
  * (Boxed copies still share photos within their listing's group.) Pure and
  * env-free.
+ *
+ * NEO-973, part 2 — when a photographed copy sells or is removed, `pickPhotoHeir`
+ * names the boxed copy that takes its photos (`copyPhotos.passPhotosOn`).
  */
 import type { NbCondition } from "./bscConditions";
 import { oldestCopy, type AgedCopy } from "./listingCopyOrder";
@@ -40,6 +43,22 @@ function isRawStock(copy: LenderCopy): copy is LenderCopy & { condition: NbCondi
 /** A copy whose photos a boxed listing may use. */
 export function canLendPhoto<T extends LenderCopy>(copy: T): copy is T & { condition: NbCondition } {
   return !copy.homeIsBox && copy.hasPhotos && isRawStock(copy);
+}
+
+/**
+ * NEO-973: the copy that takes the photos of a departed one (sold or removed)
+ * of this exact condition: the oldest boxed raw copy of it, and only when no
+ * copy of that condition that is left has photos (a boxed one supplies its own
+ * listing, one outside the listed boxes is a lender). Null when no one needs
+ * them. `copies` are the owner's remaining lines of the card.
+ */
+export function pickPhotoHeir<T extends AgedCopy & LenderCopy>(
+  copies: readonly T[],
+  condition: NbCondition,
+): T["copyId"] | null {
+  const same = copies.filter(isRawStock).filter((c) => c.condition === condition);
+  if (same.some((c) => c.hasPhotos)) return null;
+  return oldestCopy(same.filter((c) => c.homeIsBox))?.copyId ?? null;
 }
 
 /**

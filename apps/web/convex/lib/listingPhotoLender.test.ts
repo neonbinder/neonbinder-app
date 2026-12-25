@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { canLendPhoto, lenderReachesListing, pickPhotoCopy, type LenderCopy } from "./listingPhotoLender";
+import {
+  canLendPhoto,
+  lenderReachesListing,
+  pickPhotoCopy,
+  pickPhotoHeir,
+  type LenderCopy,
+} from "./listingPhotoLender";
 
 const binder = (over: Partial<LenderCopy> = {}): LenderCopy => ({
   homeIsBox: false,
@@ -99,5 +105,41 @@ describe("lenderReachesListing (NEO-973)", () => {
         boxed({ condition: "Very Good", hasPhotos: true }),
       ]),
     ).toBe(true);
+  });
+});
+
+describe("pickPhotoHeir (NEO-973)", () => {
+  const line = (copyId: string, creationTime: number, over: Partial<LenderCopy> = {}) => ({
+    ...boxed(over),
+    copyId,
+    homeId: "h",
+    creationTime,
+  });
+
+  test("the oldest boxed copy of that condition", () => {
+    expect(pickPhotoHeir([line("new", 3e8), line("old", 1e8)], "Near Mint")).toBe("old");
+  });
+
+  test("nobody while a copy of that condition left has photos, boxed or lending", () => {
+    expect(pickPhotoHeir([line("a", 1e8), line("b", 2e8, { hasPhotos: true })], "Near Mint")).toBeNull();
+    expect(pickPhotoHeir([line("a", 1e8), line("l", 2e8, { homeIsBox: false, hasPhotos: true })], "Near Mint")).toBeNull();
+  });
+
+  test("photos in another condition, or on a slab, don't count", () => {
+    const others = [
+      line("m", 1e8, { condition: "Mint", hasPhotos: true }),
+      line("g", 1e8, { graded: true, hasPhotos: true }),
+    ];
+    expect(pickPhotoHeir([...others, line("a", 2e8)], "Near Mint")).toBe("a");
+  });
+
+  test("never another condition, a slab, a copy outside the listed boxes or an empty line", () => {
+    const lines = [
+      line("m", 1e8, { condition: "Mint" }),
+      line("g", 1e8, { graded: true }),
+      line("b", 1e8, { homeIsBox: false }),
+      line("z", 1e8, { quantity: 0 }),
+    ];
+    expect(pickPhotoHeir(lines, "Near Mint")).toBeNull();
   });
 });

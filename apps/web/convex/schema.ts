@@ -6274,7 +6274,12 @@ export default defineSchema({
     // NEO-481 — "edit": a hand turn/crop of the side's live photo. Counted
     // against its own hourly cap (MAX_COPY_PHOTO_EDITS_PER_HOUR), never the
     // hand-upload cap.
-    source: v.optional(v.union(v.literal("intake"), v.literal("edit"))),
+    // NEO-973 — "passedOn": a sold or removed copy's photo, given to a boxed
+    // copy with none (`copyPhotos.passPhotosOn`). It shares its `token`, so its
+    // files, with the row it was made from: files go only with a token's last
+    // row. Outside both caps, carries no `scan`, and the Undo of the removal
+    // takes it back.
+    source: v.optional(v.union(v.literal("intake"), v.literal("edit"), v.literal("passedOn"))),
     // NEO-481 — the scan this photo was made from, so an edit inside the
     // scan's two days can re-render from its original. Server-only: never
     // projected to a client. Carried onto every edit row.
