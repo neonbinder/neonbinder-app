@@ -2,8 +2,8 @@ import { Link } from "react-router";
 import {
   ArrowPathIcon,
   BuildingOffice2Icon,
-  ChatBubbleLeftRightIcon,
   ClipboardDocumentListIcon,
+  CpuChipIcon,
   InboxArrowDownIcon,
   PencilSquareIcon,
   PhotoIcon,
@@ -114,7 +114,7 @@ const TOOL_DETAILS: Record<
   "/admin/build-with-ai": {
     description:
       "Hook up Claude or ChatGPT to NeonBinder, name a set, and let it do the building.",
-    icon: ChatBubbleLeftRightIcon,
+    icon: CpuChipIcon,
     accent: "text-neon-purple-text hover:border-neon-purple-text",
   },
 };

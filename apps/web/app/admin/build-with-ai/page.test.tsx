@@ -137,13 +137,6 @@ describe("the check prompt", () => {
     expect(writeText.mock.calls).toEqual([[CHECK_PROMPT]]);
     expect(check.getByText(/No tools usually means the account you signed in with isn't an admin\./)).toBeTruthy();
   });
-
-  it("ends the section by saying there is nothing to install", () => {
-    render(<BuildWithAiPage />);
-    expect(screen.getByRole("region", { name: "Check it worked" }).lastElementChild?.textContent).toBe(
-      "There's nothing else to install. NeonBinder brings its own set-building instructions.",
-    );
-  });
 });
 
 it("heads the page with an h2, leaves the h1 to the section, and titles the tab", () => {

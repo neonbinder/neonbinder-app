@@ -8,7 +8,7 @@
  * key in memory only, and revokes it in the body or its `finally`. Nothing here logs a header.
  *
  * Each call is a 7 s step (R5). `call` fails on a tool error with the tool's own text; `toolError`
- * is its mirror, for a call that must be refused.
+ * is its mirror, for a call that must be refused; `callText` is for a tool that answers in text only.
  */
 import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
@@ -38,12 +38,17 @@ type ToolResult = { isError?: boolean; content?: Array<{ text?: string }>; struc
 export interface McpClient {
   /** One raw POST; `anonymous` leaves the key off (the 401 check). */
   post(body: Json, opts?: { anonymous?: boolean }): Promise<APIResponse>;
-  /** `initialize` (the revision agreed, the server named, the guide on it, a session opened) and `notifications/initialized`. */
-  initialize(): Promise<void>;
+  /**
+   * `initialize` (the revision agreed, the server named, the guide on it, a session opened) and
+   * `notifications/initialized`; returns the guide the server sent as its instructions.
+   */
+  initialize(): Promise<string>;
   /** One JSON-RPC request with the key; returns its `result`, failing on any error. */
   rpc(method: string, params: Json): Promise<Json>;
   /** A tool call's structured result; a tool error fails here with the tool's own text. */
   call(name: string, args: Json): Promise<Json>;
+  /** A text-only tool's text (NEO-972): not a tool error, and no structured copy of it beside. */
+  callText(name: string, args: Json): Promise<string>;
   /** A tool call that must be a tool error (`isError: true`, no structured result); returns its text. */
   toolError(name: string, args: Json): Promise<string>;
   /** The names `tools/list` offers this key. */
@@ -105,12 +110,21 @@ export function mcpClient(api: APIRequestContext, key: string): McpClient {
       expect(sessionId, "initialize opens the caller's session and hands back its id").toBeTruthy();
       const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
       expect(initialized.status(), "a notification is accepted with no body").toBe(202);
+      return body.result!.instructions!;
     },
     async call(name, args) {
       const result = await callTool(name, args);
       expect(result.isError, `${name}: ${result.content?.[0]?.text ?? ""}`).toBeFalsy();
       expect(result.structuredContent, `${name} returns a structured result`).toBeDefined();
       return result.structuredContent!;
+    },
+    async callText(name, args) {
+      const result = await callTool(name, args);
+      const text = (result.content ?? []).map((c) => c.text ?? "").join("\n");
+      expect(result.isError, `${name}: ${text.slice(0, 300)}`).toBeFalsy();
+      expect(result.structuredContent, `${name} answers in text only`).toBeUndefined();
+      expect(text, `${name} returns its text`).not.toBe("");
+      return text;
     },
     async toolError(name, args) {
       const result = await callTool(name, args, true);

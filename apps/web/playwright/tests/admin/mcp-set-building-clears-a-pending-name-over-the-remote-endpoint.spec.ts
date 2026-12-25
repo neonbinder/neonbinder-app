@@ -8,10 +8,12 @@
 //   3. Without a key, /mcp answers 401 with `WWW-Authenticate: Bearer resource_metadata="…"`, the
 //      pointer a client follows to sign in.
 //   4. With the key as a Bearer: `initialize` negotiates the protocol version and hands back an
-//      `Mcp-Session-Id` (later calls echo it and get the same one back); `set_questions` asks about
-//      the printed name on #1; `set_answer_preview` says what adding the player would do and saves
-//      nothing (the question is still asked, the drawer still names no player); `set_answer`
-//      applies it and the question is gone.
+//      `Mcp-Session-Id` (later calls echo it and get the same one back). The instructions it sends
+//      point at `set_builder_skill`, which serves the current set-building skill, one file a call
+//      (NEO-972; checked here because this is the quickest spec holding a key). `set_questions`
+//      asks about the printed name on #1; `set_answer_preview` says what adding the player would do
+//      and saves nothing (the question is still asked, the drawer still names no player);
+//      `set_answer` applies it and the question is gone.
 //   5. The card's drawer now holds the player's chip: the card is linked.
 //   6. The key is revoked through Profile, so no key is left behind. Nothing is asserted about /mcp
 //      after it: Clerk keeps accepting a revoked key for about 40 s (its own lag, measured), so a
@@ -139,11 +141,24 @@ test(
       // ══ 4. THE KEY: initialize, the tools, the question, a preview, the answer ══
       // initialize: the revision agreed, the server named, the guide on it, the session opened and
       // echoed on every later call (support/mcp-client.ts asserts each).
-      await client.initialize();
+      const instructions = await client.initialize();
+      expect(instructions, "the guide sends the client to the skill first").toContain("call set_builder_skill");
 
       const toolNames = await client.toolNames();
       // A key made on Profile carries no scopes, so it holds every MCP scope: the writing tool too.
-      expect(toolNames).toEqual(expect.arrayContaining(["set_questions", "set_answer_preview", "set_answer"]));
+      expect(toolNames).toEqual(
+        expect.arrayContaining(["set_builder_skill", "set_questions", "set_answer_preview", "set_answer"]),
+      );
+
+      // NEO-972: the skill itself: SKILL.md unasked, a reference by its name, any other name refused.
+      const SKILL_HEADING = "# NeonBinder Set Builder";
+      expect(await client.callText("set_builder_skill", {})).toContain(SKILL_HEADING);
+      const titlesFile = "references/titles-and-captions.md";
+      const titles = await client.callText("set_builder_skill", { file: titlesFile });
+      expect(titles, "the answer names the file it holds").toContain(`current version: ${titlesFile}`);
+      expect(titles, "the reference's own heading").toContain("# SEO listing titles and physical QR captions");
+      expect(titles, "the reference, not SKILL.md again").not.toContain(SKILL_HEADING);
+      await client.toolError("set_builder_skill", { file: "references/no-such-file.md" });
 
       const questionsNow = async () => {
         const worklist = (await client.call("set_questions", { setId })) as { complete?: boolean; questions?: Question[] };

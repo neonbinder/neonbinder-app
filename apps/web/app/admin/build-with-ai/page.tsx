@@ -41,8 +41,9 @@ export default function BuildWithAiPage() {
       </div>
 
       <Section title="NeonBinder's address">
+        {/* min-h-21.5: the box, the button and its message, so the steps below don't jump. */}
         {address ? (
-          <div className="space-y-3">
+          <div className="min-h-21.5 space-y-3">
             {/* ph-no-capture: session recordings never hold the address. */}
             <Pasteable label="Address to copy" className="ph-no-capture">
               {address}
@@ -52,7 +53,7 @@ export default function BuildWithAiPage() {
             </CopyButton>
           </div>
         ) : (
-          <p role="status">
+          <p role="status" className={answer === undefined ? "min-h-21.5" : undefined}>
             {answer === undefined ? "Loading the address…" : "This NeonBinder has no address for AI apps yet."}
           </p>
         )}
@@ -102,7 +103,7 @@ export default function BuildWithAiPage() {
       <Section title="Check it worked">
         <p>Paste this into a new chat:</p>
         <Pasteable label="Prompt to copy">{CHECK_PROMPT}</Pasteable>
-        <div>
+        <div className="min-h-9">
           <CopyButton tone="blue" value={CHECK_PROMPT} copiedMessage="Prompt copied." failedMessage={COPY_FAILED}>
             Copy prompt
           </CopyButton>
@@ -111,7 +112,6 @@ export default function BuildWithAiPage() {
           You should see a list of tools, then the sets that still need work. No tools usually means the account you
           signed in with isn&apos;t an admin.
         </p>
-        <p>There&apos;s nothing else to install. NeonBinder brings its own set-building instructions.</p>
       </Section>
     </div>
   );
