@@ -185,7 +185,7 @@ test(
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
       // The run picks the set's Insert > Base by `under` (the drawer's drill names it as a checklist).
       const title = await pickIntakeSet(page, { ...target, checklist: undefined }, { under: "Insert" });
-      // A new set has no common price: 25¢ from the run bar's note lets the photos go up.
+      // A new set has no common price: 25¢ from the run bar's note is what the box copies go in at.
       await ensureCommonPrice(page, page.getByRole("group", { name: "Price tag first", exact: true }), title);
 
       // --- Six photos: McFadden, Bowe, and the same Bowe card again -------------------------
