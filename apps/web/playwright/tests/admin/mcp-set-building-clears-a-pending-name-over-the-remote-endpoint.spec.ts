@@ -67,7 +67,7 @@ type Question = {
 type AnswerResult = { key: string; status: string; cards: { applied: number }; titles: unknown[] };
 
 test(
-  "MCP — an admin's API key clears a set's pending player name over the remote endpoint, previewed first, and the card shows the player linked (NEO-928)",
+  "MCP — an admin's API key reads the set-builder skill and clears a set's pending player name over the remote endpoint, previewed first, and the card shows the player linked (NEO-928)",
   { tag: ["@admin"] },
   async ({ page, signIn, env, playwright }) => {
     const T = env.ATTEMPT_TOKEN;
