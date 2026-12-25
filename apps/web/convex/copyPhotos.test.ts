@@ -764,16 +764,17 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
   });
 
   // NEO-973: a binder photo that a boxed copy with no photo can use does reach a listing.
-  describe("NEO-973: a binder copy lends its photos to a boxed copy with none", () => {
-    /** A binder copy (the lender) beside a boxed copy of the same card. */
+  describe("NEO-973: a copy outside the listed boxes lends its photos to a boxed copy with none", () => {
+    /** A copy outside the listed boxes (the lender) beside a boxed copy of the same card. */
     async function lenderAndBoxed(
       s: S,
       photographedFirst: boolean,
       boxed: { photographed?: boolean; condition?: string } = {},
+      lenderHome: "binder" | "in-person box" = "binder",
     ): Promise<Id<"collectionCopies">> {
-      const binder = await makeHome(s, "binder");
+      const home = await makeHome(s, lenderHome);
       const box = await makeHome(s, "listed box");
-      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      const lender = await addCopy(s, { homeId: home, condition: "Near Mint" });
       const boxedCopy = await addCopy(s, { homeId: box, condition: boxed.condition ?? "Near Mint" });
       if (boxed.photographed) await photograph(s, boxedCopy, "front");
       if (photographedFirst) await photograph(s, lender, "front");
@@ -782,13 +783,15 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
       return lender;
     }
 
-    test.each(CHANGES)("$name queues the card when the boxed copy has no photo", async ({ photographedFirst, change }) => {
-      const s = await setup();
-      const lender = await lenderAndBoxed(s, photographedFirst);
-      await change(s, lender);
-      const rows = await outboxRows(s);
-      expect(rows.map((r) => r.platform).sort()).toEqual(["bsc", "ebay"]);
-      expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === true)).toBe(true);
+    describe.each(["binder", "in-person box"] as const)("the lender is in the %s", (lenderHome) => {
+      test.each(CHANGES)("$name queues the card when the boxed copy has no photo", async ({ photographedFirst, change }) => {
+        const s = await setup();
+        const lender = await lenderAndBoxed(s, photographedFirst, {}, lenderHome);
+        await change(s, lender);
+        const rows = await outboxRows(s);
+        expect(rows.map((r) => r.platform).sort()).toEqual(["bsc", "ebay"]);
+        expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === true)).toBe(true);
+      });
     });
 
     test.each(CHANGES)("$name queues nothing when the boxed copy has its own photo", async ({ photographedFirst, change }) => {

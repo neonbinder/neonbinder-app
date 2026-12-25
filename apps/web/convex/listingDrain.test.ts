@@ -1662,6 +1662,51 @@ describe("drainOwner: the run's steps (NEO-415)", () => {
     expect(fetched).toEqual(["copy-photos/toknewer/image.jpg"]);
   });
 
+  test("NEO-973: a boxed copy with no photo lists with the binder copy's photo, and only the boxed quantity", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1", ref: "bsc-1" }] });
+    const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: "1" }], MODERN);
+    const lender = await add(s, v.cardIds[0], { homeId: s.binder, condition: "Near Mint", quantity: 3 });
+    await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 50, quantity: 2 });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(lender.copyId as Id<"collectionCopies">, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: lender.copyId as Id<"collectionCopies">,
+        side: "front",
+        token: "tokbinder",
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        status: "live",
+        since: NOW,
+      });
+    });
+    await listOnBsc(s);
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("/attachment")) return Response.json({ objectKey: "seller/photo-1.jpg" });
+      return bsc.fetch(url, init);
+    }) as typeof fetch);
+    const fetched: string[] = [];
+
+    await drainOwnerImpl(
+      stubCtx(s.t),
+      { ownerId: OWNER, platform: "bsc" },
+      {
+        fetchPhoto: async (key) => {
+          fetched.push(key);
+          return new ArrayBuffer(8);
+        },
+      },
+    );
+
+    expect(fetched).toEqual(["copy-photos/tokbinder/image.jpg"]);
+    expect(bsc.puts.flatMap((p) => p.listings)).toEqual([
+      expect.objectContaining({ availableQuantity: 2, sellerImgFront: "seller/photo-1.jpg" }),
+    ]);
+  });
+
   test("a sign-in BSC refuses on the first read fails that read and leaves nothing waiting", async () => {
     const s = await setup();
     const { v, bsc } = await twoCards(s);
