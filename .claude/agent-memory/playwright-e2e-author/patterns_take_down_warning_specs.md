@@ -28,3 +28,12 @@ metadata:
 **Leave a page only once its save has answered.** Cancel then `page.reload()` passed on a silent save: the reload dropped the write on its way. Wait for the button to read "Save settings" again (it says "Saving…" while busy), then reload.
 
 **A long-lived Vite can keep serving a client plant after the tool restored the file** (seen 2026-12-25: `git diff` clean, `curl :<port>/lib/...ts` still planted, so the next plant and the next plain run were both contaminated). After a batch of client plants, `touch` the planted files and curl one of them for the planted text before any unplanted run.
+
+## The Change version warning and the photo hand-off (thick-card spec)
+
+- **A target card eBay can't list, by the UI:** make a card like the others, then its drawer's `Card league` → option "No league" (status "Cleared League"). A hand-made set under the real Baseball gives every card Major League Baseball, team or not, so leaving the team off is not enough. The Change version pick can stay on the SAME version ("offers only its other cards"), so no second variant and no second common price.
+- **After the yes, the Sync line reads "2 listed, 1 error"**, never "Synced": a missing league is reportable. `listed(n)` does not match it.
+- **A binder copy on Inventory:** the drawer's Add form there offers boxes only. Box two, then "Take off sale" one of them (default home Main). The lines then read "Raw, Excellent, in Main" / ", in <box>", and the last one left is plain "Raw, Excellent".
+- **"The listing has an image" is proved by it being live:** the fake refuses an item with no picture (25717). The item read shows no photo.
+- **"Escape closes only the warning" over Change version has three guards** (`onKeyDown={stop}`, the dialog refusing to close while its save is out, and focus being back inside it before its document listener runs), so removing one or two stays green. Prove the assertion with a plant that closes the dialog on that Escape at once: `close` made unconditional plus a click on its Cancel at `setTimeout(…, 0)`. At 50 ms or more the spec has already pressed the confirm again.
+- **The failure hook disconnects eBay first, then removes copies:** with nothing listed, no removal can be asked about.
