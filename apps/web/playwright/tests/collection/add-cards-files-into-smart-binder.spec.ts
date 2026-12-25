@@ -1,6 +1,6 @@
-// NEO-925 (R1): on Add cards, each identified card offers the smart binders it
-// fits ("Fits: <binder>"), and a tap files the card there instead of the run's
-// home.
+// NEO-925, NEO-974 (R1): on Add cards, each identified card offers the smart
+// binders it fits ("Fits: <binder>"), and a tap files one copy there instead of
+// the run's home; any others go to the run's home (here its box), in one save.
 //
 // The collector has two smart binders whose rule is this attempt's set (A, then
 // B) and runs six photos into a box: McFadden #160, Bowe #315 and a re-scan of
@@ -11,10 +11,18 @@
 // re-scan, asked again, no longer offers A (a binder takes one copy unless its
 // "more than one copy" setting is on, off by default, Jason 2026-12-21) and
 // still offers B. The run is then opened on the Add Cards tab (NEO-931), whose
-// tiles offer the same binders. McFadden's review drawer there offers both; Fits
-// B files him into B and closes the drawer. The re-scan, answered as a second copy, saves
-// into the box as usual: no "to <binder>" on its Saved line. The shelf then has one card in
-// each binder, Bowe in A.
+// tiles offer the same binders. McFadden's review drawer there offers both; with
+// $1.50 and a Count of 3 typed, Fits B files one of him into B and the other two
+// into the box (NEO-974: "Saved +1 to B, +2 to <box>", still there after a reload)
+// and closes the drawer. The re-scan, answered as a second copy, saves into the box
+// as usual: no "to <binder>" on its Saved line. The shelf then has one card in each
+// binder, Bowe in A, and each card's drawer agrees: McFadden 1 in B with no price
+// and 2 in the box at $1.50, the scan's front and back on both lines; Bowe 1 in A
+// and 1 in the box.
+//
+// Not here: a split refused whole when the box's checklist has no common price
+// (unit tests: intakeRuns, RealAddCardsTab). A run on one checklist holds its photos
+// until there is one, so this run always has it.
 //
 // The plan's second half (a binder run into a plain binder, scanning the card
 // already in A) is folded into this run as the test-coverage audit allowed: the
@@ -29,7 +37,7 @@
 // SET-REGISTRY.md) under the real Baseball > 2024 > Topps, with no marketplace
 // id beneath it: two hand-added cards with the real players' names. Two minted
 // smart binders and a minted box that lists nowhere, one intake run (closed with
-// "Done adding photos") and the three copies it saves; all removed at the end
+// "Done adding photos") and the five copies it saves, on four lines; all removed at the end
 // (copies through the card drawer, then the binders and the box). The user's 25¢
 // common price for this attempt's own set stands with the set. Self-cleaning on
 // any path (the finally).
@@ -70,14 +78,17 @@ const BOWE = "#315 Dwayne Bowe";
 const HELD = "Say whether this is a second copy first.";
 const RESCAN_PROMPT = "This card is already in this run";
 
+/** How many copies a line holds, said only when it is more than one ("Raw, Excellent ×2"). */
+const MANY = /×\d+$/;
+
 /** A "Fits: <binder>" button: its name leads with the words on it (WCAG 2.5.3), then the card it files. */
 const fitsButton = (scope: Locator, binder: string, card: string) =>
   scope.getByRole("button", { name: `Fits: ${binder}, file ${card} here`, exact: true });
 
 test(
-  "Add cards: a card offers the smart binders it fits, and a tap files it there instead of the run's box",
+  "Add cards: a card offers the smart binders it fits, and a tap files one copy there and any others in the run's box",
   { tag: ["@collection"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const setName = `intks${env.ATTEMPT_TOKEN}`;
     const binderA = `Fitsa${env.ATTEMPT_TOKEN}`;
     const binderB = `Fitsb${env.ATTEMPT_TOKEN}`;
@@ -95,13 +106,13 @@ test(
     const binders: string[] = [];
     let tidyBox = false;
     let doneClicked = false;
-    /** Copies saved and not yet removed, by card number. */
-    const copiesLeft = new Map<string, number>();
-    const saved1 = (number: string) => copiesLeft.set(number, (copiesLeft.get(number) ?? 0) + 1);
+    /** Copy lines saved and not yet removed, by card number (Remove takes a whole line; a split save makes two). */
+    const linesLeft = new Map<string, number>();
+    const savedLines = (number: string, lines: number) => linesLeft.set(number, (linesLeft.get(number) ?? 0) + lines);
     let bodyPassed = false;
 
-    // Every copy of one card, removed through its checklist drawer.
-    const removeCopies = async (number: string) => {
+    // Every copy of one card, removed through its checklist drawer. `check` reads its copies first.
+    const removeCopies = async (number: string, check?: (yourCopies: Locator) => Promise<void>) => {
       await page.goto("/collection?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible({ timeout: LAUNCH_GATE });
       const checklist = await drillToCollectorChecklist(page, target);
@@ -111,14 +122,27 @@ test(
       const remove = yourCopies.getByRole("button", { name: new RegExp(`^Remove #${number}\\b`) });
       const none = yourCopies.getByText("None yet. Fill in what you know below and add it.");
       await expect(remove.first().or(none)).toBeVisible();
-      for (let i = copiesLeft.get(number) ?? 0; i > 0 && (await remove.count()) > 0; i--) {
+      if (check) await check(yourCopies);
+      for (let i = linesLeft.get(number) ?? 0; i > 0 && (await remove.count()) > 0; i--) {
         await remove.first().click();
         await confirmRemoved(drawer, `Removed #${number}, `);
       }
       await expect(none).toBeVisible();
-      copiesLeft.delete(number);
+      linesLeft.delete(number);
       await drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(drawer).toBeHidden();
+    };
+
+    // One card's copies as two lines, one in `binder` and one in the box; returns how to find each.
+    const twoLines = async (yourCopies: Locator, binder: string) => {
+      await expect(yourCopies.getByRole("heading", { name: "Your copies (2 lines)", exact: true })).toBeVisible();
+      const line = (home: string) => yourCopies.getByRole("listitem").filter({ hasText: home });
+      await expect(line(binder)).toHaveCount(1);
+      await expect(line(boxName)).toHaveCount(1);
+      // A line reads "Raw, Excellent", with " ×2" only when it is more than one copy; a binder line has no price.
+      await expect(line(binder).getByText(MANY)).toHaveCount(0);
+      await expect(line(binder).getByText(/\$/)).toHaveCount(0);
+      return line;
     };
 
     // A smart binder whose rule is this attempt's set. Find cards opens by itself; nothing fits yet.
@@ -253,14 +277,17 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 0");
 
       // --- Bowe's Fits A files him into A ------------------------------------------------------
+      // One copy (its Count as it came), so nothing goes to the box and the line names A alone.
+      await expect(firstBowe.getByRole("textbox", { name: COUNT })).toHaveValue("1");
       await fitsButton(firstBowe, binderA, BOWE).click();
-      saved1("315");
+      savedLines("315", 1);
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       const savedTiles = saved.getByRole("listitem").filter({ hasText: /Saved \+1/ });
       const inA = savedTiles.filter({ hasText: `Saved +1 to ${binderA}` });
       await expect(inA).toHaveCount(1);
       await expect(inA.getByText(BOWE, { exact: true })).toBeVisible();
+      await expect(inA.getByText(`Saved +1 to ${binderA}`, { exact: true })).toBeVisible();
       // NEO-760: a card leaving the lane takes focus to the first card left, on its Count: McFadden.
       await expect(firstCount).toBeFocused();
       await expect(mcfadden.getByRole("textbox", { name: COUNT })).toBeFocused();
@@ -284,21 +311,43 @@ test(
       await expect(fitsButton(rescan, binderB, BOWE)).toBeVisible();
       await expect(fitsButton(rescan, binderA, BOWE)).toHaveCount(0);
 
-      // --- McFadden's drawer there: the same buttons, and Fits B files him and closes it --------
+      // --- McFadden's drawer there: three copies, and Fits B files one, boxes two and closes it ---
       await mcfadden.getByRole("button", { name: `Review ${MCFADDEN}`, exact: true }).click();
       const drawer = page.getByRole("dialog", { name: MCFADDEN });
       await expect(drawer.getByRole("button", { name: "Save this card", exact: true })).toBeVisible();
       await expect(fitsButton(drawer, binderA, MCFADDEN)).toBeVisible();
       await expect(fitsButton(drawer, binderB, MCFADDEN)).toHaveText(`Fits: ${binderB}`);
       await expectAccessible(page, { within: drawer, label: "Add cards, the review drawer's Fits buttons" });
+      // NEO-974: his own price, then three of him, then straight to the tap as a collector does.
+      await drawer.getByRole("textbox", { name: `Price, ${MCFADDEN}`, exact: true }).fill("1.50");
+      await drawer.getByRole("textbox", { name: COUNT }).fill("3");
       await fitsButton(drawer, binderB, MCFADDEN).click();
-      saved1("160");
+      savedLines("160", 2);
       await expect(drawer).toBeHidden();
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       const inB = savedTiles.filter({ hasText: `Saved +1 to ${binderB}` });
       await expect(inB).toHaveCount(1);
       await expect(inB.getByText(MCFADDEN, { exact: true })).toBeVisible();
+      const splitLine = inB.getByText(`Saved +1 to ${binderB}, +2 to ${boxName}`, { exact: true });
+      await expect(splitLine).toBeVisible();
+      // The photo line settles only once both of the split's lines have been tried.
+      await expect(inB.getByText("Photos are in!", { exact: true })).toBeVisible();
+      await splitLine.scrollIntoViewIfNeeded();
+      await expect(splitLine).toBeInViewport({ ratio: 1 });
+      if (isMobile) {
+        // The phone's narrow tile wraps it, so it stands taller than the one-home line.
+        const oneHome = await inA.getByText(`Saved +1 to ${binderA}`, { exact: true }).boundingBox();
+        const twoHomes = await splitLine.boundingBox();
+        expect(twoHomes?.height ?? 0, "the two-home line wraps on a phone").toBeGreaterThan(oneHome?.height ?? Infinity);
+      }
+      await expectAccessible(page, { within: saved, label: "Add cards, a save split between a smart binder and the box" });
+      // Loaded again, the run still says where each copy went.
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: "Add Cards", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(saved).toHaveAccessibleName("Saved, 2");
+      await expect(splitLine).toBeVisible();
+      await expect(inA.getByText(`Saved +1 to ${binderA}`, { exact: true })).toBeVisible();
 
       // --- The re-scan, a second copy, saves into the box as usual ------------------------------
       await rescan.getByRole("button", { name: "Second copy" }).click();
@@ -308,7 +357,7 @@ test(
       await expect(fitsButton(lastBowe, binderB, BOWE)).not.toHaveAttribute("aria-disabled", "true");
       await expect(fitsButton(lastBowe, binderA, BOWE)).toHaveCount(0);
       await lastBowe.getByRole("button", { name: `Save ${BOWE}`, exact: true }).click();
-      saved1("315");
+      savedLines("315", 1);
       await expect(saved).toHaveAccessibleName("Saved, 3");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
       // The box save names no home: only the two filed cards say where they went.
@@ -331,8 +380,27 @@ test(
       await expect(pages.getByRole("button", { name: `2024 ${setName} Base #315`, exact: true })).toBeVisible();
       await expect(pages.getByRole("button", { name: `2024 ${setName} Base #160`, exact: true })).toHaveCount(0);
 
-      // --- Clean up (R7): the copies, then both binders and the box ------------------------------
-      for (const number of [...copiesLeft.keys()]) await removeCopies(number);
+      // --- Each card's copies as they landed, then cleaned up (R7): copies, binders, box ----------
+      await removeCopies("160", async (yourCopies) => {
+        const line = await twoLines(yourCopies, binderB);
+        // The box's two are for sale at the price typed on the card, as Save would put them there.
+        await expect(line(boxName).getByText(MANY)).toHaveText(/ ×2$/);
+        await expect(line(boxName).getByText(/(^|· )\$1\.50( ·|$)/)).toBeVisible();
+        // The one scan's front and back are on both lines (each line's Edit form holds its photos).
+        for (const home of [binderB, boxName]) {
+          await line(home).getByRole("button", { name: /^Edit #160, / }).click();
+          const form = yourCopies.getByRole("form", { name: /^Edit Raw, / });
+          const photos = form.getByRole("region", { name: /^Photos of / });
+          await expect(photos.getByRole("button", { name: /^Open front of / })).toBeVisible();
+          await expect(photos.getByRole("button", { name: /^Open back of / })).toBeVisible();
+          await form.getByRole("button", { name: "Cancel", exact: true }).click();
+          await expect(form).toBeHidden();
+        }
+      });
+      await removeCopies("315", async (yourCopies) => {
+        const line = await twoLines(yourCopies, binderA);
+        await expect(line(boxName).getByText(MANY)).toHaveCount(0);
+      });
       for (const name of [...binders]) {
         await deleteBinder(page, name);
         binders.splice(binders.indexOf(name), 1);
@@ -365,7 +433,7 @@ test(
           await expect(runClosedNote).toBeVisible();
         });
       }
-      for (const number of [...copiesLeft.keys()]) await tidy(() => removeCopies(number));
+      for (const number of [...linesLeft.keys()]) await tidy(() => removeCopies(number));
       for (const name of binders) await tidy(() => deleteBinder(page, name));
       if (tidyBox) {
         await tidy(async () => {
