@@ -5,10 +5,10 @@ import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "../PublicCollectionDemo";
 
 /**
- * NEO-844 — the demo's Add cards tab holds a box the way the server does: a
- * variant with no common price (a price on the card is no stand-in) shows the
- * note and the quick choices, and setting one lifts it. Binders are never held.
- * The set cascade has its own tests, so a stand-in picks the variant here.
+ * NEO-844, NEO-975 — the demo's Add cards tab holds a box the way the server
+ * does: a variant with no common price shows the note and the quick choices, a
+ * card with a price of its own saves all the same, one with neither does not,
+ * and setting a common price lifts it. Binders are never held. The set cascade has its own tests, so a stand-in picks the variant here.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) }));
 // The demo seeds 25¢ on every checklist; this stand-in leaves Refractor unpriced, to reach the hold.
@@ -43,7 +43,7 @@ const renderTab = (side: "inventory" | "collection") =>
     </Theme>,
   );
 
-const NOTE = /^Price tag first! Refractor has no common price yet\. Set one before you save these cards\.$/;
+const NOTE = /^Price tag first! Refractor has no common price yet\. Set one, or price each card as you go\.$/;
 const ready = async () => {
   await screen.findByRole("button", { name: "Pick Refractor" });
   await act(async () => {});
@@ -89,6 +89,56 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" }));
     expect(screen.queryByText(NOTE)).toBeNull();
   });
+
+  /** Refractor picked in a box, with the scripted cards read and waiting. */
+  const waiting = async (run: () => Promise<void>) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("inventory");
+      await ready();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" })));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const matched = () => Number(screen.getByRole("button", { name: /^Save \d+ matched$/ }).textContent!.match(/\d+/)![0]);
+  const prices = () =>
+    within(screen.getByRole("region", { name: /^Needs you/ })).getAllByRole("textbox", { name: /^Price, / }) as HTMLInputElement[];
+  const said = () => screen.getAllByRole("status").map((s) => s.textContent ?? "");
+
+  it("NEO-975: with no common price and no price of their own, the matched cards are not saved and the choices take focus", async () => {
+    await waiting(async () => {
+      const before = matched();
+      expect(before).toBeGreaterThan(1);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: `Save ${before} matched` })));
+      expect(matched()).toBe(before);
+      expect(said()).toContain(`${before} cards need a price first. Set a common price, or price each one.`);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set the common price for Refractor to 18¢" }));
+    });
+  }, 30_000);
+
+  it("NEO-975: a card with a price of its own saves, the rest are said once, and no common price is written", async () => {
+    await waiting(async () => {
+      const before = matched();
+      const field = prices()[0];
+      fireEvent.change(field, { target: { value: "3" } });
+      await act(async () => void fireEvent.blur(field));
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: `Save ${before} matched` })));
+      expect(matched()).toBe(before - 1);
+      const left = before - 1;
+      expect(said()).toContain(
+        left === 1
+          ? "1 card needs a price first. Set a common price, or price that card."
+          : `${left} cards need a price first. Set a common price, or price each one.`,
+      );
+      // The note stays: the card's price is not the set's common price.
+      expect(screen.getByText(NOTE)).toBeTruthy();
+    });
+  }, 30_000);
 
   it("a binder is never held, whatever the variant", async () => {
     renderTab("collection");

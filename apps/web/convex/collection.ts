@@ -1566,6 +1566,9 @@ async function moveCounts(
  * but those photos arrive after the add, so the fold rule's photo check
  * (`isOneOfAKind`) can't see them yet.
  *
+ * NEO-975: `ownPriceStands` is photo intake's save only (`saveIntakeMatch`):
+ * the copy's own price gets it into a box with no common price.
+ *
  * NEO-464: every add files cards into a home (Main included: it is a binder),
  * so the line it lands on takes `filedAt`, whether the add folds or starts a
  * line (Jason, 2026-11-10: "adding cards to a binder in any way is filed").
@@ -1580,7 +1583,7 @@ export async function addOne(
   raw: DetailsArg,
   defaultCondition: Condition,
   gate: ListingGate = new ListingGate(ctx, ownerId),
-  { keepsOwnLine = false }: { keepsOwnLine?: boolean } = {},
+  { keepsOwnLine = false, ownPriceStands = false }: { keepsOwnLine?: boolean; ownPriceStands?: boolean } = {},
 ): Promise<{
   result: typeof addResultValidator.type;
   change: CountChange;
@@ -1589,7 +1592,7 @@ export async function addOne(
   const home = await resolveHome(ctx, ownerId, raw.homeId);
   checkSlot(home, cleaned.slot);
   const place = await placeOfCopyCard(ctx, ownerId, cardId);
-  await gate.require(home, gatedCopy(place, cleaned));
+  await gate.require(home, gatedCopy(place, cleaned), { ownPriceStands });
   const lines = await ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))

@@ -894,8 +894,9 @@ export function parseMinPrice(text: string): number | undefined | "invalid" {
 /**
  * NEO-481 — what a box-run tile's price starts at: the run's Min price, else
  * the collector's common price for the set (in dollars, as the store answers
- * it). Null when there is neither. NEO-844: only what the field shows; a
- * price of its own never lets a card into a box without the common price.
+ * it). Null when there is neither. Only what the field shows. NEO-975: a price
+ * the save puts on the card (its own, or the run's Min price) gets it into a
+ * box by itself; with neither, the common price is needed.
  */
 export function pricePrefill(runMinCents: number | undefined, commonDollars: number | null | undefined): number | null {
   if (runMinCents !== undefined) return runMinCents;

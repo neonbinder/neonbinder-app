@@ -13,6 +13,16 @@
  * of the copy's own does NOT stand in. Zero is a price. The refusal is
  * `COMMON_PRICE_NEEDED`.
  *
+ * **One door takes the card's own price instead (NEO-975).** Jason: "on the Add
+ * Cards screen right now we always require a min price set for the set. however
+ * that should be optional IF the user fills in the price on a specific card."
+ * A save from a photo intake run (`intakeRuns.saveIntakeMatch`, `ownPriceStands`
+ * in `RequireOptions`) goes in when the copy carries a price of its own (the
+ * card's, or the run's Min price), with no common price for its checklist. It
+ * writes no common price. With neither price it is refused, and that refusal
+ * also names the checklist (`variantId`). Starting a run needs no common price
+ * at all. Every other door below is unchanged.
+ *
  * Not held: a binder (Main included), a copy of the owner's own private card
  * (it has no variant), lowering, removing, editing a copy without raising its
  * quantity, moving out of a box, and a move from one box to another (already
@@ -52,8 +62,9 @@
  *     restores or raises a line (`undoBoxQuantity`; its inverse comes from
  *     the client, so it is checked, not trusted; main's rule only);
  *   - starting a photo intake run into a box (`intakeRuns.createIntakeRun`,
- *     which first refuses any run with no set: NEO-452), and every save from
- *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).
+ *     which first refuses any run with no set: NEO-452; the condition only,
+ *     NEO-975), and every save from a run (`intakeRuns.saveIntakeMatch`,
+ *     through `addOne`, where the copy's own price stands in).
  * Lowering, removing and moving out are never held.
  *
  * An Undo (`restoreCopy`, `undoBoxQuantity`, and `updateCopy` / `moveCopy`
@@ -152,8 +163,17 @@ export function listingGateMessage(homeName: string, missing: Pick<ListingReadin
   return `${homeName} sells on your marketplaces, so cards going in need ${what} first. ${fix}`;
 }
 
-/** NEO-844: the refusal's words when the common price is missing (and the condition, when it is too). */
-export function commonPriceMessage(missing: Pick<ListingReadiness, "needsCondition">): string {
+/**
+ * NEO-844: the refusal's words when the common price is missing (and the
+ * condition, when it is too). NEO-975: where the card's own price would do
+ * (`ownPriceStands`, a photo intake save), the words say both ways out.
+ */
+export function commonPriceMessage(missing: Pick<ListingReadiness, "needsCondition">, ownPriceStands = false): string {
+  if (ownPriceStands) {
+    return missing.needsCondition
+      ? "Set a common price for this checklist or price this card, and give the card a condition first."
+      : "Set a common price for this checklist, or price this card, first.";
+  }
   return missing.needsCondition
     ? "Set a common price for this checklist and give the card a condition first."
     : "Set a common price for this checklist first.";
@@ -178,6 +198,12 @@ export interface RequireOptions {
    * skipped.
    */
   undo?: boolean;
+  /**
+   * NEO-975: photo intake's save, and nothing else. The copy's own price
+   * (`GatedCopy.ownPriceCents`) meets the common-price requirement, and a
+   * refusal for want of both says so and names the checklist.
+   */
+  ownPriceStands?: boolean;
 }
 
 /**
@@ -219,7 +245,8 @@ export class ListingGate {
   /**
    * Refuses (a `ConvexError` the screens show) an add into `home` that lacks
    * what it needs: the owner's common price for a catalog card going into a
-   * box, and a condition when the card would list (see the header).
+   * box (or, with `ownPriceStands`, the copy's own price), and a condition when
+   * the card would list (see the header).
    */
   async require(
     home: Pick<ContainerRow, "name" | "kind" | "listedOnMarketplaces">,
@@ -233,9 +260,11 @@ export class ListingGate {
     const applies = !options.priceOnly && (await this.applies(home));
     const commonPriceRequired = !options.undo && !betweenBoxes && copy.variantId !== undefined;
     if (!applies && !commonPriceRequired) return;
+    const ownPriceStands = options.ownPriceStands === true;
     const readiness = listingReadiness({
       applies,
       commonPriceRequired,
+      ownPriceStands,
       graded: copy.graded,
       condition: copy.condition,
       ownPriceCents: copy.ownPriceCents,
@@ -243,7 +272,13 @@ export class ListingGate {
     });
     if (readiness.ready) return;
     if (commonPriceRequired && readiness.needsPrice) {
-      throw new ConvexError({ code: COMMON_PRICE_ERROR, message: commonPriceMessage(readiness) });
+      throw new ConvexError({
+        code: COMMON_PRICE_ERROR,
+        message: commonPriceMessage(readiness, ownPriceStands),
+        // NEO-975: an intake screen already offers its run's own common price; this
+        // says whether the refused card is on that checklist.
+        ...(ownPriceStands && copy.variantId !== undefined ? { variantId: copy.variantId } : {}),
+      });
     }
     throw new ConvexError({ code: LISTING_GATE_ERROR, message: listingGateMessage(home.name, readiness) });
   }

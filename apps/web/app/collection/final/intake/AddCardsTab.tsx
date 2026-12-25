@@ -17,7 +17,7 @@ import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import { CommonPriceChoices } from "../inventory/CommonPrice";
-import { ListingGateNote } from "../inventory/listing/ListingGate";
+import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
 import LoosePile from "./loose";
 import { pressEnterIn } from "./realLanes";
@@ -175,14 +175,16 @@ export default function AddCardsTab() {
   const wide = setPick?.wide ?? false;
   const sim = useIntakeSim({ setChosen: setPick !== null, wide, homeId, hadOf });
 
-  // NEO-844 — the demo has no server, so the rule is held here: a box takes a card
-  // only with a common price for its set (a price of the card's own is no stand-in).
-  // The note's choices set it; a press on Save before then says why and goes there.
+  // NEO-844, NEO-975 — the demo has no server, so the rule is held here: a card goes
+  // into a box with a price of its own (the tile's, or the one in Defaults), or with a
+  // common price for its set. The note shows while the set has none; a press on Save for
+  // a card with neither says why and goes to the note's choices.
   const heldVariant = side === "inventory" && setup.variant && (setup.commonPrices[setup.variant] ?? null) === null ? setup.variant : null;
   const holdRef = useRef<HTMLDivElement>(null);
   const holdNoteId = useId();
-  const holdPress = () => {
-    notify(`Set a common price for ${heldVariant} first.`);
+  const unpriced = (item: Item) => heldVariant !== null && effectiveDetails(item, setup.defaults).priceCents === null;
+  const holdPress = (line = `Set a common price for ${heldVariant}, or price this card, first.`) => {
+    notify(line);
     holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   };
 
@@ -201,8 +203,15 @@ export default function AddCardsTab() {
   const find = (id: string) => sim.items.find((i) => i.id === id);
   /** A bulk save: every waiting card of one band, and only that band. */
   const saveBand = (band: "matched" | "likelyBase") => {
-    if (heldVariant) return holdPress();
     const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i, wide) === band);
+    const short = ready.filter(unpriced);
+    if (short.length > 0) {
+      // NEO-975: the priced cards save; the rest are said once.
+      const priced = ready.filter((i) => !unpriced(i));
+      priced.forEach((i) => sim.actions.confirm(i.id));
+      write(priced);
+      return holdPress(unpricedCardsLine(short.length));
+    }
     if (band === "matched") sim.actions.saveAllConfident();
     else sim.actions.saveLikelyBase();
     write(ready);
@@ -212,14 +221,14 @@ export default function AddCardsTab() {
     actions: {
       ...sim.actions,
       confirm: (id) => {
-        if (heldVariant) return holdPress();
         const item = find(id);
+        if (item && unpriced(item)) return holdPress();
         sim.actions.confirm(id);
         if (item?.stage === "review" && item.match.cardId) write([item]);
       },
       setQty: (id, qty) => {
-        if (heldVariant && qty > 0) return holdPress();
         const item = find(id);
+        if (item && unpriced(item) && qty > 0) return holdPress();
         sim.actions.setQty(id, qty);
         if (item?.stage === "review" && item.match.cardId) write([{ ...item, qty: Math.max(0, qty) }]);
       },
@@ -283,7 +292,7 @@ export default function AddCardsTab() {
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
   const savePriced = (id: string, priceCents: number | null) => {
-    if (heldVariant) return holdPress();
+    if (heldVariant && priceCents === null) return holdPress();
     const item = find(id);
     sim.actions.setDetails(id, { priceCents });
     sim.actions.confirm(id);
@@ -439,7 +448,7 @@ export default function AddCardsTab() {
           <div ref={holdRef} className="w-full">
             <ListingGateNote
               id={holdNoteId}
-              line={`Price tag first! ${heldVariant} has no common price yet. Set one before you save these cards.`}
+              line={intakeGateLine(kind, heldVariant, { needsPrice: true, needsCondition: false })}
             >
               <CommonPriceChoices
                 title={heldVariant}
