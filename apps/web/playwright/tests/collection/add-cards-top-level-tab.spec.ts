@@ -106,9 +106,10 @@ test(
     const newRunButton = page.getByRole("button", { name: "New run", exact: true });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     const recentRuns = page.getByRole("region", { name: "Recent runs", exact: true });
-    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`${boxName} (box)`)}, `) });
+    // A run's row says where it went, its set by its full title, and when.
+    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`${boxName} (box), ${baseTitle}`)}, `) });
     // The latest run into Main; earlier specs on this worker leave older ones below it.
-    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe("Main (binder)")}, `) }).first();
+    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`Main (binder), ${baseTitle}`)}, `) }).first();
     const pickFirst = "Pick a binder or box first: the cards need somewhere to go.";
     const waitingForSet = said("2 photos waiting. Pick a set and they're off.");
     const anyWaiting = said(/\bphotos? waiting\b/);

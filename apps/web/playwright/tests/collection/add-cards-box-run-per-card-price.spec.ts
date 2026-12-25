@@ -10,6 +10,8 @@
 //   - "Save 2 matched" on the other two, unpriced, saves neither: one line says two
 //     cards need a price, and the keyboard goes to the note's first choice.
 //   - Bowe: the run's Min price is what his field starts at, and Enter saves him at it.
+//   - McFadden's price blanked in the card drawer's Edit form: Save is held, says why and
+//     sends the keyboard to the form's own choices; cancelled, he still has it.
 //   - Bell: the Min price cleared, his Save is refused by name and the keyboard goes to
 //     the note, never to a second set of choices. 25¢ there takes the note down and
 //     brings the keyboard back to him; he saves at the common price.
@@ -385,6 +387,39 @@ test(
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       // Nor did the Min price set a common one.
       await expect(priceNote.getByText(noteLine, { exact: true })).toBeVisible();
+
+      // --- McFadden's own price is the only one he has in the box: an edit can't take it away -----------
+      {
+        await page
+          .getByRole("region", { name: `Checklist, ${title}`, exact: true })
+          .getByRole("button", { name: "Details for #160", exact: true })
+          .click();
+        const drawer = page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRe(setName)}.*#160`) });
+        const yourCopies = drawer.getByRole("region", { name: "Your copies of #160", exact: false });
+        // His one line opens straight in its Edit form here.
+        const editForm = yourCopies.getByRole("form", { name: /^Edit / });
+        const editPrice = editForm.getByRole("spinbutton", { name: "Price", exact: true });
+        const why = editForm.getByText(
+          new RegExp(`^Price tag first! ${escapeRe(title)} has no common price yet\\. Set one before you clear this card's price\\.$`),
+        );
+        await expect(editPrice).toHaveValue("4.25");
+        await expect(why).toHaveCount(0);
+        await editPrice.fill("");
+        await expect(why).toBeVisible();
+        await editForm.getByRole("button", { name: "Save copy", exact: true }).click();
+        await expect(
+          drawer.getByRole("status").filter({ hasText: new RegExp(`^Set a common price for ${escapeRe(title)} first\\.$`) }),
+        ).toBeVisible();
+        // The keyboard goes to the form's own first choice. None is picked: the set stays without a common price.
+        await expect(editForm.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true })).toBeFocused();
+        await expectAccessible(page, { within: drawer, label: "Card drawer, Save held so a boxed card keeps a price" });
+        await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
+        await expect(editForm).toHaveCount(0);
+        await expect(yourCopies.getByText(/(^|· )\$4\.25( ·|$)/)).toBeVisible();
+        await drawer.getByRole("button", { name: "Close card detail" }).click();
+        await expect(drawer).toBeHidden();
+        await expect(priceNote.getByText(noteLine, { exact: true })).toBeVisible();
+      }
 
       // --- The Min price cleared, the last card has neither: refused, and sent to the note --------------
       await defaults.click();
