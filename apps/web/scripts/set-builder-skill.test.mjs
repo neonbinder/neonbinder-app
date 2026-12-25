@@ -61,6 +61,19 @@ describe("the generated set-builder skill module", () => {
     }
   });
 
+  test("refuses a references directory that is a symlink", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "skill-"));
+    try {
+      writeFileSync(path.join(dir, "SKILL.md"), "text\n");
+      mkdirSync(path.join(dir, "outside"));
+      writeFileSync(path.join(dir, "outside/a.md"), "not for serving\n");
+      symlinkSync(path.join(dir, "outside"), path.join(dir, "references"));
+      expect(() => renderModule(dir)).toThrow("references is not a regular directory");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a changed or added file changes the module; a file outside the served ones does not", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "skill-"));
     try {

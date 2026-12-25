@@ -20,6 +20,7 @@
 # app acts on (skill source, generator, Convex side)
 /.claude/skills/neonbinder-set-builder/              @edvedafi
 /apps/web/convex/mcp/                                @edvedafi
+/apps/web/convex/mcpAccess.ts                        @edvedafi
 /apps/web/scripts/set-builder-skill.mjs              @edvedafi
 
 # Credential proxy + marketplace-adapter security boundary (Convex side)

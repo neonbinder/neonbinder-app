@@ -23,7 +23,11 @@ export const STALE_MESSAGE =
 
 /** The files served, SKILL.md first and then the references by name. */
 export function skillFileNames(dir = SKILL_DIR) {
-  const references = readdirSync(path.join(dir, "references"))
+  const referencesDir = path.join(dir, "references");
+  if (!lstatSync(referencesDir).isDirectory()) {
+    throw new Error("references is not a regular directory. The set-builder skill never follows a symlink.");
+  }
+  const references = readdirSync(referencesDir)
     .filter((name) => name.endsWith(".md"))
     .sort()
     .map((name) => `references/${name}`);
