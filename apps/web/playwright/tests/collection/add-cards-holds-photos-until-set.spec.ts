@@ -47,8 +47,8 @@
 //
 // The price on each saved copy is `add-cards-box-run-per-card-price`'s, and the
 // scanner's code with no common price is `add-cards-scanner-code`'s. A missing
-// condition still holds the photos; its words need a syncing sign-in:
-// `inventory-bsc-listing-2024-topps-chrome-future-stars`.
+// condition still holds the photos of a box that lists, for a syncing seller: that
+// is unit-tested (RealAddCardsTab.test.tsx), not driven here.
 //
 // R7/R7a: writes only the signed-in user's own rows against the seed's 2024
 // Topps Chrome Base (read-only, SET-REGISTRY.md): a minted box (deleted at the
