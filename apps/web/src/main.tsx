@@ -115,6 +115,7 @@ const AdminReferenceScans = lazy(() => import("@/app/admin/reference-scans/page"
 const AdminFranchises = lazy(() => import("@/app/admin/franchises/page"));
 const AdminCardRequests = lazy(() => import("@/app/admin/card-requests/page"));
 const AdminSyncStatus = lazy(() => import("@/app/admin/sync-status/page"));
+const AdminBuildWithAi = lazy(() => import("@/app/admin/build-with-ai/page"));
 const PipelineRuns = lazy(() => import("@/app/pipeline-runs/page"));
 const DesignPrimitives = lazy(() => import("@/app/design/primitives/page"));
 const PrintHub = lazy(loadPrintHub);
@@ -432,6 +433,9 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                       this section didn't exist yet; its own header comment
                       planned this exact move. */}
                   <Route path="pipeline-runs" element={<Deferred><PipelineRuns /></Deferred>} />
+                  {/* NEO-972 — connecting Claude or ChatGPT to build sets. The
+                      address it shows is requireAdmin server-side. */}
+                  <Route path="build-with-ai" element={<Deferred><AdminBuildWithAi /></Deferred>} />
                 </Route>
                 {/* The old top-level routes. Kept forever rather than 404ing:
                     /set-selector is bookmarked, and most E2E specs navigate

@@ -1429,3 +1429,107 @@ describe("NEO-481 — attaching a hand-edited scan", () => {
     expect((await w.photos()).map((p) => p.side)).toEqual(["back"]);
   });
 });
+
+describe("NEO-974 — a split save's two lines", () => {
+  /** `world`, its pair saved as two lines: the binder's copy and the run home's. */
+  async function split() {
+    const w = await world({ photos: "pending" });
+    const otherBox = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: OWNER, kind: "box", name: "For sale", lastUpdated: 0 }),
+    );
+    const card = (await w.copy())!.cardId as Id<"cardChecklist">;
+    const { copyId: restId } = await w.me.mutation(api.collection.addLineItem, {
+      cardId: card,
+      details: { quantity: 2, homeId: otherBox },
+    });
+    await w.t.run((ctx) =>
+      ctx.db.patch(w.matchId, { savedRestCopyId: restId, savedRestQuantity: 2, savedRestHomeId: otherBox }),
+    );
+    const sidesOf = async (copyId: Id<"collectionCopies">) =>
+      (await w.photos()).filter((p) => p.status === "live" && p.copyId === copyId).map((p) => p.side);
+    return { ...w, restId, sidesOf };
+  }
+
+  test("both lines get both scans, each side read from the service once", async () => {
+    const w = await split();
+    await w.attach();
+    expect(derives.map((d) => d.entry_index).sort()).toEqual([FRONT, BACK]);
+    expect(await w.sidesOf(w.copyId)).toEqual(["back", "front"]);
+    expect(await w.sidesOf(w.restId)).toEqual(["back", "front"]);
+    expect(puts).toHaveLength(8);
+    const row = await w.row();
+    expect(row?.photos).toBe("attached");
+    expect(row?.photoSidesAttached?.slice().sort()).toEqual(["back", "front"]);
+    expect(row?.savedRestPhotoSides?.slice().sort()).toEqual(["back", "front"]);
+  });
+
+  test("Try again finishes only the line that lacks a side, and never re-adds one that landed", async () => {
+    const w = await split();
+    // The run home's front fails; a landed side the collector then removes stays removed.
+    let failed = false;
+    onPut = async (key) => {
+      const reserved = (await w.photos()).find((p) => key.includes(p.token));
+      if (!failed && reserved?.copyId === w.restId && reserved.side === "front") {
+        failed = true;
+        return new Response(null, { status: 403 });
+      }
+      return new Response(null, { status: 200 });
+    };
+    await w.attach();
+    expect(await w.row()).toMatchObject({ photos: "failed", photoFailure: "error" });
+    expect(await w.sidesOf(w.restId)).toEqual(["back"]);
+    await w.me.mutation(api.copyPhotos.remove, { copyId: w.copyId, side: "back" });
+
+    onPut = () => new Response(null, { status: 200 });
+    derives = [];
+    await w.me.action(api.intakePhotos.retryIntakePhotos, { matchId: w.matchId });
+    await w.attach();
+    expect(derives.map((d) => d.entry_index)).toEqual([FRONT]);
+    expect(await w.sidesOf(w.restId)).toEqual(["back", "front"]);
+    expect(await w.sidesOf(w.copyId)).toEqual(["front"]);
+    expect((await w.row())?.photos).toBe("attached");
+  });
+
+  test.each([
+    ["the binder's", "copyId", "restId"],
+    ["the run home's", "restId", "copyId"],
+  ] as const)("%s line removed before the attach: the other still gets its photos", async (_label, gone, kept) => {
+    const w = await split();
+    await w.me.mutation(api.collection.removeCopy, { copyId: w[gone] });
+    await w.attach();
+    expect(await w.sidesOf(w[kept])).toEqual(["back", "front"]);
+    expect((await w.row())?.photos).toBe("attached");
+  });
+
+  test("a line removed while both are mid-PUT fails nothing on the other", async () => {
+    const w = await split();
+    let removed = false;
+    onPut = async () => {
+      if (!removed) {
+        removed = true;
+        await w.me.mutation(api.collection.removeCopy, { copyId: w.copyId });
+      }
+      return new Response(null, { status: 200 });
+    };
+    await w.attach();
+    expect(await w.sidesOf(w.restId)).toEqual(["back", "front"]);
+    expect((await w.row())?.photos).toBe("attached");
+  });
+
+  test("both lines removed ends failed, as one removed line does", async () => {
+    const w = await split();
+    await w.me.mutation(api.collection.removeCopy, { copyId: w.copyId });
+    await w.me.mutation(api.collection.removeCopy, { copyId: w.restId });
+    await w.attach();
+    expect((await w.photos()).filter((p) => p.status === "live")).toEqual([]);
+    expect(await w.row()).toMatchObject({ photos: "failed", photoFailure: "error" });
+  });
+
+  test("a reattach leaves the pair alone when either line is no longer what it saved", async () => {
+    const w = await split();
+    const facts = () => w.t.query(internal.intakePhotoReattach.reattachRowFacts, { matchId: w.matchId });
+    expect(await facts()).toEqual({ attached: false, sameQuantity: true });
+    await w.t.run((ctx) => ctx.db.patch(w.restId, { quantity: 3 }));
+    expect(await facts()).toEqual({ attached: false, sameQuantity: false });
+  });
+});

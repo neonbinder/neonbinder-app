@@ -443,7 +443,8 @@ export const stockCard = query({
 /**
  * The card one saved pair put in a binder, as it stands: null once its line is
  * not in a binder. Read off the line, so a card whose version was changed
- * shows as what it is now.
+ * shows as what it is now. NEO-974: a split save made two lines; the first of
+ * them still in a binder answers.
  */
 async function savedCardOf(
   ctx: QueryCtx,
@@ -452,9 +453,12 @@ async function savedCardOf(
   row: Doc<"intakeMatches">,
 ): Promise<Id<"cardChecklist"> | null> {
   if (row.savedAt === undefined || !row.savedCopyId) return null;
-  const copy = await ctx.db.get(row.savedCopyId);
-  if (!copy || copy.ownerId !== ownerId || !(await sides.is(copy.homeId, "collection"))) return null;
-  return ctx.db.normalizeId("cardChecklist", copy.cardId);
+  for (const copyId of [row.savedCopyId, row.savedRestCopyId]) {
+    const copy = copyId ? await ctx.db.get(copyId) : null;
+    if (!copy || copy.ownerId !== ownerId || !(await sides.is(copy.homeId, "collection"))) continue;
+    return ctx.db.normalizeId("cardChecklist", copy.cardId);
+  }
+  return null;
 }
 
 /** A saved card with every binder line of it. */

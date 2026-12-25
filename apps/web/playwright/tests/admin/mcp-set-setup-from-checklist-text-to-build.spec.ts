@@ -62,7 +62,6 @@
 // catalogue's Baltimore Orioles (read, never written). The set, its rows, their attributes,
 // its checklist and its finished run stand (per attempt, read by no other spec). Re-runnable
 // without a re-seed.
-import type { APIRequestContext } from "@playwright/test";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
@@ -152,14 +151,13 @@ const cardsOf = (sections: readonly (typeof ORDER)[number][]) => sections.reduce
 test(
   "MCP — an admin's API key takes a set from pasted checklist text through Map Base, Reconcile, Group Parallels and Attributes to Build, and each stage shows in its screen (NEO-941)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env, playwright }) => {
+  async ({ page, signIn, env }) => {
     const SET = `mst${env.ATTEMPT_TOKEN}`;
     const FILE = `mst${env.ATTEMPT_TOKEN} checklist`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
     const keyName = `mst${env.ATTEMPT_TOKEN}`;
     const SHORT_NAME = `msn${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
-    let api: APIRequestContext | undefined;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -185,8 +183,7 @@ test(
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
       const key = await createApiKey(page, keyName);
       keyLive = true;
-      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
-      const client = mcpClient(api, key);
+      const client = mcpClient(await mcpSiteUrl(page), key);
       await client.initialize();
       expect(await client.toolNames()).toEqual(
         expect.arrayContaining([
@@ -659,7 +656,6 @@ test(
       await expect(picker).toBeHidden();
       await tidy(SECTIONS.base.cards);
     } finally {
-      await api?.dispose();
       if (keyLive) {
         await page.goto("/profile/api-keys").catch(() => {});
         await revokeApiKey(page, keyName).catch(() => {});

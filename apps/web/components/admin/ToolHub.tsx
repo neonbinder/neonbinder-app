@@ -3,6 +3,7 @@ import {
   ArrowPathIcon,
   BuildingOffice2Icon,
   ClipboardDocumentListIcon,
+  CpuChipIcon,
   InboxArrowDownIcon,
   PencilSquareIcon,
   PhotoIcon,
@@ -109,6 +110,12 @@ const TOOL_DETAILS: Record<
       "See every collector's marketplace sync: what's running, what's queued, and each set's last result. Read-only.",
     icon: ArrowPathIcon,
     accent: "text-neon-yellow-text hover:border-neon-yellow-text",
+  },
+  "/admin/build-with-ai": {
+    description:
+      "Hook up Claude or ChatGPT to NeonBinder, name a set, and let it do the building.",
+    icon: CpuChipIcon,
+    accent: "text-neon-purple-text hover:border-neon-purple-text",
   },
 };
 

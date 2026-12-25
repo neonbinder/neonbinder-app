@@ -12,6 +12,9 @@
  * `recordIntakePhotoSide` notes the side as done. Then `recordIntakePhotos`
  * writes how it ended, which lets the run's listing kick go ahead.
  *
+ * NEO-974: a split "Fits" save made two lines, and both take the pair's scans.
+ * Each side is read once and put on each line that lacks it.
+ *
  * The sides run at the same time, and so do a side's two PUTs, because a collector
  * is watching and the PUTs are nearly all of an attach's time. Nothing here cares
  * which side lands first: every reader goes by a photo's `side`. The fallback's calls
@@ -97,6 +100,8 @@ const UNUSABLE_SCAN_CODES: ReadonlySet<string | undefined> = new Set([
 ]);
 
 type Side = "front" | "back";
+/** One saved copy line and the sides a scan has landed on. */
+type Line = { copyId: Id<"collectionCopies">; photoSidesAttached?: Side[] };
 type Work = {
   ownerId: string;
   copyId: Id<"collectionCopies">;
@@ -104,6 +109,8 @@ type Work = {
   frontIndex: number;
   backIndex: number;
   photoSidesAttached?: Side[];
+  /** NEO-974: a split save's run-home line, which takes the same scans. */
+  rest?: Line;
   /** NEO-481: each side's hand edit version when the attach started, if any. */
   frontEditVersion?: number;
   backEditVersion?: number;
@@ -135,10 +142,10 @@ function codeOf(err: unknown): string {
 }
 
 /** The sides of the copy that have a live photo right now. */
-async function liveSides(ctx: ActionCtx, work: Work): Promise<Set<Side>> {
+async function liveSides(ctx: ActionCtx, work: Work, copyId: Id<"collectionCopies">): Promise<Set<Side>> {
   const photos = await ctx.runQuery(internal.listingDrain.copyPhotosForListing, {
     ownerId: work.ownerId,
-    copyIds: [work.copyId],
+    copyIds: [copyId],
   });
   return new Set(photos.map((photo) => photo.side));
 }
@@ -282,17 +289,17 @@ async function attachSide(
   config: R2Config,
   matchId: Id<"intakeMatches">,
   work: Work,
+  copyId: Id<"collectionCopies">,
   side: Side,
   entryIndex: number,
-  serviceLane: Lane,
+  sizesOfSide: () => Promise<DerivedCopyPhotos>,
 ): Promise<void> {
-  const editVersion = side === "front" ? work.frontEditVersion : work.backEditVersion;
-  const sizes = await copyPhotosOf(ctx, work, entryIndex, serviceLane, editVersion);
+  const sizes = await sizesOfSide();
   const { photoId, token }: { photoId: Id<"collectionCopyPhotos">; token: string } = await ctx.runMutation(
     internal.copyPhotos.reserveUpload,
     {
       ownerId: work.ownerId,
-      copyId: work.copyId,
+      copyId,
       side,
       contentType: sizes.contentType,
       imageBytes: sizes.image.byteLength,
@@ -318,21 +325,29 @@ async function attachSide(
   for (const put of sent) if (put.status === "rejected") throw put.reason;
   // Getting the sizes and the PUTs take time, and a collector can add this side by
   // hand meanwhile. Their photo stands; this row is left for the sweep.
-  if ((await liveSides(ctx, work)).has(side)) return;
+  if ((await liveSides(ctx, work, copyId)).has(side)) return;
   await ctx.runMutation(internal.copyPhotos.commitUpload, { ownerId: work.ownerId, photoId });
-  await ctx.runMutation(internal.intakeRuns.recordIntakePhotoSide, { matchId, side });
+  await ctx.runMutation(internal.intakeRuns.recordIntakePhotoSide, { matchId, side, copyId });
 }
 
-/** Fills the copy's missing sides. Throws only on a failure before the sides start. */
+/**
+ * Fills the missing sides of each saved line (NEO-974: a split save has two).
+ * Throws only on a failure before the sides start.
+ */
 async function attachWork(ctx: ActionCtx, matchId: Id<"intakeMatches">, work: Work): Promise<AttachOutcome> {
-  const live = await liveSides(ctx, work);
-  const attached = new Set(work.photoSidesAttached ?? []);
-  const missing = (
-    [
+  const lines: Line[] = [{ copyId: work.copyId, photoSidesAttached: work.photoSidesAttached }];
+  if (work.rest) lines.push(work.rest);
+  const missing: Array<{ copyId: Id<"collectionCopies">; side: Side; entryIndex: number }> = [];
+  for (const line of lines) {
+    const live = await liveSides(ctx, work, line.copyId);
+    const attached = new Set(line.photoSidesAttached ?? []);
+    for (const [side, entryIndex] of [
       ["front", work.frontIndex],
       ["back", work.backIndex],
-    ] as const
-  ).filter(([side]) => !attached.has(side) && !live.has(side));
+    ] as const) {
+      if (!attached.has(side) && !live.has(side)) missing.push({ copyId: line.copyId, side, entryIndex });
+    }
+  }
   if (missing.length === 0) return { photos: "attached" };
 
   const config = r2Config();
@@ -342,21 +357,45 @@ async function attachWork(ctx: ActionCtx, matchId: Id<"intakeMatches">, work: Wo
   }
 
   const serviceLane = oneAtATime();
-  // Each side answers for itself, so one failing can't stop the other.
-  const failures = await Promise.all(
-    missing.map(async ([side, entryIndex]): Promise<PhotoFailure | null> => {
+  // A side's two sizes are read once, however many lines take them.
+  const sizes = new Map<Side, Promise<DerivedCopyPhotos>>();
+  const sizesOf = (side: Side, entryIndex: number) => {
+    let asked = sizes.get(side);
+    if (!asked) {
+      const editVersion = side === "front" ? work.frontEditVersion : work.backEditVersion;
+      sizes.set(side, (asked = copyPhotosOf(ctx, work, entryIndex, serviceLane, editVersion)));
+    }
+    return asked;
+  };
+  // Each side of each line answers for itself, so one failing can't stop the others.
+  const results = await Promise.all(
+    missing.map(async ({ copyId, side, entryIndex }) => {
       try {
-        await attachSide(ctx, config, matchId, work, side, entryIndex, serviceLane);
+        await attachSide(ctx, config, matchId, work, copyId, side, entryIndex, () => sizesOf(side, entryIndex));
         return null;
       } catch (err) {
         const message = messageOf(err);
         const code = parsePreprocessErrorCode(message);
         console.warn(`[attachIntakePhotos] ${matchId} ${side}: ${message}`);
-        if (err instanceof ScanGoneError || code === OUTPUT_NOT_FOUND_CODE) return "scanGone";
-        return UNUSABLE_SCAN_CODES.has(code) ? "unusable" : "error";
+        const photoFailure: PhotoFailure =
+          err instanceof ScanGoneError || code === OUTPUT_NOT_FOUND_CODE
+            ? "scanGone"
+            : UNUSABLE_SCAN_CODES.has(code)
+              ? "unusable"
+              : "error";
+        return { copyId, photoFailure };
       }
     }),
   );
+  let failed = results.filter((result) => result !== null);
+  if (failed.length > 0 && work.rest) {
+    // NEO-974: a line removed while its photos were in flight fails nothing while the other stands.
+    const standing: Array<Id<"collectionCopies">> = await ctx.runQuery(internal.intakeRuns.intakeStandingLines, {
+      matchId,
+    });
+    if (standing.length > 0) failed = failed.filter((result) => standing.includes(result.copyId));
+  }
+  const failures = failed.map((result) => result.photoFailure);
   // A failure a retry could still fix outranks one it can't: Try again may
   // bring that side in, and then the tile says what is really left.
   if (failures.includes("error")) return { photos: "failed", photoFailure: "error" };

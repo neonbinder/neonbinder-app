@@ -85,6 +85,7 @@ import {
   isPriceCents,
   MAX_COPY_QUANTITY,
   MAX_INTAKE_PHOTO_ATTEMPTS,
+  cleanDetails,
   refuse,
 } from "./collection";
 import {
@@ -889,6 +890,23 @@ const matchStateFields = {
    */
   savedHomeId: v.optional(v.id("collectionContainers")),
   savedHomeName: v.optional(v.string()),
+  /**
+   * NEO-974 — a "Fits" save of more than one copy: `savedCopyId` and
+   * `savedQuantity` are the one copy in that binder, and these the line with
+   * the rest in the run's home, and that home's name (absent once deleted).
+   * All three absent on every other save.
+   */
+  savedRestCopyId: v.optional(v.id("collectionCopies")),
+  savedRestQuantity: v.optional(v.number()),
+  savedRestHomeName: v.optional(v.string()),
+  /**
+   * NEO-974 — a split save only: the one line the saved tile shows, opens and
+   * edits the photos of. The run home's line while it stands (it is the one
+   * that lists for sale), else the binder's.
+   */
+  savedPhotoCopyId: v.optional(v.id("collectionCopies")),
+  /** NEO-974 — a failed split row: the line still short of a photo. */
+  photoAskCopyId: v.optional(v.id("collectionCopies")),
   /** NEO-939 — the serial number the save puts on the copy; "" once cleared. */
   serialNumber: v.optional(v.string()),
   /** NEO-939 — "pending" while the pair is being read or checked, or waiting to be. */
@@ -928,26 +946,69 @@ const matchRowValidator = v.object({
 });
 
 /**
+ * NEO-974 — the copy lines a saved pair made, each with the sides its scans have
+ * landed on: the line `savedCopyId` names and, for a split "Fits" save, the run
+ * home's line.
+ */
+function savedLines(
+  row: Doc<"intakeMatches">,
+): Array<{ copyId: Id<"collectionCopies">; photoSidesAttached?: Array<"front" | "back"> }> {
+  if (!row.savedCopyId) return [];
+  return [
+    { copyId: row.savedCopyId, photoSidesAttached: row.photoSidesAttached },
+    ...(row.savedRestCopyId
+      ? [{ copyId: row.savedRestCopyId, photoSidesAttached: row.savedRestPhotoSides }]
+      : []),
+  ];
+}
+
+/** NEO-974 — the saved lines still in the collection, with their copies. */
+async function standingLines(ctx: Pick<QueryCtx, "db">, row: Doc<"intakeMatches">) {
+  const lines = [];
+  for (const line of savedLines(row)) {
+    const copy = await ctx.db.get(line.copyId);
+    if (copy) lines.push({ ...line, copy });
+  }
+  return lines;
+}
+
+/**
  * A row's photo state as its tile should say it. A failed attach stops asking
  * once there is nothing left to ask for: the copy left the collection (plain
  * Saved), or the collector made it up by hand (attached). With no Try again
  * left the tile asks for a photo, so any photo answers it; Try again asks for
  * both sides, and a side a scan landed on counts even if the collector has
- * since taken it off. Reads only for failed rows.
+ * since taken it off. NEO-974: a split save asks this of each line still in the
+ * collection, and names one still short. Reads only for failed rows.
  */
 async function photoStateOf(
   ctx: QueryCtx,
   row: Doc<"intakeMatches">,
-): Promise<Pick<Doc<"intakeMatches">, "photos" | "photoFailure"> & { photoCanRetry?: boolean }> {
+): Promise<
+  Pick<Doc<"intakeMatches">, "photos" | "photoFailure"> & {
+    photoCanRetry?: boolean;
+    photoAskCopyId?: Id<"collectionCopies">;
+  }
+> {
   const { photos, photoFailure } = row;
   if (photos !== "failed" || !row.savedCopyId) return { photos, photoFailure };
-  const copy = await ctx.db.get(row.savedCopyId);
-  if (!copy) return {};
-  const { front, back } = await photoUrlsOf(ctx, copy);
-  const landed = (side: "front" | "back") => row.photoSidesAttached?.includes(side);
+  const lines = await standingLines(ctx, row);
+  if (lines.length === 0) return {};
   const canRetry = canRetryIntakePhotos(row);
-  const madeUp = canRetry ? (front || landed("front")) && (back || landed("back")) : front || back;
-  return madeUp ? { photos: "attached" } : { photos, photoFailure, photoCanRetry: canRetry };
+  for (const line of lines) {
+    const { front, back } = await photoUrlsOf(ctx, line.copy);
+    const landed = (side: "front" | "back") => line.photoSidesAttached?.includes(side);
+    const madeUp = canRetry ? (front || landed("front")) && (back || landed("back")) : front || back;
+    if (!madeUp) {
+      return {
+        photos,
+        photoFailure,
+        photoCanRetry: canRetry,
+        ...(row.savedRestCopyId ? { photoAskCopyId: line.copyId } : {}),
+      };
+    }
+  }
+  return { photos: "attached" };
 }
 
 /** The run's match rows in scan order. */
@@ -1001,6 +1062,14 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
       minPriceCents: row.minPriceCents,
       ...(row.savedHomeId
         ? { savedHomeId: row.savedHomeId, savedHomeName: await savedHomeName(row.savedHomeId) }
+        : {}),
+      ...(row.savedRestCopyId
+        ? {
+            savedRestCopyId: row.savedRestCopyId,
+            savedRestQuantity: row.savedRestQuantity,
+            savedRestHomeName: row.savedRestHomeId ? await savedHomeName(row.savedRestHomeId) : undefined,
+            savedPhotoCopyId: (await ctx.db.get(row.savedRestCopyId)) ? row.savedRestCopyId : row.savedCopyId,
+          }
         : {}),
       serialNumber: row.serialNumber,
       checkState,
@@ -1339,9 +1408,9 @@ async function requireRunRow(
 
 /**
  * Save one reviewed pair: `quantity` new copies of its card go in the run's
- * home with the run's defaults, overridden by `details`, on a new line of their
- * own (NEO-427: they are the copies in these scans, so they never fold into an
- * identical line). The pair's scans follow in the background and the save never
+ * home (NEO-974: or are split with another binder, below) with the run's
+ * defaults, overridden by `details`, on a new line of their own (NEO-427: they
+ * are the copies in these scans, so they never fold into an identical line). The pair's scans follow in the background and the save never
  * waits on them; a failed attach leaves the saved copies as they are.
  *
  * Idempotent per pair: a second save of the same pair (a double click, a
@@ -1362,6 +1431,14 @@ async function requireRunRow(
  * gate never applies. NEO-931: the same holds for the run's own binder: only a
  * save into a box carries a price, whatever the run's defaults or `details` say. The row remembers where the card went
  * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
+ *
+ * NEO-974 — a "Fits" tap takes one copy only. With more than one to save, one
+ * goes in that binder and the rest go in the run's home, as a plain save of
+ * that many would put them (its own line, the run's defaults, the tile's and
+ * the run's price and the common-price gate when it is a box). The binder's
+ * copy settings don't change this. Both happen or neither: a refused box part
+ * throws, so nothing is written. `savedCopyId` is the binder's line and the
+ * `savedRest` fields the run home's; the pair's scans go on both.
  *
  * NEO-939 — the copy's scans are the pair's two sides as they stand now,
  * swapped or not, whatever the sync has got to.
@@ -1433,6 +1510,9 @@ export const saveIntakeMatch = mutation({
     // refuses more), whichever client counted.
     const serialNumber = args.serialNumber ?? row.serialNumber;
     const quantity = serialNumber?.trim() ? 1 : args.quantity;
+    // NEO-974: filed elsewhere, that binder takes one copy and the run's home the rest.
+    const binderQuantity = elsewhere ? 1 : quantity;
+    const restQuantity = quantity - binderQuantity;
 
     // A per-card field overrides the run's; one the card leaves out keeps it.
     // NEO-481: the price is, in order, the one passed in `details`, the
@@ -1440,26 +1520,22 @@ export const saveIntakeMatch = mutation({
     const overrides = Object.fromEntries(
       Object.entries(args.details ?? {}).filter(([, value]) => value !== undefined),
     );
-    // A tile's own price is a box run's only: a binder holds no cards for sale,
-    // so a row price left on a binder run's tile (one moved, or written before
-    // the run moved) is never applied.
     const home = await ctx.db.get(run.homeId);
-    const inBox = home?.kind === "box" && !elsewhere;
-    const rowPrice = row.minPriceCents !== undefined && inBox ? { minPriceCents: row.minPriceCents } : {};
-    const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
-    // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
-    if (!inBox) delete d.minPriceCents;
-    // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
-    // but it no longer stands in for the common price (it superseded NEO-481's
-    // allowance, which let a card in with a price of its own): `addOne` refuses
-    // a save into a box with no common price for the card's variant, before
-    // anything is written (`listingGate.ts`).
-    const { result, change } = await addOne(
-      ctx,
-      run.userId,
-      row.cardId,
-      {
-        quantity,
+    const defaultCondition = await defaultConditionOf(ctx, run.userId);
+    const gate = new ListingGate(ctx, run.userId);
+    const cardId = row.cardId;
+    const rowMinPriceCents = row.minPriceCents;
+    const detailsFor = (homeId: Id<"collectionContainers">, copies: number) => {
+      // A tile's own price is a box run's only: a binder holds no cards for sale,
+      // so a row price left on a binder run's tile (one moved, or written before
+      // the run moved) is never applied.
+      const inBox = homeId === run.homeId && home?.kind === "box";
+      const rowPrice = rowMinPriceCents !== undefined && inBox ? { minPriceCents: rowMinPriceCents } : {};
+      const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
+      // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
+      if (!inBox) delete d.minPriceCents;
+      return {
+        quantity: copies,
         condition: d.condition,
         grading: d.grading,
         costCents: d.costCents,
@@ -1468,14 +1544,25 @@ export const saveIntakeMatch = mutation({
         notes: d.notes,
         serialNumber,
         ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
-        homeId: targetId,
-      },
-      await defaultConditionOf(ctx, run.userId),
-      new ListingGate(ctx, run.userId),
-      { keepsOwnLine: true },
-    );
-    await applyCopyChanges(ctx, run.userId, [change]);
-    await cardAddedEvents(ctx, run.userId, [change], "intake");
+        homeId,
+      };
+    };
+    // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
+    // but it no longer stands in for the common price (it superseded NEO-481's
+    // allowance, which let a card in with a price of its own): `addOne` refuses
+    // a save into a box with no common price for the card's variant, and the
+    // throw undoes anything this save wrote before it (`listingGate.ts`).
+    const addLine = (homeId: Id<"collectionContainers">, copies: number) =>
+      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, { keepsOwnLine: true });
+    // NEO-974: a cert is one of a kind, and a split would hand it to two lines
+    // that each pass on their own. The whole count is checked first, as one
+    // line of it would be.
+    if (restQuantity > 0) cleanDetails(detailsFor(targetId, quantity), defaultCondition);
+    const { result, change } = await addLine(targetId, binderQuantity);
+    const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity) : null;
+    const changes = rest ? [change, rest.change] : [change];
+    await applyCopyChanges(ctx, run.userId, changes);
+    await cardAddedEvents(ctx, run.userId, changes, "intake");
 
     const now = Date.now();
     const unsure =
@@ -1483,9 +1570,16 @@ export const saveIntakeMatch = mutation({
       (row.versionBand === "checkThis" || (run.variantId !== undefined && row.versionBand !== undefined));
     await ctx.db.patch(row._id, {
       savedCopyId: result.copyId,
-      savedQuantity: quantity,
+      savedQuantity: binderQuantity,
       savedAt: now,
       ...(elsewhere ? { savedHomeId: targetId } : {}),
+      ...(rest
+        ? {
+            savedRestCopyId: rest.result.copyId,
+            savedRestQuantity: restQuantity,
+            savedRestHomeId: run.homeId,
+          }
+        : {}),
       photos: "pending",
       photoAttempt: 1,
       // NEO-939: the verdict is settled in this write, before the photos make
@@ -2031,6 +2125,13 @@ export const intakePhotoWork = internalQuery({
       frontIndex: v.number(),
       backIndex: v.number(),
       photoSidesAttached: v.optional(v.array(v.union(v.literal("front"), v.literal("back")))),
+      /** NEO-974 — a split save's run-home line, which takes the same scans. */
+      rest: v.optional(
+        v.object({
+          copyId: v.id("collectionCopies"),
+          photoSidesAttached: v.optional(v.array(v.union(v.literal("front"), v.literal("back")))),
+        }),
+      ),
       /**
        * NEO-481 — each side's current hand edit version, read when the attach
        * runs: an edit committed before the save is carried onto the line.
@@ -2058,6 +2159,9 @@ export const intakePhotoWork = internalQuery({
       frontIndex: row.frontIndex,
       backIndex: row.backIndex,
       photoSidesAttached: row.photoSidesAttached,
+      ...(row.savedRestCopyId
+        ? { rest: { copyId: row.savedRestCopyId, photoSidesAttached: row.savedRestPhotoSides } }
+        : {}),
       frontEditVersion: await editVersion(row.frontIndex),
       backEditVersion: await editVersion(row.backIndex),
     };
@@ -2084,17 +2188,37 @@ async function queueIntakePhotoAttach(
  * the side counts as failed.
  */
 export const recordIntakePhotoSide = internalMutation({
-  args: { matchId: v.id("intakeMatches"), side: v.union(v.literal("front"), v.literal("back")) },
+  args: {
+    matchId: v.id("intakeMatches"),
+    side: v.union(v.literal("front"), v.literal("back")),
+    /** NEO-974 — the line the scan landed on; left out, `savedCopyId`'s. */
+    copyId: v.optional(v.id("collectionCopies")),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.matchId);
     if (!row) return null;
-    if (!row.savedCopyId || !(await ctx.db.get(row.savedCopyId))) {
+    // NEO-974: a line this row didn't save records nothing.
+    if (args.copyId !== undefined && args.copyId !== row.savedCopyId && args.copyId !== row.savedRestCopyId) return null;
+    const onRest = args.copyId !== undefined && args.copyId === row.savedRestCopyId;
+    const copyId = onRest ? row.savedRestCopyId : row.savedCopyId;
+    if (!copyId || !(await ctx.db.get(copyId))) {
       refuse(COLLECTION_ERRORS.notFound, "That card left your collection, so its photos have nowhere to go.");
     }
-    const landed = row.photoSidesAttached ?? [];
-    if (!landed.includes(args.side)) await ctx.db.patch(row._id, { photoSidesAttached: [...landed, args.side] });
+    const field = onRest ? "savedRestPhotoSides" : "photoSidesAttached";
+    const landed = row[field] ?? [];
+    if (!landed.includes(args.side)) await ctx.db.patch(row._id, { [field]: [...landed, args.side] });
     return null;
+  },
+});
+
+/** NEO-974 — which of a saved pair's lines are still in the collection. */
+export const intakeStandingLines = internalQuery({
+  args: { matchId: v.id("intakeMatches") },
+  returns: v.array(v.id("collectionCopies")),
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.matchId);
+    return row ? (await standingLines(ctx, row)).map((line) => line.copyId) : [];
   },
 });
 
@@ -2170,7 +2294,8 @@ export const beginIntakePhotoRetry = internalMutation({
     if (tried >= MAX_INTAKE_PHOTO_ATTEMPTS) {
       refuse(COLLECTION_ERRORS.limit, `We've tried these scans ${tried} times. Add a photo from the card instead.`);
     }
-    if (!row.savedCopyId || !(await ctx.db.get(row.savedCopyId))) {
+    // NEO-974: one line of a split gone still leaves the other to try for.
+    if ((await standingLines(ctx, row)).length === 0) {
       refuse(COLLECTION_ERRORS.notFound, "That card left your collection, so its photos have nowhere to go.");
     }
     const attempt = tried + 1;

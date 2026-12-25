@@ -2469,6 +2469,370 @@ describe("NEO-925: saving into a smart binder (a Fits tap)", () => {
   });
 });
 
+describe("NEO-974: a Fits save of more than one takes one copy", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const binderOf = (w: W, name: string) =>
+    w.t.run((ctx) => ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name, lastUpdated: 0 }));
+  const allLines = (w: W) =>
+    w.t.run(async (ctx) =>
+      (await ctx.db.query("collectionCopies").collect()).map((c) => ({
+        _id: c._id,
+        homeId: c.homeId,
+        quantity: c.quantity,
+        minPriceCents: c.minPriceCents,
+        condition: c.condition,
+        costCents: c.costCents,
+        location: c.location,
+      })),
+    );
+  const rowOf = async (w: W) => {
+    const matchId = await matchOf(w, w.pairIds[0]);
+    return await w.t.run(async (ctx) => ctx.db.get(matchId));
+  };
+  const one = () => world([{ number: "1", players: ["Doc Gooden"] }]);
+  const file = (w: W, runId: Id<"intakeRuns">, homeId: Id<"collectionContainers">, quantity = 3, extra = {}) =>
+    w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity, homeId, ...extra });
+
+  afterEach(async () => {
+    for (const t of harnesses) await cancelScheduled(t as never);
+    vi.useRealTimers();
+  });
+
+  test("a box run: one copy in the binder with no price, the rest in the box as a Save would put them", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await w.t.run((ctx) => ctx.db.patch(runId, { defaults: { condition: "Near Mint", costCents: 10, location: "Shelf 2", minPriceCents: 500 } }));
+    await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: w.pairIds[0], priceCents: 300 });
+    const saved = await file(w, runId, doc);
+    const lines = await allLines(w);
+    expect(lines).toHaveLength(2);
+    const binderLine = lines.find((l) => l.homeId === doc)!;
+    const boxLine = lines.find((l) => l.homeId === w.boxId)!;
+    expect(saved).toEqual({ copyId: binderLine._id, alreadySaved: false });
+    expect(binderLine).toMatchObject({ quantity: 1, condition: "Near Mint", costCents: 10, location: "Shelf 2" });
+    expect(binderLine.minPriceCents).toBeUndefined();
+    expect(boxLine).toMatchObject({ quantity: 2, minPriceCents: 300, condition: "Near Mint", costCents: 10, location: "Shelf 2" });
+    const row = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(row).toMatchObject({
+      savedCopyId: binderLine._id,
+      savedQuantity: 1,
+      savedHomeId: doc,
+      savedHomeName: "Doc",
+      savedRestCopyId: boxLine._id,
+      savedRestQuantity: 2,
+      savedRestHomeName: "For sale",
+    });
+    expect((await rowOf(w))?.savedRestHomeId).toBe(w.boxId);
+
+    // Idempotent: a second tap adds nothing to either home.
+    await expect(file(w, runId, doc)).resolves.toEqual({ copyId: binderLine._id, alreadySaved: true });
+    await expect(
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 3 }),
+    ).resolves.toEqual({ copyId: binderLine._id, alreadySaved: true });
+    expect(await allLines(w)).toEqual(lines);
+  });
+
+  test("the box's share takes the run's Min price when the card has none of its own", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await w.t.run((ctx) => ctx.db.patch(runId, { defaults: { minPriceCents: 500 } }));
+    await file(w, runId, doc, 2);
+    const lines = await allLines(w);
+    expect(lines.find((l) => l.homeId === doc)?.minPriceCents).toBeUndefined();
+    expect(lines.find((l) => l.homeId === w.boxId)).toMatchObject({ quantity: 1, minPriceCents: 500 });
+  });
+
+  test("a binder run: one copy in the other binder, the rest in the run's, no price on either", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.boxId, { kind: "binder" });
+      await ctx.db.patch(runId, { defaults: { minPriceCents: 500 } });
+    });
+    await unpriced(w);
+    const doc = await binderOf(w, "Doc");
+    await file(w, runId, doc);
+    const lines = await allLines(w);
+    expect(lines.map((l) => [l.homeId, l.quantity, l.minPriceCents])).toEqual(
+      expect.arrayContaining([
+        [doc, 1, undefined],
+        [w.boxId, 2, undefined],
+      ]),
+    );
+    expect(lines).toHaveLength(2);
+    expect((await byPair(w, runId)).get(w.pairIds[0])).toMatchObject({ savedQuantity: 1, savedRestQuantity: 2 });
+  });
+
+  test("a cert is one of a kind: a split is refused as one line of it would be, and nothing is saved", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    const details = { grading: { grader: "PSA" as const, grade: "10", cert: "12345678" } };
+    for (const quantity of [2, 3]) {
+      await expect(file(w, runId, doc, quantity, { details })).rejects.toThrow(
+        "A card with a cert or serial number is one of a kind, so its quantity is 1.",
+      );
+    }
+    expect(await allLines(w)).toEqual([]);
+    expect((await rowOf(w))?.savedAt ?? null).toBeNull();
+    expect(enqueued()).not.toHaveBeenCalled();
+    // One copy of it still files.
+    await file(w, runId, doc, 1, { details });
+    expect((await allLines(w)).map((l) => [l.homeId, l.quantity])).toEqual([[doc, 1]]);
+  });
+
+  test("a price passed with the save goes on the box's line and not the binder's", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await file(w, runId, doc, 3, { details: { minPriceCents: 700 } });
+    const lines = await allLines(w);
+    expect(lines).toHaveLength(2);
+    expect(lines.find((l) => l.homeId === w.boxId)?.minPriceCents).toBe(700);
+    expect(lines.find((l) => l.homeId === doc)?.minPriceCents).toBeUndefined();
+  });
+
+  describe("what a split save sets going", () => {
+    const counted = (w: W, id: Id<"collectionContainers">) =>
+      w.t.run((ctx) => ctx.db.patch(id, { count: { copies: 0, lines: 0 } }));
+    /** Main with a kept tally, so the tally and counts move by the save's changes and are never recounted. */
+    const mainOf = (w: W) =>
+      w.t.run((ctx) =>
+        ctx.db.insert("collectionContainers", {
+          ownerId: ME.subject,
+          kind: "binder",
+          system: "main",
+          name: "Main",
+          lastUpdated: 0,
+          tally: { copies: 0, lines: 0, cards: 0 },
+          tallyScope: "collection",
+          count: { copies: 0, lines: 0 },
+        }),
+      );
+    const get = (w: W, id: Id<"collectionContainers">) => w.t.run((ctx) => ctx.db.get(id));
+    const queued = (w: W) =>
+      w.t.run(async (ctx) => (await ctx.db.query("listingOutbox").collect()).map((r) => [r.cardId, r.platform, r.seq]));
+
+    beforeEach(usageEventEnvOn);
+    afterEach(usageEventEnvOff);
+
+    test("a box run: each side's card_added, both homes' counts, and the box copies queued to list, once", async () => {
+      const w = await one();
+      const runId = await startRun(w, w.fx.baseId);
+      const doc = await binderOf(w, "Doc");
+      await counted(w, doc);
+      await counted(w, w.boxId);
+      const main = await mainOf(w);
+      await w.t.run((ctx) =>
+        ctx.db.insert("marketplaceListingStates", {
+          ownerId: ME.subject,
+          platform: "bsc",
+          listingStartedAt: 1,
+          lastUpdated: 0,
+        }),
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      await file(w, runId, doc);
+      const after = async () => {
+        const sent = await scheduledUsageEvents(w.t, "card_added");
+        expect(sent.map((e) => [e.properties?.side, e.properties?.copies]).sort()).toEqual([
+          ["collection", 1],
+          ["inventory", 2],
+        ]);
+        expect((await get(w, w.boxId))?.count).toEqual({ copies: 2, lines: 1 });
+        expect((await get(w, doc))?.count).toEqual({ copies: 1, lines: 1 });
+        expect((await get(w, main))?.tally).toEqual({ copies: 1, lines: 1, cards: 1 });
+        expect(await queued(w)).toEqual([[w.fx.gooden1, "bsc", 1]]);
+      };
+      await after();
+      await file(w, runId, doc);
+      await after();
+    });
+
+    test("a binder run: the collection tally rises by every copy and both lines, once", async () => {
+      const w = await one();
+      const runId = await startRun(w, w.fx.baseId);
+      await w.t.run((ctx) => ctx.db.patch(w.boxId, { kind: "binder" }));
+      const doc = await binderOf(w, "Doc");
+      await counted(w, doc);
+      await counted(w, w.boxId);
+      const main = await mainOf(w);
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      await file(w, runId, doc);
+      await file(w, runId, doc);
+      expect((await get(w, main))?.tally).toEqual({ copies: 3, lines: 2, cards: 1 });
+      expect((await get(w, w.boxId))?.count).toEqual({ copies: 2, lines: 1 });
+      expect((await get(w, doc))?.count).toEqual({ copies: 1, lines: 1 });
+      const sent = await scheduledUsageEvents(w.t, "card_added");
+      expect(sent.map((e) => [e.properties?.side, e.properties?.copies])).toEqual([["collection", 3]]);
+      expect(await queued(w)).toEqual([]);
+    });
+  });
+
+  test("one copy is as before: all of it in the binder, no second line", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await unpriced(w);
+    await file(w, runId, doc, 1);
+    expect((await allLines(w)).map((l) => [l.homeId, l.quantity])).toEqual([[doc, 1]]);
+    const row = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(row.savedRestCopyId).toBeUndefined();
+    expect(row.savedRestQuantity).toBeUndefined();
+    expect(row.savedPhotoCopyId).toBeUndefined();
+  });
+
+  test("a serial number is one copy, so nothing is split off", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await file(w, runId, doc, 3, { serialNumber: "12/99" });
+    expect((await allLines(w)).map((l) => [l.homeId, l.quantity])).toEqual([[doc, 1]]);
+    expect((await rowOf(w))?.savedRestCopyId).toBeUndefined();
+  });
+
+  test("the box's share refused for a common price saves nothing at all", async () => {
+    const w = await one();
+    const runId = await startRun(w, w.fx.baseId);
+    const doc = await binderOf(w, "Doc");
+    await unpriced(w);
+    await expect(file(w, runId, doc)).rejects.toThrow(COMMON_PRICE_ERROR);
+    expect(await allLines(w)).toEqual([]);
+    const row = await rowOf(w);
+    expect(row?.savedAt ?? null).toBeNull();
+    expect(row?.savedCopyId ?? null).toBeNull();
+    expect(row?.savedRestCopyId ?? null).toBeNull();
+    expect(row?.photos ?? null).toBeNull();
+    expect(enqueued()).not.toHaveBeenCalled();
+    expect((await w.t.run((ctx) => ctx.db.get(runId)))?.homeId).toBe(w.boxId);
+  });
+
+  describe("its two lines and their photos", () => {
+    async function split(w: W) {
+      const runId = await startRun(w, w.fx.baseId);
+      const doc = await binderOf(w, "Doc");
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      const { copyId } = await file(w, runId, doc);
+      const matchId = await matchOf(w, w.pairIds[0]);
+      const restId = (await w.t.run((ctx) => ctx.db.get(matchId)))!.savedRestCopyId!;
+      return { runId, doc, matchId, binderId: copyId, restId };
+    }
+    const lineOf = (w: W, copyId: Id<"collectionCopies">) => w.t.run((ctx) => lineAwaitingScans(ctx, copyId));
+    const tile = async (w: W, runId: Id<"intakeRuns">) => (await byPair(w, runId)).get(w.pairIds[0])!;
+    const live = (w: W, copyId: Id<"collectionCopies">, side: "front" | "back") =>
+      w.t.run(async (ctx) => {
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId: ME.subject,
+          copyId,
+          side,
+          token: `${side}${copyId}`.padEnd(32, "0").slice(0, 32),
+          contentType: "image/jpeg",
+          imageBytes: 1,
+          thumbBytes: 1,
+          status: "live",
+          since: 0,
+        });
+        await ctx.db.patch(copyId, { hasPhotos: true });
+      });
+    const fail = (w: W, matchId: Id<"intakeMatches">, photoFailure: "scanGone" | "error") =>
+      w.t.mutation(internal.intakeRuns.recordIntakePhotos, { matchId, photos: "failed", photoFailure });
+
+    test("one attach is queued for the pair, its work naming both lines", async () => {
+      const w = await one();
+      const { matchId, binderId, restId } = await split(w);
+      expect(enqueued()).toHaveBeenCalledTimes(1);
+      expect(await w.t.query(internal.intakeRuns.intakePhotoWork, { matchId })).toMatchObject({
+        copyId: binderId,
+        rest: { copyId: restId },
+      });
+    });
+
+    test("neither line folds while the photos are due, and both do once they're in", async () => {
+      const w = await one();
+      const { matchId, binderId, restId } = await split(w);
+      expect(await lineOf(w, binderId)).toBe(true);
+      expect(await lineOf(w, restId)).toBe(true);
+      await fail(w, matchId, "error");
+      expect(await lineOf(w, restId)).toBe(true);
+      await w.t.mutation(internal.intakeRuns.recordIntakePhotos, { matchId, photos: "attached" });
+      expect(await lineOf(w, binderId)).toBe(false);
+      expect(await lineOf(w, restId)).toBe(false);
+    });
+
+    test("the tile's one line is the run home's while it stands, else the binder's", async () => {
+      const w = await one();
+      const { runId, binderId, restId } = await split(w);
+      expect((await tile(w, runId)).savedPhotoCopyId).toBe(restId);
+      await w.t.run((ctx) => ctx.db.delete(binderId));
+      expect((await tile(w, runId)).savedPhotoCopyId).toBe(restId);
+    });
+
+    test("the run home's line removed leaves the binder's as the tile's one line", async () => {
+      const w = await one();
+      const { runId, binderId, restId } = await split(w);
+      await w.t.run((ctx) => ctx.db.delete(restId));
+      expect((await tile(w, runId)).savedPhotoCopyId).toBe(binderId);
+    });
+
+    test("a side landed on a line this save didn't make records nothing", async () => {
+      const w = await one();
+      const { matchId, doc } = await split(w);
+      const other = await w.t.run((ctx) =>
+        ctx.db.insert("collectionCopies", {
+          ownerId: ME.subject,
+          cardId: w.fx.gooden1,
+          homeId: doc,
+          quantity: 1,
+          lastUpdated: 0,
+        }),
+      );
+      await w.t.mutation(internal.intakeRuns.recordIntakePhotoSide, { matchId, side: "front", copyId: other });
+      const row = await rowOf(w);
+      expect(row?.photoSidesAttached).toBeUndefined();
+      expect(row?.savedRestPhotoSides).toBeUndefined();
+    });
+
+    test("each line records the sides landed on it", async () => {
+      const w = await one();
+      const { matchId, restId, binderId } = await split(w);
+      await w.t.mutation(internal.intakeRuns.recordIntakePhotoSide, { matchId, side: "front", copyId: restId });
+      await w.t.mutation(internal.intakeRuns.recordIntakePhotoSide, { matchId, side: "back", copyId: binderId });
+      const row = await rowOf(w);
+      expect(row?.savedRestPhotoSides).toEqual(["front"]);
+      expect(row?.photoSidesAttached).toEqual(["back"]);
+    });
+
+    test("a failed tile asks until each line has a photo, and names the one still short", async () => {
+      const w = await one();
+      const { runId, matchId, binderId, restId } = await split(w);
+      await fail(w, matchId, "scanGone");
+      expect(await tile(w, runId)).toMatchObject({ photos: "failed", photoAskCopyId: binderId });
+      await live(w, binderId, "front");
+      expect(await tile(w, runId)).toMatchObject({ photos: "failed", photoAskCopyId: restId });
+      await live(w, restId, "front");
+      expect((await tile(w, runId)).photos).toBe("attached");
+    });
+
+    test("one line removed leaves the other to answer for, and Try again still runs", async () => {
+      const w = await one();
+      const { runId, matchId, binderId, restId } = await split(w);
+      await fail(w, matchId, "error");
+      await w.t.run((ctx) => ctx.db.delete(binderId));
+      expect(await tile(w, runId)).toMatchObject({ photos: "failed", photoAskCopyId: restId });
+      await w.t.mutation(internal.intakeRuns.beginIntakePhotoRetry, { matchId, ownerId: ME.subject });
+      expect((await tile(w, runId)).photos).toBe("pending");
+      await fail(w, matchId, "error");
+      await w.t.run((ctx) => ctx.db.delete(restId));
+      expect((await tile(w, runId)).photos).toBeUndefined();
+      await expect(
+        w.t.mutation(internal.intakeRuns.beginIntakePhotoRetry, { matchId, ownerId: ME.subject }),
+      ).rejects.toThrow(/left your collection/);
+    });
+  });
+});
+
 describe("NEO-939 — a pick wider than one checklist", () => {
   beforeEach(() => vi.stubEnv("INTAKE_WIDE_PICKS_ENABLED", "true"));
   afterEach(() => vi.unstubAllEnvs());

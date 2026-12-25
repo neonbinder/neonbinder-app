@@ -192,6 +192,10 @@ async function pairOfScan(
  * The intake pair that saved the copy. A line put back by an Undo is a new row
  * the pair does not name, so a scan's photo leads back to it through the job
  * and entry it was made from.
+ *
+ * NEO-974 — a split save puts one pair's scans on two lines. One scan is one
+ * reference: `savedCopyId`'s line holds it, so while that line stands the run
+ * home's line (or one Undo put back) is given no pair.
  */
 async function intakeOf(
   ctx: Pick<QueryCtx, "db">,
@@ -203,7 +207,13 @@ async function intakeOf(
     .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copy._id))
     .first();
   if (saved) return saved;
-  return front.scan ? await pairOfScan(ctx, copy.ownerId, front.scan) : null;
+  const pair =
+    (await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copy._id))
+      .first()) ?? (front.scan ? await pairOfScan(ctx, copy.ownerId, front.scan) : null);
+  if (pair?.savedRestCopyId && pair.savedCopyId && (await ctx.db.get(pair.savedCopyId))) return null;
+  return pair;
 }
 
 /** Whether a front photo is the pair's own front scan, or an edit of it (an edit keeps `scan`). */

@@ -150,6 +150,9 @@ jobs:
               - '.github/scripts/redact-cli.mjs'
               # NEO-628: the install every web job (lint, typecheck, unit) runs.
               - '.github/actions/web-deps/**'
+              # NEO-972: the MCP serves this skill from a generated module; a
+              # web unit test fails when an edit here was not rebuilt.
+              - '.claude/skills/neonbinder-set-builder/**'
             browser:
               - 'services/browser/**'
               # NEO-552: browser's bsc-fake-identity-contract test loads these two
