@@ -384,9 +384,14 @@ test(
       await expect(waitingForNewRun).toBeVisible();
       await expect(tryAgain).toHaveCount(0);
       await expect(doneButton).toBeVisible();
+      // Main's run brings its own set's checklist, with no set picked since the load. The page
+      // then has only the run to name it by, which is the variant alone ("Checklist, Base").
+      const runChecklist = page.getByRole("region", { name: /^Checklist, (2024 Topps Chrome )?Base$/ });
+      const runShow = runChecklist.getByRole("radiogroup", { name: "Show" });
+      await expect(runChecklist.getByText(/^In Main: Have \d+ of \d+/)).toBeVisible();
       // Axe on the narrowed list again: Main holds none of the set.
-      await show.getByRole("radio", { name: "Haves", exact: true }).click();
-      await expect(details).toHaveCount(0);
+      await runShow.getByRole("radio", { name: "Haves", exact: true }).click();
+      await expect(runChecklist.getByRole("button", { name: `Details for ${short}`, exact: true })).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards, a drop refused on a binder run while photos wait for a box" });
 
       // New run: the box is still picked, and the two photos are still its, waiting for a set.
@@ -416,10 +421,10 @@ test(
       await expect(runClosedNote).toBeVisible();
       await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
-      await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
+      await expect(runChecklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
       // The list narrowed again, as above.
-      await show.getByRole("radio", { name: "In stock", exact: true }).click();
-      await expect(quantityList(checklist).getByRole("listitem")).toHaveCount(0);
+      await runShow.getByRole("radio", { name: "In stock", exact: true }).click();
+      await expect(quantityList(runChecklist).getByRole("listitem")).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards, a box run opened from Recent runs" });
 
       // --- Clean up (R7) ----------------------------------------------------------------------
