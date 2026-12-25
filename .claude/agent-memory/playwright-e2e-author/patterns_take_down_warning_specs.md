@@ -18,3 +18,13 @@ metadata:
 **Axe cannot measure a ConfirmDialog's description.** Its contrast comes back `incomplete` ("partially overlaps other elements"), never a violation, in light and dark, so a contrast plant on that line stays green. Plant on the title, which axe does measure.
 
 **About a dozen plants of the eBay listing spec within an hour spend the account's Add cards runs** ("You've started a lot of runs just now."), and the next plain run reds at the photo drop. `e2e-run.mjs seed` clears it: reseed before the final unplanted runs.
+
+**Prove "nothing was saved" with a silent-save plant**: in `writeWithTakeDown`, send the write with `takeDown` on a no and still throw `TakeDownDeclined`. The form looks untouched, so only the read-back assertions (chip still "on", old minimum after a reload, slab still up after a whole Sync) go red. A plant that just drops the refusal reds earlier, at the dialog.
+
+**A sale nobody confirms** is easiest as an in-person sale: `printPriceStickers` from the line, `scanSticker` + Paid cash as the buyer, Confirm on Sales. It starts the drain itself, so press no Sync. One sticker stands for every raw copy of the card and asks the HIGHEST price, common price included: keep the common price under the copy's own.
+
+**After any eBay plant red, the next run's baseline is wrong** ("Listed now" keeps "2 listed" after a disconnect; only a finished run moves it). Run plants with `PW_FAILURE_RESET=1`, after a `seed`.
+
+**Leave a page only once its save has answered.** Cancel then `page.reload()` passed on a silent save: the reload dropped the write on its way. Wait for the button to read "Save settings" again (it says "Saving…" while busy), then reload.
+
+**A long-lived Vite can keep serving a client plant after the tool restored the file** (seen 2026-12-25: `git diff` clean, `curl :<port>/lib/...ts` still planted, so the next plant and the next plain run were both contaminated). After a batch of client plants, `touch` the planted files and curl one of them for the planted text before any unplanted run.

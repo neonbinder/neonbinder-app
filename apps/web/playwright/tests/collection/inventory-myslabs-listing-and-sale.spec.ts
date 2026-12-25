@@ -136,7 +136,9 @@
 //      should warn the user that it will get taken down and if they say yes
 //      then we take the listing down"): Save settings is answered by "Take this
 //      off MySlabs?", which says one listing is priced under $15.00 and comes
-//      down on the next sync, with the keyboard on Cancel. "Yes, take it down"
+//      down on the next sync, with the keyboard on Cancel. Cancel saves nothing:
+//      after a reload the minimum is $10, and after a Sync the set reads "Synced,
+//      1 listed" and B's slab is the one it was. Asked again, "Yes, take it down"
 //      saves the minimum, re-queues the box and runs MySlabs' sync; walked to
 //      rest, the set reads "Synced, 0 listed" (B's slab came down, A's sold
 //      slab is not live, and C is held), the fake no longer holds B's slab, and
@@ -178,7 +180,8 @@
 // another marketplace, a paid order that stays in Out the Door (or on the Pick List) after its last
 // line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
 // common price, say), a new minimum offer percent that re-sends no live slab,
-// a minimum raised over a live slab's price without the warning, a warned slab
+// a minimum raised over a live slab's price without the warning, a Cancel there that
+// saves the minimum or takes the slab down, a warned slab
 // still up after the yes and a sync, a slab that does not go up again once the
 // minimum is back, a card under the minimum shown on Sync status (a line, a link or an error on
 // the set), a card with no price of its own listed on MySlabs (at the $20
@@ -248,13 +251,22 @@ import {
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectDashboardLoaded } from "../../support/dashboard";
 import { MYSLABS_PATH, myslabsFault, type FakeSlab } from "../../support/myslabsFake";
+import {
+  MYSLABS_CONNECTED,
+  MYSLABS_CREDENTIALS,
+  MYSLABS_NOT_HOOKED_UP,
+  MYSLABS_PAUSED_LINE,
+  MYSLABS_TEST_MODE_LINE,
+  disconnectMyslabs,
+  myslabsCredentials,
+  saveMyslabsSettings,
+} from "../../support/myslabs-credentials";
 import { pickList, pickRow, pulledToggle, seen } from "../../support/pick-list";
 import { customSport, escapeRe } from "../../support/set-builder";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, printOrderSticker } from "../labels/order-sticker";
 
 const MYSLABS = "MySlabs";
-const CREDENTIALS = "/profile/credentials?platform=myslabs";
 const YEAR = "2026";
 const MANUFACTURER = "Topps";
 const INSERT = "Slabs";
@@ -273,15 +285,8 @@ const RAISED_OFFER_CENTS = 900;
 /** NEO-810: a UPS number's shape (1Z + 16): NB guesses UPS from it (lib/shipping/carrier-links.ts); MySlabs names no carrier. */
 const UPS_TRACKING = "1Z999AA10123456784";
 
-/** The words the screens say (lib/marketplace/listing-copy.ts, MySlabsPanel). */
-const TEST_MODE_LINE = "Test mode: this NeonBinder talks to a stand-in MySlabs, so nothing lists for real.";
-const NOT_HOOKED_UP = "MySlabs isn't hooked up on this NeonBinder yet.";
-const PAUSED_LINE = "MySlabs is on a break. Your changes wait here and go up when it's back.";
-const CONNECTED = "Rockin' on MySlabs.";
-const SETTINGS_SAVED = "Saved. These apply to every slab NeonBinder makes.";
 /** NEO-973: what the warning says when the new minimum prices one live slab out (`minimumTakeDownMessage`, convex/lib/listingTakeDown.ts). */
 const MINIMUM_TAKES_ONE_DOWN = `1 MySlabs listing is priced under $${RAISED_MINIMUM}.00. It comes down on the next sync.`;
-const DISCONNECTED = "Disconnected from MySlabs. Every slab NeonBinder put up there is down.";
 /**
  * NEO-762: a refused card's error on Sync status, problemCopy("myslabs").rejected
  * then "Reason: " and the stored detail: MySlabs' own line, read by NB's adapter
@@ -332,40 +337,6 @@ const written: {
 /** The key that leaves a quantity field: Tab on a desktop, Enter on a phone. */
 const leaveKey = (isMobile: boolean) => (isMobile ? "Enter" : "Tab");
 
-/** Profile -> Credentials -> MySlabs, scoped to the tab panel. */
-function credentialsOf(page: Page) {
-  const panel = page.getByRole("tabpanel");
-  return {
-    panel,
-    heading: panel.getByRole("heading", { level: 2, name: MYSLABS, exact: true }),
-    minimum: panel.getByRole("textbox", { name: "Minimum price ($)", exact: true }),
-    minimumOffer: panel.getByRole("textbox", { name: "Minimum offer (%)", exact: true }),
-    saveSettings: panel.getByRole("button", { name: "Save settings", exact: true }),
-    disconnect: panel.getByRole("button", { name: "Disconnect MySlabs", exact: true }),
-    said: (text: string) => panel.getByRole("status").filter({ hasText: text }),
-  };
-}
-
-/** Saves the MySlabs minimum price and minimum offer (Profile -> Credentials -> MySlabs must be open, connected). */
-async function saveSettings(page: Page, to: { minimum: string; offerPercent: string }): Promise<void> {
-  const c = credentialsOf(page);
-  await c.minimum.fill(to.minimum);
-  await c.minimumOffer.fill(to.offerPercent);
-  await c.saveSettings.click();
-  await expect(c.said(SETTINGS_SAVED)).toBeVisible();
-  await expect(c.minimum).toHaveValue(to.minimum);
-  await expect(c.minimumOffer).toHaveValue(to.offerPercent);
-}
-
-/** Disconnect MySlabs through its confirm (Profile -> Credentials -> MySlabs must be open, connected). */
-async function disconnectMyslabs(page: Page): Promise<void> {
-  const c = credentialsOf(page);
-  await c.disconnect.click();
-  await page.getByRole("dialog", { name: "Disconnect MySlabs?" }).getByRole("button", { name: "Yes, disconnect", exact: true }).click();
-  await expect(c.said(DISCONNECTED)).toBeVisible();
-  await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
-}
-
 /**
  * NEO-759: Admin -> Sync Status for this worker's collector, opened on a SECOND
  * page so the seller's page keeps its place. The seller's tab no longer draws a
@@ -405,15 +376,14 @@ async function restoreAccount(context: BrowserContext): Promise<void> {
       await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, written.setLabel as string, MYSLABS)));
     }
-    await clean.goto(CREDENTIALS);
-    const c = credentialsOf(clean);
+    await clean.goto(MYSLABS_CREDENTIALS);
+    const c = myslabsCredentials(clean);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     // The connect may have been refused: then there is nothing to undo.
-    const keyField = c.panel.getByRole("textbox", { name: "MySlabs key", exact: true });
-    await expect(c.disconnect.or(keyField).first()).toBeVisible();
+    await expect(c.disconnect.or(c.keyField).first()).toBeVisible();
     if (!(await c.disconnect.isVisible())) return;
     if (written.minimumRaised || written.offerRaised) {
-      await saveSettings(clean, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+      await saveMyslabsSettings(clean, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     }
     await disconnectMyslabs(clean);
   } finally {
@@ -445,31 +415,31 @@ test(
     const tabs = inventoryTabs(page);
     const boxes = page.getByRole("list", { name: "Your boxes" });
     const boxSpine = (cards: number) => boxes.getByRole("button", { name: `${boxName}, box, ${cardsWord(cards)} for sale`, exact: true });
-    const c = credentialsOf(page);
+    const c = myslabsCredentials(page);
 
     // --- 0. Profile -> Credentials -> MySlabs: wired, the stand-in, not connected ------------------
-    await signIn(CREDENTIALS);
+    await signIn(MYSLABS_CREDENTIALS);
     await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.heading).toBeVisible();
     await expect(c.panel.getByText(/^Checking your MySlabs connection/)).toHaveCount(0);
     await expect(
-      c.panel.getByText(NOT_HOOKED_UP, { exact: true }),
+      c.panel.getByText(MYSLABS_NOT_HOOKED_UP, { exact: true }),
       "MySlabs is not wired on this deployment: set MYSLABS_ENVIRONMENT=fake (with TESTING_RESET_SECRET and the fake BSC target)",
     ).toHaveCount(0);
     if (env.PAUSED_PLATFORMS.split(",").map((s) => s.trim()).includes("myslabs")) {
       // Paused: nothing connects, lists or sells (R2: a hard end).
-      await expect(c.panel.getByText(PAUSED_LINE, { exact: true })).toBeVisible();
-      await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toHaveCount(0);
+      await expect(c.panel.getByText(MYSLABS_PAUSED_LINE, { exact: true })).toBeVisible();
+      await expect(c.keyField).toHaveCount(0);
       await expectAccessible(page, { label: "Profile, MySlabs on a break" });
       return;
     }
     // The safety assert: this deployment talks to the stand-in MySlabs, never the real thing.
     await expect(
-      c.panel.getByText(TEST_MODE_LINE, { exact: true }),
+      c.panel.getByText(MYSLABS_TEST_MODE_LINE, { exact: true }),
       "the MySlabs listing spec lists cards; it runs only on a deployment wired to the fake MySlabs (MYSLABS_ENVIRONMENT=fake)",
     ).toBeVisible();
-    await expect(c.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
-    await expect(c.panel.getByRole("textbox", { name: "MySlabs key", exact: true })).toBeVisible();
+    await expect(c.panel.getByText(MYSLABS_CONNECTED, { exact: true })).toHaveCount(0);
+    await expect(c.keyField).toBeVisible();
 
     // --- 0b. A name the admin screen can show: the label of "this worker's collector" ---------------
     // Step 4c reads its run on Admin -> Sync Status, which names a collector by display name, else
@@ -500,9 +470,9 @@ test(
     // Recorded BEFORE the hop: it may connect and still fail on the way back.
     written.connected = true;
     await myslabsFake.connect();
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(c.panel.getByText(CONNECTED, { exact: true })).toBeVisible();
+    await expect(c.panel.getByText(MYSLABS_CONNECTED, { exact: true })).toBeVisible();
     // The minimum this spec's prices are set against, and the minimum offer: the defaults.
     await expect(c.minimum).toHaveValue(DEFAULT_MINIMUM);
     await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
@@ -866,11 +836,11 @@ test(
     // changes what both live slabs carry. The save re-queues the listed boxes and runs MySlabs' sync by
     // itself (as step 6's does); its run updates both slabs: on Admin, a done "Set prices" (a live slab's
     // update, which step 4b's run never had: it only went live), then "2 listed, 2 updated" on the set's row.
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.minimumOffer).toHaveValue(DEFAULT_OFFER_PERCENT);
     written.offerRaised = true;
-    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
+    await saveMyslabsSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: RAISED_OFFER_PERCENT });
     await page.goto("/inventory?tab=sync");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(tab.drawn).toBeVisible();
@@ -903,10 +873,10 @@ test(
     // live slabs, so A's PUT goes through beside B's refusal.
     expect(cardIdB, "card B's id, read off the address bar while its drawer was open").toMatch(/^[A-Za-z0-9_]+$/);
     await myslabsFake.setFaults([myslabsFault.refusal(MYSLABS_PATH.slab, { method: "PUT", cardId: cardIdB })]);
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.minimumOffer).toHaveValue(RAISED_OFFER_PERCENT);
-    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    await saveMyslabsSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     written.offerRaised = false;
     await page.goto("/inventory?tab=sync");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
@@ -1084,7 +1054,7 @@ test(
     await expect(boxList.getByRole("textbox")).toHaveCount(3);
     await stock(short.c, undefined, { ownPrice: false });
 
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     written.minimumRaised = true;
     // The minimum offer stays at the 70% step 4d saved: only the minimum moves.
@@ -1099,9 +1069,34 @@ test(
     // The keyboard starts on the button that changes nothing.
     await expect(warning.cancel).toBeFocused();
     await expectAccessible(page, { within: warning.dialog, label: "Profile, a raised MySlabs minimum takes a live slab down" });
+    // Cancel first: nothing is saved. A fresh load reads the old minimum, and a whole Sync later (it takes
+    // card C's queued copy, held for its price) card B's slab is still up.
+    await warning.cancel.click();
+    await expect(warning.dialog).toBeHidden();
+    // No save is out ("Save settings", not "Saving…"): read before the reload, which would drop one on its
+    // way and hide it. What was typed stays, and nothing says it was saved.
+    await expect(c.saveSettings).toBeVisible();
+    await expect(c.minimum).toHaveValue(RAISED_MINIMUM);
+    await expect(c.settingsSaved).toHaveCount(0);
+    await page.reload();
+    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimum).toHaveValue(DEFAULT_MINIMUM);
+    const declinedRun = await syncAgain();
+    await expect(declinedRun.listed(1)).toBeVisible();
+    expect(
+      slabsFor(await myslabsFake.slabs(), players.b).map((s) => `${s.id} ${s.status}`),
+      "after a Cancel and a Sync, card B's slab is still up",
+    ).toEqual([`${slabB.id} ON_SALE`]);
+    // The same change again, and yes.
+    await page.goto(MYSLABS_CREDENTIALS);
+    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(c.minimum).toHaveValue(DEFAULT_MINIMUM);
+    await c.minimum.fill(RAISED_MINIMUM);
+    await c.saveSettings.click();
+    await expect(warning.dialog).toBeVisible();
     await warning.yes.click();
     await expect(warning.dialog).toBeHidden();
-    await expect(c.said(SETTINGS_SAVED)).toBeVisible();
+    await expect(c.settingsSaved).toBeVisible();
     await expect(c.minimum).toHaveValue(RAISED_MINIMUM);
     // The save re-queues the listed boxes and runs MySlabs' sync by itself: B's
     // copy is queued by the save, so its run is walked to rest on that evidence
@@ -1156,11 +1151,11 @@ test(
     await expect(setOnDash).toHaveCount(0);
 
     // --- 7. The minimum back: card B lists again. Then the tidy-up: the copies, the box, MySlabs ------------
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await expect(c.minimum).toHaveValue(RAISED_MINIMUM);
-    // A lower minimum takes nothing down, so it saves with no warning (`saveSettings` reads the saved line).
-    await saveSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
+    // A lower minimum takes nothing down, so it saves with no warning (`saveMyslabsSettings` reads the saved line).
+    await saveMyslabsSettings(page, { minimum: DEFAULT_MINIMUM, offerPercent: DEFAULT_OFFER_PERCENT });
     written.minimumRaised = false;
     written.offerRaised = false;
     // NEO-973: B's $12 is over the minimum again, so the save's own sync puts it back up. Walked to rest, so no
@@ -1217,10 +1212,10 @@ test(
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRe(boxName)},`) })).toHaveCount(0);
 
     // Disconnect takes card B's slab down and leaves the account not connected.
-    await page.goto(CREDENTIALS);
+    await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await disconnectMyslabs(page);
     written.disconnected = true;
-    await expect(c.panel.getByText(CONNECTED, { exact: true })).toHaveCount(0);
+    await expect(c.panel.getByText(MYSLABS_CONNECTED, { exact: true })).toHaveCount(0);
   },
 );

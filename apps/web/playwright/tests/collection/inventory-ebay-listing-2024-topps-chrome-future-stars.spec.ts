@@ -75,9 +75,15 @@
 //      sale lowered its oldest line, the plain copy; the scanned line stays).
 //   5b. NEO-973, a listing whose card can no longer be listed (Jason: "we should
 //      warn the user that it will get taken down and if they say yes then we take
-//      the listing down"). In the second card's drawer, "Remove front" on its
-//      only photo is answered by "Take this off eBay?": eBay needs a photo, this
-//      is the last one, the listing comes down on the next sync; the keyboard is
+//      the listing down"). In the second card's drawer, its copy set to Graded,
+//      PSA 9, and Save copy is answered by "Take this off eBay?": NeonBinder can't
+//      list a graded card there. Escape closes the warning alone: the drawer and
+//      its form stay with the slab still typed, the keyboard back on Save copy;
+//      the form cancelled, the copy is still raw and the card still on eBay.
+//      Then "Remove front" on its
+//      only photo is answered by the same warning: eBay needs a photo, this
+//      leaves none, the listing comes down on the next sync, and going back up
+//      costs the item number and its watchers; the keyboard is
 //      on Cancel. Escape closes the warning alone (the drawer stays), and Cancel
 //      changes nothing: the photo is there and the panel still reads "eBay, on".
 //      "Yes, take it down" takes the photo off, and the next Sync withdraws the
@@ -318,7 +324,13 @@ const NOT_CONNECTED_NOTE = "eBay isn't connected, so nothing lists there.";
 /** Admin's read-only reason for a card held back for a photo (`problemCopyReadOnly("ebay").noPhoto`): about the collector, not to them. */
 const ADMIN_NO_PHOTO = "No photo on a copy of this card yet, and eBay listings need one.";
 /** NEO-973: the warning when a listed card's only photo is removed (`takeDownMessage`, convex/lib/listingTakeDown.ts). */
-const LAST_PHOTO_WARNING = "eBay listings need a photo, and this is the last one. The listing comes down on the next sync.";
+const LAST_PHOTO_WARNING =
+  "eBay listings need a photo, and this leaves none. The listing comes down on the next sync. If it goes back up, eBay gives it a new item number and no watchers.";
+/** NEO-973: the warning when a listed card's one copy is saved as a slab, which NB never lists on eBay. */
+const GRADED_WARNING =
+  "NeonBinder can't list this graded card on eBay. The listing comes down on the next sync. If it goes back up, eBay gives it a new item number and no watchers.";
+/** The slab step 5b types into the edit form and never saves. */
+const TYPED_SLAB = { grader: "PSA", grade: "9" } as const;
 /** The error pink (`--notice-danger-ink`), dark or light: the colour of a tile's blocker lines (NEO-759). */
 const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 /** What the seller's tab never says since NEO-759 (a card that doesn't meet the criteria for listing is no error and is not shown). */
@@ -407,7 +419,7 @@ test.afterEach(async ({ context, isMobile }, testInfo) => {
 });
 
 test(
-  "Inventory: eBay lists a box's 2024 Topps Chrome Future Stars cards when they Sync, a buyer's order lowers the box and shows on Sales, removing a listed card's last photo warns and takes it down, and an in-person box takes the rest down",
+  "Inventory: eBay lists a box's 2024 Topps Chrome Future Stars cards when they Sync, a buyer's order lowers the box and shows on Sales, grading a listed card's copy or removing its last photo warns first and a yes takes it down, and an in-person box takes the rest down",
   { tag: ["@collection"] },
   async ({ page, context, signIn, env, isMobile, ebayFake }) => {
     // The hook's record of how far this run got starts empty.
@@ -958,7 +970,7 @@ test(
     await expect(fieldB).toHaveValue("1");
     await expect(fieldC).toHaveValue("1");
 
-    // --- 5b. NEO-973: a listed card's last photo removed: a warning, then the listing comes down ---
+    // --- 5b. NEO-973: a listed card's copy graded, then its last photo removed: a warning, then the listing comes down ---
     {
       const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
       await checklist.getByRole("button", { name: `Details for ${b}`, exact: true }).click();
@@ -972,6 +984,40 @@ test(
       await expect(frontPhoto).toBeVisible();
       await expect(photos.getByText("No back photo yet")).toBeAttached();
       const warning = takeDownWarning(page, EBAY);
+
+      // The edit form first: the copy saved as a slab, which NB never lists on eBay.
+      const gradedRadio = editForm.getByRole("radio", { name: "Graded", exact: true });
+      const grader = editForm.getByRole("combobox", { name: "Grader", exact: true });
+      const grade = editForm.getByRole("textbox", { name: "Grade", exact: true });
+      const saveCopy = editForm.getByRole("button", { name: "Save copy", exact: true });
+      await gradedRadio.check();
+      await grader.selectOption({ label: TYPED_SLAB.grader });
+      await grade.fill(TYPED_SLAB.grade);
+      await saveCopy.click();
+      await expect(warning.dialog).toBeVisible();
+      await expect(warning.dialog).toHaveAccessibleDescription(GRADED_WARNING);
+      await expect(warning.cancel).toBeFocused();
+      await expectAccessible(page, { within: warning.dialog, label: "Card drawer, saving a listed card's copy as a slab takes it off eBay" });
+      // Escape is a no, and closes the warning alone: the drawer and its form stay, with everything typed, and
+      // the keyboard is back on the button that asked.
+      await page.keyboard.press("Escape");
+      await expect(warning.dialog).toBeHidden();
+      await expect(drawer).toBeVisible();
+      await expect(gradedRadio).toBeChecked();
+      await expect(grader).toHaveValue(TYPED_SLAB.grader);
+      await expect(grade).toHaveValue(TYPED_SLAB.grade);
+      await expect(saveCopy).toBeFocused();
+      // Nothing was saved: the form put away, the line is the raw copy it was (its Edit opens the raw form
+      // again) and the card is still up.
+      await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(editForm).toBeHidden();
+      await expect(listedOnChips(drawer)).toHaveText([BSC_NOT_SYNCING, "eBay, on", MYSLABS_OFF]);
+      await drawer.getByRole("button", { name: new RegExp(`^Edit ${escapeRegExp(b)}, Raw, `) }).click();
+      await expect(editForm).toBeVisible();
+      await expect(editForm.getByRole("radio", { name: "Raw", exact: true })).toBeChecked();
+      await expect(frontPhoto).toBeVisible();
+
+      // The last photo next.
       await removeFront.click();
       await expect(warning.dialog).toBeVisible();
       await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
