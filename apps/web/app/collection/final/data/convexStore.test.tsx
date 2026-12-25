@@ -854,6 +854,43 @@ describe("every write's undo is the inverse write", () => {
     expect(writes()[1]).toEqual({ name: "collection:updateCopy", args: { copyId: "copy1", details: previous, undo: true } });
   });
 
+  describe("a boxed card's own price (NEO-975)", () => {
+    const priced: Copy = { ...COPY, homeKind: "box", minPrice: 1.5 };
+    const row = {
+      _id: "copy1",
+      cardId: "card1",
+      variantId: "base1",
+      setId: "set1",
+      homeId: "home1",
+      quantity: 2,
+      condition: "Mint",
+      costCents: 125,
+      minPriceCents: 150,
+      acquiredOn: "2026-10-01",
+      lastUpdated: 1,
+    };
+    const previous = { quantity: 2, condition: "Mint", costCents: 125, minPriceCents: 150, acquiredOn: "2026-10-01", homeId: "home1" };
+    const drawn = () => (local.get("collection:copiesOf", { cardId: "card1" }) as (typeof row)[])[0];
+
+    it("a blanked price is left out of the write and off the drawn row, and Undo brings it back", async () => {
+      local.set("collection:copiesOf", { cardId: "card1" }, [row]);
+      calls.answers.set("collection:updateCopy", { previous });
+      const pending = actions().updateCopy(priced, { minPrice: undefined });
+      expect(drawn()).not.toHaveProperty("minPriceCents");
+      const result = await pending;
+      expect((writes()[0].args as { details: object }).details).not.toHaveProperty("minPriceCents");
+      await act(result.undo);
+      expect(writes()[1]).toEqual({ name: "collection:updateCopy", args: { copyId: "copy1", details: previous, undo: true } });
+      expect(drawn()).toMatchObject({ minPriceCents: 150 });
+    });
+
+    it("an edit of the quantity alone keeps it", async () => {
+      calls.answers.set("collection:updateCopy", { previous });
+      await actions().updateCopy(priced, { quantity: 1 });
+      expect((writes()[0].args as { details: object }).details).toMatchObject({ quantity: 1, minPriceCents: 150 });
+    });
+  });
+
   it("a removal's undo restores what the server removed", async () => {
     const removed = { cardId: "card1", details: { quantity: 2, condition: "Mint", homeId: "home1" } };
     calls.answers.set("collection:removeCopy", { removed });

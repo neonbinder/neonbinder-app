@@ -488,6 +488,15 @@ describe("updateCopy", () => {
     const { result } = demoOps.updateCopy(s0, copy.id, { quantity: 7 });
     expect(result).toEqual({ quantity: 2 });
   });
+
+  it("a blank price clears a card's own, the undo restores it, and a quantity edit keeps it (NEO-975)", () => {
+    const [s0, copy] = withCopy(initialCollectionState(), { quantity: 2, minPrice: 1.5 });
+    const own = (s: CollectionState) => s.copies.find((c) => c.id === copy.id)!.minPrice;
+    expect(own(demoOps.updateCopy(s0, copy.id, { quantity: 7 }).state)).toBe(1.5);
+    const cleared = demoOps.updateCopy(s0, copy.id, { minPrice: undefined });
+    expect(own(cleared.state)).toBeUndefined();
+    expect(own(demoOps.updateCopy(cleared.state, copy.id, cleared.result).state)).toBe(1.5);
+  });
 });
 
 describe("removeCopy and restoreCopy", () => {

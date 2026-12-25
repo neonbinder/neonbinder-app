@@ -599,6 +599,9 @@ export default function CardDetail({
     if (editHeld(copy, value)) return heldPress(editHoldRef);
     const patch: Partial<CopyDetails> = {
       ...fromForm(value, copy.homeKind === "box" || copy.minPrice !== undefined),
+      // NEO-975 (Jason: "yes"): blanking a boxed card's Price clears its own. The
+      // key goes even when blank, or the store keeps the price it already has.
+      ...(copy.homeKind === "box" ? { minPrice: value.minPrice } : {}),
       ...(capabilities.trade ? { upForTrade: trade } : {}),
     };
     void api

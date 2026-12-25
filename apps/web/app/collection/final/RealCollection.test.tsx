@@ -2036,12 +2036,54 @@ describe("the drawer holds a box until the checklist has a common price (NEO-844
     await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
   });
 
-  it("with a common price, blanking a boxed card's price is not held (NEO-975)", async () => {
+  /** The patch the one `updateCopy` sent. */
+  const sentPatch = async (store: ReturnType<typeof makeStore>) => {
+    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+    return (store.actions.updateCopy.mock.calls[0] as unknown as [Copy, Partial<Copy>])[1];
+  };
+
+  it("with a common price, blanking a boxed card's price is not held, and the blank is sent so it clears (NEO-975)", async () => {
     const { store, form, price } = await editBoxed(1.5, { [BASE.id]: 0.25 });
     fireEvent.change(price, { target: { value: "" } });
     expect(within(form).queryByText(/Price tag first/)).toBeNull();
     fireEvent.submit(form);
-    await waitFor(() => expect(store.actions.updateCopy).toHaveBeenCalledTimes(1));
+    // The key is there and empty: a patch without it would keep the old price.
+    expect(await sentPatch(store)).toHaveProperty("minPrice", undefined);
+  });
+
+  it("saving a boxed card with its price untouched keeps that price (NEO-975)", async () => {
+    const { store, form } = await editBoxed(1.5, { [BASE.id]: 0.25 });
+    fireEvent.submit(form);
+    expect(await sentPatch(store)).toHaveProperty("minPrice", 1.5);
+  });
+
+  it("a Price the browser holds as invalid writes nothing; only a blank field clears (NEO-975)", async () => {
+    const { store, form, price } = await editBoxed(1.5, { [BASE.id]: 0.25 });
+    const save = within(form).getByRole("button", { name: "Save copy" });
+    fireEvent.change(price, { target: { value: "" } });
+    // Text such as "-" or "1e" reads as "" to React, and the browser marks the field bad
+    // and refuses the submit. happy-dom can't hold that text, so the field is marked here.
+    (price as HTMLInputElement).setCustomValidity("Please enter a number.");
+    fireEvent.click(save);
+    await act(async () => {});
+    expect(store.actions.updateCopy).not.toHaveBeenCalled();
+    (price as HTMLInputElement).setCustomValidity("");
+    fireEvent.click(save);
+    expect(await sentPatch(store)).toHaveProperty("minPrice", undefined);
+  });
+
+  it.each([1.5, undefined])("saving a binder copy whose price is %s sends it as before (NEO-975)", async (minPrice) => {
+    const inBinder: Copy = { ...COPY_OHTANI, id: "copy-binder", ...(minPrice !== undefined ? { minPrice } : {}) };
+    const store = makeStore({ commonPrices: NO_PRICE, extraCopies: [inBinder] });
+    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`, store);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    const edits = within(drawer).getAllByRole("button", { name: /^Edit #1 Shohei Ohtani/ });
+    fireEvent.click(edits[edits.length - 1]);
+    fireEvent.submit(within(drawer).getByRole("form", { name: /edit/i }));
+    const patch = await sentPatch(store);
+    if (minPrice === undefined) expect(patch).not.toHaveProperty("minPrice");
+    else expect(patch).toHaveProperty("minPrice", minPrice);
   });
 
   it("a Sell with a common price has no note and goes", async () => {
