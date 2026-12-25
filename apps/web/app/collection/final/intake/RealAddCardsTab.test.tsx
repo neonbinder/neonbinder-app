@@ -204,7 +204,10 @@ vi.mock("convex/react", () => ({
       case "intakeIdentify.widePicksAvailable":
         return mocks.data.widePicks;
       case "copyPhotos.photosOf":
-        return mocks.data.linePhotos;
+        // Only the lines asked for, as the server answers.
+        return (mocks.data.linePhotos as { copyId: string }[] | undefined)?.filter((p) =>
+          (args as { copyIds: string[] }).copyIds.includes(p.copyId),
+        );
       default:
         return undefined;
     }
