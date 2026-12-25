@@ -147,13 +147,15 @@ describe("foldBscTargets (NEO-370)", () => {
     expect(withLender.problems).toEqual(without.problems);
   });
 
-  test("the lender needs the same BSC condition for the era: modern folds Mint into near mint, vintage doesn't", () => {
+  test("the lender needs the exact condition: modern folds Mint into near mint, but a Mint copy lends only to a boxed Mint one", () => {
     const boxed = copy({ condition: "Near Mint" });
     const mint = copy({ condition: "Mint", homeIsBox: false, hasPhotos: true });
-    const photoOf = (era: "modern" | "vintage") =>
-      foldBscTargets({ copies: [boxed, mint], era, commonPriceCents: 40 }).targets[0].photoCopyId;
-    expect(photoOf("modern")).toBe(mint.copyId);
-    expect(photoOf("vintage")).toBeNull();
+    const photoOf = (copies: Parameters<typeof foldBscTargets>[0]["copies"], era: "modern" | "vintage") =>
+      foldBscTargets({ copies, era, commonPriceCents: 40 }).targets.map((t) => t.photoCopyId);
+    expect(photoOf([boxed, mint], "modern")).toEqual([null]);
+    expect(photoOf([boxed, mint], "vintage")).toEqual([null]);
+    // Boxed Near Mint and boxed Mint share the modern group, so the Mint lender serves it.
+    expect(photoOf([boxed, copy({ condition: "Mint" }), mint], "modern")).toEqual([mint.copyId]);
   });
 
   test("another condition, a slab, a copy with no condition, another card and a private card don't lend", () => {

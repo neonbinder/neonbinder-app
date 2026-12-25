@@ -790,7 +790,8 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
         await change(s, lender);
         const rows = await outboxRows(s);
         expect(rows.map((r) => r.platform).sort()).toEqual(["bsc", "ebay"]);
-        expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === true)).toBe(true);
+        // No refresh: a lender's photo never replaces a seller photo on BSC.
+        expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === undefined)).toBe(true);
       });
     });
 

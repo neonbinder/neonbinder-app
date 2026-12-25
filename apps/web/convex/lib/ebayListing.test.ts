@@ -751,16 +751,26 @@ describe("price to shipping slot and floor (NEO-415)", () => {
     expect(withLender.targets[0]).toMatchObject({ quantity: 2, priceCents: 500 });
   });
 
-  test("a lender of the same bucket counts; another bucket, a slab, no condition or no whole copy doesn't", () => {
+  test("a lender needs the exact condition; the same bucket isn't enough, nor is a slab, no condition or no whole copy", () => {
     const photoOf = (over: Partial<EbayListingCopy>) =>
       foldEbayTargets({ copies: [boxedBare(), lender(over)], commonPriceCents: null }).targets[0].photoCopyId;
-    expect(photoOf({ condition: "Mint" })).toBe("binder");
+    expect(photoOf({})).toBe("binder");
+    expect(photoOf({ condition: "Mint" })).toBeNull();
     expect(photoOf({ condition: "Excellent" })).toBeNull();
     expect(photoOf({ graded: true })).toBeNull();
     expect(photoOf({ condition: undefined })).toBeNull();
     expect(photoOf({ quantity: 0 })).toBeNull();
     expect(photoOf({ hasPhotos: false })).toBeNull();
     expect(photoOf({ cardId: cardId(8) as never })).toBeNull();
+  });
+
+  test("boxed Near Mint and boxed Mint share a bucket, so a Mint lender serves it", () => {
+    const boxedMint = copy({ copyId: "boxedMint" as never, condition: "Mint", hasPhotos: false, minPriceCents: 500 });
+    const { targets } = foldEbayTargets({
+      copies: [boxedBare(), boxedMint, lender({ condition: "Mint" })],
+      commonPriceCents: null,
+    });
+    expect(targets.map((t) => t.photoCopyId)).toEqual(["binder"]);
   });
 
   test("two lenders: the oldest supplies them", () => {

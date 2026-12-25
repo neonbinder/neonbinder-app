@@ -262,7 +262,8 @@ export interface MyslabsHold {
  * (`noPrice`; a slab never takes the common price), a price under the owner's
  * minimum (`belowMinimum`, counted once per card), or no photo (`noPhoto`).
  * NEO-973: a raw group with none borrows from a raw copy of the card outside
- * the listed boxes with the same condition letter; a slab never borrows.
+ * the listed boxes in the exact condition of one of its boxed copies; a slab
+ * never borrows.
  * Held targets come back too (`targets`), so the drain leaves a live listing
  * alone rather than read a hold as zero; `ready` is what may be sent. A
  * `noPrice` target produces no entry in `holds`: it is NB's decision not to

@@ -3493,6 +3493,63 @@ describe("NEO-481: a photo refresh reaches a BSC row that already shows a seller
     expect(row.refreshAttempts).toBeUndefined();
   });
 
+  /** NEO-973: takes the boxed copy's photos away and gives a binder copy of the card one. */
+  async function lendFromBinder(s: S, card: Id<"cardChecklist">, boxed: Id<"collectionCopies">) {
+    await s.t.run(async (ctx) => {
+      for (const photo of await ctx.db.query("collectionCopyPhotos").collect()) {
+        if (photo.copyId === boxed) await ctx.db.delete(photo._id);
+      }
+      await ctx.db.patch(boxed, { hasPhotos: undefined });
+    });
+    const lender = (await add(s, card, { homeId: s.binder, condition: "Near Mint" })).copyId as Id<"collectionCopies">;
+    await shoot(s, lender, "front", "tok-lender");
+  }
+
+  test("NEO-973: a seller photo on the row survives a lender's photo, flag or not", async () => {
+    const s = await setup();
+    const { v, bsc, att, copyId, card } = await listedWithSellerPhotos(s, ["front"]);
+    const before = sheetImages(bsc);
+    // The boxed copy's photo goes (which flags the card), so a binder copy's is now the listing's.
+    await lendFromBinder(s, card, copyId);
+    await flag(s, card, v.variantId);
+
+    await run(s);
+
+    expect(fetched).toEqual([]);
+    expect(att.uploads).toBe(1);
+    expect(bsc.puts).toEqual([]);
+    expect(sheetImages(bsc)).toEqual(before);
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("NEO-973: another condition's boxed re-shot refreshes its own row, and the lent row keeps its seller photo", async () => {
+    const s = await setup();
+    const { v, bsc, att, copyId, card } = await listedWithSellerPhotos(s, ["front"]);
+    const nearMint = sheetImages(bsc);
+    const excellent = (await add(s, card, { homeId: s.box, condition: "Excellent", minPriceCents: 50 }))
+      .copyId as Id<"collectionCopies">;
+    await shoot(s, excellent, "front", "tok-ex-1");
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await run(s);
+    expect(att.uploads).toBe(2);
+    fetched = [];
+    bsc.puts = [];
+
+    await lendFromBinder(s, card, copyId);
+    await shoot(s, excellent, "front", "tok-ex-2");
+    await flag(s, card, v.variantId);
+
+    await run(s);
+
+    expect(fetched).toEqual(["copy-photos/tok-ex-2/image.jpg"]);
+    expect(bsc.puts.flatMap((p) => p.listings)).toEqual([
+      expect.objectContaining({ condition: "excellent", sellerImgFront: "seller/photo-3.jpg" }),
+    ]);
+    expect(sheetImages(bsc)).toEqual(nearMint);
+    expect(bsc.rows.get("bsc-1|excellent")?.sellerImgFront).toBe("/prod/card/undefined/product/undefined/photo-3.jpg");
+    expect(await outbox(s)).toEqual([]);
+  });
+
   test("past the per-variant upload cap, the flagged rows not reached stay queued and the rest clear", async () => {
     // NEO-552: more BSC calls than the call gate's burst of 10; its waits
     // move the clock instead of sleeping.

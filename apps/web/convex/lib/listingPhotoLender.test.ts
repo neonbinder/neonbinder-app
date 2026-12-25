@@ -27,11 +27,12 @@ describe("canLendPhoto (NEO-973)", () => {
 });
 
 describe("pickPhotoCopy (NEO-973)", () => {
-  const aged = (copyId: string, creationTime: number, hasPhotos = true) => ({
+  const aged = (copyId: string, creationTime: number, hasPhotos = true, condition: LenderCopy["condition"] = "Near Mint") => ({
     copyId,
     homeId: "h",
     creationTime,
     hasPhotos,
+    condition,
   });
 
   test("the oldest boxed copy with photos beats an older lender", () => {
@@ -43,6 +44,15 @@ describe("pickPhotoCopy (NEO-973)", () => {
     expect(pickPhotoCopy(boxedCopies, [aged("new", 9_000_000_000), aged("old", 1_000)])).toBe("old");
     expect(pickPhotoCopy(boxedCopies, [])).toBeNull();
     expect(pickPhotoCopy(boxedCopies)).toBeNull();
+  });
+
+  test("a lender needs the exact condition of a boxed copy in the group", () => {
+    const boxedCopies = [aged("a", 1, false)];
+    const mint = aged("mint", 1, true, "Mint");
+    expect(pickPhotoCopy(boxedCopies, [mint])).toBeNull();
+    expect(pickPhotoCopy(boxedCopies, [mint, aged("nm", 9_000_000_000)])).toBe("nm");
+    // A boxed Mint copy in the same group: the Mint lender's condition is now one of theirs.
+    expect(pickPhotoCopy([...boxedCopies, aged("b", 2, false, "Mint")], [mint])).toBe("mint");
   });
 });
 
@@ -67,17 +77,22 @@ describe("lenderReachesListing (NEO-973)", () => {
     ).toBe(false);
   });
 
-  test("another condition: only where some marketplace groups them", () => {
+  test("another condition never, however a marketplace groups them", () => {
     // eBay's NM bucket and MySlabs' letter A hold Mint and Near Mint.
-    expect(lenderReachesListing({ condition: "Mint" }, [boxed({ condition: "Near Mint" })])).toBe(true);
-    // eBay's VG bucket holds Good and Very Good; MySlabs keeps them apart.
-    expect(lenderReachesListing({ condition: "Good" }, [boxed({ condition: "Very Good" })])).toBe(true);
+    expect(lenderReachesListing({ condition: "Mint" }, [boxed({ condition: "Near Mint" })])).toBe(false);
+    // eBay's VG bucket holds Good and Very Good.
+    expect(lenderReachesListing({ condition: "Good" }, [boxed({ condition: "Very Good" })])).toBe(false);
     expect(lenderReachesListing({ condition: "Excellent" }, [boxed({ condition: "Near Mint" })])).toBe(false);
-    expect(lenderReachesListing({ condition: "Poor" }, [boxed({ condition: "Good" })])).toBe(false);
   });
 
-  test("reaches one marketplace's group even when a coarser one has a photo", () => {
-    // MySlabs' letter D (Good) has no photo; eBay's VG bucket has the Very Good one.
+  test("a mixed group: the lender's own condition is boxed", () => {
+    expect(
+      lenderReachesListing({ condition: "Mint" }, [boxed({ condition: "Near Mint" }), boxed({ condition: "Mint" })]),
+    ).toBe(true);
+  });
+
+  test("reaches the exact condition's group even when a wider one has a photo", () => {
+    // BSC's vintage sheet for Good has no photo; eBay's VG bucket has the Very Good one.
     expect(
       lenderReachesListing({ condition: "Good" }, [
         boxed({ condition: "Good" }),

@@ -263,7 +263,7 @@ describe("changeVersion refreshes listing photos", () => {
   test.each([
     ["the card it left", "gooden1"],
     ["the card it joined", "gold1"],
-  ] as const)("a binder lender flags %s when a boxed copy there has no photo", async (_name, boxedCard) => {
+  ] as const)("a binder lender queues %s, with no photo refresh, when a boxed copy there has no photo", async (_name, boxedCard) => {
     const s = await setup();
     const { copyId } = await add(s, s.fx.gooden1, { homeId: s.binder, condition: "Near Mint" });
     await addPhotos(s, copyId);
@@ -279,7 +279,7 @@ describe("changeVersion refreshes listing photos", () => {
     });
     await move(s, copyId, s.fx.gold1);
     const queued = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
-    expect(queued.map((r) => [r.cardId, r.refreshPhotos])).toEqual([[s.fx[boxedCard], true]]);
+    expect(queued.map((r) => [r.cardId, r.refreshPhotos])).toEqual([[s.fx[boxedCard], undefined]]);
   });
 });
 

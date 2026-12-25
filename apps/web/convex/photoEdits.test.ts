@@ -861,7 +861,7 @@ describe("saved copies: listings are queued at the commit, never at the reserve"
   });
 
   // NEO-973: a binder copy that a boxed copy with no photo is using.
-  test("a lender's edit queues the card when a boxed copy of it has no photo", async () => {
+  test("a lender's edit queues the card, with no photo refresh, when a boxed copy of it has no photo", async () => {
     const w = await copyWorld();
     const binderId = (await w.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
     await w.t.run(async (ctx) => {
@@ -880,7 +880,7 @@ describe("saved copies: listings are queued at the commit, never at the reserve"
     await listEverywhere(w);
     await save(w);
     await drainScheduled(w.t);
-    expect(byPlatform(await outbox(w))).toEqual(flagged(w));
+    expect(byPlatform(await outbox(w))).toEqual(flagged(w).map((row) => ({ ...row, refreshPhotos: undefined })));
   });
 
   test("a binder copy's edit lands and queues nothing", async () => {

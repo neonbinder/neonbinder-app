@@ -207,8 +207,8 @@ export interface EbayHold {
  * A group with no floor is held back `noPrice`, a copy with no condition
  * `noCondition`, a group with no photo to show `noPhoto` (eBay needs a
  * picture; NEO-427: any copy in the group can supply it; NEO-973: failing
- * that, a raw copy of the card outside the listed boxes in the same bucket
- * lends its own). Targets come back for held groups too (`held`), so the
+ * that, a raw copy of the card outside the listed boxes, in the exact
+ * condition of one of the group's boxed copies, lends its own). Targets come back for held groups too (`held`), so the
  * drain can leave a live listing alone rather than read the hold as zero.
  */
 export function foldEbayTargets(input: {

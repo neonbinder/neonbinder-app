@@ -273,6 +273,9 @@ export async function cardsALenderReaches(
  * too, but only when it reaches a boxed copy with no photo of its own
  * (`cardsALenderReaches`). Any other binder or in-person box photo can't reach
  * a listing and must not show as queued on the Sync status tab.
+ *
+ * Only a listed copy's own change asks for a photo refresh: a lender's photo
+ * never replaces a seller photo already on BSC.
  */
 export async function queueIfHomeLists(
   ctx: MutationCtx,
@@ -281,14 +284,16 @@ export async function queueIfHomeLists(
 ): Promise<void> {
   const home = await ctx.db.get(copy.homeId);
   if (!home || home.ownerId !== ownerId) return;
-  if (!listsOnMarketplaces(home)) {
+  const lists = listsOnMarketplaces(home);
+  if (!lists) {
     const condition = lendingCondition(copy);
     if (condition === undefined) return;
     if ((await cardsALenderReaches(ctx, ownerId, [{ cardId: copy.cardId, condition }])).length === 0) return;
   }
-  // NEO-481: every caller here changed a photo, so the row is flagged for a
-  // photo refresh: BSC re-uploads even over a seller photo it already has.
-  await enqueueListingCards(ctx, { ownerId, cardIds: [copy.cardId], refreshPhotos: true });
+  // NEO-481: every caller here changed a photo, so a listed copy's row is
+  // flagged for a photo refresh: BSC re-uploads even over a seller photo it
+  // already has.
+  await enqueueListingCards(ctx, { ownerId, cardIds: [copy.cardId], ...(lists ? { refreshPhotos: true } : {}) });
 }
 
 /** Delete photo rows now, and their objects in the background. */

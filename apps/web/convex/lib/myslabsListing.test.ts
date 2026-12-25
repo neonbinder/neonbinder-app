@@ -286,10 +286,11 @@ describe("the fold: one listing per (card, key)", () => {
     expect(withLender.targets[0]).toMatchObject({ count: 2, priceCents: 2500 });
   });
 
-  test("a lender needs the same condition letter, raw, with a condition", () => {
+  test("a lender needs the exact condition (the same letter isn't enough), raw, with a condition", () => {
     const photoOf = (over: Partial<MyslabsListingCopy>) =>
       fold([boxedBare(), lender(over)]).targets[0].photoCopyId;
-    expect(photoOf({ condition: "Mint" })).not.toBeNull();
+    expect(photoOf({})).not.toBeNull();
+    expect(photoOf({ condition: "Mint" })).toBeNull();
     expect(photoOf({ condition: "Excellent" })).toBeNull();
     expect(photoOf({ condition: undefined })).toBeNull();
     expect(photoOf({ graded: true, grading: { grader: "PSA", grade: "9" } })).toBeNull();
@@ -300,6 +301,12 @@ describe("the fold: one listing per (card, key)", () => {
     const newer = lender({ creationTime: 9_000_000_000 });
     const older = lender({ creationTime: 1_000 });
     expect(fold([boxedBare(), newer, older]).targets[0].photoCopyId).toBe(older.copyId);
+  });
+
+  test("boxed Near Mint and boxed Mint share a letter, so a Mint lender serves it", () => {
+    const binder = lender({ condition: "Mint" });
+    const f = fold([boxedBare(), copy({ condition: "Mint", hasPhotos: false }), binder]);
+    expect(f.targets.map((t) => t.photoCopyId)).toEqual([binder.copyId]);
   });
 
   test("a slab never borrows a photo", () => {

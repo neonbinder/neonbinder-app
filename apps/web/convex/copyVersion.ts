@@ -21,8 +21,9 @@
  *    (`requireCommonPriceForBoxed`, as `fileAs`);
  *  - both cards go through `applyCopyChanges`: tallies, box sections, smart
  *    binders and the listing queue;
- *  - a line's photos change cards with it, so both cards are also queued for a
- *    photo refresh (`queueIfHomeLists`, as any photo change);
+ *  - a line's photos change cards with it, so both cards are also queued as any
+ *    photo change is (`queueIfHomeLists`: a photo refresh for a line in a
+ *    listed box, none for a line that only lends its photos);
  *  - NEO-939: the copy's reference scan leaves the old version for the new one,
  *    at the collector tier (`matchReferences.syncMatchReference`).
  */

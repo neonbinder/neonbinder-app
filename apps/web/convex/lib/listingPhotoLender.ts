@@ -8,14 +8,14 @@
  * box copy). It only ever supplies the listing's photos: never its quantity,
  * price, SKU or a hold, and it never makes a listing exist.
  *
- * "Same condition" is each listing's own grouping: eBay's bucket, MySlabs'
- * condition letter, BSC's condition for the era. Pure and env-free.
+ * "Same condition" is the exact NB condition, not a marketplace's grouping: a
+ * Mint copy never lends to a Near Mint one, though a listing may hold both.
+ * (Boxed copies still share photos within their listing's group.) Pure and
+ * env-free.
  */
 import type { NbCondition } from "./bscConditions";
-import { ebayBucketOf } from "./ebayListing";
 import { oldestCopy, type AgedCopy } from "./listingCopyOrder";
 import { hasListingCondition } from "./listingReadiness";
-import { myslabsConditionOf } from "./myslabsListing";
 
 /** A copy as the lender rules read it. */
 export interface LenderCopy {
@@ -44,37 +44,35 @@ export function canLendPhoto<T extends LenderCopy>(copy: T): copy is T & { condi
 
 /**
  * The copy whose photos a listing shows: the oldest boxed copy that has
- * photos, else the oldest lender, else none. `sortedBoxed` is oldest first;
- * `lenders` are the group's `canLendPhoto` copies.
+ * photos, else the oldest lender in the exact condition of one of them, else
+ * none. `sortedBoxed` is the group's boxed copies, oldest first; `lenders` are
+ * the group's `canLendPhoto` copies.
  */
-export function pickPhotoCopy<T extends AgedCopy & { hasPhotos: boolean }>(
+export function pickPhotoCopy<T extends AgedCopy & { hasPhotos: boolean; condition?: NbCondition }>(
   sortedBoxed: readonly T[],
   lenders: readonly T[] = [],
 ): T["copyId"] | null {
-  return (sortedBoxed.find((c) => c.hasPhotos) ?? oldestCopy(lenders))?.copyId ?? null;
+  const own = sortedBoxed.find((c) => c.hasPhotos);
+  if (own) return own.copyId;
+  const boxed = new Set(sortedBoxed.map((c) => c.condition));
+  return oldestCopy(lenders.filter((l) => boxed.has(l.condition)))?.copyId ?? null;
 }
 
 /**
  * Whether a change to this lender's photos (or to the lender itself) can
- * change a listing: under some marketplace's grouping its group has a raw copy
- * in a listed box and none of those has photos. Reads the lender's condition
- * only, so it also answers for a copy whose photos or line are already gone.
+ * change a listing: a raw copy of its exact condition sits in a listed box and
+ * none of those has photos. A marketplace's wider group may still have a
+ * boxed photo, but BSC's vintage sheets group by the exact condition, so the
+ * card is queued either way. Reads the lender's condition only, so it also
+ * answers for a copy whose photos or line are already gone.
  */
 export function lenderReachesListing(
   lender: { condition: NbCondition },
   boxedCopies: readonly LenderCopy[],
 ): boolean {
-  const boxed = boxedCopies.filter((c) => c.homeIsBox).filter(isRawStock);
-  // eBay's bucket (also BSC's modern grouping), MySlabs' letter, and the exact
-  // condition (BSC vintage).
-  const groupings: ReadonlyArray<(condition: NbCondition) => string> = [
-    ebayBucketOf,
-    myslabsConditionOf,
-    (condition) => condition,
-  ];
-  return groupings.some((groupOf) => {
-    const mine = groupOf(lender.condition);
-    const group = boxed.filter((c) => groupOf(c.condition) === mine);
-    return group.length > 0 && !group.some((c) => c.hasPhotos);
-  });
+  const same = boxedCopies
+    .filter((c) => c.homeIsBox)
+    .filter(isRawStock)
+    .filter((c) => c.condition === lender.condition);
+  return same.length > 0 && !same.some((c) => c.hasPhotos);
 }

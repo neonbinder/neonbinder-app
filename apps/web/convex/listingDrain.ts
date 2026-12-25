@@ -2038,6 +2038,7 @@ async function syncVariant(
     cards,
     sheetRows: sheet.sheet.rows,
     refreshCardIds: rows.refreshCardIds,
+    boxedCopyIds: new Set(copies.filter((c) => c.homeIsBox).map((c) => c.copyId)),
     fetchPhoto: opts.fetchPhoto ?? defaultFetchPhoto,
     onStart: async () => {
       ledger.add([{ key: "photos", kind: "photos" }], "send");
@@ -2346,7 +2347,8 @@ function logSheetRetry(
  * Uploads the photo copy's photos (the oldest copy in the row's group with
  * any, NEO-427) for rows that still show BSC's own image, and (NEO-481) for
  * rows whose card's photo changed (`refreshCardIds`), over a seller photo too.
- * Only for targets the planner did not refuse. Capped per variant; the rest
+ * NEO-973: a lender's photos (a photo copy outside `boxedCopyIds`) only ever
+ * fill BSC's own image. Only for targets the planner did not refuse. Capped per variant; the rest
  * go on a later run. A photo NB cannot fetch is skipped silently (the row
  * lists without it).
  *
@@ -2368,6 +2370,8 @@ async function uploadPhotos(
     sheetRows: readonly BscSheetRow[];
     /** NEO-481: cards whose outbox row carries `refreshPhotos`. */
     refreshCardIds?: ReadonlySet<string>;
+    /** NEO-973: the copies in a listed box; any other photo copy is a lender. */
+    boxedCopyIds: ReadonlySet<Id<"collectionCopies">>;
     fetchPhoto: (key: string, maxBytes: number) => Promise<ArrayBuffer | null>;
     /** NEO-415: awaited once, before the first upload, when any row wants a photo. */
     onStart?: () => Promise<void>;
@@ -2397,7 +2401,9 @@ async function uploadPhotos(
     const key = photoKeyFor(ref, t.bscCondition);
     const row = rowsByKey.get(key);
     if (!row) continue;
-    const refresh = args.refreshCardIds?.has(t.cardId) === true;
+    // NEO-973: the flag is per card, so another condition's boxed copy may have
+    // set it: a lender's photo still never replaces a seller photo.
+    const refresh = args.refreshCardIds?.has(t.cardId) === true && args.boxedCopyIds.has(t.photoCopyId);
     const front = refresh || rowNeedsSellerPhoto(row, "front");
     const back = refresh || rowNeedsSellerPhoto(row, "back");
     if (front || back) wanted.push({ key, cardId: t.cardId, copyId: t.photoCopyId, front, back, refresh });
