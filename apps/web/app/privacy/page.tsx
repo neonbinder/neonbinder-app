@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-24", label: "December 24, 2026" };
+const LAST_UPDATED = { iso: "2026-12-25", label: "December 25, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -219,7 +219,8 @@ export default function PrivacyPage() {
                 stay until you replace or remove them. These photos, scanned or added yourself, can go on your
                 marketplace listings for that card, including when another copy of it in the same
                 condition is the one for sale. They show on your public profile if you show that copy
-                there.
+                there. If you sell or remove a copy, its photos can move to another copy of the same card
+                in the same condition that has none.
               </P>
               <P>
                 The front photo of a card you save, whether it came from a scan or you added it yourself,

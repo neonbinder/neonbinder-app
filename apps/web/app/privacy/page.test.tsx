@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 24, 2026").getAttribute("datetime")).toBe("2026-12-24");
+    expect(screen.getByText("December 25, 2026").getAttribute("datetime")).toBe("2026-12-25");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -74,6 +74,15 @@ describe("PrivacyPage", () => {
     expect(text).toContain("checks its version with Anthropic's Claude.");
     // Stock photos from scans are a later release: nothing is promised here.
     expect(screen.queryByText(/stock (photo|image)/i)).toBeNull();
+  });
+
+  it("says a sold or removed copy's photos can move to another copy of the card (NEO-973)", () => {
+    renderPrivacy();
+    const collect = within(screen.getByRole("region", { name: "What we collect" }));
+    const text = collect.getByText(/its photos can move to another copy/).textContent!.replace(/\s+/g, " ");
+    expect(text).toContain(
+      "If you sell or remove a copy, its photos can move to another copy of the same card in the same condition that has none.",
+    );
   });
 
   it("covers eBay and lets the visitor jump to each section", () => {

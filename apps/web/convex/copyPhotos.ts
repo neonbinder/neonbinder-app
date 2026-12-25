@@ -70,6 +70,8 @@ import { action, httpAction, internalAction, internalMutation, internalQuery, mu
 import { internal } from "./_generated/api";
 import { getCurrentUserId, requireSignedIn } from "./auth";
 import { COLLECTION_ERRORS, MAX_LINES_PER_CARD, refuse } from "./collection";
+import { takeDownArg } from "./lib/takeDownArg";
+import { refuseTakeDown, watchListings } from "./listingTakeDown";
 import { enqueueListingCards, listsAnywhere, listsOnMarketplaces } from "./listingOutbox";
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
@@ -523,6 +525,28 @@ export async function passPhotosOn(
 }
 
 /**
+ * NEO-973: the cards of the lines that hold a picture passed on from these
+ * removed photos: the ones the Undo (`takeBackPassedOn`) would take it from.
+ */
+export async function passedOnCardIds(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  photoIds: ReadonlyArray<Id<"collectionCopyPhotos">>,
+): Promise<Array<CopyRow["cardId"]>> {
+  const cardIds = new Set<CopyRow["cardId"]>();
+  for (const id of photoIds) {
+    const photo = await ctx.db.get(id);
+    if (!photo || photo.ownerId !== ownerId) continue;
+    for (const row of await rowsOfToken(ctx, photo.token)) {
+      if (row.source !== "passedOn" || row.status !== "live" || row.ownerId !== ownerId) continue;
+      const holder = await ctx.db.get(row.copyId);
+      if (holder && holder.ownerId === ownerId) cardIds.add(holder.cardId);
+    }
+  }
+  return [...cardIds];
+}
+
+/**
  * The Undo of a remove, the other half: the pictures that are back on their own
  * line come off the lines they were passed on to. Only untouched ones: a row
  * the collector has replaced, edited or removed is no longer a live `passedOn`
@@ -810,7 +834,11 @@ export const finishUpload = action({
 
 /** Take the photo off one side of a copy line, and delete its files. */
 export const remove = mutation({
-  args: { copyId: v.id("collectionCopies"), side: sideValidator },
+  args: {
+    copyId: v.id("collectionCopies"),
+    side: sideValidator,
+    takeDown: takeDownArg,
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -820,6 +848,7 @@ export const remove = mutation({
     }
     const photos = await livePhotosOf(ctx, row._id);
     const gone = photos.filter((photo) => photo.side === args.side);
+    const watch = gone.length > 0 ? await watchListings(ctx, ownerId, [row.cardId], args.takeDown) : null;
     await deletePhotoRows(ctx, gone);
     if (photos.length === gone.length && row.hasPhotos) {
       await ctx.db.patch(row._id, { hasPhotos: undefined });
@@ -828,6 +857,7 @@ export const remove = mutation({
       await syncMatchReference(ctx, row._id);
       await queueIfHomeLists(ctx, ownerId, row);
     }
+    await refuseTakeDown(watch);
     return null;
   },
 });

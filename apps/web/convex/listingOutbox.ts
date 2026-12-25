@@ -220,7 +220,8 @@ export async function listingStateOf(
     .first();
 }
 
-async function statesOf(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<StateRow[]> {
+/** Every platform's state row the owner has: one indexed read. */
+export async function listingStatesOf(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<StateRow[]> {
   return await ctx.db
     .query("marketplaceListingStates")
     .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId))
@@ -253,7 +254,7 @@ export async function enqueueListingCards(
   },
 ): Promise<number> {
   if (args.cardIds.length === 0) return 0;
-  const wanted = (await statesOf(ctx, args.ownerId)).filter(
+  const wanted = (await listingStatesOf(ctx, args.ownerId)).filter(
     (s) => pushesCounts(s) && (!args.platforms || args.platforms.includes(s.platform)),
   );
   if (wanted.length === 0) return 0;
@@ -284,7 +285,7 @@ export async function enqueueListingCards(
  * backfill) ask this first, so an owner who lists nowhere costs exactly that.
  */
 export async function listsAnywhere(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
-  return (await statesOf(ctx, ownerId)).some(pushesCounts);
+  return (await listingStatesOf(ctx, ownerId)).some(pushesCounts);
 }
 
 /**
@@ -295,7 +296,7 @@ export async function listsAnywhere(ctx: Pick<QueryCtx, "db">, ownerId: string):
  * needs is asked of every owner, syncing or not.)
  */
 export async function listsAnywhereNow(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
-  return (await statesOf(ctx, ownerId)).some(pushesCountsNow);
+  return (await listingStatesOf(ctx, ownerId)).some(pushesCountsNow);
 }
 
 /** One card an operator moved, and the variant it (and the owner's copy) left. */
@@ -337,7 +338,7 @@ export async function enqueueMovedListingCards(
   },
 ): Promise<number> {
   if (args.moved.length === 0) return 0;
-  const states = (await statesOf(ctx, args.ownerId)).filter(pushesCounts);
+  const states = (await listingStatesOf(ctx, args.ownerId)).filter(pushesCounts);
   if (states.length === 0) return 0;
   const wakeCards = args.wakeCards ?? new Map<string, Id<"cardChecklist"> | null>();
   const now = Date.now();
@@ -420,7 +421,7 @@ export async function wakeVariantEverywhere(
   variantId: Id<"selectorOptions">,
 ): Promise<number> {
   let written = 0;
-  for (const state of await statesOf(ctx, ownerId)) {
+  for (const state of await listingStatesOf(ctx, ownerId)) {
     if (pushesCounts(state)) written += await wakeVariant(ctx, ownerId, state.platform, variantId);
   }
   return written;
@@ -504,7 +505,7 @@ export async function kickListingDrain(
 /** `kickListingDrain` for every platform the owner pushes counts to. */
 export async function kickOwnerDrains(ctx: MutationCtx, ownerId: string): Promise<DrainKick[]> {
   const out: DrainKick[] = [];
-  for (const state of await statesOf(ctx, ownerId)) out.push(await kickWithState(ctx, state, Date.now()));
+  for (const state of await listingStatesOf(ctx, ownerId)) out.push(await kickWithState(ctx, state, Date.now()));
   return out;
 }
 

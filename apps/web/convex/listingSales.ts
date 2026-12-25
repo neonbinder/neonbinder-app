@@ -145,7 +145,8 @@ import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, myslabsSkuOwnerPart, nbConditio
 import { recordUnreadableOrderDate } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
 import { savedSignInsPassDone } from "./listingSync";
-import { bscEraForYear, isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
+import { isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
+import { eraOfVariant } from "./lib/eraOfVariant";
 import {
   BSC_LISTED_BOUNDS,
   bscListedText,
@@ -974,27 +975,6 @@ export const recordOrder = internalMutation({
   returns: v.object({ saleId: v.union(v.id("marketplaceSales"), v.null()), toApply: v.array(v.number()) }),
   handler: async (ctx, args) => await recordOrderCore(ctx, args),
 });
-
-/** The BSC era of a card, from NB's own year row above its variant. */
-export async function eraOfVariant(
-  ctx: Pick<QueryCtx, "db">,
-  variantId: Id<"selectorOptions">,
-  cache: Map<string, BscEra | null>,
-): Promise<BscEra | null> {
-  const hit = cache.get(variantId);
-  if (hit !== undefined) return hit;
-  let cursor = await ctx.db.get(variantId);
-  let era: BscEra | null = null;
-  for (let depth = 0; cursor && depth < 16; depth += 1) {
-    if (cursor.level === "year") {
-      era = bscEraForYear(cursor.value);
-      break;
-    }
-    cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
-  }
-  cache.set(variantId, era);
-  return era;
-}
 
 type SaleItemFrom = NonNullable<SaleItem["from"]>[number];
 

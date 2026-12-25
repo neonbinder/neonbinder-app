@@ -1700,7 +1700,12 @@ describe("MySlabs drain: boxed copies use a binder copy's photos (NEO-973)", () 
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
 
     myslabs.calls = [];
-    await s.me.mutation(api.copyPhotos.remove, { copyId: stack.copyId as Id<"collectionCopies">, side: "front" });
+    // NEO-973: that photo was the listing's last, so the removal is confirmed.
+    await s.me.mutation(api.copyPhotos.remove, {
+      copyId: stack.copyId as Id<"collectionCopies">,
+      side: "front",
+      takeDown: ["myslabs"],
+    });
     expect(await outbox(s)).toHaveLength(1);
 
     await drain(s);

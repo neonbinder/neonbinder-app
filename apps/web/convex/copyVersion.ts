@@ -52,6 +52,8 @@ import {
   requireCommonPriceForBoxed,
 } from "./collectionRequests";
 import { queueIfHomeLists } from "./copyPhotos";
+import { takeDownArg } from "./lib/takeDownArg";
+import { refuseTakeDown, watchListings } from "./listingTakeDown";
 import { syncMatchReference } from "./matchReferences";
 import { MATCH_REFERENCE_TIER } from "./schema";
 import { copyVersionChangedEvent } from "./usageEvents";
@@ -271,7 +273,7 @@ export const searchCards = query({
  * for listing by `applyCopyChanges`.
  */
 export const changeVersion = mutation({
-  args: { copyId: v.id("collectionCopies"), cardId: v.id("cardChecklist") },
+  args: { copyId: v.id("collectionCopies"), cardId: v.id("cardChecklist"), takeDown: takeDownArg },
   returns: v.object({ copyId: v.id("collectionCopies"), merged: v.boolean() }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -289,6 +291,7 @@ export const changeVersion = mutation({
       refuse(COLLECTION_ERRORS.invalid, "Pick a card from that set.");
     }
     await requireCommonPriceForBoxed(ctx, ownerId, [row], place.variantId);
+    const watch = await watchListings(ctx, ownerId, [fromCardId], args.takeDown);
     const target = await ctx.db
       .query("collectionCopies")
       .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", args.cardId))
@@ -312,6 +315,9 @@ export const changeVersion = mutation({
       }
     }
     await copyVersionChangedEvent(ctx, ownerId);
+    await refuseTakeDown(watch, [
+      { from: row._id, cardId: args.cardId, to: twinId ?? row._id },
+    ]);
     return { copyId: twinId ?? row._id, merged: twinId !== null };
   },
 });

@@ -214,6 +214,12 @@ export interface EbayHold {
 export function foldEbayTargets(input: {
   copies: readonly EbayListingCopy[];
   commonPriceCents: number | null | undefined;
+  /**
+   * A target's SKU. The drain never passes it (`buildEbaySku`); the take-down
+   * check (`lib/listingTakeDown`, NEO-973) wants only the grouping, price and
+   * photo, and must not fail a collector's write over a SKU it never sends.
+   */
+  skuFor?: typeof buildEbaySku;
 }): { targets: EbayTarget[]; holds: EbayHold[] } {
   const holds: EbayHold[] = [];
   const holdKeys = new Set<string>();
@@ -263,7 +269,7 @@ export function foldEbayTargets(input: {
     targets.push({
       cardId,
       conditionCode: code,
-      sku: buildEbaySku(cardId, code),
+      sku: (input.skuFor ?? buildEbaySku)(cardId, code),
       quantity,
       priceCents: floor === null ? null : Math.max(floor, EBAY_MIN_PRICE_CENTS),
       photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${code}`)),

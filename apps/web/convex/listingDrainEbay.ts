@@ -84,8 +84,6 @@ import {
   buildEbayAspects,
   centsToEbayValue,
   contentFingerprint,
-  ebayLeagueMissing,
-  ebayLeagueValue,
   ebayListingText,
   ebayPackageFor,
   foldEbayTargets,
@@ -124,7 +122,7 @@ import { parseCardThickness } from "./features/deriveCardFeatures";
 import { refusalDetail } from "./lib/refusalDetail";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { tagMapForTokens } from "./lib/attributeTags";
-import { isTeamlessSport } from "./lib/teamlessSport";
+import { ebayCardLeague, newEbayLeagueCache } from "./lib/ebayLeagueCheck";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 
@@ -398,8 +396,7 @@ export const ebayCardFacts = internalQuery({
     };
     const tagCache = newAttributeTagReadCache();
     const sports = new Map<string, Doc<"selectorOptions"> | null>();
-    const sportHasLeagues = new Map<string, boolean>();
-    const leagues = new Map<string, string | undefined>();
+    const leagueCache = newEbayLeagueCache();
     const out: CardFacts[] = [];
     for (const cardId of args.cardIds.slice(0, READ_CHUNK)) {
       const card = await ctx.db.get(cardId);
@@ -416,26 +413,7 @@ export const ebayCardFacts = internalQuery({
         const team = await ctx.db.get(id);
         if (team) teamNames.push(teamFullName(team));
       }
-      let league: string | undefined;
-      if (card.leagueId !== undefined) {
-        if (!leagues.has(card.leagueId)) leagues.set(card.leagueId, ebayLeagueValue(await ctx.db.get(card.leagueId)));
-        league = leagues.get(card.leagueId);
-      }
-      let noLeague = false;
-      if (league === undefined) {
-        if (!sportHasLeagues.has(card.sportId)) {
-          const first = await ctx.db
-            .query("leagues")
-            .withIndex("by_sport_id", (q) => q.eq("sportId", card.sportId))
-            .first();
-          sportHasLeagues.set(card.sportId, first !== null);
-        }
-        noLeague = ebayLeagueMissing({
-          league,
-          sportHasLeagues: sportHasLeagues.get(card.sportId) === true,
-          sportIsTeamless: isTeamlessSport(sports.get(card.sportId)),
-        });
-      }
+      const { league, noLeague } = await ebayCardLeague(ctx, card, sports.get(card.sportId), leagueCache);
       // NEO-743 — the card-tag vocabulary for a card with a chip the code does
       // not name: read once per call, through its one reader.
       const cardTags = tagMapForTokens(

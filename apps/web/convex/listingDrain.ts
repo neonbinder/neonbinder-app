@@ -78,6 +78,8 @@ import {
 import { resolvableSides, type ResolvableRow } from "./marketplaceResolvability";
 import { getObjectBytes, r2Config } from "./lib/r2";
 import { commonPriceCentsOf } from "./listingGate";
+import { listingCopyOf } from "./lib/listingCopyRow";
+import { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL } from "./lib/bscSyncFacts";
 import {
   bscConditionsForEra,
   bscEraForYear,
@@ -163,12 +165,8 @@ export const MAX_STORED_PROBLEMS = 200;
  * gives up on it: the flag is dropped and a listing problem says so.
  */
 export const MAX_PHOTO_REFRESH_ATTEMPTS = 5;
-/** The problem a refresh that gave up leaves on the Sync status tab. */
-export const PHOTO_REFRESH_GAVE_UP_DETAIL =
-  "NeonBinder couldn't send this card's new photo after several tries. Edit or replace the photo to try again.";
-/** The problem stored for a `duplicate_sheet_row`; `cardListedOn.ts` matches on it. */
-export const DUPLICATE_SHEET_ROW_DETAIL =
-  "BuySportsCards shows this card twice in one condition, so NeonBinder left it alone.";
+// The two stored details `bscListedOn` tells apart (`lib/bscSyncFacts`).
+export { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL };
 const MAX_DETAIL = 160;
 const MAX_ERROR = 300;
 
@@ -1427,20 +1425,7 @@ export const variantCopiesPage = internalQuery({
     for (const row of page.page) {
       const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
       if (cardId === null) continue;
-      copies.push({
-        copyId: row._id,
-        homeId: row.homeId,
-        cardId,
-        homeIsBox: await homeLists(row.homeId),
-        graded: row.grading !== undefined,
-        quantity: row.quantity,
-        ...(row.condition !== undefined ? { condition: row.condition } : {}),
-        ...(row.minPriceCents !== undefined ? { minPriceCents: row.minPriceCents } : {}),
-        ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-        creationTime: row._creationTime,
-        hasPhotos: row.hasPhotos === true,
-        ...(row.grading !== undefined ? { grading: row.grading } : {}),
-      });
+      copies.push(listingCopyOf(row, cardId, await homeLists(row.homeId)));
     }
     return { copies, cursor: page.continueCursor, isDone: page.isDone };
   },

@@ -31,9 +31,9 @@ import {
   pushesCounts,
   type ListingPlatform,
 } from "./listingOutbox";
-import { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL } from "./listingDrain";
+import { bscSyncFactsOf } from "./lib/bscSyncFacts";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
-import { eraOfVariant } from "./listingSales";
+import { eraOfVariant } from "./lib/eraOfVariant";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 
@@ -151,20 +151,7 @@ export const forCard = query({
           syncing: bscSyncing,
           pushableConditions: pushable.size,
           outboxPending: await outboxPending(ctx, ownerId, "bsc", args.cardId),
-          sync: record
-            ? {
-                lastSuccessAt: record.lastSuccessAt,
-                status: record.status,
-                problems: record.problems.map((p) => ({
-                  ...(p.cardId !== undefined ? { cardId: p.cardId } : {}),
-                  ...(p.platformCardId !== undefined ? { platformCardId: p.platformCardId } : {}),
-                  reason: p.reason,
-                  photoRefreshGaveUp: p.reason === "rejected" && p.detail === PHOTO_REFRESH_GAVE_UP_DETAIL,
-                  duplicateSheetRow: p.reason === "rejected" && p.detail === DUPLICATE_SHEET_ROW_DETAIL,
-                })),
-                problemsTotal: record.problemsTotal,
-              }
-            : null,
+          sync: record ? bscSyncFactsOf(record) : null,
         });
       }
     }

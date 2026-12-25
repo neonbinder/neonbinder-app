@@ -3059,7 +3059,12 @@ describe("eBay drain: boxed copies use a binder copy's photos (NEO-973)", () => 
     expect(await linkOf(s, card, "NM")).toMatchObject({ status: "live", pushed: { quantity: 2 } });
 
     ebay.calls = [];
-    await s.me.mutation(api.copyPhotos.remove, { copyId: stack.copyId as Id<"collectionCopies">, side: "front" });
+    // NEO-973: that photo was the listing's last, so the removal is confirmed.
+    await s.me.mutation(api.copyPhotos.remove, {
+      copyId: stack.copyId as Id<"collectionCopies">,
+      side: "front",
+      takeDown: ["ebay"],
+    });
     expect(await outbox(s)).toHaveLength(1);
 
     await drain(s);

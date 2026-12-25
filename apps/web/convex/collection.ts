@@ -82,6 +82,8 @@ import { noteArrivals } from "./binderFits";
 import { moveSections } from "./collectionBoxSections";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate, type GatedCopy } from "./listingGate";
+import { refuseTakeDown, watchListings } from "./listingTakeDown";
+import { takeDownArg } from "./lib/takeDownArg";
 import { requireSignedIn } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
@@ -95,6 +97,7 @@ import {
   cardsALenderReaches,
   detachPhotos,
   lendingCondition,
+  passedOnCardIds,
   passPhotosOn,
   reattachPhotos,
   type DepartedPhotoCopy,
@@ -2783,6 +2786,7 @@ export const updateCopy = mutation({
      * the caller's own copy, so a forged flag only lets them raise their own.
      */
     undo: v.optional(v.boolean()),
+    takeDown: takeDownArg,
   },
   returns: v.object({ previous: copyDetailsValidator }),
   handler: async (ctx, args) => {
@@ -2793,6 +2797,7 @@ export const updateCopy = mutation({
     }
     const cleaned = cleanDetails(args.details, await defaultConditionOf(ctx, ownerId));
     const home = await ctx.db.get(row.homeId);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
     // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
     // in that box, so it needs the owner's common price as an add does (the
     // price only: the line's condition was never held here). A plain edit, or
@@ -2846,28 +2851,31 @@ export const updateCopy = mutation({
         [was, is].flatMap((condition) => (condition ? [{ cardId: row.cardId, condition }] : [])),
       );
     }
+    await refuseTakeDown(watch);
     return { previous };
   },
 });
 
 /** Remove a line item. Returns what `restoreCopy` needs to put it back. */
 export const removeCopy = mutation({
-  args: { copyId: v.id("collectionCopies") },
+  args: { copyId: v.id("collectionCopies"), takeDown: takeDownArg },
   returns: v.object({ removed: removedCopyValidator }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
     const photoIds = await detachPhotos(ctx, row);
     await ctx.db.delete(row._id);
     await pocketEmptied(ctx, row.homeId, row.slot);
     await applyCopyChanges(ctx, ownerId, [changeOf(row, counted(row), null)]);
+    await refuseTakeDown(watch);
     return { removed: { cardId: row.cardId, details: detailsOf(row), ...(photoIds ? { photoIds } : {}) } };
   },
 });
 
 /** Remove up to `MAX_BATCH` line items. All are checked before any is removed. */
 export const removeCopies = mutation({
-  args: { copyIds: v.array(v.id("collectionCopies")) },
+  args: { copyIds: v.array(v.id("collectionCopies")), takeDown: takeDownArg },
   returns: v.object({ removed: v.array(removedCopyValidator) }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -2877,6 +2885,12 @@ export const removeCopies = mutation({
     const unique = [...new Set(args.copyIds)];
     const rows = [];
     for (const id of unique) rows.push(await ownCopy(ctx, ownerId, id));
+    const watch = await watchListings(
+      ctx,
+      ownerId,
+      rows.map((row) => row.cardId),
+      args.takeDown,
+    );
     const removed: Array<typeof removedCopyValidator.type> = [];
     for (const row of rows) {
       const photoIds = await detachPhotos(ctx, row);
@@ -2889,6 +2903,7 @@ export const removeCopies = mutation({
       ownerId,
       rows.map((row) => changeOf(row, counted(row), null)),
     );
+    await refuseTakeDown(watch);
     return { removed };
   },
 });
@@ -2907,6 +2922,7 @@ export const restoreCopy = mutation({
     details: copyDetailsValidator,
     /** NEO-377 — the removed line's photos (`removed.photoIds`), put back when still kept. */
     photoIds: v.optional(v.array(v.id("collectionCopyPhotos"))),
+    takeDown: takeDownArg,
   },
   returns: v.object({ copyId: v.id("collectionCopies") }),
   handler: async (ctx, args) => {
@@ -2930,6 +2946,10 @@ export const restoreCopy = mutation({
     if (lines.length >= MAX_LINES_PER_CARD) {
       refuse(COLLECTION_ERRORS.limit, TOO_MANY_LINES);
     }
+    // An Undo takes passed-on photos back, from whichever card holds them now.
+    const watch = await watchListings(ctx, ownerId, [args.cardId], args.takeDown, () =>
+      passedOnCardIds(ctx, ownerId, args.photoIds ?? []),
+    );
     const copyId = await ctx.db.insert("collectionCopies", {
       ownerId,
       cardId: args.cardId,
@@ -2948,6 +2968,7 @@ export const restoreCopy = mutation({
     if (photosBack && home.kind !== "box" && condition !== undefined) {
       await queueLentPhotos(ctx, ownerId, [{ cardId: args.cardId, condition }]);
     }
+    await refuseTakeDown(watch);
     return { copyId };
   },
 });
@@ -2988,12 +3009,16 @@ export const moveCopy = mutation({
      * only lets them move their own cards.
      */
     undo: v.optional(v.boolean()),
+    takeDown: takeDownArg,
   },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
-    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
+    const moved = await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
+    await refuseTakeDown(watch);
+    return moved;
   },
 });
 
@@ -3005,7 +3030,7 @@ export const moveCopy = mutation({
  * (undo = the inverse move).
  */
 export const placeCopy = mutation({
-  args: { copyId: v.id("collectionCopies"), slot: v.union(v.number(), v.null()) },
+  args: { copyId: v.id("collectionCopies"), slot: v.union(v.number(), v.null()), takeDown: takeDownArg },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -3016,7 +3041,10 @@ export const placeCopy = mutation({
         refuse(COLLECTION_ERRORS.invalid, "A card in a binder always sits in a pocket. Move it to another pocket instead.");
       }
     }
-    return await moveCopyCore(ctx, ownerId, row, row.homeId, undefined, args.slot ?? undefined);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
+    const placed = await moveCopyCore(ctx, ownerId, row, row.homeId, undefined, args.slot ?? undefined);
+    await refuseTakeDown(watch);
+    return placed;
   },
 });
 

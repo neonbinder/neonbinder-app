@@ -124,6 +124,12 @@ export interface FoldBscTargetsInput {
   era: BscEra | null;
   /** The owner's `variantCommonPrices` row for this variant, cents. */
   commonPriceCents: number | null | undefined;
+  /**
+   * A target's SKU. The drain never passes it (`buildListingSku`); the
+   * take-down check (`lib/listingTakeDown`, NEO-973) wants only the grouping
+   * and price, and must not fail a collector's write over a SKU it never sends.
+   */
+  skuFor?: typeof buildListingSku;
 }
 
 export function foldBscTargets(input: FoldBscTargetsInput): {
@@ -188,7 +194,7 @@ export function foldBscTargets(input: FoldBscTargetsInput): {
       bscCondition,
       quantity,
       priceCents,
-      sku: buildListingSku({ cardId, bscCondition, boxId: oldest.homeId }),
+      sku: (input.skuFor ?? buildListingSku)({ cardId, bscCondition, boxId: oldest.homeId }),
       oldestCopyId: oldest.copyId,
       photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${bscCondition}`)),
     });
