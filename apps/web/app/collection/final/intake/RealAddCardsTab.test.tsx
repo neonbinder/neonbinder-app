@@ -1414,6 +1414,23 @@ describe("RealAddCardsTab listing gate (NEO-370, NEO-452, NEO-844)", () => {
     expect(news.textContent).toBe("");
   });
 
+  it("NEO-975: the news goes once the note says something else, and isn't read again when that line comes back", async () => {
+    const view = newRunIntoBox(HELD);
+    await pickSet();
+    const news = screen.getAllByRole("status").find((el) => el.textContent === gateLine)!;
+    const usual = mocks.data.usualCondition;
+    mocks.data.usualCondition = undefined;
+    view.rerender(<NewRun />);
+    await frames();
+    expect(within(screen.getByRole("group", { name: "Price and condition first" })).getByText(bothLine)).toBeTruthy();
+    expect(news.textContent).toBe("");
+    mocks.data.usualCondition = usual;
+    view.rerender(<NewRun />);
+    await frames();
+    expect(within(priceNote()).getByText(gateLine)).toBeTruthy();
+    expect(news.textContent).toBe("");
+  });
+
   it("NEO-975: with no common price, Min price promises none", async () => {
     newRunIntoBox(HELD);
     await pickSet();
@@ -5022,6 +5039,21 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
           expect(other.value).toBe("1");
           expect(setPrice()).not.toHaveBeenCalled();
         }
+      });
+
+      it("a late refusal: a field off the tiles (Defaults' Min price), typed in since the save went, keeps the keyboard", async () => {
+        boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(yes());
+        await frames();
+        fireEvent.click(defaultsButton());
+        const field = minPrice();
+        act(() => field.focus());
+        fireEvent.input(field, { target: { value: "1" } });
+        await refuse();
+        expect(barChoice()).toBeTruthy();
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe("1");
       });
 
       it("a bulk save's late refusal leaves a price being typed alone too", async () => {

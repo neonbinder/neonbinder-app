@@ -705,10 +705,10 @@ function AddCardsScreen({
   const focusPriceBar = (back: () => boolean, typedSince: TypedSince) => {
     barReturn.current = back;
     // A frame on, after the save's own focus move. An open dialog keeps the keyboard, and so
-    // does a tile field typed in since the save went: leaving it would keep a half-typed price.
+    // does any field typed in since the save went: leaving it would keep a half-typed price.
     requestAnimationFrame(() => {
       const at = document.activeElement;
-      if (at?.closest('[role="dialog"]') || (at?.closest(`[${TILE_ATTR}]`) && typedSince(at))) return;
+      if (at?.closest('[role="dialog"]') || (at && typedSince(at))) return;
       noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
     });
   };
@@ -1133,8 +1133,9 @@ function AddCardsScreen({
   const [opened, setOpened] = useState<{ takeFocus: boolean } | null>(null);
   /** The warning, for a screen reader, when focus doesn't carry it (the note itself isn't a live region). */
   const [gateNews, setGateNews] = useState("");
-  // Said once. Left standing, the hold coming back would read it out a second time.
-  if (gateNews && !gateShown) setGateNews("");
+  // Said once, and only while it is still the note's line (none once the note goes). Left
+  // standing, the same line coming back would read it out a second time.
+  if (gateNews && gateNews !== gateLine) setGateNews("");
   /**
    * A set pick that leaves the photos waiting on a condition, with no common price
    * either, moves focus to the note's "Pick a condition", which the note describes.
@@ -1580,7 +1581,7 @@ function AddCardsScreen({
           </p>
           {/* NEO-975: a region of its own, or the status line, read whole, says it again on every later change. */}
           <p role="status" aria-live="polite" className="sr-only">
-            {gateShown ? gateNews : ""}
+            {gateNews}
           </p>
         </div>
         {run ? (
