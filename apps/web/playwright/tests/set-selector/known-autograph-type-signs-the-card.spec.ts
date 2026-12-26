@@ -9,9 +9,9 @@
 //   2. Autographed is set to Sticker on the insert's panel; card #1 is still
 //      unsigned (a row edit never touches a card) and card #2, added now, is
 //      born with AU pressed, Sticker picked and AUTO in its title;
-//   3. Update Cards: "Update 2 cards?" ends "Updated 1 card" (card #2 already
-//      matched) and card #1 now has AU, Sticker and AUTO; pressed again there is
-//      nothing to update;
+//   3. Update Cards: "Update 1 card?" (the confirm counts only cards that would
+//      change; card #2 already matches) ends "Updated 1 card" and card #1 now
+//      has AU, Sticker and AUTO; pressed again there is nothing to update;
 //   4. AU off on card #1 takes the choices away; AU on again offers them with
 //      neither picked, and a reload says the same: the type went with the chip.
 //
@@ -110,7 +110,7 @@ test(
     // ══ 3. Update Cards signs the card that was already there, once ══
     const updateCards = page.getByRole("button", { name: "Update Cards", exact: true });
     await updateCards.click();
-    const confirm = page.getByRole("dialog", { name: "Update 2 cards?", exact: true });
+    const confirm = page.getByRole("dialog", { name: "Update 1 card?", exact: true });
     await confirm.getByRole("button", { name: "Yes, update", exact: true }).click();
     const ledger = page.getByRole("region", { name: "Updated 1 card", exact: true });
     await expect(ledger).toBeVisible();
@@ -122,16 +122,17 @@ test(
 
     // ══ 4. AU off clears the type ══
     const first = await openCard(page, "1");
+    const saved = (text: string) => first.drawer.getByRole("status").getByText(text, { exact: true });
     await first.au.click();
+    // The save's own line, before AU is pressed again: a chip press during a save is dropped.
+    await expect(saved("Saved Attributes. Autograph format choices removed")).toBeVisible();
     await expect(first.au).toHaveAttribute("aria-pressed", "false");
     await expect(first.sticker).toHaveCount(0);
     await first.au.click();
+    await expect(saved("Saved Attributes. Autograph format choices added")).toBeVisible();
     await expect(first.au).toHaveAttribute("aria-pressed", "true");
     await expect(first.sticker).toHaveAttribute("aria-pressed", "false");
     await expect(first.onCard).toHaveAttribute("aria-pressed", "false");
-    await expect(
-      first.drawer.getByRole("status").getByText("Saved Attributes. Autograph format choices added", { exact: true }),
-    ).toBeVisible();
     await page.reload();
     await expect(editCardButton(page, "1")).toBeVisible({ timeout: LAUNCH_GATE });
     const again = await openCard(page, "1");
