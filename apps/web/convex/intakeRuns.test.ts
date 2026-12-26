@@ -2662,6 +2662,8 @@ describe("NEO-974: a Fits save of more than one takes one copy", () => {
     const w = await one();
     const runId = await startRun(w, w.fx.baseId);
     const doc = await binderOf(w, "Doc");
+    // NEO-975: no common price either, so the passed price alone saves both lines.
+    await unpriced(w);
     await file(w, runId, doc, 3, { details: { minPriceCents: 700 } });
     const lines = await allLines(w);
     expect(lines).toHaveLength(2);
