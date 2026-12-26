@@ -100,7 +100,8 @@ const SUMMARY = {
   },
   total: 2,
   truncated: false,
-  byTier: { printed: 1, collector: 1, singleChecklist: 0, keptMatched: 0 },
+  reviewed: 1,
+  unreviewed: 1,
   stoppedAt: null as number | null,
 };
 
@@ -108,7 +109,7 @@ function scan(n: number, over: Record<string, unknown> = {}) {
   return {
     referenceId: `ref${n}`,
     card: { cardNumber: String(n), cardName: "", players: [{ _id: `p${n}`, name: `Player ${n}` }] },
-    tier: 1,
+    reviewed: true,
     hasBorder: false,
     referencedAt: 1,
     imageUrl: `https://photos.invalid/${n}.jpg`,
@@ -209,21 +210,16 @@ describe("loading, not found and error", () => {
 });
 
 describe("the scans", () => {
-  it("names the checklist, counts what NB is using and shows each front with why it is trusted", async () => {
-    server.pages = [[scan(1, { tier: 4 }), scan(2, { tier: 3 }), scan(3, { tier: 2 }), scan(4)]];
-    server.summary = { ...SUMMARY, total: 4 };
+  it("names the checklist, counts what NB is using and says whether each front is reviewed", async () => {
+    server.pages = [[scan(1), scan(2, { reviewed: false })]];
+    server.summary = { ...SUMMARY, total: 2 };
     const view = open();
     expect(screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Gold Refractor" })).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
-    expect(stateLine()).toBe("NB is using 4 scans to match cards.");
-    for (const words of [
-      "Version read off the card",
-      "A collector picked this version",
-      "Scanned with this version already picked",
-      "NB matched it and the collector kept it",
-    ]) {
-      expect(screen.getByText(words)).toBeTruthy();
-    }
+    expect(stateLine()).toBe("NB is using 2 scans to match cards.");
+    const items = within(screen.getByRole("list", { name: "Front scans" })).getAllByRole("listitem");
+    expect(within(items[0]).getByText("Reviewed")).toBeTruthy();
+    expect(within(items[1]).getByText("Not reviewed yet")).toBeTruthy();
     expect(screen.getByText("#1 Player 1")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Scan 1, #1 Player 1 (opens in a new tab)" });
     expect(link.getAttribute("href")).toBe("https://photos.invalid/1.jpg");

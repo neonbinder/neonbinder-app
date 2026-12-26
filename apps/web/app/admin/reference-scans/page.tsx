@@ -4,18 +4,18 @@ import type { FunctionReturnType } from "convex/server";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
-import { setLabel, variantLabel, cardSubject } from "@/app/collection/final/data/labels";
 import { writeErrorMessage } from "@/app/collection/final/data/store";
 import { PhotoFrame } from "@/app/requests/panels/SuggestedPhotos";
 import NeonButton from "@/components/modules/NeonButton";
-import { variantWords } from "@/lib/collection/variant-words";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
+import { cardName, checklistTitle } from "./checklistWords";
 
 /**
- * /catalog/reference-scans?checklist=<id> — NEO-939. The front scans NB matches
- * one checklist's cards against, and the switch that stops NB using them. The
+ * /catalog/reference-scans?checklist=<id> — NEO-939. The front photos NB matches
+ * one checklist's cards against (NEO-976: stock photos, each saying whether an
+ * admin has reviewed it), and the switch that stops NB using them. The
  * functions behind it are requireAdmin server-side. Nothing here says whose
- * scan is whose.
+ * photo is whose.
  *
  * The checklist is in the URL, and is reached from "See matching scans" on the
  * Set Builder's card list; there is no picker here.
@@ -32,14 +32,6 @@ type Scan = FunctionReturnType<typeof api.matchReferences.listChecklistReference
 
 /** Scans asked for at a time. */
 export const PAGE_SIZE = 24;
-
-/** Why NB trusts a scan, by its tier (`MATCH_REFERENCE_TIER`). */
-const TRUST: Record<Scan["tier"], string> = {
-  1: "NB matched it and the collector kept it",
-  2: "Scanned with this version already picked",
-  3: "A collector picked this version",
-  4: "Version read off the card",
-};
 
 export default function AdminReferenceScansPage() {
   useDocumentTitle("Reference Scans · Admin");
@@ -99,20 +91,6 @@ function Checklist({ checklistId }: { checklistId: string }) {
     return <NoChecklist message="That checklist isn't in the catalog." />;
   }
   return <Scans summary={summary} />;
-}
-
-/** "2024 Topps Chrome Gold Refractor", said as the collection says it. */
-function checklistTitle({ set, variant }: Summary): string {
-  const version = variant
-    ? variantLabel(variantWords({ ...variant, insertName: variant.insert?.name ?? null }))
-    : "";
-  return [set ? setLabel(set) : "", version].filter(Boolean).join(" ");
-}
-
-/** "#13 Elly De La Cruz, Sliding variation". */
-function cardName({ card }: Scan): string {
-  const name = [`#${card.cardNumber}`, cardSubject(card)].filter(Boolean).join(" ");
-  return card.cardVariation ? `${name}, ${card.cardVariation} variation` : name;
 }
 
 function Scans({ summary }: { summary: Summary }) {
@@ -239,11 +217,11 @@ function Scans({ summary }: { summary: Summary }) {
                   side="front"
                   lazy
                   // Two scans can be of one card, so each link's name carries its place.
-                  alt={`Scan ${i + 1}, ${cardName(scan)}`}
+                  alt={`Scan ${i + 1}, ${cardName(scan.card)}`}
                   photo={{ imageUrl: scan.imageUrl, thumbUrl: scan.thumbUrl }}
                 />
-                <p className="max-w-full text-sm font-medium text-ink wrap-anywhere">{cardName(scan)}</p>
-                <p className="max-w-full text-xs text-ink-3">{TRUST[scan.tier]}</p>
+                <p className="max-w-full text-sm font-medium text-ink wrap-anywhere">{cardName(scan.card)}</p>
+                <p className="max-w-full text-xs text-ink-3">{scan.reviewed ? "Reviewed" : "Not reviewed yet"}</p>
               </li>
             ))}
           </ul>

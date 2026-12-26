@@ -42,3 +42,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Root tsc OOMs: scratch tsconfig of touched files](reference_root_tsc_ooms_use_a_scratch_tsconfig_of_touched_files.md) — extends tsconfig.json, lists only your files, bigger heap, delete after
 - [e2e-run stop-vite needs the port](reference_e2e_run_stop_vite_needs_the_port.md) — no --port stops the default 3<ticket> Vite, even one you did not start
 - [Time a save without touching the spec](reference_time_a_save_without_touching_the_spec.md) — scratch reporter + convex logs; step titles are generic, match the click by server log
+- [Screenshot with mocked convex](reference_screenshot_a_screen_with_mocked_convex.md) — no deployment: vite harness in scratchpad aliasing convex/react; both themes, desktop + phone

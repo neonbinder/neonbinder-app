@@ -170,10 +170,11 @@ describe("Collector Requests in the URL", () => {
   it("the chips are one radio group: one Tab stop, and the arrow keys move and pick", () => {
     show(["/admin/card-requests"]);
     const radios = within(chips()).getAllByRole("radio");
-    expect(radios.map((r) => r.textContent)).toEqual(["Waiting", "Card requests", "Sync reports"]);
-    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    expect(radios.map((r) => r.textContent)).toEqual(["Waiting", "Card requests", "Sync reports", "Shared photos"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1]);
     radios[0].focus();
-    fireEvent.keyDown(radios[0], { key: "End" });
+    fireEvent.keyDown(radios[0], { key: "ArrowRight" });
+    fireEvent.keyDown(within(chips()).getByRole("radio", { name: "Card requests" }), { key: "ArrowRight" });
     expect(url()).toBe("/admin/card-requests?kind=sync");
     expect(document.activeElement).toBe(within(chips()).getByRole("radio", { name: "Sync reports", checked: true }));
   });

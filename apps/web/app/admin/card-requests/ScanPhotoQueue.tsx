@@ -1,0 +1,810 @@
+import * as Sentry from "@sentry/react";
+import { useConvex, useMutation, usePaginatedQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type Ref } from "react";
+import NoticeLine from "@/app/collection/prototypes/p1/notice";
+import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { useFloatingClearance, useStatusLine } from "@/app/collection/final/statusLine";
+import { cardName, checklistTitle, versionWords } from "@/app/admin/reference-scans/checklistWords";
+import { ConfirmDialog } from "@/components/modules/confirm-dialog";
+import NeonButton from "@/components/modules/NeonButton";
+import { Checkbox } from "@/components/primitives/Checkbox";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+
+/**
+ * NEO-976 — `/admin/card-requests?kind=photos`: the photos collectors shared as
+ * stock photos, for an admin to approve or reject. A live one is already shown
+ * (approving marks it reviewed, rejecting takes it down); a waiting one is
+ * shown to nobody until it is approved. Nothing here says whose photo is whose.
+ *
+ * Two panes, as the rest of Collector Requests: the checklists with something
+ * to review, and the open one's photos (`&open=<checklist id>`, which the page
+ * pushes, so Back returns to the list). A card's front and back from one copy
+ * sit together (`pairKey`); every photo, a selection, or a whole checklist can
+ * be decided. Rejecting offers Undo on the app's status line (and Ctrl/⌘+Z);
+ * rejecting a whole checklist asks first.
+ *
+ * The checklist list counts many rows, so it is read on demand and again after
+ * each action, never subscribed to. The open checklist's photos are a live
+ * paged query, so a decided photo leaves it by itself.
+ */
+
+type ListPage = FunctionReturnType<typeof api.catalogPhotos.reviewChecklists>;
+type ChecklistRow = ListPage["checklists"][number];
+type Photo = FunctionReturnType<typeof api.catalogPhotos.reviewPhotos>["page"][number];
+
+/** Photo ids one approve, reject or Undo call takes (`MAX_REVIEW_PHOTOS_PER_CALL` in `convex/catalogPhotos`). */
+export const REVIEW_BATCH = 50;
+/** Photos asked for at a time. */
+export const PHOTO_PAGE = 24;
+
+const STATE_WORD = { live: "Live now", waiting: "Waiting" } as const;
+const SIDE_WORD = { front: "Front", back: "Back" } as const;
+
+const BACKGROUND = "The rest are finishing in the background.";
+
+function batches<T>(items: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += REVIEW_BATCH) out.push(items.slice(i, i + REVIEW_BATCH));
+  return out;
+}
+
+const photos = (n: number) => `${n} ${n === 1 ? "photo" : "photos"}`;
+const say = (...lines: (string | false)[]) => lines.filter(Boolean).join(" ");
+
+function approvedWords({ approved, dropped, skipped, more }: Record<"approved" | "dropped" | "skipped", number> & { more?: boolean }) {
+  return (
+    say(
+      approved > 0 && `Approved ${photos(approved)}.`,
+      dropped > 0 && `${dropped} not added: that side already has a photo.`,
+      skipped > 0 && `${skipped} already dealt with.`,
+      more === true && BACKGROUND,
+    ) || "Nothing left to approve."
+  );
+}
+
+function rejectedWords({ rejected, skipped, more }: { rejected: number; skipped: number; more?: boolean }) {
+  return (
+    say(
+      rejected > 0 && `Rejected ${photos(rejected)}.`,
+      skipped > 0 && `${skipped} already dealt with.`,
+      more === true && BACKGROUND,
+    ) || "Nothing left to reject."
+  );
+}
+
+function restoredWords({ restored, sideTaken, expired, more }: { restored: number; sideTaken: number; expired: number; more?: boolean }) {
+  return (
+    say(
+      restored > 0 && `Put back ${photos(restored)}.`,
+      sideTaken > 0 && `${sideTaken} stayed off: that side has a new photo.`,
+      expired > 0 && `${expired} can't be put back any more.`,
+      more === true && BACKGROUND,
+    ) || "Nothing to put back."
+  );
+}
+
+/** "12 live, 3 waiting". */
+function countWords({ liveCount, waitingCount, more }: ChecklistRow): string {
+  return `${liveCount} live, ${waitingCount} waiting${more ? ", and more" : ""}`;
+}
+
+function titleOf(refs: Pick<ChecklistRow, "set" | "variant">): string {
+  return checklistTitle(refs) || "Checklist not in the catalog";
+}
+
+interface Listing {
+  rows: ChecklistRow[];
+  next: ListPage["next"];
+}
+
+/** The checklists with photos to review, read on demand: `reload` after anything that changes a count. */
+function useChecklists() {
+  const convex = useConvex();
+  const [listing, setListing] = useState<Listing>();
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const pages = useRef(1);
+  const latest = useRef(0);
+
+  /** Every page already on screen; a page that came back with none to show is read past. */
+  const read = async (): Promise<Listing> => {
+    const rows: ChecklistRow[] = [];
+    let after: ListPage["next"] = null;
+    for (let done = 0; done < pages.current || rows.length === 0; done++) {
+      const page: ListPage = await convex.query(api.catalogPhotos.reviewChecklists, after ? { after } : {});
+      rows.push(...page.checklists);
+      after = page.next;
+      if (!after) break;
+    }
+    return { rows, next: after };
+  };
+
+  // Only the newest read lands: an older one answering late would put stale counts back.
+  const reload = () => {
+    const mine = ++latest.current;
+    void read().then(
+      (result) => {
+        if (mine !== latest.current) return;
+        setListing(result);
+        setFailed(false);
+        setLoading(false);
+      },
+      () => {
+        if (mine !== latest.current) return;
+        setFailed(true);
+        setLoading(false);
+      },
+    );
+  };
+
+  const first = useEffectEvent(reload);
+  useEffect(() => first(), []);
+
+  const more = () => {
+    if (loading) return;
+    pages.current += 1;
+    setLoading(true);
+    reload();
+  };
+  return { listing, failed, loading, reload, more };
+}
+
+export default function ScanPhotoQueue({
+  openId,
+  onOpen,
+  onBack,
+  listRef,
+}: {
+  openId: string | null;
+  onOpen: (checklistId: string) => void;
+  onBack: () => void;
+  /** The list pane: the page sends the keyboard here when a checklist closes. */
+  listRef: Ref<HTMLElement>;
+}) {
+  const { listing, failed, loading, reload, more } = useChecklists();
+  const line = useStatusLine();
+  useFloatingClearance(line.notice !== null);
+
+  const approve = useMutation(api.catalogPhotos.approvePhotos);
+  const reject = useMutation(api.catalogPhotos.rejectPhotos);
+  const undoReject = useMutation(api.catalogPhotos.undoRejectPhotos);
+  const approveChecklist = useMutation(api.catalogPhotos.approveChecklist);
+  const rejectChecklist = useMutation(api.catalogPhotos.rejectChecklist);
+  const undoRejectChecklist = useMutation(api.catalogPhotos.undoRejectChecklist);
+
+  // One decision at a time. The ref refuses a second press in the same tick; the state draws it.
+  const running = useRef(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const start = (key: string) => {
+    if (running.current) return false;
+    running.current = true;
+    setBusy(key);
+    return true;
+  };
+  const finish = () => {
+    running.current = false;
+    setBusy(null);
+    reload();
+  };
+
+  const approvePhotos = async (ids: Id<"catalogCardPhotos">[], key: string): Promise<boolean> => {
+    if (ids.length === 0 || !start(key)) return false;
+    const ticket = line.beginWrite();
+    const tally = { approved: 0, dropped: 0, skipped: 0 };
+    let sent = 0;
+    try {
+      for (const photoIds of batches(ids)) {
+        const out = await approve({ photoIds });
+        sent += photoIds.length;
+        tally.approved += out.approved;
+        tally.dropped += out.dropped;
+        tally.skipped += out.skipped;
+      }
+      ticket.done(approvedWords(tally));
+      return true;
+    } catch (error) {
+      const why = `Couldn't approve. ${writeErrorMessage(error)}`;
+      if (sent > 0) ticket.done(`${approvedWords(tally)} ${why}`);
+      else ticket.refused(why);
+      return false;
+    } finally {
+      finish();
+    }
+  };
+
+  const putBack = async (ids: Id<"catalogCardPhotos">[]) => {
+    const tally = { restored: 0, sideTaken: 0, expired: 0 };
+    try {
+      for (const photoIds of batches(ids)) {
+        const out = await undoReject({ photoIds });
+        tally.restored += out.restored;
+        tally.sideTaken += out.sideTaken;
+        tally.expired += out.expired;
+      }
+      line.notify(restoredWords(tally));
+    } finally {
+      reload();
+    }
+  };
+
+  const rejectPhotos = async (ids: Id<"catalogCardPhotos">[], key: string): Promise<boolean> => {
+    if (ids.length === 0 || !start(key)) return false;
+    const ticket = line.beginWrite();
+    const rejected: Id<"catalogCardPhotos">[] = [];
+    let skipped = 0;
+    const done = (words: string) =>
+      ticket.done(words, rejected.length > 0 ? () => putBack(rejected) : undefined);
+    try {
+      for (const photoIds of batches(ids)) {
+        const out = await reject({ photoIds });
+        rejected.push(...out.rejected);
+        skipped += out.skipped;
+      }
+      done(rejectedWords({ rejected: rejected.length, skipped }));
+      return true;
+    } catch (error) {
+      const why = `Couldn't reject. ${writeErrorMessage(error)}`;
+      if (rejected.length > 0) done(`${rejectedWords({ rejected: rejected.length, skipped })} ${why}`);
+      else ticket.refused(why);
+      return false;
+    } finally {
+      finish();
+    }
+  };
+
+  const approveAll = async (checklistId: Id<"selectorOptions">) => {
+    if (!start("approve-all")) return;
+    const ticket = line.beginWrite();
+    try {
+      const out = await approveChecklist({ checklistId });
+      ticket.done(approvedWords({ ...out, skipped: 0 }));
+    } catch (error) {
+      ticket.refused(`Couldn't approve. ${writeErrorMessage(error)}`);
+    } finally {
+      finish();
+    }
+  };
+
+  /** Null once rejected; else why not, for the confirm dialog to say. */
+  const rejectAll = async (checklistId: Id<"selectorOptions">): Promise<string | null> => {
+    if (!start("reject-all")) return "Still saving.";
+    const ticket = line.beginWrite();
+    try {
+      const out = await rejectChecklist({ checklistId });
+      const undo = async () => {
+        try {
+          const back = await undoRejectChecklist({ checklistId, rejectedAt: out.rejectedAt });
+          line.notify(restoredWords({ ...back, expired: 0 }));
+        } finally {
+          reload();
+        }
+      };
+      ticket.done(
+        rejectedWords({ rejected: out.rejected, skipped: 0, more: out.more }),
+        out.rejected > 0 || out.more ? undo : undefined,
+      );
+      return null;
+    } catch (error) {
+      ticket.refusedElsewhere();
+      return `Couldn't reject. ${writeErrorMessage(error)}`;
+    } finally {
+      finish();
+    }
+  };
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+    if (document.querySelector('[role="dialog"]')) return;
+    event.preventDefault();
+    line.undoLast();
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  const rows = listing?.rows ?? [];
+  return (
+    <>
+      <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+        <section ref={listRef} tabIndex={-1} aria-label="Checklists" className="min-w-0 space-y-2 rounded-md focus-outline">
+          {failed && (
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-sm text-notice-danger-ink">
+                {listing ? "Couldn't refresh the list." : "Couldn't load the photos."}
+              </p>
+              <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={() => reload()}>
+                Try again
+              </NeonButton>
+            </div>
+          )}
+          {!listing ? (
+            !failed && (
+              <p role="status" className="text-sm text-ink-3">
+                Loading checklists…
+              </p>
+            )
+          ) : rows.length === 0 ? (
+            <p className="text-sm text-ink-3">No shared photos to review. Nice.</p>
+          ) : (
+            <>
+              <ul aria-label="Checklists to review" className="space-y-1.5">
+                {rows.map((row) => {
+                  const open = openId === row.checklistId;
+                  return (
+                    <li key={row.checklistId}>
+                      <button
+                        type="button"
+                        aria-current={open ? "true" : undefined}
+                        onClick={() => onOpen(row.checklistId)}
+                        className={`w-full min-w-0 rounded-md border px-3 py-2 text-left [overflow-wrap:anywhere] focus-outline ${
+                          open ? "border-neon-blue bg-raised" : "border-rule-strong hover:border-neon-blue"
+                        }`}
+                      >
+                        <span className="block text-sm text-ink">{titleOf(row)} </span>
+                        {row.set?.sport && <span className="block text-xs text-ink-3">{row.set.sport.name} </span>}
+                        <span className="block text-xs text-ink-2">{countWords(row)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {listing.next && (
+                <NeonButton
+                  type="button"
+                  variant="secondary"
+                  outline
+                  className="max-sm:min-h-11"
+                  aria-disabled={loading || undefined}
+                  onClick={more}
+                >
+                  {loading ? "Loading more…" : "Show more checklists"}
+                </NeonButton>
+              )}
+            </>
+          )}
+        </section>
+
+        <section aria-label="Review" className="min-w-0">
+          {openId ? (
+            <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
+              <ChecklistPhotos
+                checklistId={openId as Id<"selectorOptions">}
+                row={rows.find((row) => row.checklistId === openId)}
+                busy={busy}
+                onApprove={approvePhotos}
+                onReject={rejectPhotos}
+                onApproveAll={approveAll}
+                onRejectAll={rejectAll}
+                onEmptied={() => reload()}
+                onBack={onBack}
+              />
+            </Sentry.ErrorBoundary>
+          ) : (
+            <p className="text-sm text-ink-3">Pick a checklist to review its photos.</p>
+          )}
+        </section>
+      </div>
+      <NoticeLine notice={line.notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
+    </>
+  );
+}
+
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <p role="alert" className="text-sm text-notice-danger-ink">
+        Couldn&apos;t load these photos.
+      </p>
+      <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={onRetry}>
+        Try again
+      </NeonButton>
+    </div>
+  );
+}
+
+/**
+ * Each photo's words ("front of #13 Elly De La Cruz"), for its picture and its
+ * controls. Two copies of one card read the same, so those say which of the
+ * two they are.
+ */
+function photoWords(list: readonly Photo[]): Map<Photo["photoId"], string> {
+  const base = (p: Photo) => `${p.side} of ${cardName(p.card)}`;
+  const total = new Map<string, number>();
+  for (const p of list) total.set(base(p), (total.get(base(p)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return new Map(
+    list.map((p) => {
+      const words = base(p);
+      const nth = (seen.get(words) ?? 0) + 1;
+      seen.set(words, nth);
+      const of = total.get(words) ?? 1;
+      return [p.photoId, of > 1 ? `${words} (${nth} of ${of})` : words];
+    }),
+  );
+}
+
+/** One copy's photos together, front first, the copies in `order`. */
+function pairsOf(list: readonly Photo[], order: readonly string[]): Photo[][] {
+  const pairs = new Map<string, Photo[]>();
+  for (const photo of list) pairs.set(photo.pairKey, [...(pairs.get(photo.pairKey) ?? []), photo]);
+  return [...pairs]
+    .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+    .map(([, pair]) => pair.sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1)));
+}
+
+function ChecklistPhotos({
+  checklistId,
+  row,
+  busy,
+  onApprove,
+  onReject,
+  onApproveAll,
+  onRejectAll,
+  onEmptied,
+  onBack,
+}: {
+  checklistId: Id<"selectorOptions">;
+  /** This checklist's line in the list, when the list holds it. */
+  row: ChecklistRow | undefined;
+  /** The decision being saved, if any: its button says so, and every other waits. */
+  busy: string | null;
+  onApprove: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
+  onReject: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
+  onApproveAll: (checklistId: Id<"selectorOptions">) => Promise<void>;
+  onRejectAll: (checklistId: Id<"selectorOptions">) => Promise<string | null>;
+  onEmptied: () => void;
+  onBack: () => void;
+}) {
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.catalogPhotos.reviewPhotos,
+    { checklistId },
+    { initialNumItems: PHOTO_PAGE },
+  );
+  const [wanted, setWanted] = useState(PHOTO_PAGE);
+  const exhausted = status === "Exhausted";
+  const filling = !exhausted && (status !== "CanLoadMore" || results.length < wanted);
+  useEffect(() => {
+    if (status === "CanLoadMore" && results.length < wanted) loadMore(PHOTO_PAGE);
+  }, [status, results.length, wanted, loadMore]);
+
+  // Each copy keeps the place it first had: deciding its front must not send its back down the page.
+  const [order, setOrder] = useState<string[]>([]);
+  const fresh = results.filter((p) => !order.includes(p.pairKey)).map((p) => p.pairKey);
+  if (fresh.length > 0) setOrder([...order, ...new Set(fresh)]);
+  const pairs = pairsOf(results, order);
+  const ordered = pairs.flat();
+  const words = photoWords(ordered);
+  const empty = exhausted && ordered.length === 0;
+
+  const emptied = useEffectEvent(onEmptied);
+  useEffect(() => {
+    if (empty) emptied();
+  }, [empty]);
+
+  // The name outlives the last photo and the list's line, so an emptied checklist still says what it was.
+  const named = row ? titleOf(row) : ordered[0] ? titleOf(ordered[0].card) : null;
+  const [title, setTitle] = useState(named);
+  if (named !== null && named !== title) setTitle(named);
+
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const selected = ordered.filter((p) => picked.has(p.photoId)).map((p) => p.photoId);
+  const all = ordered.length > 0 && selected.length === ordered.length;
+  const selectAll = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAll.current) selectAll.current.indeterminate = selected.length > 0 && !all;
+  });
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+
+  // Where the keyboard goes once the photos just decided have left the list.
+  const region = useRef<HTMLDivElement>(null);
+  const boxes = useRef(new Map<string, HTMLInputElement>());
+  const owed = useRef<{ ids: Set<string>; at: number; bulk: boolean } | null>(null);
+  useEffect(() => {
+    const due = owed.current;
+    if (!due || ordered.some((p) => due.ids.has(p.photoId))) return;
+    if (ordered.length === 0 && !exhausted) return;
+    owed.current = null;
+    const active = document.activeElement;
+    // Gone off to something else meanwhile: leave the keyboard there.
+    if (active && active !== document.body && active.isConnected && !region.current?.contains(active)) return;
+    const next = ordered[Math.min(due.at, ordered.length - 1)];
+    if (!next) heading.current?.focus();
+    else if (due.bulk) selectAll.current?.focus();
+    else boxes.current.get(next.photoId)?.focus();
+  });
+
+  const decide = async (
+    decision: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>,
+    ids: Id<"catalogCardPhotos">[],
+    key: string,
+    bulk: boolean,
+  ) => {
+    if (busy || ids.length === 0) return;
+    owed.current = { ids: new Set(ids), at: ordered.findIndex((p) => p.photoId === ids[0]), bulk };
+    if (!(await decision(ids, key))) {
+      owed.current = null;
+      return;
+    }
+    // Decided photos leave the selection, so one that Undo brings back comes back unselected.
+    const gone = new Set<string>(ids);
+    setPicked((before) => new Set([...before].filter((id) => !gone.has(id))));
+  };
+
+  const [asking, setAsking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // Bumped once a whole-checklist reject lands: after the dialog has handed focus back, the heading takes it.
+  const [rejectedAll, setRejectedAll] = useState(0);
+  useEffect(() => {
+    if (rejectedAll) heading.current?.focus();
+  }, [rejectedAll]);
+
+  // How many photos were listed at the last press of "Show more photos".
+  const [shownBefore, setShownBefore] = useState<number | null>(null);
+  const arrived = shownBefore === null || filling ? null : Math.max(0, results.length - shownBefore);
+  const moreRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) region.current?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const stateId = useId();
+  const off = busy !== null;
+
+  return (
+    <div ref={region} tabIndex={-1} role="group" aria-label="Photo review" className="space-y-4 rounded-md focus-outline">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold text-ink wrap-anywhere focus:outline-none">
+            {title ?? "Photos"}
+          </h3>
+          <p className="text-sm text-ink-3 empty:hidden">
+            {[row?.set?.sport?.name, row && countWords(row)].filter(Boolean).join(", ")}
+          </p>
+        </div>
+        {!empty && (
+          <div className="flex flex-wrap gap-2">
+            <NeonButton
+              type="button"
+              variant="primary"
+              className="max-sm:min-h-11"
+              aria-disabled={off || undefined}
+              onClick={() => !off && void onApproveAll(checklistId)}
+            >
+              {busy === "approve-all" ? "Approving…" : "Approve all"}
+            </NeonButton>
+            <NeonButton
+              type="button"
+              variant="negative"
+              outline
+              className="max-sm:min-h-11"
+              aria-disabled={off || undefined}
+              onClick={() => {
+                if (off) return;
+                setRefusal(null);
+                setAsking(true);
+              }}
+            >
+              Reject all
+            </NeonButton>
+          </div>
+        )}
+      </div>
+
+      {asking && (
+        <ConfirmDialog
+          title="Reject every photo in this checklist?"
+          description={[
+            "Live photos come down and waiting ones never go up.",
+            title && `${title}${row ? `: ${countWords(row)}` : ""}.`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          confirmLabel="Yes, reject all"
+          busyLabel="Rejecting…"
+          busy={busy === "reject-all"}
+          error={refusal}
+          onCancel={() => setAsking(false)}
+          onConfirm={() =>
+            void onRejectAll(checklistId).then((why) => {
+              if (why !== null) return setRefusal(why);
+              setAsking(false);
+              setRejectedAll((n) => n + 1);
+            })
+          }
+        />
+      )}
+
+      {empty ? (
+        <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-rule-strong p-4">
+          <p className="text-sm text-ink-2">Nothing left to review here. Nice.</p>
+          <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={onBack}>
+            Back to the list
+          </NeonButton>
+        </div>
+      ) : ordered.length === 0 ? (
+        <p role="status" className="text-sm text-ink-3">
+          Loading photos…
+        </p>
+      ) : (
+        <>
+          <div
+            role="group"
+            aria-label="Selected photos"
+            className="sticky top-[var(--nb-header-h,0px)] z-[5] flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-rule bg-raised px-3 py-2 shadow-offset"
+          >
+            <Checkbox
+              ref={selectAll}
+              checked={all}
+              onChange={() => setPicked(all ? new Set() : new Set(ordered.map((p) => p.photoId)))}
+              className="max-sm:[&_label]:min-h-11"
+            >
+              <span className="text-sm text-ink">Select all shown</span>
+            </Checkbox>
+            <div className="flex flex-wrap gap-2">
+              <NeonButton
+                type="button"
+                variant="primary"
+                outline
+                className="max-sm:min-h-11"
+                aria-disabled={off || selected.length === 0 || undefined}
+                onClick={() => void decide(onApprove, selected, "approve-selected", true)}
+              >
+                {busy === "approve-selected"
+                  ? "Approving…"
+                  : `Approve selected${selected.length ? ` (${selected.length})` : ""}`}
+              </NeonButton>
+              <NeonButton
+                type="button"
+                variant="negative"
+                outline
+                className="max-sm:min-h-11"
+                aria-disabled={off || selected.length === 0 || undefined}
+                onClick={() => void decide(onReject, selected, "reject-selected", true)}
+              >
+                {busy === "reject-selected"
+                  ? "Rejecting…"
+                  : `Reject selected${selected.length ? ` (${selected.length})` : ""}`}
+              </NeonButton>
+            </div>
+          </div>
+
+          {/* ph-no-capture: session recordings never hold other collectors' photo links. */}
+          <ul
+            aria-label="Photos to review"
+            className="ph-no-capture grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-4 [&_a]:scroll-mt-32 [&_button]:scroll-mt-32 [&_input]:scroll-mt-32"
+          >
+            {pairs.map((pair) => {
+              const card = pair[0].card;
+              const who = cardName(card);
+              return (
+                <li key={pair[0].pairKey} className="min-w-0 max-w-xl space-y-2 rounded-lg bg-raised p-3 shadow-offset">
+                  <div>
+                    <h4 className="text-sm font-semibold text-ink wrap-anywhere">{who}</h4>
+                    {card.variant && <p className="text-xs text-ink-2 wrap-anywhere">{versionWords(card.variant)}</p>}
+                  </div>
+                  <ul aria-label={`Photos of ${who}`} className="grid grid-cols-2 items-start gap-3">
+                    {pair.map((photo) => {
+                      const name = words.get(photo.photoId) ?? "";
+                      const chosen = picked.has(photo.photoId);
+                      // A card printed sideways takes the tile's width, so it is as readable as an upright one.
+                      const wide = (photo.width ?? 0) > (photo.height ?? 0);
+                      const approveKey = `approve:${photo.photoId}`;
+                      const rejectKey = `reject:${photo.photoId}`;
+                      const describedBy = `${stateId}-${photo.photoId}`;
+                      return (
+                        <li key={photo.photoId} className={`flex min-w-0 flex-col gap-2 ${wide ? "col-span-2" : ""}`}>
+                          <a
+                            href={photo.imageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`block w-full overflow-hidden rounded border bg-raised-deep focus-outline ${
+                              wide ? "aspect-[7/5]" : "aspect-[5/7]"
+                            } ${chosen ? "border-selection ring-2 ring-selection" : "border-rule-strong"}`}
+                          >
+                            <img
+                              src={photo.imageUrl}
+                              alt={`${SIDE_WORD[photo.side]}${name.slice(photo.side.length)}`}
+                              loading="lazy"
+                              className="h-full w-full object-contain text-xs text-ink-3"
+                            />
+                            <span className="sr-only"> (opens in a new tab)</span>
+                          </a>
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                            <Checkbox
+                              ref={(el: HTMLInputElement | null) => {
+                                if (!el) return;
+                                boxes.current.set(photo.photoId, el);
+                                return () => void boxes.current.delete(photo.photoId);
+                              }}
+                              aria-label={`Select ${name}`}
+                              aria-describedby={describedBy}
+                              checked={chosen}
+                              onChange={() => {
+                                const next = new Set(picked);
+                                if (!next.delete(photo.photoId)) next.add(photo.photoId);
+                                setPicked(next);
+                              }}
+                              className="max-sm:[&_label]:min-h-11"
+                            >
+                              <span className="text-sm text-ink">{SIDE_WORD[photo.side]}</span>
+                            </Checkbox>
+                            <span
+                              id={describedBy}
+                              className={`rounded-full border px-2 py-0.5 text-xs ${
+                                photo.state === "live"
+                                  ? "border-neon-green-text text-neon-green-text"
+                                  : "border-dashed border-neon-yellow-text text-neon-yellow-text"
+                              }`}
+                            >
+                              {STATE_WORD[photo.state]}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <NeonButton
+                              type="button"
+                              variant="primary"
+                              outline
+                              className="max-sm:min-h-11"
+                              aria-label={`Approve ${name}`}
+                              aria-disabled={off || undefined}
+                              onClick={() => void decide(onApprove, [photo.photoId], approveKey, false)}
+                            >
+                              {busy === approveKey ? "Approving…" : "Approve"}
+                            </NeonButton>
+                            <NeonButton
+                              type="button"
+                              variant="negative"
+                              outline
+                              className="max-sm:min-h-11"
+                              aria-label={`Reject ${name}`}
+                              aria-disabled={off || undefined}
+                              onClick={() => void decide(onReject, [photo.photoId], rejectKey, false)}
+                            >
+                              {busy === rejectKey ? "Rejecting…" : "Reject"}
+                            </NeonButton>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+
+      {!empty && ordered.length > 0 && !exhausted && (
+        <NeonButton
+          ref={moreRef}
+          type="button"
+          variant="secondary"
+          outline
+          className="max-sm:min-h-11"
+          aria-disabled={filling || undefined}
+          aria-busy={filling || undefined}
+          onClick={() => {
+            if (filling) return;
+            setShownBefore(results.length);
+            setWanted(results.length + PHOTO_PAGE);
+          }}
+        >
+          {filling ? "Loading more…" : "Show more photos"}
+        </NeonButton>
+      )}
+      {/* There from the first press, so what it then says is announced. */}
+      {shownBefore !== null && (
+        <p role="status" className="sr-only">
+          {arrived === null ? "" : arrived === 0 ? "No more photos." : `${photos(arrived)} added.`}
+        </p>
+      )}
+    </div>
+  );
+}
