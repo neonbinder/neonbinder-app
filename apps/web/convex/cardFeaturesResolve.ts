@@ -30,7 +30,7 @@
  * (`refreshedListingDescription`). The title is left alone, except on a card the
  * run signs (NEO-978: a row's On Card or Sticker/Label adds AU with it): there a
  * title that is still the builder's own is rebuilt (`refreshGeneratedTitle`; a
- * typed one stays) and the card is queued for its owners' marketplaces, as is a
+ * typed one stays) and the card is queued for eBay, as is a
  * card whose autograph type the run answers. No selector row is written.
  *
  * Which rows: every variant type, insert and parallel at or beneath the row
