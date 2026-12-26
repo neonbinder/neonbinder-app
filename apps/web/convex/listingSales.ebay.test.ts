@@ -2013,6 +2013,51 @@ describe("an eBay sale of a distinct copy's listing (NEO-979)", () => {
     expect(row.pushed?.quantity).toBe(1);
   });
 
+  const pushedAt = (quantity: number) => ({
+    quantity,
+    priceCents: 500,
+    fulfillmentPolicyId: "FP",
+    paymentPolicyId: "PP",
+    returnPolicyId: "RP",
+    bestOffer: false,
+    contentHash: "h",
+  });
+
+  test("a late sale on a replaced listing leaves the current listing's count alone", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L2", SKU(s), ["L1"]);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed: pushedAt(1) });
+    });
+
+    const item = await sell(s, SKU(s), 1, "L1");
+
+    expect(item.applied).toBe(true);
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(1);
+  });
+
+  test("while an ordinary copy is left, an unowned listing's count is left as pushed", async () => {
+    const s = await setup();
+    await addId(s, { quantity: 3 });
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed: pushedAt(3) });
+    });
+
+    await sell(s, SKU(s));
+
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(3);
+  });
+
   test("an unstamped card listing takes the distinct copy whose photo it carries", async () => {
     const s = await setup();
     await addId(s, { acquiredOn: "2020-01-01" });

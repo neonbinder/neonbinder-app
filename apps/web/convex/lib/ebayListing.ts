@@ -342,6 +342,7 @@ export interface EbaySkuLink {
   /** The distinct copy the listing belongs to, once NB has said so. */
   copyId: string | null;
   images: ReadonlyArray<{ photoToken: string }>;
+  pushed?: { quantity: number } | null;
 }
 
 /**
@@ -377,6 +378,7 @@ export function assignEbaySkus(input: {
       // A draft may be up all the same (a run that died before it recorded the publish).
       out: link.status !== "ended",
       onlyPictured: link.status === "live" && link.images.length > 0,
+      pushedQuantity: link.pushed?.quantity,
       hasShared: shared !== undefined,
       sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
       distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),

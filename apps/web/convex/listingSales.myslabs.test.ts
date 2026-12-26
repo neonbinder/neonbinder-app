@@ -990,6 +990,29 @@ describe("MySlabs sale of a distinct copy's slab (NEO-979)", () => {
     expect(await totalQty(s, cardId)).toBe(1);
   });
 
+  test("a late sale on a replaced slab does not go by the current slab's photos", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: false });
+    // Two serial copies; the current slab carries the newer one's photos.
+    const newerId = await s.t.run(async (ctx) => {
+      const other = (await ctx.db.query("collectionCopies").collect()).find((c) => c._id !== serialId)!;
+      await ctx.db.patch(serialId as Id<"collectionCopies">, { acquiredOn: "2020-01-01" });
+      await ctx.db.patch(other._id, { serialNumber: "13/50", acquiredOn: "2026-01-01" });
+      return other._id as string;
+    });
+    await photograph(s, serialId);
+    await photograph(s, newerId);
+    await sentWith(s, newerId);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { slabId: "5002", previousSlabIds: ["5001"] });
+    });
+
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+
+    expect((await copies(s, cardId)).map((c) => c.id)).toEqual([newerId]);
+  });
+
   test("an unowned R-A slab leaves a serial copy with its own slab alone", async () => {
     const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: false });
     await photograph(s, serialId);

@@ -1101,7 +1101,8 @@ type SoldListing =
       link: Doc<"marketplaceListingLinks">;
       conditionCode: NonNullable<ReturnType<typeof ebaySkuCondition>>;
     }
-  | { platform: "myslabs"; link: Doc<"myslabsListingLinks"> };
+  /** `currentSlab`: the sale is of the link's current slab, not one a relist replaced. */
+  | { platform: "myslabs"; link: Doc<"myslabsListingLinks">; currentSlab: boolean };
 
 /**
  * Which of `copyIds` have a listing of their own besides the one that sold:
@@ -1214,7 +1215,8 @@ async function chooseListingCopies(
   // pushed before that was recorded showed the oldest photographed copy of the card.
   const ordinaryOnly = isOrdinaryOnly(listing);
   if (listing.platform === "myslabs") {
-    const sent = listing.link.photoCopyId;
+    // It speaks for the current slab only.
+    const sent = listing.currentSlab ? listing.link.photoCopyId : undefined;
     let shown = seen.find((c) => c.copyId === sent);
     if (sent === undefined && !ordinaryOnly) shown = seen.filter((c) => c.hasPhotos).sort(compareCopiesOldestFirst)[0];
     if (shown) shown.pictured = true;
@@ -1294,10 +1296,19 @@ async function applyEbayLine(
   const { shortfall } = chosen;
   // Photos kept, as for BSC (see the module comment).
   const taken = await lowerCopies(scope, lines, chosen.candidates, chosen.decrements);
-  const splits = lines.some((row) =>
-    isDistinctCopy({ graded: row.grading !== undefined, serialNumber: row.serialNumber, printRun: card.printRun }),
-  );
-  if ((link.copyId !== undefined || splits) && (link.pushed !== undefined || link.cardId !== cardId)) {
+  const distinct = (row: Doc<"collectionCopies">) =>
+    isDistinctCopy({ graded: row.grading !== undefined, serialNumber: row.serialNumber, printRun: card.printRun });
+  // NEO-979: a listing no copy owns comes down here only when no ordinary copy
+  // still stands behind it (else a run since the sale may have sent the old
+  // count again, and the next one must see the difference), and only for a sale
+  // on the current listing, not one a republish replaced.
+  const unownedSoldOut =
+    lines.some(distinct) &&
+    link.listingId === item.platformCardId &&
+    !candidates.some(
+      (row) => !distinct(row) && row.quantity > (chosen.decrements.find((d) => d.copyId === row._id)?.by ?? 0),
+    );
+  if ((link.copyId !== undefined || unownedSoldOut) && (link.pushed !== undefined || link.cardId !== cardId)) {
     // What is left on eBay, so a line that still has a copy is offered again.
     // The row moves to the copy's card, so that card's next run reads it.
     const pushed = link.pushed;
@@ -1454,7 +1465,7 @@ async function applyMyslabsLine(
   }
   const chosen = await chooseListingCopies(scope, {
     card,
-    listing: { platform: "myslabs", link },
+    listing: { platform: "myslabs", link, currentSlab: current },
     candidates,
     sold: item.quantity,
   });

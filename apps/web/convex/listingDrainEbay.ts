@@ -1560,6 +1560,41 @@ async function syncEbayVariant(
     return await fail(r.failure);
   };
 
+  let zeroed = 0;
+  const withdrawn = new Set<string>();
+  /** Withdraws one listing. `end` stops the run; `refused`: eBay left it up. */
+  const withdraw = async (link: LinkOut): Promise<{ end: VariantResult } | { refused: boolean }> => {
+    if (!(await drainHeld())) {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { end: { kind: "off" } };
+    }
+    const r = await withdrawOffer(ctx, session, link.offerId as string);
+    if (!r.ok && STOPPING.has(r.failure.kind)) return { end: (await stopOn(r)) as VariantResult };
+    // 404: eBay no longer has the offer live (ended or sold out elsewhere).
+    if (!r.ok && r.failure.httpStatus !== 404) {
+      problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors) });
+      // A gone card has no other way back to this listing: keep its row queued.
+      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+      return { refused: true };
+    }
+    zeroed += 1;
+    withdrawn.add(link.sku);
+    linkWrites.push({
+      cardId: link.cardId,
+      conditionCode: link.conditionCode,
+      sku: link.sku,
+      status: "ended",
+      ...(link.pushed ? { pushed: { ...link.pushed, quantity: 0 } } : {}),
+    });
+    return { refused: false };
+  };
+  // NEO-979: a card listing no copy owns, due to come down where a copy now
+  // lists by itself, comes down before anything is published: the two must
+  // never be up together.
+  const distinctBuckets = new Set(fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${t.conditionCode}`] : [])));
+  const withdrawFirst = toWithdraw.filter((l) => l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`));
+  const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
+
   // 1. Pictures (only for listings whose item content is being sent). A
   //    picture NB already uploaded for the same photo is reused while the
   //    listing is live (eBay keeps a listing's pictures) or the upload has
@@ -1594,9 +1629,9 @@ async function syncEbayVariant(
       [
         ["photos", needsUpload],
         ["items", plans.some((p) => p.needsItem)],
-        ["offers", plans.some((p) => p.needsOffer !== null || p.needsPriceQty)],
+        ["offers", plans.some((p) => p.needsOffer !== null || p.needsPriceQty) || withdrawFirst.length > 0],
         ["publish", plans.some((p) => p.needsPublish)],
-        ["withdraw", toWithdraw.length > 0],
+        ["withdraw", withdrawLast.length > 0],
       ] as Array<[EbayStep, boolean]>
     )
       .filter(([, wanted]) => wanted)
@@ -1726,7 +1761,8 @@ async function syncEbayVariant(
   await step(
     "offers",
     plans.some((p) => !p.failed && ((p.needsOffer !== null && (p.needsOffer === "create" || p.offerId)) || (p.needsPriceQty && p.offerId))) ||
-      overstocked.some((t) => !plans.some((p) => p.target === t)),
+      overstocked.some((t) => !plans.some((p) => p.target === t)) ||
+      withdrawFirst.length > 0,
   );
   for (let i = 0; i < creates.length; i += EBAY_BULK_LIMIT) {
     const chunk = creates.slice(i, i + EBAY_BULK_LIMIT);
@@ -1941,6 +1977,17 @@ async function syncEbayVariant(
     }
     await flushLinks();
   }
+  for (const link of withdrawFirst) {
+    failingStep = "withdraw";
+    const r = await withdraw(link);
+    if ("end" in r) return r.end;
+    if (r.refused) {
+      stillOver.add(link.cardId);
+      keepQueued.add(link.cardId);
+    }
+    // Recorded at once: the steps after this one can end the run.
+    await flushLinks();
+  }
   for (const plan of plans) {
     if (plan.needsPublish && !plan.failed && stillOver.has(plan.target.cardId)) {
       plan.failed = true;
@@ -2026,32 +2073,10 @@ async function syncEbayVariant(
   await flushLinks();
 
   // 7. Withdraw live listings whose count went to 0.
-  let zeroed = 0;
-  const withdrawn = new Set<string>();
-  await step("withdraw", toWithdraw.length > 0);
-  for (const link of toWithdraw) {
-    if (!(await drainHeld())) {
-      await finish({ kind: "error", error: STOPPED_ERROR }, false);
-      return { kind: "off" };
-    }
-    const r = await withdrawOffer(ctx, session, link.offerId as string);
-    if (!r.ok && STOPPING.has(r.failure.kind)) return (await stopOn(r)) as VariantResult;
-    // 404: eBay no longer has the offer live (ended or sold out elsewhere).
-    if (!r.ok && r.failure.httpStatus !== 404) {
-      problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors) });
-      // A gone card has no other way back to this listing: keep its row queued.
-      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-      continue;
-    }
-    zeroed += 1;
-    withdrawn.add(link.sku);
-    linkWrites.push({
-      cardId: link.cardId,
-      conditionCode: link.conditionCode,
-      sku: link.sku,
-      status: "ended",
-      ...(link.pushed ? { pushed: { ...link.pushed, quantity: 0 } } : {}),
-    });
+  await step("withdraw", withdrawLast.length > 0);
+  for (const link of withdrawLast) {
+    const r = await withdraw(link);
+    if ("end" in r) return r.end;
   }
   await flushLinks();
 
