@@ -49,7 +49,7 @@ import { requireAdmin } from "./auth";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { resolvedCardPatch, cardResolutionSource } from "./features/cardFeatureResolution";
 import { autographTypeMissing, carriesAutographToken } from "./lib/autographRule";
-import { queueCardEverywhereNow } from "./listingTitleRequeue";
+import { queueCardEverywhereLater } from "./listingTitleRequeue";
 import { refreshGeneratedTitle } from "./tidyListingText";
 import { seedSignedByOnAutograph } from "./selectorOptions";
 import { newStoredCardReadCache } from "./storedCardTitle";
@@ -365,7 +365,7 @@ export async function runUpdateCardsPage(
       lastUpdated: now,
     });
     if (signs || (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...patch }))) {
-      await queueCardEverywhereNow(ctx, card._id);
+      await queueCardEverywhereLater(ctx, card._id);
     }
     updated++;
   }

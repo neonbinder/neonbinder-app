@@ -21,9 +21,12 @@
  * inline when the card has at most one page of copies (one indexed read when
  * nobody holds it), and otherwise hands off to a scheduled, paged chain.
  *
- * NEO-978 — a card whose autograph type was just answered, or that just became
- * signed, is queued the same way for every platform the owner lists on
- * (`queueCardEverywhereNow`): the `noAutographType` hold is on all of them.
+ * NEO-978 — a card whose autograph type was just answered is queued the same way
+ * for every platform the owner lists on (`queueCardEverywhereNow`): the
+ * `noAutographType` hold is on all of them. A writer that walks many cards
+ * (Update Cards, the format cascade, the repair) queues each through
+ * `queueCardEverywhereLater`, so its own page costs one schedule a card however
+ * many collectors hold them.
  */
 
 import { v } from "convex/values";
@@ -91,14 +94,24 @@ export async function queueRetitledCardNow(
 /**
  * NEO-978 — the same, for every platform each owner lists on: a card whose
  * autograph type was just answered was held back from all of them
- * (`noAutographType`), and a card that just became signed reads differently on
- * all of them.
+ * (`noAutographType`).
  */
 export async function queueCardEverywhereNow(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
 ): Promise<number> {
   return await queueNow(ctx, cardId, true);
+}
+
+/** `queueCardEverywhereNow` in a transaction of its own, for a writer that walks many cards. */
+export async function queueCardEverywhereLater(
+  ctx: MutationCtx,
+  cardId: Id<"cardChecklist">,
+): Promise<void> {
+  await ctx.scheduler.runAfter(0, internal.listingTitleRequeue.queueRetitledCard, {
+    cardId,
+    everywhere: true,
+  });
 }
 
 async function queueNow(

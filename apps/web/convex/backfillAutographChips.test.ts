@@ -25,9 +25,11 @@ const ARMED = { confirm: CONFIRM_TOKEN };
 const OWNER = "collector_neo978";
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -76,7 +78,7 @@ async function setup() {
     };
     const sticker = { autographed: "Sticker/Label", signedBy: "Aaron Judge" };
     const ids = {
-      generated: await card(leafA, { attributes: ["RC"], features: sticker, printRun: 99 }),
+      generated: await card(leafA, { attributes: ["RC"], features: sticker, printRun: 99, platformData: { bsc: { ref: "bsc-1" } } }),
       typed: await card(leafA, { features: { autographed: "On Card" } }, "My own words"),
       typedAuto: await card(leafA, { features: { autographed: "On Card" } }, "My own Autograph words"),
       otherSet: await card(leafB, { features: sticker }),
@@ -155,7 +157,7 @@ describe("backfillAutographChips", () => {
     const before = new Map((await allCards(t)).map((c) => [c._id, c]));
     const result = await t.action(internal.backfillAutographChips.run, ARMED);
     expect(result.armed).toBe(true);
-    expect(result.counts).toMatchObject({ changed: 4, titlesRebuilt: 2, queued: 1 });
+    expect(result.counts).toMatchObject({ changed: 4, titlesRebuilt: 2, queued: 4 });
 
     const generated = await get(t, fx.ids.generated);
     expect(generated.attributes).toEqual(["RC", "AU"]);
@@ -175,6 +177,7 @@ describe("backfillAutographChips", () => {
       );
       expect(changed.filter((k) => !TEXT.includes(k))).toEqual([]);
     }
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect((await outbox(t)).map((r) => [r.platform, r.cardId]).sort()).toEqual([
       ["bsc", fx.ids.generated],
       ["ebay", fx.ids.generated],

@@ -49,7 +49,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { autographChipMissing, autographTypeMissing, withAutographChip } from "./lib/autographRule";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
-import { queueCardEverywhereNow } from "./listingTitleRequeue";
+import { queueCardEverywhereLater } from "./listingTitleRequeue";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { refreshGeneratedTitle } from "./tidyListingText";
 
@@ -83,7 +83,7 @@ const DRY_RUN_MESSAGE =
   `Dry run, nothing written. Arm with ${ENV_FLAG}=1 on the deployment and ` +
   `re-run with {"confirm":"${CONFIRM_TOKEN}"} to repair the cards.`;
 const UNFINISHED_NOTE =
-  " Stopped before the end of the table (time budget or maxPages): resume with the returned continueCursor.";
+  " Stopped before the end of the table (time budget, maxPages or an error): resume with the returned continueCursor.";
 
 const countsValidator = v.object({
   scanned: v.number(),
@@ -93,7 +93,7 @@ const countsValidator = v.object({
   /** Repaired cards whose title was left as it is and does not say AUTO. */
   keptTitlesWithoutAuto: v.number(),
   descriptionsRefreshed: v.number(),
-  /** Owners whose listings were queued, on every platform they list on (an armed run only; a card held by more than a page of copies queues later and is not counted). */
+  /** Cards handed to the listing queue, for every owner who lists them (an armed run only). */
   queued: v.number(),
   /** Cards with AU and no known type: untouched, waiting for an answer. */
   signedNoType: v.number(),
@@ -179,7 +179,8 @@ export const backfillAutographChipsPage = internalMutation({
       }
       if (armed) {
         await ctx.db.patch(card._id, patch);
-        counts.queued += await queueCardEverywhereNow(ctx, card._id);
+        await queueCardEverywhereLater(ctx, card._id);
+        counts.queued += 1;
       }
     }
 
@@ -236,6 +237,7 @@ export const run = internalAction({
     let pages = 0;
     let isDone = false;
     let armed = false;
+    let failure: string | null = null;
     const maxPages =
       args.maxPages !== undefined && Number.isFinite(args.maxPages)
         ? Math.max(1, Math.floor(args.maxPages))
@@ -248,12 +250,20 @@ export const run = internalAction({
         keptTitles: KeptTitle[];
         isDone: boolean;
         continueCursor: string;
-      } = await ctx.runMutation(internal.backfillAutographChips.backfillAutographChipsPage, {
-        cursor,
-        // A refused run never hands the token on: the page is a dry run.
-        ...(intendsToWrite && !refusedForFlag ? { confirm: CONFIRM_TOKEN } : {}),
-        ...(args.numItems !== undefined ? { numItems: args.numItems } : {}),
-      });
+      } | null = await ctx
+        .runMutation(internal.backfillAutographChips.backfillAutographChipsPage, {
+          cursor,
+          // A refused run never hands the token on: the page is a dry run.
+          ...(intendsToWrite && !refusedForFlag ? { confirm: CONFIRM_TOKEN } : {}),
+          ...(args.numItems !== undefined ? { numItems: args.numItems } : {}),
+        })
+        .catch((error: unknown) => {
+          // The pages before this one are already saved: report them and the cursor to resume from.
+          if (pages === 0) throw error;
+          failure = error instanceof Error ? error.message : String(error);
+          return null;
+        });
+      if (page === null) break;
       pages += 1;
       armed = armed || page.armed;
       for (const key of Object.keys(totals) as Array<keyof Counts>) totals[key] += page.counts[key];
@@ -280,6 +290,7 @@ export const run = internalAction({
         resumed: args.cursor !== undefined,
         pages,
         isDone,
+        failed: failure !== null,
         sets: sets.size,
         ...totals,
       }),
@@ -288,7 +299,7 @@ export const run = internalAction({
     const base = refusedForFlag ? NOT_ARMED_MESSAGE : armed ? APPLIED_MESSAGE : DRY_RUN_MESSAGE;
     return {
       armed,
-      message: isDone ? base : base + UNFINISHED_NOTE,
+      message: failure !== null ? `Stopped on an error: ${failure}.${UNFINISHED_NOTE}` : isDone ? base : base + UNFINISHED_NOTE,
       pages,
       isDone,
       ...(!isDone && cursor !== null ? { continueCursor: cursor } : {}),

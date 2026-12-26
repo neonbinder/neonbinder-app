@@ -284,7 +284,7 @@ export function heldBackSentence(
         ? `${name} listings need a league, and this card doesn't have one yet.`
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
-    noAutographType: "We don't know yet if this autograph is on card or a sticker, so it's held back. Once we set it on our end, it goes up on the next sync.",
+    noAutographType: "We don't know yet if this is an on-card auto or a sticker auto, so it's held back. Once we set it on our end, it goes up on the next sync.",
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
     mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };
