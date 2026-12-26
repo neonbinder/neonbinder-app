@@ -64,7 +64,7 @@ export function myslabsSoldDateMs(soldDate: string | null): number | null {
 // ── NB's SKU, read back ─────────────────────────────────────────────────────
 
 /** `NB3-<owner>-<cardId>-<listingKey>` (`lib/myslabsListing.buildMyslabsSku`), read back by shape only. */
-const NB_SKU = /^NB3-([0-9a-f]{8})-([A-Za-z0-9]+)-(R-[A-E]|G-[A-Z]{2,5}-\d{1,2}(?:\.\d{1,2})?(?:-[A-Za-z0-9._-]+)?)$/;
+const NB_SKU = /^NB3-([0-9a-f]{8})-([A-Za-z0-9]+)-(R-[A-E](?:-S|-[A-Za-z0-9]{16,40})?|G-[A-Z]{2,5}-\d{1,2}(?:\.\d{1,2})?(?:-[A-Za-z0-9._-]+)?)$/;
 
 export interface ParsedMyslabsSku {
   /** Unchecked: the caller normalises it (`ctx.db.normalizeId`). */

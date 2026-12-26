@@ -361,7 +361,9 @@ export function assignEbaySkus(input: {
       ownerCopyId: link.copyId,
       out: link.status === "live",
       hasShared: shared !== undefined,
-      distinct: own.flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
+      distinct: own
+        .filter((t) => input.linkOf(t.sku)?.status !== "live")
+        .flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
       isPictured: (copyId) => input.photoKeysOf(copyId).some((k) => tokens.has(k)),
     });
     if (shared && keeper.sharedMoves) shared.sku = buildEbaySharedSku(cardId, conditionCode);

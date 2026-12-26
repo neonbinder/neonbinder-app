@@ -3035,3 +3035,312 @@ describe("eBay drain: a stuck draft offer is recreated (NEO-801)", () => {
     expect(ebay.to("/sell/inventory/v1/bulk_create_offer")).toHaveLength(2);
   });
 });
+
+// ── NEO-979: 1/1s and serial-numbered copies list one by one ─────────────────
+
+describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
+  type Seeded = Awaited<ReturnType<typeof seedVariant>>;
+  /** One card, NM copies, listed. `printRun` 1 makes every raw copy distinct. */
+  async function cardWith(printRun?: number) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    if (printRun !== undefined) await patchCard(s, card, { printRun });
+    await listOnEbay(s);
+    return { s, v, card };
+  }
+  const patchCard = (s: S, card: Id<"cardChecklist">, patch: Record<string, unknown>) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(card, patch as never);
+    });
+  const nm = (s: S, over: Record<string, unknown> = {}) => ({
+    homeId: s.box,
+    condition: "Near Mint",
+    minPriceCents: 500,
+    ...over,
+  });
+  let seq = 1;
+  async function sync(s: S, v: Seeded, card: Id<"cardChecklist">) {
+    seq += 1;
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+    await drain(s);
+  }
+  const copyLink = async (s: S, sku: string) => (await links(s)).find((l) => l.sku === sku) ?? null;
+  const published = () =>
+    [...ebay.offers.values()].filter((o) => o.status === "PUBLISHED").map((o) => o.sku).sort();
+  const quantityOf = (sku: string) => ebay.offerFor(sku)?.body.availableQuantity;
+  const withdraws = () => ebay.calls.filter((c) => c.path.endsWith("/withdraw"));
+
+  test("two 1/1 copies are two listings of one, each with its own title, price and photos", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await addWithPhoto(s, card, nm(s, { minPriceCents: 700, listingLabel: "silver" }), "tokA");
+    const b = await addWithPhoto(s, card, nm(s, { minPriceCents: 900, listingLabel: "gold" }), "tokB");
+
+    await sync(s, v, card);
+
+    const skuA = `NB3-${a.copyId}-NM`;
+    const skuB = `NB3-${b.copyId}-NM`;
+    expect(published()).toEqual([skuA, skuB].sort());
+    expect(quantityOf(skuA)).toBe(1);
+    expect(ebay.items.get(skuA).product.title).toBe("2021 Topps #1 silver");
+    expect(ebay.items.get(skuB).product.title).toBe("2021 Topps #1 gold");
+    expect(ebay.offerFor(skuB)?.body.pricingSummary.price.value).toBe("9.00");
+    expect(await copyLink(s, skuA)).toMatchObject({ copyId: a.copyId, status: "live" });
+    expect((await copyLink(s, skuA))?.images?.map((i) => i.photoToken).join()).toContain("tokA");
+    expect((await copyLink(s, skuB))?.images?.map((i) => i.photoToken).join()).toContain("tokB");
+  });
+
+  test("a second run with nothing changed sends no write", async () => {
+    const { s, v, card } = await cardWith(1);
+    await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    await addWithPhoto(s, card, nm(s, { listingLabel: "gold" }), "tokB");
+    await sync(s, v, card);
+    ebay.calls = [];
+
+    await sync(s, v, card);
+
+    expect(ebay.writes()).toEqual([]);
+  });
+
+  test("a serial-numbered copy lists alone under its serial while the ordinary copies share NB2", async () => {
+    const { s, v, card } = await cardWith(50);
+    await patchCard(s, card, { listingTitle: "2021 Topps #1 /50" });
+    const d = await addWithPhoto(s, card, nm(s, { serialNumber: "12/50" }), "tokD");
+    await addWithPhoto(s, card, nm(s, { quantity: 2 }), "tokP");
+
+    await sync(s, v, card);
+
+    expect(published()).toEqual([`NB2-${card}-NM`, `NB3-${d.copyId}-NM`].sort());
+    expect(quantityOf(`NB2-${card}-NM`)).toBe(2);
+    expect(quantityOf(`NB3-${d.copyId}-NM`)).toBe(1);
+    expect(ebay.items.get(`NB3-${d.copyId}-NM`).product.title).toBe("2021 Topps #1 12/50");
+  });
+
+  test("a distinct copy with no photo of its own is held, although another copy of the card has one", async () => {
+    const { s, v, card } = await cardWith(1);
+    await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    const bare = await add(s, card, nm(s, { listingLabel: "gold" }));
+
+    await sync(s, v, card);
+
+    expect(ebay.items.has(`NB3-${bare.copyId}-NM`)).toBe(false);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+  });
+
+  test("two copies with the same title: the older lists, the other is held sharedTitle until it has words of its own", async () => {
+    const { s, v, card } = await cardWith(1);
+    const newer = await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-02-01" }), "tokB");
+    const older = await addWithPhoto(s, card, nm(s, { acquiredOn: "2025-02-01" }), "tokA");
+
+    await sync(s, v, card);
+
+    expect(published()).toEqual([`NB3-${older.copyId}-NM`]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "sharedTitle", cardId: card })]);
+
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(newer.copyId as Id<"collectionCopies">, { listingLabel: "gold" });
+    });
+    await sync(s, v, card);
+    expect(published()).toEqual([`NB3-${older.copyId}-NM`, `NB3-${newer.copyId}-NM`].sort());
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
+  test("a live listing that loses its photo still owns its title: a second copy with the same words does not list", async () => {
+    const { s, v, card } = await cardWith(1);
+    const first = await addWithPhoto(s, card, nm(s), "tokA");
+    await sync(s, v, card);
+    expect(published()).toEqual([`NB3-${first.copyId}-NM`]);
+    // The photo goes: the listing is held (noPhoto) and stays up.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(first.copyId as Id<"collectionCopies">, { hasPhotos: undefined });
+      for (const p of await ctx.db.query("collectionCopyPhotos").collect()) {
+        if (p.copyId === first.copyId) await ctx.db.delete(p._id);
+      }
+    });
+    // Its own note, so it is its own line and not one more of the first.
+    const second = await addWithPhoto(s, card, nm(s, { notes: "the other slide" }), "tokB");
+
+    await sync(s, v, card);
+
+    expect(published()).toEqual([`NB3-${first.copyId}-NM`]);
+    expect(ebay.items.has(`NB3-${second.copyId}-NM`)).toBe(false);
+  });
+
+  test("a title over 80 with the label is held titleTooLong, never cut", async () => {
+    const { s, v, card } = await cardWith(1);
+    await patchCard(s, card, { listingTitle: `2021 Topps ${"Long ".repeat(10)}#1` });
+    await addWithPhoto(s, card, nm(s, { listingLabel: "y".repeat(40) }), "tokA");
+
+    await sync(s, v, card);
+
+    expect(published()).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "titleTooLong" })]);
+  });
+
+  test("changing a copy's label revises only that copy's listing", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    await addWithPhoto(s, card, nm(s, { listingLabel: "gold" }), "tokB");
+    await sync(s, v, card);
+    ebay.calls = [];
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(a.copyId as Id<"collectionCopies">, { listingLabel: "red" });
+    });
+
+    await sync(s, v, card);
+
+    const sent = ebay.to("/sell/inventory/v1/bulk_create_or_replace_inventory_item");
+    expect(sent.flatMap((c) => c.json.requests.map((r: { sku: string }) => r.sku))).toEqual([`NB3-${a.copyId}-NM`]);
+    expect(ebay.items.get(`NB3-${a.copyId}-NM`).product.title).toBe("2021 Topps #1 red");
+  });
+
+  test("a distinct copy that leaves the box takes only its own listing down", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    const b = await addWithPhoto(s, card, nm(s, { listingLabel: "gold" }), "tokB");
+    await sync(s, v, card);
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(a.copyId as Id<"collectionCopies">);
+    });
+
+    await sync(s, v, card);
+
+    expect(published()).toEqual([`NB3-${b.copyId}-NM`]);
+    expect(await copyLink(s, `NB3-${a.copyId}-NM`)).toMatchObject({ status: "ended" });
+  });
+
+  describe("the upgrade: a live NB2 made for two copies that are now 1/1s", () => {
+    /** Before NEO-979: ordinary copies, one NB2 with quantity 2 showing only the newer copy's photo. */
+    async function upgraded(labels: [string, string] = ["silver", "gold"]) {
+      const { s, v, card } = await cardWith();
+      const older = await add(s, card, nm(s, { acquiredOn: "2025-01-01", listingLabel: labels[0] }));
+      const newer = await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-01-01", listingLabel: labels[1] }), "tokNewer");
+      await sync(s, v, card);
+      const sku = `NB2-${card}-NM`;
+      expect(quantityOf(sku)).toBe(2);
+      const listingId = ebay.offerFor(sku)?.listingId;
+      // The older copy gets its own photo and the card becomes a 1/1.
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(older.copyId as Id<"collectionCopies">, { hasPhotos: true });
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId: OWNER,
+          copyId: older.copyId as Id<"collectionCopies">,
+          side: "front",
+          token: "tokOlder",
+          contentType: "image/jpeg",
+          imageBytes: 1000,
+          thumbBytes: 100,
+          status: "live",
+          since: NOW,
+        });
+        await ctx.db.patch(card, { printRun: 1 } as never);
+      });
+      ebay.calls = [];
+      await sync(s, v, card);
+      return { s, v, card, older, newer, sku, listingId };
+    }
+
+    test("keeps the listing, at quantity 1, for the copy whose photo it carries, and lists the other", async () => {
+      const { s, older, newer, sku, listingId } = await upgraded();
+      expect(withdraws()).toEqual([]);
+      expect(ebay.offerFor(sku)?.listingId).toBe(listingId);
+      expect(quantityOf(sku)).toBe(1);
+      expect(await copyLink(s, sku)).toMatchObject({ copyId: newer.copyId, status: "live", listingId });
+      expect(published()).toEqual([sku, `NB3-${older.copyId}-NM`].sort());
+      expect(ebay.items.get(sku).product.title).toBe("2021 Topps #1 gold");
+      expect(ebay.items.get(`NB3-${older.copyId}-NM`).product.title).toBe("2021 Topps #1 silver");
+      expect((await links(s)).map((l) => l.sku).sort()).toEqual([sku, `NB3-${older.copyId}-NM`].sort());
+    });
+
+    test("the listing is recorded as that copy's even when eBay refuses the revision", async () => {
+      const { s, v, card } = await cardWith();
+      const only = await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+      await sync(s, v, card);
+      const sku = `NB2-${card}-NM`;
+      await patchCard(s, card, { printRun: 1 });
+      ebay.rejectItemSkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      expect(await copyLink(s, sku)).toMatchObject({ copyId: only.copyId, status: "live" });
+    });
+
+    test("and a re-run sends nothing", async () => {
+      const { s, v, card } = await upgraded();
+      ebay.calls = [];
+      await sync(s, v, card);
+      expect(ebay.writes()).toEqual([]);
+    });
+
+    test("an ordinary copy added afterwards lists under NB4 and leaves NB2 with its owner", async () => {
+      const { s, v, card, newer, sku } = await upgraded();
+      // A graded or serial copy would be distinct; printRun back to unset makes this one ordinary.
+      await patchCard(s, card, { printRun: undefined });
+      await s.t.run(async (ctx) => {
+        for (const c of await ctx.db.query("collectionCopies").collect()) {
+          await ctx.db.patch(c._id, { serialNumber: "1/1" });
+        }
+      });
+      await addWithPhoto(s, card, nm(s), "tokPlain");
+      ebay.calls = [];
+
+      await sync(s, v, card);
+
+      const shared = `NB4-${card}-NM`;
+      expect(published()).toContain(shared);
+      expect(quantityOf(shared)).toBe(1);
+      expect(withdraws()).toEqual([]);
+      expect(await copyLink(s, sku)).toMatchObject({ copyId: newer.copyId });
+      expect((await copyLink(s, shared))?.copyId).toBeUndefined();
+      ebay.calls = [];
+      await sync(s, v, card);
+      expect(ebay.writes()).toEqual([]);
+    });
+
+    test("without words to tell them apart the live listing keeps the title and the other is held", async () => {
+      const { s, v, sku } = await upgraded(["same", "same"]);
+      expect(published()).toEqual([sku]);
+      expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "sharedTitle" })]);
+    });
+  });
+
+  test("when the ordinary copies are gone, a distinct copy's own live listing is not ended to take over NB2", async () => {
+    const { s, v, card } = await cardWith(50);
+    const d = await addWithPhoto(s, card, nm(s, { serialNumber: "12/50" }), "tokD");
+    const plain = await addWithPhoto(s, card, nm(s), "tokP");
+    await sync(s, v, card);
+    const own = `NB3-${d.copyId}-NM`;
+    const listingId = ebay.offerFor(own)?.listingId;
+    expect(listingId).toBeDefined();
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(plain.copyId as Id<"collectionCopies">);
+    });
+    ebay.calls = [];
+
+    await sync(s, v, card);
+
+    // The copy's listing stays as it is; the ordinary listing, with nothing left, comes down.
+    expect(ebay.offerFor(own)?.listingId).toBe(listingId);
+    expect(published()).toEqual([own]);
+    expect((await copyLink(s, `NB2-${card}-NM`))?.copyId).toBeUndefined();
+  });
+
+  test("a stamped listing whose line still has a copy is offered one again after a sale", async () => {
+    const { s, v, card } = await cardWith(1);
+    const d = await addWithPhoto(s, card, nm(s, { quantity: 2 }), "tokD");
+    await sync(s, v, card);
+    const sku = `NB3-${d.copyId}-NM`;
+    // What the sale apply leaves: the line at 1, the link remembering nothing left on eBay.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(d.copyId as Id<"collectionCopies">, { quantity: 1 });
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed: { ...row.pushed!, quantity: 0 } });
+    });
+    ebay.calls = [];
+
+    await sync(s, v, card);
+
+    expect(ebay.to("/sell/inventory/v1/bulk_update_price_quantity")).toHaveLength(1);
+    expect((await copyLink(s, sku))?.pushed?.quantity).toBe(1);
+  });
+});

@@ -18,6 +18,9 @@
  *               the variant's year (the era), its set's BSC sync record and the
  *               card's `listingOutbox` row, and the owner's BSC state row
  *               (`listingOutbox.pushesCounts`: not syncing reads `off`).
+ *
+ * NEO-979 — `titleFacts` is the panel's other read: what a copy's own listing
+ * title is composed from (two documents).
  */
 import { v } from "convex/values";
 import { query } from "./_generated/server";
@@ -37,10 +40,10 @@ import { eraOfVariant } from "./listingSales";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 
-/** A card has at most one eBay link per condition bucket (four today). */
+/** One eBay link per condition bucket, and one per distinct copy (NEO-979). */
 const EBAY_LINKS_PER_CARD = 100;
-/** One MySlabs link per raw condition (five) and per graded copy. */
-const MYSLABS_LINKS_PER_CARD = 30;
+/** One MySlabs link per raw condition (five), per graded copy and per distinct copy (NEO-979). */
+const MYSLABS_LINKS_PER_CARD = 100;
 /** A card's lines in the collector's boxes and binders; the hard cap is 200, the panel reads the first few. */
 const COPY_LINES_READ = 40;
 
@@ -170,5 +173,34 @@ export const forCard = query({
     }
 
     return { bsc, ebay, myslabs };
+  },
+});
+
+/**
+ * NEO-979 — the card's stored listing title, print run and sport, for the
+ * panel's "Title add-on" (`lib/collection/title-add-on`): the same three values
+ * the eBay drain composes a copy's title from (`listingDrainEbay.ebayCardFacts`).
+ * NB catalog data only; `null` when the card is gone.
+ */
+export const titleFacts = query({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      listingTitle: v.string(),
+      printRun: v.optional(v.number()),
+      sport: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireSignedIn(ctx);
+    const card = await ctx.db.get(args.cardId);
+    if (!card) return null;
+    const sport = (await ctx.db.get(card.sportId))?.value;
+    return {
+      listingTitle: card.listingTitle,
+      ...(typeof card.printRun === "number" ? { printRun: card.printRun } : {}),
+      ...(sport ? { sport } : {}),
+    };
   },
 });

@@ -81,6 +81,7 @@ import {
   type MyslabsListingTarget,
   type MyslabsTarget,
 } from "./lib/myslabsListing";
+import { compareCopiesOldestFirst } from "./lib/listingCopyOrder";
 import { copyListingDescription, copyListingTitles } from "./lib/copyListingTitle";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
@@ -102,7 +103,7 @@ import {
 /** Cards one facts / links / photos read covers. */
 const READ_CHUNK = 50;
 /** Link rows one card may have (a graded copy each, plus the raw conditions). */
-const LINKS_PER_CARD = 100;
+const LINKS_PER_CARD = 500;
 const MAX_DETAIL = 160;
 /** Links read to find a live one with a slab id, or a posting one (`ownerHasLiveOrPostingMyslabsSlab`). */
 const LIVE_SLAB_PROBE = 20;
@@ -800,6 +801,8 @@ async function syncMyslabsVariant(
       cursor = page.cursor;
     }
   }
+  // Oldest first, so of two distinct copies with one title the older keeps it (NEO-979).
+  copies.sort((a, b) => compareCopiesOldestFirst(a, b));
   const fold = foldMyslabsTargets({
     skuOwnerPart: await myslabsSkuOwnerPart(ownerId),
     copies,
@@ -875,10 +878,12 @@ async function syncMyslabsVariant(
     }
   }
 
-  // NEO-979: each distinct copy's own title, no two the same.
+  // NEO-979: each distinct copy's own title, no two the same. A live slab that
+  // is held back this run is still up under its title.
+  const isLive = (t: MyslabsTarget) => links.get(t.sku)?.status === "live";
   const { titles, shared: sharedTitle } = copyListingTitles({
-    targets: fold.ready,
-    isLive: (t) => links.get(t.sku)?.status === "live",
+    targets: fold.targets.filter((t) => isLive(t) || fold.ready.includes(t)),
+    isLive,
     cardOf: (cardId) => facts.get(cardId),
     max: MYSLABS_TITLE_MAX,
   });

@@ -14,6 +14,12 @@ import {
   EBAY_ORDER_STATUSES,
   EBAY_SKU_MAX,
   EBAY_THICK_CARD_OVER_PT,
+  assignEbaySkus,
+  buildEbayCopySku,
+  buildEbaySharedSku,
+  ebaySkuCondition,
+  parseEbayCopySku,
+  type EbaySkuLink,
   buildEbayAspects,
   buildEbaySku,
   centsToEbayValue,
@@ -1318,5 +1324,155 @@ describe("readEbayShippingFulfillments (NEO-810)", () => {
     expect(readEbayShippingFulfillments({ fulfillments: list })?.map((s) => s.trackingNumber)).toEqual(
       ["TRACK000000", "TRACK000001", "TRACK000002", "TRACK000003", "TRACK000004"],
     );
+  });
+});
+
+describe("a distinct copy's own listing (NEO-979)", () => {
+  const copyId = (seed: number) => encodeId(10003, bytes(seed + 40));
+  const card = cardId(70) as never;
+  let n = 0;
+  const copy = (over: Partial<EbayListingCopy> & { id?: number } = {}): EbayListingCopy => {
+    n += 1;
+    const { id = n, ...rest } = over;
+    return {
+      copyId: copyId(id) as never,
+      homeId: "box" as never,
+      cardId: card,
+      homeIsBox: true,
+      graded: false,
+      quantity: 1,
+      condition: "Near Mint",
+      minPriceCents: 500,
+      hasPhotos: true,
+      creationTime: 1000 + n,
+      ...rest,
+    };
+  };
+  const fold = (copies: EbayListingCopy[], commonPriceCents: number | null = null) =>
+    foldEbayTargets({ copies, commonPriceCents });
+
+  test("a copy SKU is NB3 keyed by the copy, parses back, and never reads as a card SKU", () => {
+    const sku = buildEbayCopySku(copyId(1), "EX");
+    expect(sku).toBe(`NB3-${copyId(1)}-EX`);
+    expect(sku.length).toBeLessThanOrEqual(EBAY_SKU_MAX);
+    expect(parseEbayCopySku(sku)).toEqual({ copyId: copyId(1), conditionCode: "EX" });
+    expect(parseEbaySku(sku)).toBeNull();
+    expect(ebaySkuCondition(sku)).toBe("EX");
+  });
+
+  test("the shared second key is NB4 and still parses as the card", () => {
+    const sku = buildEbaySharedSku(card, "NM");
+    expect(sku).toBe(`NB4-${card}-NM`);
+    expect(parseEbaySku(sku)).toEqual({ cardId: card, conditionCode: "NM" });
+    expect(ebaySkuCondition(sku)).toBe("NM");
+  });
+
+  test("a MySlabs-shaped NB3 SKU, a card id that is not an id and a BSC SKU are not copy SKUs", () => {
+    expect(parseEbayCopySku(`NB3-0a1b2c3d-${card}-R-A`)).toBeNull();
+    expect(parseEbayCopySku(`NB3-${"a".repeat(32)}-NM`)).toBeNull();
+    expect(parseEbayCopySku(null)).toBeNull();
+    expect(ebaySkuCondition(`NB1-${card}-NM-${card}`)).toBeNull();
+    expect(() => buildEbayCopySku("nope", "NM")).toThrow(/not a Convex id/);
+  });
+
+  test("each distinct copy is a listing of one with its own price and photos, even when its line holds more", () => {
+    const a = copy({ distinct: true, quantity: 3, minPriceCents: 700, serialNumber: "1/1" });
+    const b = copy({ distinct: true, minPriceCents: 900, hasPhotos: false, listingLabel: "silver" });
+    const { targets } = fold([a, b]);
+    expect(targets.map((t) => [t.sku, t.quantity, t.priceCents, t.photoCopyId])).toEqual([
+      [`NB3-${a.copyId}-NM`, 1, 700, a.copyId],
+      [`NB3-${b.copyId}-NM`, 1, 900, null],
+    ]);
+    expect(targets[0].copy).toEqual({ copyId: a.copyId, serialNumber: "1/1" });
+    expect(targets[1].copy).toEqual({ copyId: b.copyId, listingLabel: "silver" });
+  });
+
+  test("an ordinary copy still counts in with its twins beside a distinct one", () => {
+    const d = copy({ distinct: true, minPriceCents: 9000 });
+    const p1 = copy({ quantity: 2 });
+    const p2 = copy({ quantity: 1 });
+    const { targets } = fold([d, p1, p2]);
+    expect(targets.map((t) => [t.sku, t.quantity, t.priceCents])).toEqual([
+      [`NB2-${card}-NM`, 3, 500],
+      [`NB3-${d.copyId}-NM`, 1, 9000],
+    ]);
+    expect(targets[0].copy).toBeUndefined();
+  });
+
+  test("distinct listings come out oldest first whatever order the copies arrived in", () => {
+    const young = copy({ distinct: true, acquiredOn: "2026-05-01" });
+    const old = copy({ distinct: true, acquiredOn: "2021-05-01" });
+    expect(fold([young, old]).targets.map((t) => t.copy?.copyId)).toEqual([old.copyId, young.copyId]);
+  });
+
+  test("a distinct copy takes the common price as its floor, never under eBay's minimum", () => {
+    const d = copy({ distinct: true, minPriceCents: undefined });
+    expect(fold([d], 50).targets[0].priceCents).toBe(99);
+    expect(fold([d], null).targets[0].priceCents).toBeNull();
+  });
+
+  test("a distinct copy with no condition is held, not listed", () => {
+    const { targets, holds } = fold([copy({ distinct: true, condition: undefined })]);
+    expect(targets).toEqual([]);
+    expect(holds).toEqual([{ cardId: card, reason: "noCondition" }]);
+  });
+
+  test("a distinct copy outside a listed box never lists", () => {
+    expect(fold([copy({ distinct: true, homeIsBox: false })]).targets).toEqual([]);
+  });
+
+  describe("handing on the card's existing NB2 listing", () => {
+    const cardSku = `NB2-${card}-NM`;
+    const link = (over: Partial<EbaySkuLink> = {}): EbaySkuLink => ({ status: "live", copyId: null, images: [], ...over });
+    const assign = (
+      copies: EbayListingCopy[],
+      existing: EbaySkuLink | null,
+      photos: Record<string, string[]> = {},
+    ) => {
+      const { targets } = fold(copies);
+      assignEbaySkus({
+        targets,
+        linkOf: (sku) => (sku === cardSku ? existing : null),
+        photoKeysOf: (id) => photos[id] ?? [],
+        copies,
+      });
+      return targets.map((t) => [t.copy?.copyId ?? "shared", t.sku]);
+    };
+
+    test("with no listing made yet, every SKU stays as folded", () => {
+      const d = copy({ distinct: true });
+      const p = copy();
+      expect(assign([d, p], null)).toEqual([["shared", cardSku], [d.copyId, `NB3-${d.copyId}-NM`]]);
+    });
+    test("only distinct copies left on a live listing: the pictured one takes NB2", () => {
+      const a = copy({ distinct: true, acquiredOn: "2020-01-01" });
+      const b = copy({ distinct: true, acquiredOn: "2026-01-01" });
+      expect(assign([a, b], link({ images: [{ photoToken: "key-b" }] }), { [b.copyId]: ["key-b"] })).toEqual([
+        [a.copyId, `NB3-${a.copyId}-NM`],
+        [b.copyId, cardSku],
+      ]);
+    });
+    test("an ended NB2 listing is not handed on", () => {
+      const a = copy({ distinct: true });
+      expect(assign([a], link({ status: "ended" }))).toEqual([[a.copyId, `NB3-${a.copyId}-NM`]]);
+    });
+    test("an owned NB2 goes back to its owner, and ordinary copies take NB4", () => {
+      const a = copy({ distinct: true });
+      const p = copy();
+      expect(assign([a, p], link({ copyId: a.copyId }))).toEqual([["shared", `NB4-${card}-NM`], [a.copyId, cardSku]]);
+    });
+    test("ordinary copies keep NB2 while the listing has no owner", () => {
+      const a = copy({ distinct: true });
+      const p = copy();
+      expect(assign([a, p], link())).toEqual([["shared", cardSku], [a.copyId, `NB3-${a.copyId}-NM`]]);
+    });
+    test("each condition bucket hands on its own listing only", () => {
+      const nm = copy({ distinct: true });
+      const ex = copy({ distinct: true, condition: "Excellent" });
+      expect(assign([nm, ex], link())).toEqual([
+        [nm.copyId, cardSku],
+        [ex.copyId, `NB3-${ex.copyId}-EX`],
+      ]);
+    });
   });
 });

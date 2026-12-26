@@ -1949,7 +1949,6 @@ async function syncVariant(
         ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
         creationTime: c.creationTime,
         hasPhotos: c.hasPhotos,
-        ...(c.distinct ? { distinct: true } : {}),
       }),
     ),
     era,

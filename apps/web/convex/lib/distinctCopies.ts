@@ -45,12 +45,16 @@ export function comparePicturedFirst(a: PicturedCopy, b: PicturedCopy): number {
  *     ordinary copies of the card list under a second key (`sharedMoves`);
  *   - ordinary copies remain: they do, and each distinct copy lists by itself;
  *   - only distinct copies remain and it is out there: the copy it pictures.
+ *
+ * A copy with a live listing of its own is never handed a second one: leave it
+ * out of `distinct`. With none left the card's listing comes down.
  */
 export function keeperOfCardListing(input: {
   ownerCopyId: string | null;
   /** The listing is up (or being made), so it is worth handing on. */
   out: boolean;
   hasShared: boolean;
+  /** The distinct copies with no live listing of their own. */
   distinct: readonly PicturedCopy[];
   /** Whether the listing carries this copy's photos, when NB can tell. */
   isPictured?: (copyId: string) => boolean;

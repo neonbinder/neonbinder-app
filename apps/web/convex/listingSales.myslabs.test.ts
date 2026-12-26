@@ -851,3 +851,73 @@ describe("MySlabs tracking (NEO-810)", () => {
     expect((await sales(s))[0].trackPageToken).toBe(first);
   });
 });
+
+describe("MySlabs sale of a distinct copy's slab (NEO-979)", () => {
+  /** A serial copy and an ordinary one; a live slab of its own for `key`, owned by the serial copy when told. */
+  async function distinct(opts: { key: (copyId: string) => string; owned: boolean }) {
+    const s = own(await setup());
+    const cardId = s.cardId;
+    const serial = await add(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500, serialNumber: "12/50" });
+    await addRaw(s, cardId, "Near Mint");
+    const key = opts.key(serial.copyId as string);
+    const sku = await link(s, { cardId, key, target: { kind: "raw", condition: "A" }, slabId: "5001" });
+    if (opts.owned) {
+      await s.t.run(async (ctx) => {
+        const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+        await ctx.db.patch(row._id, { copyId: serial.copyId as Id<"collectionCopies"> });
+      });
+    }
+    myslabs.add({ id: 5001, externalId: sku });
+    await clearOutbox(s);
+    return { s, cardId, serialId: serial.copyId as string, key };
+  }
+
+  test("an owned slab keyed R-A-<copyId> lowers that copy when it is paid", async () => {
+    const { s, cardId, serialId, key } = await distinct({ key: (id) => `R-A-${id}`, owned: true });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+
+    const [sale] = await sales(s);
+    expect(sale.items[0].problem).toBeUndefined();
+    expect(sale.items[0]).toMatchObject({ applied: true, cardId });
+    expect((await copies(s, cardId)).map((c) => c.id)).not.toContain(serialId);
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await linkRow(s, cardId, key)).toMatchObject({ status: "sold" });
+  });
+
+  test("the ordinary copies' second slab, R-A-S, lowers an ordinary copy when it is paid", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A-S", owned: false });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+
+    const [sale] = await sales(s);
+    expect(sale.items[0].problem).toBeUndefined();
+    expect((await copies(s, cardId)).map((c) => c.id)).toEqual([serialId]);
+  });
+
+  test("an owned R-A slab takes its copy although an older ordinary one exists", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: true });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    expect((await copies(s, cardId)).map((c) => c.id)).not.toContain(serialId);
+    expect(await totalQty(s, cardId)).toBe(1);
+  });
+
+  test("an owned slab whose copy is gone is oversold and takes no other copy", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: true });
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(serialId as Id<"collectionCopies">);
+    });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect((await sales(s))[0].items[0]).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+  });
+
+  test("an unowned R-A slab leaves the unpictured serial copy alone while an ordinary one exists", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: false });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    expect((await copies(s, cardId)).map((c) => c.id)).toEqual([serialId]);
+  });
+});

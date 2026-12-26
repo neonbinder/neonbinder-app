@@ -139,7 +139,7 @@ export const MAX_EBAY_UPLOADS_PER_VARIANT = 40;
 /** Cards one facts / links / photos read covers. */
 const READ_CHUNK = 100;
 /** Link rows one card may have: a shared listing per bucket, and NEO-979's one per distinct copy. */
-const EBAY_LINKS_PER_CARD = 100;
+const EBAY_LINKS_PER_CARD = 500;
 const MAX_DETAIL = 160;
 /** eBay's "an offer already exists for this SKU" (Sell Inventory error 25002). */
 const OFFER_EXISTS_ERROR_IDS = new Set([25002]);
@@ -1222,10 +1222,12 @@ async function syncEbayVariant(
   }
   await readPhotos(priced.map((t) => t.photoCopyId as Id<"collectionCopies">));
 
-  // NEO-979: each distinct copy's own title, no two the same.
+  // NEO-979: each distinct copy's own title, no two the same. A live listing
+  // that is held back this run is still up under its title.
+  const isLive = (t: EbayTarget) => links.get(t.sku)?.status === "live";
   const { titles, shared: sharedTitle } = copyListingTitles({
-    targets: priced,
-    isLive: (t) => links.get(t.sku)?.status === "live",
+    targets: fold.targets.filter((t) => isLive(t) || priced.includes(t)),
+    isLive,
     cardOf: (cardId) => facts.get(cardId),
     max: EBAY_TITLE_MAX,
   });

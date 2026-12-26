@@ -1675,3 +1675,164 @@ describe("MySlabs drain: NB's own words", () => {
     }
   });
 });
+
+// ── NEO-979: 1/1s and serial-numbered copies list one by one ─────────────────
+
+describe("MySlabs drain: distinct copies list on their own (NEO-979)", () => {
+  async function cardWith(printRun?: number) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    if (printRun !== undefined) await patchCard(s, card, { printRun });
+    return { s, v, card };
+  }
+  const patchCard = (s: S, card: Id<"cardChecklist">, patch: Record<string, unknown>) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(card, patch as never);
+    });
+  const nm = (s: S, over: Record<string, unknown> = {}) => ({ homeId: s.box, condition: "Near Mint", minPriceCents: 2500, ...over });
+  type Seeded = Awaited<ReturnType<typeof seedVariant>>;
+  async function sync(s: S, v: Seeded, card: Id<"cardChecklist">) {
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+  }
+  const slabTitle = (key: string, card: string) => myslabs.bySku(skuOf(card, key))?.body.title;
+  const writes = () => myslabs.calls.filter((c) => c.method !== "GET");
+
+  test("two 1/1 copies are two slabs keyed by copy, titled by their own words", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await addWithPhoto(s, card, nm(s, { listingLabel: "silver", minPriceCents: 3000 }));
+    const b = await addWithPhoto(s, card, nm(s, { listingLabel: "gold", minPriceCents: 4000 }));
+
+    await sync(s, v, card);
+
+    expect(myslabs.slabs.size).toBe(2);
+    expect(slabTitle(`R-A-${a.copyId}`, card)).toBe("2021 Topps #1 silver");
+    expect(slabTitle(`R-A-${b.copyId}`, card)).toBe("2021 Topps #1 gold");
+    expect(myslabs.bySku(skuOf(card, `R-A-${b.copyId}`))?.body.price).toBe("40.00");
+    expect(await linkFor(s, card, `R-A-${a.copyId}`)).toMatchObject({ copyId: a.copyId, status: "live" });
+  });
+
+  test("a second run with nothing changed sends nothing", async () => {
+    const { s, v, card } = await cardWith(1);
+    await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }));
+    await addWithPhoto(s, card, nm(s, { listingLabel: "gold" }));
+    await sync(s, v, card);
+    myslabs.calls = [];
+    await sync(s, v, card);
+    expect(writes()).toEqual([]);
+  });
+
+  test("of two same-titled copies the older by acquisition lists and the other is held sharedTitle", async () => {
+    const { s, v, card } = await cardWith(1);
+    // Added first, acquired last.
+    await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-02-01" }));
+    const older = await addWithPhoto(s, card, nm(s, { acquiredOn: "2024-02-01" }));
+
+    await sync(s, v, card);
+
+    expect([...myslabs.slabs.values()].map((x) => x.body.external_id)).toEqual([skuOf(card, `R-A-${older.copyId}`)]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "sharedTitle" })]);
+  });
+
+  test("a live slab held for its price still owns its title", async () => {
+    const { s, v, card } = await cardWith(1);
+    const first = await addWithPhoto(s, card, nm(s));
+    await sync(s, v, card);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(first.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
+    });
+    await addWithPhoto(s, card, nm(s));
+    myslabs.calls = [];
+
+    await sync(s, v, card);
+
+    expect(myslabs.slabs.size).toBe(1);
+  });
+
+  describe("the upgrade: one live R-A slab for two copies that are now 1/1s", () => {
+    async function upgraded() {
+      const { s, v, card } = await cardWith();
+      const older = await addWithPhoto(s, card, nm(s, { acquiredOn: "2025-01-01", listingLabel: "silver" }));
+      const newer = await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-01-01", listingLabel: "gold" }));
+      await sync(s, v, card);
+      expect(myslabs.slabs.size).toBe(1);
+      const slabId = (await linkFor(s, card, "R-A"))!.slabId;
+      await patchCard(s, card, { printRun: 1 });
+      myslabs.calls = [];
+      await sync(s, v, card);
+      return { s, v, card, older, newer, slabId };
+    }
+
+    test("revises the same slab for the oldest copy and posts one for the other; nothing is deleted", async () => {
+      const { s, card, older, newer, slabId } = await upgraded();
+      expect(myslabs.callsTo("DELETE")).toEqual([]);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: older.copyId, slabId, status: "live" });
+      expect(slabTitle("R-A", card)).toBe("2021 Topps #1 silver");
+      expect(slabTitle(`R-A-${newer.copyId}`, card)).toBe("2021 Topps #1 gold");
+      expect(myslabs.slabs.size).toBe(2);
+    });
+
+    test("and a re-run sends nothing", async () => {
+      const { s, v, card } = await upgraded();
+      myslabs.calls = [];
+      await sync(s, v, card);
+      expect(writes()).toEqual([]);
+    });
+
+    test("an ordinary copy added afterwards goes to R-A-S and leaves R-A with its owner", async () => {
+      const { s, v, card, older, slabId } = await upgraded();
+      await s.t.run(async (ctx) => {
+        for (const c of await ctx.db.query("collectionCopies").collect()) await ctx.db.patch(c._id, { serialNumber: "1/1" });
+      });
+      await patchCard(s, card, { printRun: undefined });
+      await addWithPhoto(s, card, nm(s));
+      myslabs.calls = [];
+
+      await sync(s, v, card);
+
+      expect(myslabs.callsTo("DELETE")).toEqual([]);
+      expect(myslabs.bySku(skuOf(card, "R-A-S"))).toBeDefined();
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: older.copyId, slabId });
+      expect((await linkFor(s, card, "R-A-S"))?.copyId).toBeUndefined();
+      myslabs.calls = [];
+      await sync(s, v, card);
+      expect(writes()).toEqual([]);
+    });
+  });
+
+  test("a pending R-A slab is handed to a copy but never touched", async () => {
+    const { s, v, card } = await cardWith();
+    const a = await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }));
+    await sync(s, v, card);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { status: "pending" });
+    });
+    await patchCard(s, card, { printRun: 1 });
+    myslabs.calls = [];
+
+    await sync(s, v, card);
+
+    expect(writes()).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: a.copyId, status: "pending" });
+  });
+
+  test("when the ordinary copies are gone, a distinct copy's own live slab is not deleted to take over R-A", async () => {
+    const { s, v, card } = await cardWith(50);
+    const d = await addWithPhoto(s, card, nm(s, { serialNumber: "12/50" }));
+    const plain = await addWithPhoto(s, card, nm(s));
+    await sync(s, v, card);
+    const own = skuOf(card, `R-A-${d.copyId}`);
+    const slabId = myslabs.bySku(own)?.id;
+    expect(slabId).toBeDefined();
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(plain.copyId as Id<"collectionCopies">);
+    });
+
+    await sync(s, v, card);
+
+    expect(myslabs.bySku(own)?.id).toBe(slabId);
+    expect(myslabs.slabs.size).toBe(1);
+  });
+});

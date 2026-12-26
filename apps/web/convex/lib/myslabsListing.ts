@@ -228,6 +228,8 @@ export function assignMyslabsKeys(input: {
     if (group) group.targets.push(t);
     else byKey.set(`${t.cardId}|${cardKey}`, { cardId: t.cardId, cardKey, targets: [t] });
   }
+  const isOut = (link: MyslabsKeyLink | null): boolean =>
+    link !== null && (link.status === "live" || link.status === "pending" || link.status === "posting");
   const rekey = (t: MyslabsTarget, listingKey: string) => {
     const sku = buildMyslabsSku(input.skuOwnerPart, t.cardId, listingKey);
     if (sku === null) return;
@@ -242,9 +244,9 @@ export function assignMyslabsKeys(input: {
     const own = targets.filter((t) => t.copy !== undefined);
     const keeper = keeperOfCardListing({
       ownerCopyId: link.copyId,
-      out: link.status === "live" || link.status === "pending" || link.status === "posting",
+      out: isOut(link),
       hasShared: shared !== undefined,
-      distinct: own.flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
+      distinct: own.filter((t) => !isOut(input.linkOf(t.sku))).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
     });
     if (shared && keeper.sharedMoves) rekey(shared, `${cardKey}-S`);
     const heir = own.find((t) => t.copy?.copyId === keeper.copyId);
