@@ -9,12 +9,12 @@
  *
  * ## What it writes
  *
- * On those cards only: `attributes` gains AU; a title still the
- * builder's own is rebuilt (`refreshGeneratedTitle`); an unedited description
+ * On those cards only: `attributes` gains AU; a title still the builder's own
+ * is rebuilt (`refreshGeneratedTitle`); an unedited description
  * follows (`refreshedListingDescription`); and the card is queued for every
- * platform its owners list on. A title, caption or description somebody typed stays, and
- * a kept title with no AUTO in it is reported. Teams, players, print runs and
- * `lastUpdated` are never touched.
+ * platform its owners list on. A title or description somebody typed stays, and
+ * a kept title with no AUTO in it is reported. Teams, players, print runs,
+ * captions and `lastUpdated` are never touched.
  *
  * A card with AU and no type is never touched either: it waits for an answer.
  * Those are counted in `signedNoType`.

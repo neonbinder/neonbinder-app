@@ -473,7 +473,7 @@ describe("updateCardsPage: each card resolves from its own row", () => {
 });
 
 describe("updateCardsPage: paging and reruns", () => {
-  test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
+  test("250 cards over 3 rows take 7 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
     const t = harness();
     const rows = await seed(
       t,
@@ -501,11 +501,14 @@ describe("updateCardsPage: paging and reruns", () => {
     const pages = await runAll(t, rows.inserts);
     expect(pages.map((p) => [p.targetIndex, p.scanned, p.updated])).toEqual([
       [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
       [0, 30, 30],
-      [1, 60, 60],
-      [2, 60, 60],
+      [1, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [1, 10, 10],
+      [2, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [2, 10, 10],
     ]);
-    expect(pages.map((p) => p.targetCount)).toEqual([3, 3, 3, 3]);
+    expect(pages.map((p) => p.targetCount)).toEqual([3, 3, 3, 3, 3, 3, 3]);
     expect(pages[pages.length - 1].cursor).toBeNull();
     const total = await t.run(async (ctx) => {
       const all = await ctx.db.query("cardChecklist").collect();
