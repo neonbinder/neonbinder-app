@@ -1,16 +1,19 @@
 /**
  * NEO-928, NEO-940: a minimal client for NeonBinder's remote MCP endpoint (`POST <convex site>/mcp`),
- * driven through Playwright's request API with an admin's API key as the Bearer (made on Profile ->
- * API Keys by `support/api-keys.ts`).
+ * driven with Node's `fetch` and an admin's API key as the Bearer (made on Profile -> API Keys by
+ * `support/api-keys.ts`).
  *
  * SECRET (GUIDE hard rule 7): every call carries the key. A spec using this sets
  * `test.use({ screenshot: "off", trace: "off" })` (a local trace records request headers), keeps the
- * key in memory only, and revokes it in the body or its `finally`. Nothing here logs a header.
+ * key in memory only, and revokes it in the body or its `finally`. Never send the key through
+ * Playwright's request API: a call that times out or drops prints every request header into the list,
+ * JSON, JUnit and blob reports, which CI publishes, and catching the error does not keep it out of the
+ * blob (NEO-972). `post` uses `fetch` and throws an error of its own that names no header.
  *
  * Each call is a 7 s step (R5). `call` fails on a tool error with the tool's own text; `toolError`
- * is its mirror, for a call that must be refused.
+ * is its mirror, for a call that must be refused; `callText` is for a tool that answers in text only.
  */
-import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { convexUrlOf } from "./scanner-app";
 
@@ -35,15 +38,27 @@ export async function mcpSiteUrl(page: Page): Promise<string> {
 
 type ToolResult = { isError?: boolean; content?: Array<{ text?: string }>; structuredContent?: Json };
 
+/** One answer, its body already read. */
+export interface McpResponse {
+  status(): number;
+  headers(): Record<string, string>;
+  json(): unknown;
+}
+
 export interface McpClient {
   /** One raw POST; `anonymous` leaves the key off (the 401 check). */
-  post(body: Json, opts?: { anonymous?: boolean }): Promise<APIResponse>;
-  /** `initialize` (the revision agreed, the server named, the guide on it, a session opened) and `notifications/initialized`. */
-  initialize(): Promise<void>;
+  post(body: Json, opts?: { anonymous?: boolean }): Promise<McpResponse>;
+  /**
+   * `initialize` (the revision agreed, the server named, the guide on it, a session opened) and
+   * `notifications/initialized`; returns the guide the server sent as its instructions.
+   */
+  initialize(): Promise<string>;
   /** One JSON-RPC request with the key; returns its `result`, failing on any error. */
   rpc(method: string, params: Json): Promise<Json>;
   /** A tool call's structured result; a tool error fails here with the tool's own text. */
   call(name: string, args: Json): Promise<Json>;
+  /** A text-only tool's text (NEO-972): not a tool error, and no structured copy of it beside. */
+  callText(name: string, args: Json): Promise<string>;
   /** A tool call that must be a tool error (`isError: true`, no structured result); returns its text. */
   toolError(name: string, args: Json): Promise<string>;
   /** The names `tools/list` offers this key. */
@@ -52,22 +67,38 @@ export interface McpClient {
   nextId(): number;
 }
 
-export function mcpClient(api: APIRequestContext, key: string): McpClient {
+/** `siteUrl` is `mcpSiteUrl(page)`. */
+export function mcpClient(siteUrl: string, key: string): McpClient {
   let sessionId: string | undefined;
   let id = 1;
   const nextId = () => id++;
-  const post = (body: Json, opts: { anonymous?: boolean } = {}): Promise<APIResponse> =>
-    api.post("/mcp", {
-      data: body,
-      timeout: MCP_BUDGET,
-      headers: {
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-        ...(body.method === "initialize" ? {} : { "mcp-protocol-version": MCP_PROTOCOL }),
-        ...(sessionId ? { "mcp-session-id": sessionId } : {}),
-        ...(opts.anonymous ? {} : { authorization: `Bearer ${key}` }),
-      },
-    });
+  const post = async (body: Json, opts: { anonymous?: boolean } = {}): Promise<McpResponse> => {
+    try {
+      const res = await fetch(`${siteUrl}/mcp`, {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(MCP_BUDGET),
+        redirect: "error",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          ...(body.method === "initialize" ? {} : { "mcp-protocol-version": MCP_PROTOCOL }),
+          ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+          ...(opts.anonymous ? {} : { authorization: `Bearer ${key}` }),
+        },
+      });
+      const text = await res.text();
+      return {
+        status: () => res.status,
+        headers: () => Object.fromEntries(res.headers),
+        json: () => JSON.parse(text) as unknown,
+      };
+    } catch (error) {
+      // Only the error's name: its message or cause may quote what was sent.
+      const why = error instanceof Error ? error.name : "unknown error";
+      throw new Error(`POST /mcp (${String(body.method)}) got no answer within ${MCP_BUDGET} ms: ${why}`);
+    }
+  };
   /**
    * `refusable`: a call the server may refuse before it needs the caller's Convex session (an input
    * the tool's schema rejects): the session is opened lazily, so such an answer may carry no
@@ -81,7 +112,7 @@ export function mcpClient(api: APIRequestContext, key: string): McpClient {
     if (sessionId && !(refusable && echoed === undefined)) {
       expect(echoed, `${method} reuses the session`).toBe(sessionId);
     }
-    const body = (await res.json()) as { id?: number; result?: Json; error?: unknown };
+    const body = res.json() as { id?: number; result?: Json; error?: unknown };
     expect(body.error, `${method} is not an error`).toBeUndefined();
     expect(body.id).toBe(rid);
     return body.result!;
@@ -95,7 +126,7 @@ export function mcpClient(api: APIRequestContext, key: string): McpClient {
     async initialize() {
       const init = await post({ jsonrpc: "2.0", id: nextId(), method: "initialize", params: MCP_INIT_PARAMS });
       expect(init.status()).toBe(200);
-      const body = (await init.json()) as {
+      const body = init.json() as {
         result?: { protocolVersion?: string; serverInfo?: { name?: string }; instructions?: string };
       };
       expect(body.result?.protocolVersion, "the server agrees to the client's revision").toBe(MCP_PROTOCOL);
@@ -105,12 +136,21 @@ export function mcpClient(api: APIRequestContext, key: string): McpClient {
       expect(sessionId, "initialize opens the caller's session and hands back its id").toBeTruthy();
       const initialized = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
       expect(initialized.status(), "a notification is accepted with no body").toBe(202);
+      return body.result!.instructions!;
     },
     async call(name, args) {
       const result = await callTool(name, args);
       expect(result.isError, `${name}: ${result.content?.[0]?.text ?? ""}`).toBeFalsy();
       expect(result.structuredContent, `${name} returns a structured result`).toBeDefined();
       return result.structuredContent!;
+    },
+    async callText(name, args) {
+      const result = await callTool(name, args);
+      const text = (result.content ?? []).map((c) => c.text ?? "").join("\n");
+      expect(result.isError, `${name}: ${text.slice(0, 300)}`).toBeFalsy();
+      expect(result.structuredContent, `${name} answers in text only`).toBeUndefined();
+      expect(text, `${name} returns its text`).not.toBe("");
+      return text;
     },
     async toolError(name, args) {
       const result = await callTool(name, args, true);

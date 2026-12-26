@@ -7,7 +7,7 @@
 //      stay below the header and on screen down to a 580px-tall window.
 //   2. Catalog lists its nine tools in order; its hub's cards and its sub-tabs both open them,
 //      and Back steps out again.
-//   3. Admin keeps its three, in order.
+//   3. Admin lists its four, in order (Build sets with AI since NEO-972).
 //   4. On desktop each section's sub-tabs sit on one line (why the section was split); a phone may
 //      wrap them, so there only the names and order are asserted.
 //   5. An old /admin/players?... link lands on /catalog/players with its query.
@@ -41,7 +41,7 @@ const CATALOG_TOOLS = [
   "Caption Words",
   "Scans",
 ];
-const ADMIN_TOOLS = ["Collector Requests", "Sync Status", "Pipeline Runs"];
+const ADMIN_TOOLS = ["Collector Requests", "Sync Status", "Pipeline Runs", "Build sets with AI"];
 /** Window heights either side of the tabs' own steps: a small laptop, the suite's own, the shortest. */
 const SHORT_WINDOWS = [700, 629, 580];
 

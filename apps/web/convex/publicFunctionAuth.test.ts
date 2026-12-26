@@ -6600,6 +6600,28 @@ describe("NEO-928: mcpAccess.whoami answers only the caller's own role", () => {
 });
 
 /**
+ * NEO-972 — the two reads behind "Build sets with AI": the connector's address and
+ * the set-builder skill. Admins only, both of them; neither reads a table.
+ */
+describe("NEO-972: mcpAccess.connectorAddress and setBuilderSkill are admin only", () => {
+  const CALLS: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["connectorAddress", (t) => t.query(api.mcpAccess.connectorAddress, {})],
+    ["setBuilderSkill", (t) => t.query(api.mcpAccess.setBuilderSkill, {})],
+    [
+      "setBuilderSkill with a file",
+      (t) => t.query(api.mcpAccess.setBuilderSkill, { file: "references/titles-and-captions.md" }),
+    ],
+  ];
+
+  test.each(CALLS)("%s", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    await expect(call(t)).rejects.toThrow(/Not authenticated/);
+    await expect(call(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
+    await call(t.withIdentity(ADMIN));
+  });
+});
+
+/**
  * NEO-928 — the MCP's six set-building tools call these public functions as the
  * signed-in admin; the gate is theirs, not the MCP layer's. `search`, `list` and
  * `leagues.list` are signed-in reads (empty when signed out); the three actions

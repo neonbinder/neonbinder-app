@@ -89,3 +89,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [fireEvent.change sends no native input event](reference_fireevent_change_sends_no_native_input_event.md) — own document `input` listeners need fireEvent.input
 - [Let the opening focus frame run](reference_let_the_opening_focus_frame_run_before_asserting_focus.md) — a just-opened form refocuses in a rAF and steals focus from a held press; await a frame before acting
 - [happy-dom refuses decimal submit](reference_happy_dom_number_step_refuses_decimal_submit.md) — step="0.01" + any decimal = stepMismatch; a button click never submits
+- [Nested t.run deadlocks](reference_convex_test_nested_t_run_deadlocks.md) — helper calling t.run inside t.run hangs; looks like load timeouts plus stray errors after
+- [Seed stored counts before asserting them](reference_seed_stored_counts_or_the_recount_hides_a_dropped_change.md) — absent count/tally is recounted from rows, hiding a dropped CountChange

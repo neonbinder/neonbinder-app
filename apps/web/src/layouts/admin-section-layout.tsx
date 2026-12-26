@@ -80,6 +80,9 @@ export const ADMIN_SECTIONS = [
   { label: "Sync Status", path: "/admin/sync-status" },
   // NEO-170's operator view.
   { label: "Pipeline Runs", path: "/admin/pipeline-runs" },
+  // NEO-972. How an admin connects Claude or ChatGPT to build sets. It is here
+  // and not in Catalog because Catalog's nine tabs already fill their line.
+  { label: "Build sets with AI", path: "/admin/build-with-ai" },
 ];
 
 export type ToolLink = (typeof ADMIN_SECTIONS)[number];

@@ -190,6 +190,14 @@ test("scripts filter includes the workflow files", () => {
   assert.ok(nonEmpty(pipelineFilters.scripts, "pipeline scripts").includes(".github/workflows/**"));
 });
 
+// NEO-972: a skill edit that was not rebuilt fails a web unit test, so the edit
+// has to run the web lane (and e2e-inert-final.sh then refuses the inert skip).
+test("web filter includes the set-builder skill the MCP serves", () => {
+  assert.ok(
+    nonEmpty(pipelineFilters.web, "pipeline web").includes(".claude/skills/neonbinder-set-builder/**"),
+  );
+});
+
 // NEO-555 (B2): the seller jobs and their queue are retired, and the fake eBay
 // wiring is in place. These pins keep a revert or a half-removal red.
 test("the marketplace-seller jobs, queue and spec list are fully retired", async () => {

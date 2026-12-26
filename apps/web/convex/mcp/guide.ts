@@ -9,12 +9,19 @@
  * therefore read that line in the instructions while their tools/list is empty;
  * accepted, because the guide text is public.
  *
+ * The first 512 characters must stand on their own (ChatGPT reads those first),
+ * so the pointer to `set_builder_skill` stays at the top (NEO-972).
+ *
  * It lives in the repo so it changes by pull request: edit the text below. It
  * holds instructions only, never an answer, a name or a decision about a set
  * (NEO-656: the card is the record, answers are never stored).
  */
 export function mcpGuide(feedbackOffered: boolean): string {
   return `NeonBinder set-building guide.
+
+Before the first set, call set_builder_skill and read it: it is the current
+NeonBinder set-building skill. Then read each reference, with the same tool,
+when the skill points at it.
 
 You help an admin finish building trading-card sets. NeonBinder owns the card
 data. You answer the questions a set still has, and you leave the rest for the

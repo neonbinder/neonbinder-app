@@ -616,6 +616,22 @@ describe("a binder run's saved cards", () => {
     expect(new Set(paged.items.map((i) => i.card._id))).toEqual(new Set([w.fx.gooden1]));
   });
 
+  test("NEO-974: a split save shows while either of its two lines is in a binder", async () => {
+    const w = await world();
+    const runId = await w.run({ scope: rowScope(w.fx.sportId), homeId: w.binderId });
+    const filed = await w.copy(w.fx.gooden1, w.binderId, 1);
+    const rest = await w.copy(w.fx.gooden1, w.binderId, 2);
+    await w.match(runId, { cardId: w.fx.gooden1, savedAt: 1, savedCopyId: filed, savedRestCopyId: rest });
+    const read = () => w.me.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts: first() });
+    expect((await read()).page.map((i) => i.card._id)).toEqual([w.fx.gooden1]);
+    await w.t.run((ctx) => ctx.db.delete(filed));
+    const out = await read();
+    expect(out.page.map((i) => i.card._id)).toEqual([w.fx.gooden1]);
+    expect(out.page[0].copies.map((c) => c._id)).toEqual([rest]);
+    await w.t.run((ctx) => ctx.db.delete(rest));
+    expect((await read()).page).toEqual([]);
+  });
+
   test("a saved line whose version changed shows as the card it is now", async () => {
     const w = await world();
     const runId = await w.run({ scope: { kind: "any" }, homeId: w.binderId });

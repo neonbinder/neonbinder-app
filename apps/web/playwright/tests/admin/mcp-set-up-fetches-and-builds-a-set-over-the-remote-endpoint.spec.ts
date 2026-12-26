@@ -30,7 +30,7 @@
 // set-selector/set-up-wizard-build-goes-on-with-the-tab-closed.spec.ts.
 //
 // DESKTOP ONLY (project-scope.mjs): the endpoint has no screen of its own; it is driven through
-// Playwright's request API, and the screens read here (the wizard steps, the Build step, API Keys)
+// Node's `fetch`, and the screens read here (the wizard steps, the Build step, API Keys)
 // are checked on the phone by their own specs.
 //
 // SECRET (GUIDE hard rule 7): the key is revealed once inside `createApiKey`, which blanks the page
@@ -50,7 +50,6 @@
 //
 // The walk to Attributes is written here, not shared with the closed-tab spec (R3): that spec's walk
 // ends by pressing Build it in the page, which is what this one must not do.
-import type { APIRequestContext } from "@playwright/test";
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
@@ -91,12 +90,11 @@ const NONE: Counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, s
 test(
   "MCP — an admin's API key fetches and builds a set's Set Up over the remote endpoint with no wizard open, and the Build step shows every row built (NEO-940)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env, playwright }) => {
+  async ({ page, signIn, env }) => {
     const SET = `msu${env.ATTEMPT_TOKEN}`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
     const keyName = `msu${env.ATTEMPT_TOKEN}`;
     let keyLive = false;
-    let api: APIRequestContext | undefined;
     try {
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -160,8 +158,7 @@ test(
       const key = await createApiKey(page, keyName);
       keyLive = true;
 
-      api = await playwright.request.newContext({ baseURL: await mcpSiteUrl(page) });
-      const client = mcpClient(api, key);
+      const client = mcpClient(await mcpSiteUrl(page), key);
       await client.initialize();
       expect(await client.toolNames()).toEqual(
         expect.arrayContaining(["set_setup", "set_fetch", "set_build", "set_build_job"]),
@@ -265,7 +262,6 @@ test(
         await expect(editCardButton(page, card.number)).toHaveCount(0);
       }
     } finally {
-      await api?.dispose();
       if (keyLive) {
         // The body failed after making the key: revoke it here (it would expire in a day anyway).
         await page.goto("/profile/api-keys").catch(() => {});
