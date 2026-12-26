@@ -1252,9 +1252,13 @@ async function syncEbayVariant(
     ownerId,
     [...links.values()].filter((l) => l.status === "live" && !targetSkus.has(l.sku) && l.offerId),
   );
-  // Live listings offering more than NB now holds: their quantity comes down
-  // whatever else holds them back.
+  // Live listings offering more than NB now holds, on a card with a copy that
+  // lists by itself: their quantity comes down whatever else holds them back,
+  // or that copy would be up twice. A card of ordinary copies only is left to
+  // the revision, as ever.
+  const splitCards = new Set(fold.targets.flatMap((t) => (t.copy ? [t.cardId] : [])));
   const overstocked = fold.targets.filter((t) => {
+    if (!splitCards.has(t.cardId)) return false;
     const link = links.get(t.sku);
     return link?.status === "live" && link.offerId !== null && link.pushed !== null && link.pushed.quantity > t.quantity;
   });

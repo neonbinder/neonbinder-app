@@ -938,6 +938,29 @@ describe("MySlabs sale of a distinct copy's slab (NEO-979)", () => {
     expect(await totalQty(s, cardId)).toBe(1);
   });
 
+  test("an unowned R-A slab of photographed ordinary copies takes one of them, not a serial copy held for no price", async () => {
+    const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: false });
+    await photograph(s, serialId);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(serialId as Id<"collectionCopies">, { minPriceCents: undefined });
+      const ordinary = (await ctx.db.query("collectionCopies").collect()).find((c) => c._id !== serialId)!;
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: ME.subject,
+        copyId: ordinary._id,
+        side: "front",
+        token: "b".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: Date.now(),
+      });
+    });
+    myslabs.paid(5001, Date.now() + 1000);
+    await check(s, 5001);
+    expect((await copies(s, cardId)).map((c) => c.id)).toEqual([serialId]);
+  });
+
   test("an unowned R-A slab leaves a serial copy with its own slab alone", async () => {
     const { s, cardId, serialId } = await distinct({ key: () => "R-A", owned: false });
     await photograph(s, serialId);

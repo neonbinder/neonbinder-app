@@ -492,3 +492,57 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     for (const secret of ["secret", "bsc-ref", "NB2", "NB3"]) expect(text).not.toContain(secret);
   });
 });
+
+describe("cardListedOn.titleFacts (NEO-979)", () => {
+  test("carries the card's title, print run and sport, and null once the card is deleted", async () => {
+    const s = await setup();
+    const facts = () => s.me.query(api.cardListedOn.titleFacts, { cardId: s.fx.gooden1 });
+    await s.t.run((ctx) => ctx.db.patch(s.fx.gooden1, { printRun: 1 }));
+    expect(await facts()).toEqual({ listingTitle: "2024 Topps Chrome #1 Doc Gooden Mets", printRun: 1, sport: "Baseball" });
+    await s.t.run((ctx) => ctx.db.patch(s.fx.gooden1, { printRun: undefined }));
+    expect(await facts()).not.toHaveProperty("printRun");
+    await s.t.run((ctx) => ctx.db.delete(s.fx.gooden1));
+    expect(await facts()).toBeNull();
+  });
+});
+
+describe("cardListedOn.sharedTitleCopy (NEO-979)", () => {
+  type Problem = { cardId?: Id<"cardChecklist">; copyId?: Id<"collectionCopies">; reason: "sharedTitle" | "noPrice" };
+  const record = (s: S, platform: "ebay" | "myslabs", problems: Problem[]) =>
+    s.t.run((ctx) =>
+      ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: ME.subject,
+        variantId: s.fx.baseId,
+        platform,
+        status: "idle",
+        problems,
+        conditionsPushed: [],
+        lastUpdated: 0,
+      }),
+    );
+  const held = (s: S, platform: "ebay" | "myslabs", cardId = s.fx.gooden1) =>
+    s.me.query(api.cardListedOn.sharedTitleCopy, { cardId, platform });
+
+  test("names this card's held copy, past its other holds and other cards', for the platform asked", async () => {
+    const s = await setup();
+    const home = await box(s);
+    const [a, b, c] = [await copyIn(s, home), await copyIn(s, home), await copyIn(s, home)];
+    await record(s, "ebay", [
+      { cardId: s.fx.gooden1, copyId: a, reason: "noPrice" },
+      { cardId: s.fx.strawberry10, copyId: b, reason: "sharedTitle" },
+      { cardId: s.fx.gooden1, reason: "sharedTitle" },
+      { cardId: s.fx.gooden1, copyId: c, reason: "sharedTitle" },
+    ]);
+    expect(await held(s, "ebay")).toBe(c);
+    expect(await held(s, "myslabs")).toBeNull();
+  });
+
+  test("is null when the record holds nothing for its title, and for a deleted card", async () => {
+    const s = await setup();
+    const copy = await copyIn(s, await box(s));
+    await record(s, "myslabs", [{ cardId: s.fx.gooden1, copyId: copy, reason: "noPrice" }]);
+    expect(await held(s, "myslabs")).toBeNull();
+    await s.t.run((ctx) => ctx.db.delete(s.fx.gooden1));
+    expect(await held(s, "myslabs")).toBeNull();
+  });
+});

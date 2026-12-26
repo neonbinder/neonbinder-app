@@ -71,6 +71,19 @@ describe("listing copy, per platform (NEO-415)", () => {
     }
   });
 
+  it.each(["ebay", "myslabs"] as const)(
+    "NEO-979: a shared title tells the collector to add words to the copy; the read-only view only states the hold (%s)",
+    (platform) => {
+      expect(problemSentence({ reason: "sharedTitle" }, false, platform)).toBe(
+        "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.",
+      );
+      expect(problemSentence({ reason: "sharedTitle" }, true, platform)).toBe(
+        "Another copy of this card already lists under this title, so this one is held back.",
+      );
+      expect(problemCopyReadOnly(platform).sharedTitle).toBe(problemSentence({ reason: "sharedTitle" }, true, platform));
+    },
+  );
+
   it("missingAspect names the detail the server gave, and says eBay", () => {
     expect(problemSentence({ reason: "missingAspect", detail: "Team, Set" }, false, "ebay")).toBe(
       "eBay wants this card's Team, Set, and we don't have it yet, so it's held back.",

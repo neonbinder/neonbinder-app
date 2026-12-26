@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import { TITLE_TAKEN } from "@/lib/collection/title-add-on";
@@ -44,12 +44,20 @@ const api: PageApi = {
   run: async (write) => write(),
 };
 
-/** What the server says it held: nothing, or the card's oldest copy. */
-const server: { namesOldest: boolean; heldId: string | null; printRun: number } = {
-  namesOldest: false,
-  heldId: null,
-  printRun: 1,
-};
+/**
+ * What the server says it held: nothing, the card's oldest copy, a copy that is
+ * gone, or no answer yet. `addGate` keeps an add from answering after its line
+ * is drawn, as a slow server does.
+ */
+const server: {
+  namesOldest: boolean;
+  namesGone: boolean;
+  waiting: boolean;
+  heldId: string | null | undefined;
+  printRun: number;
+  addGate: Promise<void> | null;
+  asked: string[];
+} = { namesOldest: false, namesGone: false, waiting: false, heldId: null, printRun: 1, addGate: null, asked: [] };
 
 function WithTitleFacts({ children }: { children: ReactNode }) {
   const store = useContext(CollectionStoreContext)!;
@@ -58,9 +66,20 @@ function WithTitleFacts({ children }: { children: ReactNode }) {
       value={{
         ...store,
         capabilities: { ...store.capabilities, marketplaceListing: true },
+        actions: {
+          ...store.actions,
+          addLineItem: async (...args: Parameters<typeof store.actions.addLineItem>) => {
+            const added = await store.actions.addLineItem(...args);
+            if (server.addGate) await server.addGate;
+            return added;
+          },
+        },
         listing: stubListing({
           useCopyTitleFacts: (id) => (id ? FACTS : undefined),
-          useSharedTitleCopy: (id) => (id ? server.heldId : undefined),
+          useSharedTitleCopy: (id, platform) => {
+            if (id) server.asked.push(platform);
+            return id ? server.heldId : undefined;
+          },
         }),
       }}
     >
@@ -71,11 +90,11 @@ function WithTitleFacts({ children }: { children: ReactNode }) {
 
 /** The server's answer, settled before the panel first draws. */
 function nameHeldCopy(oldestId: string) {
-  server.heldId = server.namesOldest ? oldestId : null;
+  server.heldId = server.waiting ? undefined : server.namesOldest ? oldestId : server.namesGone ? "gone" : null;
 }
 
 /** Draws the panel once the copies it is about are in the store. */
-function Seeded({ card, notes, held }: { card: Card; notes: string[]; held?: HeldBack }) {
+function Seeded({ card, notes, held, labels }: { card: Card; notes: string[]; held?: HeldBack; labels: (string | undefined)[] }) {
   const writes = useCollectionActions();
   const copies = useCopiesOf(card.id);
   const asked = useRef(false);
@@ -83,17 +102,17 @@ function Seeded({ card, notes, held }: { card: Card; notes: string[]; held?: Hel
     if (asked.current) return;
     asked.current = true;
     void (async () => {
-      for (const note of notes) {
-        await writes.addLineItem(card, { quantity: 1, condition: "Near Mint", acquiredAt: "", notes: note, homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true });
+      for (const [i, note] of notes.entries()) {
+        await writes.addLineItem(card, { quantity: 1, condition: "Near Mint", acquiredAt: "", notes: note, listingLabel: labels[i], homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true });
       }
     })();
-  }, [card, notes, writes]);
+  }, [card, notes, writes, labels]);
   if ((copies?.length ?? 0) < notes.length) return null;
   nameHeldCopy(copies![0].id);
   return <CardDetail card={card} onCancelAdd={() => {}} held={held} />;
 }
 
-function show(notes: string[], held?: HeldBack, side: Side = "collection") {
+function show(notes: string[], held?: HeldBack, side: Side = "collection", labels: (string | undefined)[] = []) {
   const card = oneOfOne();
   render(
     <Theme>
@@ -102,7 +121,7 @@ function show(notes: string[], held?: HeldBack, side: Side = "collection") {
           <PageApiContext.Provider value={api}>
             <WithTitleFacts>
               <SideProvider value={side}>
-                <Seeded card={card} notes={notes} held={held} />
+                <Seeded card={card} notes={notes} held={held} labels={labels} />
               </SideProvider>
             </WithTitleFacts>
           </PageApiContext.Provider>
@@ -116,6 +135,10 @@ beforeEach(() => {
   window.sessionStorage.clear();
   server.namesOldest = false;
   server.printRun = 1;
+  server.namesGone = false;
+  server.waiting = false;
+  server.addGate = null;
+  server.asked.length = 0;
 });
 afterEach(cleanup);
 
@@ -201,5 +224,54 @@ describe("Title add-on", () => {
     await waitFor(() => expect(document.activeElement).toBe(field));
     const notes = within(field.closest("form")!).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
     expect(notes.value).toBe(GQ);
+  });
+
+  /** The note in the form the keyboard was put in: which copy the panel opened. */
+  async function openedNote() {
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Title add-on" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    return within(field.closest("form")!).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value;
+  }
+
+  it("with none named, opens the newest copy that has no words yet, over a newer one that has", async () => {
+    show([GQ, FOX], { platform: "myslabs", reason: "sharedTitle" }, "collection", [undefined, "FOX backdrop"]);
+    expect(await openedNote()).toBe(GQ);
+    expect(server.asked).toContain("myslabs");
+    expect(server.asked).not.toContain("ebay");
+  });
+
+  it("with none named and every copy worded, opens the newest", async () => {
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" }, "collection", ["GQ", "FOX"]);
+    expect(await openedNote()).toBe(FOX);
+  });
+
+  it("picks a copy itself when the named one is no longer there", async () => {
+    server.namesGone = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" });
+    expect(await openedNote()).toBe(FOX);
+  });
+
+  it("opens no form while the server has not said which copy it held", async () => {
+    server.waiting = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" });
+    await screen.findByText(/^Held back from eBay/);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("button", { name: "Save copy" })).toBeNull();
+  });
+
+  it("does not say the title is taken while an add is on its way and its own line is already listed", async () => {
+    let answer!: () => void;
+    show([GQ], undefined, "inventory");
+    fireEvent.click(await screen.findByRole("button", { name: /^Add another copy of / }));
+    const form = screen.getByRole("button", { name: "Add to inventory" }).closest("form")!;
+    fireEvent.change(within(form).getByRole("textbox", { name: "Title add-on" }), { target: { value: "FOX backdrop" } });
+    expect(within(form).queryByText(TITLE_TAKEN)).toBeNull();
+    server.addGate = new Promise<void>((resolve) => (answer = resolve));
+    fireEvent.click(within(form).getByRole("button", { name: "Add to inventory" }));
+    // The new line is drawn with the draft's own words, and the form still open.
+    expect(await screen.findByRole("button", { name: /^Edit .*, FOX backdrop$/ })).toBeTruthy();
+    expect(within(form).getByRole<HTMLInputElement>("textbox", { name: "Title add-on" }).value).toBe("FOX backdrop");
+    expect(within(form).queryByText(TITLE_TAKEN)).toBeNull();
+    await act(async () => answer());
   });
 });

@@ -139,6 +139,19 @@ describe("heldBackSentence (NEO-720)", () => {
   });
 });
 
+describe("NEO-979: a copy held for a shared title", () => {
+  test.each(["ebay", "myslabs"] as const)("says what to do to the copy, the same on the dashboard and in a thread (%s)", (platform) => {
+    const said = "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.";
+    expect(heldBackSentence({ reason: "sharedTitle" }, platform)).toBe(said);
+    expect(heldBackSentence({ reason: "sharedTitle" }, platform, "thread")).toBe(said);
+  });
+
+  test("is the collector's own fix: never reportable to the crew", () => {
+    expect(isReportableSyncReason("sharedTitle")).toBe(false);
+    expect(isInformationalSyncReason("sharedTitle")).toBe(false);
+  });
+});
+
 describe("a card MySlabs may already have (NEO-774)", () => {
   test("is the collector's to settle: not reportable, not informational, said in the dashboard's words", () => {
     expect(isReportableSyncReason("mayBeListed")).toBe(false);

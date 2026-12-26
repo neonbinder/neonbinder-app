@@ -3494,6 +3494,48 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
     });
   });
 
+  describe("a card of ordinary copies only, held or refused: left as it is", () => {
+    /** A live NB2 at quantity 2, then one of the two ordinary copies goes. */
+    async function oneGone() {
+      const { s, v, card } = await cardWith();
+      const first = await addWithPhoto(s, card, nm(s, { notes: "a" }), "tokA");
+      await addWithPhoto(s, card, nm(s, { notes: "b" }), "tokB");
+      await sync(s, v, card);
+      const sku = `NB2-${card}-NM`;
+      expect(quantityOf(sku)).toBe(2);
+      await s.t.run(async (ctx) => {
+        await ctx.db.delete(first.copyId as Id<"collectionCopies">);
+      });
+      ebay.calls = [];
+      return { s, v, card, sku };
+    }
+    const quantitySends = () => ebay.calls.filter((c) => c.path === "/sell/inventory/v1/bulk_update_price_quantity");
+
+    test("a held listing sends nothing", async () => {
+      const { s, v, card, sku } = await oneGone();
+      await patchCard(s, card, { listingTitle: `2021 Topps ${"Long ".repeat(15)}#1` });
+
+      await sync(s, v, card);
+
+      expect(quantitySends()).toEqual([]);
+      expect(quantityOf(sku)).toBe(2);
+      expect((await copyLink(s, sku))?.pushed?.quantity).toBe(2);
+      expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "titleTooLong" })]);
+    });
+
+    test("a refused revision is not followed by a quantity send", async () => {
+      const { s, v, card, sku } = await oneGone();
+      await patchCard(s, card, { listingTitle: "2021 Topps #1 new" });
+      ebay.rejectItemSkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      expect(quantitySends()).toEqual([]);
+      expect((await copyLink(s, sku))?.pushed?.quantity).toBe(2);
+      expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "rejected" })]);
+    });
+  });
+
   describe("Change version: a copy's listing goes with it", () => {
     type S = Awaited<ReturnType<typeof setup>>;
     /** A live 1/1 listing on card A, then the copy is moved to card B of another checklist in the set. */

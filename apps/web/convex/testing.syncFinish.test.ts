@@ -142,3 +142,23 @@ describe("seedMyTestSyncFinish", () => {
     await expect(s.me.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })).rejects.toThrow(/not enabled/i);
   });
 });
+
+describe("seedMyTestSync, held: sharedTitle (NEO-979)", () => {
+  test("holds the card on eBay; BuySportsCards gets a note and no record", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId: ME, kind: "box", name: "Box", lastUpdated: 0 });
+      await ctx.db.insert("collectionCopies", {
+        ownerId: ME, cardId: s.fx.gooden1, variantId: s.fx.baseId, setId: s.fx.setId, homeId,
+        quantity: 1, condition: "Near Mint", lastUpdated: 0,
+      });
+    });
+    const out = await s.me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "sharedTitle" });
+    const bsc = out.platforms.find((p) => p.platform === "bsc")!;
+    expect(bsc).toMatchObject({ held: false, note: "no held set: BuySportsCards counts copies as one quantity" });
+    expect(out.platforms.find((p) => p.platform === "ebay")).toEqual({ platform: "ebay", pending: false, error: false, held: true });
+    const records = await s.t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect());
+    expect(records.map((r) => r.platform)).not.toContain("bsc");
+    expect(records.find((r) => r.platform === "ebay")?.problems).toEqual([{ cardId: s.fx.gooden1, reason: "sharedTitle" }]);
+  });
+});

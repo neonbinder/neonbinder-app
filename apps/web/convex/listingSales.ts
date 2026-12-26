@@ -156,7 +156,7 @@ import {
 } from "./lib/bscOrders";
 import { parseListingSku } from "./lib/listingSku";
 import { copyPhotoObjectKey } from "./copyPhotos";
-import { chooseUnownedSaleCopies, comparePicturedFirst, isDistinctCopy } from "./lib/distinctCopies";
+import { chooseUnownedSaleCopies, isDistinctCopy, keeperOfCardListing } from "./lib/distinctCopies";
 import { chooseInPersonCopies, IN_PERSON_SALE_STATUS, inPersonDisposition } from "./lib/inPersonSales";
 import { resolveSticker, stickerByToken } from "./lib/saleStickerResolve";
 import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
@@ -1209,10 +1209,20 @@ async function chooseListingCopies(
     const pictured = photos.some((p) => keys.has(copyPhotoObjectKey(p.token, "image", p.contentType)));
     seen.push({ ...copy, hasPhotos: photos.length > 0, pictured, hasOwnListing: listedElsewhere.has(copy.copyId) });
   }
-  // MySlabs keeps no photo keys: a slab no copy owns shows the distinct copy
-  // with no slab of its own that a shared listing would have pictured.
+  // MySlabs keeps no photo keys, so nothing on a slab says whose photo it
+  // shows: a distinct copy counts as pictured only where the sync would hand
+  // the slab to it (`keeperOfCardListing`), so ordinary copies with photos of
+  // their own keep theirs.
   if (listing.platform === "myslabs") {
-    const shown = seen.filter((c) => c.distinct && !c.hasOwnListing && c.hasPhotos).sort(comparePicturedFirst)[0];
+    const ordinary = seen.filter((c) => !c.distinct);
+    const keeper = keeperOfCardListing({
+      ownerCopyId: null,
+      out: true,
+      hasShared: ordinary.length > 0,
+      sharedHasPhotos: ordinary.some((c) => c.hasPhotos),
+      distinct: seen.filter((c) => c.distinct && !c.hasOwnListing),
+    });
+    const shown = seen.find((c) => c.copyId === keeper.copyId);
     if (shown) shown.pictured = true;
   }
   return { candidates, ...chooseUnownedSaleCopies(seen, input.sold, { ordinaryOnly: isOrdinaryOnly(listing) }) };
