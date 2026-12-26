@@ -6,7 +6,7 @@
  *   - A known type on a card always means the card is signed: the AU chip is
  *     added in the write that saves the type (`withAutographChip`).
  *   - AU with no known type is a question for the operator (`autographTypeMissing`).
- *     Only a marketplace NB sends the type to waits for the answer: eBay.
+ *     Only a marketplace with a field for the type waits for the answer: eBay.
  *   - Taking AU off takes the type with it (`chipWriteInStep`).
  *
  * A ROW's `autographFormat` is not a card's type: it names the type of cards
@@ -63,7 +63,7 @@ export function withAutographChip(
   return chips;
 }
 
-/** A signed card nobody has said the type of: held from eBay, the one marketplace NB sends the type to. */
+/** A signed card nobody has said the type of: held from eBay, the one marketplace with a field for it. */
 export function autographTypeMissing(card: AutographFacts): boolean {
   return carriesAutographToken(card.attributes) && !isAutographFormat(card.features?.autographed);
 }

@@ -22,7 +22,7 @@
  * nobody holds it), and otherwise hands off to a scheduled, paged chain.
  *
  * NEO-978 — a card whose autograph type was just answered is queued the same
- * way: eBay is the one marketplace NB sends that type to, so it is the one that
+ * way: eBay is the one marketplace with a field for that type, so it is the one that
  * held the card (`noAutographType`). A writer that walks many cards (Update
  * Cards, the format cascade, the repair) queues each through
  * `queueRetitledCardLater`, so its own page costs one schedule a card however

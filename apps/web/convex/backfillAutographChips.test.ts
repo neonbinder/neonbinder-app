@@ -2,8 +2,8 @@
  * NEO-978 — `backfillAutographChips`: a saved card with a known autograph type
  * and no AU gets it. Pinned: the dry run is the default and writes nothing; an
  * armed invocation on an unarmed deployment is refused; an armed run adds AU,
- * rebuilds only a title the builder made, queues listed cards on every
- * marketplace, and leaves teams, players, print runs, `lastUpdated` and cards
+ * rebuilds only a title the builder made, queues listed cards for
+ * eBay, and leaves teams, players, print runs, `lastUpdated` and cards
  * with AU but no type alone; a second run and a resumed one change nothing more.
  */
 import { convexTest } from "convex-test";

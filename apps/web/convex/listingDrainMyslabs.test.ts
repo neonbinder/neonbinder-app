@@ -517,7 +517,7 @@ describe("MySlabs drain: the first list", () => {
     expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
   });
 
-  test("NEO-978: a signed card with no autograph type lists: MySlabs is never sent the type", async () => {
+  test("NEO-978: a signed card with no autograph type lists: MySlabs has no field for the type", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
     await s.t.run((ctx) => ctx.db.patch(v.cardIds[0], { attributes: ["AU"], features: { season: "2024", autographed: "None" } }));
