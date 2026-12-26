@@ -330,6 +330,44 @@ describe("cascadeAutographFormatPage — the bounded walk", () => {
     expect(again).toMatchObject({ done: true, formatted: 0, skippedOverride: 0 });
   });
 
+  test("NEO-978: a card held for its type is queued for eBay, never BSC", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t, {
+      features: { autographed: "None", autographFormat: "On Card" },
+    });
+    const held = await seedCard(t, leafId, "1", {
+      attributes: ["AU"],
+      platformData: { bsc: { ref: "bsc-1", src: "b0" } },
+    });
+    await t.run(async (ctx) => {
+      const ownerId = "collector_neo978_format";
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: 1, lastUpdated: 1 });
+      }
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: 1 });
+      await ctx.db.insert("collectionCopies", {
+        ownerId,
+        cardId: held,
+        variantId: leafId,
+        setId: leafId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 1,
+      });
+    });
+
+    await t.mutation(internal.autographFormat.cascadeAutographFormatPage, {
+      selectorOptionId: leafId,
+      format: "On Card",
+    });
+    await drainScheduled(t);
+
+    const rows = await t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    expect(rows.map((r) => [r.cardId, r.platform]).sort()).toEqual([
+      [held, "ebay"],
+    ]);
+  });
+
   test("counts an override instead of filling it", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t, {
@@ -656,6 +694,26 @@ describe("addCustomCard under an answered leaf (NEO-345)", () => {
     expect(plain.features?.autographed).toBe("None");
     expect(plain.features?.signedBy).toBeUndefined();
     expect(plain.features).not.toHaveProperty("autographFormat");
+  });
+
+  test("NEO-978: under a leaf that says On Card, a card added with no AU is born signed, AUTO in its title", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t, { level: "variantType", features: { autographed: "On Card" } });
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.addCustomCard, {
+      selectorOptionId: leafId,
+      cardNumber: "1",
+      cardName: "Somebody",
+    });
+    await drainScheduled(t);
+    const [row] = await t.run(async (ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", leafId))
+        .collect(),
+    );
+    expect(row.attributes).toEqual(["AU"]);
+    expect(row.features?.autographed).toBe("On Card");
+    expect(row.listingTitle).toContain("AUTO");
   });
 
   test("with no answer on the leaf an AU card stays None", async () => {

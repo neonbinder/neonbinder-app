@@ -27,8 +27,11 @@
  * the card's own; a value it does not hold leaves the card alone. The write is
  * `setCardFeature`'s: signedBy is seeded when Autographed flips on
  * (`seedSignedByOnAutograph`), an unedited listing description is rebuilt
- * (`refreshedListingDescription`), the title is not regenerated and no eBay
- * listing is queued. No selector row is written.
+ * (`refreshedListingDescription`). The title is left alone, except on a card the
+ * run signs (NEO-978: a row's On Card or Sticker/Label adds AU with it): there a
+ * title that is still the builder's own is rebuilt (`refreshGeneratedTitle`; a
+ * typed one stays) and the card is queued for eBay, as is a
+ * card whose autograph type the run answers. No selector row is written.
  *
  * Which rows: every variant type, insert and parallel at or beneath the row
  * asked about that holds cards (`cardCount` not 0; a row never counted is
@@ -45,6 +48,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { resolvedCardPatch, cardResolutionSource } from "./features/cardFeatureResolution";
+import { autographTypeMissing, carriesAutographToken } from "./lib/autographRule";
+import { queueRetitledCardLater } from "./listingTitleRequeue";
+import { refreshGeneratedTitle } from "./tidyListingText";
 import { seedSignedByOnAutograph } from "./selectorOptions";
 import { newStoredCardReadCache } from "./storedCardTitle";
 
@@ -55,9 +61,11 @@ type SelectorRow = Doc<"selectorOptions">;
  * Cards one page reads and patches. One paginated range, then at most one
  * patch per card plus the description's lookups (shared across the page by one
  * cache), plus the walk's node reads (at most `UPDATE_CARDS_WALK` rows) —
- * inside the ~900 operations the house treats as comfortable.
+ * inside the ~900 operations the house treats as comfortable. 50, not 100
+ * (NEO-978): a card the page signs also has its title re-assessed, and that is
+ * CPU time, which a page of long names would run out of first.
  */
-export const UPDATE_CARDS_PAGE = 100;
+export const UPDATE_CARDS_PAGE = 50;
 /**
  * Rows the walk down reads at most (card-holding or not); past it,
  * `walkTruncated`. The run walks the same way, so a row past this cap is
@@ -343,7 +351,7 @@ export async function runUpdateCardsPage(
   let alreadyMatched = 0;
   for (const card of page.page) {
     scanned++;
-    const patch = resolvedCardPatch(card, source);
+    const patch: Partial<Doc<"cardChecklist">> | null = resolvedCardPatch(card, source);
     if (patch === null) {
       alreadyMatched++;
       continue;
@@ -351,11 +359,16 @@ export async function runUpdateCardsPage(
     // `setCardFeature`'s own seed: Signed By follows the first real Autographed.
     if (patch.features) await seedSignedByOnAutograph(ctx, card, patch.features);
     const listingDescription = await refreshedListingDescription(ctx, card, patch, descriptionCache);
+    const signs = !carriesAutographToken(card.attributes) && carriesAutographToken(patch.attributes);
+    if (signs) await refreshGeneratedTitle(ctx, card, patch, descriptionCache);
     await ctx.db.patch(card._id, {
       ...patch,
       ...(listingDescription !== undefined ? { listingDescription } : {}),
       lastUpdated: now,
     });
+    if (signs || (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...patch }))) {
+      await queueRetitledCardLater(ctx, card._id);
+    }
     updated++;
   }
   const cursor = !page.isDone

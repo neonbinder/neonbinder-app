@@ -49,6 +49,8 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { applyBscAttributeFill } from "./cardChecklist";
+import { autographTypeMissing } from "./lib/autographRule";
+import { queueRetitledCardLater } from "./listingTitleRequeue";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { regenerateListingNow } from "./tidyListingText";
 import {
@@ -281,7 +283,11 @@ export async function cascadeAutographFormatPageImpl(
       writes++;
       if (regenerate) await regenerateListingNow(ctx, row._id, titles);
     }
-    if (result.autographFormatted) formatted++;
+    if (result.autographFormatted) {
+      formatted++;
+      // NEO-978 — the type is answered: a card held back for it can list again.
+      if (autographTypeMissing(row)) await queueRetitledCardLater(ctx, row._id);
+    }
   }
   return {
     abandoned: false,

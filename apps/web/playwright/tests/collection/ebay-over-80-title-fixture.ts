@@ -11,6 +11,13 @@
 //   through "listed"    steps 1-6: the second Sync lists it ("1 listed").
 // The assertions of every step are in the steps themselves; the specs add none.
 //
+// NEO-978: the same flow serves any hold only the crew can end, so what differs
+// is a `Hold` (the set and insert, the two sentences, what puts the card in the
+// held state and what ends it), and `runHeldCardFlow(args, through, hold)` drives
+// it. `runOver80Flow` is that flow with the title's hold, described below; the
+// signed card with no autograph type is
+// `inventory-ebay-signed-card-with-no-autograph-type-is-held-then-lists`'s.
+//
 // The flow (NEO-535, R1): an eBay listing whose title is over 80 characters is never
 // chopped. NeonBinder holds the card back whole, says why, and lists it on the
 // next sync once the title has been shortened in the set builder (an admin's
@@ -185,6 +192,73 @@ const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 const PHOTO = "03-bowe-front.jpg";
 
+/** The Set Builder drawer of the flow's one card, as a hold's own steps read it. */
+export interface HeldCardDrawer {
+  page: Page;
+  drawer: Locator;
+  /** The "Card title" field. */
+  cardTitle: Locator;
+  /** The drawer's own "over the 80-character limit" alert. */
+  overCap: Locator;
+}
+
+/** One reason a card is held back that only the crew can end, and how the crew ends it. */
+export interface Hold {
+  /** The hand-made set (per attempt) and the insert the card sits under. */
+  set: string;
+  insert: string;
+  /** The minted team's and box's names, single tokens. */
+  team: string;
+  box: string;
+  /** The reason in the collector's words (the Sync status tab). */
+  sentence: string;
+  /** The same reason in the admin's read-only words (Admin -> Sync Status). */
+  adminSentence: string;
+  /** For the axe labels: "eBay card in error <held>", "... once <fixed>". */
+  held: string;
+  fixed: string;
+  /** With the new card's drawer open: put it in (or prove) the state that is held. */
+  makeHeld: (card: HeldCardDrawer) => Promise<void>;
+  /** With the held card's drawer open again: prove it is unchanged, then end the hold and see it saved. */
+  endHold: (card: HeldCardDrawer) => Promise<void>;
+}
+
+/** The hold the two over-80 specs prove: a stored title of 99 characters, retyped at 61. */
+function titleTooLongHold(env: FlowEnv): Hold {
+  const set = `ebt${env.ATTEMPT_TOKEN}`.padEnd(SET_LEN, "x");
+  expect(set, "the set name is exactly SET_LEN characters on every runner").toHaveLength(SET_LEN);
+  // The stored title (what the generator leaves after every cut) and the one the operator types.
+  const longTitle = `${YEAR} ${MANUFACTURER} ${set} ${LONG_INSERT} Brett`;
+  const shortTitle = `${YEAR} ${MANUFACTURER} ${set} Hologram Series ${PLAYER}`;
+  expect(longTitle, "the stored title is over eBay's 80 on every runner").toHaveLength(99);
+  expect(shortTitle, "the retyped title fits eBay's 80 on every runner").toHaveLength(61);
+  return {
+    set,
+    insert: LONG_INSERT,
+    team: `EBT${env.ATTEMPT_TOKEN}`,
+    box: `Ebt${env.ATTEMPT_TOKEN}`,
+    sentence: HELD_SENTENCE,
+    adminSentence: ADMIN_HELD_SENTENCE,
+    held: "for a title over 80 characters",
+    fixed: "its title was shortened",
+    // The fixture is what the feature needs: the stored title is over 80 and the drawer says so.
+    makeHeld: async ({ cardTitle, overCap }) => {
+      await expect(cardTitle).toHaveValue(longTitle);
+      await expect(overCap).toBeVisible();
+    },
+    endHold: async ({ page, cardTitle, overCap }) => {
+      // Still the stored, over-80 title: nothing changed it behind the operator's back.
+      await expect(cardTitle).toHaveValue(longTitle);
+      await expect(overCap).toBeVisible();
+      await cardTitle.fill(shortTitle);
+      await expect(overCap).toBeHidden();
+      await cardTitle.press("Enter");
+      await expect(page.getByText(/Saved Card title/)).toBeVisible();
+      await expect(cardTitle).toHaveValue(shortTitle);
+    },
+  };
+}
+
 /** What the failing run needs undone, filled as the flow goes. */
 const written: { connected?: boolean; disconnected?: boolean; setLabel?: string } = {};
 
@@ -221,7 +295,7 @@ interface Args {
 // steps end with). The box and the common price are left as they stood: the set is
 // this attempt's own, so nothing reads them again (in CI the failure reset clears
 // the account's rows too). Idempotent: it does only what the run got far enough to need.
-export function installOver80Cleanup(): void {
+export function installHeldCardCleanup(): void {
   test.afterEach(async ({ context }) => {
     const clean = await context.newPage();
     try {
@@ -243,34 +317,30 @@ export function installOver80Cleanup(): void {
   });
 }
 
+/** The flow with the title's hold (NEO-535): see the top of this file. */
+export async function runOver80Flow(args: Args, through: Stage): Promise<void> {
+    await runHeldCardFlow(args, through, titleTooLongHold(args.env));
+}
+
 /** Drives the flow through `through` and tidies up (the copy and its photo, the price, the box, eBay). */
-export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: Args, through: Stage): Promise<void> {
+export async function runHeldCardFlow({ page, signIn, env, isMobile, ebayFake }: Args, through: Stage, hold: Hold): Promise<void> {
     // The hook's record of how far this run got starts empty.
     written.connected = false;
     written.disconnected = false;
     written.setLabel = undefined;
 
-    const set = `ebt${env.ATTEMPT_TOKEN}`.padEnd(SET_LEN, "x");
-    expect(set, "the set name is exactly SET_LEN characters on every runner").toHaveLength(SET_LEN);
-    const team = `EBT${env.ATTEMPT_TOKEN}`;
-    const boxName = `Ebt${env.ATTEMPT_TOKEN}`;
+    const { set, insert, team, box: boxName } = hold;
     const target: CollectorSet = {
       sport: SPORT,
       year: YEAR,
       manufacturer: MANUFACTURER,
       set,
-      checklist: { type: "Insert", name: LONG_INSERT },
+      checklist: { type: "Insert", name: insert },
     };
     const TITLE = checklistTitle(target);
     // An insert reads as part of the set's name on Sync status and in the card drawer.
     const SET_LABEL = TITLE;
     written.setLabel = SET_LABEL;
-
-    // The stored title (what the generator leaves after every cut) and the one the operator types.
-    const longTitle = `${YEAR} ${MANUFACTURER} ${set} ${LONG_INSERT} Brett`;
-    const shortTitle = `${YEAR} ${MANUFACTURER} ${set} Hologram Series ${PLAYER}`;
-    expect(longTitle, "the stored title is over eBay's 80 on every runner").toHaveLength(99);
-    expect(shortTitle, "the retyped title fits eBay's 80 on every runner").toHaveLength(61);
 
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const tabs = inventoryTabs(page);
@@ -320,9 +390,9 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     await page.getByRole("button", { name: "Save Public Profile" }).click();
     await expect(page.getByText(/^Profile saved/)).toBeVisible();
 
-    // --- 1b. The card: a hand-made insert nobody can fit, one card for George Brett with a team ---------
+    // --- 1b. The card: a hand-made insert, one card for George Brett with a team ---------
     // R9: the Set Builder drill helper.
-    await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, variantType: "Insert", variant: LONG_INSERT });
+    await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, variantType: "Insert", variant: insert });
     await page.getByRole("button", { name: "Open add card form" }).click();
     const cardName = page.getByRole("textbox", { name: "Card name", exact: true });
     await expect(cardName).toBeVisible();
@@ -359,12 +429,12 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     await expect(cardName).toBeHidden();
     await expect(editCardButton(page, NUM)).toBeVisible();
 
-    // The fixture is what the feature needs: the stored title is over 80 and the drawer says so.
+    // The fixture is what the feature needs: the hold's own state, on the stored card.
+    const heldCardDrawer: HeldCardDrawer = { page, drawer, cardTitle, overCap };
     await editCardButton(page, NUM).click();
     await expect(cardTitle).toBeVisible();
-    await expect(cardTitle).toHaveValue(longTitle);
-    await expect(overCap).toBeVisible();
-    // The card has a league (its team's), so the listing has one to send and the hold can only be the title's.
+    await hold.makeHeld(heldCardDrawer);
+    // The card has a league (its team's), so the listing has one to send and the hold can only be this one.
     await expect(drawer.getByRole("combobox", { name: "Card league" }), "the card takes Major League Baseball from its team").toHaveValue(MLB);
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
@@ -438,7 +508,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       await expect(cardDrawer).toBeHidden();
     }
 
-    // --- 3. Sync: eBay is offered nothing, and the card is held back whole with the title's reason -------
+    // --- 3. Sync: eBay is offered nothing, and the card is held back whole with the hold's reason --------
     // Pressed the moment the last write (the photo above) is in, so the 15-minute poll has the narrowest
     // window to hold the box first. The poll holds it the same way; the end state is identical either way.
     await sync.click();
@@ -454,7 +524,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     // a press proven to have run (a stale line left by the poll proves nothing).
     const held = syncRun(page, SET_LABEL, EBAY);
     await followRunToRest(page, held, queueSettled(page, SET_LABEL, EBAY));
-    // NEO-759: a title over the limit is an error (`titleTooLong`, only our crew can fix it), so the
+    // NEO-759: a hold only our crew can end is an error (`titleTooLong`, `noAutographType`), so the
     // set's eBay line says it in words: nothing listed, and one error. The words ARE what a screen reader
     // hears (no unseen count after them); the time follows "1 error" directly, hence the `(?!s)`.
     // A line with an error never reads "Synced".
@@ -469,18 +539,18 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     const errors = held.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${EBAY}`, exact: true });
     await expect(errors).toBeVisible();
     // The error names the card: a button ("#<no> <player>", then, unseen, ", in <set> on eBay") that opens
-    // its panel, described by the title's reason. Chrome may or may not put a space before the comma.
+    // its panel, described by the hold's reason. Chrome may or may not put a space before the comma.
     const errorCardName = new RegExp(`^${escapeRe(number)} ${escapeRe(PLAYER)} ?, in ${escapeRe(SET_LABEL)} on ${EBAY}$`);
     const errorCard = errors.getByRole("button", { name: errorCardName });
     await expect(errorCard).toBeVisible();
-    await expect(errorCard).toHaveAccessibleDescription(new RegExp(escapeRe(HELD_SENTENCE)));
+    await expect(errorCard).toHaveAccessibleDescription(new RegExp(escapeRe(hold.sentence)));
     // (`has` is relative to each item, so its locator is rooted at the page, not at the line.)
     const heldCard = errors.getByRole("listitem").filter({ has: page.getByRole("button", { name: errorCardName }) });
     await expect(heldCard).toHaveCount(1);
-    await expect(heldCard).toContainText(HELD_SENTENCE);
+    await expect(heldCard).toContainText(hold.sentence);
     // The crew's fix, so the collector can report it (not pressed here: a report lands on the crew's desk).
     await expect(held.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true })).toBeVisible();
-    await expectAccessible(page, { label: "Inventory Sync status, eBay card in error for a title over 80 characters" });
+    await expectAccessible(page, { label: `Inventory Sync status, eBay card in error ${hold.held}` });
     // The card's name opens its panel over the tab (`detail=` on the same URL); Back closes it and puts
     // the keyboard back on the card's button.
     await errorCard.click();
@@ -498,7 +568,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       await expect(run.row.getByText(/^Synced /)).toBeVisible();
       await expect(run.row.getByText(/^0 listed, 1 skipped$/)).toBeVisible();
       await expect(run.row.getByText("1 held back:", { exact: true })).toBeVisible();
-      const adminHeld = run.row.getByRole("listitem").filter({ hasText: ADMIN_HELD_SENTENCE });
+      const adminHeld = run.row.getByRole("listitem").filter({ hasText: hold.adminSentence });
       await expect(adminHeld).toHaveCount(1);
       await expect(adminHeld).toContainText(number);
       await expect(run.last).toBeVisible();
@@ -510,19 +580,12 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     await expect(page).toHaveURL(/[?&]tab=checklists/);
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
 
-    // --- 4. Fix it in the set builder: the shortened title re-queues the card by itself ------------------
+    // --- 4. Fix it in the set builder: the fix re-queues the card by itself ------------------------------
     // R9: the Set Builder drill helper (a full page load, which carries its own gate).
-    await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, variantType: "Insert", variant: LONG_INSERT });
+    await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, variantType: "Insert", variant: insert });
     await editCardButton(page, NUM).click();
     await expect(cardTitle).toBeVisible();
-    // Still the stored, over-80 title: nothing changed it behind the operator's back.
-    await expect(cardTitle).toHaveValue(longTitle);
-    await expect(overCap).toBeVisible();
-    await cardTitle.fill(shortTitle);
-    await expect(overCap).toBeHidden();
-    await cardTitle.press("Enter");
-    await expect(page.getByText(/Saved Card title/)).toBeVisible();
-    await expect(cardTitle).toHaveValue(shortTitle);
+    await hold.endHold(heldCardDrawer);
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
 
@@ -543,7 +606,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     let reopened: Locator | undefined;
     if (through === "requeued") {
       // The queued state is the end of the active proof: a card waiting for the next sync, no Sync pressed.
-      await expectAccessible(page, { label: "Inventory Sync status, eBay card queued again after its title was shortened" });
+      await expectAccessible(page, { label: `Inventory Sync status, eBay card queued again after ${hold.fixed}` });
     } else {
       await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
       await expect(page).toHaveURL(/[?&]tab=checklists/);
@@ -565,7 +628,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       await expect(errorCard).toHaveCount(0);
       await expect(tab.setItem(SET_LABEL).getByRole("button", { name: /^Report to our crew/ })).toHaveCount(0);
       await expect(queued).toHaveCount(0);
-      await expectAccessible(page, { label: "Inventory Sync status, eBay listed the card once its title was shortened" });
+      await expectAccessible(page, { label: `Inventory Sync status, eBay listed the card once ${hold.fixed}` });
       // The run's steps and its count line, on Admin (NEO-759).
       await onAdmin(page, collector, SET_LABEL, async (run) => {
         const listedLine = run.row.getByText(/^1 listed(, 1 updated)?$/);

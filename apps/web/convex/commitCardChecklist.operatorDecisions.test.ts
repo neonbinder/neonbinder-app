@@ -191,6 +191,38 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
   });
 });
 
+describe("commitCardChecklist — accepted chips without AU (NEO-978)", () => {
+  async function acceptChips(features: Record<string, string>, incoming: { attributes?: string[] } = { attributes: ["RC"] }) {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    const commit = (over: Partial<Parameters<typeof card>[0]> = {}) =>
+      t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
+        selectorOptionId: leafId,
+        sportId,
+        cards: [card({ cardNumber: "1", cardName: "Signer", bscRef: "R1", ...over })],
+      });
+    await commit();
+    const before = (await storedRows(t, leafId))[0];
+    await t.run((ctx) => ctx.db.patch(before._id, { attributes: ["AU"], features }));
+    await commit({ ...incoming, applyFields: ["attributes"], baseVersion: before.lastUpdated });
+    const after = (await storedRows(t, leafId))[0];
+    await drainScheduled(t);
+    return after.attributes;
+  }
+
+  test("a card whose autograph type is known keeps AU", async () => {
+    expect(await acceptChips({ autographed: "On Card" })).toEqual(["RC", "AU"]);
+  });
+
+  test("a source that sends no chips at all doesn't unsign it either", async () => {
+    expect(await acceptChips({ autographed: "On Card" }, {})).toEqual(["AU"]);
+  });
+
+  test("a card with no known type loses it", async () => {
+    expect(await acceptChips({ autographed: "None" })).toEqual(["RC"]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Case 7 — a stale baseVersion applies NO content and is counted.
 // ---------------------------------------------------------------------------

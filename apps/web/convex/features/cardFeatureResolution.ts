@@ -27,9 +27,10 @@
  *
  *   - Plain attributes (Era, Season, Card Thickness, …): the row's stored value
  *     is written onto the card's `features`, as stored.
- *   - Autographed: the row's value, as `mergeCardFeatures` resolves a new card;
- *     where the row holds none or "None" and the card carries AU, the row's
- *     Autograph format gives it (`autographedFromFormat`).
+ *   - Autographed: a row's On Card or Sticker/Label is written with the AU chip
+ *     (NEO-978: a known type means the card is signed). Where the row holds none
+ *     or "None", a signed card takes the row's Autograph format, else keeps the
+ *     type it has; "None" never replaces a known type.
  *   - Trait toggles (Short Print, Reprint, Case Hit, Prospect, Relic): a card's
  *     traits are its chips (NEO-693), never a feature. A toggle the row holds
  *     "on" puts the chip on the card (the chip `attributesFromNodeDefaults`
@@ -53,6 +54,7 @@ import {
   autographedFromFormat,
   bornCardPrintRun,
 } from "./deriveCardFeatures";
+import { isAutographFormat, withAutographChip } from "../lib/autographRule";
 
 /**
  * The levels cards hang from (`CARD_BEARING_LEVELS`, convex/cardCounts.ts; not
@@ -210,10 +212,10 @@ function chipsAfterToggle(attrs: string[], key: string, value: string): string[]
  * What one card becomes under `source` (its own row), or `null` when it already
  * matches (an "already matched" card is counted and never written).
  *
- * Autographed follows `mergeCardFeatures`: the row's value; where the row holds
- * none or "None" and the card carries AU, the row's Autograph format
- * (`autographedFromFormat`, NEO-345) gives it; if that says nothing either, the
- * card keeps its own.
+ * Autographed: the row's value when it is a known type. Otherwise a signed card
+ * (AU, or a known type of its own) takes the row's Autograph format, else keeps
+ * the known type it has; the row's "None" lands only where neither says anything
+ * (NEO-978). A card that ends with a known type ends with the AU chip.
  *
  * Values are written as stored, with no `validateFeatureValue`: a row still
  * holding an old value (a Card Thickness written "20pt") is applied as it is.
@@ -231,9 +233,12 @@ export function resolvedCardPatch(
     if (key === "autographed") continue;
     wanted.push([key, value]);
   }
+  const ownType = card.features?.autographed;
   let autographed: string | undefined = source.features.autographed;
-  if (autographed === undefined || autographed === "None") {
-    autographed = autographedFromFormat(card.attributes, source.autographFormat) ?? autographed;
+  if (!isAutographFormat(autographed)) {
+    autographed =
+      autographedFromFormat(withAutographChip(card.attributes, ownType), source.autographFormat) ??
+      (isAutographFormat(ownType) ? ownType : autographed);
   }
   if (autographed !== undefined) wanted.push(["autographed", autographed]);
   for (const [key, value] of wanted) {
@@ -249,6 +254,7 @@ export function resolvedCardPatch(
   for (const [key, value] of Object.entries(source.traits)) {
     attributes = chipsAfterToggle(attributes, key, value);
   }
+  attributes = withAutographChip(attributes, features.autographed);
   if (JSON.stringify(attributes) !== JSON.stringify(before)) patch.attributes = attributes;
 
   if (source.printRun !== undefined && card.printRun !== source.printRun) {

@@ -29,7 +29,7 @@ const ALL_REASONS = listingProblemReasonValidator.members.map((m) => m.value);
 describe("isReportableSyncReason", () => {
   test("exactly the reasons only the admin team can fix", () => {
     expect(ALL_REASONS.filter(isReportableSyncReason).sort()).toEqual(
-      ["missingAspect", "noLeague", "noLink", "notOnSheet", "numberMismatch", "rejected", "sharedLink", "titleTooLong"].sort(),
+      ["missingAspect", "noAutographType", "noLeague", "noLink", "notOnSheet", "numberMismatch", "rejected", "sharedLink", "titleTooLong"].sort(),
     );
   });
 

@@ -12,10 +12,10 @@ import { api } from "@/convex/_generated/api";
 //   /testing/seed-dashboard?syncRecovered=1 that set after a later sync went through (it replaces a failed one: gone from the dashboard)
 //   /testing/seed-dashboard?syncHeld=noLink  one set whose last sync went through but held a card back for
 //                                            that reason (NEO-536: noLink, sharedLink, numberMismatch, notOnSheet,
-//                                            rejected, missingAspect, noLeague or titleTooLong can be reported;
+//                                            rejected, missingAspect, noLeague, titleTooLong or noAutographType can be reported;
 //                                            any other reason is a fix the collector makes), per marketplace;
 //                                            noLeague on eBay only (NEO-569: BuySportsCards never holds a card
-//                                            for its league)
+//                                            for its league); noAutographType is an eBay reason too (NEO-978)
 //   /testing/seed-dashboard?syncHeld=rejectedShipping  the rejected set with eBay's no-shipping-service refusal
 //                                            as its detail (NEO-762), on eBay only
 //   /testing/seed-dashboard?syncFinish=clean  finish every seeded set's pending sync on every marketplace
@@ -58,6 +58,7 @@ export const SYNC_HELD_REASONS = [
   "setupIncomplete",
   "noLeague",
   "titleTooLong",
+  "noAutographType",
   "graderNotTaken",
   "mayBeListed",
 ] as const;

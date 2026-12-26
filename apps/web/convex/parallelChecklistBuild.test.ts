@@ -1531,6 +1531,32 @@ describe("buildParallelChecklist — card-level facts carry, the parallel wins o
   });
 });
 
+describe("buildParallelChecklist — a signed insert card's copy is signed (NEO-978)", () => {
+  test("AU, the type and AUTO reach the copy, over a parallel row that says None", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert, { value: "Gold" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(insert, { features: { cardType: "Insert", autographed: "Sticker/Label" } });
+      await ctx.db.patch(parallelId, { features: { cardType: "Parallel", autographed: "None" } });
+    });
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: ["AU"],
+      features: { cardType: "Insert", autographed: "Sticker/Label" },
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t.withIdentity(ADMIN).action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toContain("AU");
+    expect(copy.features?.autographed).toBe("Sticker/Label");
+    expect(copy.listingTitle).toContain("AUTO");
+  });
+});
+
 describe("buildParallelChecklist — traits are chips, the copy keeps its source's (NEO-693)", () => {
   test("the copy keeps the insert card's chips and cardError, writes no trait column or key", async () => {
     const t = convexTest(schema, modules);

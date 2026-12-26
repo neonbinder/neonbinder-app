@@ -28,6 +28,12 @@ import {
   attributesFromNodeDefaults,
   claimedChipTokens,
 } from "../lib/cardAttributes";
+import {
+  AUTOGRAPH_FORMATS,
+  carriesAutographToken,
+  isAutographFormat,
+  type AutographFormat,
+} from "../lib/autographRule";
 
 /**
  * NEO-569 — feature keys that are RETIRED: moved to a typed field and never
@@ -102,13 +108,9 @@ export type CardObservedInputs = {
   attributes?: ReadonlyArray<string>;
 };
 
-/**
- * NEO-345: the closed vocabulary of an autograph's FORMAT — the non-"None"
- * values of the `autographed` feature, and the only values a leaf's
- * `autographFormat` may hold.
- */
-export const AUTOGRAPH_FORMATS = ["On Card", "Sticker/Label"] as const;
-export type AutographFormat = (typeof AUTOGRAPH_FORMATS)[number];
+// NEO-978 — the vocabulary and the AU rule live in `lib/autographRule.ts`; kept
+// exported here for the modules that read them beside the feature rules.
+export { AUTOGRAPH_FORMATS, carriesAutographToken, isAutographFormat, type AutographFormat };
 
 /**
  * NEO-345: the selector levels an autograph format may be stored on — the
@@ -290,24 +292,6 @@ export function inheritableFeatures(
   for (const key of NODE_ONLY_FEATURE_KEYS) delete out[key];
   for (const key of RETIRED_FEATURE_KEYS) delete out[key];
   return out;
-}
-
-export function isAutographFormat(value: unknown): value is AutographFormat {
-  return (
-    typeof value === "string" &&
-    (AUTOGRAPH_FORMATS as ReadonlyArray<string>).includes(value)
-  );
-}
-
-/**
- * NEO-345: does this card carry the AU (autograph) attribute token? The token
- * is NB's own attribute vocabulary (`cardChecklist.attributes`), case-folded
- * so a stored "au" from an older parse still counts.
- */
-export function carriesAutographToken(
-  attributes: ReadonlyArray<string> | undefined,
-): boolean {
-  return (attributes ?? []).some((a) => a.trim().toUpperCase() === "AU");
 }
 
 /**

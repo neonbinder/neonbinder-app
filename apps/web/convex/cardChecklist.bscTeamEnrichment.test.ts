@@ -325,6 +325,50 @@ describe("getForBscTeamCheck", () => {
 // applyBscTeamResolution
 // ===========================================================================
 
+describe("applyBscTeamResolution and the autograph hold (NEO-978)", () => {
+  /** A boxed card under an "On Card" leaf, filled by BSC's AU; returns the outbox platforms. */
+  async function fillAutograph(attributes: string[]) {
+    const t = harness();
+    const { variantTypeId } = await seedTree(t);
+    const cardId = await insertCard(t, variantTypeId, "1", { bsc: "bsc-1" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(variantTypeId, { features: { autographFormat: "On Card" } });
+      await ctx.db.patch(cardId, { attributes });
+      const ownerId = "collector_neo978_fill";
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: 1, lastUpdated: 1 });
+      }
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: 1 });
+      await ctx.db.insert("collectionCopies", {
+        ownerId,
+        cardId,
+        variantId: variantTypeId,
+        setId: variantTypeId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 1,
+      });
+    });
+    await t.mutation(internal.cardChecklist.applyBscTeamResolution, {
+      cardChecklistId: cardId,
+      rawTeamName: "",
+      teamNames: [],
+      attributeTokens: ["AU"],
+    });
+    expect((await getCard(t, cardId))!.features?.autographed).toBe("On Card");
+    const rows = await t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    return rows.map((r) => r.platform).sort();
+  }
+
+  test("a held card whose type the fill answers is queued for eBay, never BSC", async () => {
+    expect(await fillAutograph(["AU"])).toEqual(["ebay"]);
+  });
+
+  test("a card the same fill signed was never held, so nothing is queued", async () => {
+    expect(await fillAutograph([])).toEqual([]);
+  });
+});
+
 describe("applyBscTeamResolution", () => {
   /**
    * NEO-236 — the behaviour this test used to assert is now the bug.

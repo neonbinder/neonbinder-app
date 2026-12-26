@@ -174,6 +174,7 @@ export interface EbayTarget {
  * Why the drain held a (card, bucket) back. `noLeague` (NEO-569): the card has
  * no NB league while its sport has leagues to pick from (`ebayLeagueMissing`);
  * an admin sets it on the card, the collector can only report it.
+ * `noAutographType` (NEO-978): signed, and nobody has said on card or sticker.
  * `titleTooLong` (NEO-535): the title is over eBay's limit and is held, not cut.
  */
 export type EbayHoldReason =
@@ -184,7 +185,8 @@ export type EbayHoldReason =
   | "missingAspect"
   | "noLeague"
   | "rejected"
-  | "titleTooLong";
+  | "titleTooLong"
+  | "noAutographType";
 
 export interface EbayHold {
   cardId: Id<"cardChecklist">;

@@ -23,6 +23,7 @@ import {
 import type { Id } from "./_generated/dataModel";
 import { createCardCountLedger } from "./cardCounts";
 import { titleForStoredCard } from "./storedCardTitle";
+import { assessNewCardListing } from "./features/listingInputs";
 import { NO_CAPTION_WORDS, type CaptionWords } from "./lib/stickerCaption";
 import { newCaptionWordRowsCache } from "./lib/captionWordStore";
 
@@ -645,7 +646,46 @@ describe("insertCardRow — the sticker caption reads the player's own short cap
   });
 });
 
+describe("NEO-978 — a card born with a known autograph type is born signed", () => {
+  const build = (card: Partial<NewCardRow>, features: Record<string, string>) =>
+    buildCardRowForInsert(baseCard(card), baseSet({ inheritedFeatures: features }), 1_700_000_000_000, NO_CAPTION_WORDS).row;
+
+  test("a row's Sticker/Label: AU, the type and AUTO once in the title", () => {
+    const row = build({ attributes: ["RC"] }, { autographed: "Sticker/Label" });
+    expect(row.attributes).toEqual(["RC", "AU"]);
+    expect(row.features?.autographed).toBe("Sticker/Label");
+    expect(row.listingTitle.match(/AUTO/gi)).toHaveLength(1);
+  });
+
+  test("a mixed row's Autograph format signs only the card that has AU", () => {
+    const row = { autographed: "None", autographFormat: "On Card" };
+    expect(build({ attributes: ["AU"] }, row).features?.autographed).toBe("On Card");
+    const plain = build({ attributes: ["RC"] }, row);
+    expect(plain.attributes).toEqual(["RC"]);
+    expect(plain.features?.autographed).toBe("None");
+    expect(plain.listingTitle).not.toMatch(/AUTO/i);
+  });
+
+  test("the title previewed before save is the one stored", () => {
+    const set = baseSet({ inheritedFeatures: { autographed: "On Card" } });
+    const { assessment } = assessNewCardListing(baseCard(), set, { playerNames: ["Ken Griffey Jr."], cardName: "Ken Griffey Jr." });
+    expect(assessment.title).toBe(build({}, { autographed: "On Card" }).listingTitle);
+  });
+});
+
 describe("copyFeaturesForParallel", () => {
+  test("NEO-978: a source's known type survives a parallel that says None, inherited or not; the parallel's own type wins", () => {
+    const copy = (insert: string, parallel: string) =>
+      copyFeaturesForParallel({
+        insertSnapshot: { autographed: insert },
+        parallelSnapshot: { autographed: parallel },
+        insertCardFeatures: { autographed: "Sticker/Label" },
+      }).autographed;
+    expect(copy("Sticker/Label", "None")).toBe("Sticker/Label");
+    expect(copy("None", "None")).toBe("Sticker/Label");
+    expect(copy("None", "On Card")).toBe("On Card");
+  });
+
   test("the parallel's own snapshot is the base", () => {
     const out = copyFeaturesForParallel({
       insertSnapshot: { cardType: "Insert" },

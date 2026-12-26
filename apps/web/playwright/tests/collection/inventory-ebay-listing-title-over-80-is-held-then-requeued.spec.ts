@@ -38,9 +38,9 @@
 // land on the worker's own fake seller, so it runs in any shard and retries like
 // any other spec (NEO-555 retired the shared-seller tag).
 import { test, expect } from "../../support/fixtures";
-import { installOver80Cleanup, runOver80Flow } from "./ebay-over-80-title-fixture";
+import { installHeldCardCleanup, runOver80Flow } from "./ebay-over-80-title-fixture";
 
-installOver80Cleanup();
+installHeldCardCleanup();
 
 test(
   "Inventory: an eBay card whose title is over 80 characters is held back whole with its reason, never chopped, and is queued again when the title is shortened in the set builder",
