@@ -25545,11 +25545,15 @@ export const commitCardChecklistChunk = internalMutation({
           }
           contentPatch[field] = incoming[field];
         }
-        // NEO-978 — a known autograph type means signed: accepted chips that
-        // don't list AU never unsign a card whose type is known.
-        if (Array.isArray(contentPatch.attributes)) {
+        // NEO-978 — a known autograph type means signed: accepted chips without
+        // AU (or no chips at all, which arrives as undefined) never unsign a
+        // card whose type is known.
+        if (
+          "attributes" in contentPatch &&
+          autographChipMissing({ attributes: card.attributes, features: existing.features })
+        ) {
           contentPatch.attributes = withAutographChip(
-            contentPatch.attributes as string[],
+            card.attributes,
             existing.features?.autographed,
           );
         }

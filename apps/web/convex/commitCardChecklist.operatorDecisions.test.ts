@@ -192,7 +192,7 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
 });
 
 describe("commitCardChecklist — accepted chips without AU (NEO-978)", () => {
-  async function acceptChips(features: Record<string, string>) {
+  async function acceptChips(features: Record<string, string>, incoming: { attributes?: string[] } = { attributes: ["RC"] }) {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
     const commit = (over: Partial<Parameters<typeof card>[0]> = {}) =>
@@ -204,7 +204,7 @@ describe("commitCardChecklist — accepted chips without AU (NEO-978)", () => {
     await commit();
     const before = (await storedRows(t, leafId))[0];
     await t.run((ctx) => ctx.db.patch(before._id, { attributes: ["AU"], features }));
-    await commit({ attributes: ["RC"], applyFields: ["attributes"], baseVersion: before.lastUpdated });
+    await commit({ ...incoming, applyFields: ["attributes"], baseVersion: before.lastUpdated });
     const after = (await storedRows(t, leafId))[0];
     await drainScheduled(t);
     return after.attributes;
@@ -212,6 +212,10 @@ describe("commitCardChecklist — accepted chips without AU (NEO-978)", () => {
 
   test("a card whose autograph type is known keeps AU", async () => {
     expect(await acceptChips({ autographed: "On Card" })).toEqual(["RC", "AU"]);
+  });
+
+  test("a source that sends no chips at all doesn't unsign it either", async () => {
+    expect(await acceptChips({ autographed: "On Card" }, {})).toEqual(["AU"]);
   });
 
   test("a card with no known type loses it", async () => {

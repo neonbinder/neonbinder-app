@@ -722,7 +722,7 @@ describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978
   });
 
   test("a full page of cards to sign, titles included, is one page's work", async () => {
-    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 320 } });
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 170 } });
     harnesses.push(t);
     const rows = await seed(t, { chrome: { autographed: "On Card" } }, { base: 0, inserts: 0 });
     for (let i = 0; i < UPDATE_CARDS_PAGE; i++) await card(t, rows.chrome);
@@ -732,13 +732,13 @@ describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978
 });
 
 describe("updateCardsPage: the cost of a page", () => {
-  test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 320 documents", async () => {
-    // Measured on NEO-773: convex-test charges 312 documents for the page (the
-    // cap passes at 312 and fails at 311): the walk's row reads, the 100 cards,
-    // the shared team and the 100 players, plus the 100 patches counted as
+  test("a full page of 50 cards, each with its own player, team and description to rebuild, stays inside 170 documents", async () => {
+    // Measured on NEO-978: the page passes at a cap of 165 and fails at 160: the
+    // walk's row reads, the 50 cards, the shared team and the 50 players, plus
+    // the 50 patches counted as
     // reads. The cap is Convex's per-execution document limit made small enough
     // to fail if the page ever reads a card's chain per card.
-    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 320 } });
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 170 } });
     harnesses.push(t);
     const rows = await seed(t, { chrome: { era: MODERN, defaultPrintRun: "99", isRelic: "true" } }, {
       base: 0,
