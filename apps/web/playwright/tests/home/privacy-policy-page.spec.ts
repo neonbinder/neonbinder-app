@@ -52,6 +52,12 @@ test(
     await expect(comparedScans).toContainText("Comparing it never shows it to another collector.");
     await expect(comparedScans).toContainText("Removing the card or selling it ends that use.");
 
+    // NEO-973: a copy's photos can be on the listing of another copy of the card.
+    await expect(
+      page.getByText(
+        "can go on your marketplace listings for that card, including when another copy of it in the same condition is the one for sale.",
+      ),
+    ).toBeVisible();
     // NEO-973: a sold or removed copy's photos can go on another copy of the card, and what taking them off there leaves.
     await expect(
       page.getByText(

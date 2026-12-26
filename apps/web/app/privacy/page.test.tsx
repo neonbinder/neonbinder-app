@@ -83,6 +83,9 @@ describe("PrivacyPage", () => {
     expect(text).toContain(
       "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if there's no other photo NeonBinder can use for it.",
     );
+    expect(text).toContain(
+      "These photos, scanned or added yourself, can go on your marketplace listings for that card, including when another copy of it in the same condition is the one for sale.",
+    );
     const sold = collect.getByText(/its photos stay with the sale/).textContent!.replace(/\s+/g, " ");
     expect(sold).toContain(
       "If that photo also moved to another copy, removing it there leaves the one kept with the sale.",
