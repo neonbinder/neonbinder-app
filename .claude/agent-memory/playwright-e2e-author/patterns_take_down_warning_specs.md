@@ -37,3 +37,11 @@ metadata:
 - **"The listing has an image" is proved by it being live:** the fake refuses an item with no picture (25717). The item read shows no photo.
 - **"Escape closes only the warning" over Change version has three guards** (`onKeyDown={stop}`, the dialog refusing to close while its save is out, and focus being back inside it before its document listener runs), so removing one or two stays green. Prove the assertion with a plant that closes the dialog on that Escape at once: `close` made unconditional plus a click on its Cancel at `setTimeout(…, 0)`. At 50 ms or more the spec has already pressed the confirm again.
 - **The failure hook disconnects eBay first, then removes copies:** with nothing listed, no removal can be asked about.
+
+## Surfaces, and a BSC listing's borrowed photo (Future Stars BSC spec, `mns`)
+
+- **The row's quantity field can hardly raise the warning.** A priced copy and a plain one are two records, so the field is read-only ("Split across more than one record"), and lowering a card's one record to 0 asks nothing (all its stock left sale). Use Remove or Take off sale in the drawer.
+- **Two lines in the drawer:** nothing opens editing by itself; pick the line by its home ("Edit <card>, Raw, Excellent, in Main") or by its own price.
+- **A silent save of a move keeps two lines** (the copy is now in Main, its price cleared), so the line count stays green: the assertion that goes red is the priced line's own.
+- **BSC takes a card with no photo, so "2 listed" proves nothing about one.** Queue the card by the lender's photo alone once everything is at rest: the only change is the photo, so Admin's steps (Gathering, Upload photos, Send) and "2 listed, 1 updated" are the proof. A quantity of 0 drops the fake's listing and its photo, so it re-runs on the same seed.
+- **Wait for "<box> is off the shelf." after `deleteOpenBox` before leaving My Boxes:** the delete puts My Boxes' URL back when it lands, and a shell link pressed before that is undone (you end on Inventory).

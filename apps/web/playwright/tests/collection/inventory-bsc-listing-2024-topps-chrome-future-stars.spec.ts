@@ -69,6 +69,18 @@
 //      later press (below): a poll that lands between the queue's read and the
 //      press sends the photo itself, and the press then sends nothing or is
 //      turned away.
+//   3b2. NEO-973, a borrowed photo: the second card's box copy has no photo, so
+//      its listing shows BuySportsCards' own image. They give the card a second
+//      copy in the Main binder (same condition, Excellent), and add a front photo
+//      to THAT copy. The photo queues the card, and the next Sync sends it: Admin
+//      reads "Upload photos, done" and "2 listed, 1 updated". That is the proof
+//      the photo went up: nothing else about either listing changed, a run that
+//      wants no photo has no such step, and a photo BSC did not take leaves
+//      nothing to update (the row would read "2 listed"). The fake shows no
+//      listing's photo back, so the file itself is not compared (the unit tests
+//      `listingDrain.test.ts` prove which copy's photo it is). The photo stays
+//      the binder copy's: the box copy still has none in the drawer.
+//      The binder copy goes in the tidy-up, once the box is empty.
 //   3c. NEO-555 (D12), a sale: a buyer orders one of the first card on
 //      BuySportsCards. The order is injected already SHIPPED (still a sale, so
 //      the box goes down, but never on the Pick List, which every later spec on
@@ -210,7 +222,8 @@
 // one. Its NB writes are the signed-in user's own rows
 // (the sign-in removed and saved again, a minted box, two box copies, a front
 // photo on one of them turned once in the viewer, one
-// binder copy with a photo that is removed again, the common price, and every
+// binder copy of a third card with a photo that is removed again, a binder copy of
+// the second card with a photo (3b2) that is removed again, the common price, and every
 // other box set to in-person, which is left that way). The
 // quantities end at 0 on BSC and the sign-in is saved again, on a pass by the
 // steps and the hook, on a failure by the hook on a second page (so the
@@ -1140,6 +1153,80 @@ test(
       }
     });
 
+    // --- 3b2. NEO-973: B's box copy lists with the photo of B's binder copy ----------------
+    // Everything is at rest: B is up with BuySportsCards' own image, and nothing is queued.
+    await goViaShell(page, isMobile, "Collection");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Collection sections" }).getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    const lenderList = await drillToCollectorChecklist(page, FUTURE_STARS);
+    await lenderList.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
+    await lenderList.getByRole("button", { name: `Have ${b}`, exact: true, pressed: false }).click();
+    await expect(lenderList.getByRole("button", { name: `Have ${b}, Raw, Excellent`, exact: true, pressed: true })).toBeVisible();
+    // The hook takes it out again on a failure.
+    written.binderCard = b;
+    {
+      // Two lines (the box copy too), so nothing opens editing: the binder copy is picked by its home.
+      await lenderList.getByText(b.split(" ")[0], { exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
+      await drawer.getByRole("button", { name: `Edit ${b}, Raw, Excellent, in Main`, exact: true }).click();
+      const photos = drawer.getByRole("form", { name: "Edit Raw, Excellent, in Main", exact: true }).getByRole("region", { name: /^Photos of / });
+      await expect(photos.getByText("No front photo yet")).toBeAttached();
+      await photos.getByLabel("Front photo file", { exact: true }).setInputFiles(BINDER_PHOTO);
+      await expect(photos.getByRole("status")).toHaveText("Front photo saved.");
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+    // That photo, on a copy that is not for sale, queued B, and only B. Asserted hard, as 3b's queue is: a poll
+    // inside the few seconds from the photo to the press is a rare red (the ledger says "Nothing new to send").
+    await goViaShell(page, isMobile, "Inventory");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible();
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    const borrowQueued = tab
+      .queue(1)
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`^${escapeRegExp(b.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)} on ${BSC}queued `) });
+    await expect(borrowQueued).toBeVisible();
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await drillToCollectorChecklist(page, FUTURE_STARS);
+    // Which run sent it does not matter (the press's, or, on a press turned away, the poll's): it is the set's last.
+    await pressSync(page, sync, TITLE);
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    const borrowed = syncRun(page, SET_LABEL, BSC);
+    await followRunToRest(page, borrowed, queueSettled(page, SET_LABEL, BSC));
+    await expect(borrowed.listed(2)).toBeVisible();
+    await expect(borrowQueued).toHaveCount(0);
+    await tileReads(listedBefore + 2);
+    await onAdmin(page, collector, async (sent) => {
+      await expect(sent.last).toBeVisible();
+      await expect(sent.last.getByRole("listitem")).toHaveText([
+        /^Gathering data, done$/,
+        /^Upload photos, done$/,
+        new RegExp(`^${escapeRegExp(SEND)}, done$`),
+      ]);
+      // One row changed on BuySportsCards, and a photo is all that could have changed on it.
+      await expect(sent.row.getByText("2 listed, 1 updated", { exact: true })).toBeVisible();
+      await expect(sent.row.getByText(/held back/)).toHaveCount(0);
+    });
+    // Lent, not given: the photo is on the binder copy, and the box copy still has none of its own.
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await checklist.getByRole("button", { name: `Details for ${b}`, exact: true }).click();
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
+      const copies = drawer.getByRole("region", { name: `Your copies of ${b}`, exact: true });
+      await expect(copies.getByRole("heading", { name: "Your copies (2 lines)", exact: true })).toBeVisible();
+      await expect(copies.getByRole("img", { name: "Front of Raw, Excellent, in Main", exact: true })).toBeVisible();
+      await expect(copies.getByRole("img", { name: /^Front of / })).toHaveCount(1);
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+
     // --- 3c. NEO-555 (D12): a buyer's order lowers the box and shows on Sales -------------
     // One of the first card, injected on the worker's fake seller (which lowers
     // its listing, as BuySportsCards does), then the sales poll run now; the
@@ -1271,7 +1358,18 @@ test(
     await expect(page.getByRole("heading", { level: 2, name: boxName, exact: true })).toBeVisible();
     await deleteOpenBox(page, boxName);
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)},`) })).toHaveCount(0);
+    // The delete has saved (My Boxes puts its own URL back when it does), so the next screen stays put.
+    await expect(said(`${boxName} is off the shelf.`)).toBeVisible();
     written.box = undefined;
+    // 3b2's binder copy, photo and all: B has no copy for sale any more, so nothing takes its photo.
+    await goViaShell(page, isMobile, "Collection");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Collection sections" }).getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await drillToCollectorChecklist(page, FUTURE_STARS);
+    await lenderList.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
+    await removeBinderLine(lenderList, b, await openBinderLine(lenderList, b));
+    written.binderCard = undefined;
 
     // --- 4. Stop listing: the sign-in goes and comes back not syncing
     // The BSC rows are already 0 (step 3). The hook does this on a failure.

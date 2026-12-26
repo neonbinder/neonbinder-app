@@ -1398,3 +1398,34 @@ export async function confirmRemoved(drawer: Locator, text?: string): Promise<vo
   await drawer.getByRole("button", { name: "Dismiss message", exact: true }).click();
   await expect(removed).toHaveCount(0);
 }
+
+/**
+ * Tidy-up, for a flow's end and the failure hooks: on the open Inventory checklist
+ * (`title`, its name), every raw copy of `card` ("#1 First Last") goes out through its
+ * drawer's Remove, photos and all, whether it is in a box or in a binder. Idempotent: a
+ * card with no copy is left alone. Nothing of the card may be live on a marketplace that
+ * would ask first (`takeDownWarning`), so a hook disconnects before it calls this.
+ */
+export async function removeEveryCopy(page: Page, checklist: Locator, title: string, card: string): Promise<void> {
+  const drawer = page.getByRole("dialog", { name: new RegExp(`^${syncEscape(title)} ${syncEscape(card)}`) });
+  const copies = drawer.getByRole("region", { name: `Your copies of ${card}`, exact: true });
+  const editForm = copies.getByRole("form", { name: /^Edit Raw, / });
+  const none = copies.getByText("None yet. Fill in what you know below and add it.");
+  const heading = copies.getByRole("heading", { name: /^Your copies \(\d+ lines?\)$/ });
+  await checklist.getByRole("button", { name: `Details for ${card}`, exact: true }).click();
+  await expect(none.or(heading).first()).toBeVisible();
+  const count = (await none.isVisible()) ? 0 : Number(/\d+/.exec((await heading.textContent()) ?? "")![0]);
+  if (count === 1) {
+    // Details opens a card's ONE line editing: the form put away, its Remove is back.
+    await expect(editForm).toBeVisible();
+    await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(editForm).toBeHidden();
+  }
+  for (let left = count; left > 0; left--) {
+    await copies.getByRole("button", { name: new RegExp(`^Remove ${syncEscape(card)}, Raw, `) }).first().click();
+    await confirmRemoved(drawer, `Removed ${card}, Raw, `);
+  }
+  await expect(none).toBeVisible();
+  await drawer.getByRole("button", { name: "Close card detail" }).click();
+  await expect(drawer).toBeHidden();
+}

@@ -1,6 +1,7 @@
-// NEO-973 (R1): a sale has nobody there to ask, so it is never held for the
-// take-down warning, and the MySlabs listing it leaves without a price comes down
-// on the next sync. Jason: "yes take it down if nobody is there to confirm".
+// NEO-973 (R1): losing the only copy with a price of its own takes the card's MySlabs
+// listing down. The collector, who is there, is asked first (a Cancel changes nothing);
+// a sale has nobody there to ask, so it is never held for the warning, and the listing
+// comes down on the next sync. Jason: "yes take it down if nobody is there to confirm".
 //
 // The collector boxes two raw copies of one card in the same condition, so one
 // slab on MySlabs stands for both. Only the first copy has a price of its own
@@ -18,6 +19,12 @@
 //      (connecting lists every card in a listed box), then connected (the hop).
 //   3. The common price, the two copies, and a Sync: "Synced, 1 listed", the
 //      MySlabs tile one higher, and one slab for the card on the fake at $12.00.
+//   3b. Remove on the priced copy asks "Take this off MySlabs?" and says why; Cancel,
+//      and both lines, the price, the photo and the slab are as they were. Take off
+//      sale on that copy (into the Main binder) asks the same; Cancel, the same. The
+//      row's quantity field can't ask here: a priced copy and a plain one are two
+//      records, so the field is read-only ("Split across more than one record") and
+//      sends the collector to these two buttons.
 //   4. The sticker printed from the priced copy's line, scanned by a signed-out
 //      buyer: $12, paid cash. On Sales the seller confirms it: "1 card came off
 //      your boxes", and no dialog of any kind follows it: nobody is asked.
@@ -27,10 +34,11 @@
 //   6. The copy left is still for sale in the box, with a photo and no price of
 //      its own: the price is the one thing the listing lacks. Then the tidy-up:
 //      the copy, the common price, the box, MySlabs disconnected.
-// axe (light and dark) on the confirmed sale and on Sync status after it: the
+// axe (light and dark) on the warning, on the confirmed sale and on Sync status after it: the
 // other screens are the MySlabs listing and price sticker specs' own.
 //
-// What would turn this red: a sale refused, or answered by the warning, because
+// What would turn this red: a Remove or Take off sale that takes the slab's price away
+// without asking, or saves on a Cancel; a sale refused, or answered by the warning, because
 // it takes a listing down; a slab left up once no copy has its own price (or kept
 // at the common price); a sale that starts no sync.
 //
@@ -67,9 +75,11 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  removeEveryCopy,
   setCommonPrice,
   syncRun,
   syncStatusTab,
+  takeDownWarning,
   walkForCleanup,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -97,41 +107,91 @@ const PRICE = "12";
  */
 const COMMON_PRICE = "11";
 
+/** The warning when the copies left have no price of their own (`takeDownMessage`, convex/lib/listingTakeDown.ts). */
+const NO_OWN_PRICE_WARNING =
+  "MySlabs needs the card's own price. The common price doesn't count there. The listing comes down on the next sync.";
+
 /** The seed's hand-made front photo, committed for the intake specs. */
 const PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "03-bowe-front.jpg");
 
 /** What the failing run needs undone, filled as the flow goes. */
-const written: { connected?: boolean; setLabel?: string } = {};
+const written: {
+  connected?: boolean;
+  setLabel?: string;
+  /** The checklist and its card, once the card may have copies. */
+  copies?: { target: CollectorSet; card: string };
+  /** The buyer's order, from the receipt until the body has confirmed it. */
+  pendingSale?: string;
+} = {};
 
 // Pass or fail, the account ends with MySlabs not connected (which takes down any slab still up). On a second
 // page, so the failure screenshot keeps the page that failed. A run under way ends first: Disconnect waits one out.
-test.afterEach(async ({ context }) => {
-  if (!written.connected) return;
+// On a failure the buyer's sale, if the seller never confirmed it, is then dropped ("Not paid"), and the card's
+// copies come out through the drawer: after the disconnect nothing is listed, so no removal is asked about. The box
+// and the common price stay: the set is this attempt's own.
+test.afterEach(async ({ context }, testInfo) => {
+  const failed = testInfo.status !== testInfo.expectedStatus;
+  if (!written.connected && !failed) return;
   const clean = await context.newPage();
+  const inventory = async (tab: string) => {
+    await clean.goto(`/inventory?tab=${tab}`);
+    await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+  };
   try {
-    if (written.setLabel) {
-      await clean.goto("/inventory?tab=sync");
-      await expect(clean.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-      await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, written.setLabel as string, MYSLABS)));
+    try {
+      if (written.connected) {
+        if (written.setLabel) {
+          const setLabel = written.setLabel;
+          await inventory("sync");
+          await walkForCleanup(() => followRunToEnd(clean, syncRun(clean, setLabel, MYSLABS)));
+        }
+        await clean.goto(MYSLABS_CREDENTIALS);
+        const c = myslabsCredentials(clean);
+        await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
+        // The connect may have been refused: then there is nothing to undo.
+        await expect(c.disconnect.or(c.keyField).first()).toBeVisible();
+        if (await c.disconnect.isVisible()) await disconnectMyslabs(clean);
+        written.connected = false;
+      }
+    } finally {
+      try {
+        if (failed && written.pendingSale) {
+          const code = written.pendingSale;
+          await inventory("sales");
+          const order = clean.getByRole("article", { name: `In person order ${code}`, exact: true });
+          const drop = order.getByRole("button", { name: `Not paid, drop in-person sale ${code}`, exact: true });
+          // The confirm may have landed before the red: a paid sale is history and stays.
+          await expect(drop.or(order.getByText("Paid", { exact: true })).first()).toBeVisible();
+          if (await drop.isVisible()) {
+            await drop.click();
+            await clean
+              .getByRole("dialog", { name: `Drop order ${code}?`, exact: true })
+              .getByRole("button", { name: "Yes, remove it", exact: true })
+              .click();
+            await expect(clean.getByText(`Order ${code} dropped. Nothing came off your boxes.`, { exact: true })).toBeVisible();
+          }
+        }
+      } finally {
+        if (failed && written.copies) {
+          const { target, card } = written.copies;
+          await inventory("checklists");
+          await removeEveryCopy(clean, await drillToCollectorChecklist(clean, target), checklistTitle(target), card);
+        }
+      }
     }
-    await clean.goto(MYSLABS_CREDENTIALS);
-    const c = myslabsCredentials(clean);
-    await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
-    // The connect may have been refused: then there is nothing to undo.
-    await expect(c.disconnect.or(c.keyField).first()).toBeVisible();
-    if (await c.disconnect.isVisible()) await disconnectMyslabs(clean);
-    written.connected = false;
   } finally {
     await clean.close();
   }
 });
 
 test(
-  "Inventory: an in-person sale of the only copy with its own price asks nothing, and the card's MySlabs listing comes down on the next sync",
+  "Inventory: taking away the only copy with its own price asks first, an in-person sale of it asks nobody, and the card's MySlabs listing comes down on the next sync",
   { tag: ["@collection"] },
   async ({ page, browser, baseURL, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
     written.setLabel = undefined;
+    written.copies = undefined;
+    written.pendingSale = undefined;
 
     const set = `mns${env.ATTEMPT_TOKEN}`;
     const boxName = `Mns${env.ATTEMPT_TOKEN}`;
@@ -211,6 +271,7 @@ test(
     const named = /^Quantity of (.+)$/.exec(await nameOf(boxList.getByRole("textbox")));
     expect(named, "the card's quantity field").not.toBeNull();
     const short = named![1];
+    written.copies = { target, card: short };
     const field = quantityField(boxList, short);
     const leave = isMobile ? "Enter" : "Tab";
     const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRe(TITLE)} ${escapeRe(short)}`) });
@@ -253,13 +314,41 @@ test(
       `ON_SALE ${Number(PRICE) * 100}`,
     ]);
 
-    // --- 4. A card-show sale of the priced copy, and nobody is asked about the listing ---------------
+    // --- 3b. Taking the priced copy away asks first, and Cancel changes nothing -----------------------
     // Checklists opens where they left it (no page load since step 3).
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
     await openDetails();
     await expect(yourCopies.getByRole("heading", { name: "Your copies (2 lines)", exact: true })).toBeVisible();
     const pricedLine = yourCopies.getByRole("listitem").filter({ hasText: `$${PRICE}.00` });
+    const warning = takeDownWarning(page, MYSLABS);
+    /** The warning is up over the drawer with its one reason; Cancel, and the card reads as it did before the press. */
+    const declineTheWarning = async () => {
+      await expect(warning.dialog).toBeVisible();
+      await expect(warning.dialog).toHaveAccessibleDescription(NO_OWN_PRICE_WARNING);
+      // The keyboard starts on the button that changes nothing.
+      await expect(warning.cancel).toBeFocused();
+      await expectAccessible(page, { within: warning.dialog, label: "Card drawer, taking the priced copy away takes a live slab down" });
+      await warning.cancel.click();
+      await expect(warning.dialog).toBeHidden();
+      // Both lines (a write that was sent would be drawn at once), the price and the photo on the one, and no word of a change.
+      await expect(yourCopies.getByRole("heading", { name: "Your copies (2 lines)", exact: true })).toBeVisible();
+      await expect(pricedLine).toHaveCount(1);
+      await expect(pricedLine.getByRole("img", { name: /^Front of Raw, / })).toBeVisible();
+      await expect(drawer.getByRole("status").filter({ hasText: /^(Removed|Took) / })).toHaveCount(0);
+      expect((await slabsOfCard()).map((s) => `${s.id} ${s.status} ${s.priceCents}`), "the slab is as it was").toEqual([
+        `${up[0].id} ON_SALE ${Number(PRICE) * 100}`,
+      ]);
+    };
+    await pricedLine.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(short)}, Raw, `) }).click();
+    await declineTheWarning();
+    await pricedLine.getByRole("button", { name: new RegExp(`^Take off sale, ${escapeRe(short)}, Raw, `) }).click();
+    const offForm = yourCopies.getByRole("form", { name: /off sale$/ });
+    await expect(offForm.getByRole("combobox", { name: "Back into" }).getByRole("option", { selected: true })).toHaveText("Main");
+    await offForm.getByRole("button", { name: "Take it off sale", exact: true }).click();
+    await declineTheWarning();
+
+    // --- 4. A card-show sale of the priced copy, and nobody is asked about the listing ---------------
     await pricedLine.getByRole("button", { name: /^Print price sticker, / }).click();
     const printDialog = page.getByRole("dialog", { name: "Print price sticker", exact: true });
     await expect(printDialog.getByText("1 sticker to print", { exact: true })).toBeVisible();
@@ -278,6 +367,7 @@ test(
       await buyer.getByRole("dialog", { name: "How are you paying?" }).getByRole("button", { name: "Paid cash" }).click();
       await expect(buyer.getByRole("heading", { level: 1, name: `Paid $${PRICE}` })).toBeVisible();
       code = await receiptOrderCode(buyer);
+      written.pendingSale = code;
     } finally {
       await buyerSide.close();
     }
@@ -290,6 +380,7 @@ test(
     // The sale is in, first (R2), and no dialog stands over it: no "Take this off MySlabs?".
     await expect(page.getByText(`Order ${code} confirmed. 1 card came off your boxes.`, { exact: true })).toBeVisible();
     await expect(order.getByText("Paid", { exact: true })).toBeVisible();
+    written.pendingSale = undefined;
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expectAccessible(page, { within: order, label: "Sales, an in-person sale that takes a MySlabs listing down" });
 
