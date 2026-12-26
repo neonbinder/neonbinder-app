@@ -97,12 +97,12 @@ describe("keeperOfCardListing", () => {
       sharedMoves: false,
     });
   });
-  test("it still goes to the copy those pictures show, and ordinary copies with no photo still give theirs up", () => {
+  test("it goes only to the copy those pictures show, ordinary copies with no photo or not", () => {
     expect(keeperOfCardListing({ ...base, onlyPictured: true, isPictured: (id) => id === "a" }).copyId).toBe("a");
     expect(
       keeperOfCardListing({ ...base, hasShared: true, sharedHasPhotos: false, onlyPictured: true, isPictured: () => false })
         .copyId,
-    ).toBe("a");
+    ).toBeNull();
   });
   test("one copy behind a listing of one takes it unpictured, unless the listing was sent another's photos", () => {
     const lone = { ...base, onlyPictured: true, isPictured: () => false, pushedQuantity: 1 };

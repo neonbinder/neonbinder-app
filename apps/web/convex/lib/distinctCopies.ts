@@ -56,10 +56,12 @@ export function comparePicturedFirst(a: PicturedCopy, b: PicturedCopy): number {
  *     the distinct copy it pictures takes it and they move to the second key,
  *     or the listing would keep that copy's photos beside its own listing;
  *   - only distinct copies remain and it is out there: the copy it pictures.
- *     A live listing whose stored pictures are none of theirs is nobody's: it
- *     comes down and each lists by itself. Unless one distinct copy is left,
- *     the listing offers one, and its photos were not another copy's: it is
- *     that copy's (a retaken or removed photo), and is revised or left up.
+ *
+ * A live listing whose stored pictures are none of theirs goes to none of
+ * them: ordinary copies keep it, else it comes down and each lists by itself.
+ * Pictured means its pictures are stored on the listing, or were the last sent
+ * (a retaken or removed photo). With no ordinary copy, one distinct copy left
+ * behind a listing of one, whose photos were not another copy's, takes it too.
  *
  * A copy with a live listing of its own is never handed a second one: leave it
  * out of `distinct`. With none left the card's listing comes down.
@@ -85,12 +87,14 @@ export function keeperOfCardListing(input: {
   if (input.ownerCopyId !== null) return { copyId: input.ownerCopyId, sharedMoves: true };
   const stays = { copyId: null, sharedMoves: false };
   if (!input.out || (input.hasShared && input.sharedHasPhotos)) return stays;
-  const pictured = input.distinct.find((c) => input.isPictured?.(c.copyId));
+  const pictured =
+    input.distinct.find((c) => input.isPictured?.(c.copyId)) ??
+    input.distinct.find((c) => c.copyId === input.photoCopyId);
   const loneCopy =
     input.distinct.length === 1 &&
     input.pushedQuantity === 1 &&
     (!input.photoCopyId || input.photoCopyId === input.distinct[0].copyId);
-  if (!pictured && !input.hasShared && input.onlyPictured && !loneCopy) return stays;
+  if (!pictured && input.onlyPictured && (input.hasShared || !loneCopy)) return stays;
   const keeper = pictured ?? [...input.distinct].sort(comparePicturedFirst)[0];
   // A copy with no photo is not pictured, so it takes nothing from ordinary copies.
   if (!keeper || (input.hasShared && !keeper.hasPhotos)) return stays;

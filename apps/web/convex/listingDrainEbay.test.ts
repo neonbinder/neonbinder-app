@@ -3781,6 +3781,50 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       expect(row?.copyId).toBeUndefined();
     });
 
+    /** The listing's sale takes `ordinary` and leaves the 12/50. */
+    async function sellsTheOrdinaryCopy(s: S, sku: string, ordinary: Id<"collectionCopies">, serial: Id<"collectionCopies">) {
+      expect((await copyLink(s, sku))?.copyId).toBeUndefined();
+      expect(published()).toEqual([sku, `NB3-${serial}-NM`].sort());
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      await sellOne(s, "ORD-1", sku);
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      const left = await s.t.run(async (ctx) => (await ctx.db.query("collectionCopies").collect()).map((c) => c._id));
+      expect(left).not.toContain(ordinary);
+      expect(left).toEqual([serial]);
+    }
+
+    test("nor while an unphotographed ordinary copy still stands behind it", async () => {
+      const { s, v, card, o, sku } = await ordinaryLive();
+      const o2 = (await add(s, card, nm(s))).copyId as Id<"collectionCopies">;
+      await sync(s, v, card);
+      expect(quantityOf(sku)).toBe(2);
+      const d = await addWithPhoto(s, card, nm(s, { serialNumber: "12/50", minPriceCents: 9000 }), "tokD");
+      await gone(s, o);
+      await asMadeBy(s, path);
+      ebay.rejectItemSkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      await sellsTheOrdinaryCopy(s, sku, o2, d.copyId as Id<"collectionCopies">);
+    });
+
+    test("nor when the only ordinary copy has its photo removed", async () => {
+      const { s, v, card, o, sku } = await ordinaryLive();
+      const d = await addWithPhoto(s, card, nm(s, { serialNumber: "12/50", minPriceCents: 9000 }), "tokD");
+      await s.t.run(async (ctx) => {
+        const photo = (await ctx.db.query("collectionCopyPhotos").collect()).find((p) => p.copyId === o)!;
+        await ctx.db.delete(photo._id);
+        await ctx.db.patch(o, { hasPhotos: undefined });
+      });
+      await asMadeBy(s, path);
+      ebay.rejectItemSkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      await sellsTheOrdinaryCopy(s, sku, o, d.copyId as Id<"collectionCopies">);
+    });
+
     test("two ordinary copies sold as two lines before one run leave it to nobody", async () => {
       const { s, v, card } = await cardWith(50);
       await addWithPhoto(s, card, nm(s, { acquiredOn: "2025-01-01", notes: "a" }), "tokFirst");

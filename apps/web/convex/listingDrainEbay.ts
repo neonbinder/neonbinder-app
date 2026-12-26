@@ -1285,8 +1285,9 @@ async function syncEbayVariant(
   });
   await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
   // A link that did not record whose photos it carries: the stored pictures' rows say.
-  const unnamed = unclaimed.flatMap((t) => {
-    const link = links.get(buildEbaySku(t.cardId, t.conditionCode)) as LinkOut;
+  // Once per listing: several distinct copies can stand behind one.
+  const unclaimedLinks = new Set(unclaimed.map((t) => links.get(buildEbaySku(t.cardId, t.conditionCode)) as LinkOut));
+  const unnamed = [...unclaimedLinks].flatMap((link) => {
     if (link.photoCopyId !== null || link.pushed?.quantity !== 1) return [];
     return link.images.flatMap((image) => {
       const token = copyPhotoTokenOf(image.photoToken);
