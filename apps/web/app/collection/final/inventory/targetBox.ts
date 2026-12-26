@@ -115,6 +115,7 @@ export function isPlainLine(copy: Copy, defaultCondition: Condition = DEFAULT_CO
     copy.minPrice === undefined &&
     !copy.location &&
     !copy.notes &&
+    !copy.listingLabel &&
     !copy.upForTrade
   );
 }

@@ -72,7 +72,8 @@ export function isInformationalSyncReason(reason: string): boolean {
 
 /**
  * NEO-774 — reasons that are NB's own decision not to list a card: no price,
- * no condition, no photo, setup unfinished (`priceTooHigh` is historical,
+ * no condition, no photo, a copy with another's title (`sharedTitle`, NEO-979:
+ * the seller adds words to it), setup unfinished (`priceTooHigh` is historical,
  * NEO-809: old records carry it, `isRetiredHold` drops it). The dashboard
  * tells the seller to fix these; Inventory's Sync status tab never shows them (Jason, 2026-12-10: "The same rules as
  * everything else. If it is an NB decision, ie missing price, price to low,
@@ -80,7 +81,14 @@ export function isInformationalSyncReason(reason: string): boolean {
  * including May be on MySlabs then it does"; NEO-759/NEO-762: NB holds are not
  * errors). The graded holds (`INFORMATIONAL_SYNC_REASONS`) are NB decisions too.
  */
-export const NB_DECISION_SYNC_REASONS = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete"] as const;
+export const NB_DECISION_SYNC_REASONS = [
+  "noPrice",
+  "priceTooHigh",
+  "noCondition",
+  "noPhoto",
+  "setupIncomplete",
+  "sharedTitle",
+] as const;
 
 const NB_DECISION: ReadonlySet<string> = new Set(NB_DECISION_SYNC_REASONS);
 
@@ -222,6 +230,7 @@ export type HeldBackReason =
   | "setupIncomplete"
   | "noLeague"
   | "titleTooLong"
+  | "sharedTitle"
   | "graderNotTaken"
   | "mayBeListed";
 
@@ -282,6 +291,7 @@ export function heldBackSentence(
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
+    sharedTitle: "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.",
     mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };
   const sentence = base[problem.reason];

@@ -220,7 +220,16 @@ describe("heldBackOf: the one held-back count (the dashboard's Sync status and t
 });
 
 describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
-  const nbDecisions = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete", "graded", "graderNotTaken"];
+  const nbDecisions = [
+    "noPrice",
+    "priceTooHigh",
+    "noCondition",
+    "noPhoto",
+    "setupIncomplete",
+    "sharedTitle",
+    "graded",
+    "graderNotTaken",
+  ];
 
   test("an NB decision is not shown as held back, and neither is a reportable error", () => {
     for (const reason of nbDecisions) {

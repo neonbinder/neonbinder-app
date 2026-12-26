@@ -29,6 +29,7 @@ export function lineSignature(copy: Copy): string {
     copy.acquiredAt,
     copy.location ?? null,
     copy.notes,
+    copy.listingLabel ?? null,
   ]);
 }
 

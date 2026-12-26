@@ -18,6 +18,9 @@ import { Input } from "@/components/primitives/Input";
 import { cardTypeLongForm, CARD_TYPE_CHIP_TOKENS } from "@/convex/lib/cardAttributes";
 import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
+import { titleAddOnView } from "@/lib/collection/title-add-on";
+import { MAX_LISTING_LABEL_CHARS } from "@/convex/lib/copyListingTitle";
+import { isDistinctCopy } from "@/convex/lib/distinctCopies";
 import CardFace from "../prototypes/_shared/CardFace";
 import CopyDetailsForm, { type FormHome } from "../prototypes/_shared/CopyDetailsForm";
 import { FOCUS, LABEL, QUIET_BUTTON, SELECT, shortDate, useLiverySurface } from "../prototypes/p1/ui";
@@ -40,6 +43,7 @@ import {
   useContainers,
   useCopiesOf,
   useCopyPhotos,
+  useCopyTitleFacts,
   useDefaultCondition,
   useListing,
   usePhotosOf,
@@ -96,6 +100,7 @@ function toForm(d: CopyDetails): FormValue {
     acquiredAt: d.acquiredAt,
     ...(d.location ? { location: d.location } : {}),
     notes: d.notes,
+    ...(d.listingLabel ? { listingLabel: d.listingLabel } : {}),
     binderIds: [],
     forSale: false,
   };
@@ -127,6 +132,7 @@ function fromForm(v: FormValue, forSale: boolean): CopyDetails {
     acquiredAt: v.acquiredAt,
     location: v.location,
     notes: v.notes,
+    listingLabel: v.listingLabel,
   };
 }
 
@@ -214,10 +220,21 @@ export interface HeldBack {
 }
 
 /** The field in a copy's Edit form that fixes a held-back reason, when one does. */
-function heldFix(held: HeldBack | undefined, photos: boolean): "price" | "front" | null {
+function heldFix(held: HeldBack | undefined, photos: boolean): "price" | "front" | "title" | null {
   if (held?.reason === "noPrice") return "price";
   if (held?.reason === "noPhoto" && photos) return "front";
+  if (held?.reason === "sharedTitle") return "title";
   return null;
+}
+
+/**
+ * NEO-979 — the for-sale copy a shared title is fixed on: the older copy keeps
+ * the title, so the newest one that lists by itself and has no words of its own,
+ * else the newest that lists by itself. `copies` are oldest first.
+ */
+function titleHeldCopy(copies: readonly Copy[], distinct: (copy: Copy) => boolean): Copy | undefined {
+  const mine = copies.filter((c) => c.homeKind === "box" && distinct(c)).reverse();
+  return mine.find((c) => !c.listingLabel) ?? mine[0];
 }
 
 export default function CardDetail({
@@ -344,6 +361,8 @@ export default function CardDetail({
   };
   /** Bumped when the draft resets, to clear the photo box's status line with its photos. */
   const [draftRound, setDraftRound] = useState(0);
+  /** NEO-979 — an add is on its way: its optimistic line must not read as another copy with the draft's title. */
+  const [addInFlight, setAddInFlight] = useState(false);
   /** An add's photos are uploading: Add says so and takes no second press. */
   const [addingPhotos, setAddingPhotos] = useState(false);
   /**
@@ -393,7 +412,9 @@ export default function CardDetail({
    * Edit button, or into the form's first field. By line key, like `editing`:
    * a save that waited for the line's real id still finds it.
    */
-  const [refocus, setRefocus] = useState<{ key: string; into: "edit" | "form" | "price" | PhotoSide } | null>(null);
+  const [refocus, setRefocus] = useState<{ key: string; into: "edit" | "form" | "price" | "title" | PhotoSide } | null>(
+    null,
+  );
   useEffect(() => {
     if (!refocus) return;
     const frame = requestAnimationFrame(() => {
@@ -406,7 +427,9 @@ export default function CardDetail({
             ? root?.querySelector<HTMLElement>(`${line} input, ${line} select`)
             : refocus.into === "price"
               ? root?.querySelector<HTMLElement>(`${line} [data-copy-price]`)
-              : root?.querySelector<HTMLElement>(`${line} [data-copy-photo-add="${refocus.into}"]`);
+              : refocus.into === "title"
+                ? root?.querySelector<HTMLElement>(`${line} [data-copy-title-add-on]`)
+                : root?.querySelector<HTMLElement>(`${line} [data-copy-photo-add="${refocus.into}"]`);
       target?.focus();
       // Only this move: a newer one asked for meanwhile still runs.
       setRefocus((current) => (current === refocus ? null : current));
@@ -429,15 +452,22 @@ export default function CardDetail({
     setRefocus({ key: only.id, into: "form" });
   }, [copies]);
   /**
+   * NEO-979 — a raw copy that lists by itself: a 1/1, or one with a serial
+   * number. The collector's own card is in no catalog, so it never lists.
+   */
+  const listsByItself = (v: { graded?: unknown; serialNumber?: string }) =>
+    !card.own && isDistinctCopy({ graded: !!v.graded, serialNumber: v.serialNumber, printRun: card.printRun });
+  /**
    * NEO-464 — a held-back card whose fix is a field on its for-sale copy (a
-   * price, a photo): that copy's Edit form opens, the keyboard on the field,
+   * price, a photo, a title add-on): that copy's Edit form opens, the keyboard on the field,
    * once, as soon as the copies are in (set while rendering, so the form
    * draws with them).
    */
   const [heldEdit, setHeldEdit] = useState(() => (mode === "view" && !editCopyId ? heldFix(held, !!photosExt) : null));
   if (heldEdit && copies !== undefined) {
     setHeldEdit(null);
-    const forSale = copies.find((c) => c.homeKind === "box");
+    const forSale =
+      heldEdit === "title" ? titleHeldCopy(copies, listsByItself) : copies.find((c) => c.homeKind === "box");
     if (forSale) {
       setEditing({ key: forSale.id, value: toForm(forSale), trade: forSale.upForTrade });
       setRefocus({ key: forSale.id, into: heldEdit });
@@ -459,6 +489,35 @@ export default function CardDetail({
 
   const homeById = (id: string | undefined) => (id ? containers?.find((c) => c.id === id) : undefined);
 
+  // NEO-979 — the facts a copy's own title is composed from, read only while a
+  // form is open on a copy that lists by itself.
+  const titleFacts = useCopyTitleFacts(
+    (editing && listsByItself(editing.value)) || (showAdd && listsByItself(draft)) ? card.id : null,
+  );
+  /**
+   * NEO-979 — a form's "Title add-on": on a raw copy for sale that lists by
+   * itself, and wherever words are already set (typed, or on the saved copy).
+   */
+  const titleAddOnFor = (value: FormValue, forSale: boolean, copy?: Copy) => {
+    const distinct = listsByItself(value);
+    if (!(value.listingLabel || copy?.listingLabel || (forSale && distinct))) return undefined;
+    return {
+      maxLength: MAX_LISTING_LABEL_CHARS,
+      ...titleAddOnView({
+        facts: distinct ? titleFacts : undefined,
+        copy: value,
+        others: lines
+          .filter((c) => c.id !== copy?.id)
+          .map((c) => ({
+            serialNumber: c.serialNumber,
+            listingLabel: c.listingLabel,
+            notes: c.notes,
+            distinct: listsByItself(c),
+          })),
+      }),
+    };
+  };
+
   /**
    * NEO-844 — a catalog card goes into a box only with the common price for its
    * variant (`COMMON_PRICE_NEEDED`): adding a copy to a box, raising a box copy's
@@ -476,6 +535,8 @@ export default function CardDetail({
     api.notify(`Set a common price for ${holdTitle} first.`);
     hold.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   };
+
+  const addTitleAddOn = showAdd ? titleAddOnFor(draft, homeById(addHome)?.kind === "box") : undefined;
 
   const resetDraft = () => {
     setDraft(blankForm());
@@ -500,6 +561,7 @@ export default function CardDetail({
       const file = heldPhotos[side];
       return file ? [{ side, file }] : [];
     });
+    setAddInFlight(true);
     if (photosExt && held.length > 0) {
       setAddingPhotos(true);
       void api
@@ -543,6 +605,7 @@ export default function CardDetail({
           },
         )
         .then((r) => {
+          setAddInFlight(false);
           setAddingPhotos(false);
           if (!r) return;
           // Read before the form folds. A keyboard already at work elsewhere stays there.
@@ -575,6 +638,7 @@ export default function CardDetail({
           }`,
       )
       .then((r) => {
+        setAddInFlight(false);
         if (!r) return;
         resetDraft();
         // Back to the list, the new line in it, and the keyboard on Add.
@@ -823,6 +887,7 @@ export default function CardDetail({
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
               heading={`Edit ${names[i]}`}
               saveLabel="Save copy"
+              titleAddOn={titleAddOnFor(editing.value, copy.homeKind === "box", copy)}
               extra={
                 <>
                   {unpriced && copy.homeKind === "box" && editing.value.quantity > copy.quantity && (
@@ -883,6 +948,7 @@ export default function CardDetail({
             saveLabel={onInventory ? "Add to inventory" : "Add to collection"}
             saving={addingPhotos}
             savingLabel="Adding…"
+            titleAddOn={addTitleAddOn && { ...addTitleAddOn, ...(addInFlight ? { error: undefined } : {}) }}
             extra={
               <>
                 {addHeld && <CommonPriceHold variantId={card.variant.id} title={holdTitle} holdRef={addHoldRef} />}

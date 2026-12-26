@@ -975,6 +975,8 @@ export const saleItemFromValidator = v.object({
   condition: v.optional(collectionCopyConditionValidator),
   grading: v.optional(collectionCopyGradingValidator),
   serialNumber: v.optional(v.string()),
+  /** NEO-979 — the copy's title add-on, so the seller pulls the right one of two alike. */
+  listingLabel: v.optional(v.string()),
 });
 
 /**

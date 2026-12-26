@@ -6082,7 +6082,7 @@ describe("NEO-787: usageEvents.record refuses an anonymous caller before it reco
   });
 });
 
-describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, state only", () => {
+describe("NEO-793: cardListedOn is signed-in, the caller's own rows or NB's catalog, state and title facts only", () => {
   const src = readFileSync(join(__dirname, "cardListedOn.ts"), "utf8");
 
   async function seedCard(t: ReturnType<typeof convexTest>): Promise<Id<"cardChecklist">> {
@@ -6116,13 +6116,27 @@ describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, sta
     });
   });
 
-  test("its public surface is exactly forCard, and it resolves the caller before any read", () => {
-    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forCard"]);
-    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forCard = "));
-    const body = src.slice(handler);
-    const gateAt = body.indexOf("await requireSignedIn(ctx)");
-    expect(gateAt).toBeGreaterThan(-1);
-    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  test("NEO-979: titleFacts refuses an anonymous caller; a signed-in one gets the three catalog values only", async () => {
+    const t = convexTest(schema, modules);
+    const cardId = await seedCard(t);
+    await expect(t.query(api.cardListedOn.titleFacts, { cardId })).rejects.toThrow(/Not authenticated/);
+    const facts = await t.withIdentity(SIGNED_IN).query(api.cardListedOn.titleFacts, { cardId });
+    expect(Object.keys(facts!).sort()).toEqual(["listingTitle", "sport"]);
+    expect(facts!.sport).toBe("Baseball");
+  });
+
+  test("its public surface is exactly forCard and titleFacts, and each resolves the caller before any read", () => {
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual([
+      "forCard",
+      "titleFacts",
+    ]);
+    for (const name of ["forCard", "titleFacts"]) {
+      const handler = src.indexOf("handler: async (ctx", src.indexOf(`export const ${name} = `));
+      const body = src.slice(handler);
+      const gateAt = body.indexOf("await requireSignedIn(ctx)");
+      expect(gateAt).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
   });
 });
 

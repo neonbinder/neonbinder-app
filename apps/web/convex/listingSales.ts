@@ -1059,6 +1059,7 @@ async function lowerCopies(
         ...(row.condition !== undefined ? { condition: row.condition } : {}),
         ...(row.grading !== undefined ? { grading: row.grading } : {}),
         ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
+        ...(row.listingLabel !== undefined ? { listingLabel: row.listingLabel } : {}),
       });
     }
   }

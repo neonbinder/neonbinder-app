@@ -86,6 +86,8 @@ export interface PickRow {
   quantity: number;
   condition: string;
   serial?: string;
+  /** NEO-979 — the copy's title add-on. */
+  label?: string;
   grade?: PickGrade;
   /** Every order it fills, in first-seen order. */
   orders: readonly PickOrder[];
@@ -111,13 +113,14 @@ function gradeKey(g: PickGrade | undefined): string {
 /**
  * The same card in the same condition across orders is one row (qty 2,
  * both order numbers). Slabs and numbered copies are each their own copy,
- * so a different cert or serial never merges; a line NB could not match
+ * so a different cert, serial or title add-on (NEO-979) never merges; a line NB could not match
  * never merges; a new line stays with the new ones. `bySpot` (By the Box)
  * also keeps copies in different boxes or slots apart.
  */
 export function mergeKey(line: SaleLine, bySpot = false): string {
   if (!line.card) return `line:${line.id}`;
   const parts = [line.card.id, line.condition.toLowerCase(), gradeKey(line.grade), line.serial ?? "", line.isNew ? "new" : ""];
+  if (line.label) parts.push(line.label);
   if (bySpot) parts.push(line.spot?.boxId ?? "", line.spot?.slot === undefined ? "" : String(line.spot.slot));
   return parts.join("|");
 }
@@ -162,6 +165,7 @@ function toRow(key: string, group: SaleLine[]): PickRow {
     quantity: group.reduce((n, l) => n + l.quantity, 0),
     condition: first.condition,
     serial: first.serial,
+    label: first.label,
     grade: first.grade,
     orders,
     lastOnes: group.some((l) => l.lastOnes),
@@ -762,7 +766,7 @@ export const NOT_IN_NB = "Not in Neon Binder";
 
 function haystack(row: PickRow): string {
   const facts = rowFacts(row);
-  const parts = [row.listingTitle, row.condition, row.serial ?? "", ...row.orders.map(orderLabel)];
+  const parts = [row.listingTitle, row.condition, row.serial ?? "", row.label ?? "", ...row.orders.map(orderLabel)];
   if (facts) {
     if (facts.cardNumber) parts.push(`#${facts.cardNumber}`);
     parts.push(facts.cardNumber, facts.players, facts.setTitle, facts.variantWord ?? "", facts.variantName ?? "", shownVariantName(facts) ?? "", facts.sportName);
