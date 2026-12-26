@@ -42,7 +42,7 @@ import {
 } from "./adapters/preprocess";
 import { getGCSClient, objectExists, readObjectWithin } from "./adapters/gcs";
 import { requireAdmin, requireSignedIn } from "./auth";
-import { CATALOG_PHOTO_COPY, catalogSizeProblem } from "./catalogPhotos";
+import { CATALOG_PHOTO_COPY, catalogSizeProblem, sharedPhotoSourceValidator } from "./catalogPhotos";
 import { COLLECTION_ERRORS, refuse } from "./collection";
 import { copyPhotoObjectKey, copyPhotoReadUrl, MAX_COPY_PHOTO_BYTES, MAX_COPY_THUMB_BYTES } from "./copyPhotos";
 import { PHOTO_EDIT_COPY } from "./photoEditRows";
@@ -642,19 +642,132 @@ const RENDERABLE_TYPES = new Set(["image/jpeg", "image/webp", "image/png"]);
 /** A "Request a card" upload's largest size (`collectionRequests.MAX_PHOTO_BYTES`). */
 const MAX_REQUEST_PHOTO_BYTES = 10 * 1024 * 1024;
 
+/** One stock photo render: what `renderCatalogPhoto` takes. */
+type CatalogRender = {
+  photoId: Id<"catalogCardPhotos">;
+  token: string;
+  purpose: "add" | "edit";
+  from:
+    | { kind: "copy" | "catalog"; token: string; contentType: "image/jpeg" | "image/webp" }
+    | { kind: "storage"; storageId: Id<"_storage">; contentType: string };
+  edit?: PhotoEdit;
+  ticketId?: Id<"photoEditTickets">;
+  /** NEO-976, a shared photo: live at once. */
+  goesLive?: boolean;
+};
+
 /**
  * Render one stock photo through `/render-edit`'s bytes form with
  * `size=catalog` (at most 1000 px, never enlarged), check the result's header
  * (500 to 1000 px on its long edge, the type it says), put both files under
  * the row's catalog key, then commit. The source is:
- *   - `copy`: a collector's copy photo they suggested (identity edit);
+ *   - `copy`: a collector's copy photo, suggested or shared (identity edit);
  *   - `storage`: a "Request a card" photo (identity edit);
  *   - `catalog`: the side's live stock photo, for an admin's turn or crop.
- * `purpose` says which commit: `add` (`catalogPhotos.commitRender`, a
- * suggestion or a "Request a card" photo) or `edit`
+ * `purpose` says which commit: `add` (`catalogPhotos.commitRender`) or `edit`
  * (`photoEditRows.commitCatalogEdit`). Never throws: a failure is written onto
- * the row, which the sweep removes with any files.
+ * the row, which the sweep removes with any files. Says how it ended: the
+ * commit kept the files, dropped them (the row no longer wants them), or the
+ * render failed.
  */
+async function runCatalogRender(ctx: ActionCtx, args: CatalogRender): Promise<"kept" | "dropped" | "failed"> {
+  const ticket = args.ticketId ? { ticketId: args.ticketId } : {};
+  const fail = async (error: string) => {
+    if (args.purpose === "edit") {
+      await ctx.runMutation(internal.photoEditRows.failCatalogEdit, { photoId: args.photoId, error, ...ticket });
+    } else {
+      await ctx.runMutation(internal.catalogPhotos.failRender, { photoId: args.photoId, ...ticket });
+    }
+  };
+  const config = r2Config();
+  if (!config) {
+    await fail(PHOTO_EDIT_COPY.renderFailed);
+    return "failed";
+  }
+  const written: string[] = [];
+  try {
+    let source: Uint8Array<ArrayBuffer>;
+    let sourceType: "image/jpeg" | "image/webp" | "image/png";
+    if (args.from.kind === "storage") {
+      if (!RENDERABLE_TYPES.has(args.from.contentType)) {
+        await fail(PHOTO_EDIT_COPY.unusable);
+        return "failed";
+      }
+      const blob = await ctx.storage.get(args.from.storageId);
+      if (!blob || blob.size === 0 || blob.size > MAX_REQUEST_PHOTO_BYTES) {
+        await fail(PHOTO_EDIT_COPY.unusable);
+        return "failed";
+      }
+      source = new Uint8Array(await blob.arrayBuffer());
+      sourceType = args.from.contentType as "image/jpeg" | "image/webp" | "image/png";
+    } else {
+      const key =
+        args.from.kind === "copy"
+          ? copyPhotoObjectKey(args.from.token, "image", args.from.contentType)
+          : catalogPhotoObjectKey(args.from.token, "image", args.from.contentType);
+      source = await readStoredObject(config, key);
+      sourceType = args.from.contentType;
+    }
+    const edit = args.edit ?? { turns: 0 as const, crop: null };
+    const sizes = await withRetry(() =>
+      callRenderEditBytes(ctx, { image: source, contentType: sourceType, edit, size: "catalog" }),
+    );
+    // Fails closed: a service that ignored `size` answers 1600 px, refused here.
+    const measured = imageDimensions(sizes.image);
+    const expected = sizes.contentType === "image/webp" ? "webp" : "jpeg";
+    if (!measured || measured.format !== expected) {
+      await fail(PHOTO_EDIT_COPY.unusable);
+      return "failed";
+    }
+    const problem = catalogSizeProblem(measured);
+    if (problem) {
+      await fail(problem === CATALOG_PHOTO_COPY.tooSmall ? CATALOG_PHOTO_COPY.tooSmall : PHOTO_EDIT_COPY.renderFailed);
+      return "failed";
+    }
+    const sent = await Promise.allSettled(
+      (["image", "thumb"] as const).map((size) => {
+        const key = catalogPhotoObjectKey(args.token, size, sizes.contentType);
+        written.push(key);
+        return putObject(config, key, sizes[size], sizes.contentType, R2_PUT_TIMEOUT_MS);
+      }),
+    );
+    for (const put of sent) if (put.status === "rejected") throw put.reason;
+    const files = {
+      photoId: args.photoId,
+      contentType: sizes.contentType,
+      imageBytes: sizes.image.byteLength,
+      thumbBytes: sizes.thumb.byteLength,
+      width: measured.width,
+      height: measured.height,
+    };
+    if (args.purpose === "edit") {
+      await ctx.runMutation(internal.photoEditRows.commitCatalogEdit, {
+        ...files,
+        expectToken: args.from.kind === "catalog" ? args.from.token : "",
+        ...ticket,
+      });
+    } else {
+      const kept: boolean = await ctx.runMutation(internal.catalogPhotos.commitRender, {
+        ...files,
+        ...ticket,
+        ...(args.goesLive !== undefined ? { goesLive: args.goesLive } : {}),
+      });
+      // Withdrawn, declined, swept or dropped while it rendered: nothing owns these files.
+      if (!kept) {
+        for (const key of written) await deleteObject(config, key).catch(() => {});
+        return "dropped";
+      }
+    }
+  } catch (err) {
+    console.warn(`[renderCatalogPhoto] ${args.photoId}: ${messageOf(err)}`);
+    // Best effort: no row ever names files a failed render wrote (security audit).
+    for (const key of written) await deleteObject(config, key).catch(() => {});
+    await fail(failureWords(err, PHOTO_EDIT_COPY.renderFailed));
+    return "failed";
+  }
+  return "kept";
+}
+
 export const renderCatalogPhoto = internalAction({
   args: {
     photoId: v.id("catalogCardPhotos"),
@@ -679,92 +792,46 @@ export const renderCatalogPhoto = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const ticket = args.ticketId ? { ticketId: args.ticketId } : {};
-    const fail = async (error: string) => {
-      if (args.purpose === "edit") {
-        await ctx.runMutation(internal.photoEditRows.failCatalogEdit, { photoId: args.photoId, error, ...ticket });
-      } else {
-        await ctx.runMutation(internal.catalogPhotos.failRender, { photoId: args.photoId, ...ticket });
-      }
-    };
-    const config = r2Config();
-    if (!config) {
-      await fail(PHOTO_EDIT_COPY.renderFailed);
-      return null;
-    }
-    const written: string[] = [];
-    try {
-      let source: Uint8Array<ArrayBuffer>;
-      let sourceType: "image/jpeg" | "image/webp" | "image/png";
-      if (args.from.kind === "storage") {
-        if (!RENDERABLE_TYPES.has(args.from.contentType)) {
-          await fail(PHOTO_EDIT_COPY.unusable);
-          return null;
-        }
-        const blob = await ctx.storage.get(args.from.storageId);
-        if (!blob || blob.size === 0 || blob.size > MAX_REQUEST_PHOTO_BYTES) {
-          await fail(PHOTO_EDIT_COPY.unusable);
-          return null;
-        }
-        source = new Uint8Array(await blob.arrayBuffer());
-        sourceType = args.from.contentType as "image/jpeg" | "image/webp" | "image/png";
-      } else {
-        const key =
-          args.from.kind === "copy"
-            ? copyPhotoObjectKey(args.from.token, "image", args.from.contentType)
-            : catalogPhotoObjectKey(args.from.token, "image", args.from.contentType);
-        source = await readStoredObject(config, key);
-        sourceType = args.from.contentType;
-      }
-      const edit = args.edit ?? { turns: 0 as const, crop: null };
-      const sizes = await withRetry(() =>
-        callRenderEditBytes(ctx, { image: source, contentType: sourceType, edit, size: "catalog" }),
-      );
-      // Fails closed: a service that ignored `size` answers 1600 px, refused here.
-      const measured = imageDimensions(sizes.image);
-      const expected = sizes.contentType === "image/webp" ? "webp" : "jpeg";
-      if (!measured || measured.format !== expected) {
-        await fail(PHOTO_EDIT_COPY.unusable);
-        return null;
-      }
-      const problem = catalogSizeProblem(measured);
-      if (problem) {
-        await fail(problem === CATALOG_PHOTO_COPY.tooSmall ? CATALOG_PHOTO_COPY.tooSmall : PHOTO_EDIT_COPY.renderFailed);
-        return null;
-      }
-      const sent = await Promise.allSettled(
-        (["image", "thumb"] as const).map((size) => {
-          const key = catalogPhotoObjectKey(args.token, size, sizes.contentType);
-          written.push(key);
-          return putObject(config, key, sizes[size], sizes.contentType, R2_PUT_TIMEOUT_MS);
-        }),
-      );
-      for (const put of sent) if (put.status === "rejected") throw put.reason;
-      const files = {
-        photoId: args.photoId,
-        contentType: sizes.contentType,
-        imageBytes: sizes.image.byteLength,
-        thumbBytes: sizes.thumb.byteLength,
-        width: measured.width,
-        height: measured.height,
-      };
-      if (args.purpose === "edit") {
-        await ctx.runMutation(internal.photoEditRows.commitCatalogEdit, {
-          ...files,
-          expectToken: args.from.kind === "catalog" ? args.from.token : "",
-          ...ticket,
-        });
-      } else {
-        const kept: boolean = await ctx.runMutation(internal.catalogPhotos.commitRender, { ...files, ...ticket });
-        // Withdrawn, declined or swept while it rendered: nothing owns these files.
-        if (!kept) for (const key of written) await deleteObject(config, key).catch(() => {});
-      }
-    } catch (err) {
-      console.warn(`[renderCatalogPhoto] ${args.photoId}: ${messageOf(err)}`);
-      // Best effort: no row ever names files a failed render wrote (security audit).
-      for (const key of written) await deleteObject(config, key).catch(() => {});
-      await fail(failureWords(err, PHOTO_EDIT_COPY.renderFailed));
-    }
+    await runCatalogRender(ctx, args);
     return null;
+  },
+});
+
+/**
+ * NEO-976 — one shared copy photo into the card's stock photo, one render
+ * from the copy photo in R2. Queued by `catalogPhotos.offerSharedPhoto` on
+ * `stockPhotoPool`; the owner load calls it directly and awaits the answer.
+ * The pending row is written here, as the render starts. `dropped`: the photo
+ * may not be used (`catalogPhotos.offerableSharedPhoto`); `failed`: the render
+ * did not come out, and its row waits for the sweep like any other.
+ */
+export const renderSharedPhoto = internalAction({
+  args: {
+    copyPhotoId: v.id("collectionCopyPhotos"),
+    cardId: v.id("cardChecklist"),
+    source: sharedPhotoSourceValidator,
+    goesLive: v.boolean(),
+  },
+  returns: v.union(v.literal("live"), v.literal("waiting"), v.literal("dropped"), v.literal("failed")),
+  handler: async (ctx, args): Promise<"live" | "waiting" | "dropped" | "failed"> => {
+    const started: {
+      photoId: Id<"catalogCardPhotos">;
+      token: string;
+      from: { token: string; contentType: "image/jpeg" | "image/webp" };
+    } | null = await ctx.runMutation(internal.catalogPhotos.beginSharedRender, {
+      copyPhotoId: args.copyPhotoId,
+      cardId: args.cardId,
+      source: args.source,
+    });
+    if (!started) return "dropped";
+    const ended = await runCatalogRender(ctx, {
+      photoId: started.photoId,
+      token: started.token,
+      purpose: "add",
+      from: { kind: "copy", ...started.from },
+      goesLive: args.goesLive,
+    });
+    if (ended !== "kept") return ended;
+    return args.goesLive ? "live" : "waiting";
   },
 });

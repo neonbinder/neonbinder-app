@@ -5687,7 +5687,19 @@ describe("NEO-381: catalog stock photos", () => {
     ["photoEditRows.ts", "commitCatalogEdit", "internalMutation"],
     ["photoEditRows.ts", "failCatalogEdit", "internalMutation"],
     ["photoEdits.ts", "renderCatalogPhoto", "internalAction"],
+    // NEO-976: the shared-photo renders and the background review pass.
+    ["photoEdits.ts", "renderSharedPhoto", "internalAction"],
+    ["catalogPhotos.ts", "beginSharedRender", "internalMutation"],
+    ["catalogPhotos.ts", "continueChecklistReview", "internalMutation"],
     // The public entry points.
+    ["catalogPhotos.ts", "reviewChecklists", "query"],
+    ["catalogPhotos.ts", "reviewPhotos", "query"],
+    ["catalogPhotos.ts", "approvePhotos", "mutation"],
+    ["catalogPhotos.ts", "rejectPhotos", "mutation"],
+    ["catalogPhotos.ts", "undoRejectPhotos", "mutation"],
+    ["catalogPhotos.ts", "approveChecklist", "mutation"],
+    ["catalogPhotos.ts", "rejectChecklist", "mutation"],
+    ["catalogPhotos.ts", "undoRejectChecklist", "mutation"],
     ["catalogPhotos.ts", "startUpload", "action"],
     ["catalogPhotos.ts", "finishUpload", "action"],
     ["catalogPhotos.ts", "remove", "mutation"],
@@ -5719,10 +5731,14 @@ describe("NEO-381: catalog stock photos", () => {
 
   const src = readFileSync(join(__dirname, "catalogPhotos.ts"), "utf8");
   const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
-  const ADMIN_FNS = ["startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline"];
+  const ADMIN_FNS = [
+    "startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline",
+    "reviewChecklists", "reviewPhotos", "approvePhotos", "rejectPhotos", "undoRejectPhotos",
+    "approveChecklist", "rejectChecklist", "undoRejectChecklist",
+  ];
   const COLLECTOR_FNS = ["submit", "withdraw", "mySuggestion", "suggestion"];
 
-  test("catalogPhotos' public surface is exactly the ten admin calls and the four collector calls", () => {
+  test("catalogPhotos' public surface is exactly the eighteen admin calls and the four collector calls", () => {
     expect(publicFns.sort()).toEqual([...ADMIN_FNS, ...COLLECTOR_FNS].sort());
   });
 
