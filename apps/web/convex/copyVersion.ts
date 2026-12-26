@@ -22,9 +22,7 @@
  *  - both cards go through `applyCopyChanges`: tallies, box sections, smart
  *    binders and the listing queue;
  *  - a line's photos change cards with it, so both cards are also queued for a
- *    photo refresh (`queueIfHomeLists`, as any photo change);
- *  - NEO-939: the copy's reference scan leaves the old version for the new one,
- *    at the collector tier (`matchReferences.syncMatchReference`).
+ *    photo refresh (`queueIfHomeLists`, as any photo change).
  */
 
 import { v } from "convex/values";
@@ -51,8 +49,6 @@ import {
   requireCommonPriceForBoxed,
 } from "./collectionRequests";
 import { queueIfHomeLists } from "./copyPhotos";
-import { syncMatchReference } from "./matchReferences";
-import { MATCH_REFERENCE_TIER } from "./schema";
 import { copyVersionChangedEvent } from "./usageEvents";
 import { MAX_SEARCH_SCAN, searchChecklistCards } from "./intakeRuns";
 import {
@@ -300,8 +296,6 @@ export const changeVersion = mutation({
     });
     // Folded away: its pocket is free again.
     if (twinId) await pocketEmptied(ctx, row.homeId, row.slot);
-    // NEO-939: before `applyCopyChanges`, which keeps the tier this sets.
-    if (row.hasPhotos) await syncMatchReference(ctx, row._id, { tier: MATCH_REFERENCE_TIER.collector });
     await applyCopyChanges(ctx, ownerId, changes);
     // Photos left one card and arrived on the other. A line with photos never
     // folds, so `row`'s home is the line's home.

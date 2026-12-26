@@ -1,22 +1,27 @@
 /**
- * NEO-939 — the reference scans as the version check reads them. Internal only:
- * the storage keys carry each photo's read token. No reply names an owner.
+ * NEO-939 / NEO-976 — the references as the version check reads them. Internal
+ * only: the storage keys carry each photo's read token. No reply names an owner.
  *
- * Apart from `matchReferences.ts` (the writer) because a set's Base is read
- * with `setShapeMove.baseOf`, and the writer is imported by `setShapeMove` and
- * the copy modules.
+ * The references are live front stock photos (`stockReferences`). While
+ * `MATCH_REFERENCES_LEGACY` is "true" both reads use the old private rows
+ * (`matchReferences`) instead.
  *
- * Every read re-checks the row (`liveFrontOf`), skips a stopped checklist and
- * never returns a scan of a card being checked: a reference is always a
- * different card.
+ * Apart from `matchReferences.ts` because a set's Base is read with
+ * `setShapeMove.baseOf`.
+ *
+ * Every read re-checks the row, skips a stopped checklist and never returns a
+ * photo of a card being checked: a reference is always a different card.
  */
 
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { copyPhotoObjectKey } from "./copyPhotos";
-import { liveFrontOf, referencesStopped } from "./matchReferences";
+import { catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
+import { liveFrontOf, referencesFromPrivateScans, referencesStopped } from "./matchReferences";
+import { STOCK_REFERENCE_RANK } from "./schema";
 import { baseOf } from "./setShapeMove";
+import { liveStockFrontOf } from "./stockReferences";
 
 /** Versions one check asks references for. */
 export const MAX_REFERENCE_VERSIONS = 8;
@@ -25,12 +30,54 @@ const ROWS_PER_VERSION = 25;
 /** A Base checklist's rows looked through for border numbers. */
 const BASE_BORDER_ROWS = 100;
 
-async function bestRows(ctx: QueryCtx, checklistId: Id<"selectorOptions">, limit: number) {
+/** Reviewed first, newest within a rank. */
+async function stockRows(ctx: QueryCtx, checklistId: Id<"selectorOptions">, limit: number) {
+  return await ctx.db
+    .query("stockReferences")
+    .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId))
+    .order("desc")
+    .take(limit);
+}
+
+/** The old rows: highest tier first, newest within it. */
+async function scanRows(ctx: QueryCtx, checklistId: Id<"selectorOptions">, limit: number) {
   return await ctx.db
     .query("matchReferences")
     .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId))
     .order("desc")
     .take(limit);
+}
+
+type Found = { key: string; contentType: "image/jpeg" | "image/webp" };
+
+/** The checklist's best usable stock photo of a card not being checked. */
+async function bestStockPhoto(
+  ctx: QueryCtx,
+  checklistId: Id<"selectorOptions">,
+  excluded: ReadonlySet<Id<"cardChecklist">>,
+): Promise<Found | null> {
+  for (const row of await stockRows(ctx, checklistId, ROWS_PER_VERSION)) {
+    if (excluded.has(row.cardId)) continue;
+    const photo = await liveStockFrontOf(ctx, row);
+    if (!photo) continue;
+    return { key: catalogPhotoObjectKey(photo.token, "image", photo.contentType), contentType: photo.contentType };
+  }
+  return null;
+}
+
+/** The same from the old private rows. */
+async function bestScan(
+  ctx: QueryCtx,
+  checklistId: Id<"selectorOptions">,
+  excluded: ReadonlySet<Id<"cardChecklist">>,
+): Promise<Found | null> {
+  for (const row of await scanRows(ctx, checklistId, ROWS_PER_VERSION)) {
+    if (excluded.has(row.cardId)) continue;
+    const photo = await liveFrontOf(ctx, row);
+    if (!photo) continue;
+    return { key: copyPhotoObjectKey(photo.token, "image", photo.contentType), contentType: photo.contentType };
+  }
+  return null;
 }
 
 /**
@@ -52,29 +99,53 @@ export const referencesForCheck = internalQuery({
   ),
   handler: async (ctx, args) => {
     const excluded = new Set(args.excludeCardIds);
+    const best = referencesFromPrivateScans() ? bestScan : bestStockPhoto;
     const out = [];
     for (const checklistId of [...new Set(args.checklistIds)].slice(0, MAX_REFERENCE_VERSIONS)) {
       if (await referencesStopped(ctx, checklistId)) continue;
-      for (const row of await bestRows(ctx, checklistId, ROWS_PER_VERSION)) {
-        if (excluded.has(row.cardId)) continue;
-        const photo = await liveFrontOf(ctx, row);
-        if (!photo) continue;
-        out.push({
-          checklistId,
-          key: copyPhotoObjectKey(photo.token, "image", photo.contentType),
-          contentType: photo.contentType,
-        });
-        break;
-      }
+      const found = await best(ctx, checklistId, excluded);
+      if (found) out.push({ checklistId, ...found });
     }
     return out;
   },
 });
 
+/** The Base's border numbers: the reviewed photos', or the unreviewed ones' when no reviewed one has any. */
+async function stockBorders(
+  ctx: QueryCtx,
+  baseId: Id<"selectorOptions">,
+  excluded: ReadonlySet<Id<"cardChecklist">>,
+): Promise<number[][]> {
+  const out: number[][] = [];
+  let reviewed = false;
+  for (const row of await stockRows(ctx, baseId, BASE_BORDER_ROWS)) {
+    // Reviewed rows come first: once one counts, the rest are not looked at.
+    if (reviewed && row.rank !== STOCK_REFERENCE_RANK.reviewed) break;
+    if (!row.border || excluded.has(row.cardId)) continue;
+    if (!(await liveStockFrontOf(ctx, row))) continue;
+    if (row.rank === STOCK_REFERENCE_RANK.reviewed) reviewed = true;
+    out.push(row.border);
+  }
+  return out;
+}
+
+async function scanBorders(
+  ctx: QueryCtx,
+  baseId: Id<"selectorOptions">,
+  excluded: ReadonlySet<Id<"cardChecklist">>,
+): Promise<number[][]> {
+  const out: number[][] = [];
+  for (const row of await scanRows(ctx, baseId, BASE_BORDER_ROWS)) {
+    if (!row.border || excluded.has(row.cardId)) continue;
+    if (await liveFrontOf(ctx, row)) out.push(row.border);
+  }
+  return out;
+}
+
 /**
- * The border numbers of a set's confirmed Base scans, for
+ * The border numbers of a set's Base references, for
  * `lib/borderDistance.smallestBorderDistance`. Empty when the set has none (no
- * one Base row, a stopped Base checklist, or no measured scan of another card).
+ * one Base row, a stopped Base checklist, or no measured photo of another card).
  */
 export const baseBorders = internalQuery({
   args: {
@@ -86,11 +157,8 @@ export const baseBorders = internalQuery({
     const base = await baseOf(ctx, args.setId);
     if (!base || (await referencesStopped(ctx, base._id))) return [];
     const excluded = new Set(args.excludeCardIds);
-    const out: number[][] = [];
-    for (const row of await bestRows(ctx, base._id, BASE_BORDER_ROWS)) {
-      if (!row.border || excluded.has(row.cardId)) continue;
-      if (await liveFrontOf(ctx, row)) out.push(row.border);
-    }
-    return out;
+    return referencesFromPrivateScans()
+      ? await scanBorders(ctx, base._id, excluded)
+      : await stockBorders(ctx, base._id, excluded);
   },
 });

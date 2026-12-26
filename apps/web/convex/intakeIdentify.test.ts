@@ -302,22 +302,12 @@ async function world(limits?: { databaseQueries?: number; documentsRead?: number
         .withIndex("by_match", (q) => q.eq("matchId", p.matchId))
         .unique(),
     );
-  /** A live front scan of another card, filed under `checklistId`. */
+  /** NEO-976 — a live front stock photo of another card, and its reference under `checklistId`. */
   async function reference(checklistId: RowId, cardNumber: string, border?: number[]) {
     const cardId = await card(checklistId, cardNumber, { players: [ids.other] });
     await t.run(async (ctx) => {
-      const copyId = await ctx.db.insert("collectionCopies", {
-        ownerId: THEM,
-        homeId: ids.main,
+      const photoId = await ctx.db.insert("catalogCardPhotos", {
         cardId,
-        variantId: checklistId,
-        setId: ids.set,
-        quantity: 1,
-        lastUpdated: 0,
-      });
-      const photoId = await ctx.db.insert("collectionCopyPhotos", {
-        copyId,
-        ownerId: THEM,
         side: "front",
         status: "live",
         since: 0,
@@ -325,14 +315,14 @@ async function world(limits?: { databaseQueries?: number; documentsRead?: number
         contentType: "image/jpeg",
         imageBytes: 100,
         thumbBytes: 10,
+        source: "upload",
+        addedBy: THEM,
       });
-      await ctx.db.insert("matchReferences", {
+      await ctx.db.insert("stockReferences", {
         checklistId,
         cardId,
-        copyId,
         photoId,
-        ownerId: THEM,
-        tier: 1,
+        rank: 2,
         ...(border ? { border } : {}),
       });
     });

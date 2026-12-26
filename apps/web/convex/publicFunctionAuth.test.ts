@@ -6687,19 +6687,21 @@ describe("NEO-939: reference scans are the admins' to see and stop; the rest is 
     await call(t.withIdentity(ADMIN), id);
   });
 
-  // The hooks' tails, the byte readers and the backfill take ids or storage keys: never a client's.
+  // The writer's tails, the byte readers and the operator walks take ids or storage keys: never a client's.
   test.each([
-    ["matchReferences.ts", "followMatchReferenceMoves", "internalMutation"],
-    ["matchReferences.ts", "queueMatchReferenceBorders", "internalMutation"],
-    ["matchReferences.ts", "borderTarget", "internalQuery"],
-    ["matchReferences.ts", "saveBorder", "internalMutation"],
-    ["matchReferences.ts", "backfillMatchReferencesPage", "internalMutation"],
-    ["matchReferences.ts", "verifyMatchReferencesPage", "internalQuery"],
-    ["matchReferences.ts", "verifyMatchReferences", "internalAction"],
+    ["stockReferences.ts", "queueStockReferenceBorders", "internalMutation"],
+    ["stockReferences.ts", "followStockPhotoMoves", "internalMutation"],
+    ["stockReferences.ts", "stockBorderTarget", "internalQuery"],
+    ["stockReferences.ts", "saveStockBorder", "internalMutation"],
+    ["matchReferences.ts", "backfillStockReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "drainMatchReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "verifyStockReferencesPage", "internalQuery"],
+    ["matchReferences.ts", "verifyStockReferences", "internalAction"],
     ["matchReferenceReads.ts", "referencesForCheck", "internalQuery"],
     ["matchReferenceReads.ts", "baseBorders", "internalQuery"],
-    ["matchReferenceActions.ts", "computeMatchReferenceBorders", "internalAction"],
-    ["matchReferenceActions.ts", "backfillMatchReferences", "internalAction"],
+    ["matchReferenceActions.ts", "computeStockReferenceBorders", "internalAction"],
+    ["matchReferenceActions.ts", "backfillStockReferences", "internalAction"],
+    ["matchReferenceActions.ts", "drainMatchReferences", "internalAction"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");
     expect(src).toContain(`export const ${fn} = ${kind}({`);
