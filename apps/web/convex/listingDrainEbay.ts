@@ -97,7 +97,11 @@ import {
   type EbayHold,
   type EbayPackage,
   type EbayTarget,
+  assignEbaySkus,
+  buildEbaySku,
+  EBAY_TITLE_MAX,
 } from "./lib/ebayListing";
+import { copyListingDescription, copyListingTitles } from "./lib/copyListingTitle";
 import {
   bulkCreateOffers,
   bulkCreateOrReplaceInventoryItems,
@@ -134,6 +138,8 @@ import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTa
 export const MAX_EBAY_UPLOADS_PER_VARIANT = 40;
 /** Cards one facts / links / photos read covers. */
 const READ_CHUNK = 100;
+/** Link rows one card may have: a shared listing per bucket, and NEO-979's one per distinct copy. */
+const EBAY_LINKS_PER_CARD = 100;
 const MAX_DETAIL = 160;
 /** eBay's "an offer already exists for this SKU" (Sell Inventory error 25002). */
 const OFFER_EXISTS_ERROR_IDS = new Set([25002]);
@@ -273,6 +279,7 @@ const linkOutValidator = v.object({
   offerId: v.union(v.string(), v.null()),
   listingId: v.union(v.string(), v.null()),
   status: v.union(v.literal("draft"), v.literal("live"), v.literal("ended")),
+  copyId: v.union(v.id("collectionCopies"), v.null()),
   pushed: v.union(
     v.object({
       quantity: v.number(),
@@ -301,7 +308,7 @@ export const ebayLinksForCards = internalQuery({
         .withIndex("by_owner_platform_card_condition", (q) =>
           q.eq("ownerId", args.ownerId).eq("platform", "ebay").eq("cardId", cardId),
         )
-        .take(8);
+        .take(EBAY_LINKS_PER_CARD);
       for (const row of rows) {
         out.push({
           linkId: row._id,
@@ -311,6 +318,7 @@ export const ebayLinksForCards = internalQuery({
           offerId: row.offerId ?? null,
           listingId: row.listingId ?? null,
           status: row.status,
+          copyId: row.copyId ?? null,
           pushed: row.pushed ?? null,
           images: row.images ?? [],
         });
@@ -520,6 +528,8 @@ const linkWriteValidator = v.object({
   cardId: v.id("cardChecklist"),
   conditionCode: ebayConditionCodeValidator,
   sku: v.string(),
+  /** NEO-979: the distinct copy the listing is for; set once, never cleared. */
+  copyId: v.optional(v.id("collectionCopies")),
   /** null clears the stored offer id (a draft offer eBay no longer holds). */
   offerId: v.optional(v.union(v.string(), v.null())),
   listingId: v.optional(v.string()),
@@ -546,7 +556,7 @@ type LinkWrite = typeof linkWriteValidator.type;
 const MAX_PREVIOUS_LISTING_IDS = 5;
 
 /**
- * Upserts link rows (one per owner, eBay, card, bucket). Only the run
+ * Upserts link rows (one per owner, eBay and SKU). Only the run
  * holding the owner's drain lease writes; a run that lost it writes nothing.
  * A field absent on a write keeps the stored value.
  */
@@ -567,12 +577,8 @@ export const recordEbayLinks = internalMutation({
     for (const link of args.links.slice(0, 200)) {
       const existing = await ctx.db
         .query("marketplaceListingLinks")
-        .withIndex("by_owner_platform_card_condition", (q) =>
-          q
-            .eq("ownerId", args.ownerId)
-            .eq("platform", "ebay")
-            .eq("cardId", link.cardId)
-            .eq("conditionCode", link.conditionCode),
+        .withIndex("by_owner_platform_sku", (q) =>
+          q.eq("ownerId", args.ownerId).eq("platform", "ebay").eq("sku", link.sku),
         )
         .unique();
       const previous = existing?.previousListingIds ?? [];
@@ -585,6 +591,7 @@ export const recordEbayLinks = internalMutation({
       const fields = {
         sku: link.sku,
         status: link.status,
+        ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
         ...retired,
         ...(link.listingId !== undefined ? { listingId: link.listingId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
@@ -1082,6 +1089,40 @@ async function syncEbayVariant(
     for (const link of page) links.set(link.sku, link);
   }
 
+  // NEO-979: a listing that stood for the card now belongs to one distinct copy.
+  const photosByCopy = new Map<string, Plan["photos"]>();
+  const readPhotos = async (copyIds: ReadonlyArray<Id<"collectionCopies">>): Promise<void> => {
+    const wanted = [...new Set(copyIds)].filter((id) => !photosByCopy.has(id));
+    for (const id of wanted) photosByCopy.set(id, []);
+    for (let i = 0; i < wanted.length; i += READ_CHUNK) {
+      const page = await ctx.runQuery(internal.listingDrainEbay.ebayCopyPhotos, { ownerId, copyIds: wanted.slice(i, i + READ_CHUNK) });
+      for (const p of page) {
+        photosByCopy.get(p.copyId)?.push({ side: p.side, key: p.key, contentType: p.contentType, imageBytes: p.imageBytes });
+      }
+    }
+  };
+  const unclaimed = fold.targets.filter((t) => {
+    const link = t.copy ? links.get(buildEbaySku(t.cardId, t.conditionCode)) : undefined;
+    return link !== undefined && link.copyId === null && link.status === "live";
+  });
+  await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
+  assignEbaySkus({
+    targets: fold.targets,
+    linkOf: (sku) => links.get(sku) ?? null,
+    photoKeysOf: (copyId) => (photosByCopy.get(copyId) ?? []).map((p) => p.key),
+    copies,
+  });
+  // Recorded before anything is sent, so a sale on it takes that copy whatever happens next.
+  const claims = fold.targets.flatMap((t): LinkWrite[] => {
+    const link = links.get(t.sku);
+    return t.copy && link && link.copyId === null
+      ? [{ cardId: t.cardId, conditionCode: t.conditionCode, sku: t.sku, copyId: t.copy.copyId, status: link.status }]
+      : [];
+  });
+  for (let i = 0; i < claims.length; i += 200) {
+    await ctx.runMutation(internal.listingDrainEbay.recordEbayLinks, { ownerId, leaseToken, links: claims.slice(i, i + 200) });
+  }
+
   const problems: StoredProblem[] = [];
   const addHold = (h: EbayHold) => {
     problems.push({
@@ -1179,20 +1220,23 @@ async function syncEbayVariant(
     const page = await ctx.runQuery(internal.listingDrainEbay.ebayCardFacts, { cardIds: pricedCards.slice(i, i + READ_CHUNK) });
     for (const f of page) facts.set(f.cardId, f);
   }
-  const photosByCopy = new Map<string, Plan["photos"]>();
-  const photoCopies = [...new Set(priced.map((t) => t.photoCopyId as Id<"collectionCopies">))];
-  for (let i = 0; i < photoCopies.length; i += READ_CHUNK) {
-    const page = await ctx.runQuery(internal.listingDrainEbay.ebayCopyPhotos, { ownerId, copyIds: photoCopies.slice(i, i + READ_CHUNK) });
-    for (const p of page) {
-      const list = photosByCopy.get(p.copyId) ?? [];
-      list.push({ side: p.side, key: p.key, contentType: p.contentType, imageBytes: p.imageBytes });
-      photosByCopy.set(p.copyId, list);
-    }
-  }
+  await readPhotos(priced.map((t) => t.photoCopyId as Id<"collectionCopies">));
+
+  // NEO-979: each distinct copy's own title, no two the same.
+  const { titles, shared: sharedTitle } = copyListingTitles({
+    targets: priced,
+    isLive: (t) => links.get(t.sku)?.status === "live",
+    cardOf: (cardId) => facts.get(cardId),
+    max: EBAY_TITLE_MAX,
+  });
 
   // Plan each listing.
   const plans: Plan[] = [];
   for (const t of priced) {
+    if (sharedTitle.has(t.sku)) {
+      addHold({ cardId: t.cardId, reason: "sharedTitle", conditionCode: t.conditionCode });
+      continue;
+    }
     const f = facts.get(t.cardId);
     if (!f) continue; // the card left the catalog under the run
     const photos = (photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? [])
@@ -1225,7 +1269,14 @@ async function syncEbayVariant(
       });
       continue;
     }
-    const said = ebayListingText(f);
+    const said = ebayListingText(
+      t.copy
+        ? {
+            listingTitle: titles.get(t.sku) ?? f.listingTitle,
+            listingDescription: copyListingDescription(f.listingDescription, t.copy),
+          }
+        : f,
+    );
     if (!said.ok) {
       // NEO-535: never cut a title to fit (a cut would chop the print run).
       // The card is held back as NB's own hold, `titleTooLong`, never as an
@@ -1537,6 +1588,7 @@ async function syncEbayVariant(
           cardId: plan.target.cardId,
           conditionCode: plan.target.conditionCode,
           sku: plan.target.sku,
+          ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
           offerId: plan.offerId,
           ...(plan.listingId ? { listingId: plan.listingId } : {}),
           status: plan.listingId && !plan.needsPublish ? "live" : "draft",
@@ -1611,6 +1663,7 @@ async function syncEbayVariant(
       cardId: plan.target.cardId,
       conditionCode: plan.target.conditionCode,
       sku: plan.target.sku,
+      ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
       offerId: null,
       status: "draft",
     });
@@ -1630,6 +1683,7 @@ async function syncEbayVariant(
         cardId: plan.target.cardId,
         conditionCode: plan.target.conditionCode,
         sku: plan.target.sku,
+        ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
         offerId: plan.offerId,
         status: "draft",
         ...(plan.images ? { images: plan.images } : {}),
@@ -1671,6 +1725,7 @@ async function syncEbayVariant(
     cardId: plan.target.cardId,
     conditionCode: plan.target.conditionCode,
     sku: plan.target.sku,
+    ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
     offerId: plan.offerId as string,
     ...(plan.listingId ? { listingId: plan.listingId } : {}),
     ...(plan.retiredListingId ? { retiredListingId: plan.retiredListingId } : {}),

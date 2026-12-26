@@ -65,12 +65,18 @@ await import("./credentials");
 
 vi.mock("./lib/ebayListing", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/ebayListing")>();
+  const read = (sku: string | null | undefined, shape: RegExp) => {
+    const m = typeof sku === "string" ? shape.exec(sku) : null;
+    return m ? { id: m[1], conditionCode: m[2] as "NM" | "EX" | "VG" | "PR" } : null;
+  };
   return {
     ...actual,
     parseEbaySku: (sku: string | null | undefined) => {
-      const m = typeof sku === "string" ? /^NB2-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/.exec(sku) : null;
-      return m ? { cardId: m[1], conditionCode: m[2] as "NM" | "EX" | "VG" | "PR" } : null;
+      const m = read(sku, /^NB[24]-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/);
+      return m ? { cardId: m.id, conditionCode: m.conditionCode } : null;
     },
+    ebaySkuCondition: (sku: string | null | undefined) =>
+      read(sku, /^NB[234]-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/)?.conditionCode ?? null,
   };
 });
 

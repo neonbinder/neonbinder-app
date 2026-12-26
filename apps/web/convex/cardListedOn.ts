@@ -38,7 +38,7 @@ import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 
 /** A card has at most one eBay link per condition bucket (four today). */
-const EBAY_LINKS_PER_CARD = 8;
+const EBAY_LINKS_PER_CARD = 100;
 /** One MySlabs link per raw condition (five) and per graded copy. */
 const MYSLABS_LINKS_PER_CARD = 30;
 /** A card's lines in the collector's boxes and binders; the hard cap is 200, the panel reads the first few. */

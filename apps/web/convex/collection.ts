@@ -81,6 +81,7 @@ import { cardAddedEvents } from "./usageEvents";
 import { noteArrivals } from "./binderFits";
 import { moveSections } from "./collectionBoxSections";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
+import { MAX_LISTING_LABEL_CHARS } from "./lib/copyListingTitle";
 import { ListingGate, type GatedCopy } from "./listingGate";
 import { requireSignedIn } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
@@ -247,6 +248,8 @@ export const copyDetailsFields = {
   acquiredOn: v.optional(v.string()),
   location: v.optional(v.string()),
   notes: v.optional(v.string()),
+  /** NEO-979 — what sets this copy apart, at the end of its own listing title. Buyers see it. */
+  listingLabel: v.optional(v.string()),
   homeId: v.optional(v.id("collectionContainers")),
   /**
    * NEO-359 — a binder pocket (`page * 9 + pocket`) or a box row (0 to 4) in
@@ -282,6 +285,7 @@ export const copyValidator = v.object({
   acquiredOn: v.optional(v.string()),
   location: v.optional(v.string()),
   notes: v.optional(v.string()),
+  listingLabel: v.optional(v.string()),
   /** NEO-359 — where in its home; absent when not placed. */
   slot: v.optional(v.number()),
   /** NEO-359 — present (true) only when on the Up for Trade shelf. */
@@ -415,6 +419,7 @@ export function cleanDetails(raw: DetailsArg, defaultCondition: Condition): Omit
   }
   const location = cleanText(raw.location, MAX_LOCATION_CHARS, "location");
   const notes = cleanText(raw.notes, MAX_NOTES_CHARS, "note");
+  const listingLabel = cleanText(raw.listingLabel?.replace(/\s+/g, " "), MAX_LISTING_LABEL_CHARS, "title add-on");
   if (raw.slot !== undefined && (!Number.isInteger(raw.slot) || raw.slot < 0)) {
     refuse(COLLECTION_ERRORS.invalid, "That pocket or row doesn't exist. Pick one from the page.");
   }
@@ -429,6 +434,7 @@ export function cleanDetails(raw: DetailsArg, defaultCondition: Condition): Omit
     ...(acquiredOn ? { acquiredOn } : {}),
     ...(location ? { location } : {}),
     ...(notes ? { notes } : {}),
+    ...(listingLabel ? { listingLabel } : {}),
     ...(raw.slot !== undefined ? { slot: raw.slot } : {}),
     ...(raw.upForTrade === true ? { upForTrade: true as const } : {}),
   };
@@ -546,6 +552,7 @@ export function foldsInto(row: FoldShape, next: FoldShape): boolean {
     row.acquiredOn === next.acquiredOn &&
     row.location === next.location &&
     row.notes === next.notes &&
+    row.listingLabel === next.listingLabel &&
     row.slot === next.slot &&
     row.upForTrade === next.upForTrade
   );
@@ -563,6 +570,7 @@ export function detailsOf(row: CopyRow): StoredDetails {
     ...(row.acquiredOn ? { acquiredOn: row.acquiredOn } : {}),
     ...(row.location ? { location: row.location } : {}),
     ...(row.notes ? { notes: row.notes } : {}),
+    ...(row.listingLabel ? { listingLabel: row.listingLabel } : {}),
     homeId: row.homeId,
     ...(row.slot !== undefined ? { slot: row.slot } : {}),
     ...(row.upForTrade === true ? { upForTrade: true as const } : {}),

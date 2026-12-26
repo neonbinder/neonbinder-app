@@ -73,12 +73,15 @@ import {
   myslabsSkuOwnerPart,
   myslabsCategoryOf,
   myslabsContentHash,
+  assignMyslabsKeys,
+  MYSLABS_TITLE_MAX,
   myslabsListingText,
   myslabsYearOf,
   type MyslabsHold,
   type MyslabsListingTarget,
   type MyslabsTarget,
 } from "./lib/myslabsListing";
+import { copyListingDescription, copyListingTitles } from "./lib/copyListingTitle";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
@@ -184,6 +187,7 @@ const linkOutValidator = v.object({
   target: myslabsListingTargetValidator,
   sku: v.string(),
   slabId: v.union(v.string(), v.null()),
+  copyId: v.union(v.id("collectionCopies"), v.null()),
   status: statusValidator,
   pushed: v.union(pushedValidator, v.null()),
 });
@@ -207,6 +211,7 @@ export const myslabsLinksForCards = internalQuery({
           target: row.target,
           sku: row.sku,
           slabId: row.slabId ?? null,
+          copyId: row.copyId ?? null,
           status: row.status,
           pushed: row.pushed ?? null,
         });
@@ -249,6 +254,8 @@ const linkWriteValidator = v.object({
   target: myslabsListingTargetValidator,
   sku: v.string(),
   status: statusValidator,
+  /** NEO-979: the distinct copy the slab is for; set once, never cleared. */
+  copyId: v.optional(v.id("collectionCopies")),
   /** The id MySlabs gave the slab. Absent keeps the stored one, except on `posting` (see below). */
   slabId: v.optional(v.string()),
   /** What NB just sent. Absent keeps the stored value. */
@@ -297,6 +304,7 @@ export const recordMyslabsLinks = internalMutation({
       const fields = {
         sku: link.sku,
         status: link.status,
+        ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
         ...remembered,
         ...(link.status === "posting" ? { slabId: undefined } : link.slabId !== undefined ? { slabId: link.slabId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
@@ -313,6 +321,7 @@ export const recordMyslabsLinks = internalMutation({
           target: link.target,
           sku: link.sku,
           status: link.status,
+          ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
           ...(link.slabId !== undefined && link.status !== "posting" ? { slabId: link.slabId } : {}),
           ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
           lastPushedAt: now,
@@ -827,6 +836,8 @@ async function syncMyslabsVariant(
     });
     for (const link of page) links.set(link.sku, link);
   }
+  // NEO-979: a slab that stood for the card now belongs to one distinct copy.
+  assignMyslabsKeys({ skuOwnerPart: await myslabsSkuOwnerPart(ownerId), targets: fold.targets, linkOf: (sku) => links.get(sku) ?? null, copies });
 
   const problems: StoredProblem[] = [];
   const addHold = (h: MyslabsHold) => {
@@ -864,6 +875,25 @@ async function syncMyslabsVariant(
     }
   }
 
+  // NEO-979: each distinct copy's own title, no two the same.
+  const { titles, shared: sharedTitle } = copyListingTitles({
+    targets: fold.ready,
+    isLive: (t) => links.get(t.sku)?.status === "live",
+    cardOf: (cardId) => facts.get(cardId),
+    max: MYSLABS_TITLE_MAX,
+  });
+  // A slab just handed to a copy is recorded as that copy's before anything is
+  // sent, so a sale on it takes that copy whatever happens next.
+  const claims = fold.targets.flatMap((t): LinkWrite[] => {
+    const link = links.get(t.sku);
+    return t.copy && link && link.copyId === null
+      ? [{ cardId: t.cardId, listingKey: t.listingKey, target: t.target, sku: t.sku, status: link.status, copyId: t.copy.copyId }]
+      : [];
+  });
+  for (let i = 0; i < claims.length; i += 200) {
+    await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, { ownerId, leaseToken, links: claims.slice(i, i + 200) });
+  }
+
   // Plan each listing.
   const plans: Plan[] = [];
   for (const t of fold.ready) {
@@ -882,7 +912,17 @@ async function syncMyslabsVariant(
       addHold({ cardId: t.cardId, reason: "missingAspect", listingKey: t.listingKey, detail: "Year" });
       continue;
     }
-    const said = myslabsListingText(f, t.target.kind === "graded" ? { grader: t.target.grader, grade: t.target.grade } : undefined);
+    if (sharedTitle.has(t.sku)) {
+      addHold({ cardId: t.cardId, reason: "sharedTitle", listingKey: t.listingKey });
+      continue;
+    }
+    const text = t.copy
+      ? {
+          listingTitle: titles.get(t.sku) ?? f.listingTitle,
+          listingDescription: copyListingDescription(f.listingDescription, t.copy),
+        }
+      : f;
+    const said = myslabsListingText(text, t.target.kind === "graded" ? { grader: t.target.grader, grade: t.target.grade } : undefined);
     if (!said.ok) {
       // Never cut a title to fit (a cut would chop the print run): NB's own hold.
       console.log(
@@ -1046,6 +1086,7 @@ async function syncMyslabsVariant(
     listingKey: plan.listingKey,
     target: plan.slabTarget,
     sku: plan.target.sku,
+    ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
     status: "live",
     slabId,
     pushed: plan.pushed,
@@ -1120,7 +1161,13 @@ async function syncMyslabsVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
-    const base = { cardId: plan.target.cardId, listingKey: plan.listingKey, target: plan.slabTarget, sku: plan.target.sku };
+    const base = {
+      cardId: plan.target.cardId,
+      listingKey: plan.listingKey,
+      target: plan.slabTarget,
+      sku: plan.target.sku,
+      ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
+    };
     if (plan.adoptFirst) {
       const found = await findSlabByExternalId(ctx, session, plan.target.sku, "for-sale", lookupOptions);
       if (!found.ok) {

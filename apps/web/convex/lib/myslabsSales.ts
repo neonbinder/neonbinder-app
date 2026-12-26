@@ -105,7 +105,7 @@ export function myslabsGradedSaleCondition(grading: { grader: string; grade: str
  */
 export function myslabsSaleConditionOf(sku: ParsedMyslabsSku | null): string {
   if (!sku) return "";
-  if (sku.listingKey.startsWith("R-")) return PROVISIONAL_CONDITION[sku.listingKey.slice(2)] ?? "";
+  if (sku.listingKey.startsWith("R-")) return PROVISIONAL_CONDITION[sku.listingKey.slice(2, 3)] ?? "";
   const m = /^G-([A-Z]+)-(\d{1,2}(?:\.\d{1,2})?)/.exec(sku.listingKey);
   return m ? myslabsGradedSaleCondition({ grader: m[1], grade: m[2] }) : "";
 }

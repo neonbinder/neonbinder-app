@@ -117,6 +117,7 @@ import {
   LISTED_TITLE_MAX,
   nbConditionsOfBucket,
   ordersModifiedSinceFilter,
+  ebaySkuCondition,
   parseEbaySku,
   projectEbayOrder,
   type EbayProjectedOrder,
@@ -148,9 +149,12 @@ import {
   bscListedText,
   bscOrderDisposition,
   chooseCopiesToLower,
+  type SaleDecrement,
   type BscOrder,
 } from "./lib/bscOrders";
 import { parseListingSku } from "./lib/listingSku";
+import { copyPhotoObjectKey } from "./copyPhotos";
+import { chooseUnownedSaleCopies, isDistinctCopy } from "./lib/distinctCopies";
 import { chooseInPersonCopies, IN_PERSON_SALE_STATUS, inPersonDisposition } from "./lib/inPersonSales";
 import { resolveSticker, stickerByToken } from "./lib/saleStickerResolve";
 import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
@@ -1084,6 +1088,62 @@ async function lowerCopies(
 }
 
 /**
+ * The copies one eBay or MySlabs sale takes. Oldest first, except (NEO-979):
+ *
+ * - a listing that belongs to one distinct copy takes that copy, wherever it
+ *   lives now and whatever has been edited on it, and never another one: when
+ *   it is gone the line is oversold;
+ * - a card's listing no copy owns yet, when some matching copies are distinct:
+ *   `chooseUnownedSaleCopies`.
+ */
+async function chooseListingCopies(
+  scope: ApplyScope,
+  input: {
+    card: Doc<"cardChecklist">;
+    ownerCopyId: Id<"collectionCopies"> | undefined;
+    candidates: Doc<"collectionCopies">[];
+    sold: number;
+    /** The photo keys the listing carries, when NB kept them (eBay). */
+    photoKeys?: readonly string[];
+  },
+): Promise<{ candidates: Doc<"collectionCopies">[]; decrements: SaleDecrement[]; shortfall: number }> {
+  const { ctx, ownerId } = scope;
+  if (input.ownerCopyId !== undefined) {
+    const copy = await ctx.db.get(input.ownerCopyId);
+    if (copy === null || copy.ownerId !== ownerId) return { candidates: [], decrements: [], shortfall: input.sold };
+    const by = Math.min(copy.quantity, input.sold);
+    return { candidates: [copy], decrements: [{ copyId: copy._id, by }], shortfall: input.sold - by };
+  }
+  const { candidates } = input;
+  const aged = candidates.map((row) => ({
+    copyId: row._id as string,
+    homeId: row.homeId as string,
+    ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
+    creationTime: row._creationTime,
+    quantity: row.quantity,
+    distinct: isDistinctCopy({
+      graded: row.grading !== undefined,
+      serialNumber: row.serialNumber,
+      printRun: input.card.printRun,
+    }),
+  }));
+  if (!aged.some((c) => c.distinct)) return { candidates, ...chooseCopiesToLower(aged, null, input.sold) };
+  const keys = new Set(input.photoKeys ?? []);
+  const seen = [];
+  for (const copy of aged) {
+    const photos = await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_copy_and_status", (q) =>
+        q.eq("copyId", copy.copyId as Id<"collectionCopies">).eq("status", "live"),
+      )
+      .take(2);
+    const pictured = photos.some((p) => keys.has(copyPhotoObjectKey(p.token, "image", p.contentType)));
+    seen.push({ ...copy, hasPhotos: photos.length > 0, pictured });
+  }
+  return { candidates, ...chooseUnownedSaleCopies(seen, input.sold) };
+}
+
+/**
  * NEO-415 — one eBay sale line. The SKU names the NB card and condition
  * bucket; the exactly-one guard is NB's own link row for that SKU, whose
  * listing id must be the line's eBay item id (the listing NB made, not a
@@ -1098,10 +1158,8 @@ async function applyEbayLine(
   listedHome: (homeId: Id<"collectionContainers">) => Promise<boolean>,
 ): Promise<{ item: SaleItem; lowered: number } | null> {
   const { ctx, ownerId, now } = scope;
-  const sku = parseEbaySku(item.sellerSku);
-  const cardId = sku ? ctx.db.normalizeId("cardChecklist", sku.cardId) : null;
-  const card = cardId ? await ctx.db.get(cardId) : null;
-  if (!sku || !cardId || !card) {
+  const conditionCode = ebaySkuCondition(item.sellerSku);
+  if (conditionCode === null) {
     refuse("unmatched");
     return null;
   }
@@ -1112,6 +1170,14 @@ async function applyEbayLine(
     .withIndex("by_owner_platform_sku", (q) => q.eq("ownerId", ownerId).eq("platform", "ebay").eq("sku", item.sellerSku as string))
     .take(2);
   const link = matches.length === 1 ? matches[0] : null;
+  // The card: the SKU's own, or for a distinct copy's SKU (NEO-979) the link's.
+  const cardSku = parseEbaySku(item.sellerSku);
+  const cardId = cardSku ? ctx.db.normalizeId("cardChecklist", cardSku.cardId) : (link?.cardId ?? null);
+  const card = cardId ? await ctx.db.get(cardId) : null;
+  if (!cardId || !card) {
+    refuse("unmatched");
+    return null;
+  }
   // The line's listing must be this link's: the current one, or one a
   // republish replaced (a late sale on the earlier listing).
   const ownListing =
@@ -1121,7 +1187,7 @@ async function applyEbayLine(
     refuse("linkMismatch", cardId);
     return null;
   }
-  const nbConditions = nbConditionsOfBucket(sku.conditionCode);
+  const nbConditions = nbConditionsOfBucket(conditionCode);
   const lines = await ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
@@ -1133,19 +1199,21 @@ async function applyEbayLine(
     if (!(await listedHome(row.homeId))) continue;
     candidates.push(row);
   }
-  const { decrements, shortfall } = chooseCopiesToLower(
-    candidates.map((row) => ({
-      copyId: row._id,
-      homeId: row.homeId,
-      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-      creationTime: row._creationTime,
-      quantity: row.quantity,
-    })),
-    null,
-    item.quantity,
-  );
+  const chosen = await chooseListingCopies(scope, {
+    card,
+    ownerCopyId: link.copyId,
+    candidates,
+    sold: item.quantity,
+    photoKeys: (link.images ?? []).map((image) => image.photoToken),
+  });
+  const { shortfall } = chosen;
   // Photos kept, as for BSC (see the module comment).
-  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  const taken = await lowerCopies(scope, lines, chosen.candidates, chosen.decrements);
+  if (link.copyId !== undefined && link.pushed !== undefined) {
+    // What is left on eBay, so a line that still has a copy is offered again.
+    const quantity = Math.max(0, link.pushed.quantity - item.quantity);
+    await ctx.db.patch(link._id, { pushed: { ...link.pushed, quantity }, lastUpdated: now });
+  }
   return {
     item: {
       ...item,
@@ -1291,19 +1359,15 @@ async function applyMyslabsLine(
     if (!(await listedHome(row.homeId))) continue;
     candidates.push(row);
   }
-  const { decrements, shortfall } = chooseCopiesToLower(
-    candidates.map((row) => ({
-      copyId: row._id,
-      homeId: row.homeId,
-      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-      creationTime: row._creationTime,
-      quantity: row.quantity,
-    })),
-    null,
-    item.quantity,
-  );
+  const chosen = await chooseListingCopies(scope, {
+    card,
+    ownerCopyId: link.copyId,
+    candidates,
+    sold: item.quantity,
+  });
+  const { shortfall } = chosen;
   // Photos kept, as for BSC (see the module comment).
-  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  const taken = await lowerCopies(scope, lines, chosen.candidates, chosen.decrements);
   if (current) {
     const previous = [link.slabId as string, ...(link.previousSlabIds ?? []).filter((id) => id !== link.slabId)];
     await ctx.db.patch(link._id, {
@@ -1791,13 +1855,13 @@ export function projectEbayOrderForRecord(
   const items: ProjectedOrder["items"] = [];
   let hasNbLine = false;
   for (const line of order.lines) {
-    const sku = parseEbaySku(line.sku);
+    const conditionCode = ebaySkuCondition(line.sku);
     const listed = line.title !== null ? { listed: { title: line.title } } : {};
-    if (sku && line.sku !== null) {
+    if (conditionCode !== null && line.sku !== null) {
       hasNbLine = true;
       items.push({
         platformCardId: line.legacyItemId,
-        condition: sku.conditionCode,
+        condition: conditionCode,
         quantity: line.quantity,
         priceCents: line.unitPriceCents,
         sellerSku: line.sku,
