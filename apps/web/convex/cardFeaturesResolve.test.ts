@@ -23,6 +23,7 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { generateListingDescription } from "./features/generateListing";
 import { listingInputsForStoredCard, titleForStoredCard } from "./storedCardTitle";
 import { teamRowFields } from "./lib/teamRow";
@@ -663,6 +664,45 @@ describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978
 
     const again = await runAll(t, rows.chrome);
     expect(again.reduce((n, p) => n + p.updated, 0)).toBe(0);
+  });
+
+  test("a card it signs and a held card it answers are each queued on every platform the owner lists on; a second run queues nothing", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { autographed: "On Card" } });
+    const links = { platformData: { bsc: { ref: "bsc-1", src: "b0" }, sportlots: { ref: "sl-1", src: "s0" } } };
+    const unsigned = await card(t, rows.chrome, links);
+    const held = await card(t, rows.chrome, { ...links, attributes: ["AU"] });
+    await t.run(async (ctx) => {
+      const ownerId = "collector_neo978_update";
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: NOW, lastUpdated: NOW });
+      }
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: NOW });
+      for (const cardId of [unsigned, held]) {
+        await ctx.db.insert("collectionCopies", {
+          ownerId,
+          cardId,
+          variantId: rows.chrome,
+          setId: rows.setName,
+          homeId,
+          quantity: 1,
+          lastUpdated: NOW,
+        });
+      }
+    });
+    const outbox = () => t.run((ctx) => ctx.db.query("listingOutbox").collect());
+
+    await runAll(t, rows.chrome);
+    await drainScheduled(t);
+
+    const queued = await outbox();
+    expect(queued.map((r) => `${r.cardId} ${r.platform}`).sort()).toEqual(
+      [`${unsigned} bsc`, `${unsigned} ebay`, `${held} bsc`, `${held} ebay`].sort(),
+    );
+
+    await runAll(t, rows.chrome);
+    await drainScheduled(t);
+    expect(await outbox()).toEqual(queued);
   });
 
   test("a row's None never takes a known type off a card, and a mixed insert's format signs nobody", async () => {

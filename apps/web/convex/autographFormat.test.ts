@@ -330,6 +330,45 @@ describe("cascadeAutographFormatPage — the bounded walk", () => {
     expect(again).toMatchObject({ done: true, formatted: 0, skippedOverride: 0 });
   });
 
+  test("NEO-978: a card held for its type is queued on every platform its owner lists on", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t, {
+      features: { autographed: "None", autographFormat: "On Card" },
+    });
+    const held = await seedCard(t, leafId, "1", {
+      attributes: ["AU"],
+      platformData: { bsc: { ref: "bsc-1", src: "b0" } },
+    });
+    await t.run(async (ctx) => {
+      const ownerId = "collector_neo978_format";
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: 1, lastUpdated: 1 });
+      }
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: 1 });
+      await ctx.db.insert("collectionCopies", {
+        ownerId,
+        cardId: held,
+        variantId: leafId,
+        setId: leafId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 1,
+      });
+    });
+
+    await t.mutation(internal.autographFormat.cascadeAutographFormatPage, {
+      selectorOptionId: leafId,
+      format: "On Card",
+    });
+    await drainScheduled(t);
+
+    const rows = await t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    expect(rows.map((r) => [r.cardId, r.platform]).sort()).toEqual([
+      [held, "bsc"],
+      [held, "ebay"],
+    ]);
+  });
+
   test("counts an override instead of filling it", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t, {

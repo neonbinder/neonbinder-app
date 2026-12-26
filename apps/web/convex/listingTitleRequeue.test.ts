@@ -92,6 +92,43 @@ describe("a card whose autograph hold ends is queued everywhere (NEO-978)", () =
     expect(await platforms(s)).toEqual(["bsc", "ebay"]);
   });
 
+  test("a card held by more than a page of copies is queued on every platform by the chain's later page", async () => {
+    vi.useFakeTimers();
+    const s = await setup();
+    // Binder copies from owners who list nowhere fill the first page.
+    await s.t.run(async (ctx) => {
+      const card = (await ctx.db.get(s.fx.gooden1))!;
+      for (let i = 0; i < RETITLE_COPY_PAGE; i++) {
+        const ownerId = `collector_bulk_${i}`;
+        const homeId = await ctx.db.insert("collectionContainers", {
+          ownerId,
+          kind: "binder",
+          name: "Binder",
+          lastUpdated: NOW,
+        });
+        await ctx.db.insert("collectionCopies", {
+          ownerId,
+          cardId: s.fx.gooden1,
+          variantId: card.selectorOptionId,
+          setId: s.fx.setId,
+          homeId,
+          quantity: 1,
+          lastUpdated: NOW,
+        });
+      }
+    });
+    await signedNoType(s);
+
+    await s.admin.mutation(api.selectorOptions.setCardFeature, {
+      cardChecklistId: s.fx.gooden1,
+      key: "autographed",
+      value: "On Card",
+    });
+    expect(await outbox(s)).toEqual([]);
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+  });
+
   test("a chip edit that leaves the type unanswered queues nothing", async () => {
     const s = await setup();
     await signedNoType(s);

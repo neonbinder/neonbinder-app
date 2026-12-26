@@ -12,12 +12,27 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { titleForStoredCard } from "./storedCardTitle";
+import { captionWordsForStoredCard, listingInputsForStoredCard, newStoredCardReadCache, titleForStoredCard } from "./storedCardTitle";
+import { stickerCaptionFor } from "./lib/stickerCaption";
+import { teamRowFields } from "./lib/teamRow";
 import { CONFIRM_TOKEN, ENV_FLAG } from "./backfillAutographChips";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
+
+/** A card whose description refresh throws, to fail the page holding it. */
+const failing = vi.hoisted(() => ({ cardId: null as string | null }));
+vi.mock("./cardDescriptionRefresh", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./cardDescriptionRefresh")>();
+  return {
+    ...actual,
+    refreshedListingDescription: async (...args: Parameters<typeof actual.refreshedListingDescription>) => {
+      if (args[1]._id === failing.cardId) throw new Error("page blew up");
+      return actual.refreshedListingDescription(...args);
+    },
+  };
+});
 
 type T = ReturnType<typeof convexTest>;
 type Card = Doc<"cardChecklist">;
@@ -29,6 +44,7 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => {
+  failing.cardId = null;
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -199,5 +215,67 @@ describe("backfillAutographChips", () => {
     expect(rest.isDone).toBe(true);
     expect(first.counts.changed + rest.counts.changed).toBe(4);
     expect((await t.action(internal.backfillAutographChips.run, {})).counts.changed).toBe(0);
+  });
+
+  test("an armed run leaves captions, typed or generated, and a typed description as they are", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const builderCaption = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(fx.ids.generated))!;
+      const cache = newStoredCardReadCache();
+      const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+      const caption = stickerCaptionFor(inputs, await captionWordsForStoredCard(ctx, card, cache));
+      await ctx.db.patch(card._id, { stickerCaption: caption });
+      await ctx.db.patch(fx.ids.otherSet, { stickerCaption: "My sticker", listingDescription: "My description" });
+      return caption;
+    });
+    expect(builderCaption).toBeTruthy();
+
+    await t.action(internal.backfillAutographChips.run, ARMED);
+
+    expect(await get(t, fx.ids.generated)).toMatchObject({ attributes: ["RC", "AU"], stickerCaption: builderCaption });
+    expect(await get(t, fx.ids.otherSet)).toMatchObject({
+      attributes: ["AU"],
+      stickerCaption: "My sticker",
+      listingDescription: "My description",
+    });
+  });
+
+  test("a corrected team stays on the card and in its rebuilt title", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const teamId = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(fx.ids.generated))!;
+      const id = await ctx.db.insert("teams", {
+        ...teamRowFields({ location: "New York", name: "Yankees" }),
+        sportId: card.sportId,
+        lastUpdated: 1,
+      });
+      await ctx.db.patch(card._id, { teamOnCardIds: [id] });
+      const { title } = await titleForStoredCard(ctx, (await ctx.db.get(card._id))!);
+      await ctx.db.patch(card._id, { listingTitle: title });
+      return id;
+    });
+
+    await t.action(internal.backfillAutographChips.run, ARMED);
+
+    const after = await get(t, fx.ids.generated);
+    expect(after.teamOnCardIds).toEqual([teamId]);
+    expect(after.listingTitle).toContain("Yankees");
+    expect(after.listingTitle).toContain("AUTO");
+  });
+
+  test("a later page that throws reports the saved pages and the cursor to resume from", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    failing.cardId = fx.ids.typedAuto; // third card: on the second page of two
+
+    const result = await t.action(internal.backfillAutographChips.run, { ...ARMED, numItems: 2 });
+
+    expect(result).toMatchObject({ isDone: false, pages: 1, counts: { scanned: 2, changed: 2 } });
+    expect(result.message).toContain("page blew up");
+    failing.cardId = null;
+    const rest = await t.action(internal.backfillAutographChips.run, { ...ARMED, cursor: result.continueCursor });
+    expect(rest).toMatchObject({ isDone: true, counts: { changed: 2 } });
   });
 });
