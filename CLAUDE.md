@@ -773,25 +773,23 @@ Agent memory lives at the **repo root** `.claude/agent-memory/<agent>/` and nowh
 
 ### Cloud project threads (NEO-383)
 
-A claude.ai cloud thread starts Claude Code in the parent of the checkout (`/home/user`, with this repo at `/home/user/neonbinder`), and Claude Code discovers agents and skills only from the launch directory's `.claude/`. Left alone, a cloud thread gets this file but none of the agents or skills, and quietly does the audit round itself.
-
-The cloud environment's setup script does **not** run before the session: it runs alongside it, after the repos are cloned and after Claude Code has already read its agents (measured 2026-10-29: session start 13:20:34, links made 13:21:01). What still works is the user-level skills folder, `~/.claude/skills/`, which Claude Code watches, so a skill linked there mid-session loads at once. A link to `/home/user/.claude/skills` does not, because that folder did not exist when the session started. So the setup script links each skill into `~/.claude/skills/`:
+A claude.ai cloud thread can start Claude Code in the parent of the checkout (`/home/user`, with this repo at `/home/user/neonbinder-app`), and Claude Code discovers agents and skills only from the launch directory's `.claude/`. Left alone, such a thread gets none of the agents or skills, and quietly does the audit round itself. So the cloud environment's setup script links them into `/home/user/.claude/`:
 
 ```bash
-mkdir -p "$HOME/.claude/skills"
-for d in /home/user/neonbinder/.claude/skills/*/; do
-  ln -sfn "${d%/}" "$HOME/.claude/skills/$(basename "$d")"
-done
+mkdir -p /home/user/.claude
+ln -sfn /home/user/neonbinder-app/.claude/agents       /home/user/.claude/agents
+ln -sfn /home/user/neonbinder-app/.claude/skills       /home/user/.claude/skills
+ln -sfn /home/user/neonbinder-app/.claude/agent-memory /home/user/.claude/agent-memory
 ```
 
-**Agents cannot be loaded into a cloud thread at all.** They are read once, at session start, before the setup script has run, and a resumed session does not re-read them. In a cloud thread every agent in `.claude/agents/` runs through the fallback below.
+The path must be the folder the repo is cloned to: links to the old `/home/user/neonbinder` resolve to nothing, with no error. Checked 2026-12-26: with these links in place, Claude Code launched from `/home/user` loads every agent and skill. In a session already running when the links were corrected, the agents were missing at first and available on a later turn.
 
 Rules for a cloud thread:
 
-1. **Check the skills at the start.** If `pr-close` is not among your skills, follow the loop above yourself; the skills load at once.
-2. **Run each agent as a `general-purpose` agent briefed with its file.** Tell it to read `.claude/agents/<name>.md` and follow it as its instructions, including its model and effort if your Agent tool takes them, and its memory under `.claude/agent-memory/<name>/`. Never fold an audit into your own turn; the point of the auditors is a read that is not anchored on yours.
-3. **Name what ran in the PR body**: which agent files were run this way, and what each found.
-4. Agent memory the stand-in writes goes to this checkout's `.claude/agent-memory/<name>/`; ship it in the PR like any other change.
+1. **Check the agents and skills at the start.** If `test-coverage-auditor` is not among your agents or `pr-close` not among your skills, run the commands above yourself, then check again on your next turn.
+2. **Use the agents by name. If one is still missing, run it as a `general-purpose` agent briefed with its file.** Tell the stand-in to read `.claude/agents/<name>.md` and follow it as its instructions, including its model and effort if your Agent tool takes them, and its memory under `.claude/agent-memory/<name>/`. Never fold an audit into your own turn; the point of the auditors is a read that is not anchored on yours.
+3. **Name what ran in the PR body**: which agents ran, which of them as stand-ins, and what each found.
+4. Agent memory an agent or stand-in writes goes to this checkout's `.claude/agent-memory/<name>/`; ship it in the PR like any other change.
 5. **Run the specs against dev before the first push (NEO-385, NEO-390).** CI is not the first check, from a cloud thread either. Cloud threads stay on shared dev, not a per-worktree deployment. Follow **Cloud threads and seller specs: shared dev**: merge main, push the branch to dev with `npx convex dev --once` if dev is behind, then run each new or changed spec against a spare-port Vite on dev. Do the same before every re-push. The cloud environment carries the dev values Playwright reads (`VITE_CONVEX_URL`, `CONVEX_DEPLOYMENT`, `CLERK_SECRET_KEY`, `VITE_CLERK_PUBLISHABLE_KEY`, `TESTING_ENDPOINT_SECRET`, `VERCEL_AUTOMATION_BYPASS_SECRET`) and allows `*.convex.cloud`, Clerk and `*.vercel.app`, and Chromium is preinstalled, so a signed-in spec runs against dev as it stands (verified 2026-10-29). Pushing functions to dev, `function-spec` and the seed reset also need a dev `CONVEX_DEPLOY_KEY`, the `api.convex.dev` host (the CLI resolves a deploy key there) and `NODE_USE_ENV_PROXY=1` on those CLI commands only (Node's fetch ignores the proxy without it; set environment-wide it has crashed Vite with ECONNRESET, so never export it for Vite). The key must be a **dev**-deployment key: `convex dev --once` pushes to whatever deployment the key names, prod included, so check it before every push without printing it (`case "$CONVEX_DEPLOY_KEY" in dev:*) ;; *) echo "refusing: not a dev key" >&2; exit 1;; esac`). If any is missing, run what you can against dev as it stands, say in the thread which step could not run and which setting is missing, and do not push to find out. Pass those values, and `CONVEX_DEPLOY_KEY`, only through the environment of the command that needs them; never echo, print or `env`-dump them, and never write them into a file, commit, PR body, log or thread message (this repo is public). Before NEO-385, threads fixed specs by trial and error in CI: 65 failures in one week passed only on the next push after a spec edit.
 6. **Never "Re-run failed jobs" on E2E.** It skips the seed, so fresh-only and sole-writer specs fail by design (28 false reds in the week NEO-385 measured). Re-run the whole workflow, or push.
 
