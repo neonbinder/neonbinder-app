@@ -89,3 +89,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Nested t.run deadlocks](reference_convex_test_nested_t_run_deadlocks.md) — helper calling t.run inside t.run hangs; looks like load timeouts plus stray errors after
 - [Seed stored counts before asserting them](reference_seed_stored_counts_or_the_recount_hides_a_dropped_change.md) — absent count/tally is recounted from rows, hiding a dropped CountChange
 - [Card panel test on the demo store](reference_card_panel_test_on_the_demo_store.md) — real fixture card id, listing needs capability + stubListing, inventory side for box homes
+- [convex-test ids fail id-shape regexes](reference_convex_test_ids_fail_real_id_shape_regexes.md) — table name has capitals, so `[0-9a-z]{31,37}` parsers return null; compare built strings

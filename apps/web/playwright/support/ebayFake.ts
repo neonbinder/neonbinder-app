@@ -151,7 +151,14 @@ export type EbayOrderLine =
    * change is deployed, a spec that re-posts title lines passes fixed ids here.
    */
   | { title: string; quantity: number; priceCents?: number; listingId?: string }
-  | { listedCardNumber: string; quantity: number; priceCents?: number };
+  | { listedCardNumber: string; quantity: number; priceCents?: number }
+  /**
+   * NEO-979: one listing named by its own SKU, for a card with two live listings (two copies of a 1/1, each its
+   * own), which `listedCardNumber` refuses. Only a card's own listing can be named so, `NB2-<card id>-<EX...>`:
+   * the card id is `detail=` in the address bar while its panel is open; a copy's id is on no screen. The fake
+   * fills the live listing's item id and, with no `priceCents`, its asking price.
+   */
+  | { sku: string; quantity: number; priceCents?: number };
 
 /** What `EbayFake.item` reads back of one listed card's eBay item (NEO-773). */
 export interface EbayItemRead {
