@@ -57,9 +57,9 @@ export function comparePicturedFirst(a: PicturedCopy, b: PicturedCopy): number {
  *     or the listing would keep that copy's photos beside its own listing;
  *   - only distinct copies remain and it is out there: the copy it pictures.
  *     A live listing whose stored pictures are none of theirs is nobody's: it
- *     comes down and each lists by itself. Unless one distinct copy is left
- *     and the listing offers one: it is that copy's (a retaken or removed
- *     photo), and is revised or left up.
+ *     comes down and each lists by itself. Unless one distinct copy is left,
+ *     the listing offers one, and its photos were not another copy's: it is
+ *     that copy's (a retaken or removed photo), and is revised or left up.
  *
  * A copy with a live listing of its own is never handed a second one: leave it
  * out of `distinct`. With none left the card's listing comes down.
@@ -79,12 +79,17 @@ export function keeperOfCardListing(input: {
   onlyPictured?: boolean;
   /** How many the listing was last sent offering. */
   pushedQuantity?: number;
+  /** The copy whose photos the listing carries, when NB knows. */
+  photoCopyId?: string | null;
 }): { copyId: string | null; sharedMoves: boolean } {
   if (input.ownerCopyId !== null) return { copyId: input.ownerCopyId, sharedMoves: true };
   const stays = { copyId: null, sharedMoves: false };
   if (!input.out || (input.hasShared && input.sharedHasPhotos)) return stays;
   const pictured = input.distinct.find((c) => input.isPictured?.(c.copyId));
-  const loneCopy = input.distinct.length === 1 && input.pushedQuantity === 1;
+  const loneCopy =
+    input.distinct.length === 1 &&
+    input.pushedQuantity === 1 &&
+    (!input.photoCopyId || input.photoCopyId === input.distinct[0].copyId);
   if (!pictured && !input.hasShared && input.onlyPictured && !loneCopy) return stays;
   const keeper = pictured ?? [...input.distinct].sort(comparePicturedFirst)[0];
   // A copy with no photo is not pictured, so it takes nothing from ordinary copies.

@@ -144,6 +144,11 @@ export function copyPhotoObjectKey(token: string, size: Size, contentType: Photo
   return `copy-photos/${token}/${size}.${contentType === "image/webp" ? "webp" : "jpg"}`;
 }
 
+/** The photo token a `copyPhotoObjectKey` was made from, or null for another key. */
+export function copyPhotoTokenOf(key: string): string | null {
+  return /^copy-photos\/([^/]+)\/(?:image|thumb)\.(?:jpg|webp)$/.exec(key)?.[1] ?? null;
+}
+
 /** 128 random bits as hex. */
 function newToken(): string {
   const bytes = new Uint8Array(16);

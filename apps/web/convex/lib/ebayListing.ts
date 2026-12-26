@@ -343,6 +343,8 @@ export interface EbaySkuLink {
   copyId: string | null;
   images: ReadonlyArray<{ photoToken: string }>;
   pushed?: { quantity: number } | null;
+  /** The copy whose photos the listing carries, when NB knows. */
+  photoCopyId?: string | null;
 }
 
 /**
@@ -379,6 +381,7 @@ export function assignEbaySkus(input: {
       out: link.status !== "ended",
       onlyPictured: link.status === "live" && link.images.length > 0,
       pushedQuantity: link.pushed?.quantity,
+      photoCopyId: link.photoCopyId,
       hasShared: shared !== undefined,
       sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
       distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),

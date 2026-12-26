@@ -7335,6 +7335,13 @@ export default defineSchema({
      * listing still routes to this card (`listingSales.applyEbayLine`).
      */
     previousListingIds: v.optional(v.array(v.string())),
+    /**
+     * NEO-979 — the copy whose photos the listing was last sent, so a listing
+     * of ordinary copies is never handed to a copy it does not show
+     * (`distinctCopies.keeperOfCardListing`). Absent on a row last pushed
+     * before NB recorded it.
+     */
+    photoCopyId: v.optional(v.id("collectionCopies")),
     status: v.union(v.literal("draft"), v.literal("live"), v.literal("ended")),
     pushed: v.optional(
       v.object({

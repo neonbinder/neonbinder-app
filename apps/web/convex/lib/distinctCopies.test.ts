@@ -104,6 +104,14 @@ describe("keeperOfCardListing", () => {
         .copyId,
     ).toBe("a");
   });
+  test("one copy behind a listing of one takes it unpictured, unless the listing was sent another's photos", () => {
+    const lone = { ...base, onlyPictured: true, isPictured: () => false, pushedQuantity: 1 };
+    expect(keeperOfCardListing(lone).copyId).toBe("a");
+    expect(keeperOfCardListing({ ...lone, photoCopyId: "a" }).copyId).toBe("a");
+    expect(keeperOfCardListing({ ...lone, photoCopyId: "gone" }).copyId).toBeNull();
+    expect(keeperOfCardListing({ ...lone, pushedQuantity: 2 }).copyId).toBeNull();
+    expect(keeperOfCardListing({ ...lone, distinct: [copy("a"), copy("b")] }).copyId).toBeNull();
+  });
   test("with no distinct copy at all, nobody takes it", () => {
     expect(keeperOfCardListing({ ...base, distinct: [] })).toEqual({ copyId: null, sharedMoves: false });
   });

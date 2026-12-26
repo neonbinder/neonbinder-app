@@ -52,7 +52,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ebayConditionCodeValidator } from "./schema";
-import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
+import { copyPhotoObjectKey, copyPhotoTokenOf, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import { commonPriceCentsOf } from "./listingGate";
 import { parallelsNameThemselvesApplies, titleChainFacts } from "./listingShortName";
 import { teamFullName } from "../lib/teams/team-name";
@@ -287,6 +287,7 @@ const linkOutValidator = v.object({
   listingId: v.union(v.string(), v.null()),
   status: v.union(v.literal("draft"), v.literal("live"), v.literal("ended")),
   copyId: v.union(v.id("collectionCopies"), v.null()),
+  photoCopyId: v.union(v.id("collectionCopies"), v.null()),
   pushed: v.union(
     v.object({
       quantity: v.number(),
@@ -313,6 +314,7 @@ function linkOutOf(row: Doc<"marketplaceListingLinks">): LinkOut {
     listingId: row.listingId ?? null,
     status: row.status,
     copyId: row.copyId ?? null,
+    photoCopyId: row.photoCopyId ?? null,
     pushed: row.pushed ?? null,
     images: row.images ?? [],
   };
@@ -645,6 +647,27 @@ export const ebayCopyPhotos = internalQuery({
   },
 });
 
+/**
+ * NEO-979 — whose photo each of these tokens is, for a link last pushed before
+ * it recorded that (`photoCopyId`). Any status: a replaced or detached row
+ * still says which copy it was. A token with no row left says nothing.
+ */
+export const ebayPhotoOwners = internalQuery({
+  args: { ownerId: v.string(), tokens: v.array(v.string()) },
+  returns: v.array(v.object({ token: v.string(), copyId: v.id("collectionCopies") })),
+  handler: async (ctx, args) => {
+    const out: Array<{ token: string; copyId: Id<"collectionCopies"> }> = [];
+    for (const token of args.tokens.slice(0, READ_CHUNK)) {
+      const photo = await ctx.db
+        .query("collectionCopyPhotos")
+        .withIndex("by_token", (q) => q.eq("token", token))
+        .first();
+      if (photo && photo.ownerId === args.ownerId) out.push({ token, copyId: photo.copyId });
+    }
+    return out;
+  },
+});
+
 // ── Writes ─────────────────────────────────────────────────────────────────
 
 const linkWriteValidator = v.object({
@@ -653,6 +676,8 @@ const linkWriteValidator = v.object({
   sku: v.string(),
   /** NEO-979: the distinct copy the listing is for; set once, never cleared. */
   copyId: v.optional(v.id("collectionCopies")),
+  /** NEO-979: the copy whose photos were sent. */
+  photoCopyId: v.optional(v.id("collectionCopies")),
   /** null clears the stored offer id (a draft offer eBay no longer holds). */
   offerId: v.optional(v.union(v.string(), v.null())),
   listingId: v.optional(v.string()),
@@ -719,6 +744,7 @@ export const recordEbayLinks = internalMutation({
         conditionCode: link.conditionCode,
         ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
         ...retired,
+        ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
         ...(link.listingId !== undefined ? { listingId: link.listingId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
         ...(link.images !== undefined ? { images: link.images } : {}),
@@ -1258,6 +1284,21 @@ async function syncEbayVariant(
     return link !== undefined && link.copyId === null && link.status !== "ended";
   });
   await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
+  // A link that did not record whose photos it carries: the stored pictures' rows say.
+  const unnamed = unclaimed.flatMap((t) => {
+    const link = links.get(buildEbaySku(t.cardId, t.conditionCode)) as LinkOut;
+    if (link.photoCopyId !== null || link.pushed?.quantity !== 1) return [];
+    return link.images.flatMap((image) => {
+      const token = copyPhotoTokenOf(image.photoToken);
+      return token === null ? [] : [{ link, token }];
+    });
+  });
+  for (let i = 0; i < unnamed.length; i += READ_CHUNK) {
+    const chunk = unnamed.slice(i, i + READ_CHUNK);
+    const owners = await ctx.runQuery(internal.listingDrainEbay.ebayPhotoOwners, { ownerId, tokens: chunk.map((u) => u.token) });
+    const ownerOf = new Map(owners.map((o) => [o.token, o.copyId]));
+    for (const { link, token } of chunk) link.photoCopyId ??= ownerOf.get(token) ?? null;
+  }
   assignEbaySkus({
     targets: fold.targets,
     linkOf: (sku) => links.get(sku) ?? null,
@@ -1801,7 +1842,7 @@ async function syncEbayVariant(
           offerId: plan.offerId,
           ...(plan.listingId ? { listingId: plan.listingId } : {}),
           status: plan.listingId && !plan.needsPublish ? "live" : "draft",
-          ...(plan.images ? { images: plan.images } : {}),
+          ...picturesOf(plan),
         });
       }
     }
@@ -1895,7 +1936,7 @@ async function syncEbayVariant(
         ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
         offerId: plan.offerId,
         status: "draft",
-        ...(plan.images ? { images: plan.images } : {}),
+        ...picturesOf(plan),
       });
       await flushLinks();
       logRecreate("recreated", r.failure.errorIds ?? []);
@@ -2005,7 +2046,7 @@ async function syncEbayVariant(
     ...(plan.listingId ? { listingId: plan.listingId } : {}),
     ...(plan.retiredListingId ? { retiredListingId: plan.retiredListingId } : {}),
     status: plan.listingId !== null ? "live" : "draft",
-    ...(plan.images ? { images: plan.images } : {}),
+    ...picturesOf(plan),
     pushed: {
       quantity: plan.target.quantity,
       priceCents: plan.target.priceCents as number,
@@ -2117,6 +2158,14 @@ async function syncEbayVariant(
     true,
   );
   return { kind: "ok" };
+}
+
+/** What a link records of the pictures a plan sent (or left as they were). */
+function picturesOf(plan: Plan): Pick<LinkWrite, "images" | "photoCopyId"> {
+  return {
+    ...(plan.images ? { images: plan.images } : {}),
+    ...(plan.target.photoCopyId ? { photoCopyId: plan.target.photoCopyId } : {}),
+  };
 }
 
 /** The inventory item NB sends for one listing (Sell Inventory InventoryItem). */
