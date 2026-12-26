@@ -9,10 +9,10 @@
  *
  * ## What it writes
  *
- * On those cards only: `attributes` gains AU; a title and caption still the
- * builder's own are rebuilt (`refreshGeneratedTitle`); an unedited description
+ * On those cards only: `attributes` gains AU; a title still the
+ * builder's own is rebuilt (`refreshGeneratedTitle`); an unedited description
  * follows (`refreshedListingDescription`); and the card is queued for every
- * platform its owners list on. A title or description somebody typed stays, and
+ * platform its owners list on. A title, caption or description somebody typed stays, and
  * a kept title with no AUTO in it is reported. Teams, players, print runs and
  * `lastUpdated` are never touched.
  *
@@ -109,6 +109,16 @@ type SetCount = typeof setCountValidator.type;
 
 const keptTitleValidator = v.object({ cardId: v.id("cardChecklist"), title: v.string() });
 type KeptTitle = typeof keptTitleValidator.type;
+
+/** What one page reports. */
+type PageReport = {
+  armed: boolean;
+  counts: Counts;
+  sets: SetCount[];
+  keptTitles: KeptTitle[];
+  isDone: boolean;
+  continueCursor: string;
+};
 
 function emptyCounts(): Counts {
   return {
@@ -243,27 +253,20 @@ export const run = internalAction({
         ? Math.max(1, Math.floor(args.maxPages))
         : Number.POSITIVE_INFINITY;
     for (;;) {
-      const page: {
-        armed: boolean;
-        counts: Counts;
-        sets: SetCount[];
-        keptTitles: KeptTitle[];
-        isDone: boolean;
-        continueCursor: string;
-      } | null = await ctx
-        .runMutation(internal.backfillAutographChips.backfillAutographChipsPage, {
+      let page: PageReport;
+      try {
+        page = await ctx.runMutation(internal.backfillAutographChips.backfillAutographChipsPage, {
           cursor,
           // A refused run never hands the token on: the page is a dry run.
           ...(intendsToWrite && !refusedForFlag ? { confirm: CONFIRM_TOKEN } : {}),
           ...(args.numItems !== undefined ? { numItems: args.numItems } : {}),
-        })
-        .catch((error: unknown) => {
-          // The pages before this one are already saved: report them and the cursor to resume from.
-          if (pages === 0) throw error;
-          failure = error instanceof Error ? error.message : String(error);
-          return null;
         });
-      if (page === null) break;
+      } catch (error) {
+        // The pages before this one are already saved: report them and the cursor to resume from.
+        if (pages === 0) throw error;
+        failure = error instanceof Error ? error.message : String(error);
+        break;
+      }
       pages += 1;
       armed = armed || page.armed;
       for (const key of Object.keys(totals) as Array<keyof Counts>) totals[key] += page.counts[key];

@@ -61,9 +61,11 @@ type SelectorRow = Doc<"selectorOptions">;
  * Cards one page reads and patches. One paginated range, then at most one
  * patch per card plus the description's lookups (shared across the page by one
  * cache), plus the walk's node reads (at most `UPDATE_CARDS_WALK` rows) —
- * inside the ~900 operations the house treats as comfortable.
+ * inside the ~900 operations the house treats as comfortable. 50, not 100
+ * (NEO-978): a card the page signs also has its title re-assessed, and that is
+ * CPU time, which a page of long names would run out of first.
  */
-export const UPDATE_CARDS_PAGE = 100;
+export const UPDATE_CARDS_PAGE = 50;
 /**
  * Rows the walk down reads at most (card-holding or not); past it,
  * `walkTruncated`. The run walks the same way, so a row past this cap is

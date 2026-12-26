@@ -106,8 +106,8 @@ export async function rebuildListingText(
  * all resolve. For a write no operator is looking at card by card (Update
  * Cards, the autograph repair); the walk's `rebuildListingText` never asks.
  *
- * Adds the title and its cut facts to `patch`, and the caption when that is the
- * builder's too. The description is `refreshedListingDescription`'s, not this.
+ * Adds the title and its cut facts to `patch`, nothing else: the caption stays
+ * as it is, and the description is `refreshedListingDescription`'s.
  */
 export async function refreshGeneratedTitle(
   ctx: { db: QueryCtx["db"] },
@@ -133,11 +133,6 @@ export async function refreshGeneratedTitle(
   }
   if (!sameTitleCutReason(cut.listingTitleCutReason, before.listingTitleCutReason)) {
     patch.listingTitleCutReason = cut.listingTitleCutReason;
-  }
-  const words = await captionWordsForStoredCard(ctx, next, titles);
-  if (before.stickerCaption === stickerCaptionFor(was.inputs, words)) {
-    const caption = stickerCaptionFor(inputs, words);
-    if (caption && caption !== before.stickerCaption) patch.stickerCaption = caption;
   }
   return { titleChanged: true, handTyped: false };
 }

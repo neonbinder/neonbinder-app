@@ -25545,6 +25545,14 @@ export const commitCardChecklistChunk = internalMutation({
           }
           contentPatch[field] = incoming[field];
         }
+        // NEO-978 — a known autograph type means signed: accepted chips that
+        // don't list AU never unsign a card whose type is known.
+        if (Array.isArray(contentPatch.attributes)) {
+          contentPatch.attributes = withAutographChip(
+            contentPatch.attributes as string[],
+            existing.features?.autographed,
+          );
+        }
         /*
          * NEO-254 — `playerLinks` RIDES WITH `playerIds`; it is never diffed
          * on its own.

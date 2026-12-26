@@ -169,7 +169,7 @@ describe("backfillAutographChips", () => {
     expect((await get(t, fx.ids.typed)).attributes).toEqual(["AU"]);
     for (const id of [fx.ids.whole, fx.ids.noType, fx.ids.plain]) expect(await get(t, id)).toEqual(before.get(id));
 
-    const TEXT = ["attributes", "listingTitle", "listingDescription", "stickerCaption"];
+    const TEXT = ["attributes", "listingTitle", "listingDescription"];
     for (const after of await allCards(t)) {
       const was = before.get(after._id)! as Record<string, unknown>;
       const changed = Object.keys({ ...was, ...after }).filter(
