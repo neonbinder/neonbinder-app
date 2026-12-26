@@ -975,6 +975,8 @@ export const saleItemFromValidator = v.object({
   condition: v.optional(collectionCopyConditionValidator),
   grading: v.optional(collectionCopyGradingValidator),
   serialNumber: v.optional(v.string()),
+  /** NEO-979 — the copy's title add-on, so the seller pulls the right one of two alike. */
+  listingLabel: v.optional(v.string()),
 });
 
 /**
@@ -1580,6 +1582,9 @@ export const myslabsListingTargetValidator = v.union(
  *                  characters; NB never cuts it (a cut would chop the print
  *                  run), so the card waits for a shorter title in the set
  *                  builder. NB's own hold, not a platform refusal
+ *   sharedTitle    (eBay, NEO-979) a distinct copy whose listing title another
+ *                  copy of the card already lists under; the collector says what
+ *                  sets it apart (`collectionCopies.listingLabel`)
  *   graderNotTaken (MySlabs, NEO-749) a graded copy whose grader the
  *                  platform does not take (TAG). NB's hold; a live listing
  *                  is left alone
@@ -1609,6 +1614,7 @@ export const listingProblemReasonValidator = v.union(
   v.literal("setupIncomplete"),
   v.literal("noLeague"),
   v.literal("titleTooLong"),
+  v.literal("sharedTitle"),
   v.literal("graderNotTaken"),
   v.literal("mayBeListed"),
 );
@@ -5816,6 +5822,13 @@ export default defineSchema({
     // Blank is stored as absent, so a blank note never blocks a fold.
     notes: v.optional(v.string()),
     /**
+     * NEO-979 — what sets this copy apart, in the owner's words ("FOX silver
+     * dress"): the end of its own listing title when it lists alone
+     * (`lib/copyListingTitle`). Buyers see it, unlike `notes`. Blank is absent.
+     * Part of the fold key.
+     */
+    listingLabel: v.optional(v.string()),
+    /**
      * NEO-377 — this line has a photo (`collectionCopyPhotos`, front and/or
      * back). Only `true` is stored; none is ABSENT. Kept on the row so the
      * fold rule can see it without a read: a line with photos never folds,
@@ -6539,6 +6552,8 @@ export default defineSchema({
         platformCardId: v.optional(v.string()),
         reason: listingProblemReasonValidator,
         detail: v.optional(v.string()),
+        /** NEO-979 — the copy a `sharedTitle` hold is about (`cardListedOn.sharedTitleCopy`). */
+        copyId: v.optional(v.id("collectionCopies")),
       }),
     ),
     problemsTotal: v.optional(v.number()),
@@ -7229,6 +7244,13 @@ export default defineSchema({
     target: myslabsListingTargetValidator,
     sku: v.string(),
     slabId: v.optional(v.string()),
+    /** NEO-979 — the one distinct copy this slab is for, as `marketplaceListingLinks.copyId`. */
+    copyId: v.optional(v.id("collectionCopies")),
+    /**
+     * NEO-979 — the copy whose photos NB last sent with this slab, so a sale before any copy
+     * owns it takes the pictured one. Absent on a row pushed before it.
+     */
+    photoCopyId: v.optional(v.id("collectionCopies")),
     previousSlabIds: v.optional(v.array(v.string())),
     status: v.union(
       v.literal("posting"),
@@ -7299,12 +7321,27 @@ export default defineSchema({
     offerId: v.optional(v.string()),
     listingId: v.optional(v.string()),
     /**
+     * NEO-979 — the one copy this listing is for: a distinct copy (a 1/1, or
+     * one with a serial number, `lib/distinctCopies`) has a listing of its own,
+     * and a sale on it takes this copy only. Absent on a listing that stands
+     * for every ordinary copy of the card in the bucket. Set once, kept after
+     * the copy is gone.
+     */
+    copyId: v.optional(v.id("collectionCopies")),
+    /**
      * Listing ids this link carried before a republish gave it a new one
      * (eBay ends a withdrawn listing and publishes a new one when stock
      * returns), newest first, at most five. A late sale on an earlier
      * listing still routes to this card (`listingSales.applyEbayLine`).
      */
     previousListingIds: v.optional(v.array(v.string())),
+    /**
+     * NEO-979 — the copy whose photos the listing was last sent, so a listing
+     * of ordinary copies is never handed to a copy it does not show
+     * (`distinctCopies.keeperOfCardListing`). Absent on a row last pushed
+     * before NB recorded it.
+     */
+    photoCopyId: v.optional(v.id("collectionCopies")),
     status: v.union(v.literal("draft"), v.literal("live"), v.literal("ended")),
     pushed: v.optional(
       v.object({
@@ -7330,12 +7367,13 @@ export default defineSchema({
     lastPushedAt: v.optional(v.number()),
     lastUpdated: v.number(),
   })
-    // The drainer's per-card read and upsert (prefix to the card: at most one
-    // row per bucket; all four `.unique()`); the per-user test reset and the
+    // The drainer's per-card read (prefix to the card: one row per bucket, and
+    // NEO-979's one per distinct copy); the per-user test reset and the
     // account-deletion sweep (prefix owner + platform, paged).
     .index("by_owner_platform_card_condition", ["ownerId", "platform", "cardId", "conditionCode"])
     // A sale line's exactly-one guard: the link whose SKU the order names
-    // (all three, `.unique()`), then its `listingId` must equal the line's.
+    // (all three), then its `listingId` must equal the line's. The drainer's
+    // upsert too (`.unique()`).
     .index("by_owner_platform_sku", ["ownerId", "platform", "sku"]),
 
   // ── NEO-496: the set's publisher checklist ───────────────────────────────

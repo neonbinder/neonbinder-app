@@ -3703,6 +3703,12 @@ describe("NEO-415: eBay connection surface", () => {
     ["credentials.ts", "disconnectEbayAndWithdraw", "internalAction"],
     ["credentials.ts", "verifyEbayNotification", "internalAction"],
     ["listingDrainEbay.ts", "recordEbayLinks", "internalMutation"],
+    ["listingDrainEbay.ts", "claimEbayLinkCopies", "internalMutation"],
+    ["listingDrainEbay.ts", "refileEbayLinks", "internalMutation"],
+    ["listingDrainEbay.ts", "ebayLinksForSkus", "internalQuery"],
+    ["listingDrainEbay.ts", "ebayCopyListingsToKeep", "internalQuery"],
+    ["listingDrainEbay.ts", "ebayPhotoOwners", "internalQuery"],
+    ["listingDrainMyslabs.ts", "claimMyslabsLinkCopies", "internalMutation"],
     ["listingDrain.ts", "recordConditionsPushed", "internalMutation"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");
@@ -6082,7 +6088,7 @@ describe("NEO-787: usageEvents.record refuses an anonymous caller before it reco
   });
 });
 
-describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, state only", () => {
+describe("NEO-793: cardListedOn is signed-in, the caller's own rows or NB's catalog, state and title facts only", () => {
   const src = readFileSync(join(__dirname, "cardListedOn.ts"), "utf8");
 
   async function seedCard(t: ReturnType<typeof convexTest>): Promise<Id<"cardChecklist">> {
@@ -6116,13 +6122,63 @@ describe("NEO-793: cardListedOn.forCard is signed-in, the caller's own rows, sta
     });
   });
 
-  test("its public surface is exactly forCard, and it resolves the caller before any read", () => {
-    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual(["forCard"]);
-    const handler = src.indexOf("handler: async (ctx", src.indexOf("export const forCard = "));
-    const body = src.slice(handler);
-    const gateAt = body.indexOf("await requireSignedIn(ctx)");
-    expect(gateAt).toBeGreaterThan(-1);
-    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  test("NEO-979: titleFacts refuses an anonymous caller; a signed-in one gets the three catalog values only", async () => {
+    const t = convexTest(schema, modules);
+    const cardId = await seedCard(t);
+    await expect(t.query(api.cardListedOn.titleFacts, { cardId })).rejects.toThrow(/Not authenticated/);
+    const facts = await t.withIdentity(SIGNED_IN).query(api.cardListedOn.titleFacts, { cardId });
+    expect(Object.keys(facts!).sort()).toEqual(["listingTitle", "sport"]);
+    expect(facts!.sport).toBe("Baseball");
+  });
+
+  test("NEO-979: sharedTitleCopy refuses an anonymous caller and reads only the caller's own sync record", async () => {
+    const t = convexTest(schema, modules);
+    const cardId = await seedCard(t);
+    const args = { cardId, platform: "ebay" as const };
+    const copyId = await t.run(async (ctx) => {
+      const variantId = (await ctx.db.get(cardId))!.selectorOptionId;
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: SIGNED_IN.subject,
+        kind: "box",
+        name: "Box",
+        lastUpdated: 1,
+      } as never);
+      const held = await ctx.db.insert("collectionCopies", {
+        ownerId: SIGNED_IN.subject,
+        cardId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 1,
+      } as never);
+      await ctx.db.insert("marketplaceListingSyncs", {
+        ownerId: SIGNED_IN.subject,
+        variantId,
+        platform: "ebay",
+        status: "idle",
+        problems: [{ cardId, reason: "sharedTitle", copyId: held }],
+        conditionsPushed: [],
+        lastUpdated: 1,
+      } as never);
+      return held;
+    });
+    await expect(t.query(api.cardListedOn.sharedTitleCopy, args)).rejects.toThrow(/Not authenticated/);
+    expect(await t.withIdentity(SIGNED_IN).query(api.cardListedOn.sharedTitleCopy, args)).toBe(copyId);
+    expect(await t.withIdentity({ subject: "someone_else" }).query(api.cardListedOn.sharedTitleCopy, args)).toBeNull();
+  });
+
+  test("its public surface is exactly these three, and each resolves the caller before any read", () => {
+    expect([...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1])).toEqual([
+      "forCard",
+      "titleFacts",
+      "sharedTitleCopy",
+    ]);
+    for (const name of ["forCard", "titleFacts", "sharedTitleCopy"]) {
+      const handler = src.indexOf("handler: async (ctx", src.indexOf(`export const ${name} = `));
+      const body = src.slice(handler);
+      const gateAt = body.indexOf("await requireSignedIn(ctx)");
+      expect(gateAt).toBeGreaterThan(-1);
+      expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    }
   });
 });
 

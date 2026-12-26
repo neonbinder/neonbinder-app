@@ -190,7 +190,7 @@ export const inventoryCardValidator = v.object({
 export function isPlainLine(
   row: Pick<
     CopyRow,
-    "condition" | "grading" | "serialNumber" | "costCents" | "minPriceCents" | "location" | "notes" | "upForTrade"
+    "condition" | "grading" | "serialNumber" | "costCents" | "minPriceCents" | "location" | "notes" | "listingLabel" | "upForTrade"
   >,
   defaultCondition: Condition,
 ): boolean {
@@ -202,6 +202,7 @@ export function isPlainLine(
     row.minPriceCents === undefined &&
     row.location === undefined &&
     row.notes === undefined &&
+    row.listingLabel === undefined &&
     row.upForTrade !== true
   );
 }

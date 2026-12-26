@@ -106,6 +106,8 @@ const pickFromValidator = v.object({
   condition: v.optional(collectionCopyConditionValidator),
   grading: v.optional(collectionCopyGradingValidator),
   serialNumber: v.optional(v.string()),
+  /** NEO-979 — the copy's title add-on, as the sale's apply snapshotted it. */
+  listingLabel: v.optional(v.string()),
 });
 
 const cantFindValidator = v.union(v.literal("unmatched"), v.literal("linkMismatch"));
@@ -277,6 +279,7 @@ async function lineOf(
       ...(entry.condition !== undefined ? { condition: entry.condition } : {}),
       ...(entry.grading !== undefined ? { grading: entry.grading } : {}),
       ...(entry.serialNumber !== undefined ? { serialNumber: entry.serialNumber } : {}),
+      ...(entry.listingLabel !== undefined ? { listingLabel: entry.listingLabel } : {}),
     });
   }
 

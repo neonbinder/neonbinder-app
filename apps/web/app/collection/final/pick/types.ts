@@ -137,6 +137,8 @@ export interface SaleLine {
   condition: string;
   /** This copy's serial, "23/99", when it is numbered. */
   serial?: string;
+  /** NEO-979 — this copy's title add-on ("FOX silver dress"), when it has one. */
+  label?: string;
   grade?: PickGrade;
   order: PickOrder;
   /**

@@ -4136,7 +4136,9 @@ export const seedMyTestSale = mutation({
  * carry a marked detail. Replaced and left alone, and cleared, as the others.
  * `noLeague` (NEO-569) is written on eBay only: no other platform holds a
  * card back for its league, so the others get a note instead. Likewise
- * `graderNotTaken` (NEO-749) and `mayBeListed` (NEO-774) on MySlabs only.
+ * `graderNotTaken` (NEO-749) and `mayBeListed` (NEO-774) on MySlabs only, and
+ * `sharedTitle` (NEO-979) on eBay and MySlabs: BuySportsCards counts copies as
+ * one quantity, so it gets a note.
  *
  * `noShippingService` (NEO-762, only with `held: "rejected"`): the rejected
  * card's `detail` is eBay's no-shipping-service sentence exactly
@@ -4242,17 +4244,23 @@ export const seedMyTestSync = mutation({
       // `graderNotTaken` and `mayBeListed` are MySlabs' holds, as `noLeague` is eBay's.
       const graderHold = args.held === "graderNotTaken" || args.held === "mayBeListed";
       const lostCreateHold = args.held === "mayBeListed";
+      // NEO-979: BuySportsCards never holds a copy for its title.
+      const titleHold = args.held === "sharedTitle";
       const heldElsewhere =
-        ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") || (graderHold && platform !== "myslabs");
+        ((args.held === "noLeague" || args.noShippingService) && platform !== "ebay") ||
+        (graderHold && platform !== "myslabs") ||
+        (titleHold && platform === "bsc");
       if (heldElsewhere) {
         notes.push(
-          lostCreateHold
-            ? "no held set: only MySlabs holds a card back for a lost create"
-            : graderHold
-              ? "no held set: only MySlabs holds a graded card back for its grader"
-              : args.noShippingService
-                ? "no held set: only eBay refuses a card for its shipping service"
-                : "no held set: only eBay holds a card back for its league",
+          titleHold
+            ? "no held set: BuySportsCards counts copies as one quantity"
+            : lostCreateHold
+              ? "no held set: only MySlabs holds a card back for a lost create"
+              : graderHold
+                ? "no held set: only MySlabs holds a graded card back for its grader"
+                : args.noShippingService
+                  ? "no held set: only eBay refuses a card for its shipping service"
+                  : "no held set: only eBay holds a card back for its league",
         );
       }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {

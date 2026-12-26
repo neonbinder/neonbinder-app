@@ -231,6 +231,7 @@ export function toSaleLines(
       quantity: entry.quantity,
       condition: fromCondition(entry),
       ...(entry.serialNumber ? { serial: entry.serialNumber } : {}),
+      ...(entry.listingLabel ? { label: entry.listingLabel } : {}),
       ...(entry.boxId ? { spot: { boxId: entry.boxId, ...(entry.slot !== undefined ? { slot: entry.slot } : {}) } } : {}),
       ...(photo ? { photo } : {}),
       // The shortfall is the line's, said once.
