@@ -323,11 +323,11 @@ test(
     const both = await pressSyncAndFollow(checklist);
     await expect(both.listed(2)).toBeVisible();
     await expectAccessible(page, { label: "Inventory Sync status, both copies of a 1/1 listed" });
-    // Nothing is held any more, so the dashboard's Sync status has no tile for it (R2: the section stands).
+    // Nothing is held any more, so the dashboard's Sync status has no tile for it (the loaded
+    // dashboard is the positive, R2: its Sync status section shows only while something is held back).
     await page.goto("/dashboard");
     await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     const onDashboard = sharedTitleOnDashboard(page, set, EBAY);
-    await expect(onDashboard.region).toBeVisible();
     await expect(onDashboard.tile).toHaveCount(0);
 
     // --- 5. A buyer buys the first copy's listing: that copy leaves, the other stays listed ----------------
