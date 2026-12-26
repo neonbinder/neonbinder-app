@@ -19,7 +19,6 @@ import { internalQuery, type QueryCtx } from "./_generated/server";
 import { copyPhotoObjectKey } from "./copyPhotos";
 import { catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
 import { liveFrontOf, referencesFromPrivateScans, referencesStopped } from "./matchReferences";
-import { STOCK_REFERENCE_RANK } from "./schema";
 import { baseOf } from "./setShapeMove";
 import { liveStockFrontOf } from "./stockReferences";
 
@@ -110,21 +109,19 @@ export const referencesForCheck = internalQuery({
   },
 });
 
-/** The Base's border numbers: the reviewed photos', or the unreviewed ones' when no reviewed one has any. */
+/**
+ * The Base's border numbers, from reviewed and unreviewed photos alike: a card
+ * is compared to the nearest one, so leaving some out makes a Base look unlike it.
+ */
 async function stockBorders(
   ctx: QueryCtx,
   baseId: Id<"selectorOptions">,
   excluded: ReadonlySet<Id<"cardChecklist">>,
 ): Promise<number[][]> {
   const out: number[][] = [];
-  let reviewed = false;
   for (const row of await stockRows(ctx, baseId, BASE_BORDER_ROWS)) {
-    // Reviewed rows come first: once one counts, the rest are not looked at.
-    if (reviewed && row.rank !== STOCK_REFERENCE_RANK.reviewed) break;
     if (!row.border || excluded.has(row.cardId)) continue;
-    if (!(await liveStockFrontOf(ctx, row))) continue;
-    if (row.rank === STOCK_REFERENCE_RANK.reviewed) reviewed = true;
-    out.push(row.border);
+    if (await liveStockFrontOf(ctx, row)) out.push(row.border);
   }
   return out;
 }

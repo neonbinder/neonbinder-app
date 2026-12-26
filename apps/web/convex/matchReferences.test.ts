@@ -386,7 +386,7 @@ describe("what the check reads", () => {
     expect(await borders(s)).toEqual([]);
   });
 
-  test("Base borders are the reviewed photos', and the unreviewed ones' only when no reviewed one has any", async () => {
+  test("Base borders are every measured photo's, reviewed ones first", async () => {
     const s = await setup();
     await stockPhoto(s, s.fx.gooden1);
     await stockPhoto(s, s.fx.strawberry2, { needsReview: true });
@@ -394,7 +394,7 @@ describe("what the check reads", () => {
     // The reviewed photo has no numbers yet, so it is not usable.
     expect(await borders(s)).toEqual([OTHER_BORDER]);
     await setBorder(s, s.fx.gooden1, BORDER);
-    expect(await borders(s)).toEqual([BORDER]);
+    expect(await borders(s)).toEqual([BORDER, OTHER_BORDER]);
     expect(await borders(s, [s.fx.gooden1])).toEqual([OTHER_BORDER]);
     expect(await borders(s, [s.fx.gooden1, s.fx.strawberry2])).toEqual([]);
   });
