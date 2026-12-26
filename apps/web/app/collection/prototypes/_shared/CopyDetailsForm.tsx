@@ -1,4 +1,4 @@
-import { useId, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { Input } from "@/components/primitives/Input";
@@ -102,6 +102,8 @@ export interface CopyDetailsFormProps {
     /** The title this copy would list under; absent until it is known. */
     preview?: { title: string; max: number };
     error?: string;
+    /** `false`: the error line is a note; the field is not marked invalid. */
+    invalid?: false;
   };
 }
 
@@ -158,6 +160,8 @@ export default function CopyDetailsForm({
   const quantityHelpId = useId();
   const homeHelpId = useId();
   const titlePreviewId = useId();
+  /** NEO-979 — the note phrase just tapped, announced until the next keystroke. */
+  const [tappedPhrase, setTappedPhrase] = useState<string | null>(null);
   const set = (patch: Partial<CopyDetails>) => onChange({ ...value, ...patch });
   const condition = value.graded ? undefined : (value.condition ?? defaultCondition);
 
@@ -467,8 +471,12 @@ export default function CopyDetailsForm({
               data-copy-title-add-on=""
               maxLength={titleAddOn.maxLength}
               value={value.listingLabel ?? ""}
-              onChange={(e) => set({ listingLabel: e.target.value || undefined })}
+              onChange={(e) => {
+                setTappedPhrase(null);
+                set({ listingLabel: e.target.value || undefined });
+              }}
               error={titleAddOn.error}
+              aria-invalid={titleAddOn.invalid}
               aria-describedby={titleAddOn.preview ? titlePreviewId : undefined}
             />
             {titleAddOn.suggestions.length > 0 && (
@@ -478,7 +486,10 @@ export default function CopyDetailsForm({
                     key={phrase}
                     type="button"
                     aria-label={`Use ${phrase}`}
-                    onClick={() => set({ listingLabel: phrase })}
+                    onClick={() => {
+                      setTappedPhrase(phrase);
+                      set({ listingLabel: phrase });
+                    }}
                     className="rounded-full border border-control bg-chip px-3 py-1 text-sm text-ink wrap-anywhere hover:bg-chip-strong focus-outline max-sm:min-h-11"
                   >
                     {phrase}
@@ -498,6 +509,16 @@ export default function CopyDetailsForm({
                 </span>
               </p>
             )}
+            {/* What changed under the field, said once; the preview stays quiet. */}
+            <p role="status" className="sr-only">
+              {[
+                tappedPhrase !== null && tappedPhrase === value.listingLabel ? `Title add-on: ${tappedPhrase}` : null,
+                titleAddOn.error,
+              ]
+                .filter(Boolean)
+                .map((said) => (/[.!?]$/.test(said!) ? said : `${said}.`))
+                .join(" ")}
+            </p>
           </div>
         )}
 

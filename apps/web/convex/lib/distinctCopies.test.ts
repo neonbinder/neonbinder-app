@@ -9,6 +9,7 @@ import {
   isDistinctCopy,
   keeperOfCardListing,
   type PicturedCopy,
+  type UnownedSaleCopy,
 } from "./distinctCopies";
 
 const copy = (copyId: string, over: Partial<PicturedCopy> = {}): PicturedCopy => ({
@@ -48,7 +49,7 @@ describe("comparePicturedFirst", () => {
 });
 
 describe("keeperOfCardListing", () => {
-  const base = { ownerCopyId: null, out: true, hasShared: false, distinct: [copy("a")] };
+  const base = { ownerCopyId: null, out: true, hasShared: false, sharedHasPhotos: true, distinct: [copy("a")] };
 
   test("a listing that already belongs to a copy stays with it, and ordinary copies move off it", () => {
     expect(keeperOfCardListing({ ...base, ownerCopyId: "z", hasShared: true })).toEqual({
@@ -61,6 +62,19 @@ describe("keeperOfCardListing", () => {
   });
   test("while ordinary copies remain the card listing stays theirs", () => {
     expect(keeperOfCardListing({ ...base, hasShared: true })).toEqual({ copyId: null, sharedMoves: false });
+  });
+  test("ordinary copies with no photo of their own give the listing to the pictured distinct copy", () => {
+    const distinct = [copy("old", { acquiredOn: "2020-01-01" }), copy("shown", { acquiredOn: "2026-01-01" })];
+    expect(
+      keeperOfCardListing({ ...base, hasShared: true, sharedHasPhotos: false, distinct, isPictured: (id) => id === "shown" }),
+    ).toEqual({ copyId: "shown", sharedMoves: true });
+  });
+  test("with no distinct copy that has a photo, ordinary copies keep it", () => {
+    const distinct = [copy("bare", { hasPhotos: false })];
+    expect(keeperOfCardListing({ ...base, hasShared: true, sharedHasPhotos: false, distinct })).toEqual({
+      copyId: null,
+      sharedMoves: false,
+    });
   });
   test("a listing that is not up is not handed to anybody", () => {
     expect(keeperOfCardListing({ ...base, out: false })).toEqual({ copyId: null, sharedMoves: false });
@@ -83,21 +97,43 @@ describe("keeperOfCardListing", () => {
 });
 
 describe("chooseUnownedSaleCopies", () => {
-  const line = (
-    copyId: string,
-    over: Partial<PicturedCopy & { quantity: number; distinct: boolean; pictured: boolean }> = {},
-  ) => ({ ...copy(copyId), quantity: 1, distinct: false, pictured: false, ...over });
+  const line = (copyId: string, over: Partial<UnownedSaleCopy> = {}): UnownedSaleCopy => ({
+    ...copy(copyId),
+    quantity: 1,
+    distinct: false,
+    pictured: false,
+    hasOwnListing: false,
+    ...over,
+  });
 
-  test("an unpictured distinct copy is never taken while ordinary copies exist", () => {
+  test("ordinary copies are taken before an unpictured distinct copy", () => {
     const out = chooseUnownedSaleCopies(
       [line("serial", { distinct: true, acquiredOn: "2020-01-01" }), line("plain", { acquiredOn: "2026-01-01" })],
       1,
     );
     expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 0 });
   });
-  test("selling more than the ordinary copies hold is short, not taken from a distinct copy", () => {
+  test("a sale of two takes the ordinary copy and then a distinct copy with no listing of its own", () => {
     const out = chooseUnownedSaleCopies([line("serial", { distinct: true }), line("plain")], 3);
-    expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 2 });
+    expect(out).toEqual({
+      decrements: [
+        { copyId: "plain", by: 1 },
+        { copyId: "serial", by: 1 },
+      ],
+      shortfall: 1,
+    });
+  });
+  test("a distinct copy with a listing of its own is never taken", () => {
+    const out = chooseUnownedSaleCopies([line("serial", { distinct: true, hasOwnListing: true }), line("plain")], 2);
+    expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 1 });
+  });
+  test("a listing made for ordinary copies takes no distinct copy, pictured or not", () => {
+    const out = chooseUnownedSaleCopies(
+      [line("serial", { distinct: true, pictured: true }), line("plain")],
+      2,
+      { ordinaryOnly: true },
+    );
+    expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 1 });
   });
   test("the pictured distinct copy comes first", () => {
     const out = chooseUnownedSaleCopies(
@@ -106,14 +142,14 @@ describe("chooseUnownedSaleCopies", () => {
     );
     expect(out.decrements).toEqual([{ copyId: "shown", by: 1 }]);
   });
-  test("with only distinct copies, one is taken even though none was pictured", () => {
+  test("with only distinct copies, the oldest is taken", () => {
     const out = chooseUnownedSaleCopies(
       [line("b", { distinct: true, acquiredOn: "2026-01-01" }), line("a", { distinct: true, acquiredOn: "2020-01-01" })],
       1,
     );
     expect(out.decrements).toEqual([{ copyId: "a", by: 1 }]);
   });
-  test("copies with no stock are ignored, so a spent ordinary line does not protect the distinct one", () => {
+  test("copies with no stock are ignored", () => {
     const out = chooseUnownedSaleCopies([line("plain", { quantity: 0 }), line("serial", { distinct: true })], 1);
     expect(out).toEqual({ decrements: [{ copyId: "serial", by: 1 }], shortfall: 0 });
   });

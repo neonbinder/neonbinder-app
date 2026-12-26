@@ -1405,6 +1405,15 @@ describe("a distinct copy's own listing (NEO-979)", () => {
     expect(fold([young, old]).targets.map((t) => t.copy?.copyId)).toEqual([old.copyId, young.copyId]);
   });
 
+  test("identical copies on one distinct line list one and are reported, per copy", () => {
+    const a = copy({ distinct: true, quantity: 2 });
+    const b = copy({ distinct: true, quantity: 3 });
+    expect(fold([a, b]).holds).toEqual([
+      { cardId: card, reason: "sharedTitle", conditionCode: "NM", copyId: a.copyId },
+      { cardId: card, reason: "sharedTitle", conditionCode: "NM", copyId: b.copyId },
+    ]);
+  });
+
   test("a distinct copy takes the common price as its floor, never under eBay's minimum", () => {
     const d = copy({ distinct: true, minPriceCents: undefined });
     expect(fold([d], 50).targets[0].priceCents).toBe(99);
@@ -1455,6 +1464,26 @@ describe("a distinct copy's own listing (NEO-979)", () => {
     test("an ended NB2 listing is not handed on", () => {
       const a = copy({ distinct: true });
       expect(assign([a], link({ status: "ended" }))).toEqual([[a.copyId, `NB3-${a.copyId}-NM`]]);
+    });
+    test("a draft NB2 listing counts as out: it may be up although NB never recorded the publish", () => {
+      const a = copy({ distinct: true });
+      expect(assign([a], link({ status: "draft" }))).toEqual([[a.copyId, cardSku]]);
+    });
+    test("ordinary copies with no photo leave the listing to the distinct copy and move to NB4", () => {
+      const a = copy({ distinct: true });
+      const p = copy({ hasPhotos: false });
+      expect(assign([a, p], link())).toEqual([["shared", `NB4-${card}-NM`], [a.copyId, cardSku]]);
+    });
+    test("a copy whose own listing is live keeps it, although NB2 names it", () => {
+      const a = copy({ distinct: true });
+      const { targets } = fold([a]);
+      assignEbaySkus({
+        targets,
+        linkOf: (sku) => (sku === cardSku ? link({ status: "ended", copyId: a.copyId }) : link()),
+        photoKeysOf: () => [],
+        copies: [a],
+      });
+      expect(targets.map((t) => t.sku)).toEqual([`NB3-${a.copyId}-NM`]);
     });
     test("an owned NB2 goes back to its owner, and ordinary copies take NB4", () => {
       const a = copy({ distinct: true });

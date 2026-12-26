@@ -28,8 +28,11 @@ export interface CopyTitleWords {
 
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The title this copy lists under on eBay. */
-export function ebayCopyTitle(facts: CardTitleFacts, copy: CopyTitleWords): string {
+/**
+ * The title this copy lists under on eBay. `hasOtherListing`: the card has
+ * another listing for sale beside this copy's, so a serial number goes in.
+ */
+export function ebayCopyTitle(facts: CardTitleFacts, copy: CopyTitleWords, hasOtherListing: boolean): string {
   return copyListingTitle({
     title: facts.listingTitle,
     ...(facts.printRun !== undefined ? { printRun: facts.printRun } : {}),
@@ -39,6 +42,7 @@ export function ebayCopyTitle(facts: CardTitleFacts, copy: CopyTitleWords): stri
       // As the server stores it.
       listingLabel: copy.listingLabel === undefined ? undefined : oneSpaced(copy.listingLabel),
     },
+    hasOtherListing,
     max: EBAY_TITLE_MAX,
   });
 }
@@ -51,6 +55,8 @@ export function ebayCopyTitle(facts: CardTitleFacts, copy: CopyTitleWords): stri
 export function titleAddOnSuggestions(input: {
   facts: CardTitleFacts;
   serialNumber?: string;
+  /** As `ebayCopyTitle`. */
+  hasOtherListing: boolean;
   note: string;
   /** The notes of the card's other copies. */
   otherNotes: readonly string[];
@@ -65,7 +71,11 @@ export function titleAddOnSuggestions(input: {
     seen.add(key);
     if (phrase.length > MAX_LISTING_LABEL_CHARS) continue;
     if (others.some((note) => note.includes(key))) continue;
-    const title = ebayCopyTitle(input.facts, { serialNumber: input.serialNumber, listingLabel: phrase });
+    const title = ebayCopyTitle(
+      input.facts,
+      { serialNumber: input.serialNumber, listingLabel: phrase },
+      input.hasOtherListing,
+    );
     if (title.length > EBAY_TITLE_MAX) continue;
     out.push(phrase);
     if (out.length === MAX_TITLE_SUGGESTIONS) break;
@@ -81,6 +91,8 @@ export interface TitleAddOnView {
   suggestions: string[];
   preview?: { title: string; max: number };
   error?: string;
+  /** `false`: the words are fine to save and the line is a note, not a bad entry. */
+  invalid?: false;
 }
 
 /**
@@ -90,21 +102,32 @@ export interface TitleAddOnView {
 export function titleAddOnView(input: {
   facts: CardTitleFacts | null | undefined;
   copy: CopyTitleWords & { notes: string };
-  /** The card's other copies; `distinct`: it lists by itself, under its own title. */
-  others: ReadonlyArray<CopyTitleWords & { notes: string; distinct: boolean }>;
+  /**
+   * The card's other copies. `listed`: it is for sale (raw, with a condition,
+   * in a listed box). `distinct`: it lists by itself, under its own title.
+   */
+  others: ReadonlyArray<CopyTitleWords & { notes: string; distinct: boolean; listed: boolean }>;
 }): TitleAddOnView {
   const { facts, copy, others } = input;
   if (!facts) return { suggestions: [] };
-  const title = ebayCopyTitle(facts, copy);
-  const taken = others.some((o) => o.distinct && ebayCopyTitle(facts, o).toLowerCase() === title.toLowerCase());
+  const hasOtherListing = others.some((o) => o.listed);
+  const title = ebayCopyTitle(facts, copy, hasOtherListing);
+  const taken = others.some(
+    (o) => o.listed && o.distinct && ebayCopyTitle(facts, o, true).toLowerCase() === title.toLowerCase(),
+  );
   return {
     suggestions: titleAddOnSuggestions({
       facts,
       serialNumber: copy.serialNumber,
+      hasOtherListing,
       note: copy.notes,
       otherNotes: others.map((o) => o.notes),
     }),
     preview: { title, max: EBAY_TITLE_MAX },
-    ...(title.length > EBAY_TITLE_MAX ? { error: TITLE_TOO_LONG } : taken ? { error: TITLE_TAKEN } : {}),
+    ...(title.length > EBAY_TITLE_MAX
+      ? { error: TITLE_TOO_LONG }
+      : taken
+        ? { error: TITLE_TAKEN, invalid: false as const }
+        : {}),
   };
 }

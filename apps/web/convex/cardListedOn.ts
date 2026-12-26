@@ -20,7 +20,8 @@
  *               (`listingOutbox.pushesCounts`: not syncing reads `off`).
  *
  * NEO-979 — `titleFacts` is the panel's other read: what a copy's own listing
- * title is composed from (two documents).
+ * title is composed from (two documents). `sharedTitleCopy` names the copy the
+ * last sync held for its title (the card and one sync record).
  */
 import { v } from "convex/values";
 import { query } from "./_generated/server";
@@ -202,5 +203,30 @@ export const titleFacts = query({
       ...(typeof card.printRun === "number" ? { printRun: card.printRun } : {}),
       ...(sport ? { sport } : {}),
     };
+  },
+});
+
+/**
+ * NEO-979 — the copy the last sync held as `sharedTitle` on this card, so the
+ * panel opens that copy's form. From the caller's own sync record; null when
+ * it names none.
+ */
+export const sharedTitleCopy = query({
+  args: { cardId: v.id("cardChecklist"), platform: v.union(v.literal("ebay"), v.literal("myslabs")) },
+  returns: v.union(v.id("collectionCopies"), v.null()),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const card = await ctx.db.get(args.cardId);
+    if (!card) return null;
+    const record = await ctx.db
+      .query("marketplaceListingSyncs")
+      .withIndex("by_owner_variant_platform", (q) =>
+        q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", args.platform),
+      )
+      .unique();
+    const held = record?.problems.find(
+      (p) => p.reason === "sharedTitle" && p.cardId === args.cardId && p.copyId !== undefined,
+    );
+    return held?.copyId ?? null;
   },
 });

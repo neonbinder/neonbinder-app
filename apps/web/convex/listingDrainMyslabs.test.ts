@@ -1773,6 +1773,24 @@ describe("MySlabs drain: distinct copies list on their own (NEO-979)", () => {
       expect(myslabs.slabs.size).toBe(2);
     });
 
+    test("the slab is recorded as that copy's even when MySlabs refuses the revision, with its push time left", async () => {
+      const { s, v, card } = await cardWith();
+      const older = await addWithPhoto(s, card, nm(s, { acquiredOn: "2025-01-01", listingLabel: "silver" }));
+      await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-01-01", listingLabel: "gold" }));
+      await sync(s, v, card);
+      const before = (await linkFor(s, card, "R-A"))!;
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(before._id, { lastPushedAt: 1234 });
+      });
+      await patchCard(s, card, { printRun: 1 });
+      myslabs.fail(`PUT /slabs/${before.slabId}`, 400, { detail: "no" });
+
+      await sync(s, v, card);
+
+      expect(myslabs.callsTo("PUT")).toHaveLength(1);
+      expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: older.copyId, status: "live", lastPushedAt: 1234 });
+    });
+
     test("and a re-run sends nothing", async () => {
       const { s, v, card } = await upgraded();
       myslabs.calls = [];

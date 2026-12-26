@@ -246,6 +246,7 @@ export function assignMyslabsKeys(input: {
       ownerCopyId: link.copyId,
       out: isOut(link),
       hasShared: shared !== undefined,
+      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
       distinct: own.filter((t) => !isOut(input.linkOf(t.sku))).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
     });
     if (shared && keeper.sharedMoves) rekey(shared, `${cardKey}-S`);
@@ -310,6 +311,8 @@ export interface MyslabsHold {
   detail?: string;
   /** The key held back, when one is known (a held listing keeps its live state). */
   listingKey?: string;
+  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  copyId?: Id<"collectionCopies">;
 }
 
 /**
@@ -398,6 +401,8 @@ export function foldMyslabsTargets(input: {
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (sorted[0].distinct) {
       const { copyId, serialNumber, listingLabel } = sorted[0];
+      // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped.
+      if (count > 1) hold({ cardId, reason: "sharedTitle", listingKey, copyId });
       t.copy = {
         copyId,
         ...(serialNumber !== undefined ? { serialNumber } : {}),

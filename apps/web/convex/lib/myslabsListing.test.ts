@@ -549,6 +549,22 @@ describe("a distinct copy's own slab (NEO-979)", () => {
     ]);
   });
 
+  test("ordinary copies with no photo leave R-A to the distinct copy and list under R-A-S", () => {
+    const d = copy({ distinct: true });
+    const p = copy({ hasPhotos: false });
+    expect(assign([p, d], { status: "live", copyId: null })).toEqual([
+      ["shared", "R-A-S", sku("R-A-S")],
+      [d.copyId, "R-A", sku("R-A")],
+    ]);
+  });
+
+  test("identical copies on one distinct line make one slab and are reported", () => {
+    const d = copy({ distinct: true, quantity: 2 });
+    const { targets, holds } = fold([d]);
+    expect(targets).toHaveLength(1);
+    expect(holds).toEqual([{ cardId: card(1), reason: "sharedTitle", listingKey: `R-A-${d.copyId}`, copyId: d.copyId }]);
+  });
+
   test("the SKU of a distinct copy stays inside MySlabs' cap with a real-length id", () => {
     const long = buildMyslabsSku(OWNER_PART, "k".repeat(37), `R-A-${"j".repeat(37)}`);
     expect(long).not.toBeNull();

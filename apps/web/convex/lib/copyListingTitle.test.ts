@@ -1,14 +1,21 @@
-/** NEO-979 — one distinct copy's own title and description, and no two of a card alike. */
+/** NEO-979 — one distinct copy's own title, and no two of a card alike. */
 import { describe, expect, test } from "vitest";
 import {
   MAX_LISTING_LABEL_CHARS,
-  copyListingDescription,
   copyListingTitle,
   copyListingTitles,
 } from "./copyListingTitle";
 
 const title = (copy: { serialNumber?: string; listingLabel?: string }, over: Record<string, unknown> = {}) =>
-  copyListingTitle({ title: "2021 Topps #1 Gold /50 Baseball", printRun: 50, sport: "Baseball", copy, max: 80, ...over });
+  copyListingTitle({
+    title: "2021 Topps #1 Gold /50 Baseball",
+    printRun: 50,
+    sport: "Baseball",
+    copy,
+    hasOtherListing: true,
+    max: 80,
+    ...over,
+  });
 
 describe("copyListingTitle", () => {
   test("a serial number takes the place of the print run", () => {
@@ -21,15 +28,32 @@ describe("copyListingTitle", () => {
     expect(title({ listingLabel: "silver dress" })).toBe("2021 Topps #1 Gold /50 Baseball silver dress");
   });
   test("a 1/1 reads 1/1 once", () => {
-    expect(copyListingTitle({ title: "Show #5 /1", printRun: 1, copy: { serialNumber: "1/1" }, max: 80 })).toBe(
-      "Show #5 1/1",
-    );
+    expect(
+      copyListingTitle({ title: "Show #5 /1", printRun: 1, copy: { serialNumber: "1/1" }, hasOtherListing: true, max: 80 }),
+    ).toBe("Show #5 1/1");
   });
   test("a copy with neither keeps the card's title exactly", () => {
     expect(title({ serialNumber: "  ", listingLabel: "" })).toBe("2021 Topps #1 Gold /50 Baseball");
   });
   test("a title with no print-run word gets the serial appended", () => {
-    expect(copyListingTitle({ title: "Show #5", copy: { serialNumber: "A7" }, max: 80 })).toBe("Show #5 A7");
+    expect(
+      copyListingTitle({ title: "Show #5", copy: { serialNumber: "7/25" }, hasOtherListing: true, max: 80 }),
+    ).toBe("Show #5 7/25");
+  });
+  test.each(["A7", "ask Bob", "51/50", "0", "12/99"])("a serial that can't be read (%s) is ignored", (serialNumber) => {
+    expect(title({ serialNumber })).toBe("2021 Topps #1 Gold /50 Baseball");
+  });
+  test("characters that don't show are stripped from a serial before it is read", () => {
+    expect(title({ serialNumber: "1\u200b2/\u202e50" })).toBe("2021 Topps #1 Gold 12/50 Baseball");
+  });
+  test("a lone numbered copy keeps the card's title, however long it is", () => {
+    const long = "2021 Topps NNO /50 Baseball";
+    expect(title({ serialNumber: "12/50" }, { title: long, max: 20, hasOtherListing: false })).toBe(long);
+  });
+  test("a lone copy's label still goes at the end, without its serial", () => {
+    expect(title({ serialNumber: "12/50", listingLabel: "silver" }, { hasOtherListing: false })).toBe(
+      "2021 Topps #1 Gold /50 Baseball silver",
+    );
   });
   test("over the limit, the sport at the end goes before anything else", () => {
     const got = title({ listingLabel: "abc" }, { title: "2021 Topps NNO /50 Baseball", max: 30 });
@@ -53,18 +77,6 @@ describe("copyListingTitle", () => {
   });
 });
 
-describe("copyListingDescription", () => {
-  test("the label sits on its own line above the card's description", () => {
-    expect(copyListingDescription("Great card.", { listingLabel: "silver" })).toBe("silver\n\nGreat card.");
-  });
-  test("a copy with no label leaves the description as it is", () => {
-    expect(copyListingDescription("Great card.", { serialNumber: "1/1" })).toBe("Great card.");
-  });
-  test("with no description there is nothing to prefix", () => {
-    expect(copyListingDescription(undefined, { listingLabel: "silver" })).toBeUndefined();
-  });
-});
-
 describe("copyListingTitles", () => {
   const cards = new Map([
     ["c1", { listingTitle: "Show #1 /1", facts: { printRun: 1 } }],
@@ -74,7 +86,13 @@ describe("copyListingTitles", () => {
     targets: Array<{ sku: string; cardId: string; copy?: { serialNumber?: string; listingLabel?: string } }>,
     live: string[] = [],
   ) =>
-    copyListingTitles({ targets, isLive: (t) => live.includes(t.sku), cardOf: (id) => cards.get(id), max: 80 });
+    copyListingTitles({
+      targets,
+      scope: targets,
+      isLive: (t) => live.includes(t.sku),
+      cardOf: (id) => cards.get(id),
+      max: 80,
+    });
 
   test("the first given keeps a shared title and the later copy waits", () => {
     const out = run([
@@ -92,6 +110,24 @@ describe("copyListingTitles", () => {
       ["b"],
     );
     expect([...out.shared]).toEqual(["a"]);
+  });
+  test("two live listings with one title both stay; only a copy not yet listed waits", () => {
+    const out = run(
+      [
+        { sku: "a", cardId: "c1", copy: {} },
+        { sku: "b", cardId: "c1", copy: {} },
+        { sku: "c", cardId: "c1", copy: {} },
+      ],
+      ["a", "b"],
+    );
+    expect([...out.shared]).toEqual(["c"]);
+  });
+  test("a serial is said once the card has another listing, held ones too", () => {
+    const target = { sku: "a", cardId: "c1", copy: { serialNumber: "1/1" } };
+    const titleOf = (scope: Array<{ cardId: string }>) =>
+      copyListingTitles({ targets: [target], scope, isLive: () => false, cardOf: (id) => cards.get(id), max: 80 }).titles.get("a");
+    expect(titleOf([target, { cardId: "c2" }])).toBe("Show #1 /1");
+    expect(titleOf([target, { cardId: "c1" }])).toBe("Show #1 1/1");
   });
   test("titles that differ only in case are the same title", () => {
     const out = run([

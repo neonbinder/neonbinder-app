@@ -3458,6 +3458,14 @@ function useCopyTitleFactsQuery(cardId: CardId | null): CardTitleFacts | null | 
   return useQuery(api.cardListedOn.titleFacts, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/** NEO-979 — the copy a shared title was held on (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
+function useSharedTitleCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined {
+  return useQuery(
+    api.cardListedOn.sharedTitleCopy,
+    cardId ? { cardId: cardId as Id<"cardChecklist">, platform } : "skip",
+  ) as CopyId | null | undefined;
+}
+
 /** NEO-831 — this dealer's sticker caption for one card (`stickerCaptions.forCard`): one card row and one override row, safe to subscribe. */
 function useStickerCaptionQuery(cardId: CardId | null): StickerCaptionView | null | undefined {
   return useQuery(api.stickerCaptions.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
@@ -3574,6 +3582,7 @@ function useConvexListing(): ListingExtension {
       useCardListedOn: useCardListedOnQuery,
       useStickerCaption: useStickerCaptionQuery,
       useCopyTitleFacts: useCopyTitleFactsQuery,
+      useSharedTitleCopy: useSharedTitleCopyQuery,
       setStickerCaption: async (cardId, caption) => {
         try {
           await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });

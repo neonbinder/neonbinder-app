@@ -81,7 +81,7 @@ import { cardAddedEvents } from "./usageEvents";
 import { noteArrivals } from "./binderFits";
 import { moveSections } from "./collectionBoxSections";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
-import { MAX_LISTING_LABEL_CHARS } from "./lib/copyListingTitle";
+import { HIDDEN_CHARS, MAX_LISTING_LABEL_CHARS } from "./lib/copyListingTitle";
 import { ListingGate, type GatedCopy } from "./listingGate";
 import { requireSignedIn } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
@@ -419,7 +419,12 @@ export function cleanDetails(raw: DetailsArg, defaultCondition: Condition): Omit
   }
   const location = cleanText(raw.location, MAX_LOCATION_CHARS, "location");
   const notes = cleanText(raw.notes, MAX_NOTES_CHARS, "note");
-  const listingLabel = cleanText(raw.listingLabel?.replace(/\s+/g, " "), MAX_LISTING_LABEL_CHARS, "title add-on");
+  const oneSpaced = raw.listingLabel?.replace(/\s+/g, " ");
+  // NEO-979: it goes into a listing title, so nothing that doesn't show.
+  if (oneSpaced !== undefined && HIDDEN_CHARS.test(oneSpaced)) {
+    refuse(COLLECTION_ERRORS.invalid, "That title add-on has a hidden character in it. Type it again.");
+  }
+  const listingLabel = cleanText(oneSpaced, MAX_LISTING_LABEL_CHARS, "title add-on");
   if (raw.slot !== undefined && (!Number.isInteger(raw.slot) || raw.slot < 0)) {
     refuse(COLLECTION_ERRORS.invalid, "That pocket or row doesn't exist. Pick one from the page.");
   }
@@ -1578,7 +1583,8 @@ async function moveCounts(
  * a binder takes the first open pocket rather than that line's. An add whose
  * photos follow it is one of a kind (NEO-431), as is a scanned save (NEO-427),
  * but those photos arrive after the add, so the fold rule's photo check
- * (`isOneOfAKind`) can't see them yet.
+ * (`isOneOfAKind`) can't see them yet. NEO-979: a raw copy of a card with a
+ * print run of 1 starts its own line the same way.
  *
  * NEO-464: every add files cards into a home (Main included: it is a binder),
  * so the line it lands on takes `filedAt`, whether the add folds or starts a
@@ -1608,8 +1614,12 @@ export async function addOne(
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
     .take(MAX_LINES_PER_CARD + 1);
+  // NEO-979: a raw copy of a 1/1 is its own item, so it never joins a line.
+  const catalogId = ctx.db.normalizeId("cardChecklist", cardId);
+  const ownLine =
+    keepsOwnLine || (cleaned.grading === undefined && catalogId !== null && (await ctx.db.get(catalogId))?.printRun === 1);
   if (cleaned.slot === undefined && keepsPockets(home)) {
-    cleaned.slot = keepsOwnLine
+    cleaned.slot = ownLine
       ? await firstOpenPocket(ctx, ownerId, home._id)
       : await arrivingPocket(ctx, ownerId, home, lines, { ...cleaned, homeId: home._id });
   }
@@ -1619,7 +1629,7 @@ export async function addOne(
   const added = sideOfContainer(home) === "collection" ? { addedAt: now } : { listedAt: now };
   // A box line folded into drops any `addedAt` an older rule left on it (never a pull).
   const foldAdded = sideOfContainer(home) === "collection" ? added : { ...added, addedAt: undefined };
-  const into = keepsOwnLine ? undefined : await foldTargetOf(ctx, lines, (row) => foldsInto(foldShape(row), next));
+  const into = ownLine ? undefined : await foldTargetOf(ctx, lines, (row) => foldsInto(foldShape(row), next));
   if (into) {
     const quantity = into.quantity + next.quantity;
     if (quantity > MAX_COPY_QUANTITY) {

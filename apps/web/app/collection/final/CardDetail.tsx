@@ -44,6 +44,7 @@ import {
   useCopiesOf,
   useCopyPhotos,
   useCopyTitleFacts,
+  useSharedTitleCopy,
   useDefaultCondition,
   useListing,
   usePhotosOf,
@@ -228,11 +229,18 @@ function heldFix(held: HeldBack | undefined, photos: boolean): "price" | "front"
 }
 
 /**
- * NEO-979 — the for-sale copy a shared title is fixed on: the older copy keeps
- * the title, so the newest one that lists by itself and has no words of its own,
- * else the newest that lists by itself. `copies` are oldest first.
+ * NEO-979 — the for-sale copy a shared title is fixed on: the one the server
+ * held (`heldId`). With none named: the older copy keeps the title, so the
+ * newest one that lists by itself and has no words of its own, else the newest
+ * that lists by itself. `copies` are oldest first.
  */
-function titleHeldCopy(copies: readonly Copy[], distinct: (copy: Copy) => boolean): Copy | undefined {
+function titleHeldCopy(
+  copies: readonly Copy[],
+  distinct: (copy: Copy) => boolean,
+  heldId: CopyId | null,
+): Copy | undefined {
+  const named = heldId === null ? undefined : copies.find((c) => c.id === heldId);
+  if (named) return named;
   const mine = copies.filter((c) => c.homeKind === "box" && distinct(c)).reverse();
   return mine.find((c) => !c.listingLabel) ?? mine[0];
 }
@@ -379,7 +387,13 @@ export default function CardDetail({
     opened: boolean;
   } | null>(null);
   /** The line whose form is open, by its line key (`CopyList`), so it lives through the store's id swap. */
-  const [editing, setEditing] = useState<{ key: string; value: FormValue; trade: boolean } | null>(null);
+  const [editing, setEditing] = useState<{
+    key: string;
+    value: FormValue;
+    trade: boolean;
+    /** NEO-979 — "Title add-on" has been in this form, so it stays. */
+    titleShown?: boolean;
+  } | null>(null);
   /** `editing` as of now, for an upload that finishes long after the Add press that started it. */
   const editingNow = useRef(editing);
   useEffect(() => {
@@ -464,10 +478,16 @@ export default function CardDetail({
    * draws with them).
    */
   const [heldEdit, setHeldEdit] = useState(() => (mode === "view" && !editCopyId ? heldFix(held, !!photosExt) : null));
-  if (heldEdit && copies !== undefined) {
+  // The copy the server held for a shared title; the form waits for the answer.
+  const heldTitleOn =
+    heldEdit === "title" && !card.own && held && held.platform !== "bsc" ? held.platform : null;
+  const heldCopyId = useSharedTitleCopy(heldTitleOn ? card.id : null, heldTitleOn ?? "ebay");
+  if (heldEdit && copies !== undefined && !(heldTitleOn && heldCopyId === undefined)) {
     setHeldEdit(null);
     const forSale =
-      heldEdit === "title" ? titleHeldCopy(copies, listsByItself) : copies.find((c) => c.homeKind === "box");
+      heldEdit === "title"
+        ? titleHeldCopy(copies, listsByItself, heldCopyId ?? null)
+        : copies.find((c) => c.homeKind === "box");
     if (forSale) {
       setEditing({ key: forSale.id, value: toForm(forSale), trade: forSale.upForTrade });
       setRefocus({ key: forSale.id, into: heldEdit });
@@ -495,12 +515,15 @@ export default function CardDetail({
     (editing && listsByItself(editing.value)) || (showAdd && listsByItself(draft)) ? card.id : null,
   );
   /**
-   * NEO-979 — a form's "Title add-on": on a raw copy for sale that lists by
+   * NEO-979 — a form shows "Title add-on" on a raw copy for sale that lists by
    * itself, and wherever words are already set (typed, or on the saved copy).
    */
-  const titleAddOnFor = (value: FormValue, forSale: boolean, copy?: Copy) => {
+  const wantsTitleAddOn = (value: FormValue, forSale: boolean, copy?: Copy) =>
+    !!(value.listingLabel || copy?.listingLabel || (forSale && listsByItself(value)));
+  /** `shown`: the field has been in this draft's form, so it stays and keeps the keyboard. */
+  const titleAddOnFor = (value: FormValue, forSale: boolean, shown: boolean, copy?: Copy) => {
     const distinct = listsByItself(value);
-    if (!(value.listingLabel || copy?.listingLabel || (forSale && distinct))) return undefined;
+    if (!(shown || wantsTitleAddOn(value, forSale, copy))) return undefined;
     return {
       maxLength: MAX_LISTING_LABEL_CHARS,
       ...titleAddOnView({
@@ -513,6 +536,11 @@ export default function CardDetail({
             listingLabel: c.listingLabel,
             notes: c.notes,
             distinct: listsByItself(c),
+            listed:
+              c.homeKind === "box" &&
+              homeById(c.homeId)?.listedOnMarketplaces !== false &&
+              !c.graded &&
+              c.condition !== undefined,
           })),
       }),
     };
@@ -536,7 +564,12 @@ export default function CardDetail({
     hold.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   };
 
-  const addTitleAddOn = showAdd ? titleAddOnFor(draft, homeById(addHome)?.kind === "box") : undefined;
+  /** The draft (by `draftRound`) whose add form has shown "Title add-on". */
+  const [addTitleShown, setAddTitleShown] = useState<number | null>(null);
+  const addTitleAddOn = showAdd
+    ? titleAddOnFor(draft, homeById(addHome)?.kind === "box", addTitleShown === draftRound)
+    : undefined;
+  if (addTitleAddOn && addTitleShown !== draftRound) setAddTitleShown(draftRound);
 
   const resetDraft = () => {
     setDraft(blankForm());
@@ -872,7 +905,13 @@ export default function CardDetail({
             <CopyDetailsForm
               card={card}
               value={editing.value}
-              onChange={(value) => setEditing({ ...editing, value })}
+              onChange={(value) =>
+                setEditing({
+                  ...editing,
+                  value,
+                  titleShown: editing.titleShown || wantsTitleAddOn(editing.value, copy.homeKind === "box", copy),
+                })
+              }
               onSave={(value) => save(copy, value, editing.trade, editing.key)}
               onCancel={() => {
                 setEditing(null);
@@ -887,7 +926,7 @@ export default function CardDetail({
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
               heading={`Edit ${names[i]}`}
               saveLabel="Save copy"
-              titleAddOn={titleAddOnFor(editing.value, copy.homeKind === "box", copy)}
+              titleAddOn={titleAddOnFor(editing.value, copy.homeKind === "box", !!editing.titleShown, copy)}
               extra={
                 <>
                   {unpriced && copy.homeKind === "box" && editing.value.quantity > copy.quantity && (
@@ -1401,7 +1440,7 @@ export function CopyList({
                   }`}
                 >
                   <span className="block text-ink">
-                    <span>{lineWhat(copy)}</span>
+                    <span className="wrap-anywhere">{lineWhat(copy)}</span>
                     <HomeTag copy={copy} homes={binders} sale={showSale} />
                     {showTrade && copy.upForTrade && <TradeBadge />}
                   </span>

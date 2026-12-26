@@ -135,10 +135,15 @@ export function buildEbaySku(cardId: Id<"cardChecklist"> | string, code: EbayCon
   return sku;
 }
 
+/** The SKU a copy's own listing would have, unchecked: for looking its link row up. */
+export function ebayCopySkuOf(copyId: Id<"collectionCopies"> | string, code: EbayConditionCode): string {
+  return `${EBAY_COPY_SKU_PREFIX}-${copyId}-${code}`;
+}
+
 /** `NB3-<copyId>-<bucket>`: one distinct copy's listing (NEO-979). */
 export function buildEbayCopySku(copyId: Id<"collectionCopies"> | string, code: EbayConditionCode): string {
   if (tableNumberOf(copyId) === null) throw new Error("buildEbayCopySku: copyId is not a Convex id");
-  return `${EBAY_COPY_SKU_PREFIX}-${copyId}-${code}`;
+  return ebayCopySkuOf(copyId, code);
 }
 
 /** `NB4-<cardId>-<bucket>` (`EBAY_SHARED_SKU_PREFIX`). */
@@ -230,6 +235,8 @@ export type EbayHoldReason =
 
 export interface EbayHold {
   cardId: Id<"cardChecklist">;
+  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  copyId?: Id<"collectionCopies">;
   reason: EbayHoldReason;
   /** NB-written; for `missingAspect` it names the field. */
   detail?: string;
@@ -256,7 +263,7 @@ export function foldEbayTargets(input: {
   const holds: EbayHold[] = [];
   const holdKeys = new Set<string>();
   const hold = (h: EbayHold) => {
-    const key = `${h.cardId}|${h.reason}|${h.conditionCode ?? ""}`;
+    const key = `${h.cardId}|${h.reason}|${h.conditionCode ?? ""}|${h.copyId ?? ""}`;
     if (holdKeys.has(key)) return;
     holdKeys.add(key);
     holds.push(h);
@@ -306,6 +313,10 @@ export function foldEbayTargets(input: {
   distinct.sort((a, b) => compareCopiesOldestFirst(a.copy, b.copy));
   for (const { copy, code } of distinct) {
     const floor = listingFloorCents(copy.minPriceCents, input.commonPriceCents);
+    // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped.
+    if (copy.quantity > 1) {
+      hold({ cardId: copy.cardId, reason: "sharedTitle", conditionCode: code, copyId: copy.copyId });
+    }
     targets.push({
       cardId: copy.cardId,
       conditionCode: code,
@@ -354,21 +365,24 @@ export function assignEbaySkus(input: {
     const cardSku = buildEbaySku(cardId, conditionCode);
     const link = input.linkOf(cardSku);
     if (link === null) continue;
+    // A copy with a live listing of its own is never handed a second one.
+    const hasOwnLive = (t: EbayTarget) => input.linkOf(t.sku)?.status === "live";
     const shared = bucket.find((t) => t.copy === undefined);
     const own = bucket.filter((t) => t.copy !== undefined);
     const tokens = new Set(link.images.map((i) => i.photoToken));
     const keeper = keeperOfCardListing({
       ownerCopyId: link.copyId,
-      out: link.status === "live",
+      // A draft may be up all the same (a run that died before it recorded the publish).
+      out: link.status !== "ended",
       hasShared: shared !== undefined,
-      distinct: own
-        .filter((t) => input.linkOf(t.sku)?.status !== "live")
-        .flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
+      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
+      distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
       isPictured: (copyId) => input.photoKeysOf(copyId).some((k) => tokens.has(k)),
     });
     if (shared && keeper.sharedMoves) shared.sku = buildEbaySharedSku(cardId, conditionCode);
+    // Its own live listing (one that followed it here by Change version) stays its listing.
     const heir = own.find((t) => t.copy?.copyId === keeper.copyId);
-    if (heir) heir.sku = cardSku;
+    if (heir && !hasOwnLive(heir)) heir.sku = cardSku;
   }
 }
 

@@ -99,9 +99,14 @@ import {
   type EbayTarget,
   assignEbaySkus,
   buildEbaySku,
+  ebayCopySkuOf,
+  ebayBucketOf,
   EBAY_TITLE_MAX,
 } from "./lib/ebayListing";
-import { copyListingDescription, copyListingTitles } from "./lib/copyListingTitle";
+import { copyListingTitles } from "./lib/copyListingTitle";
+import { isDistinctCopy } from "./lib/distinctCopies";
+import { hasListingCondition } from "./lib/listingReadiness";
+import { listsOnMarketplaces } from "./listingOutbox";
 import {
   bulkCreateOffers,
   bulkCreateOrReplaceInventoryItems,
@@ -140,6 +145,8 @@ export const MAX_EBAY_UPLOADS_PER_VARIANT = 40;
 const READ_CHUNK = 100;
 /** Link rows one card may have: a shared listing per bucket, and NEO-979's one per distinct copy. */
 const EBAY_LINKS_PER_CARD = 500;
+/** Cards one links read covers: every card full is 8,000 rows, under the 8,192 a query may return. */
+const LINK_CARD_CHUNK = 16;
 const MAX_DETAIL = 160;
 /** eBay's "an offer already exists for this SKU" (Sell Inventory error 25002). */
 const OFFER_EXISTS_ERROR_IDS = new Set([25002]);
@@ -296,37 +303,108 @@ const linkOutValidator = v.object({
 });
 type LinkOut = typeof linkOutValidator.type;
 
+function linkOutOf(row: Doc<"marketplaceListingLinks">): LinkOut {
+  return {
+    linkId: row._id,
+    cardId: row.cardId,
+    conditionCode: row.conditionCode,
+    sku: row.sku,
+    offerId: row.offerId ?? null,
+    listingId: row.listingId ?? null,
+    status: row.status,
+    copyId: row.copyId ?? null,
+    pushed: row.pushed ?? null,
+    images: row.images ?? [],
+  };
+}
+
 /** The owner's eBay link rows for some cards (every bucket). */
 export const ebayLinksForCards = internalQuery({
   args: { ownerId: v.string(), cardIds: v.array(v.id("cardChecklist")) },
   returns: v.array(linkOutValidator),
   handler: async (ctx, args) => {
     const out: LinkOut[] = [];
-    for (const cardId of args.cardIds.slice(0, READ_CHUNK)) {
+    for (const cardId of args.cardIds.slice(0, LINK_CARD_CHUNK)) {
       const rows = await ctx.db
         .query("marketplaceListingLinks")
         .withIndex("by_owner_platform_card_condition", (q) =>
           q.eq("ownerId", args.ownerId).eq("platform", "ebay").eq("cardId", cardId),
         )
         .take(EBAY_LINKS_PER_CARD);
-      for (const row of rows) {
-        out.push({
-          linkId: row._id,
-          cardId: row.cardId,
-          conditionCode: row.conditionCode,
-          sku: row.sku,
-          offerId: row.offerId ?? null,
-          listingId: row.listingId ?? null,
-          status: row.status,
-          copyId: row.copyId ?? null,
-          pushed: row.pushed ?? null,
-          images: row.images ?? [],
-        });
-      }
+      for (const row of rows) out.push(linkOutOf(row));
     }
     return out;
   },
 });
+
+/**
+ * NEO-979 — the owner's eBay link rows by SKU. A distinct copy's SKU names the
+ * copy, not the card, so after Change version its row still says the old card.
+ */
+export const ebayLinksForSkus = internalQuery({
+  args: { ownerId: v.string(), skus: v.array(v.string()) },
+  returns: v.array(linkOutValidator),
+  handler: async (ctx, args) => {
+    const out: LinkOut[] = [];
+    for (const sku of args.skus.slice(0, READ_CHUNK)) {
+      const row = await ctx.db
+        .query("marketplaceListingLinks")
+        .withIndex("by_owner_platform_sku", (q) => q.eq("ownerId", args.ownerId).eq("platform", "ebay").eq("sku", sku))
+        .first();
+      if (row) out.push(linkOutOf(row));
+    }
+    return out;
+  },
+});
+
+const movedListingValidator = v.object({
+  sku: v.string(),
+  cardId: v.id("cardChecklist"),
+  copyId: v.id("collectionCopies"),
+  conditionCode: ebayConditionCodeValidator,
+});
+
+/**
+ * NEO-979 — which of these copy listings (their SKUs) now belong to their copy
+ * on another card (Change version): the old card's run must not withdraw them.
+ * Only a copy that still lists by itself under that very SKU; the new card's
+ * run revises the listing.
+ */
+export const ebayCopyListingsToKeep = internalQuery({
+  args: { ownerId: v.string(), listings: v.array(movedListingValidator) },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const keep: string[] = [];
+    for (const listing of args.listings.slice(0, READ_CHUNK)) {
+      const copy = await ctx.db.get(listing.copyId);
+      if (!copy || copy.ownerId !== args.ownerId || copy.quantity < 1 || copy.grading !== undefined) continue;
+      if (copy.condition === undefined || !hasListingCondition(copy.condition) || ebayBucketOf(copy.condition) !== listing.conditionCode) continue;
+      const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+      if (cardId === null || cardId === listing.cardId) continue;
+      const home = await ctx.db.get(copy.homeId);
+      if (!home || home.ownerId !== args.ownerId || !listsOnMarketplaces(home)) continue;
+      const card = await ctx.db.get(cardId);
+      if (!card || !isDistinctCopy({ graded: false, serialNumber: copy.serialNumber, printRun: card.printRun })) continue;
+      keep.push(listing.sku);
+    }
+    return keep;
+  },
+});
+
+/** The live listings a run may withdraw: without those that followed their copy to another card. */
+async function withoutMovedCopyListings(ctx: DrainCtx, ownerId: string, live: LinkOut[]): Promise<LinkOut[]> {
+  const asked = live.flatMap((l) =>
+    l.copyId !== null && l.sku === ebayCopySkuOf(l.copyId, l.conditionCode)
+      ? [{ sku: l.sku, cardId: l.cardId, copyId: l.copyId, conditionCode: l.conditionCode }]
+      : [],
+  );
+  const keep = new Set<string>();
+  for (let i = 0; i < asked.length; i += READ_CHUNK) {
+    const listings = asked.slice(i, i + READ_CHUNK);
+    for (const sku of await ctx.runQuery(internal.listingDrainEbay.ebayCopyListingsToKeep, { ownerId, listings })) keep.add(sku);
+  }
+  return live.filter((l) => !keep.has(l.sku));
+}
 
 const cardFactsValidator = v.object({
   cardId: v.id("cardChecklist"),
@@ -591,6 +669,9 @@ export const recordEbayLinks = internalMutation({
       const fields = {
         sku: link.sku,
         status: link.status,
+        // A copy's listing follows the copy to another card (Change version keeps its id).
+        cardId: link.cardId,
+        conditionCode: link.conditionCode,
         ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
         ...retired,
         ...(link.listingId !== undefined ? { listingId: link.listingId } : {}),
@@ -605,8 +686,6 @@ export const recordEbayLinks = internalMutation({
         await ctx.db.insert("marketplaceListingLinks", {
           ownerId: args.ownerId,
           platform: "ebay",
-          cardId: link.cardId,
-          conditionCode: link.conditionCode,
           ...(link.offerId ? { offerId: link.offerId } : {}),
           ...fields,
         });
@@ -616,6 +695,27 @@ export const recordEbayLinks = internalMutation({
       written += 1;
     }
     return { written };
+  },
+});
+
+/**
+ * NEO-979 — says which copy each listing is for, once. It writes `copyId` and
+ * nothing else: the run's read of status and times may be behind.
+ */
+export const claimEbayLinkCopies = internalMutation({
+  args: {
+    ownerId: v.string(),
+    claims: v.array(v.object({ linkId: v.id("marketplaceListingLinks"), copyId: v.id("collectionCopies") })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    for (const claim of args.claims.slice(0, 200)) {
+      const row = await ctx.db.get(claim.linkId);
+      if (row && row.ownerId === args.ownerId && row.copyId === undefined) {
+        await ctx.db.patch(row._id, { copyId: claim.copyId });
+      }
+    }
+    return null;
   },
 });
 
@@ -911,14 +1011,15 @@ async function withdrawLiveForCards(
   args: { ownerId: string; leaseToken: string },
   cardIds: ReadonlyArray<Id<"cardChecklist">>,
 ): Promise<{ kind: "done" | "off"; failedCards: string[] } | { kind: "stop"; failure: EbayFailure; failedCards: string[] }> {
-  const live: LinkOut[] = [];
-  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+  const found: LinkOut[] = [];
+  for (let i = 0; i < cardIds.length; i += LINK_CARD_CHUNK) {
     const page = await ctx.runQuery(internal.listingDrainEbay.ebayLinksForCards, {
       ownerId: args.ownerId,
-      cardIds: cardIds.slice(i, i + READ_CHUNK),
+      cardIds: cardIds.slice(i, i + LINK_CARD_CHUNK),
     });
-    for (const link of page) if (link.status === "live" && link.offerId) live.push(link);
+    for (const link of page) if (link.status === "live" && link.offerId) found.push(link);
   }
+  const live = await withoutMovedCopyListings(ctx, args.ownerId, found);
   if (live.length === 0) return { kind: "done", failedCards: [] };
   if (!run.session && !run.sessionFailure) {
     const opened = await openEbaySellerSession(ctx, args.ownerId);
@@ -1081,11 +1182,17 @@ async function syncEbayVariant(
   }
   const cardIds = [...inPlay] as Array<Id<"cardChecklist">>;
   const links = new Map<string, LinkOut>();
-  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+  for (let i = 0; i < cardIds.length; i += LINK_CARD_CHUNK) {
     const page = await ctx.runQuery(internal.listingDrainEbay.ebayLinksForCards, {
       ownerId,
-      cardIds: cardIds.slice(i, i + READ_CHUNK),
+      cardIds: cardIds.slice(i, i + LINK_CARD_CHUNK),
     });
+    for (const link of page) links.set(link.sku, link);
+  }
+  // A copy that changed version has a listing still filed under its old card.
+  const elsewhere = fold.targets.flatMap((t) => (t.copy && !links.has(t.sku) ? [t.sku] : []));
+  for (let i = 0; i < elsewhere.length; i += READ_CHUNK) {
+    const page = await ctx.runQuery(internal.listingDrainEbay.ebayLinksForSkus, { ownerId, skus: elsewhere.slice(i, i + READ_CHUNK) });
     for (const link of page) links.set(link.sku, link);
   }
 
@@ -1103,7 +1210,7 @@ async function syncEbayVariant(
   };
   const unclaimed = fold.targets.filter((t) => {
     const link = t.copy ? links.get(buildEbaySku(t.cardId, t.conditionCode)) : undefined;
-    return link !== undefined && link.copyId === null && link.status === "live";
+    return link !== undefined && link.copyId === null && link.status !== "ended";
   });
   await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
   assignEbaySkus({
@@ -1113,14 +1220,12 @@ async function syncEbayVariant(
     copies,
   });
   // Recorded before anything is sent, so a sale on it takes that copy whatever happens next.
-  const claims = fold.targets.flatMap((t): LinkWrite[] => {
+  const claims = fold.targets.flatMap((t) => {
     const link = links.get(t.sku);
-    return t.copy && link && link.copyId === null
-      ? [{ cardId: t.cardId, conditionCode: t.conditionCode, sku: t.sku, copyId: t.copy.copyId, status: link.status }]
-      : [];
+    return t.copy && link && link.copyId === null ? [{ linkId: link.linkId, copyId: t.copy.copyId }] : [];
   });
   for (let i = 0; i < claims.length; i += 200) {
-    await ctx.runMutation(internal.listingDrainEbay.recordEbayLinks, { ownerId, leaseToken, links: claims.slice(i, i + 200) });
+    await ctx.runMutation(internal.listingDrainEbay.claimEbayLinkCopies, { ownerId, claims: claims.slice(i, i + 200) });
   }
 
   const problems: StoredProblem[] = [];
@@ -1129,6 +1234,7 @@ async function syncEbayVariant(
       cardId: h.cardId,
       reason: h.reason,
       ...(h.detail ? { detail: h.detail.slice(0, MAX_DETAIL) } : {}),
+      ...(h.copyId ? { copyId: h.copyId } : {}),
     });
   };
   for (const h of fold.holds) addHold(h);
@@ -1141,9 +1247,19 @@ async function syncEbayVariant(
     else priced.push(t);
   }
   const targetSkus = new Set(fold.targets.map((t) => t.sku));
-  const toWithdraw = [...links.values()].filter((l) => l.status === "live" && !targetSkus.has(l.sku) && l.offerId);
+  const toWithdraw = await withoutMovedCopyListings(
+    ctx,
+    ownerId,
+    [...links.values()].filter((l) => l.status === "live" && !targetSkus.has(l.sku) && l.offerId),
+  );
+  // Live listings offering more than NB now holds: their quantity comes down
+  // whatever else holds them back.
+  const overstocked = fold.targets.filter((t) => {
+    const link = links.get(t.sku);
+    return link?.status === "live" && link.offerId !== null && link.pushed !== null && link.pushed.quantity > t.quantity;
+  });
 
-  if (priced.length === 0 && toWithdraw.length === 0) {
+  if (priced.length === 0 && toWithdraw.length === 0 && overstocked.length === 0) {
     const listed = [...links.values()].filter((l) => l.status === "live").length;
     await finish(
       {
@@ -1227,6 +1343,7 @@ async function syncEbayVariant(
   const isLive = (t: EbayTarget) => links.get(t.sku)?.status === "live";
   const { titles, shared: sharedTitle } = copyListingTitles({
     targets: fold.targets.filter((t) => isLive(t) || priced.includes(t)),
+    scope: fold.targets,
     isLive,
     cardOf: (cardId) => facts.get(cardId),
     max: EBAY_TITLE_MAX,
@@ -1236,7 +1353,7 @@ async function syncEbayVariant(
   const plans: Plan[] = [];
   for (const t of priced) {
     if (sharedTitle.has(t.sku)) {
-      addHold({ cardId: t.cardId, reason: "sharedTitle", conditionCode: t.conditionCode });
+      addHold({ cardId: t.cardId, reason: "sharedTitle", conditionCode: t.conditionCode, copyId: t.copy?.copyId });
       continue;
     }
     const f = facts.get(t.cardId);
@@ -1271,14 +1388,7 @@ async function syncEbayVariant(
       });
       continue;
     }
-    const said = ebayListingText(
-      t.copy
-        ? {
-            listingTitle: titles.get(t.sku) ?? f.listingTitle,
-            listingDescription: copyListingDescription(f.listingDescription, t.copy),
-          }
-        : f,
-    );
+    const said = ebayListingText(t.copy ? { ...f, listingTitle: titles.get(t.sku) ?? f.listingTitle } : f);
     if (!said.ok) {
       // NEO-535: never cut a title to fit (a cut would chop the print run).
       // The card is held back as NB's own hold, `titleTooLong`, never as an
@@ -1323,7 +1433,8 @@ async function syncEbayVariant(
     const contentSame = pushed !== null && pushed.contentHash === contentHash;
     const qtyPriceSame = pushed !== null && pushed.quantity === t.quantity && pushed.priceCents === priceCents;
     const live = link?.status === "live" && link.offerId !== null && link.listingId !== null;
-    if (live && policiesSame && contentSame && qtyPriceSame) continue; // nothing changed
+    // Nothing changed. A listing that followed its copy to this card is written once more.
+    if (live && policiesSame && contentSame && qtyPriceSame && link.cardId === t.cardId) continue;
     const plan: Plan = {
       target: t,
       link,
@@ -1555,7 +1666,8 @@ async function syncEbayVariant(
   const creates = plans.filter((p) => p.needsOffer === "create" && !p.failed);
   await step(
     "offers",
-    plans.some((p) => !p.failed && ((p.needsOffer !== null && (p.needsOffer === "create" || p.offerId)) || (p.needsPriceQty && p.offerId))),
+    plans.some((p) => !p.failed && ((p.needsOffer !== null && (p.needsOffer === "create" || p.offerId)) || (p.needsPriceQty && p.offerId))) ||
+      overstocked.some((t) => !plans.some((p) => p.target === t)),
   );
   for (let i = 0; i < creates.length; i += EBAY_BULK_LIMIT) {
     const chunk = creates.slice(i, i + EBAY_BULK_LIMIT);
@@ -1722,6 +1834,61 @@ async function syncEbayVariant(
     }
   }
 
+  // A live listing that was held back, or whose revision did not go through,
+  // still comes down to the count NB holds, at the price it already has.
+  const reductions = overstocked.filter((t) => !plans.some((p) => p.target === t && !p.failed && p.offerId));
+  /** Cards still offering more than NB holds: their new copy listings wait. */
+  const stillOver = new Set<string>();
+  let reduced = 0;
+  for (let i = 0; i < reductions.length; i += EBAY_BULK_LIMIT) {
+    if (!(await drainHeld())) {
+      await flushLinks();
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { kind: "off" };
+    }
+    failingStep = "offers";
+    const chunk = reductions.slice(i, i + EBAY_BULK_LIMIT).map((t) => {
+      const link = links.get(t.sku) as LinkOut;
+      return { t, link, pushed: link.pushed as NonNullable<LinkOut["pushed"]> };
+    });
+    const r = await bulkUpdatePriceQuantity(
+      ctx,
+      session,
+      chunk.map(({ t, link, pushed }) => ({
+        sku: t.sku,
+        offerId: link.offerId as string,
+        quantity: t.quantity,
+        price: { value: centsToEbayValue(pushed.priceCents), currency: "USD" as const },
+      })),
+    );
+    const stop = await stopOn(r);
+    if (stop) return stop;
+    if (!r.ok) continue;
+    for (const { t, link, pushed } of chunk) {
+      const e = r.value.find((x) => x.offerId === link.offerId || x.sku === t.sku);
+      if (!e || e.statusCode < 200 || e.statusCode >= 300) {
+        stillOver.add(t.cardId);
+        problems.push({ cardId: t.cardId, reason: "rejected", detail: rejectedDetail("offers", e?.errorIds ?? [], e?.errors) });
+        continue;
+      }
+      reduced += 1;
+      linkWrites.push({
+        cardId: t.cardId,
+        conditionCode: t.conditionCode,
+        sku: t.sku,
+        status: "live",
+        pushed: { ...pushed, quantity: t.quantity },
+      });
+    }
+    await flushLinks();
+  }
+  for (const plan of plans) {
+    if (plan.needsPublish && !plan.failed && plan.target.copy && stillOver.has(plan.target.cardId)) {
+      plan.failed = true;
+      keepQueued.add(plan.target.cardId);
+    }
+  }
+
   /** A listing's link as this run leaves it: live with its listing id, or a draft. */
   const landedLink = (plan: Plan): LinkWrite => ({
     cardId: plan.target.cardId,
@@ -1789,7 +1956,7 @@ async function syncEbayVariant(
   }
 
   // Record every listing that landed.
-  let pushedCount = 0;
+  let pushedCount = reduced;
   for (const plan of plans) {
     if (plan.failed || !plan.offerId) continue;
     // Every plan still standing either was live or was published just now.

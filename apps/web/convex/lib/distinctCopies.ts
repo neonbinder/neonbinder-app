@@ -43,7 +43,11 @@ export function comparePicturedFirst(a: PicturedCopy, b: PicturedCopy): number {
  *
  *   - it already belongs to a distinct copy (`ownerCopyId`): that copy, and
  *     ordinary copies of the card list under a second key (`sharedMoves`);
- *   - ordinary copies remain: they do, and each distinct copy lists by itself;
+ *   - ordinary copies remain AND one of them has a photo: they do, and each
+ *     distinct copy lists by itself;
+ *   - ordinary copies remain with no photo of their own, and it is out there:
+ *     the distinct copy it pictures takes it and they move to the second key,
+ *     or the listing would keep that copy's photos beside its own listing;
  *   - only distinct copies remain and it is out there: the copy it pictures.
  *
  * A copy with a live listing of its own is never handed a second one: leave it
@@ -54,34 +58,53 @@ export function keeperOfCardListing(input: {
   /** The listing is up (or being made), so it is worth handing on. */
   out: boolean;
   hasShared: boolean;
+  /** Whether an ordinary copy behind the card's listing has a photo of its own. */
+  sharedHasPhotos: boolean;
   /** The distinct copies with no live listing of their own. */
   distinct: readonly PicturedCopy[];
   /** Whether the listing carries this copy's photos, when NB can tell. */
   isPictured?: (copyId: string) => boolean;
 }): { copyId: string | null; sharedMoves: boolean } {
   if (input.ownerCopyId !== null) return { copyId: input.ownerCopyId, sharedMoves: true };
-  if (input.hasShared || !input.out) return { copyId: null, sharedMoves: false };
+  const stays = { copyId: null, sharedMoves: false };
+  if (!input.out || (input.hasShared && input.sharedHasPhotos)) return stays;
   const pictured = input.distinct.find((c) => input.isPictured?.(c.copyId));
   const keeper = pictured ?? [...input.distinct].sort(comparePicturedFirst)[0];
-  return { copyId: keeper?.copyId ?? null, sharedMoves: false };
+  // A copy with no photo is not pictured, so it takes nothing from ordinary copies.
+  if (!keeper || (input.hasShared && !keeper.hasPhotos)) return stays;
+  return { copyId: keeper.copyId, sharedMoves: input.hasShared };
+}
+
+export interface UnownedSaleCopy extends PicturedCopy {
+  quantity: number;
+  distinct: boolean;
+  /** The listing that sold shows this copy. */
+  pictured: boolean;
+  /** Another of the owner's listings is this copy's, so this sale is not of it. */
+  hasOwnListing: boolean;
 }
 
 /**
  * The copies a sale takes on a card's listing no copy owns yet, when some of the
- * matching copies are distinct. Ordinary copies are what such a listing stands
- * for, so a distinct one is taken only when the listing pictured it, or when
- * there are only distinct ones (a listing made before NEO-979, not synced since).
+ * matching copies are distinct: the pictured one first, then ordinary copies,
+ * then distinct copies with no listing of their own. `ordinaryOnly` is a
+ * listing made for ordinary copies (`NB4-`, MySlabs `-S`): no distinct copy at
+ * all. What can't be taken is the shortfall (oversold).
  */
 export function chooseUnownedSaleCopies(
-  copies: ReadonlyArray<PicturedCopy & { quantity: number; distinct: boolean; pictured: boolean }>,
+  copies: ReadonlyArray<UnownedSaleCopy>,
   sold: number,
+  { ordinaryOnly = false }: { ordinaryOnly?: boolean } = {},
 ): { decrements: Array<{ copyId: string; by: number }>; shortfall: number } {
   if (!Number.isInteger(sold) || sold < 1) return { decrements: [], shortfall: 0 };
-  const inStock = copies.filter((c) => Number.isInteger(c.quantity) && c.quantity > 0);
-  const hasOrdinary = inStock.some((c) => !c.distinct);
-  const sorted = inStock
-    .filter((c) => !hasOrdinary || !c.distinct || c.pictured)
-    .sort((a, b) => (a.pictured !== b.pictured ? (a.pictured ? -1 : 1) : comparePicturedFirst(a, b)));
+  const sorted = copies
+    .filter((c) => Number.isInteger(c.quantity) && c.quantity > 0)
+    .filter((c) => !c.distinct || (!ordinaryOnly && !c.hasOwnListing))
+    .sort((a, b) => {
+      if (a.pictured !== b.pictured) return a.pictured ? -1 : 1;
+      if (a.distinct !== b.distinct) return a.distinct ? 1 : -1;
+      return comparePicturedFirst(a, b);
+    });
   const decrements: Array<{ copyId: string; by: number }> = [];
   let remaining = sold;
   for (const copy of sorted) {

@@ -6552,6 +6552,8 @@ export default defineSchema({
         platformCardId: v.optional(v.string()),
         reason: listingProblemReasonValidator,
         detail: v.optional(v.string()),
+        /** NEO-979 — the copy a `sharedTitle` hold is about (`cardListedOn.sharedTitleCopy`). */
+        copyId: v.optional(v.id("collectionCopies")),
       }),
     ),
     problemsTotal: v.optional(v.number()),

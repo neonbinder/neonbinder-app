@@ -1898,6 +1898,60 @@ describe("an eBay sale of a distinct copy's listing (NEO-979)", () => {
     expect(await ids(s)).toEqual([mine]);
   });
 
+  test("the NB4 listing never takes a distinct copy: with no ordinary one left it is oversold", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L1", `NB4-${s.cardId}-NM`);
+    const item = await sell(s, `NB4-${s.cardId}-NM`);
+    expect(item).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("an unowned listing never takes a copy that has a listing of its own", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine), { listingId: "L9" });
+    await link(s, s.cardId, "NM");
+
+    const item = await sell(s, SKU(s));
+
+    expect(item).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("a sale of two before the first sync takes the ordinary copy and the distinct one", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+
+    const item = await sell(s, SKU(s), 2);
+
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([]);
+  });
+
+  test("after Change version a copy listing's sale is recorded against the copy's card now", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(mine, { cardId: s.otherCardId });
+    });
+
+    const item = await sell(s, copySku(mine));
+
+    expect(item).toMatchObject({ applied: true, cardId: s.otherCardId });
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([]);
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.cardId).toBe(s.otherCardId);
+  });
+
   test("an unstamped card listing takes the distinct copy whose photo it carries", async () => {
     const s = await setup();
     await addId(s, { acquiredOn: "2020-01-01" });

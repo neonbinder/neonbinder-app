@@ -997,6 +997,32 @@ describe("listingLabel, what sets a copy apart (NEO-979)", () => {
     expect("listingLabel" in row).toBe(false);
   });
 
+  test.each([
+    ["a zero-width space", "FOX\u200bdress"],
+    ["a bidi override", "FOX \u202e dress"],
+    ["a control character", "FOX\u0000dress"],
+    ["a lone surrogate", "FOX\ud800dress"],
+  ])("%s is refused", async (_name, listingLabel) => {
+    const s = await setup();
+    await expect(addLabelled(s, listingLabel)).rejects.toThrow(/hidden character/);
+    expect(await copiesOwnedBy(s.t, ME.subject)).toEqual([]);
+  });
+
+  test("a raw copy of a 1/1 never folds into a line; a graded one and an ordinary card still do", async () => {
+    const s = await setup();
+    const add = (details: Record<string, unknown> = {}) =>
+      s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, ...details } as never });
+    await add();
+    expect((await add()).merged).toBe(true);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.fx.gooden1, { printRun: 1 });
+    });
+    expect((await add()).merged).toBe(false);
+    expect((await add()).merged).toBe(false);
+    await add({ grading: { grader: "PSA", grade: "10" } });
+    expect((await add({ grading: { grader: "PSA", grade: "10" } })).merged).toBe(true);
+  });
+
   test("40 characters is accepted and 41 refused", async () => {
     const s = await setup();
     await addLabelled(s, "x".repeat(40));

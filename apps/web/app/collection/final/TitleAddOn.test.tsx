@@ -27,11 +27,11 @@ const FACTS = {
 const FOX = "Waist-up portrait, hair down, FOX backdrop.";
 const GQ = "Full-length portrait, hair up, GQ backdrop.";
 
-/** A fixture card no demo copy is of, made a 1/1. */
+/** A fixture card no demo copy is of, made a 1/1 (or numbered to `server.printRun`). */
 function oneOfOne(): Card {
   const owned = new Set(initialCollectionState().copies.map((c) => c.cardId));
   const free = sets.flatMap((set) => cardsInSet(set.id)).find((c) => !owned.has(c.id))!;
-  return { ...demoCard(free.id)!, printRun: 1 };
+  return { ...demoCard(free.id)!, printRun: server.printRun };
 }
 
 const api: PageApi = {
@@ -44,6 +44,13 @@ const api: PageApi = {
   run: async (write) => write(),
 };
 
+/** What the server says it held: nothing, or the card's oldest copy. */
+const server: { namesOldest: boolean; heldId: string | null; printRun: number } = {
+  namesOldest: false,
+  heldId: null,
+  printRun: 1,
+};
+
 function WithTitleFacts({ children }: { children: ReactNode }) {
   const store = useContext(CollectionStoreContext)!;
   return (
@@ -51,12 +58,20 @@ function WithTitleFacts({ children }: { children: ReactNode }) {
       value={{
         ...store,
         capabilities: { ...store.capabilities, marketplaceListing: true },
-        listing: stubListing({ useCopyTitleFacts: (id) => (id ? FACTS : undefined) }),
+        listing: stubListing({
+          useCopyTitleFacts: (id) => (id ? FACTS : undefined),
+          useSharedTitleCopy: (id) => (id ? server.heldId : undefined),
+        }),
       }}
     >
       {children}
     </CollectionStoreContext.Provider>
   );
+}
+
+/** The server's answer, settled before the panel first draws. */
+function nameHeldCopy(oldestId: string) {
+  server.heldId = server.namesOldest ? oldestId : null;
 }
 
 /** Draws the panel once the copies it is about are in the store. */
@@ -69,11 +84,13 @@ function Seeded({ card, notes, held }: { card: Card; notes: string[]; held?: Hel
     asked.current = true;
     void (async () => {
       for (const note of notes) {
-        await writes.addLineItem(card, { quantity: 1, acquiredAt: "", notes: note, homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true });
+        await writes.addLineItem(card, { quantity: 1, condition: "Near Mint", acquiredAt: "", notes: note, homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true });
       }
     })();
   }, [card, notes, writes]);
-  return (copies?.length ?? 0) >= notes.length ? <CardDetail card={card} onCancelAdd={() => {}} held={held} /> : null;
+  if ((copies?.length ?? 0) < notes.length) return null;
+  nameHeldCopy(copies![0].id);
+  return <CardDetail card={card} onCancelAdd={() => {}} held={held} />;
 }
 
 function show(notes: string[], held?: HeldBack, side: Side = "collection") {
@@ -95,7 +112,11 @@ function show(notes: string[], held?: HeldBack, side: Side = "collection") {
   );
 }
 
-beforeEach(() => window.sessionStorage.clear());
+beforeEach(() => {
+  window.sessionStorage.clear();
+  server.namesOldest = false;
+  server.printRun = 1;
+});
 afterEach(cleanup);
 
 describe("Title add-on", () => {
@@ -109,7 +130,13 @@ describe("Title add-on", () => {
     const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Title add-on" });
     await waitFor(() => expect(document.activeElement).toBe(field));
     expect(field.maxLength).toBe(40);
-    expect(screen.getByText(TITLE_TAKEN)).toBeTruthy();
+    // The line under the field, and the same words once in the status.
+    const said = screen.getByText(TITLE_TAKEN, { selector: "p:not([role])" });
+    const status = () => within(said.closest("form")!).getAllByRole("status").map((s) => s.textContent);
+    expect(status()).toContain(TITLE_TAKEN);
+    // A note, not a bad entry: the words can be saved as they are.
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    const form = said.closest("form")!;
     const from = screen.getByRole("group", { name: "From your note" });
     // "Waist-up portrait" is too long for the title.
     expect(within(from).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -119,6 +146,11 @@ describe("Title add-on", () => {
     fireEvent.click(within(from).getByRole("button", { name: "Use FOX backdrop" }));
     expect(field.value).toBe("FOX backdrop");
     expect(screen.queryByText(TITLE_TAKEN)).toBeNull();
+    expect(within(form).getAllByRole("status").map((s) => s.textContent)).toContain("Title add-on: FOX backdrop.");
+    // The next keystroke ends the announcement.
+    fireEvent.change(field, { target: { value: "FOX backdrop2" } });
+    expect(within(form).getAllByRole("status").map((s) => s.textContent)).not.toContain("Title add-on: FOX backdrop.");
+    fireEvent.change(field, { target: { value: "FOX backdrop" } });
     expect(screen.getByText("79/80").parentElement!.textContent).toBe(
       "Title: 2026 HA America's 250 Slideshow of America Jennifer Lopez RELIC /1 FOX backdrop 79/80",
     );
@@ -141,6 +173,33 @@ describe("Title add-on", () => {
     const boxForm = screen.getByRole("button", { name: "Add to inventory" }).closest("form")!;
     expect(within(boxForm).getByRole("textbox", { name: "Title add-on" })).toBeTruthy();
     // Its blank draft would list under the box copy's title, so it says so.
-    expect(within(boxForm).getByText(TITLE_TAKEN)).toBeTruthy();
+    expect(within(boxForm).getByText(TITLE_TAKEN, { selector: "p:not([role])" })).toBeTruthy();
+  });
+
+  it("stays in the add form once shown, and keeps the keyboard", async () => {
+    server.printRun = 50;
+    show([GQ], undefined, "inventory");
+    fireEvent.click(await screen.findByRole("button", { name: /^Add another copy of / }));
+    const form = screen.getByRole("button", { name: "Add to inventory" }).closest("form")!;
+    expect(within(form).queryByRole("textbox", { name: "Title add-on" })).toBeNull();
+    const serial = within(form).getByRole("textbox", { name: "Serial number (out of 50)" });
+    fireEvent.change(serial, { target: { value: "12/50" } });
+    const field = within(form).getByRole<HTMLInputElement>("textbox", { name: "Title add-on" });
+    fireEvent.change(field, { target: { value: "FOX" } });
+    // No longer a copy that lists by itself, and then no words either.
+    fireEvent.change(serial, { target: { value: "" } });
+    field.focus();
+    fireEvent.change(field, { target: { value: "" } });
+    expect(within(form).getByRole("textbox", { name: "Title add-on" })).toBe(field);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("opens the copy the server held, not the one it would have picked", async () => {
+    server.namesOldest = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" });
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Title add-on" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    const notes = within(field.closest("form")!).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" });
+    expect(notes.value).toBe(GQ);
   });
 });
