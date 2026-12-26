@@ -1,0 +1,206 @@
+/**
+ * NEO-976 — whether a collector lets NB turn their card photos into stock
+ * photos (`userProfiles.stockPhotoConsent`): asked once, then remembered.
+ * Absent means never asked.
+ *
+ * - `get`, `set`: the signed-in collector's own answer (the settings switch and
+ *   the Add Cards question).
+ * - `askForRun`: whether an Add Cards run should put the question now.
+ * - `setForOwner`: the operator's armed setter for one owner, for the rollout.
+ *
+ * Turning it off stops new offers and deletes what of theirs has not been
+ * published: photos waiting for review, unfinished renders and rejected
+ * waiting ones. Live stock photos stay.
+ *
+ * Saying yes from a run also offers the cards it has already saved
+ * (`stockPhotoOffers.offerScanSides`).
+ *
+ * This module imports nothing that imports `copyPhotos` or `intakeRuns`, which
+ * both read it (`sharesPhotos`).
+ *
+ * ## Operator command
+ *
+ *   # Dry run: what the owner has now (writes nothing)
+ *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"<id>","allowed":true}'
+ *   # Armed
+ *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"<id>","allowed":true,"arm":true}'
+ *   #    production: the same with --prod
+ */
+
+import { v, type Infer } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { getCurrentUserId, requireSignedIn } from "./auth";
+import { deleteCatalogPhotoRows, liveCatalogPhotosOf, type CatalogPhotoRow } from "./lib/catalogPhotoRows";
+import { SHARED_PHOTO_SOURCES } from "./schema";
+
+export const stockPhotoConsentStateValidator = v.union(v.literal("unasked"), v.literal("yes"), v.literal("no"));
+export type StockPhotoConsentState = Infer<typeof stockPhotoConsentStateValidator>;
+
+/** Unpublished rows deleted per transaction when sharing is turned off. */
+export const DROP_SHARES_PER_BATCH = 100;
+
+/** The row states that have not been published: unfinished, waiting, and rejected-while-waiting. */
+const UNPUBLISHED = ["pending", "submitted", "failed"] as const;
+
+async function profileOf(ctx: Pick<QueryCtx, "db">, userId: string) {
+  return await ctx.db
+    .query("userProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+}
+
+export async function consentStateOf(ctx: Pick<QueryCtx, "db">, userId: string): Promise<StockPhotoConsentState> {
+  const consent = (await profileOf(ctx, userId))?.stockPhotoConsent;
+  if (!consent) return "unasked";
+  return consent.allowed ? "yes" : "no";
+}
+
+/** Whether this collector's photos may be offered as stock photos. */
+export async function sharesPhotos(ctx: Pick<QueryCtx, "db">, userId: string): Promise<boolean> {
+  return (await consentStateOf(ctx, userId)) === "yes";
+}
+
+/**
+ * Delete one batch of a collector's unpublished shared photos made before
+ * `before`, so a render started after they turned sharing back on is left
+ * alone. True when more may be left.
+ */
+async function dropUnpublishedBatch(ctx: MutationCtx, ownerId: string, before: number): Promise<boolean> {
+  const rows: CatalogPhotoRow[] = [];
+  for (const source of SHARED_PHOTO_SOURCES) {
+    for (const status of UNPUBLISHED) {
+      const room = DROP_SHARES_PER_BATCH - rows.length;
+      if (room === 0) break;
+      rows.push(
+        ...(await ctx.db
+          .query("catalogCardPhotos")
+          .withIndex("by_added_by_source_and_status", (q) =>
+            q.eq("addedBy", ownerId).eq("source", source).eq("status", status).lt("_creationTime", before),
+          )
+          .take(room)),
+      );
+    }
+  }
+  await deleteCatalogPhotoRows(ctx, rows);
+  return rows.length === DROP_SHARES_PER_BATCH;
+}
+
+async function dropUnpublished(ctx: MutationCtx, ownerId: string, before: number): Promise<void> {
+  if (await dropUnpublishedBatch(ctx, ownerId, before)) {
+    await ctx.scheduler.runAfter(0, internal.stockPhotoConsent.continueDropShares, { ownerId, before });
+  }
+}
+
+export const continueDropShares = internalMutation({
+  args: { ownerId: v.string(), before: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await dropUnpublished(ctx, args.ownerId, args.before);
+    return null;
+  },
+});
+
+/** Record the answer (creating the profile row when there is none); "no" drops what is unpublished. */
+async function writeConsent(ctx: MutationCtx, userId: string, allowed: boolean): Promise<void> {
+  const now = Date.now();
+  const stockPhotoConsent = { allowed, at: now };
+  const profile = await profileOf(ctx, userId);
+  if (profile) await ctx.db.patch(profile._id, { stockPhotoConsent });
+  else await ctx.db.insert("userProfiles", { userId, stockPhotoConsent });
+  // `+ 1`: a row made earlier in this same millisecond goes too.
+  if (!allowed) await dropUnpublished(ctx, userId, now + 1);
+}
+
+/** The signed-in collector's answer. `null` only when signed out. */
+export const get = query({
+  args: {},
+  returns: v.union(stockPhotoConsentStateValidator, v.null()),
+  handler: async (ctx) => {
+    const userId = await getCurrentUserId(ctx);
+    return userId ? await consentStateOf(ctx, userId) : null;
+  },
+});
+
+/**
+ * Whether this run should ask now: the collector has never answered, and the
+ * run has saved a card that lacks a live stock photo on a side.
+ */
+export const askForRun = query({
+  args: { runId: v.id("intakeRuns") },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return false;
+    if ((await consentStateOf(ctx, userId)) !== "unasked") return false;
+    const run = await ctx.db.get(args.runId);
+    if (!run || run.userId !== userId) return false;
+    const seen = new Set<Id<"cardChecklist">>();
+    // Read a row at a time: the first card found answers it.
+    for await (const row of ctx.db.query("intakeMatches").withIndex("by_run", (q) => q.eq("runId", run._id))) {
+      if (!row.savedCopyId || !row.cardId || seen.has(row.cardId)) continue;
+      seen.add(row.cardId);
+      // One live photo per side at most.
+      if ((await liveCatalogPhotosOf(ctx, row.cardId)).length < 2) return true;
+    }
+    return false;
+  },
+});
+
+/**
+ * Save the signed-in collector's answer. Closing the question without an
+ * answer is `allowed: false`. With `runId`, a new "yes" also offers the run's
+ * already saved cards, in the background; a side whose scan lands later offers
+ * itself (`intakeRuns.recordIntakePhotoSide`).
+ */
+export const set = mutation({
+  args: { allowed: v.boolean(), runId: v.optional(v.id("intakeRuns")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireSignedIn(ctx);
+    const run = args.runId ? await ctx.db.get(args.runId) : null;
+    if (args.runId && (!run || run.userId !== userId)) throw new Error("Intake run not found");
+    const before = await consentStateOf(ctx, userId);
+    await writeConsent(ctx, userId, args.allowed);
+    if (!args.allowed || before === "yes" || !run) return null;
+
+    // Read in this transaction: the sides that have landed by now are exactly
+    // the ones no offer was made for.
+    const rows = await ctx.db
+      .query("intakeMatches")
+      .withIndex("by_run", (q) => q.eq("runId", run._id))
+      .collect();
+    const items = rows.flatMap((row) =>
+      row.savedCopyId
+        ? (["front", "back"] as const)
+            .filter((side) => row.photoSidesAttached?.includes(side) || row.savedRestPhotoSides?.includes(side))
+            .map((side) => ({ matchId: row._id, side }))
+        : [],
+    );
+    if (items.length > 0) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items });
+    }
+    return null;
+  },
+});
+
+/** Operator only: set one owner's answer. Writes nothing without `arm`. */
+export const setForOwner = internalMutation({
+  args: { ownerId: v.string(), allowed: v.boolean(), arm: v.optional(v.boolean()) },
+  returns: v.object({
+    armed: v.boolean(),
+    /** False usually means a mistyped id. Armed, the row is created. */
+    hadProfile: v.boolean(),
+    before: stockPhotoConsentStateValidator,
+    after: stockPhotoConsentStateValidator,
+  }),
+  handler: async (ctx, args) => {
+    const armed = args.arm === true;
+    const hadProfile = (await profileOf(ctx, args.ownerId)) !== null;
+    const before = await consentStateOf(ctx, args.ownerId);
+    if (armed) await writeConsent(ctx, args.ownerId, args.allowed);
+    const after = await consentStateOf(ctx, args.ownerId);
+    return { armed, hadProfile, before, after };
+  },
+});

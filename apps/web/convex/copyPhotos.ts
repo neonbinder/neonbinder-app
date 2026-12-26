@@ -66,6 +66,7 @@ import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { CARD_ROWS_CAP, liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
+import { sharesPhotos } from "./stockPhotoConsent";
 
 type PhotoRow = Doc<"collectionCopyPhotos">;
 type CopyRow = Doc<"collectionCopies">;
@@ -499,6 +500,14 @@ export const commitUpload = internalMutation({
     // in a listed box (NEO-432, `queueIfHomeLists`). Intake's "Done adding
     // photos" lands here too.
     await queueIfHomeLists(ctx, args.ownerId, copy);
+    // NEO-976: a photo added by hand is offered as a stock photo, to wait for an
+    // admin. Scheduled, so the upload never fails because of the offer. A scan
+    // is offered once its pair records the side (`recordIntakePhotoSide`).
+    if (photo.source === undefined && (await sharesPhotos(ctx, args.ownerId))) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, {
+        photos: [{ photoId: photo._id, source: "handPhoto", goesLive: false }],
+      });
+    }
     return null;
   },
 });

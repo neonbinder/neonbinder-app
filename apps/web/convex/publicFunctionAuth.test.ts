@@ -6848,3 +6848,47 @@ describe("NEO-939: the card find index and the test recordings", () => {
     });
   });
 });
+
+/**
+ * NEO-976 — sharing photos. Reads answer only the caller (signed out: null and
+ * false), the write needs a signed-in caller, the operator's setter is
+ * internal, and the testing helper is closed off a testing deployment.
+ */
+describe("NEO-976: the sharing choice is the signed-in collector's own", () => {
+  test("signed out reads nothing and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await t.run(async (ctx) => {
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId: "user", kind: "box", name: "Box", lastUpdated: 0 });
+      return await ctx.db.insert("intakeRuns", { userId: "user", jobId: "j", homeId, createdAt: 0, lastActivityAt: 0 });
+    });
+    expect(await t.query(api.stockPhotoConsent.get, {})).toBeNull();
+    expect(await t.query(api.stockPhotoConsent.askForRun, { runId })).toBe(false);
+    await expect(t.mutation(api.stockPhotoConsent.set, { allowed: true })).rejects.toThrow(/Not authenticated/);
+    expect(await t.run((ctx) => ctx.db.query("userProfiles").collect())).toEqual([]);
+  });
+
+  test("the operator's setter and the offers are internal", () => {
+    const consent = readFileSync(join(__dirname, "stockPhotoConsent.ts"), "utf8");
+    expect(consent).toContain("export const setForOwner = internalMutation({");
+    expect(consent).toContain("export const continueDropShares = internalMutation({");
+    const offers = readFileSync(join(__dirname, "stockPhotoOffers.ts"), "utf8");
+    expect(offers).not.toMatch(/export const \w+ = (query|mutation|action)\(/);
+  });
+
+  test("testing.clearMyTestStockPhotoConsent: testing deployments only, signed in", async () => {
+    const saved = process.env.TESTING_RESET_SECRET;
+    try {
+      delete process.env.TESTING_RESET_SECRET;
+      const prod = convexTest(schema, modules);
+      await expect(
+        prod.withIdentity(SIGNED_IN).mutation(api.testing.clearMyTestStockPhotoConsent, {}),
+      ).rejects.toThrow(/not enabled/);
+      process.env.TESTING_RESET_SECRET = "x";
+      const dev = convexTest(schema, modules);
+      await expect(dev.mutation(api.testing.clearMyTestStockPhotoConsent, {})).rejects.toThrow(/Not authenticated/);
+    } finally {
+      if (saved === undefined) delete process.env.TESTING_RESET_SECRET;
+      else process.env.TESTING_RESET_SECRET = saved;
+    }
+  });
+});

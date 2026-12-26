@@ -1,0 +1,216 @@
+/**
+ * NEO-976 — when a collector's card photo is offered as the card's stock photo.
+ * The offer itself (one render, and the checks at render and commit) is
+ * `catalogPhotos.offerSharedPhoto`.
+ *
+ * - A saved scan, once it has landed on the copy
+ *   (`intakeRuns.recordIntakePhotoSide`), or when the collector says yes to a
+ *   run that saved it already (`stockPhotoConsent.set`): `offerScanSides`.
+ *   Live at once for a Matched pair (`scanGoesLive`); otherwise it waits.
+ * - A photo added to a copy by hand (`copyPhotos.commitUpload`): `offerPhotos`.
+ *   It always waits.
+ * - A copy moved to another version (`copyVersion.changeVersion`):
+ *   `moveStockPhotosForVersionChange`. It always waits.
+ *
+ * Offers are scheduled, never made in the save's or the upload's own
+ * transaction, so nothing a collector does waits on one or fails because of one.
+ *
+ * Skipped before anything is queued: no consent, a photo rejected before, a
+ * graded copy, a private card, a side that has a live stock photo, a photo
+ * already waiting, and anything past `MAX_STOCK_PHOTO_OFFERS_PER_DAY`.
+ */
+
+import { DAY, RateLimiter } from "@convex-dev/rate-limiter";
+import { v } from "convex/values";
+import { components, internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, type MutationCtx } from "./_generated/server";
+import { offerSharedPhoto, sharedPhotoSourceValidator, type SharedPhotoSource } from "./catalogPhotos";
+import { CARD_ROWS_CAP, deleteCatalogPhotoRows, liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
+import { photoSideValidator } from "./schema";
+import { sharesPhotos } from "./stockPhotoConsent";
+import { syncStockReference } from "./stockReferences";
+
+/** Sides one collector may have offered in a UTC day. */
+export const MAX_STOCK_PHOTO_OFFERS_PER_DAY = 2000;
+/** Saved sides one `offerScanSides` transaction looks at. */
+export const SCAN_SIDES_PER_BATCH = 50;
+/** A copy's replaced photo rows cleared of a rejection (they live an hour). */
+const REPLACED_PHOTOS_CAP = 20;
+
+const limiter = new RateLimiter(components.rateLimiter);
+const OFFER_LIMIT = "stockPhotoOffersOwner";
+
+type CopyPhoto = Doc<"collectionCopyPhotos">;
+
+/** Whether a copy photo came off an Add Cards scan (a hand edit of one included). */
+function isScanPhoto(photo: CopyPhoto): boolean {
+  return photo.source === "intake" || photo.scan !== undefined;
+}
+
+/**
+ * Whether a saved pair's scans go live at once: NB's own Matched answer (a
+ * wide run's `versionBand`, else the single checklist's `band`). Never a
+ * Likely Base, a Check this, or a card the collector picked or corrected.
+ */
+export function scanGoesLive(row: Pick<Doc<"intakeMatches">, "byUser" | "versionBand" | "band">): boolean {
+  if (row.byUser) return false;
+  return (row.versionBand ?? row.band) === "matched";
+}
+
+/** Offer one copy photo if it may be: the skips above, then the daily cap. */
+async function offerCopyPhoto(
+  ctx: MutationCtx,
+  photoId: Id<"collectionCopyPhotos">,
+  source: SharedPhotoSource,
+  goesLive: boolean,
+): Promise<"offered" | "skipped" | "capped"> {
+  const photo = await ctx.db.get(photoId);
+  if (!photo || photo.status !== "live" || photo.stockRejected) return "skipped";
+  const copy = await ctx.db.get(photo.copyId);
+  if (!copy || copy.ownerId !== photo.ownerId || copy.grading !== undefined) return "skipped";
+  // A private card has no catalog card to carry a stock photo.
+  const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+  if (!cardId || !(await ctx.db.get(cardId))) return "skipped";
+  if (!(await sharesPhotos(ctx, photo.ownerId))) return "skipped";
+  if ((await liveCatalogPhotosOf(ctx, cardId)).some((row) => row.side === photo.side)) return "skipped";
+  const made = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_copy", (q) => q.eq("copyId", copy._id))
+    .take(CARD_ROWS_CAP);
+  // Already waiting (or being made): offering it again would make a second row.
+  if (made.some((row) => row.copyPhotoId === photo._id && (row.status === "pending" || row.status === "submitted"))) {
+    return "skipped";
+  }
+  const { ok } = await limiter.limit(ctx, OFFER_LIMIT, {
+    key: photo.ownerId,
+    config: { kind: "fixed window", period: DAY, start: 0, rate: MAX_STOCK_PHOTO_OFFERS_PER_DAY },
+  });
+  if (!ok) return "capped";
+  await offerSharedPhoto(ctx, { copyPhotoId: photo._id, cardId, source, goesLive });
+  return "offered";
+}
+
+function logCapped(skipped: number): void {
+  if (skipped > 0) console.log(JSON.stringify({ event: "stockPhotoOffersCapped", skipped }));
+}
+
+export const offerPhotos = internalMutation({
+  args: {
+    photos: v.array(
+      v.object({
+        photoId: v.id("collectionCopyPhotos"),
+        source: sharedPhotoSourceValidator,
+        goesLive: v.boolean(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    let capped = 0;
+    for (const { photoId, source, goesLive } of args.photos) {
+      if ((await offerCopyPhoto(ctx, photoId, source, goesLive)) === "capped") capped += 1;
+    }
+    logCapped(capped);
+    return null;
+  },
+});
+
+/**
+ * Offer saved pairs' scans, one per pair and side: a split save (NEO-974) has
+ * the scan on two copies, and the first that still has it is the one offered.
+ * `SCAN_SIDES_PER_BATCH` a transaction.
+ */
+export const offerScanSides = internalMutation({
+  args: {
+    items: v.array(v.object({ matchId: v.id("intakeMatches"), side: photoSideValidator })),
+    index: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const start = args.index ?? 0;
+    const end = Math.min(start + SCAN_SIDES_PER_BATCH, args.items.length);
+    let capped = 0;
+    for (const { matchId, side } of args.items.slice(start, end)) {
+      const row = await ctx.db.get(matchId);
+      if (!row) continue;
+      const lines = [
+        { copyId: row.savedCopyId, landed: row.photoSidesAttached },
+        { copyId: row.savedRestCopyId, landed: row.savedRestPhotoSides },
+      ];
+      for (const { copyId, landed } of lines) {
+        if (!copyId || !landed?.includes(side)) continue;
+        const copy = await ctx.db.get(copyId);
+        if (!copy) continue;
+        const live = await ctx.db
+          .query("collectionCopyPhotos")
+          .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "live"))
+          .take(2);
+        // A hand photo on the side now is not the scan.
+        const photo = live.find((p) => p.side === side && isScanPhoto(p));
+        if (!photo) continue;
+        // Moved to another card since the save: the collector corrected it.
+        const goesLive = scanGoesLive(row) && copy.cardId === row.cardId;
+        if ((await offerCopyPhoto(ctx, photo._id, "scan", goesLive)) === "capped") capped += 1;
+        break;
+      }
+    }
+    logCapped(capped);
+    if (end < args.items.length) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items: args.items, index: end });
+    }
+    return null;
+  },
+});
+
+/**
+ * A copy was moved to another version (`copyVersion.changeVersion`, after the
+ * move). Every stock photo made from it comes off the card it was on, and that
+ * card's reference follows. A rejection of its photos is lifted: a wrong
+ * version is the main reason to reject one. Then, with consent, its scans and
+ * the sides that had been made into stock photos are offered for the new card,
+ * to wait for an admin.
+ */
+export async function moveStockPhotosForVersionChange(
+  ctx: MutationCtx,
+  args: { ownerId: string; copyId: Id<"collectionCopies"> },
+): Promise<void> {
+  // `by_copy` finds an admin's edit of one too, and an undone removal's (`reattachPhotos`).
+  const made = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_copy", (q) => q.eq("copyId", args.copyId))
+    .take(CARD_ROWS_CAP);
+  const sharedSides = new Set<CopyPhoto["side"]>();
+  for (const row of made) {
+    // The copy photo's side: an admin's swap moves only the stock row's.
+    const source = row.copyPhotoId ? await ctx.db.get(row.copyPhotoId) : null;
+    sharedSides.add(source?.side ?? row.side);
+  }
+
+  const photosIn = async (status: CopyPhoto["status"], cap: number) =>
+    await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_copy_and_status", (q) => q.eq("copyId", args.copyId).eq("status", status))
+      .take(cap);
+  const live = await photosIn("live", 2);
+  const offers = (await sharesPhotos(ctx, args.ownerId))
+    ? live
+        .filter((p) => isScanPhoto(p) || p.stockRejected || sharedSides.has(p.side))
+        .map((p) => ({
+          photoId: p._id,
+          source: isScanPhoto(p) ? ("scan" as const) : ("handPhoto" as const),
+          goesLive: false,
+        }))
+    : [];
+  // A replaced photo can come back by Undo, so its rejection goes too.
+  for (const photo of [...live, ...(await photosIn("replaced", REPLACED_PHOTOS_CAP))]) {
+    if (photo.stockRejected) await ctx.db.patch(photo._id, { stockRejected: undefined });
+  }
+
+  await deleteCatalogPhotoRows(ctx, made);
+  for (const cardId of new Set(made.map((row) => row.cardId))) await syncStockReference(ctx, cardId);
+
+  if (offers.length > 0) {
+    await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, { photos: offers });
+  }
+}

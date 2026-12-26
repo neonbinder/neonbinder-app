@@ -102,6 +102,7 @@ import {
   collectionContainerKindValidator,
 } from "./schema";
 import { photoUrlsOf } from "./copyPhotos";
+import { sharesPhotos } from "./stockPhotoConsent";
 import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
@@ -2186,6 +2187,10 @@ async function queueIntakePhotoAttach(
  * collector takes it off. A copy removed while its sides were in flight has nothing
  * landed on it (`commitUpload` drops the photo and says nothing), so that refuses and
  * the side counts as failed.
+ *
+ * NEO-976: a side that newly lands is offered as a stock photo, once per pair
+ * even when a split save puts it on two copies. The offer is its own scheduled
+ * transaction, so an attach never fails because of it.
  */
 export const recordIntakePhotoSide = internalMutation({
   args: {
@@ -2207,7 +2212,17 @@ export const recordIntakePhotoSide = internalMutation({
     }
     const field = onRest ? "savedRestPhotoSides" : "photoSidesAttached";
     const landed = row[field] ?? [];
-    if (!landed.includes(args.side)) await ctx.db.patch(row._id, { [field]: [...landed, args.side] });
+    if (landed.includes(args.side)) return null;
+    await ctx.db.patch(row._id, { [field]: [...landed, args.side] });
+    // NEO-976: already landed on the split's other line, which still stands: offered then.
+    const otherId = onRest ? row.savedCopyId : row.savedRestCopyId;
+    const otherLanded = onRest ? row.photoSidesAttached : row.savedRestPhotoSides;
+    if (otherLanded?.includes(args.side) && otherId && (await ctx.db.get(otherId))) return null;
+    if (await sharesPhotos(ctx, row.userId)) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, {
+        items: [{ matchId: row._id, side: args.side }],
+      });
+    }
     return null;
   },
 });

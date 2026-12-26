@@ -22,7 +22,10 @@
  *  - both cards go through `applyCopyChanges`: tallies, box sections, smart
  *    binders and the listing queue;
  *  - a line's photos change cards with it, so both cards are also queued for a
- *    photo refresh (`queueIfHomeLists`, as any photo change).
+ *    photo refresh (`queueIfHomeLists`, as any photo change);
+ *  - NEO-976: a stock photo made from the copy showed the wrong version, so it
+ *    comes off the old card and is offered for the new one, to wait for an
+ *    admin (`moveStockPhotosForVersionChange`).
  */
 
 import { v } from "convex/values";
@@ -49,6 +52,7 @@ import {
   requireCommonPriceForBoxed,
 } from "./collectionRequests";
 import { queueIfHomeLists } from "./copyPhotos";
+import { moveStockPhotosForVersionChange } from "./stockPhotoOffers";
 import { copyVersionChangedEvent } from "./usageEvents";
 import { MAX_SEARCH_SCAN, searchChecklistCards } from "./intakeRuns";
 import {
@@ -304,6 +308,7 @@ export const changeVersion = mutation({
         await queueIfHomeLists(ctx, ownerId, { cardId, homeId: row.homeId });
       }
     }
+    await moveStockPhotosForVersionChange(ctx, { ownerId, copyId: row._id });
     await copyVersionChangedEvent(ctx, ownerId);
     return { copyId: twinId ?? row._id, merged: twinId !== null };
   },
