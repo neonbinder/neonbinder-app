@@ -658,6 +658,26 @@ describe("addCustomCard under an answered leaf (NEO-345)", () => {
     expect(plain.features).not.toHaveProperty("autographFormat");
   });
 
+  test("NEO-978: under a leaf that says On Card, a card added with no AU is born signed, AUTO in its title", async () => {
+    const t = convexTest(schema, modules);
+    const { leafId } = await seedLeaf(t, { level: "variantType", features: { autographed: "On Card" } });
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.addCustomCard, {
+      selectorOptionId: leafId,
+      cardNumber: "1",
+      cardName: "Somebody",
+    });
+    await drainScheduled(t);
+    const [row] = await t.run(async (ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", leafId))
+        .collect(),
+    );
+    expect(row.attributes).toEqual(["AU"]);
+    expect(row.features?.autographed).toBe("On Card");
+    expect(row.listingTitle).toContain("AUTO");
+  });
+
   test("with no answer on the leaf an AU card stays None", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t, { level: "variantType" });

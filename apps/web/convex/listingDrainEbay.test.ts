@@ -1056,6 +1056,31 @@ describe("eBay drain: League (NEO-569)", () => {
     expect((await linkOf(s, card, "NM"))?.status).toBe("live");
   });
 
+  test("NEO-978: a signed card with no type is held noAutographType, new or live; answered, it lists", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    const setType = (attributes: string[], autographed: string) =>
+      s.t.run((ctx) => ctx.db.patch(card, { attributes, features: { autographed } }));
+    await setType(["AU"], "None");
+    await drain(s);
+    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "noAutographType" }]);
+    expect(ebay.writes()).toEqual([]);
+
+    await setType(["AU"], "On Card");
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 2 }]);
+    await drain(s);
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
+
+    ebay.calls = [];
+    await setType(["AU"], "None");
+    await queue(s, [{ cardId: card, variantId: v.variantId, seq: 3 }]);
+    await drain(s);
+    expect((await record(s, v.variantId))?.problems).toEqual([{ cardId: card, reason: "noAutographType" }]);
+    expect(ebay.writes()).toEqual([]);
+    expect((await linkOf(s, card, "NM"))?.status).toBe("live");
+  });
+
   test("a sport with no leagues at all lists without the aspect, as before", async () => {
     const s = await setup();
     const { v, card } = await oneCard(s);

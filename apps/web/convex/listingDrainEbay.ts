@@ -118,6 +118,7 @@ import {
   type EbaySellerSession,
 } from "./adapters/ebaySeller";
 import { storedProblems } from "../lib/collection/sync-report";
+import { autographTypeMissing } from "./lib/autographRule";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
 import { parseCardThickness } from "./features/deriveCardFeatures";
@@ -351,6 +352,8 @@ const cardFactsValidator = v.object({
   }),
   /** NEO-569: no league on the card while its sport has some (`ebayLeagueMissing`): the drain holds it `noLeague`. */
   noLeague: v.optional(v.literal(true)),
+  /** NEO-978: AU with no known type (`autographTypeMissing`): the drains hold it `noAutographType`. */
+  noAutographType: v.optional(v.literal(true)),
 });
 type CardFacts = typeof cardFactsValidator.type;
 
@@ -474,6 +477,7 @@ export const ebayCardFacts = internalQuery({
             : {}),
         },
         ...(noLeague ? { noLeague: true as const } : {}),
+        ...(autographTypeMissing(card) ? { noAutographType: true as const } : {}),
       });
     }
     return out;
@@ -1195,6 +1199,12 @@ async function syncEbayVariant(
   for (const t of priced) {
     const f = facts.get(t.cardId);
     if (!f) continue; // the card left the catalog under the run
+    if (f.noAutographType) {
+      // NEO-978: signed, and nobody has said on card or sticker. NB never
+      // guesses; a live listing stays as it is until an admin answers.
+      addHold({ cardId: t.cardId, reason: "noAutographType", conditionCode: t.conditionCode });
+      continue;
+    }
     const photos = (photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? [])
       .filter((p) => p.imageBytes <= MAX_COPY_PHOTO_BYTES)
       .sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1));

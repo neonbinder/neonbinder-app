@@ -17,7 +17,8 @@ import { PLATFORM_NAME, type ListingPlatformKey } from "../marketplace/listing-c
 
 /**
  * Reasons only the admin team can fix: the card's link, its sheet row, what
- * the platform said, the card's league (NEO-569), which only an admin sets,
+ * the platform said, the card's league (NEO-569) or how it was signed (`noAutographType`,
+ * NEO-978), which only an admin sets,
  * or its title (`titleTooLong`, NEO-535: a title over the listing limit is
  * shortened in the set builder, which is the admin team's).
  */
@@ -30,6 +31,7 @@ export const REPORTABLE_SYNC_REASONS = [
   "missingAspect",
   "noLeague",
   "titleTooLong",
+  "noAutographType",
 ] as const;
 
 export type ReportableSyncReason = (typeof REPORTABLE_SYNC_REASONS)[number];
@@ -222,6 +224,7 @@ export type HeldBackReason =
   | "setupIncomplete"
   | "noLeague"
   | "titleTooLong"
+  | "noAutographType"
   | "graderNotTaken"
   | "mayBeListed";
 
@@ -281,6 +284,7 @@ export function heldBackSentence(
         ? `${name} listings need a league, and this card doesn't have one yet.`
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+    noAutographType: "We don't know yet if this autograph is on card or a sticker, so it's held back. Once we set it on our end, it goes up on the next sync.",
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
     mayBeListed: `We may have already listed this card on ${name}, but never heard back. Check your ${name} listings before you list it again.`,
   };

@@ -448,6 +448,22 @@ describe("planBscSheet (NEO-370)", () => {
     expect(plan.puts[0].row.sellerImgFront).toBe("seller/front.jpg");
   });
 
+  test("NEO-978: a signed card with no type is held and its live row left as it is; others still go", () => {
+    const plan = planBscSheet({
+      sheetRows: [
+        sheetRow("bsc-1", "1", "near_mint", { availableQuantity: 3 }),
+        sheetRow("bsc-2", "2", "near_mint"),
+      ],
+      conditionsRead: MODERN,
+      targets: [target({ cardN: 1 }), target({ cardN: 2 })],
+      cards: [{ ...nbCard(1, "1", "bsc-1"), noAutographType: true }, nbCard(2, "2", "bsc-2")],
+    });
+    expect(plan.problems).toEqual([
+      { reason: "no_autograph_type", cardId: card(1), bscCardId: "bsc-1", bscCondition: "near_mint" },
+    ]);
+    expect(plan.puts.map((p) => [p.kind, p.bscCardId])).toEqual([["set", "bsc-2"]]);
+  });
+
   test("price problems: none is refused; $1,500 is sent as it is (NEO-809); under 25¢ is raised", () => {
     const rows = [
       sheetRow("bsc-1", "1", "near_mint", { availableQuantity: 3 }),

@@ -20,6 +20,10 @@
  * collectors hold never makes the operator's save heavy: `updateCard` queues
  * inline when the card has at most one page of copies (one indexed read when
  * nobody holds it), and otherwise hands off to a scheduled, paged chain.
+ *
+ * NEO-978 — a card whose autograph type was just answered, or that just became
+ * signed, is queued the same way for every platform the owner lists on
+ * (`queueCardEverywhereNow`): the `noAutographType` hold is on all of them.
  */
 
 import { v } from "convex/values";
@@ -32,11 +36,15 @@ import { enqueueListingCards, listsAnywhere } from "./listingOutbox";
 /** Copies of the card read per page. */
 export const RETITLE_COPY_PAGE = 100;
 
-/** Queue the card for eBay for each owner among `copies` who lists and holds one in a box. */
+/**
+ * Queue the card for each owner among `copies` who lists and holds one in a box:
+ * for eBay, or (NEO-978) for every platform the owner lists on.
+ */
 async function queueOwnersOf(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
   copies: ReadonlyArray<{ ownerId: string; homeId: Id<"collectionContainers"> }>,
+  everywhere: boolean,
 ): Promise<number> {
   const homesByOwner = new Map<string, Set<Id<"collectionContainers">>>();
   for (const copy of copies) {
@@ -56,7 +64,11 @@ async function queueOwnersOf(
       }
     }
     if (!boxed) continue;
-    queued += await enqueueListingCards(ctx, { ownerId, cardIds: [cardId], platforms: ["ebay"] });
+    queued += await enqueueListingCards(ctx, {
+      ownerId,
+      cardIds: [cardId],
+      ...(everywhere ? {} : { platforms: ["ebay"] as const }),
+    });
   }
   return queued;
 }
@@ -73,15 +85,39 @@ export async function queueRetitledCardNow(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
 ): Promise<number> {
+  return await queueNow(ctx, cardId, false);
+}
+
+/**
+ * NEO-978 — the same, for every platform each owner lists on: a card whose
+ * autograph type was just answered was held back from all of them
+ * (`noAutographType`), and a card that just became signed reads differently on
+ * all of them.
+ */
+export async function queueCardEverywhereNow(
+  ctx: MutationCtx,
+  cardId: Id<"cardChecklist">,
+): Promise<number> {
+  return await queueNow(ctx, cardId, true);
+}
+
+async function queueNow(
+  ctx: MutationCtx,
+  cardId: Id<"cardChecklist">,
+  everywhere: boolean,
+): Promise<number> {
   const copies = await ctx.db
     .query("collectionCopies")
     .withIndex("by_card", (q) => q.eq("cardId", cardId))
     .take(RETITLE_COPY_PAGE + 1);
   if (copies.length > RETITLE_COPY_PAGE) {
-    await ctx.scheduler.runAfter(0, internal.listingTitleRequeue.queueRetitledCard, { cardId });
+    await ctx.scheduler.runAfter(0, internal.listingTitleRequeue.queueRetitledCard, {
+      cardId,
+      ...(everywhere ? { everywhere: true as const } : {}),
+    });
     return 0;
   }
-  return await queueOwnersOf(ctx, cardId, copies);
+  return await queueOwnersOf(ctx, cardId, copies, everywhere);
 }
 
 /**
@@ -94,6 +130,8 @@ export const queueRetitledCard = internalMutation({
     cardId: v.id("cardChecklist"),
     /** The previous page's `continueCursor`; absent starts at the first copy. */
     cursor: v.optional(v.string()),
+    /** NEO-978 — every platform the owner lists on, not eBay alone. */
+    everywhere: v.optional(v.literal(true)),
   },
   returns: v.object({ queued: v.number(), isDone: v.boolean() }),
   handler: async (ctx, args) => {
@@ -101,11 +139,12 @@ export const queueRetitledCard = internalMutation({
       .query("collectionCopies")
       .withIndex("by_card", (q) => q.eq("cardId", args.cardId))
       .paginate({ numItems: RETITLE_COPY_PAGE, cursor: args.cursor ?? null });
-    const queued = await queueOwnersOf(ctx, args.cardId, page.page);
+    const queued = await queueOwnersOf(ctx, args.cardId, page.page, args.everywhere === true);
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.listingTitleRequeue.queueRetitledCard, {
         cardId: args.cardId,
         cursor: page.continueCursor,
+        ...(args.everywhere ? { everywhere: true as const } : {}),
       });
     }
     return { queued, isDone: page.isDone };

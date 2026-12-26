@@ -53,6 +53,7 @@ import { syncCardTeamLinks } from "./cardTeamLinks";
 import { newCardLeagueCache } from "./cardLeague";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { autoChipsForPatch, newTeamFormsCache } from "./cardAutoChips";
+import { queueCardEverywhereNow } from "./listingTitleRequeue";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   suggestTeamsForPlayer,
@@ -636,11 +637,13 @@ export const applyBscTeamResolution = internalMutation({
     // has one, formats an AU card; a marketplace's wording never does.
     if (args.attributeTokens !== undefined || args.printRun !== undefined) {
       const tokens = args.attributeTokens ?? [];
-      await applyBscAttributeFill(ctx, row, {
+      const filled = await applyBscAttributeFill(ctx, row, {
         tokens,
         ...(args.printRun !== undefined ? { printRun: args.printRun } : {}),
         autographFormat: await leafAutographFormatFor(ctx, row, tokens),
       });
+      // NEO-978 — the type is answered, so the card is no longer held back.
+      if (filled.autographFormatted) await queueCardEverywhereNow(ctx, row._id);
     }
 
     // NEO-102: an operator confirmed this card carries no team. A background

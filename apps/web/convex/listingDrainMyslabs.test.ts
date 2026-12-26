@@ -517,6 +517,17 @@ describe("MySlabs drain: the first list", () => {
     expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
   });
 
+  test("NEO-978: a signed card with no type is held noAutographType, graded too, and nothing is sent", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await s.t.run((ctx) => ctx.db.patch(v.cardIds[0], { attributes: ["AU"], features: { autographed: "None" } }));
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "PSA", grade: "10" }, minPriceCents: 9000 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noAutographType" })]);
+  });
+
   test("a title over 150 characters is titleTooLong and nothing is sent", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1", title: "x".repeat(145) }] });

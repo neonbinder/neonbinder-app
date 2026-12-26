@@ -1580,6 +1580,10 @@ export const myslabsListingTargetValidator = v.union(
  *                  characters; NB never cuts it (a cut would chop the print
  *                  run), so the card waits for a shorter title in the set
  *                  builder. NB's own hold, not a platform refusal
+ *   noAutographType (every platform, NEO-978) the card carries AU and nobody has
+ *                  said how it was signed (On Card or Sticker/Label); an admin
+ *                  answers it in the card panel. NB's own hold; a live listing
+ *                  is left as it is
  *   graderNotTaken (MySlabs, NEO-749) a graded copy whose grader the
  *                  platform does not take (TAG). NB's hold; a live listing
  *                  is left alone
@@ -1609,6 +1613,7 @@ export const listingProblemReasonValidator = v.union(
   v.literal("setupIncomplete"),
   v.literal("noLeague"),
   v.literal("titleTooLong"),
+  v.literal("noAutographType"),
   v.literal("graderNotTaken"),
   v.literal("mayBeListed"),
 );

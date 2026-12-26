@@ -872,6 +872,11 @@ async function syncMyslabsVariant(
     if (link?.status === "pending") continue;
     const f = facts.get(t.cardId);
     if (!f) continue; // the card left the catalog under the run
+    if (f.noAutographType) {
+      // NEO-978: NB's own hold until an admin says on card or sticker; a live slab stays as it is.
+      addHold({ cardId: t.cardId, reason: "noAutographType", listingKey: t.listingKey });
+      continue;
+    }
     const { tokens, urls } = photoPlan(photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? []);
     if (urls.length === 0) {
       addHold({ cardId: t.cardId, reason: "noPhoto", listingKey: t.listingKey });

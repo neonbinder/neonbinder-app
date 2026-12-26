@@ -67,6 +67,39 @@ async function holder(
 
 const outbox = (s: S) => s.t.run(async (ctx) => await ctx.db.query("listingOutbox").collect());
 
+describe("a card whose autograph hold ends is queued everywhere (NEO-978)", () => {
+  async function signedNoType(s: S) {
+    await holder(s, SELLER, s.fx.gooden1, { home: "box", platforms: ["bsc", "ebay"] });
+    await s.t.run((ctx) => ctx.db.patch(s.fx.gooden1, { attributes: ["AU"], features: { autographed: "None" } }));
+  }
+  const platforms = async (s: S) => (await outbox(s)).map((r) => r.platform).sort();
+
+  test("the type answered in the panel queues every marketplace the owner lists on", async () => {
+    const s = await setup();
+    await signedNoType(s);
+    await s.admin.mutation(api.selectorOptions.setCardFeature, {
+      cardChecklistId: s.fx.gooden1,
+      key: "autographed",
+      value: "On Card",
+    });
+    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+  });
+
+  test("AU taken off ends the hold too", async () => {
+    const s = await setup();
+    await signedNoType(s);
+    await s.admin.mutation(api.selectorOptions.updateCard, { id: s.fx.gooden1, attributes: [] });
+    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+  });
+
+  test("a chip edit that leaves the type unanswered queues nothing", async () => {
+    const s = await setup();
+    await signedNoType(s);
+    await s.admin.mutation(api.selectorOptions.updateCard, { id: s.fx.gooden1, attributes: ["AU", "RC"] });
+    expect(await outbox(s)).toEqual([]);
+  });
+});
+
 describe("a retitled card is queued for eBay (NEO-535)", () => {
   test("an owner who lists and holds it in a box gets an eBay row, never a BSC one", async () => {
     const s = await setup();

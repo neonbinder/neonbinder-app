@@ -45,6 +45,7 @@ import {
   RETIRED_FEATURE_KEYS,
   stripCardTraitFeatures,
 } from "./deriveCardFeatures";
+import { withAutographChip } from "../lib/autographRule";
 import { cardTraits, chipAliasOf } from "../lib/cardAttributes";
 import { tagMapForTokens, type AttributeTagMap } from "../lib/attributeTags";
 import {
@@ -671,6 +672,8 @@ export function assessNewCardListing(
     }),
   };
   const mergedFeatures = mergeCardFeatures(born, set);
+  // NEO-978 — a known autograph type means AU, as `buildCardRowForInsert` saves it.
+  born.attributes = withAutographChip(born.attributes, mergedFeatures.autographed);
   const inputs = listingInputsForCard(born, set, names, mergedFeatures);
   const subjectName = cardSubjectName({ cardName: names.cardName });
   if (subjectName) inputs.subjectName = subjectName;

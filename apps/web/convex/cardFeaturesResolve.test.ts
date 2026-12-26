@@ -24,7 +24,7 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { generateListingDescription } from "./features/generateListing";
-import { listingInputsForStoredCard } from "./storedCardTitle";
+import { listingInputsForStoredCard, titleForStoredCard } from "./storedCardTitle";
 import { teamRowFields } from "./lib/teamRow";
 import {
   UPDATE_CARDS_CHECKLIST_CHANGED,
@@ -385,15 +385,20 @@ describe("updateCardsPage: Replace", () => {
       attributes: ["AU"],
       features: { autographed: "Sticker/Label" },
     });
-    const goldPlain = await card(t, rows.gold, { features: { autographed: "Sticker/Label" } });
+    const goldNoChip = await card(t, rows.gold, { features: { autographed: "Sticker/Label" } });
+    const goldPlain = await card(t, rows.gold);
     await runAll(t, rows.chrome);
 
     const after = await cardOf(t, a);
     expect(after.features).toEqual({ autographed: "Sticker/Label", signedBy: "Pat Signer, Sam Signer" });
     expect((await cardOf(t, noPlayers)).features).toEqual({ autographed: "Sticker/Label" });
-    // The parallel's own format gives its AU card its Autographed; a card without AU keeps its own.
+    // The parallel's own format gives its signed cards their type. NEO-978: a card with a known
+    // type is signed, chip or not; one with neither is never signed by a format.
     expect((await cardOf(t, gold)).features).toEqual({ autographed: "On Card" });
-    expect((await cardOf(t, goldPlain)).features).toEqual({ autographed: "Sticker/Label" });
+    expect((await cardOf(t, goldNoChip)).features).toEqual({ autographed: "On Card" });
+    expect((await cardOf(t, goldNoChip)).attributes).toEqual(["AU"]);
+    expect(await cardOf(t, goldPlain)).not.toHaveProperty("features.autographed");
+    expect((await cardOf(t, goldPlain)).attributes ?? []).toEqual([]);
   });
 });
 
@@ -624,6 +629,62 @@ describe("updateCardsPage: the listing description", () => {
     expect((await cardOf(t, a)).listingTitle).toBe("Hand typed title");
     const jobs = await t.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
     expect(jobs).toEqual([]);
+  });
+});
+
+describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978)", () => {
+  async function generatedTitle(t: T, id: CardId): Promise<string> {
+    return t.run(async (ctx) => (await titleForStoredCard(ctx, (await ctx.db.get(id))!)).title);
+  }
+
+  test("AU goes on with the type, a generated title gains AUTO, a typed one stays, and a second run writes nothing", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { autographed: "Sticker/Label" } });
+    const plain = await card(t, rows.chrome);
+    const typed = await card(t, rows.chrome, { listingTitle: "Hand typed title" });
+    const before = await generatedTitle(t, plain);
+    expect(before).not.toContain("AUTO");
+    await t.run((ctx) => ctx.db.patch(plain, { listingTitle: before }));
+
+    await runAll(t, rows.chrome);
+
+    for (const id of [plain, typed]) {
+      const after = await cardOf(t, id);
+      expect(after.attributes).toEqual(["AU"]);
+      expect(after.features?.autographed).toBe("Sticker/Label");
+    }
+    const title = (await cardOf(t, plain)).listingTitle;
+    expect(title).toContain("AUTO");
+    expect(title).toBe(await generatedTitle(t, plain));
+    expect((await cardOf(t, typed)).listingTitle).toBe("Hand typed title");
+
+    const again = await runAll(t, rows.chrome);
+    expect(again.reduce((n, p) => n + p.updated, 0)).toBe(0);
+  });
+
+  test("a row's None never takes a known type off a card, and a mixed insert's format signs nobody", async () => {
+    const t = harness();
+    const rows = await seed(t, {
+      chrome: { autographed: "None" },
+      heritage: { autographed: "None", autographFormat: "On Card" },
+    });
+    const signed = await card(t, rows.chrome, { attributes: ["AU"], features: { autographed: "Sticker/Label" } });
+    const mixedSigned = await card(t, rows.heritage, { attributes: ["AU"], features: { autographed: "None" } });
+    const mixedPlain = await card(t, rows.heritage, { attributes: ["RC"], features: { autographed: "None" } });
+    await runAll(t, rows.inserts);
+    expect((await cardOf(t, signed)).features?.autographed).toBe("Sticker/Label");
+    expect((await cardOf(t, mixedSigned)).features?.autographed).toBe("On Card");
+    expect((await cardOf(t, mixedPlain)).attributes).toEqual(["RC"]);
+    expect((await cardOf(t, mixedPlain)).features?.autographed).toBe("None");
+  });
+
+  test("a full page of cards to sign, titles included, is one page's work", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 320 } });
+    harnesses.push(t);
+    const rows = await seed(t, { chrome: { autographed: "On Card" } }, { base: 0, inserts: 0 });
+    for (let i = 0; i < UPDATE_CARDS_PAGE; i++) await card(t, rows.chrome);
+    const [first] = await runAll(t, rows.chrome);
+    expect(first.updated).toBe(UPDATE_CARDS_PAGE);
   });
 });
 
