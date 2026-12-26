@@ -1409,9 +1409,14 @@ describe("a distinct copy's own listing (NEO-979)", () => {
     const a = copy({ distinct: true, quantity: 2 });
     const b = copy({ distinct: true, quantity: 3 });
     expect(fold([a, b]).holds).toEqual([
-      { cardId: card, reason: "sharedTitle", conditionCode: "NM", copyId: a.copyId },
-      { cardId: card, reason: "sharedTitle", conditionCode: "NM", copyId: b.copyId },
+      { cardId: card, reason: "sharedTitle", detail: "stackedOneOfOne", conditionCode: "NM", copyId: a.copyId },
+      { cardId: card, reason: "sharedTitle", detail: "stackedOneOfOne", conditionCode: "NM", copyId: b.copyId },
     ]);
+    const numbered = copy({ distinct: true, quantity: 2, serialNumber: "12/50" });
+    expect(fold([numbered]).holds.map((h) => h.detail)).toEqual(["stackedNumbered"]);
+    // A serial written on a copy of a 1/1 is still a 1/1's.
+    const written = copy({ distinct: true, quantity: 2, serialNumber: "1/1", oneOfOne: true });
+    expect(fold([written]).holds.map((h) => h.detail)).toEqual(["stackedOneOfOne"]);
   });
 
   test("a distinct copy takes the common price as its floor, never under eBay's minimum", () => {

@@ -91,6 +91,19 @@ describe("keeperOfCardListing", () => {
     ];
     expect(keeperOfCardListing({ ...base, distinct }).copyId).toBe("older");
   });
+  test("a live listing with stored pictures of none of the copies left is handed to nobody", () => {
+    expect(keeperOfCardListing({ ...base, onlyPictured: true, isPictured: () => false })).toEqual({
+      copyId: null,
+      sharedMoves: false,
+    });
+  });
+  test("it still goes to the copy those pictures show, and ordinary copies with no photo still give theirs up", () => {
+    expect(keeperOfCardListing({ ...base, onlyPictured: true, isPictured: (id) => id === "a" }).copyId).toBe("a");
+    expect(
+      keeperOfCardListing({ ...base, hasShared: true, sharedHasPhotos: false, onlyPictured: true, isPictured: () => false })
+        .copyId,
+    ).toBe("a");
+  });
   test("with no distinct copy at all, nobody takes it", () => {
     expect(keeperOfCardListing({ ...base, distinct: [] })).toEqual({ copyId: null, sharedMoves: false });
   });
@@ -127,13 +140,19 @@ describe("chooseUnownedSaleCopies", () => {
     const out = chooseUnownedSaleCopies([line("serial", { distinct: true, hasOwnListing: true }), line("plain")], 2);
     expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 1 });
   });
-  test("a listing made for ordinary copies takes no distinct copy, pictured or not", () => {
-    const out = chooseUnownedSaleCopies(
-      [line("serial", { distinct: true, pictured: true }), line("plain")],
-      2,
-      { ordinaryOnly: true },
-    );
+  test("a listing made for ordinary copies takes no distinct copy it does not show", () => {
+    const out = chooseUnownedSaleCopies([line("serial", { distinct: true }), line("plain")], 2, { ordinaryOnly: true });
     expect(out).toEqual({ decrements: [{ copyId: "plain", by: 1 }], shortfall: 1 });
+  });
+  test("it takes a distinct copy it shows, first, unless that copy has a listing of its own", () => {
+    const shown = { distinct: true, pictured: true };
+    expect(
+      chooseUnownedSaleCopies([line("serial", shown), line("plain")], 1, { ordinaryOnly: true }).decrements,
+    ).toEqual([{ copyId: "serial", by: 1 }]);
+    expect(
+      chooseUnownedSaleCopies([line("serial", { ...shown, hasOwnListing: true }), line("plain")], 1, { ordinaryOnly: true })
+        .decrements,
+    ).toEqual([{ copyId: "plain", by: 1 }]);
   });
   test("the pictured distinct copy comes first", () => {
     const out = chooseUnownedSaleCopies(

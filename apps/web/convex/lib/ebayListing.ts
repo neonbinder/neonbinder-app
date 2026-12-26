@@ -20,7 +20,7 @@ import { tableNumberOf } from "./convexIdCodec";
 import { bscListedText } from "./bscOrders";
 import { boundShipments, carrierFromCode, readTrackingNumber, type SaleShipment } from "./saleShipments";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
-import { keeperOfCardListing } from "./distinctCopies";
+import { keeperOfCardListing, stackedDetailOf } from "./distinctCopies";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
@@ -197,6 +197,8 @@ export interface EbayListingCopy extends AgedCopy {
   hasPhotos: boolean;
   /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), so its own listing. */
   distinct?: boolean;
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne?: boolean;
   serialNumber?: string;
   listingLabel?: string;
 }
@@ -315,7 +317,7 @@ export function foldEbayTargets(input: {
     const floor = listingFloorCents(copy.minPriceCents, input.commonPriceCents);
     // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped.
     if (copy.quantity > 1) {
-      hold({ cardId: copy.cardId, reason: "sharedTitle", conditionCode: code, copyId: copy.copyId });
+      hold({ cardId: copy.cardId, reason: "sharedTitle", detail: stackedDetailOf(copy), conditionCode: code, copyId: copy.copyId });
     }
     targets.push({
       cardId: copy.cardId,
@@ -374,6 +376,7 @@ export function assignEbaySkus(input: {
       ownerCopyId: link.copyId,
       // A draft may be up all the same (a run that died before it recorded the publish).
       out: link.status !== "ended",
+      onlyPictured: link.status === "live" && link.images.length > 0,
       hasShared: shared !== undefined,
       sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
       distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),

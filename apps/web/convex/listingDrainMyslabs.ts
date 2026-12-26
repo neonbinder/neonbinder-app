@@ -282,6 +282,8 @@ const linkWriteValidator = v.object({
   status: statusValidator,
   /** NEO-979: the distinct copy the slab is for; set once, never cleared. */
   copyId: v.optional(v.id("collectionCopies")),
+  /** NEO-979: the copy whose photos this POST or PUT sends. Absent keeps the stored value. */
+  photoCopyId: v.optional(v.id("collectionCopies")),
   /** The id MySlabs gave the slab. Absent keeps the stored one, except on `posting` (see below). */
   slabId: v.optional(v.string()),
   /** What NB just sent. Absent keeps the stored value. */
@@ -331,6 +333,7 @@ export const recordMyslabsLinks = internalMutation({
         sku: link.sku,
         status: link.status,
         ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
+        ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
         ...remembered,
         ...(link.status === "posting" ? { slabId: undefined } : link.slabId !== undefined ? { slabId: link.slabId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
@@ -348,6 +351,7 @@ export const recordMyslabsLinks = internalMutation({
           sku: link.sku,
           status: link.status,
           ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
+          ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
           ...(link.slabId !== undefined && link.status !== "posting" ? { slabId: link.slabId } : {}),
           ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
           lastPushedAt: now,
@@ -1112,10 +1116,14 @@ async function syncMyslabsVariant(
     target: plan.slabTarget,
     sku: plan.target.sku,
     ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
+    ...sentPhotosOf(plan),
     status: "live",
     slabId,
     pushed: plan.pushed,
   });
+  /** NEO-979: whose photos the plan's body carries, as the link records it. */
+  const sentPhotosOf = (plan: Plan) =>
+    plan.target.photoCopyId === null ? {} : { photoCopyId: plan.target.photoCopyId };
 
   const puts = plans.filter((p) => p.action === "put");
   const posts = plans.filter((p) => p.action === "post");
@@ -1247,11 +1255,11 @@ async function syncMyslabsVariant(
         addHold({ cardId: plan.target.cardId, reason: "mayBeListed", listingKey: plan.listingKey });
         continue;
       }
-      // `absent` from a list NB believes, and not sold: the earlier create made no slab. The `posting` link is
-      // already written, so fall through to the normal POST.
-    } else {
-      await write([{ ...base, status: "posting" }]);
+      // `absent` from a list NB believes, and not sold: the earlier create made no slab, so fall
+      // through to the normal POST.
     }
+    // The intent, with whose photos this POST carries: an adopted slab keeps it.
+    await write([{ ...base, ...sentPhotosOf(plan), status: "posting" }]);
     const r = await createSlab(ctx, session, plan.bodyFor("POST"));
     if (r.ok) {
       await write([landed(plan, r.value.id)]);

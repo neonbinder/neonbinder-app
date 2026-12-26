@@ -365,6 +365,37 @@ const movedListingValidator = v.object({
 });
 
 /**
+ * NEO-979 — files a copy's listing under the card its copy is on now (Change
+ * version), so that card's runs read it. It writes `cardId` and nothing else.
+ */
+export const refileEbayLinks = internalMutation({
+  args: {
+    ownerId: v.string(),
+    moves: v.array(v.object({ linkId: v.id("marketplaceListingLinks"), cardId: v.id("cardChecklist") })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    for (const move of args.moves.slice(0, 200)) {
+      const row = await ctx.db.get(move.linkId);
+      if (row && row.ownerId === args.ownerId && row.cardId !== move.cardId) {
+        await ctx.db.patch(row._id, { cardId: move.cardId });
+      }
+    }
+    return null;
+  },
+});
+
+async function refileEbayMoves(
+  ctx: DrainCtx,
+  ownerId: string,
+  moves: Array<{ linkId: Id<"marketplaceListingLinks">; cardId: Id<"cardChecklist"> }>,
+): Promise<void> {
+  for (let i = 0; i < moves.length; i += 200) {
+    await ctx.runMutation(internal.listingDrainEbay.refileEbayLinks, { ownerId, moves: moves.slice(i, i + 200) });
+  }
+}
+
+/**
  * NEO-979 — which of these copy listings (their SKUs) now belong to their copy
  * on another card (Change version): the old card's run must not withdraw them.
  * Only a copy that still lists by itself under that very SKU; the new card's
@@ -372,9 +403,9 @@ const movedListingValidator = v.object({
  */
 export const ebayCopyListingsToKeep = internalQuery({
   args: { ownerId: v.string(), listings: v.array(movedListingValidator) },
-  returns: v.array(v.string()),
+  returns: v.array(v.object({ sku: v.string(), cardId: v.id("cardChecklist") })),
   handler: async (ctx, args) => {
-    const keep: string[] = [];
+    const keep: Array<{ sku: string; cardId: Id<"cardChecklist"> }> = [];
     for (const listing of args.listings.slice(0, READ_CHUNK)) {
       const copy = await ctx.db.get(listing.copyId);
       if (!copy || copy.ownerId !== args.ownerId || copy.quantity < 1 || copy.grading !== undefined) continue;
@@ -385,24 +416,38 @@ export const ebayCopyListingsToKeep = internalQuery({
       if (!home || home.ownerId !== args.ownerId || !listsOnMarketplaces(home)) continue;
       const card = await ctx.db.get(cardId);
       if (!card || !isDistinctCopy({ graded: false, serialNumber: copy.serialNumber, printRun: card.printRun })) continue;
-      keep.push(listing.sku);
+      keep.push({ sku: listing.sku, cardId });
     }
     return keep;
   },
 });
 
-/** The live listings a run may withdraw: without those that followed their copy to another card. */
+/**
+ * The live listings a run may withdraw: without those that followed their copy
+ * to another card. Those are filed under that card here, or a copy that leaves
+ * before the new card's run would keep its listing up.
+ */
 async function withoutMovedCopyListings(ctx: DrainCtx, ownerId: string, live: LinkOut[]): Promise<LinkOut[]> {
   const asked = live.flatMap((l) =>
     l.copyId !== null && l.sku === ebayCopySkuOf(l.copyId, l.conditionCode)
       ? [{ sku: l.sku, cardId: l.cardId, copyId: l.copyId, conditionCode: l.conditionCode }]
       : [],
   );
-  const keep = new Set<string>();
+  const keep = new Map<string, Id<"cardChecklist">>();
   for (let i = 0; i < asked.length; i += READ_CHUNK) {
     const listings = asked.slice(i, i + READ_CHUNK);
-    for (const sku of await ctx.runQuery(internal.listingDrainEbay.ebayCopyListingsToKeep, { ownerId, listings })) keep.add(sku);
+    for (const kept of await ctx.runQuery(internal.listingDrainEbay.ebayCopyListingsToKeep, { ownerId, listings })) {
+      keep.set(kept.sku, kept.cardId);
+    }
   }
+  await refileEbayMoves(
+    ctx,
+    ownerId,
+    live.flatMap((l) => {
+      const cardId = keep.get(l.sku);
+      return cardId === undefined ? [] : [{ linkId: l.linkId, cardId }];
+    }),
+  );
   return live.filter((l) => !keep.has(l.sku));
 }
 
@@ -1227,6 +1272,16 @@ async function syncEbayVariant(
   for (let i = 0; i < claims.length; i += 200) {
     await ctx.runMutation(internal.listingDrainEbay.claimEbayLinkCopies, { ownerId, claims: claims.slice(i, i + 200) });
   }
+  // A listing still filed under the card its copy left moves now too: this run may hold or
+  // be refused the revision, and it must be found from here all the same.
+  await refileEbayMoves(
+    ctx,
+    ownerId,
+    fold.targets.flatMap((t) => {
+      const link = t.copy ? links.get(t.sku) : undefined;
+      return link && link.cardId !== t.cardId ? [{ linkId: link.linkId, cardId: t.cardId }] : [];
+    }),
+  );
 
   const problems: StoredProblem[] = [];
   const addHold = (h: EbayHold) => {
@@ -1887,7 +1942,7 @@ async function syncEbayVariant(
     await flushLinks();
   }
   for (const plan of plans) {
-    if (plan.needsPublish && !plan.failed && plan.target.copy && stillOver.has(plan.target.cardId)) {
+    if (plan.needsPublish && !plan.failed && stillOver.has(plan.target.cardId)) {
       plan.failed = true;
       keepQueued.add(plan.target.cardId);
     }

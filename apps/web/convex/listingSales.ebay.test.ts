@@ -1952,6 +1952,67 @@ describe("an eBay sale of a distinct copy's listing (NEO-979)", () => {
     expect(row.cardId).toBe(s.otherCardId);
   });
 
+  /** A live photo on the copy, and that photo stored on the listing that sold. */
+  async function shownOn(s: S, copyId: Copy, sku: string) {
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId,
+        side: "front",
+        token: "e".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: NOW,
+      });
+      const row = (await ctx.db.query("marketplaceListingLinks").collect()).find((l) => l.sku === sku)!;
+      await ctx.db.patch(row._id, {
+        images: [{ url: "https://i.ebayimg.com/y.jpg", photoToken: copyPhotoObjectKey("e".repeat(32), "image", "image/jpeg") }],
+      });
+    });
+  }
+
+  test("the NB4 listing takes the copy it shows, although a serial was typed on it just before the sale", async () => {
+    const s = await setup();
+    const typed = await serialCopy(s, { acquiredOn: "2026-01-01" });
+    const plain = await addId(s, { acquiredOn: "2020-01-01" });
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L1", `NB4-${s.cardId}-NM`);
+    await shownOn(s, typed, `NB4-${s.cardId}-NM`);
+
+    const item = await sell(s, `NB4-${s.cardId}-NM`);
+
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([plain]);
+  });
+
+  test("a sale on a card listing no copy owns lowers what NB remembers pushing, when copies list by themselves", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    const pushed = {
+      quantity: 2,
+      priceCents: 500,
+      fulfillmentPolicyId: "FP",
+      paymentPolicyId: "PP",
+      returnPolicyId: "RP",
+      bestOffer: false,
+      contentHash: "h",
+    };
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed });
+    });
+
+    await sell(s, SKU(s));
+
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(1);
+  });
+
   test("an unstamped card listing takes the distinct copy whose photo it carries", async () => {
     const s = await setup();
     await addId(s, { acquiredOn: "2020-01-01" });

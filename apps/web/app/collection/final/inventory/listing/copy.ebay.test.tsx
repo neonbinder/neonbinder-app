@@ -84,6 +84,19 @@ describe("listing copy, per platform (NEO-415)", () => {
     },
   );
 
+  it("NEO-979: a line holding two copies of a 1/1 is told apart, in the tab, the read-only view and the card's line", () => {
+    const detail = "stackedOneOfOne";
+    expect(problemSentence({ reason: "sharedTitle", detail }, false, "ebay")).toBe(
+      "This line holds more than one copy of a 1/1. Set it to 1 and add the other as its own copy.",
+    );
+    expect(problemSentence({ reason: "sharedTitle", detail }, true, "ebay")).toBe(
+      "This line holds more than one copy of a 1/1, so the extra copies are held back.",
+    );
+    expect(heldBackNotice("sharedTitle", "myslabs", true, "stackedNumbered")).toBe(
+      "Held back from MySlabs: this line holds more than one copy of a numbered card. Set it to 1 and add the other as its own copy.",
+    );
+  });
+
   it("missingAspect names the detail the server gave, and says eBay", () => {
     expect(problemSentence({ reason: "missingAspect", detail: "Team, Set" }, false, "ebay")).toBe(
       "eBay wants this card's Team, Set, and we don't have it yet, so it's held back.",

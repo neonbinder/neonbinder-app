@@ -1392,6 +1392,8 @@ const copyOutValidator = v.object({
   hasPhotos: v.boolean(),
   /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), never a unit of the card's stock. */
   distinct: v.optional(v.literal(true)),
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne: v.optional(v.literal(true)),
   serialNumber: v.optional(v.string()),
   listingLabel: v.optional(v.string()),
   /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
@@ -1451,6 +1453,7 @@ export const variantCopiesPage = internalQuery({
         cardId,
         homeIsBox,
         ...(distinct ? { distinct: true as const } : {}),
+        ...(distinct && (await printRunOf(cardId)) === 1 ? { oneOfOne: true as const } : {}),
         ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
         ...(row.listingLabel !== undefined ? { listingLabel: row.listingLabel } : {}),
         graded: row.grading !== undefined,

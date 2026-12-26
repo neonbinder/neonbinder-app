@@ -40,6 +40,7 @@ import { bscConditionFor, type BscEra } from "./lib/bscConditions";
 import { eraOfVariant } from "./listingSales";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
+import { stackedCopiesOf } from "../lib/collection/sync-report";
 
 /** One eBay link per condition bucket, and one per distinct copy (NEO-979). */
 const EBAY_LINKS_PER_CARD = 100;
@@ -224,8 +225,10 @@ export const sharedTitleCopy = query({
         q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", args.platform),
       )
       .unique();
+    // A stacked pair (its `detail`) needs splitting, not words: not the copy to open.
     const held = record?.problems.find(
-      (p) => p.reason === "sharedTitle" && p.cardId === args.cardId && p.copyId !== undefined,
+      (p) =>
+        p.reason === "sharedTitle" && p.cardId === args.cardId && p.copyId !== undefined && !stackedCopiesOf(p.detail),
     );
     return held?.copyId ?? null;
   },

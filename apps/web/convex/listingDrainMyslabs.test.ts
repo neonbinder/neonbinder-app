@@ -1699,6 +1699,38 @@ describe("MySlabs drain: distinct copies list on their own (NEO-979)", () => {
   const slabTitle = (key: string, card: string) => myslabs.bySku(skuOf(card, key))?.body.title;
   const writes = () => myslabs.calls.filter((c) => c.method !== "GET");
 
+  test("the link records whose photos each POST and PUT sent", async () => {
+    const { s, v, card } = await cardWith();
+    const older = await addWithPhoto(s, card, nm(s, { acquiredOn: "2025-01-01", notes: "a" }));
+    const newer = await addWithPhoto(s, card, nm(s, { acquiredOn: "2026-01-01", notes: "b" }));
+    await sync(s, v, card);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ photoCopyId: older.copyId });
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(older.copyId as Id<"collectionCopies">);
+    });
+
+    await sync(s, v, card);
+
+    expect(myslabs.callsTo("PUT")).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ photoCopyId: newer.copyId });
+  });
+
+  test("identical 1/1s on one line are reported only when the slab would go up", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await addWithPhoto(s, card, nm(s, { quantity: 2 }));
+    await sync(s, v, card);
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "sharedTitle", copyId: a.copyId, detail: "stackedOneOfOne" }),
+    ]);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(a.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
+    });
+
+    await sync(s, v, card);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([]);
+  });
+
   test("two 1/1 copies are two slabs keyed by copy, titled by their own words", async () => {
     const { s, v, card } = await cardWith(1);
     const a = await addWithPhoto(s, card, nm(s, { listingLabel: "silver", minPriceCents: 3000 }));

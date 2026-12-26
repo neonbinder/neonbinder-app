@@ -19,7 +19,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
-import { keeperOfCardListing } from "./distinctCopies";
+import { keeperOfCardListing, stackedDetailOf } from "./distinctCopies";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
@@ -196,6 +196,8 @@ export interface MyslabsListingCopy extends AgedCopy {
   hasPhotos: boolean;
   /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), so its own slab. */
   distinct?: boolean;
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne?: boolean;
   serialNumber?: string;
   listingLabel?: string;
 }
@@ -401,8 +403,6 @@ export function foldMyslabsTargets(input: {
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (sorted[0].distinct) {
       const { copyId, serialNumber, listingLabel } = sorted[0];
-      // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped.
-      if (count > 1) hold({ cardId, reason: "sharedTitle", listingKey, copyId });
       t.copy = {
         copyId,
         ...(serialNumber !== undefined ? { serialNumber } : {}),
@@ -420,6 +420,11 @@ export function foldMyslabsTargets(input: {
     } else if (photoCopyId === null) {
       t.held = "noPhoto";
       hold({ cardId, reason: "noPhoto", listingKey });
+    }
+    // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped. Said only
+    // of a slab that would otherwise go up (NEO-762: NB's own decisions not to list are never per card).
+    if (t.copy && t.held === undefined && count > 1) {
+      hold({ cardId, reason: "sharedTitle", detail: stackedDetailOf(sorted[0]), listingKey, copyId: t.copy.copyId });
     }
     targets.push(t);
   }

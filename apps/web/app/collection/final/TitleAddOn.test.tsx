@@ -94,7 +94,9 @@ function nameHeldCopy(oldestId: string) {
 }
 
 /** Draws the panel once the copies it is about are in the store. */
-function Seeded({ card, notes, held, labels }: { card: Card; notes: string[]; held?: HeldBack; labels: (string | undefined)[] }) {
+type SeedOptions = { labels?: (string | undefined)[]; quantities?: number[]; binders?: number[] };
+
+function Seeded({ card, notes, held, options }: { card: Card; notes: string[]; held?: HeldBack; options: SeedOptions }) {
   const writes = useCollectionActions();
   const copies = useCopiesOf(card.id);
   const asked = useRef(false);
@@ -103,17 +105,19 @@ function Seeded({ card, notes, held, labels }: { card: Card; notes: string[]; he
     asked.current = true;
     void (async () => {
       for (const [i, note] of notes.entries()) {
-        await writes.addLineItem(card, { quantity: 1, condition: "Near Mint", acquiredAt: "", notes: note, listingLabel: labels[i], homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true });
+        const home = options.binders?.includes(i) ? {} : { homeId: UNSORTED_BOX_ID };
+        await writes.addLineItem(card, { quantity: options.quantities?.[i] ?? 1, condition: "Near Mint", acquiredAt: "", notes: note, listingLabel: options.labels?.[i], ...home }, { keepsOwnLine: true });
       }
     })();
-  }, [card, notes, writes, labels]);
+  }, [card, notes, writes, options]);
   if ((copies?.length ?? 0) < notes.length) return null;
   nameHeldCopy(copies![0].id);
   return <CardDetail card={card} onCancelAdd={() => {}} held={held} />;
 }
 
-function show(notes: string[], held?: HeldBack, side: Side = "collection", labels: (string | undefined)[] = []) {
+function show(notes: string[], held?: HeldBack, side: Side = "collection", labels: (string | undefined)[] = [], more: SeedOptions = {}) {
   const card = oneOfOne();
+  const options: SeedOptions = { labels, ...more };
   render(
     <Theme>
       <MemoryRouter>
@@ -121,7 +125,7 @@ function show(notes: string[], held?: HeldBack, side: Side = "collection", label
           <PageApiContext.Provider value={api}>
             <WithTitleFacts>
               <SideProvider value={side}>
-                <Seeded card={card} notes={notes} held={held} labels={labels} />
+                <Seeded card={card} notes={notes} held={held} options={options} />
               </SideProvider>
             </WithTitleFacts>
           </PageApiContext.Provider>
@@ -249,6 +253,49 @@ describe("Title add-on", () => {
     server.namesGone = true;
     show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" });
     expect(await openedNote()).toBe(FOX);
+  });
+
+  it("with none named and a line holding two copies, opens that line on Quantity and says to split it", async () => {
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" }, "collection", [], { quantities: [2, 1] });
+    const said = "Held back from eBay: this line holds more than one copy of a 1/1. Set it to 1 and add the other as its own copy.";
+    expect(await screen.findByText(said)).toBeTruthy();
+    const form = screen.getByRole("button", { name: "Save copy" }).closest("form")!;
+    const quantity = within(form).getByRole("spinbutton", { name: "Quantity" });
+    await waitFor(() => expect(document.activeElement).toBe(quantity));
+    expect(within(form).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe(GQ);
+  });
+
+  it("opens the named copy on its title although another line holds two", async () => {
+    server.namesOldest = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" }, "collection", [], { quantities: [1, 2] });
+    expect(await openedNote()).toBe(GQ);
+    expect(screen.getByText(/another copy of this card already lists under this title\. Add a few words/)).toBeTruthy();
+  });
+
+  it("falls back to its own pick when the named copy is no longer in a box", async () => {
+    server.namesOldest = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" }, "collection", [], { binders: [0] });
+    expect(await openedNote()).toBe(FOX);
+  });
+
+  it.each(["another copy's Edit", "Add"])("a held copy still being asked for does not open over %s", async (pressed) => {
+    server.waiting = true;
+    show([GQ, FOX], { platform: "ebay", reason: "sharedTitle" });
+    await screen.findByText(/^Held back from eBay/);
+    if (pressed === "Add") {
+      fireEvent.click(await screen.findByRole("button", { name: /^Add another copy of / }));
+    } else {
+      fireEvent.click((await screen.findAllByRole("button", { name: /^Edit / }))[0]);
+    }
+    const opened = () => screen.getByRole("button", { name: pressed === "Add" ? "Add to collection" : "Save copy" }).closest("form")!;
+    fireEvent.change(within(opened()).getByRole("textbox", { name: "Notes" }), { target: { value: "typed" } });
+    // The answer lands: the next draw of the panel must not open a copy over this form.
+    server.waiting = false;
+    server.heldId = null;
+    fireEvent.change(within(opened()).getByRole("textbox", { name: "Notes" }), { target: { value: "typed more" } });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(within(opened()).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value).toBe("typed more");
+    expect(screen.getAllByRole("button", { name: /^(Save copy|Add to collection)$/ })).toHaveLength(1);
   });
 
   it("opens no form while the server has not said which copy it held", async () => {

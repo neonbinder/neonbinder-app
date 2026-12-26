@@ -13,7 +13,8 @@
  * When that is over the platform's limit the words that say least about the card
  * go first: the sport at the end ("Non Sport"), then "NNO". Nothing else is ever
  * cut (NEO-535): a title still too long is returned as it is, and the platform's
- * own length check holds the copy back. A copy that gets neither a serial number
+ * own length check holds the copy back. With no label, a serial number that
+ * does not fit is left off instead. A copy that gets neither a serial number
  * nor a label keeps the card's title exactly.
  *
  * Pure and env-free.
@@ -82,7 +83,10 @@ export function copyListingTitle(input: {
     stem = stem.split(" ").filter((word) => word !== "NNO").join(" ");
     title = compose(stem);
   }
-  return title.length <= input.max ? title : compose(base);
+  if (title.length <= input.max) return title;
+  // Only the serial NB added is too much: the stored title goes up as it is. Words the owner
+  // typed are never dropped, so a title with them is returned over the limit and held.
+  return label ? compose(base) : base;
 }
 
 /**

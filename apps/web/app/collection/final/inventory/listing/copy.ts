@@ -17,6 +17,7 @@ import {
   MYSLABS_NAME,
   PLATFORM_NAME,
 } from "@/lib/marketplace/listing-copy";
+import { SPLIT_STACKED_LINE, stackedCopiesOf } from "@/lib/collection/sync-report";
 
 /**
  * NEO-831 — where a stored sale happened, as a venue name: a listing platform's
@@ -241,6 +242,13 @@ export function problemSentence(
   surface: "inventory" | "dashboard" = "inventory",
 ): string {
   const detail = problem.detail?.trim();
+  // NEO-979: two copies of a 1/1 (or numbered card) on one line. The admin has no line to split.
+  const stacked = problem.reason === "sharedTitle" ? stackedCopiesOf(detail) : undefined;
+  if (stacked) {
+    return readOnly
+      ? `This line holds more than one copy of ${stacked}, so the extra copies are held back.`
+      : `This line holds more than one copy of ${stacked}. ${SPLIT_STACKED_LINE}`;
+  }
   if (problem.reason === "noLeague" && !readOnly && surface === "dashboard") {
     return `${PLATFORM_NAME[platform]} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`;
   }
@@ -292,8 +300,15 @@ export function fixIsInEbaySettings(problem: Pick<SyncProblem, "reason" | "detai
  * under it (`canReport`, a crew to report to), else where Report is. Every
  * other reason says what it says on Sync status.
  */
-export function heldBackNotice(reason: ListingProblemReason, platform: ListingPlatform, canReport = true): string {
+export function heldBackNotice(
+  reason: ListingProblemReason,
+  platform: ListingPlatform,
+  canReport = true,
+  detail?: string,
+): string {
   const name = PLATFORM_NAME[platform];
+  const stacked = reason === "sharedTitle" ? stackedCopiesOf(detail) : undefined;
+  if (stacked) return `Held back from ${name}: this line holds more than one copy of ${stacked}. ${SPLIT_STACKED_LINE}`;
   if (reason === "noPrice") return `Held back from ${name}: no price yet. Set one on your copy below and it goes up next sync.`;
   if (reason === "noPhoto") {
     return `Held back from ${name}: listings there need a photo. Add one to your copy below and it goes up next sync.`;

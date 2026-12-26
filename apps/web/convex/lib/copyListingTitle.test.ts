@@ -72,6 +72,13 @@ describe("copyListingTitle", () => {
     const got = title({ listingLabel: "x".repeat(40) }, { title: "2021 Topps NNO /50 Baseball", max: 30 });
     expect(got).toBe(`2021 Topps NNO /50 Baseball ${"x".repeat(40)}`);
   });
+  test("a serial that alone does not fit is left off: the stored title goes up whole", () => {
+    const stored = "2021 Topps NNO /50 Baseball";
+    expect(title({ serialNumber: "12/50" }, { title: stored, sport: undefined, max: stored.length })).toBe(
+      "2021 Topps /50 Baseball".replace("/50", "12/50"),
+    );
+    expect(title({ serialNumber: "12/50" }, { title: "2021 Topps #1 /50", max: 17 })).toBe("2021 Topps #1 /50");
+  });
   test("the label limit is 40", () => {
     expect(MAX_LISTING_LABEL_CHARS).toBe(40);
   });

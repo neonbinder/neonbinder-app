@@ -16,6 +16,7 @@
  * Pure and env-free. NB data only.
  */
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { STACKED_NUMBERED_DETAIL, STACKED_ONE_OF_ONE_DETAIL } from "../../lib/collection/sync-report";
 
 export function isDistinctCopy(copy: {
   graded: boolean;
@@ -25,6 +26,12 @@ export function isDistinctCopy(copy: {
 }): boolean {
   if (copy.graded) return false;
   return copy.printRun === 1 || (copy.serialNumber ?? "").trim().length > 0;
+}
+
+/** The `sharedTitle` detail for a distinct line holding more than one copy. */
+export function stackedDetailOf(copy: { oneOfOne?: boolean; serialNumber?: string }): string {
+  // Distinct with no serial number is a 1/1 by the rule above.
+  return copy.oneOfOne || !copy.serialNumber?.trim() ? STACKED_ONE_OF_ONE_DETAIL : STACKED_NUMBERED_DETAIL;
 }
 
 export interface PicturedCopy extends AgedCopy {
@@ -49,6 +56,8 @@ export function comparePicturedFirst(a: PicturedCopy, b: PicturedCopy): number {
  *     the distinct copy it pictures takes it and they move to the second key,
  *     or the listing would keep that copy's photos beside its own listing;
  *   - only distinct copies remain and it is out there: the copy it pictures.
+ *     A live listing whose stored pictures are none of theirs is nobody's: it
+ *     comes down and each lists by itself.
  *
  * A copy with a live listing of its own is never handed a second one: leave it
  * out of `distinct`. With none left the card's listing comes down.
@@ -64,11 +73,14 @@ export function keeperOfCardListing(input: {
   distinct: readonly PicturedCopy[];
   /** Whether the listing carries this copy's photos, when NB can tell. */
   isPictured?: (copyId: string) => boolean;
+  /** The listing is live and NB stored its pictures, so `isPictured` speaks for it. */
+  onlyPictured?: boolean;
 }): { copyId: string | null; sharedMoves: boolean } {
   if (input.ownerCopyId !== null) return { copyId: input.ownerCopyId, sharedMoves: true };
   const stays = { copyId: null, sharedMoves: false };
   if (!input.out || (input.hasShared && input.sharedHasPhotos)) return stays;
   const pictured = input.distinct.find((c) => input.isPictured?.(c.copyId));
+  if (!pictured && !input.hasShared && input.onlyPictured) return stays;
   const keeper = pictured ?? [...input.distinct].sort(comparePicturedFirst)[0];
   // A copy with no photo is not pictured, so it takes nothing from ordinary copies.
   if (!keeper || (input.hasShared && !keeper.hasPhotos)) return stays;
@@ -88,8 +100,9 @@ export interface UnownedSaleCopy extends PicturedCopy {
  * The copies a sale takes on a card's listing no copy owns yet, when some of the
  * matching copies are distinct: the pictured one first, then ordinary copies,
  * then distinct copies with no listing of their own. `ordinaryOnly` is a
- * listing made for ordinary copies (`NB4-`, MySlabs `-S`): no distinct copy at
- * all. What can't be taken is the shortfall (oversold).
+ * listing made for ordinary copies (`NB4-`, MySlabs `-S`): a distinct copy
+ * only when that listing shows it (a serial typed just before the sale). What
+ * can't be taken is the shortfall (oversold).
  */
 export function chooseUnownedSaleCopies(
   copies: ReadonlyArray<UnownedSaleCopy>,
@@ -99,7 +112,7 @@ export function chooseUnownedSaleCopies(
   if (!Number.isInteger(sold) || sold < 1) return { decrements: [], shortfall: 0 };
   const sorted = copies
     .filter((c) => Number.isInteger(c.quantity) && c.quantity > 0)
-    .filter((c) => !c.distinct || (!ordinaryOnly && !c.hasOwnListing))
+    .filter((c) => !c.distinct || (!c.hasOwnListing && (!ordinaryOnly || c.pictured)))
     .sort((a, b) => {
       if (a.pictured !== b.pictured) return a.pictured ? -1 : 1;
       if (a.distinct !== b.distinct) return a.distinct ? 1 : -1;

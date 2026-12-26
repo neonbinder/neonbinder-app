@@ -562,7 +562,16 @@ describe("a distinct copy's own slab (NEO-979)", () => {
     const d = copy({ distinct: true, quantity: 2 });
     const { targets, holds } = fold([d]);
     expect(targets).toHaveLength(1);
-    expect(holds).toEqual([{ cardId: card(1), reason: "sharedTitle", listingKey: `R-A-${d.copyId}`, copyId: d.copyId }]);
+    expect(holds).toEqual([
+      { cardId: card(1), reason: "sharedTitle", detail: "stackedOneOfOne", listingKey: `R-A-${d.copyId}`, copyId: d.copyId },
+    ]);
+  });
+
+  test("a stacked line not ready to list is not reported as stacked: no price, or under the minimum", () => {
+    expect(fold([copy({ distinct: true, quantity: 2, minPriceCents: undefined })]).holds).toEqual([]);
+    const under = fold([copy({ distinct: true, quantity: 2, minPriceCents: 1 })]);
+    expect(under.belowMinimum).toBe(1);
+    expect(under.holds).toEqual([]);
   });
 
   test("the SKU of a distinct copy stays inside MySlabs' cap with a real-length id", () => {

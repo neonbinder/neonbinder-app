@@ -146,6 +146,18 @@ describe("NEO-979: a copy held for a shared title", () => {
     expect(heldBackSentence({ reason: "sharedTitle" }, platform, "thread")).toBe(said);
   });
 
+  test.each([
+    ["stackedOneOfOne", "a 1/1"],
+    ["stackedNumbered", "a numbered card"],
+  ])("a line holding two copies says to split it, the same on the dashboard, a thread and the tab (%s)", (detail, what) => {
+    const said = `This line holds more than one copy of ${what}. Set it to 1 and add the other as its own copy.`;
+    for (const platform of ["ebay", "myslabs"] as const) {
+      expect(heldBackSentence({ reason: "sharedTitle", detail }, platform)).toBe(said);
+      expect(heldBackSentence({ reason: "sharedTitle", detail }, platform, "thread")).toBe(said);
+      expect(problemSentence({ reason: "sharedTitle", detail }, false, platform, "dashboard")).toBe(said);
+    }
+  });
+
   test("is the collector's own fix: never reportable to the crew", () => {
     expect(isReportableSyncReason("sharedTitle")).toBe(false);
     expect(isInformationalSyncReason("sharedTitle")).toBe(false);

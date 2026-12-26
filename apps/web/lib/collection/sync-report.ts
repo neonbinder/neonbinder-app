@@ -269,6 +269,8 @@ export function heldBackSentence(
   const name = PLATFORM_NAME[platform];
   const detail = problem.detail?.trim();
   const titleCap = titleCapWords(platform);
+  const stacked = problem.reason === "sharedTitle" ? stackedCopiesOf(detail) : undefined;
+  if (stacked) return `This line holds more than one copy of ${stacked}. ${SPLIT_STACKED_LINE}`;
   if (problem.reason === "missingAspect" && detail) {
     return `${name} wants this card's ${detail}, and we don't have it yet, so it's held back.`;
   }
@@ -298,6 +300,22 @@ export function heldBackSentence(
   if (problem.reason === "rejected" && detail) return `${sentence} Reason: ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
   return sentence;
 }
+
+/**
+ * NEO-979 — the `detail` of a `sharedTitle` hold on a line that holds two or
+ * more copies of a 1/1 or numbered card: it needs splitting, not words.
+ */
+export const STACKED_ONE_OF_ONE_DETAIL = "stackedOneOfOne";
+export const STACKED_NUMBERED_DETAIL = "stackedNumbered";
+
+/** What a held line holds more than one copy of, for such a hold; `undefined` for any other detail. */
+export function stackedCopiesOf(detail: string | undefined): "a 1/1" | "a numbered card" | undefined {
+  if (detail === STACKED_ONE_OF_ONE_DETAIL) return "a 1/1";
+  return detail === STACKED_NUMBERED_DETAIL ? "a numbered card" : undefined;
+}
+
+/** What to do about such a line, said after what it holds. */
+export const SPLIT_STACKED_LINE = "Set it to 1 and add the other as its own copy.";
 
 /**
  * The detail a report keeps for one held-back card: what the platform said

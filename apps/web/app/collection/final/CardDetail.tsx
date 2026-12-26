@@ -20,7 +20,7 @@ import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import { MAX_PRICE_CENTS } from "@/lib/collection/price-cap";
 import { titleAddOnView } from "@/lib/collection/title-add-on";
 import { MAX_LISTING_LABEL_CHARS } from "@/convex/lib/copyListingTitle";
-import { isDistinctCopy } from "@/convex/lib/distinctCopies";
+import { isDistinctCopy, stackedDetailOf } from "@/convex/lib/distinctCopies";
 import CardFace from "../prototypes/_shared/CardFace";
 import CopyDetailsForm, { type FormHome } from "../prototypes/_shared/CopyDetailsForm";
 import { FOCUS, LABEL, QUIET_BUTTON, SELECT, shortDate, useLiverySurface } from "../prototypes/p1/ui";
@@ -230,7 +230,7 @@ function heldFix(held: HeldBack | undefined, photos: boolean): "price" | "front"
 
 /**
  * NEO-979 — the for-sale copy a shared title is fixed on: the one the server
- * held (`heldId`). With none named: the older copy keeps the title, so the
+ * held (`heldId`), while it is still in a box. With none named: the older copy keeps the title, so the
  * newest one that lists by itself and has no words of its own, else the newest
  * that lists by itself. `copies` are oldest first.
  */
@@ -239,7 +239,7 @@ function titleHeldCopy(
   distinct: (copy: Copy) => boolean,
   heldId: CopyId | null,
 ): Copy | undefined {
-  const named = heldId === null ? undefined : copies.find((c) => c.id === heldId);
+  const named = heldId === null ? undefined : copies.find((c) => c.id === heldId && c.homeKind === "box");
   if (named) return named;
   const mine = copies.filter((c) => c.homeKind === "box" && distinct(c)).reverse();
   return mine.find((c) => !c.listingLabel) ?? mine[0];
@@ -482,15 +482,24 @@ export default function CardDetail({
   const heldTitleOn =
     heldEdit === "title" && !card.own && held && held.platform !== "bsc" ? held.platform : null;
   const heldCopyId = useSharedTitleCopy(heldTitleOn ? card.id : null, heldTitleOn ?? "ebay");
+  /** NEO-979 — the hold is a line with two copies on it: what the panel's line says instead. */
+  const [heldStacked, setHeldStacked] = useState<string | undefined>(undefined);
   if (heldEdit && copies !== undefined && !(heldTitleOn && heldCopyId === undefined)) {
     setHeldEdit(null);
+    // The server names a copy that needs words; with none, a stacked line needs splitting (its Quantity).
+    const stacked =
+      heldTitleOn && heldCopyId === null
+        ? copies.find((c) => c.homeKind === "box" && listsByItself(c) && c.quantity > 1)
+        : undefined;
+    if (stacked) setHeldStacked(stackedDetailOf({ oneOfOne: card.printRun === 1, serialNumber: stacked.serialNumber }));
     const forSale =
-      heldEdit === "title"
+      stacked ??
+      (heldEdit === "title"
         ? titleHeldCopy(copies, listsByItself, heldCopyId ?? null)
-        : copies.find((c) => c.homeKind === "box");
+        : copies.find((c) => c.homeKind === "box"));
     if (forSale) {
       setEditing({ key: forSale.id, value: toForm(forSale), trade: forSale.upForTrade });
-      setRefocus({ key: forSale.id, into: heldEdit });
+      setRefocus({ key: forSale.id, into: stacked ? "form" : heldEdit });
     }
   }
   useEffect(() => {
@@ -866,7 +875,7 @@ export default function CardDetail({
               <p className="flex items-start gap-2 rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink">
                 <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 {/* "Report it" only beside a Report button; with no crew, where it is. */}
-                <span>{heldBackNotice(held.reason, held.platform, crew !== null)}</span>
+                <span>{heldBackNotice(held.reason, held.platform, crew !== null, heldStacked)}</span>
               </p>
             )
           )}
@@ -939,6 +948,8 @@ export default function CardDetail({
           )
         }
         onEdit={(copy, key) => {
+          // The collector chose a line: a held copy still being asked for no longer opens over it.
+          setHeldEdit(null);
           const waiting = failedAdd && !failedAdd.opened ? failedAdd : null;
           const here = waiting?.copyId === copy.id;
           setEditing({ key, value: toForm(copy), trade: copy.upForTrade });
@@ -1014,6 +1025,7 @@ export default function CardDetail({
           outline
           aria-label={`Add another copy of ${name}`}
           onClick={() => {
+            setHeldEdit(null);
             setAdding(true);
             setAddFocus("form");
           }}

@@ -507,7 +507,12 @@ describe("cardListedOn.titleFacts (NEO-979)", () => {
 });
 
 describe("cardListedOn.sharedTitleCopy (NEO-979)", () => {
-  type Problem = { cardId?: Id<"cardChecklist">; copyId?: Id<"collectionCopies">; reason: "sharedTitle" | "noPrice" };
+  type Problem = {
+    cardId?: Id<"cardChecklist">;
+    copyId?: Id<"collectionCopies">;
+    reason: "sharedTitle" | "noPrice";
+    detail?: string;
+  };
   const record = (s: S, platform: "ebay" | "myslabs", problems: Problem[]) =>
     s.t.run((ctx) =>
       ctx.db.insert("marketplaceListingSyncs", {
@@ -534,6 +539,19 @@ describe("cardListedOn.sharedTitleCopy (NEO-979)", () => {
       { cardId: s.fx.gooden1, copyId: c, reason: "sharedTitle" },
     ]);
     expect(await held(s, "ebay")).toBe(c);
+    expect(await held(s, "myslabs")).toBeNull();
+  });
+
+  test("skips a line holding two copies, which needs splitting, not words", async () => {
+    const s = await setup();
+    const home = await box(s);
+    const [pair, words] = [await copyIn(s, home), await copyIn(s, home)];
+    await record(s, "ebay", [
+      { cardId: s.fx.gooden1, copyId: pair, reason: "sharedTitle", detail: "stackedOneOfOne" },
+      { cardId: s.fx.gooden1, copyId: words, reason: "sharedTitle" },
+    ]);
+    await record(s, "myslabs", [{ cardId: s.fx.gooden1, copyId: pair, reason: "sharedTitle", detail: "stackedNumbered" }]);
+    expect(await held(s, "ebay")).toBe(words);
     expect(await held(s, "myslabs")).toBeNull();
   });
 

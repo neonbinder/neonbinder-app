@@ -7246,6 +7246,11 @@ export default defineSchema({
     slabId: v.optional(v.string()),
     /** NEO-979 — the one distinct copy this slab is for, as `marketplaceListingLinks.copyId`. */
     copyId: v.optional(v.id("collectionCopies")),
+    /**
+     * NEO-979 — the copy whose photos NB last sent with this slab, so a sale before any copy
+     * owns it takes the pictured one. Absent on a row pushed before it.
+     */
+    photoCopyId: v.optional(v.id("collectionCopies")),
     previousSlabIds: v.optional(v.array(v.string())),
     status: v.union(
       v.literal("posting"),
