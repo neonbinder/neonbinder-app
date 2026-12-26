@@ -11,6 +11,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { isPlainLine } from "./collectionInventory";
 import {
   MAX_BUILDING_CARDS_RECOUNT_LINES,
   MAX_LINES_PER_CARD,
@@ -972,5 +973,102 @@ describe("usage events (NEO-787)", () => {
     process.env.TESTING_RESET_SECRET = "x";
     await me.mutation(api.collection.addHave, { cardId: fx.gooden1 });
     expect(await scheduledUsageEvents(t)).toEqual([]);
+  });
+});
+
+describe("listingLabel, what sets a copy apart (NEO-979)", () => {
+  const addLabelled = async (s: Awaited<ReturnType<typeof setup>>, listingLabel: string | undefined) =>
+    s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 1, ...(listingLabel === undefined ? {} : { listingLabel }) },
+    });
+
+  test("is stored trimmed with runs of whitespace collapsed", async () => {
+    const s = await setup();
+    await addLabelled(s, "  FOX   silver\n\tdress ");
+    const [row] = await copiesOwnedBy(s.t, ME.subject);
+    expect(row.listingLabel).toBe("FOX silver dress");
+  });
+
+  test("blank is stored as absent", async () => {
+    const s = await setup();
+    await addLabelled(s, "   ");
+    const [row] = await copiesOwnedBy(s.t, ME.subject);
+    expect("listingLabel" in row).toBe(false);
+  });
+
+  test.each([
+    ["a zero-width space", "FOX\u200bdress"],
+    ["a bidi override", "FOX \u202e dress"],
+    ["a control character", "FOX\u0000dress"],
+    ["a lone surrogate", "FOX\ud800dress"],
+  ])("%s is refused", async (_name, listingLabel) => {
+    const s = await setup();
+    await expect(addLabelled(s, listingLabel)).rejects.toThrow(/hidden character/);
+    expect(await copiesOwnedBy(s.t, ME.subject)).toEqual([]);
+  });
+
+  test("a raw copy of a 1/1 never folds into a line; a graded one and an ordinary card still do", async () => {
+    const s = await setup();
+    const add = (details: Record<string, unknown> = {}) =>
+      s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1, ...details } as never });
+    await add();
+    expect((await add()).merged).toBe(true);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.fx.gooden1, { printRun: 1 });
+    });
+    expect((await add()).merged).toBe(false);
+    expect((await add()).merged).toBe(false);
+    await add({ grading: { grader: "PSA", grade: "10" } });
+    expect((await add({ grading: { grader: "PSA", grade: "10" } })).merged).toBe(true);
+  });
+
+  test("40 characters is accepted and 41 refused", async () => {
+    const s = await setup();
+    await addLabelled(s, "x".repeat(40));
+    await expect(addLabelled(s, "y".repeat(41))).rejects.toThrow(/title add-on is too long/);
+    expect(await copiesOwnedBy(s.t, ME.subject)).toHaveLength(1);
+  });
+
+  test("copies with different words never fold; with the same words they do", async () => {
+    const s = await setup();
+    await addLabelled(s, "silver");
+    expect((await addLabelled(s, "gold")).merged).toBe(false);
+    expect((await addLabelled(s, undefined)).merged).toBe(false);
+    expect((await addLabelled(s, "silver")).merged).toBe(true);
+    expect((await copiesOwnedBy(s.t, ME.subject)).map((r) => [r.listingLabel, r.quantity])).toEqual([
+      ["silver", 2],
+      ["gold", 1],
+      [undefined, 1],
+    ]);
+  });
+
+  test("an edit hands back the earlier words so Undo restores them", async () => {
+    const s = await setup();
+    const { copyId } = await addLabelled(s, "silver");
+    const { previous } = await s.me.mutation(api.collection.updateCopy, {
+      copyId,
+      details: { quantity: 1, listingLabel: "gold" },
+    });
+    expect(previous.listingLabel).toBe("silver");
+    await s.me.mutation(api.collection.updateCopy, { copyId, details: previous });
+    const [row] = await copiesOwnedBy(s.t, ME.subject);
+    expect(row.listingLabel).toBe("silver");
+  });
+
+  test("remove then restore keeps the words", async () => {
+    const s = await setup();
+    const { copyId } = await addLabelled(s, "silver");
+    const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId });
+    await s.me.mutation(api.collection.restoreCopy, removed);
+    const [row] = await copiesOwnedBy(s.t, ME.subject);
+    expect(row.listingLabel).toBe("silver");
+  });
+
+  test("a line with words is not a plain line", () => {
+    const plain = { condition: "Near Mint" as const };
+    expect(isPlainLine(plain, "Near Mint")).toBe(true);
+    expect(isPlainLine({ ...plain, listingLabel: "silver" }, "Near Mint")).toBe(false);
+    expect(foldsInto({ quantity: 1, homeId: "h" as never, listingLabel: "a" }, { quantity: 1, homeId: "h" as never })).toBe(false);
   });
 });

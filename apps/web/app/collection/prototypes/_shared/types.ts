@@ -154,6 +154,8 @@ export interface CopyDetails {
   location?: string;
   binderIds: BinderId[];
   notes: string;
+  /** NEO-979 — the seller's words at the end of this copy's listing title. Only the real collection's. */
+  listingLabel?: string;
   forSale: boolean;
   askPrice?: number;
 }

@@ -129,7 +129,7 @@ export default function PrintSheet({
               const role = facts?.role ?? null;
               // Outside a set's divider the line names its set too.
               const card = facts
-                ? [section.kind === "set" ? "" : facts.setTitle, variantText(row), row.serial ?? ""].filter(Boolean).join(" ")
+                ? [section.kind === "set" ? "" : facts.setTitle, variantText(row), row.serial ?? "", row.label ?? ""].filter(Boolean).join(" ")
                 : (row.problem ?? "");
               // A sale NB has no card for keeps its next step on paper too.
               const step = facts && !c && row.problem ? row.problem : "";

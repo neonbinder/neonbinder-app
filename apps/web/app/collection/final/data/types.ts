@@ -399,6 +399,11 @@ export interface CopyDetails {
   /** Blank is "". */
   notes: string;
   /**
+   * NEO-979 — "Title add-on": the seller's own words at the end of this copy's
+   * listing title, at most 40 characters. Buyers see it. Blank is absent.
+   */
+  listingLabel?: string;
+  /**
    * Where the copy lives. On an add: absent files it in the page's scope
    * (`useScope`) when that is a binder or box, else in Main. An inventory
    * screen always passes the box (the target box, Unsorted by default). On
@@ -1198,6 +1203,9 @@ export type ListingProblemReason =
   // NEO-569, eBay: the card has no league while its sport has some. Only an
   // admin sets it; the collector reports it.
   | "noLeague"
+  // NEO-979, eBay and MySlabs: a distinct copy whose listing title another copy
+  // of the card already lists under; its own "Title add-on" sets it apart.
+  | "sharedTitle"
   // NEO-535, eBay: the card's title is over eBay's 80 characters; NB holds it
   // back rather than cut it, until the title is shortened in the set builder.
   | "titleTooLong"

@@ -1,4 +1,4 @@
-import { useId, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { Input } from "@/components/primitives/Input";
@@ -35,6 +35,10 @@ import {
  * `upForTrade` (with `onUpForTradeChange`) for the Up for trade switch; it
  * hides the prototypes' binder ticks (`hideBinders`). Every one of these is
  * optional: a prototype that passes none renders exactly as before.
+ *
+ * NEO-979: `titleAddOn` adds the "Title add-on" field under Notes (a copy that
+ * lists under its own title). The caller decides when it shows and works out
+ * what sits under it (`lib/collection/title-add-on`).
  */
 
 /** A home "Where it lives" offers: a binder, or a box (cards in a box are for sale). */
@@ -90,6 +94,17 @@ export interface CopyDetailsFormProps {
    */
   saving?: boolean;
   savingLabel?: string;
+  /** NEO-979: the "Title add-on" field and what sits under it. Absent: no field. */
+  titleAddOn?: {
+    maxLength: number;
+    /** Phrases from the copy's note; a tap puts one in the field (nothing saves). */
+    suggestions: readonly string[];
+    /** The title this copy would list under; absent until it is known. */
+    preview?: { title: string; max: number };
+    error?: string;
+    /** `false`: the error line is a note; the field is not marked invalid. */
+    invalid?: false;
+  };
 }
 
 const CONDITIONS: Condition[] = [
@@ -138,11 +153,15 @@ export default function CopyDetailsForm({
   extra,
   saving = false,
   savingLabel = "Saving…",
+  titleAddOn,
 }: CopyDetailsFormProps) {
   const headingId = useId();
   const minPriceHelpId = useId();
   const quantityHelpId = useId();
   const homeHelpId = useId();
+  const titlePreviewId = useId();
+  /** NEO-979 — the note phrase just tapped, announced until the next keystroke. */
+  const [tappedPhrase, setTappedPhrase] = useState<string | null>(null);
   const set = (patch: Partial<CopyDetails>) => onChange({ ...value, ...patch });
   const condition = value.graded ? undefined : (value.condition ?? defaultCondition);
 
@@ -443,6 +462,65 @@ export default function CopyDetailsForm({
             onChange={(e) => set({ notes: e.target.value })}
           />
         </div>
+
+        {titleAddOn && (
+          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <Input
+              label="Title add-on"
+              // NEO-979: a card held back for a shared title opens here (CardDetail's `held`).
+              data-copy-title-add-on=""
+              maxLength={titleAddOn.maxLength}
+              value={value.listingLabel ?? ""}
+              onChange={(e) => {
+                setTappedPhrase(null);
+                set({ listingLabel: e.target.value || undefined });
+              }}
+              error={titleAddOn.error}
+              aria-invalid={titleAddOn.invalid}
+              aria-describedby={titleAddOn.preview ? titlePreviewId : undefined}
+            />
+            {titleAddOn.suggestions.length > 0 && (
+              <div role="group" aria-label="From your note" className="flex flex-wrap gap-2">
+                {titleAddOn.suggestions.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    aria-label={`Use ${phrase}`}
+                    onClick={() => {
+                      setTappedPhrase(phrase);
+                      set({ listingLabel: phrase });
+                    }}
+                    className="rounded-full border border-control bg-chip px-3 py-1 text-sm text-ink wrap-anywhere hover:bg-chip-strong focus-outline max-sm:min-h-11"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+            )}
+            {titleAddOn.preview && (
+              <p id={titlePreviewId} className="text-xs text-ink-3 wrap-anywhere">
+                Title: {titleAddOn.preview.title}{" "}
+                <span
+                  className={`ml-1 whitespace-nowrap font-semibold tabular-nums ${
+                    titleAddOn.preview.title.length > titleAddOn.preview.max ? "text-neon-pink-text" : "text-ink-2"
+                  }`}
+                >
+                  {titleAddOn.preview.title.length}/{titleAddOn.preview.max}
+                </span>
+              </p>
+            )}
+            {/* What changed under the field, said once; the preview stays quiet. */}
+            <p role="status" className="sr-only">
+              {[
+                tappedPhrase !== null && tappedPhrase === value.listingLabel ? `Title add-on: ${tappedPhrase}` : null,
+                titleAddOn.error,
+              ]
+                .filter(Boolean)
+                .map((said) => (/[.!?]$/.test(said!) ? said : `${said}.`))
+                .join(" ")}
+            </p>
+          </div>
+        )}
 
         {!hideSaleFields && (
           <div className="flex flex-wrap items-end gap-4 sm:col-span-2">

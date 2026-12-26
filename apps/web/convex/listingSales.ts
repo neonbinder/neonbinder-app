@@ -117,6 +117,9 @@ import {
   LISTED_TITLE_MAX,
   nbConditionsOfBucket,
   ordersModifiedSinceFilter,
+  ebaySkuCondition,
+  ebayCopySkuOf,
+  EBAY_SHARED_SKU_PREFIX,
   parseEbaySku,
   projectEbayOrder,
   type EbayProjectedOrder,
@@ -148,9 +151,13 @@ import {
   bscListedText,
   bscOrderDisposition,
   chooseCopiesToLower,
+  type SaleDecrement,
   type BscOrder,
 } from "./lib/bscOrders";
 import { parseListingSku } from "./lib/listingSku";
+import { copyPhotoObjectKey } from "./copyPhotos";
+import { chooseUnownedSaleCopies, isDistinctCopy } from "./lib/distinctCopies";
+import { compareCopiesOldestFirst } from "./lib/listingCopyOrder";
 import { chooseInPersonCopies, IN_PERSON_SALE_STATUS, inPersonDisposition } from "./lib/inPersonSales";
 import { resolveSticker, stickerByToken } from "./lib/saleStickerResolve";
 import { MAX_FROM_PER_SALE, MAX_PICK_FROM, orderShipped, pullOpenOf, saleItemKey } from "./lib/pickLines";
@@ -995,6 +1002,9 @@ export async function eraOfVariant(
 
 type SaleItemFrom = NonNullable<SaleItem["from"]>[number];
 
+/** Links of one card read to find which copies have a listing of their own. */
+const CARD_LINKS_READ = 500;
+
 /**
  * What one apply mutation shares across its lines: the home reads (one per
  * home) and how many `from` entries the sale may still take
@@ -1055,6 +1065,7 @@ async function lowerCopies(
         ...(row.condition !== undefined ? { condition: row.condition } : {}),
         ...(row.grading !== undefined ? { grading: row.grading } : {}),
         ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
+        ...(row.listingLabel !== undefined ? { listingLabel: row.listingLabel } : {}),
       });
     }
   }
@@ -1083,6 +1094,136 @@ async function lowerCopies(
   };
 }
 
+/** The listing a sale was on, as far as choosing its copies needs it. */
+type SoldListing =
+  | {
+      platform: "ebay";
+      link: Doc<"marketplaceListingLinks">;
+      conditionCode: NonNullable<ReturnType<typeof ebaySkuCondition>>;
+    }
+  /** `currentSlab`: the sale is of the link's current slab, not one a relist replaced. */
+  | { platform: "myslabs"; link: Doc<"myslabsListingLinks">; currentSlab: boolean };
+
+/**
+ * Which of `copyIds` have a listing of their own besides the one that sold:
+ * another of the card's links names them, or (eBay) their own copy SKU has a
+ * row, which after Change version is still filed under the old card.
+ */
+async function copiesListedElsewhere(
+  scope: ApplyScope,
+  cardId: Id<"cardChecklist">,
+  listing: SoldListing,
+  copyIds: ReadonlyArray<Id<"collectionCopies">>,
+): Promise<Set<string>> {
+  const { ctx, ownerId } = scope;
+  const links =
+    listing.platform === "ebay"
+      ? await ctx.db
+          .query("marketplaceListingLinks")
+          .withIndex("by_owner_platform_card_condition", (q) =>
+            q.eq("ownerId", ownerId).eq("platform", "ebay").eq("cardId", cardId),
+          )
+          .take(CARD_LINKS_READ)
+      : await ctx.db
+          .query("myslabsListingLinks")
+          .withIndex("by_owner_card_key", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+          .take(CARD_LINKS_READ);
+  const elsewhere = new Set<string>(
+    links.flatMap((l) => (l._id !== listing.link._id && l.copyId !== undefined ? [l.copyId as string] : [])),
+  );
+  if (listing.platform !== "ebay") return elsewhere;
+  for (const copyId of copyIds) {
+    if (elsewhere.has(copyId)) continue;
+    const own = await ctx.db
+      .query("marketplaceListingLinks")
+      .withIndex("by_owner_platform_sku", (q) =>
+        q.eq("ownerId", ownerId).eq("platform", "ebay").eq("sku", ebayCopySkuOf(copyId, listing.conditionCode)),
+      )
+      .first();
+    if (own && own._id !== listing.link._id) elsewhere.add(copyId);
+  }
+  return elsewhere;
+}
+
+/** Whether a listing was made for ordinary copies only (`NB4-`, MySlabs `R-x-S`). */
+function isOrdinaryOnly(listing: SoldListing): boolean {
+  return listing.platform === "ebay"
+    ? listing.link.sku.startsWith(`${EBAY_SHARED_SKU_PREFIX}-`)
+    : listing.link.target.kind === "raw" && listing.link.listingKey.endsWith("-S");
+}
+
+/**
+ * The copies one eBay or MySlabs sale takes. Oldest first, except (NEO-979):
+ *
+ * - a listing that belongs to one distinct copy takes that copy, wherever it
+ *   lives now and whatever has been edited on it, and never another one: when
+ *   it is gone the line is oversold;
+ * - a card's listing no copy owns yet, when some matching copies are distinct:
+ *   `chooseUnownedSaleCopies`.
+ */
+async function chooseListingCopies(
+  scope: ApplyScope,
+  input: {
+    card: Doc<"cardChecklist">;
+    listing: SoldListing;
+    candidates: Doc<"collectionCopies">[];
+    sold: number;
+  },
+): Promise<{ candidates: Doc<"collectionCopies">[]; decrements: SaleDecrement[]; shortfall: number }> {
+  const { ctx, ownerId } = scope;
+  const { listing, candidates } = input;
+  const ownerCopyId = listing.link.copyId;
+  if (ownerCopyId !== undefined) {
+    const copy = await ctx.db.get(ownerCopyId);
+    if (copy === null || copy.ownerId !== ownerId) return { candidates: [], decrements: [], shortfall: input.sold };
+    const by = Math.min(copy.quantity, input.sold);
+    return { candidates: [copy], decrements: [{ copyId: copy._id, by }], shortfall: input.sold - by };
+  }
+  const aged = candidates.map((row) => ({
+    copyId: row._id as string,
+    homeId: row.homeId as string,
+    ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
+    creationTime: row._creationTime,
+    quantity: row.quantity,
+    distinct: isDistinctCopy({
+      graded: row.grading !== undefined,
+      serialNumber: row.serialNumber,
+      printRun: input.card.printRun,
+    }),
+  }));
+  if (!aged.some((c) => c.distinct)) return { candidates, ...chooseCopiesToLower(aged, null, input.sold) };
+  const listedElsewhere = await copiesListedElsewhere(
+    scope,
+    input.card._id,
+    listing,
+    aged.flatMap((c) => (c.distinct ? [c.copyId as Id<"collectionCopies">] : [])),
+  );
+  // The photo keys the listing carries, when NB kept them (eBay).
+  const keys = new Set(listing.platform === "ebay" ? (listing.link.images ?? []).map((image) => image.photoToken) : []);
+  const seen = [];
+  for (const copy of aged) {
+    const photos = await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_copy_and_status", (q) =>
+        q.eq("copyId", copy.copyId as Id<"collectionCopies">).eq("status", "live"),
+      )
+      .take(2);
+    const pictured = photos.some((p) => keys.has(copyPhotoObjectKey(p.token, "image", p.contentType)));
+    seen.push({ ...copy, hasPhotos: photos.length > 0, pictured, hasOwnListing: listedElsewhere.has(copy.copyId) });
+  }
+  // MySlabs keeps no photo keys: the link names the copy whose photos were sent. A slab
+  // pushed before that was recorded showed the oldest photographed copy of the card.
+  const ordinaryOnly = isOrdinaryOnly(listing);
+  if (listing.platform === "myslabs") {
+    // It speaks for the current slab only.
+    const sent = listing.currentSlab ? listing.link.photoCopyId : undefined;
+    let shown = seen.find((c) => c.copyId === sent);
+    if (sent === undefined && !ordinaryOnly) shown = seen.filter((c) => c.hasPhotos).sort(compareCopiesOldestFirst)[0];
+    if (shown) shown.pictured = true;
+  }
+  return { candidates, ...chooseUnownedSaleCopies(seen, input.sold, { ordinaryOnly }) };
+}
+
 /**
  * NEO-415 — one eBay sale line. The SKU names the NB card and condition
  * bucket; the exactly-one guard is NB's own link row for that SKU, whose
@@ -1098,10 +1239,8 @@ async function applyEbayLine(
   listedHome: (homeId: Id<"collectionContainers">) => Promise<boolean>,
 ): Promise<{ item: SaleItem; lowered: number } | null> {
   const { ctx, ownerId, now } = scope;
-  const sku = parseEbaySku(item.sellerSku);
-  const cardId = sku ? ctx.db.normalizeId("cardChecklist", sku.cardId) : null;
-  const card = cardId ? await ctx.db.get(cardId) : null;
-  if (!sku || !cardId || !card) {
+  const conditionCode = ebaySkuCondition(item.sellerSku);
+  if (conditionCode === null) {
     refuse("unmatched");
     return null;
   }
@@ -1112,16 +1251,31 @@ async function applyEbayLine(
     .withIndex("by_owner_platform_sku", (q) => q.eq("ownerId", ownerId).eq("platform", "ebay").eq("sku", item.sellerSku as string))
     .take(2);
   const link = matches.length === 1 ? matches[0] : null;
+  // The card: the SKU's own. A distinct copy's SKU (NEO-979) names the copy, so
+  // it is the card that copy is filed under now (Change version keeps its id),
+  // else the link's.
+  const cardSku = parseEbaySku(item.sellerSku);
+  let cardId = cardSku ? ctx.db.normalizeId("cardChecklist", cardSku.cardId) : (link?.cardId ?? null);
+  if (!cardSku && link?.copyId !== undefined) {
+    const copy = await ctx.db.get(link.copyId);
+    const now = copy && copy.ownerId === ownerId ? ctx.db.normalizeId("cardChecklist", copy.cardId) : null;
+    cardId = now ?? cardId;
+  }
+  const card = cardId ? await ctx.db.get(cardId) : null;
+  if (!cardId || !card) {
+    refuse("unmatched");
+    return null;
+  }
   // The line's listing must be this link's: the current one, or one a
   // republish replaced (a late sale on the earlier listing).
   const ownListing =
     link !== null &&
     (link.listingId === item.platformCardId || (link.previousListingIds ?? []).includes(item.platformCardId));
-  if (!link || link.cardId !== cardId || !ownListing) {
+  if (!link || (cardSku !== null && link.cardId !== cardId) || !ownListing) {
     refuse("linkMismatch", cardId);
     return null;
   }
-  const nbConditions = nbConditionsOfBucket(sku.conditionCode);
+  const nbConditions = nbConditionsOfBucket(conditionCode);
   const lines = await ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
@@ -1133,19 +1287,37 @@ async function applyEbayLine(
     if (!(await listedHome(row.homeId))) continue;
     candidates.push(row);
   }
-  const { decrements, shortfall } = chooseCopiesToLower(
-    candidates.map((row) => ({
-      copyId: row._id,
-      homeId: row.homeId,
-      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-      creationTime: row._creationTime,
-      quantity: row.quantity,
-    })),
-    null,
-    item.quantity,
-  );
+  const chosen = await chooseListingCopies(scope, {
+    card,
+    listing: { platform: "ebay", link, conditionCode },
+    candidates,
+    sold: item.quantity,
+  });
+  const { shortfall } = chosen;
   // Photos kept, as for BSC (see the module comment).
-  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  const taken = await lowerCopies(scope, lines, chosen.candidates, chosen.decrements);
+  const distinct = (row: Doc<"collectionCopies">) =>
+    isDistinctCopy({ graded: row.grading !== undefined, serialNumber: row.serialNumber, printRun: card.printRun });
+  // NEO-979: a listing no copy owns comes down here only when no ordinary copy
+  // still stands behind it (else a run since the sale may have sent the old
+  // count again, and the next one must see the difference), and only for a sale
+  // on the current listing, not one a republish replaced.
+  const unownedSoldOut =
+    lines.some(distinct) &&
+    link.listingId === item.platformCardId &&
+    !candidates.some(
+      (row) => !distinct(row) && row.quantity > (chosen.decrements.find((d) => d.copyId === row._id)?.by ?? 0),
+    );
+  if ((link.copyId !== undefined || unownedSoldOut) && (link.pushed !== undefined || link.cardId !== cardId)) {
+    // What is left on eBay, so a line that still has a copy is offered again.
+    // The row moves to the copy's card, so that card's next run reads it.
+    const pushed = link.pushed;
+    await ctx.db.patch(link._id, {
+      cardId,
+      ...(pushed ? { pushed: { ...pushed, quantity: Math.max(0, pushed.quantity - item.quantity) } } : {}),
+      lastUpdated: now,
+    });
+  }
   return {
     item: {
       ...item,
@@ -1291,19 +1463,15 @@ async function applyMyslabsLine(
     if (!(await listedHome(row.homeId))) continue;
     candidates.push(row);
   }
-  const { decrements, shortfall } = chooseCopiesToLower(
-    candidates.map((row) => ({
-      copyId: row._id,
-      homeId: row.homeId,
-      ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-      creationTime: row._creationTime,
-      quantity: row.quantity,
-    })),
-    null,
-    item.quantity,
-  );
+  const chosen = await chooseListingCopies(scope, {
+    card,
+    listing: { platform: "myslabs", link, currentSlab: current },
+    candidates,
+    sold: item.quantity,
+  });
+  const { shortfall } = chosen;
   // Photos kept, as for BSC (see the module comment).
-  const taken = await lowerCopies(scope, lines, candidates, decrements);
+  const taken = await lowerCopies(scope, lines, chosen.candidates, chosen.decrements);
   if (current) {
     const previous = [link.slabId as string, ...(link.previousSlabIds ?? []).filter((id) => id !== link.slabId)];
     await ctx.db.patch(link._id, {
@@ -1791,13 +1959,13 @@ export function projectEbayOrderForRecord(
   const items: ProjectedOrder["items"] = [];
   let hasNbLine = false;
   for (const line of order.lines) {
-    const sku = parseEbaySku(line.sku);
+    const conditionCode = ebaySkuCondition(line.sku);
     const listed = line.title !== null ? { listed: { title: line.title } } : {};
-    if (sku && line.sku !== null) {
+    if (conditionCode !== null && line.sku !== null) {
       hasNbLine = true;
       items.push({
         platformCardId: line.legacyItemId,
-        condition: sku.conditionCode,
+        condition: conditionCode,
         quantity: line.quantity,
         priceCents: line.unitPriceCents,
         sellerSku: line.sku,

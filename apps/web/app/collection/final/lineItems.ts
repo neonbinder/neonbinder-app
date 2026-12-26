@@ -20,7 +20,7 @@ export interface NamedBinder {
 
 /** A line item as these read it: a `Copy`, or details on their way in (the add form's). */
 export type LineCopy = Pick<Copy, "quantity" | "graded" | "condition" | "serialNumber"> &
-  Partial<Pick<Copy, "homeId" | "homeName" | "homeKind" | "upForTrade">>;
+  Partial<Pick<Copy, "homeId" | "homeName" | "homeKind" | "upForTrade" | "listingLabel">>;
 
 /** "PSA 10", "Raw, Mint", "Raw": the grade or the condition. */
 export function gradeText(copy: Pick<Copy, "graded" | "condition">): string {
@@ -28,10 +28,14 @@ export function gradeText(copy: Pick<Copy, "graded" | "condition">): string {
   return copy.condition ? `Raw, ${copy.condition}` : "Raw";
 }
 
-/** "Raw, Mint ×5" or "PSA 10 · 23/50": what the line is, without where it lives. */
+/**
+ * "Raw, Mint ×5", "PSA 10 · 23/50" or "Raw, Excellent · FOX silver dress" (the
+ * copy's title add-on, NEO-979): what the line is, without where it lives.
+ */
 export function lineWhat(copy: LineCopy): string {
   const parts = [`${gradeText(copy)}${copy.quantity > 1 ? ` ×${copy.quantity}` : ""}`];
   if (copy.serialNumber) parts.push(copy.serialNumber);
+  if (copy.listingLabel) parts.push(copy.listingLabel);
   return parts.join(" · ");
 }
 

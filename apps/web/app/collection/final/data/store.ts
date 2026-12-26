@@ -81,6 +81,7 @@
 import { createContext, useContext, useMemo } from "react";
 import type { BrowseFilter, CardRequest, NewCardRequest } from "../store";
 import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
+import type { CardTitleFacts } from "@/lib/collection/title-add-on";
 import type {
   AddManyResult,
   BinderNeeds,
@@ -709,6 +710,20 @@ export interface ListingExtension {
    */
   useStickerCaption?(cardId: CardId | null): StickerCaptionView | null | undefined;
   /**
+   * NEO-979 — the card's listing title, print run and sport, for the title one
+   * copy lists under (`lib/collection/title-add-on`). `null` skips the read;
+   * `undefined` while loading. Call it every render, like a hook. Optional: a
+   * store without it shows the "Title add-on" field with nothing under it.
+   */
+  useCopyTitleFacts?(cardId: CardId | null): CardTitleFacts | null | undefined;
+  /**
+   * NEO-979 — the copy the last sync held back from `platform` for a shared
+   * title, as the server named it (`null`: it named none). `null` for the card
+   * skips the read; `undefined` while loading. Call it every render, like a
+   * hook. Optional: without it the card panel picks the copy itself.
+   */
+  useSharedTitleCopy?(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined;
+  /**
    * NEO-831 — save the dealer's own caption for a card (blank goes back to the
    * card's own). Rejects with the server's words (over 20 characters, no
    * copy held). Optional: a store without it shows no Sticker caption field.
@@ -854,6 +869,25 @@ const noListedOn = (): undefined => undefined;
 export function useCardListedOn(cardId: CardId | null): CardListedOnView | undefined {
   const ext = useListing();
   return (ext?.useCardListedOn ?? noListedOn)(cardId);
+}
+
+const noTitleFacts = (): undefined => undefined;
+
+/** NEO-979 — `ListingExtension.useCopyTitleFacts`, `undefined` in a store with no listing. Call it every render, like a hook. */
+export function useCopyTitleFacts(cardId: CardId | null): CardTitleFacts | null | undefined {
+  const ext = useListing();
+  return (ext?.useCopyTitleFacts ?? noTitleFacts)(cardId);
+}
+
+const noSharedTitleCopy = (): null => null;
+
+/** NEO-979 — `ListingExtension.useSharedTitleCopy`, `null` in a store without it. Call it every render, like a hook. */
+export function useSharedTitleCopy(
+  cardId: CardId | null,
+  platform: "ebay" | "myslabs",
+): CopyId | null | undefined {
+  const ext = useListing();
+  return (ext?.useSharedTitleCopy ?? noSharedTitleCopy)(cardId, platform);
 }
 
 const noStickerCaption = (): undefined => undefined;

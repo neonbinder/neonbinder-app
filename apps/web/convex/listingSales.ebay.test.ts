@@ -29,6 +29,7 @@ import {
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { addedWithPrice } from "../lib/testing/common-prices";
 import { MAX_SHIP_GROUP } from "./lib/saleGroups";
+import { copyPhotoObjectKey } from "./copyPhotos";
 import { LISTED_TITLE_MAX, ordersModifiedSinceFilter, projectEbayOrder } from "./lib/ebayListing";
 
 const modules = (import.meta as unknown as {
@@ -65,12 +66,18 @@ await import("./credentials");
 
 vi.mock("./lib/ebayListing", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/ebayListing")>();
+  const read = (sku: string | null | undefined, shape: RegExp) => {
+    const m = typeof sku === "string" ? shape.exec(sku) : null;
+    return m ? { id: m[1], conditionCode: m[2] as "NM" | "EX" | "VG" | "PR" } : null;
+  };
   return {
     ...actual,
     parseEbaySku: (sku: string | null | undefined) => {
-      const m = typeof sku === "string" ? /^NB2-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/.exec(sku) : null;
-      return m ? { cardId: m[1], conditionCode: m[2] as "NM" | "EX" | "VG" | "PR" } : null;
+      const m = read(sku, /^NB[24]-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/);
+      return m ? { cardId: m.id, conditionCode: m.conditionCode } : null;
     },
+    ebaySkuCondition: (sku: string | null | undefined) =>
+      read(sku, /^NB[234]-([0-9A-Za-z]+)-(NM|EX|VG|PR)$/)?.conditionCode ?? null,
   };
 });
 
@@ -754,6 +761,16 @@ describe("projectEbayOrderForRecord (NEO-520)", () => {
     expect(out?.items).toEqual([
       { platformCardId: "L1", condition: "NM", quantity: 2, priceCents: 450, sellerSku: "NB2-abc-NM", graded: false, listed: { title: "NB's own listing title" } },
       { platformCardId: "X1", condition: "", quantity: 3, priceCents: 200, sellerSku: "MY-OWN-1", graded: false, listed: { title: "Vintage lot" } },
+    ]);
+  });
+
+  test("a distinct copy's NB3 SKU is an NB line: its bucket, SKU and unit price are kept (NEO-979)", () => {
+    const out = projectEbayOrderForRecord(
+      projected({ orderId: "O", created: F - 400 * DAY, lines: [{ legacyItemId: "L7", sku: "NB3-abc-VG", cost: "9.00" }] }),
+      { otherOrdersFrom: F },
+    );
+    expect(out?.items).toEqual([
+      expect.objectContaining({ platformCardId: "L7", condition: "VG", priceCents: 900, sellerSku: "NB3-abc-VG" }),
     ]);
   });
 
@@ -1789,5 +1806,351 @@ describe("the version-3 catch-up repairs a stored v2-era refunded order (NEO-903
     expect(after.items[0]).toMatchObject({ applied: true, pulledAt: 4242, cardId: before.items[0].cardId });
     expect(after.items[0].from).toEqual(before.items[0].from);
     expect(await totalQty(s)).toBe(9);
+  });
+});
+
+describe("an eBay sale of a distinct copy's listing (NEO-979)", () => {
+  clockAt(LEGACY_NOW);
+
+  type Copy = Id<"collectionCopies">;
+  const rows = (s: S) => s.t.run(async (ctx) => await ctx.db.query("collectionCopies").collect());
+  const ids = async (s: S) => (await rows(s)).map((r) => r._id).sort();
+  const addId = async (s: S, over: Record<string, unknown>) =>
+    (await add(s, s.cardId, { homeId: s.box, condition: "Near Mint", ...over })).copyId as Copy;
+  const serialCopy = (s: S, over: Record<string, unknown> = {}) => addId(s, { serialNumber: "12/50", ...over });
+  const copySku = (copyId: Copy) => `NB3-${copyId}-NM`;
+
+  async function stamped(s: S, copyId: Copy, sku: string, extra: Record<string, unknown> = {}) {
+    await link(s, s.cardId, "NM", "L1", sku);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect()).find((l) => l.sku === sku)!;
+      await ctx.db.patch(row._id, { copyId, ...extra });
+    });
+  }
+  const sell = async (s: S, sku: string, quantity = 1, legacyItemId = "L1") => {
+    pages = [[raw({ orderId: "ORD-1", lines: [{ legacyItemId, sku, quantity }] })]];
+    await poll(s);
+    return (await sales(s))[0].items[0];
+  };
+
+  test("a copy listing's sale lowers exactly that copy, not the older one beside it", async () => {
+    const s = await setup();
+    const plain = await addId(s, { acquiredOn: "2020-01-01" });
+    const mine = await serialCopy(s, { acquiredOn: "2026-01-01" });
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+
+    const item = await sell(s, copySku(mine));
+
+    expect(item).toMatchObject({ applied: true, cardId: s.cardId });
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([plain]);
+  });
+
+  test("it takes that copy wherever it lives now and whatever was edited on it", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(mine, { homeId: s.binder, condition: "Poor", serialNumber: undefined });
+    });
+
+    const item = await sell(s, copySku(mine));
+
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([]);
+  });
+
+  test("a copy that is gone is oversold, and another copy of the card is never taken", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    const other = await serialCopy(s, { serialNumber: "13/50" });
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(mine);
+    });
+
+    const item = await sell(s, copySku(mine));
+
+    expect(item).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await ids(s)).toEqual([other]);
+  });
+
+  test("an NB2 listing stamped with a copy takes it, not the older ordinary copy", async () => {
+    const s = await setup();
+    const plain = await addId(s, { acquiredOn: "2020-01-01" });
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, SKU(s));
+    await sell(s, SKU(s));
+    expect(await ids(s)).toEqual([plain]);
+  });
+
+  test("the ordinary copies' NB4 listing takes an ordinary copy, never the serial one", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s, { acquiredOn: "2020-01-01" });
+    await addId(s, { acquiredOn: "2026-01-01" });
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L1", `NB4-${s.cardId}-NM`);
+    await sell(s, `NB4-${s.cardId}-NM`);
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("the NB4 listing never takes a distinct copy: with no ordinary one left it is oversold", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L1", `NB4-${s.cardId}-NM`);
+    const item = await sell(s, `NB4-${s.cardId}-NM`);
+    expect(item).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("an unowned listing never takes a copy that has a listing of its own", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine), { listingId: "L9" });
+    await link(s, s.cardId, "NM");
+
+    const item = await sell(s, SKU(s));
+
+    expect(item).toMatchObject({ applied: true, problem: "oversold", shortBy: 1 });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("a sale of two before the first sync takes the ordinary copy and the distinct one", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+
+    const item = await sell(s, SKU(s), 2);
+
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([]);
+  });
+
+  test("after Change version a copy listing's sale is recorded against the copy's card now", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(mine, { cardId: s.otherCardId });
+    });
+
+    const item = await sell(s, copySku(mine));
+
+    expect(item).toMatchObject({ applied: true, cardId: s.otherCardId });
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([]);
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.cardId).toBe(s.otherCardId);
+  });
+
+  /** A live photo on the copy, and that photo stored on the listing that sold. */
+  async function shownOn(s: S, copyId: Copy, sku: string) {
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId,
+        side: "front",
+        token: "e".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: NOW,
+      });
+      const row = (await ctx.db.query("marketplaceListingLinks").collect()).find((l) => l.sku === sku)!;
+      await ctx.db.patch(row._id, {
+        images: [{ url: "https://i.ebayimg.com/y.jpg", photoToken: copyPhotoObjectKey("e".repeat(32), "image", "image/jpeg") }],
+      });
+    });
+  }
+
+  test("the NB4 listing takes the copy it shows, although a serial was typed on it just before the sale", async () => {
+    const s = await setup();
+    const typed = await serialCopy(s, { acquiredOn: "2026-01-01" });
+    const plain = await addId(s, { acquiredOn: "2020-01-01" });
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L1", `NB4-${s.cardId}-NM`);
+    await shownOn(s, typed, `NB4-${s.cardId}-NM`);
+
+    const item = await sell(s, `NB4-${s.cardId}-NM`);
+
+    expect(item.problem).toBeUndefined();
+    expect(await ids(s)).toEqual([plain]);
+  });
+
+  test("a sale on a card listing no copy owns lowers what NB remembers pushing, when copies list by themselves", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    const pushed = {
+      quantity: 2,
+      priceCents: 500,
+      fulfillmentPolicyId: "FP",
+      paymentPolicyId: "PP",
+      returnPolicyId: "RP",
+      bestOffer: false,
+      contentHash: "h",
+    };
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed });
+    });
+
+    await sell(s, SKU(s));
+
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(1);
+  });
+
+  const pushedAt = (quantity: number) => ({
+    quantity,
+    priceCents: 500,
+    fulfillmentPolicyId: "FP",
+    paymentPolicyId: "PP",
+    returnPolicyId: "RP",
+    bestOffer: false,
+    contentHash: "h",
+  });
+
+  test("a late sale on a replaced listing leaves the current listing's count alone", async () => {
+    const s = await setup();
+    await addId(s, {});
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM", "L2", SKU(s), ["L1"]);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed: pushedAt(1) });
+    });
+
+    const item = await sell(s, SKU(s), 1, "L1");
+
+    expect(item.applied).toBe(true);
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(1);
+  });
+
+  test("while an ordinary copy is left, an unowned listing's count is left as pushed", async () => {
+    const s = await setup();
+    await addId(s, { quantity: 3 });
+    await serialCopy(s);
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { pushed: pushedAt(3) });
+    });
+
+    await sell(s, SKU(s));
+
+    const row = await s.t.run(async (ctx) => (await ctx.db.query("marketplaceListingLinks").collect())[0]);
+    expect(row.pushed?.quantity).toBe(3);
+  });
+
+  test("an unstamped card listing takes the distinct copy whose photo it carries", async () => {
+    const s = await setup();
+    await addId(s, { acquiredOn: "2020-01-01" });
+    const pictured = await serialCopy(s, { acquiredOn: "2026-01-01" });
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: pictured,
+        side: "front",
+        token: "f".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: NOW,
+      });
+      const row = (await ctx.db.query("marketplaceListingLinks").collect())[0];
+      await ctx.db.patch(row._id, {
+        images: [{ url: "https://i.ebayimg.com/x.jpg", photoToken: copyPhotoObjectKey("f".repeat(32), "image", "image/jpeg") }],
+      });
+    });
+
+    await sell(s, SKU(s));
+
+    expect(await ids(s)).not.toContain(pictured);
+    expect(await ids(s)).toHaveLength(1);
+  });
+
+  test("an unstamped listing with an unpictured serial copy beside ordinary ones takes an ordinary one", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s, { acquiredOn: "2020-01-01" });
+    await addId(s, { acquiredOn: "2026-01-01" });
+    await startEbay(s);
+    await link(s, s.cardId, "NM");
+    await sell(s, SKU(s));
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("a late sale on the listing a republish replaced still reaches the copy", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine), { status: "ended", listingId: "L2", previousListingIds: ["L1"] });
+
+    const item = await sell(s, copySku(mine), 1, "L1");
+
+    expect(item.applied).toBe(true);
+    expect(await ids(s)).toEqual([]);
+  });
+
+  test("a copy SKU on another listing id is refused and nothing is lowered", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    await stamped(s, mine, copySku(mine));
+    const item = await sell(s, copySku(mine), 1, "L999");
+    expect(item).toMatchObject({ applied: false, problem: "linkMismatch" });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("a copy SKU NB has no link for is unmatched", async () => {
+    const s = await setup();
+    const mine = await serialCopy(s);
+    await startEbay(s);
+    const item = await sell(s, copySku(mine));
+    expect(item).toMatchObject({ applied: false, problem: "unmatched" });
+    expect(await ids(s)).toEqual([mine]);
+  });
+
+  test("after a sale of a stamped listing whose line still has a copy, the link remembers what eBay has left", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.cardId, { printRun: 1 });
+    });
+    const mine = await addId(s, { quantity: 2 });
+    await startEbay(s);
+    const pushed = {
+      quantity: 1,
+      priceCents: 1000,
+      fulfillmentPolicyId: "f",
+      paymentPolicyId: "p",
+      returnPolicyId: "r",
+      bestOffer: true,
+      contentHash: "h",
+    };
+    await stamped(s, mine, copySku(mine), { pushed });
+
+    await sell(s, copySku(mine));
+
+    expect((await rows(s)).map((r) => r.quantity)).toEqual([1]);
+    const [row] = await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingLinks").collect());
+    expect(row.pushed).toMatchObject({ quantity: 0, priceCents: 1000 });
   });
 });

@@ -248,6 +248,8 @@ import type * as lib_collegeSync_seasonSpan from "../lib/collegeSync/seasonSpan.
 import type * as lib_collegeSync_stints from "../lib/collegeSync/stints.js";
 import type * as lib_collegeSync_types from "../lib/collegeSync/types.js";
 import type * as lib_convexIdCodec from "../lib/convexIdCodec.js";
+import type * as lib_copyListingTitle from "../lib/copyListingTitle.js";
+import type * as lib_distinctCopies from "../lib/distinctCopies.js";
 import type * as lib_drawerChips from "../lib/drawerChips.js";
 import type * as lib_easypostWebhookSignature from "../lib/easypostWebhookSignature.js";
 import type * as lib_ebayEnv from "../lib/ebayEnv.js";
@@ -825,6 +827,8 @@ declare const fullApi: ApiFromModules<{
   "lib/collegeSync/stints": typeof lib_collegeSync_stints;
   "lib/collegeSync/types": typeof lib_collegeSync_types;
   "lib/convexIdCodec": typeof lib_convexIdCodec;
+  "lib/copyListingTitle": typeof lib_copyListingTitle;
+  "lib/distinctCopies": typeof lib_distinctCopies;
   "lib/drawerChips": typeof lib_drawerChips;
   "lib/easypostWebhookSignature": typeof lib_easypostWebhookSignature;
   "lib/ebayEnv": typeof lib_ebayEnv;

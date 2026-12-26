@@ -29,6 +29,7 @@
 - [Optimistic writes](patterns_collection_optimistic_writes_wait_for_the_notice.md) — confirm the last write by its notice
 - [Box delete is optimistic](patterns_box_delete_is_optimistic_wait_for_off_the_shelf.md) — a green spec can leave its box; wait for "is off the shelf."
 - [Listing spec shape](patterns_marketplace_listing_spec_shape.md) — "N listed" proof, fake eBay faults
+- [Sell one of two listings](patterns_sell_one_of_two_listings_of_one_card.md) — NEO-979 1/1 copies: NB2 SKU via detail=, `{ sku }` order line, title room
 - [MySlabs refusal reason](patterns_myslabs_refusal_reason_and_pending_poll_history.md) — card-targeted myslabsRefusal (id from drawer URL detail=), Reason: assert; pending sale missed after 2+ local sales: --fresh
 - [Open eBay settings link](patterns_neo762_ebay_settings_link_and_refusal_spec_rerun.md) — NEO-762 tab + dashboard handles, plants, rejectedShipping seed (both projects); rerun needs --fresh
 - [Sales poll race](listing-specs-race-the-sales-poll.md) — press within 60 s of a drain or a failed run is throttled; pressSync, pollNow after a failed run
