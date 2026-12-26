@@ -56,6 +56,10 @@ import workpool from "@convex-dev/workpool/convex.config";
  * identification routes, one model call a job; see convex/intakeCheckPool.ts
  * for its width.
  *
+ * `stockPhotoPool` (NEO-976) is the queue in front of the FAST service for the
+ * stock photo renders of shared card photos, kept apart so they never delay the
+ * photos or checks a collector is watching; see convex/stockPhotoPool.ts.
+ *
  * `rateLimiter` (NEO-928) is the component behind the MCP server's per-user and
  * per-credential call limits (convex/mcp/limits.ts) and the daily card check
  * limits (convex/intakeCheckLimits.ts, NEO-939). It keeps its own tables;
@@ -75,6 +79,7 @@ app.use(workpool, { name: "wikidataPool" });
 app.use(workpool, { name: "intakePhotoPool" });
 app.use(workpool, { name: "bscTeamPool" });
 app.use(workpool, { name: "intakeCheckPool" });
+app.use(workpool, { name: "stockPhotoPool" });
 app.use(rateLimiter);
 
 export default app;

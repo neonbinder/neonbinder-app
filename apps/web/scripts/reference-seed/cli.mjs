@@ -123,6 +123,11 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // the reset (`resetMatchReferencesBatch`), before the copies they name.
   "matchReferences",
   "matchReferenceStops",
+  // NEO-976 — a stock photo reference and a shared photo awaiting review
+  // (checklistId). Drained by the reset (`resetMatchReferencesBatch`,
+  // `resetCatalogCardPhotosBatch`), before the cards and the selector rows.
+  "stockReferences",
+  "catalogCardPhotos",
   // NEO-370 — the listing outbox (variantId) and per-variant sync records
   // (variantId). Both drained by the reset (`resetMarketplaceListingBatch`),
   // before the selector rows and the cards.

@@ -549,6 +549,8 @@ import type * as splitTeamLocations from "../splitTeamLocations.js";
 import type * as sportConfig from "../sportConfig.js";
 import type * as sportTeamless from "../sportTeamless.js";
 import type * as stickerCaptions from "../stickerCaptions.js";
+import type * as stockPhotoPool from "../stockPhotoPool.js";
+import type * as stockReferences from "../stockReferences.js";
 import type * as storedCardTitle from "../storedCardTitle.js";
 import type * as syncReports from "../syncReports.js";
 import type * as teamColorSources from "../teamColorSources.js";
@@ -1126,6 +1128,8 @@ declare const fullApi: ApiFromModules<{
   sportConfig: typeof sportConfig;
   sportTeamless: typeof sportTeamless;
   stickerCaptions: typeof stickerCaptions;
+  stockPhotoPool: typeof stockPhotoPool;
+  stockReferences: typeof stockReferences;
   storedCardTitle: typeof storedCardTitle;
   syncReports: typeof syncReports;
   teamColorSources: typeof teamColorSources;
@@ -1189,5 +1193,6 @@ export declare const components: {
   intakePhotoPool: import("@convex-dev/workpool/_generated/component.js").ComponentApi<"intakePhotoPool">;
   bscTeamPool: import("@convex-dev/workpool/_generated/component.js").ComponentApi<"bscTeamPool">;
   intakeCheckPool: import("@convex-dev/workpool/_generated/component.js").ComponentApi<"intakeCheckPool">;
+  stockPhotoPool: import("@convex-dev/workpool/_generated/component.js").ComponentApi<"stockPhotoPool">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
 };

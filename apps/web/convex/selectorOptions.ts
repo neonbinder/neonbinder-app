@@ -11692,7 +11692,7 @@ type SetBuilderResetResult = {
   slSetReviewsDeleted: number;
   /** NEO-358 — the transient per-column sync notices, drained before the rows they name. */
   selectorSyncStatusDeleted: number;
-  /** NEO-939 — reference scans and the admins' per-checklist stops, drained before the copies and rows they name. */
+  /** NEO-939 — reference scans, NEO-976 stock photo references and the admins' per-checklist stops, drained before the copies and rows they name. */
   matchReferencesDeleted: number;
   /** NEO-358 — collectors' copies, drained before the cards they name. */
   collectionCopiesDeleted: number;
@@ -12963,9 +12963,9 @@ export const resetCardMatchKeysBatch = internalMutation({
 });
 
 /**
- * Internal: drain `matchReferences`, then `matchReferenceStops`, looped by
- * `runSetBuilderReset` before the copies, cards and selector rows they name.
- * NEO-939. Every collector's, across every account; armed like every batch
+ * Internal: drain `matchReferences`, `stockReferences` (NEO-976), then
+ * `matchReferenceStops`, looped by `runSetBuilderReset` before the copies,
+ * stock photos, cards and selector rows they name. NEO-939. Every collector's, across every account; armed like every batch
  * here.
  */
 export const resetMatchReferencesBatch = internalMutation({
@@ -12977,7 +12977,7 @@ export const resetMatchReferencesBatch = internalMutation({
   handler: async (ctx) => {
     assertResetArmed();
     let room = RESET_BATCH_SIZE;
-    for (const table of ["matchReferences", "matchReferenceStops"] as const) {
+    for (const table of ["matchReferences", "stockReferences", "matchReferenceStops"] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);
       for (const row of rows) await ctx.db.delete(row._id);

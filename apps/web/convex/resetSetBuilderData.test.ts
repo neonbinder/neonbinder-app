@@ -1394,6 +1394,9 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-939 — a reference scan and an admin's stop name a checklist row.
     "matchReferences",
     "matchReferenceStops",
+    // NEO-976 — a stock photo reference and a shared photo awaiting review name a checklist row.
+    "stockReferences",
+    "catalogCardPhotos",
     // NEO-370 — the listing outbox and per-variant sync records name a variant.
     "listingOutbox",
     "marketplaceListingSyncs",
@@ -1614,6 +1617,29 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         photoId,
         ownerId: "user",
         tier: 4,
+      });
+      // NEO-976 — a shared photo nobody has reviewed, and the reference it makes.
+      const stockPhotoId = await ctx.db.insert("catalogCardPhotos", {
+        cardId: card._id,
+        side: "front",
+        token: "shared",
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 0,
+        source: "scan",
+        addedBy: "user",
+        copyId: copy._id,
+        copyPhotoId: photoId,
+        needsReview: true,
+        checklistId: card.selectorOptionId,
+      });
+      await ctx.db.insert("stockReferences", {
+        checklistId: card.selectorOptionId,
+        cardId: card._id,
+        photoId: stockPhotoId,
+        rank: 1,
       });
       await ctx.db.insert("matchReferenceStops", {
         checklistId: card.selectorOptionId,
@@ -1851,10 +1877,10 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 2,
       selectorSyncStatusDeleted: 3,
-      matchReferencesDeleted: 2, // NEO-939: a reference scan and an admin's stop
+      matchReferencesDeleted: 3, // NEO-939: a reference scan and an admin's stop; NEO-976: a stock photo reference
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
-      catalogCardPhotosDeleted: 0,
+      catalogCardPhotosDeleted: 1, // NEO-976: the shared photo
       // NEO-720: the private card and set, three requests (set, set, sync) and the one message.
       cardRequestsDeleted: 6,
       // NEO-401: the container, its 2 stored fits and their state row; NEO-815: its box section row.
