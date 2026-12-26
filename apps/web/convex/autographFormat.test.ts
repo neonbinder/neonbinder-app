@@ -330,7 +330,7 @@ describe("cascadeAutographFormatPage — the bounded walk", () => {
     expect(again).toMatchObject({ done: true, formatted: 0, skippedOverride: 0 });
   });
 
-  test("NEO-978: a card held for its type is queued on every platform its owner lists on", async () => {
+  test("NEO-978: a card held for its type is queued for eBay, never BSC", async () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t, {
       features: { autographed: "None", autographFormat: "On Card" },
@@ -364,7 +364,6 @@ describe("cascadeAutographFormatPage — the bounded walk", () => {
 
     const rows = await t.run((ctx) => ctx.db.query("listingOutbox").collect());
     expect(rows.map((r) => [r.cardId, r.platform]).sort()).toEqual([
-      [held, "bsc"],
       [held, "ebay"],
     ]);
   });

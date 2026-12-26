@@ -1201,7 +1201,7 @@ export type ListingProblemReason =
   // NEO-535, eBay: the card's title is over eBay's 80 characters; NB holds it
   // back rather than cut it, until the title is shortened in the set builder.
   | "titleTooLong"
-  // NEO-978, every platform: a signed card (AU) with no autograph type yet. Only an admin sets it.
+  // NEO-978, eBay: a signed card (AU) with no autograph type yet. Only an admin sets it.
   | "noAutographType"
   // NEO-749, MySlabs: a graded copy whose grading company MySlabs doesn't
   // take (TAG); NB's own hold, a live listing is left alone.

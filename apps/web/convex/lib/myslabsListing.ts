@@ -238,7 +238,6 @@ export type MyslabsHoldReason =
   | "graderNotTaken"
   | "missingAspect"
   | "titleTooLong"
-  | "noAutographType"
   | "rejected"
   | "mayBeListed";
 

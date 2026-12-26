@@ -15,7 +15,7 @@ import { api } from "@/convex/_generated/api";
 //                                            rejected, missingAspect, noLeague, titleTooLong or noAutographType can be reported;
 //                                            any other reason is a fix the collector makes), per marketplace;
 //                                            noLeague on eBay only (NEO-569: BuySportsCards never holds a card
-//                                            for its league)
+//                                            for its league); noAutographType is an eBay reason too (NEO-978)
 //   /testing/seed-dashboard?syncHeld=rejectedShipping  the rejected set with eBay's no-shipping-service refusal
 //                                            as its detail (NEO-762), on eBay only
 //   /testing/seed-dashboard?syncFinish=clean  finish every seeded set's pending sync on every marketplace

@@ -62,8 +62,6 @@ export type ListingProblemReason =
   /** A target for a card that is not in the variant's card list. */
   | "card_not_in_variant"
   | "no_price"
-  /** NEO-978: the card is signed (AU) and nobody has said on card or sticker. */
-  | "no_autograph_type"
   /** A for-sale copy with no condition. */
   | "no_condition"
   /** A graded copy (slabs list another way, NEO-373). */
@@ -343,8 +341,6 @@ export interface NbVariantCard {
   cardNumber: string;
   /** `platformData.bsc.ref`, or null when the card has none. */
   bscRef: string | null;
-  /** NEO-978: AU with no known type; its rows are left exactly as they are. */
-  noAutographType?: boolean;
 }
 
 export interface PlanBscSheetInput {
@@ -485,12 +481,6 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
     if (!row) {
       blockedKeys.add(key);
       problems.add({ reason: "not_on_bsc_sheet", cardId: target.cardId, bscCardId: ref, bscCondition: target.bscCondition });
-      continue;
-    }
-    if (cardsById.get(target.cardId)?.noAutographType) {
-      // Held, never zeroed: a live row stays as it is until the type is answered.
-      blockedKeys.add(key);
-      problems.add({ reason: "no_autograph_type", cardId: target.cardId, bscCardId: ref, bscCondition: target.bscCondition });
       continue;
     }
     const price = checkBscPrice(target.priceCents);

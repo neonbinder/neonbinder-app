@@ -11,8 +11,8 @@
  *
  * On those cards only: `attributes` gains AU; a title still the builder's own
  * is rebuilt (`refreshGeneratedTitle`); an unedited description
- * follows (`refreshedListingDescription`); and the card is queued for every
- * platform its owners list on. A title or description somebody typed stays, and
+ * follows (`refreshedListingDescription`); and the card is queued for
+ * eBay for the owners who list it. A title or description somebody typed stays, and
  * a kept title with no AUTO in it is reported. Teams, players, print runs,
  * captions and `lastUpdated` are never touched.
  *
@@ -49,7 +49,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { autographChipMissing, autographTypeMissing, withAutographChip } from "./lib/autographRule";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
-import { queueCardEverywhereLater } from "./listingTitleRequeue";
+import { queueRetitledCardLater } from "./listingTitleRequeue";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { refreshGeneratedTitle } from "./tidyListingText";
 
@@ -189,7 +189,7 @@ export const backfillAutographChipsPage = internalMutation({
       }
       if (armed) {
         await ctx.db.patch(card._id, patch);
-        await queueCardEverywhereLater(ctx, card._id);
+        await queueRetitledCardLater(ctx, card._id);
         counts.queued += 1;
       }
     }

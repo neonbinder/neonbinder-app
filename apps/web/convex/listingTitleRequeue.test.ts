@@ -67,14 +67,14 @@ async function holder(
 
 const outbox = (s: S) => s.t.run(async (ctx) => await ctx.db.query("listingOutbox").collect());
 
-describe("a card whose autograph hold ends is queued everywhere (NEO-978)", () => {
+describe("a card whose autograph hold ends is queued for eBay (NEO-978)", () => {
   async function signedNoType(s: S) {
     await holder(s, SELLER, s.fx.gooden1, { home: "box", platforms: ["bsc", "ebay"] });
     await s.t.run((ctx) => ctx.db.patch(s.fx.gooden1, { attributes: ["AU"], features: { autographed: "None" } }));
   }
   const platforms = async (s: S) => (await outbox(s)).map((r) => r.platform).sort();
 
-  test("the type answered in the panel queues every marketplace the owner lists on", async () => {
+  test("the type answered in the panel queues eBay, never BSC", async () => {
     const s = await setup();
     await signedNoType(s);
     await s.admin.mutation(api.selectorOptions.setCardFeature, {
@@ -82,17 +82,17 @@ describe("a card whose autograph hold ends is queued everywhere (NEO-978)", () =
       key: "autographed",
       value: "On Card",
     });
-    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+    expect(await platforms(s)).toEqual(["ebay"]);
   });
 
   test("AU taken off ends the hold too", async () => {
     const s = await setup();
     await signedNoType(s);
     await s.admin.mutation(api.selectorOptions.updateCard, { id: s.fx.gooden1, attributes: [] });
-    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+    expect(await platforms(s)).toEqual(["ebay"]);
   });
 
-  test("a card held by more than a page of copies is queued on every platform by the chain's later page", async () => {
+  test("a card held by more than a page of copies is queued by the chain's later page", async () => {
     vi.useFakeTimers();
     const s = await setup();
     // Binder copies from owners who list nowhere fill the first page.
@@ -126,7 +126,7 @@ describe("a card whose autograph hold ends is queued everywhere (NEO-978)", () =
     });
     expect(await outbox(s)).toEqual([]);
     await s.t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await platforms(s)).toEqual(["bsc", "ebay"]);
+    expect(await platforms(s)).toEqual(["ebay"]);
   });
 
   test("a chip edit that leaves the type unanswered queues nothing", async () => {

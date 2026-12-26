@@ -909,7 +909,7 @@ describe("drainOwner: a card the planner holds back", () => {
     expect(rec?.counts?.skipped).toBe(1);
   });
 
-  test("NEO-978: a signed card with no autograph type gets no write and is reported; once answered it lists", async () => {
+  test("NEO-978: a signed card with no autograph type lists: BSC is never sent the type", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "1", ref: "bsc-1" }] });
     const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: "1" }], MODERN);
@@ -920,15 +920,6 @@ describe("drainOwner: a card the planner holds back", () => {
     await listOnBsc(s);
     await queue(s, [{ cardId, variantId: v.variantId }]);
 
-    await drain(s);
-
-    expect(bsc.puts).toHaveLength(0);
-    expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId, platformCardId: "bsc-1", reason: "noAutographType" },
-    ]);
-
-    await s.t.run((ctx) => ctx.db.patch(cardId, { features: { autographed: "On Card" } }));
-    await queue(s, [{ cardId, variantId: v.variantId, seq: 2 }]);
     await drain(s);
 
     expect(bsc.qty("bsc-1", "near_mint")).toBe(2);

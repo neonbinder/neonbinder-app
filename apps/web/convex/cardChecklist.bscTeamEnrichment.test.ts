@@ -360,8 +360,8 @@ describe("applyBscTeamResolution and the autograph hold (NEO-978)", () => {
     return rows.map((r) => r.platform).sort();
   }
 
-  test("a held card whose type the fill answers is queued on every platform its owner lists on", async () => {
-    expect(await fillAutograph(["AU"])).toEqual(["bsc", "ebay"]);
+  test("a held card whose type the fill answers is queued for eBay, never BSC", async () => {
+    expect(await fillAutograph(["AU"])).toEqual(["ebay"]);
   });
 
   test("a card the same fill signed was never held, so nothing is queued", async () => {

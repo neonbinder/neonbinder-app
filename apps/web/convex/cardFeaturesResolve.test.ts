@@ -666,7 +666,7 @@ describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978
     expect(again.reduce((n, p) => n + p.updated, 0)).toBe(0);
   });
 
-  test("a card it signs and a held card it answers are each queued on every platform the owner lists on; a second run queues nothing", async () => {
+  test("a card it signs and a held card it answers are each queued for eBay, never BSC; a second run queues nothing", async () => {
     const t = harness();
     const rows = await seed(t, { chrome: { autographed: "On Card" } });
     const links = { platformData: { bsc: { ref: "bsc-1", src: "b0" }, sportlots: { ref: "sl-1", src: "s0" } } };
@@ -697,7 +697,7 @@ describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978
 
     const queued = await outbox();
     expect(queued.map((r) => `${r.cardId} ${r.platform}`).sort()).toEqual(
-      [`${unsigned} bsc`, `${unsigned} ebay`, `${held} bsc`, `${held} ebay`].sort(),
+      [`${unsigned} ebay`, `${held} ebay`].sort(),
     );
 
     await runAll(t, rows.chrome);

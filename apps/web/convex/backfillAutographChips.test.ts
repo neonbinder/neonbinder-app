@@ -195,7 +195,6 @@ describe("backfillAutographChips", () => {
     }
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect((await outbox(t)).map((r) => [r.platform, r.cardId]).sort()).toEqual([
-      ["bsc", fx.ids.generated],
       ["ebay", fx.ids.generated],
     ]);
 

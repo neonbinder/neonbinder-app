@@ -50,7 +50,7 @@ import type { Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { applyBscAttributeFill } from "./cardChecklist";
 import { autographTypeMissing } from "./lib/autographRule";
-import { queueCardEverywhereLater } from "./listingTitleRequeue";
+import { queueRetitledCardLater } from "./listingTitleRequeue";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { regenerateListingNow } from "./tidyListingText";
 import {
@@ -286,7 +286,7 @@ export async function cascadeAutographFormatPageImpl(
     if (result.autographFormatted) {
       formatted++;
       // NEO-978 — the type is answered: a card held back for it can list again.
-      if (autographTypeMissing(row)) await queueCardEverywhereLater(ctx, row._id);
+      if (autographTypeMissing(row)) await queueRetitledCardLater(ctx, row._id);
     }
   }
   return {

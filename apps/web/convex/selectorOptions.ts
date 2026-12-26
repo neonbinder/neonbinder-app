@@ -398,7 +398,7 @@ import {
   refreshedListingDescription,
   regeneratedDescription,
 } from "./cardDescriptionRefresh";
-import { queueCardEverywhereNow, queueRetitledCardNow } from "./listingTitleRequeue";
+import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { rememberAliasesOnTeam } from "./rememberTeamAliases";
 import {
   GATE_LINKS_MAX,
@@ -8579,7 +8579,7 @@ export async function updateCardImpl(
   // NEO-978 — the AU chip and the autograph type move together: a chip write
   // that takes AU off clears the type in this same patch, before the text below
   // is built. Answering "is it signed" also ends a "which type" hold, so the
-  // card is queued for every marketplace after the patch.
+  // card is queued for eBay after the patch.
   let autographHoldEnded = false;
   if (Array.isArray(filtered.attributes)) {
     const stored = await loadStoredCard();
@@ -8731,9 +8731,7 @@ export async function updateCardImpl(
   // a card with a page of copies or fewer, a scheduled paged chain beyond
   // that (`listingTitleRequeue`), so the save stays light however many
   // collectors hold the card.
-  if (autographHoldEnded) {
-    await queueCardEverywhereNow(ctx, id);
-  } else if (titleChanged || walkRetitled) {
+  if (titleChanged || walkRetitled || autographHoldEnded) {
     await queueRetitledCardNow(ctx, id);
   }
   return null;
@@ -10559,9 +10557,9 @@ export async function setCardFeatureImpl(
     lastUpdated: Date.now(),
   });
   if (args.regenerateListing) await regenerateListingNow(ctx, args.cardChecklistId);
-  // NEO-978 — the type is answered: the card can list again, on every marketplace.
+  // NEO-978 — the type is answered: the card can list on eBay again.
   if (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...next })) {
-    await queueCardEverywhereNow(ctx, args.cardChecklistId);
+    await queueRetitledCardNow(ctx, args.cardChecklistId);
   }
   return null;
 }

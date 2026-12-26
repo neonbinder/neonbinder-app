@@ -1,5 +1,5 @@
 // NEO-978 (R1): a signed card (the AU chip on) that nobody has said is on card or
-// sticker is held back from the marketplaces, and lists on the next sync once the
+// sticker is held back from eBay, and lists on the next sync once the
 // type is picked. The flow is `ebay-over-80-title-fixture.ts`'s, with this file's
 // hold, on the stand-in eBay (NEO-555: the worker's own fake seller):
 //   1. A hand-made insert with one card for George Brett (a minted team that

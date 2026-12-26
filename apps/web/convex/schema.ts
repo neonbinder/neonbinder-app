@@ -1580,7 +1580,7 @@ export const myslabsListingTargetValidator = v.union(
  *                  characters; NB never cuts it (a cut would chop the print
  *                  run), so the card waits for a shorter title in the set
  *                  builder. NB's own hold, not a platform refusal
- *   noAutographType (every platform, NEO-978) the card carries AU and nobody has
+ *   noAutographType (eBay, NEO-978) the card carries AU and nobody has
  *                  said how it was signed (On Card or Sticker/Label); an admin
  *                  answers it in the card panel. NB's own hold; a live listing
  *                  is left as it is

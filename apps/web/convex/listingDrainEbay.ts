@@ -352,7 +352,7 @@ const cardFactsValidator = v.object({
   }),
   /** NEO-569: no league on the card while its sport has some (`ebayLeagueMissing`): the drain holds it `noLeague`. */
   noLeague: v.optional(v.literal(true)),
-  /** NEO-978: AU with no known type (`autographTypeMissing`): the drains hold it `noAutographType`. */
+  /** NEO-978: AU with no known type (`autographTypeMissing`): the drain holds it `noAutographType`. */
   noAutographType: v.optional(v.literal(true)),
 });
 type CardFacts = typeof cardFactsValidator.type;

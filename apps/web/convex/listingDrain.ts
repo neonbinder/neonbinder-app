@@ -63,7 +63,6 @@ import {
   scheduleLinkedDrain,
   sellerAccountHolder,
 } from "./listingOutbox";
-import { autographTypeMissing } from "./lib/autographRule";
 import { ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
 import { ebaySetupMissing } from "./lib/ebayListing";
@@ -1344,10 +1343,9 @@ const cardOutValidator = v.object({
   cardId: v.id("cardChecklist"),
   cardNumber: v.string(),
   bscRef: v.union(v.string(), v.null()),
-  noAutographType: v.optional(v.boolean()),
 });
 
-/** One page of the variant's cards: number, BSC ref and the autograph hold (NEO-978) only. */
+/** One page of the variant's cards: number and BSC ref only. */
 export const variantCardsPage = internalQuery({
   args: { variantId: v.id("selectorOptions"), cursor: v.union(v.string(), v.null()) },
   returns: v.object({ cards: v.array(cardOutValidator), cursor: v.string(), isDone: v.boolean() }),
@@ -1361,7 +1359,6 @@ export const variantCardsPage = internalQuery({
         cardId: card._id,
         cardNumber: card.cardNumber,
         bscRef: card.platformData?.bsc?.ref ?? null,
-        ...(autographTypeMissing(card) ? { noAutographType: true } : {}),
       })),
       cursor: page.continueCursor,
       isDone: page.isDone,
@@ -1507,8 +1504,6 @@ export function toStoredProblem(p: ListingProblem, cardIds: ReadonlySet<string>)
       return withDetail("notOnSheet", "NeonBinder didn't read that condition this time.");
     case "no_price":
       return withDetail("noPrice");
-    case "no_autograph_type":
-      return withDetail("noAutographType");
     case "no_condition":
     case "no_era":
       return withDetail("noCondition");

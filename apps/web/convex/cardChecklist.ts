@@ -54,7 +54,7 @@ import { newCardLeagueCache } from "./cardLeague";
 import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { autoChipsForPatch, newTeamFormsCache } from "./cardAutoChips";
 import { autographTypeMissing } from "./lib/autographRule";
-import { queueCardEverywhereNow } from "./listingTitleRequeue";
+import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   suggestTeamsForPlayer,
@@ -644,7 +644,7 @@ export const applyBscTeamResolution = internalMutation({
         autographFormat: await leafAutographFormatFor(ctx, row, tokens),
       });
       // NEO-978 — the type is answered: a card held back for it can list again.
-      if (filled.autographFormatted && autographTypeMissing(row)) await queueCardEverywhereNow(ctx, row._id);
+      if (filled.autographFormatted && autographTypeMissing(row)) await queueRetitledCardNow(ctx, row._id);
     }
 
     // NEO-102: an operator confirmed this card carries no team. A background
