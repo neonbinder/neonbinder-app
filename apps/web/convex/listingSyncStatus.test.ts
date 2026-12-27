@@ -706,6 +706,30 @@ describe("syncSetProblems", () => {
     expect(set.heldBack).toBe(1);
   });
 
+  test.each(["in the catalog", "deleted from it"] as const)(
+    "NEO-973: a card held twice, %s, is counted once on the set row and in every Show all",
+    async (where) => {
+      const s = await setup();
+      await record(s, s.fx.baseId, {
+        problems: [
+          { cardId: s.fx.strawberry2, reason: "noLink" as const },
+          { cardId: s.fx.strawberry2, reason: "noLink" as const },
+        ],
+        problemsTotal: 2,
+      });
+      if (where === "deleted from it") await s.t.run((ctx) => ctx.db.delete(s.fx.strawberry2));
+      const args = { variantId: s.fx.baseId, platform: "bsc" as const };
+      const set = (await bsc(s)).sets[0];
+      const mine = await s.me.query(api.listingSync.syncSetProblems, args);
+      const admins = await s.admin.query(api.listingSync.adminSyncSetProblems, { ownerId: ME.subject, ...args });
+      expect(set.problemsTotal).toBe(1);
+      expect(mine.problemsTotal).toBe(1);
+      expect(admins.problemsTotal).toBe(1);
+      expect(mine.problems).toEqual(set.problems);
+      expect(admins.problems).toEqual(set.problems);
+    },
+  );
+
   test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {
     const s = await setup();
     await record(s, s.fx.baseId, {

@@ -355,14 +355,15 @@ export function syncReportDetail(reason: string, detail: string | undefined): st
 /**
  * What a report copies from a sync's held-back list: the reportable problems
  * that name an NB card (a platform row NB cannot tie to a card names none),
- * at most `MAX_SYNC_REPORT_CARDS`, and how many there are in all.
+ * at most `MAX_SYNC_REPORT_CARDS`, and how many there are in all. A repeat
+ * is one card, as the set's row counts it (`oncePerCard`, NEO-973).
  */
-export function reportableProblems<R extends string, C>(
+export function reportableProblems<R extends string, C extends string>(
   problems: ReadonlyArray<{ cardId?: C; reason: R; detail?: string }>,
 ): { cards: Array<{ cardId: C; reason: R; detail?: string }>; heldBack: number } {
   const cards: Array<{ cardId: C; reason: R; detail?: string }> = [];
   let heldBack = 0;
-  for (const p of problems) {
+  for (const p of oncePerCard(problems, problems.length).problems) {
     if (p.cardId === undefined || !isReportableSyncReason(p.reason)) continue;
     heldBack += 1;
     if (cards.length >= MAX_SYNC_REPORT_CARDS) continue;

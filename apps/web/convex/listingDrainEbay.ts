@@ -2082,8 +2082,8 @@ async function syncEbayVariant(
     await flushLinks();
   }
   /**
-   * NEO-973: whether a plan may offer what a stuck listing of one copy still
-   * does: that copy's own listing, the shared one it folds into now, or one
+   * NEO-973: whether a plan may offer what a stuck listing still does: its
+   * copy's own listing, the shared one that copy folds into now, or one
    * showing its pictures (an Undo gives the line a new id).
    */
   const offersSameCopy = (link: LinkOut, plan: Plan): boolean => {
@@ -2104,16 +2104,14 @@ async function syncEbayVariant(
     const r = await withdraw(link);
     if ("end" in r) return r.end;
     // Left up, refused or listable after all. A listing of no one copy, or
-    // offering several, holds the card's new listings; a copy's own holds only
-    // what may offer that copy (NEO-973).
+    // offering several, holds the card's new listings. Any also holds what may
+    // offer its copy, on whatever card that is now (NEO-973).
     if (r.stillUp) {
       keepQueued.add(link.cardId);
       if (link.copyId === null || (link.pushed?.quantity ?? 0) > 1) stillOver.add(link.cardId);
-      else {
-        const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
-        for (const plan of held) waiting.add(plan);
-        if (held.length > 0) stuckCards.add(link.cardId);
-      }
+      const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
+      for (const plan of held) waiting.add(plan);
+      if (held.length > 0) stuckCards.add(link.cardId);
     }
     // Recorded at once: the steps after this one can end the run.
     await flushLinks();

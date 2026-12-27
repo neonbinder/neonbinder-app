@@ -4120,6 +4120,40 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       await sync(s, v, card);
       expect(published()).toEqual([`NB3-${b.copyId}-NM`]);
     });
+
+    test("one a copy owns that still offers two, its copy moved to another card in a new condition: it waits there too", async () => {
+      const s = await setup();
+      const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+      const [from, to] = v.cardIds;
+      await listOnEbay(s);
+      const a = await addWithPhoto(s, from, nm(s, { acquiredOn: "2025-01-01", listingLabel: "silver" }), "tokA");
+      const b = await addWithPhoto(s, from, nm(s, { acquiredOn: "2026-01-01", listingLabel: "gold" }), "tokB");
+      await sync(s, v, from);
+      const sku = `NB2-${from}-NM`;
+      await patchCard(s, from, { printRun: 1 });
+      ebay.rejectItemSkus = new Set([sku]);
+      ebay.rejectQuantitySkus = new Set([sku]);
+      await sync(s, v, from);
+      expect(await copyLink(s, sku)).toMatchObject({ copyId: a.copyId, pushed: { quantity: 2 } });
+      await s.t.run(async (ctx) => {
+        await ctx.db.delete(b.copyId as Id<"collectionCopies">);
+        await ctx.db.patch(a.copyId as Id<"collectionCopies">, { cardId: to, condition: "Excellent" });
+        for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+      });
+      ebay.rejectItemSkus = new Set();
+      ebay.rejectQuantitySkus = new Set();
+      ebay.withdrawRefused = true;
+
+      await drain(s, { fullVariantIds: [v.variantId] });
+
+      expect(published()).toEqual([sku]);
+      expect((await outbox(s)).map((r) => r.cardId).sort()).toEqual([from, to].sort());
+      await drain(s);
+      expect(published()).toEqual([sku]);
+      ebay.withdrawRefused = false;
+      await drain(s);
+      expect(published()).toEqual([`NB2-${to}-EX`]);
+    });
   });
 
   describe("a refused withdrawal holds back only what the stuck listing offers (NEO-973)", () => {
@@ -4264,6 +4298,42 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       await sync(s, v, card);
       expect(published()).toEqual([`NB2-${card}-NM`]);
       expect(await tokens(s, `NB2-${card}-NM`)).toEqual(["copy-photos/tokOlder/image.jpg"]);
+    });
+
+    test("a 1/50 whose serial was cleared holds its own card and condition only", async () => {
+      const s = await setup();
+      const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+      const [card, other] = v.cardIds;
+      for (const id of v.cardIds) await patchCard(s, id, { printRun: 50 });
+      await listOnEbay(s);
+      const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }), "tokD");
+      await sync(s, v, card);
+      const sku = `NB3-${x.copyId}-NM`;
+      ebay.withdrawRefused = true;
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(x.copyId as Id<"collectionCopies">, { serialNumber: undefined });
+      });
+      await addWithPhoto(s, card, nm(s, { condition: "Excellent" }), "tokP");
+      await addWithPhoto(s, other, nm(s), "tokQ");
+
+      await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId, seq: ++seq })));
+      await drain(s);
+
+      expect(withdraws()).toHaveLength(1);
+      expect(published()).toEqual([sku, `NB2-${card}-EX`, `NB2-${other}-NM`].sort());
+    });
+
+    test("a 1/50 whose condition changed holds no shared listing there", async () => {
+      const { s, v, card, d, sku } = await lone();
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(d, { condition: "Excellent" });
+      });
+      await addWithPhoto(s, card, nm(s, { condition: "Excellent" }), "tokP");
+
+      await sync(s, v, card);
+
+      expect(withdraws()).toHaveLength(1);
+      expect(published()).toEqual([sku, `NB2-${card}-EX`].sort());
     });
 
     const tokens = async (s: S, sku: string) => (await copyLink(s, sku))?.images?.map((i) => i.photoToken);

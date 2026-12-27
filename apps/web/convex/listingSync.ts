@@ -1267,7 +1267,7 @@ async function platformStatus(
   // NEO-803: a record stored by an older run may hold a retired hold; the row and its header read
   // the live ones, the same as "Show all" (`setProblemsOf`).
   const liveOf = new Map<Id<"marketplaceListingSyncs">, ReturnType<typeof liveHoldsOf<Doc<"marketplaceListingSyncs">["problems"][number]>>>();
-  // NEO-973: one per held-back card, as "Show all" (`syncSetProblems`) lists them.
+  // NEO-973: one per held-back card, as "Show all" (`setProblemsOf`) lists them.
   for (const r of records) {
     const live = liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length);
     liveOf.set(r._id, oncePerCard(live.problems, live.total));
@@ -1416,8 +1416,11 @@ async function setProblemsOf(
   const problems: SyncProblem[] = [];
   // NEO-803: a MySlabs `noPrice` stored by an older run is not listed, nor counted.
   const live = liveHoldsOf(platform, record.problems, record.problemsTotal ?? record.problems.length);
-  for (const p of live.problems.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
-  return { problems, problemsTotal: live.total };
+  // NEO-973: one per held-back card, as the set row and `dashboard.syncAlerts` count them. On the
+  // stored problems: `publicProblem` leaves a card deleted from the catalog with no id to tell it by.
+  const once = oncePerCard(live.problems, live.total);
+  for (const p of once.problems.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
+  return { problems, problemsTotal: once.total };
 }
 
 const setProblemsValidator = v.object({ problems: v.array(syncProblemValidator), problemsTotal: v.number() });
@@ -1442,10 +1445,7 @@ export const syncSetProblems = query({
   returns: setProblemsValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    const { problems, problemsTotal } = await setProblemsOf(ctx, ownerId, args.variantId, args.platform);
-    // NEO-973: one line per held-back card, as `dashboard.syncAlerts` counts them.
-    const once = oncePerCard(problems, problemsTotal);
-    return { problems: once.problems, problemsTotal: once.total };
+    return await setProblemsOf(ctx, ownerId, args.variantId, args.platform);
   },
 });
 

@@ -2529,6 +2529,26 @@ describe("MySlabs drain: a slab comes down before its copy is posted under anoth
       expect(posted()).toEqual([skuOf(card, `R-A-${e.copyId}`)]);
     });
 
+    test("taken out of its slab, on a link that records no photo copy: the card's numbered copies wait", async () => {
+      const { s, card, sync, g, old, refusedSync } = await graded();
+      await s.t.run(async (ctx) => {
+        const link = (await ctx.db.query("myslabsListingLinks").collect()).find((l) => l.listingKey === "G-PSA-10")!;
+        await ctx.db.patch(link._id, { photoCopyId: undefined });
+      });
+      await patch(s, g.copyId, { grading: undefined, condition: "Near Mint" });
+      const e = await addWithPhoto(s, card, nm(s, { serialNumber: "2/50" }));
+
+      await refusedSync();
+
+      expect(sent()).toEqual([`DELETE /slabs/${old}`]);
+
+      myslabs.calls = [];
+      await sync();
+
+      expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs", "POST /slabs"]);
+      expect(posted().sort()).toEqual([skuOf(card, `R-A-${g.copyId}`), skuOf(card, `R-A-${e.copyId}`)].sort());
+    });
+
     test("taken out of its slab: that card waits for the slab to come down, another does not", async () => {
       const { s, card, sync, g, old, refusedSync } = await graded();
       await patch(s, g.copyId, { grading: undefined, condition: "Near Mint" });
