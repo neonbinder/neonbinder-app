@@ -10,12 +10,14 @@
  *   - the owner's own words for it at the end (`collectionCopies.listingLabel`,
  *     "FOX silver dress").
  *
- * When that is over the platform's limit the words that say least about the card
- * go first: the sport at the end ("Non Sport"), then "NNO". Nothing else is ever
- * cut (NEO-535): a title still too long is returned as it is, and the platform's
- * own length check holds the copy back. With no label, a serial number that
- * does not fit is left off instead. A copy that gets neither a serial number
- * nor a label keeps the card's title exactly.
+ * A copy's own title never says "NNO" or "#NNO" as a whole word, whatever its
+ * length (NEO-986). When it is still over the platform's limit, the sport at the
+ * end ("Non Sport") goes too. Nothing else is ever cut (NEO-535): a title with a
+ * label that is still too long is returned with the sport on, and the platform's
+ * own length check holds the copy back. With no label, a serial number that does
+ * not fit is left off and the card's title is returned exactly. The label itself
+ * is never altered. A copy that gets neither a serial number nor a label keeps
+ * the card's title exactly.
  *
  * Pure and env-free.
  */
@@ -73,20 +75,17 @@ export function copyListingTitle(input: {
     }
     return [...words, ...(label ? [label] : [])].join(" ");
   };
-  let stem = base;
+  // A copy's own title never says "NNO", whatever its length. Only the card's words are
+  // filtered: the owner's label is added after and is never altered.
+  const stem = base.split(" ").filter((word) => word !== "NNO" && word !== "#NNO").join(" ");
   let title = compose(stem);
-  if (title.length > input.max) {
-    stem = withoutSport(stem, input.sport);
-    title = compose(stem);
-  }
-  if (title.length > input.max) {
-    stem = stem.split(" ").filter((word) => word !== "NNO").join(" ");
-    title = compose(stem);
-  }
+  // Over the limit, the sport at the end goes. Nothing else is cut.
+  if (title.length > input.max) title = compose(withoutSport(stem, input.sport));
   if (title.length <= input.max) return title;
   // Only the serial NB added is too much: the stored title goes up as it is. Words the owner
-  // typed are never dropped, so a title with them is returned over the limit and held.
-  return label ? compose(base) : base;
+  // typed are never dropped, so a title with them is returned over the limit (sport kept,
+  // still no "NNO") and held.
+  return label ? compose(stem) : base;
 }
 
 /**
