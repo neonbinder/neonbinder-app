@@ -11,6 +11,8 @@ import {
   MYSLABS_DEFAULT_THROTTLE_MS,
   MYSLABS_MAX_THROTTLE_MS,
   MYSLABS_SKU_MAX,
+  assignMyslabsKeys,
+  type MyslabsKeyLink,
   buildMyslabsSku,
   buildMyslabsSlabBody,
   MYSLABS_DESCRIPTION_MAX,
@@ -482,5 +484,99 @@ describe("a 429's wait (U2)", () => {
     }
     expect(MYSLABS_DEFAULT_THROTTLE_MS).toBe(15 * 60 * 1000);
     expect(myslabsThrottleWaitMs({ detail: "Expected available in 99999999 seconds" })).toBe(MYSLABS_MAX_THROTTLE_MS);
+  });
+});
+
+describe("a distinct copy's own slab (NEO-979)", () => {
+  const sku = (key: string) => `NB3-${OWNER_PART}-${card(1)}-${key}`;
+
+  test("its key names the copy, its count is one whatever the line holds, and the title facts ride along", () => {
+    const d = copy({ distinct: true, quantity: 2, serialNumber: "1/1", listingLabel: "silver" });
+    const p = copy({ quantity: 3 });
+    const { targets } = fold([d, p]);
+    const own = targets.find((t) => t.copy)!;
+    expect(own.listingKey).toBe(`R-A-${d.copyId}`);
+    expect(own.sku).toBe(sku(`R-A-${d.copyId}`));
+    expect(own.copy).toEqual({ copyId: d.copyId, serialNumber: "1/1", listingLabel: "silver" });
+    expect(targets.find((t) => !t.copy)).toMatchObject({ listingKey: "R-A", count: 3 });
+  });
+
+  test("two distinct copies of one card are two slabs with their own price", () => {
+    const a = copy({ distinct: true, minPriceCents: 3000 });
+    const b = copy({ distinct: true, minPriceCents: 4000 });
+    expect(fold([a, b]).targets.map((t) => [t.copy?.copyId, t.priceCents])).toEqual([
+      [a.copyId, 3000],
+      [b.copyId, 4000],
+    ]);
+  });
+
+  const assign = (copies: MyslabsListingCopy[], existing: MyslabsKeyLink | null) => {
+    const { targets } = fold(copies);
+    assignMyslabsKeys({
+      skuOwnerPart: OWNER_PART,
+      targets,
+      linkOf: (s) => (s === sku("R-A") ? existing : null),
+      copies,
+    });
+    return targets.map((t) => [t.copy?.copyId ?? "shared", t.listingKey, t.sku]);
+  };
+
+  test.each(["live", "pending", "posting"])("a %s R-A slab with only distinct copies left is handed to one", (status) => {
+    const d = copy({ distinct: true });
+    expect(assign([d], { status, copyId: null })).toEqual([[d.copyId, "R-A", sku("R-A")]]);
+  });
+
+  test.each(["sold", "ended"])("a %s R-A slab is not handed on", (status) => {
+    const d = copy({ distinct: true });
+    expect(assign([d], { status, copyId: null })).toEqual([[d.copyId, `R-A-${d.copyId}`, sku(`R-A-${d.copyId}`)]]);
+  });
+
+  test("an owned R-A goes to its owner and ordinary copies list under R-A-S", () => {
+    const d = copy({ distinct: true });
+    const p = copy();
+    expect(assign([p, d], { status: "live", copyId: d.copyId })).toEqual([
+      ["shared", "R-A-S", sku("R-A-S")],
+      [d.copyId, "R-A", sku("R-A")],
+    ]);
+  });
+
+  test("ordinary copies keep an unowned R-A", () => {
+    const d = copy({ distinct: true });
+    const p = copy();
+    expect(assign([p, d], { status: "live", copyId: null })).toEqual([
+      ["shared", "R-A", sku("R-A")],
+      [d.copyId, `R-A-${d.copyId}`, sku(`R-A-${d.copyId}`)],
+    ]);
+  });
+
+  test("ordinary copies with no photo leave R-A to the distinct copy and list under R-A-S", () => {
+    const d = copy({ distinct: true });
+    const p = copy({ hasPhotos: false });
+    expect(assign([p, d], { status: "live", copyId: null })).toEqual([
+      ["shared", "R-A-S", sku("R-A-S")],
+      [d.copyId, "R-A", sku("R-A")],
+    ]);
+  });
+
+  test("identical copies on one distinct line make one slab and are reported", () => {
+    const d = copy({ distinct: true, quantity: 2 });
+    const { targets, holds } = fold([d]);
+    expect(targets).toHaveLength(1);
+    expect(holds).toEqual([
+      { cardId: card(1), reason: "sharedTitle", detail: "stackedOneOfOne", listingKey: `R-A-${d.copyId}`, copyId: d.copyId },
+    ]);
+  });
+
+  test("a stacked line not ready to list is not reported as stacked: no price, or under the minimum", () => {
+    expect(fold([copy({ distinct: true, quantity: 2, minPriceCents: undefined })]).holds).toEqual([]);
+    const under = fold([copy({ distinct: true, quantity: 2, minPriceCents: 1 })]);
+    expect(under.belowMinimum).toBe(1);
+    expect(under.holds).toEqual([]);
+  });
+
+  test("the SKU of a distinct copy stays inside MySlabs' cap with a real-length id", () => {
+    const long = buildMyslabsSku(OWNER_PART, "k".repeat(37), `R-A-${"j".repeat(37)}`);
+    expect(long).not.toBeNull();
+    expect(long!.length).toBeLessThanOrEqual(MYSLABS_SKU_MAX);
   });
 });

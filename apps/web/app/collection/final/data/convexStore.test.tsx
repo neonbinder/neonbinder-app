@@ -14,7 +14,7 @@ import {
   useCards,
   useChangeVersion,
   useCopyPhotos,
-  useCollectionActions,
+  useCollectionActions, useCollectionStore,
   useListing,
   useContainerCopies,
   useContainers,
@@ -799,6 +799,69 @@ describe("everything I own", () => {
     paged.pages.set("collection:ownedCards", [page(["k1"])]);
     catalogAnswers();
     expect(renderHook(() => useOwnedCards(), { wrapper }).result.current).toBeUndefined();
+  });
+});
+
+describe("NEO-979: a copy's title add-on between the view and the server", () => {
+  const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
+  const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");
+  const typed = "  FOX   silver dress ";
+  const stored = "FOX silver dress";
+
+  it("an add and an edit send it one-spaced and trimmed; a blank one is not sent", async () => {
+    calls.answers.set("collection:addLineItem", { copyId: "new1", merged: false });
+    calls.answers.set("collection:updateCopy", { previous: { quantity: 1, homeId: "home1" } });
+    const a = actions();
+    await a.addLineItem(CARD, { quantity: 1, acquiredAt: "", notes: "", listingLabel: typed });
+    await a.updateCopy(COPY, { listingLabel: typed });
+    await a.updateCopy({ ...COPY, listingLabel: stored }, { listingLabel: "   " });
+    const sent = writes().map((w) => (w.args as { details: { listingLabel?: string } }).details);
+    expect(sent.map((d) => d.listingLabel)).toEqual([stored, stored, undefined]);
+    expect(sent[2]).not.toHaveProperty("listingLabel");
+  });
+
+  it("a copy read from the server carries it, and so does the server's `previous`", () => {
+    const raw = { _id: "c", cardId: "k", variantId: "v", setId: "s", homeId: "h", quantity: 1, listingLabel: stored, lastUpdated: 1 };
+    expect(toCopy(raw as never).listingLabel).toBe(stored);
+    expect(fromRawDetails({ quantity: 1, listingLabel: stored } as never).listingLabel).toBe(stored);
+    expect(toCopy({ ...raw, listingLabel: undefined } as never)).not.toHaveProperty("listingLabel");
+  });
+
+  it("an edit's undo puts the old words back", async () => {
+    const previous = { quantity: 1, listingLabel: "GQ backdrop", homeId: "home1" };
+    calls.answers.set("collection:updateCopy", { previous });
+    const result = await actions().updateCopy({ ...COPY, listingLabel: "GQ backdrop" }, { listingLabel: stored });
+    await act(result.undo);
+    expect(writes()[1]).toEqual({ name: "collection:updateCopy", args: { copyId: "copy1", details: previous, undo: true } });
+  });
+
+  it("copies with different add-ons never fold, and a labelled one is not a plain copy", () => {
+    const row = { quantity: 1, homeId: "h", condition: "Near Mint" };
+    const fox = { ...row, listingLabel: "FOX" };
+    expect(foldsInto(fox as never, { ...fox } as never)).toBe(true);
+    expect(foldsInto(fox as never, { ...row, listingLabel: "GQ" } as never)).toBe(false);
+    expect(foldsInto(fox as never, row as never)).toBe(false);
+    expect(foldsInto(row as never, fox as never)).toBe(false);
+    expect(isPlainRow(row as never, "Near Mint")).toBe(true);
+    expect(isPlainRow(fox as never, "Near Mint")).toBe(false);
+  });
+
+  it("the card panel's two reads ask for this card, and nothing for none", () => {
+    loaded.set("cardListedOn:titleFacts", { listingTitle: "T" });
+    loaded.set("cardListedOn:sharedTitleCopy", "copy9");
+    const ext = renderHook(() => useCollectionStore().listing!, { wrapper }).result.current;
+    queried.length = 0;
+    const read = renderHook(
+      ({ id }: { id: string | null }) => [ext.useCopyTitleFacts!(id), ext.useSharedTitleCopy!(id, "myslabs")],
+      { initialProps: { id: "card1" as string | null }, wrapper },
+    );
+    expect(read.result.current).toEqual([{ listingTitle: "T" }, "copy9"]);
+    expect(queried.filter((q) => q.name.startsWith("cardListedOn:"))).toEqual([
+      { name: "cardListedOn:titleFacts", args: { cardId: "card1" } },
+      { name: "cardListedOn:sharedTitleCopy", args: { cardId: "card1", platform: "myslabs" } },
+    ]);
+    read.rerender({ id: null });
+    expect(read.result.current).toEqual([undefined, undefined]);
   });
 });
 

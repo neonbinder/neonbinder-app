@@ -536,6 +536,21 @@ describe("NEO-749: a MySlabs line and a graded copy", () => {
     expect(rows.map((r) => r.condition)).toEqual(["PSA 10", "NM"]);
   });
 
+  it("NEO-979: each taken copy's row says its own title add-on, and a copy without one says none", () => {
+    const rows = toSaleLines(
+      line({
+        from: [
+          { copyId: "c1" as Raw["from"][number]["copyId"], boxId: "box1" as never, quantity: 1, condition: "Near Mint", listingLabel: "FOX silver dress" },
+          { copyId: "c2" as Raw["from"][number]["copyId"], boxId: "box1" as never, quantity: 1, condition: "Near Mint" },
+        ],
+      }),
+      hydrated,
+      new Map(),
+      { isNew: false },
+    );
+    expect(rows.map((r) => r.label)).toEqual(["FOX silver dress", undefined]);
+  });
+
   it("says a MySlabs sale NB cannot tie to a card like eBay's, never like a BSC card, and names its venue", () => {
     const [row] = toSaleLines(line({ platform: "myslabs", cardId: undefined, cantFind: "unmatched" }), hydrated, new Map(), { isNew: false });
     expect(row.order.venue).toBe("MySlabs");

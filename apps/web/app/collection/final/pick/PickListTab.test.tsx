@@ -1019,6 +1019,22 @@ describe("the signed-in Pick List's ways out", () => {
     return screen.getByRole("region", { name: "Pick List" });
   }
 
+  it("NEO-979: a copy's title add-on is on its row in both sizes, in its tick's name and under its bigger picture", async () => {
+    const { DEMO_PICK_DATA } = await import("./demoPickStore");
+    const sample = DEMO_PICK_DATA.lines.find((l) => l.card?.cardNumber === "27" && !l.grade)!;
+    const line = { ...sample, id: "x-979", condition: "NM", serial: "1/1", label: "FOX silver dress" };
+    const region = await show({ lines: [line] }, true);
+    const tickName = "Pulled #27 Mike Trout, 2026 Topps Series 1, NM, 1/1, FOX silver dress";
+    for (const size of ["Spacious", "Condensed"] as const) {
+      fireEvent.click(within(region).getByRole("radio", { name: size }));
+      const row = within(region).getByRole("button", { name: tickName }).closest("tr")!;
+      // Twice: the wide screen's cell and the phone's stacked line.
+      expect(within(row).getAllByText("FOX silver dress", { exact: true })).toHaveLength(2);
+    }
+    fireEvent.click(within(region).getByRole("button", { name: /^Bigger picture of #27 Mike Trout/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("NM, numbered 1/1, FOX silver dress");
+  });
+
   it("nothing to pull: no progress bar or Print, and links to Sales and the Inventory list", async () => {
     const region = await show({ lines: [] }, true);
     expect(within(region).getByText("Nothing to pull. Go sell something rad.")).toBeTruthy();

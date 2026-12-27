@@ -17,6 +17,7 @@ import {
   MYSLABS_NAME,
   PLATFORM_NAME,
 } from "@/lib/marketplace/listing-copy";
+import { SPLIT_STACKED_LINE, stackedCopiesOf } from "@/lib/collection/sync-report";
 
 /**
  * NEO-831 — where a stored sale happened, as a venue name: a listing platform's
@@ -184,6 +185,8 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     // whose fix it is, like the other crew reasons, and never sends the
     // collector to a set builder they can't open.
     titleTooLong: `Its title is ${titleCapWords(platform)}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+    // NEO-979: NB's own hold on a copy that would list under another copy's title.
+    sharedTitle: "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.",
     // NEO-749: NB's own hold on a graded copy whose grading company the platform doesn't take.
     graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
     // NEO-774: NB's own hold when a MySlabs create went unanswered; the fix is the collector's, on the card's panel.
@@ -212,6 +215,7 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
     setupIncomplete: `The collector's ${name} setup isn't finished.`,
     titleTooLong: `Its title is ${titleCapWords(platform)}, so it's held back until it's shortened in the set builder.`,
     mayBeListed: `We may have already listed this card on ${name}, but never heard back, so it's held back.`,
+    sharedTitle: "Another copy of this card already lists under this title, so this one is held back.",
   };
 }
 export const PROBLEM_COPY_READ_ONLY: Record<ListingProblemReason, string> = problemCopyReadOnly("bsc");
@@ -238,6 +242,13 @@ export function problemSentence(
   surface: "inventory" | "dashboard" = "inventory",
 ): string {
   const detail = problem.detail?.trim();
+  // NEO-979: two copies of a 1/1 (or numbered card) on one line. The admin has no line to split.
+  const stacked = problem.reason === "sharedTitle" ? stackedCopiesOf(detail) : undefined;
+  if (stacked) {
+    return readOnly
+      ? `This line holds more than one copy of ${stacked}, so the extra copies are held back.`
+      : `This line holds more than one copy of ${stacked}. ${SPLIT_STACKED_LINE}`;
+  }
   if (problem.reason === "noLeague" && !readOnly && surface === "dashboard") {
     return `${PLATFORM_NAME[platform]} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`;
   }
@@ -283,17 +294,27 @@ export function fixIsInEbaySettings(problem: Pick<SyncProblem, "reason" | "detai
 /**
  * NEO-464 — the card panel's one line for a card a sync held back, when the
  * dashboard's Sync status opened it: why, and that the fix is right here. A
- * price or a photo is fixed on the copy below (the panel opens its Edit form
+ * price, a photo or a title add-on (NEO-979) is fixed on the copy below (the panel opens its Edit form
  * there); a missing league (NEO-569) is the crew's to set, so the line says
  * to report it: "Report it" when the panel offers the dashboard's Report
  * under it (`canReport`, a crew to report to), else where Report is. Every
  * other reason says what it says on Sync status.
  */
-export function heldBackNotice(reason: ListingProblemReason, platform: ListingPlatform, canReport = true): string {
+export function heldBackNotice(
+  reason: ListingProblemReason,
+  platform: ListingPlatform,
+  canReport = true,
+  detail?: string,
+): string {
   const name = PLATFORM_NAME[platform];
+  const stacked = reason === "sharedTitle" ? stackedCopiesOf(detail) : undefined;
+  if (stacked) return `Held back from ${name}: this line holds more than one copy of ${stacked}. ${SPLIT_STACKED_LINE}`;
   if (reason === "noPrice") return `Held back from ${name}: no price yet. Set one on your copy below and it goes up next sync.`;
   if (reason === "noPhoto") {
     return `Held back from ${name}: listings there need a photo. Add one to your copy below and it goes up next sync.`;
+  }
+  if (reason === "sharedTitle") {
+    return `Held back from ${name}: another copy of this card already lists under this title. Add a few words to your copy below and it goes up next sync.`;
   }
   if (reason === "noLeague") {
     const report = canReport ? "Report it" : "Report it from Sync status on your dashboard";

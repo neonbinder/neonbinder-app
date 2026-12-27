@@ -102,3 +102,12 @@ describe("NB's SKU read back by shape", () => {
     expect(myslabsGradedSaleCondition({ grader: "SGC", grade: "8" })).toBe("SGC 8");
   });
 });
+
+describe("a distinct or moved slab's SKU (NEO-979)", () => {
+  test.each(["R-B", "R-B-S", "R-B-jd7copyid1234567890abcdefghijklm0"])("%s reads back and names the code's condition", (key) => {
+    const sku = buildMyslabsSku("0a1b2c3d", "cardabc", key) as string;
+    const parsed = parseMyslabsSku(sku, "0a1b2c3d");
+    expect(parsed).toEqual({ cardId: "cardabc", listingKey: key });
+    expect(myslabsSaleConditionOf(parsed)).toBe("Excellent");
+  });
+});

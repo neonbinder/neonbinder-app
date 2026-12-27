@@ -191,3 +191,15 @@ describe("the printed sheet's lines for sales NB has no card for", () => {
     expect(row.getAttribute("data-pulled")).toBe("true");
   });
 });
+
+describe("NEO-979: the printed line of a copy with a title add-on", () => {
+  it("says the words after the serial number, so the right one of two is pulled", () => {
+    const { table } = sheet([{ ...matched(), serial: "1/1", label: "FOX silver dress" }, { ...matched(), serial: "1/1", label: "GQ backdrop" }]);
+    const cards = [...table.querySelectorAll("tbody tr")]
+      .map((tr) => tr.querySelectorAll("td")[4]?.textContent)
+      .filter(Boolean);
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toContain("1/1 FOX silver dress");
+    expect(cards[1]).toContain("1/1 GQ backdrop");
+  });
+});
