@@ -514,8 +514,8 @@ test(
       await expectAccessible(page, { within: around, label: isMobile ? "Menu, Requests with 1 unread (phone)" : "Main nav, Requests with 1 unread" });
     });
     if (isMobile) {
-      // The phone's menu toggle carries a dot while anything is unread.
-      await expect(page.getByRole("button", { name: "Open menu", exact: true })).toHaveAccessibleDescription("Unread messages");
+      // The phone's menu toggle carries a dot while anything is unread (an admin's may say photos to review too).
+      await expect(page.getByRole("button", { name: "Open menu", exact: true })).toHaveAccessibleDescription(/^Unread messages(, photos to review)?$/);
     }
     await expectAccessible(page, { label: "Dashboard, a crew reply waiting" });
 

@@ -77,6 +77,15 @@ export function hasUnread(counts: NavCounts | undefined): boolean {
   return !!counts && Object.values(counts).some((c) => navCountText(c) !== null);
 }
 
+/** What the menu toggle's dot stands for: "Unread messages", "Photos to review", or both. */
+export function dotDescription(counts: NavCounts | undefined): string {
+  const all = Object.values(counts ?? {});
+  const messages = all.some((c) => c.more || c.unread > 0);
+  const photos = all.some((c) => c.review && (c.review.more || c.review.count > 0));
+  if (messages && photos) return "Unread messages, photos to review";
+  return photos ? "Photos to review" : "Unread messages";
+}
+
 /**
  * NEO-720 — the count beside a tab's (or menu row's, or chip's) label. The pill
  * is hidden from the name, so a link stays "Requests"; the caller points its

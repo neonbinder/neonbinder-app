@@ -109,7 +109,10 @@ describe("BinderHeader menu toggle dot (NEO-720)", () => {
     expect(screen.getByRole("button", { name: "Open menu" }).getAttribute("aria-describedby")).toBeNull();
     cleanup();
     renderHeader({ crew: { unread: 0, more: false, review: { count: 2, more: false } } });
-    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Unread messages");
+    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Photos to review");
+    cleanup();
+    renderHeader({ requests: { unread: 1, more: false }, crew: { unread: 0, more: false, review: { count: 2, more: false } } });
+    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Unread messages, photos to review");
   });
 
   it("is gone while the menu is open: the rows carry the counts", () => {

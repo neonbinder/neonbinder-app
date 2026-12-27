@@ -546,6 +546,8 @@ export async function passPhotosOn(
           status: "live",
           since: now,
           source: "passedOn",
+          // An admin's "no" as a stock photo goes with the picture.
+          ...(photo.stockRejected ? { stockRejected: true as const } : {}),
         });
       }
       await ctx.db.patch(heir, { hasPhotos: true });
