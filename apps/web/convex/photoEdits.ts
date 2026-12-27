@@ -654,6 +654,8 @@ type CatalogRender = {
   ticketId?: Id<"photoEditTickets">;
   /** NEO-976, a shared photo: live at once. */
   goesLive?: boolean;
+  /** NEO-976, a shared photo: when it was offered. */
+  offeredAt?: number;
 };
 
 /**
@@ -751,6 +753,7 @@ async function runCatalogRender(ctx: ActionCtx, args: CatalogRender): Promise<"k
         ...files,
         ...ticket,
         ...(args.goesLive !== undefined ? { goesLive: args.goesLive } : {}),
+        ...(args.offeredAt !== undefined ? { offeredAt: args.offeredAt } : {}),
       });
       // Withdrawn, declined, swept or dropped while it rendered: nothing owns these files.
       if (!kept) {
@@ -812,6 +815,8 @@ export const renderSharedPhoto = internalAction({
     cardId: v.id("cardChecklist"),
     source: sharedPhotoSourceValidator,
     goesLive: v.boolean(),
+    /** When it was first offered (`catalogPhotos.offerSharedPhoto`). */
+    offeredAt: v.number(),
   },
   returns: v.union(v.literal("live"), v.literal("waiting"), v.literal("dropped"), v.literal("failed")),
   handler: async (ctx, args): Promise<"live" | "waiting" | "dropped" | "failed"> => {
@@ -823,6 +828,7 @@ export const renderSharedPhoto = internalAction({
       copyPhotoId: args.copyPhotoId,
       cardId: args.cardId,
       source: args.source,
+      offeredAt: args.offeredAt,
     });
     if (!started) return "dropped";
     const ended = await runCatalogRender(ctx, {
@@ -831,6 +837,7 @@ export const renderSharedPhoto = internalAction({
       purpose: "add",
       from: { kind: "copy", ...started.from },
       goesLive: args.goesLive,
+      offeredAt: args.offeredAt,
     });
     if (ended !== "kept") return ended;
     return args.goesLive ? "live" : "waiting";

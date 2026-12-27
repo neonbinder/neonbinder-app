@@ -15,12 +15,16 @@
  * Offers are scheduled, never made in the save's or the upload's own
  * transaction, so nothing a collector does waits on one or fails because of one.
  *
- * A queued offer follows its photo through a turn or crop
+ * Each carries `offeredAt`, when it was first made, through a day's delay and
+ * the pool's queue: one made before sharing was turned off stays dead once it
+ * is turned on again (`catalogPhotos.ownerSharesPhotos`).
+ *
+ * A queued offer follows its photo through a turn or crop, and that edit's Undo
  * (`catalogPhotos.currentCopyPhoto`), and a hand photo's follows its copy to
  * another card (`catalogPhotos.beginSharedRender`).
  *
- * Skipped before anything is queued: no consent, a photo rejected before, a
- * graded copy, a private card, a side that has a live stock photo and a photo
+ * Skipped before anything is queued: no consent (or one given after the offer),
+ * a photo rejected before, a graded copy, a private card, a side that has a live stock photo and a photo
  * already waiting.
  *
  * Past `MAX_STOCK_PHOTO_OFFERS_PER_DAY` the rest is put off to the next UTC day
@@ -36,7 +40,9 @@ import { internalMutation, type MutationCtx } from "./_generated/server";
 import {
   alreadyOffered,
   currentCopyPhoto,
+  editedFrom,
   offerSharedPhoto,
+  ownerSharesPhotos,
   sharedPhotoSourceValidator,
   type SharedPhotoSource,
 } from "./catalogPhotos";
@@ -82,6 +88,7 @@ async function offerCopyPhoto(
   photoId: Id<"collectionCopyPhotos">,
   source: SharedPhotoSource,
   goesLive: boolean,
+  offeredAt: number,
 ): Promise<"offered" | "skipped" | "capped"> {
   // Turned or cropped since it was named: the edit is the photo now.
   const photo = await currentCopyPhoto(ctx, photoId);
@@ -91,7 +98,7 @@ async function offerCopyPhoto(
   // A private card has no catalog card to carry a stock photo.
   const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
   if (!cardId || !(await ctx.db.get(cardId))) return "skipped";
-  if (!(await sharesPhotos(ctx, photo.ownerId))) return "skipped";
+  if (!(await ownerSharesPhotos(ctx, photo.ownerId, offeredAt))) return "skipped";
   if ((await liveCatalogPhotosOf(ctx, cardId)).some((row) => row.side === photo.side)) return "skipped";
   // Already waiting (or being made): offering it again would make a second row.
   if (await alreadyOffered(ctx, photo)) return "skipped";
@@ -100,7 +107,7 @@ async function offerCopyPhoto(
     config: { kind: "fixed window", period: DAY, start: 0, rate: MAX_STOCK_PHOTO_OFFERS_PER_DAY },
   });
   if (!ok) return "capped";
-  await offerSharedPhoto(ctx, { copyPhotoId: photo._id, cardId, source, goesLive });
+  await offerSharedPhoto(ctx, { copyPhotoId: photo._id, cardId, source, goesLive, offeredAt });
   return "offered";
 }
 
@@ -112,15 +119,25 @@ const photoOfferValidator = v.object({
   photoId: v.id("collectionCopyPhotos"),
   source: sharedPhotoSourceValidator,
   goesLive: v.boolean(),
-  /** Set on one put off: where the photo was, should it be edited meanwhile. */
-  was: v.optional(v.object({ copyId: v.id("collectionCopies"), side: photoSideValidator })),
+  /**
+   * Set on one put off: where the photo was, should it be edited meanwhile, and
+   * the rows it was edited from, should that edit be undone.
+   */
+  was: v.optional(
+    v.object({
+      copyId: v.id("collectionCopies"),
+      side: photoSideValidator,
+      editedFrom: v.array(v.id("collectionCopyPhotos")),
+    }),
+  ),
 });
 type PhotoOffer = Infer<typeof photoOfferValidator>;
 
 /**
- * The photo an offer is for. The row of one turned or cropped is swept within
- * the hour, so an offer that waited a day finds the edit where the photo was.
- * (Another upload in its place made an offer of its own.)
+ * The photo an offer is for. The row of one turned, cropped or undone is swept
+ * within the hour, so an offer that waited a day finds the edit where the photo
+ * was, or the photo an Undo restored. (Another upload in its place made an
+ * offer of its own.)
  */
 async function offeredPhotoId(ctx: MutationCtx, { photoId, was }: PhotoOffer): Promise<Id<"collectionCopyPhotos">> {
   if (!was || (await ctx.db.get(photoId))) return photoId;
@@ -128,29 +145,34 @@ async function offeredPhotoId(ctx: MutationCtx, { photoId, was }: PhotoOffer): P
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", was.copyId).eq("status", "live"))
     .take(2);
-  return live.find((p) => p.side === was.side && p.source === "edit")?._id ?? photoId;
+  const found =
+    live.find((p) => was.editedFrom.includes(p._id)) ?? live.find((p) => p.side === was.side && p.source === "edit");
+  return found?._id ?? photoId;
 }
 
 /** Offer photos by id. Those past the day's allowance are put off together. */
 export const offerPhotos = internalMutation({
-  args: { photos: v.array(photoOfferValidator) },
+  args: { photos: v.array(photoOfferValidator), offeredAt: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
     const putOff: PhotoOffer[] = [];
     for (const offer of args.photos) {
       const photoId = await offeredPhotoId(ctx, offer);
-      if ((await offerCopyPhoto(ctx, photoId, offer.source, offer.goesLive)) !== "capped") continue;
+      if ((await offerCopyPhoto(ctx, photoId, offer.source, offer.goesLive, args.offeredAt)) !== "capped") continue;
       const photo = await currentCopyPhoto(ctx, photoId);
       putOff.push({
         photoId: photo?._id ?? photoId,
         source: offer.source,
         goesLive: offer.goesLive,
-        ...(photo ? { was: { copyId: photo.copyId, side: photo.side } } : {}),
+        ...(photo ? { was: { copyId: photo.copyId, side: photo.side, editedFrom: await editedFrom(ctx, photo) } } : {}),
       });
     }
     if (putOff.length > 0) {
       logPutOff(putOff.length);
-      await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerPhotos, { photos: putOff });
+      await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerPhotos, {
+        photos: putOff,
+        offeredAt: args.offeredAt,
+      });
     }
     return null;
   },
@@ -166,6 +188,7 @@ export const offerScanSides = internalMutation({
   args: {
     items: v.array(v.object({ matchId: v.id("intakeMatches"), side: photoSideValidator })),
     index: v.optional(v.number()),
+    offeredAt: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -192,17 +215,24 @@ export const offerScanSides = internalMutation({
         if (!photo) continue;
         // Moved to another card since the save: the collector corrected it.
         const goesLive = scanGoesLive(row) && copy.cardId === row.cardId;
-        if ((await offerCopyPhoto(ctx, photo._id, "scan", goesLive)) === "capped") {
+        if ((await offerCopyPhoto(ctx, photo._id, "scan", goesLive, args.offeredAt)) === "capped") {
           const items = args.items.slice(index);
           logPutOff(items.length);
-          await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerScanSides, { items });
+          await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerScanSides, {
+            items,
+            offeredAt: args.offeredAt,
+          });
           return null;
         }
         break;
       }
     }
     if (end < args.items.length) {
-      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items: args.items, index: end });
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, {
+        items: args.items,
+        index: end,
+        offeredAt: args.offeredAt,
+      });
     }
     return null;
   },
@@ -257,6 +287,6 @@ export async function moveStockPhotosForVersionChange(
   for (const cardId of new Set(made.map((row) => row.cardId))) await syncStockReference(ctx, cardId);
 
   if (offers.length > 0) {
-    await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, { photos: offers });
+    await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, { photos: offers, offeredAt: Date.now() });
   }
 }

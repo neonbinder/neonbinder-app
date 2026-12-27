@@ -37,9 +37,11 @@ import { CATALOG_PHOTO_MIN_LONG_EDGE } from "./lib/catalogPhotoRows";
 import { imageDimensions, longEdgeOf, type ImageDimensions } from "./lib/imageDimensions";
 import { getObjectBytes, r2Config, signedGetUrl, type R2Config } from "./lib/r2";
 import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
+import type { MatchReferenceTier } from "./stockPhotoEvidence";
 import {
   addSample,
   byPhotoAge,
+  contestedFronts,
   emptyPlanCounts,
   loadPlanCountsFields,
   loadSampleValidator,
@@ -65,6 +67,8 @@ export const LOAD_CONFIRM_TOKEN = "LOAD";
 export const RENDERS_AT_ONCE = 4;
 /** Source headers read together when nothing is rendered. */
 const HEADERS_AT_ONCE = 16;
+/** Fronts one tier query takes: each can read its job's pairs. */
+const TIERS_PER_QUERY = 25;
 /** A call takes no new card past this; run again with `resume`. */
 const TIME_BUDGET_MS = 150_000;
 /** The first bytes of a photo, which hold a JPEG's size. */
@@ -170,7 +174,17 @@ async function planFor(
     const found: LoadCard[] = await ctx.runQuery(internal.stockPhotoLoad.loadCards, { cardIds: batch });
     for (const card of found) cards.set(card.cardId, card);
   }
-  return planOwnerLoad({ photos, copies, cards, excluded });
+  const input = { photos, copies, cards, excluded };
+  const fronts = contestedFronts(input);
+  const tiers = new Map<Id<"collectionCopyPhotos">, MatchReferenceTier>();
+  for (let i = 0; i < fronts.length; i += TIERS_PER_QUERY) {
+    const found: Array<{ photoId: Id<"collectionCopyPhotos">; tier: MatchReferenceTier }> = await ctx.runQuery(
+      internal.stockPhotoLoad.loadFrontTiers,
+      { fronts: fronts.slice(i, i + TIERS_PER_QUERY) },
+    );
+    for (const { photoId, tier } of found) tiers.set(photoId, tier);
+  }
+  return planOwnerLoad({ ...input, tiers });
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -358,7 +372,8 @@ export const loadOwnerStockPhotos = internalAction({
         try {
           const outcome: "live" | "waiting" | "dropped" | "failed" = await ctx.runAction(
             internal.photoEdits.renderSharedPhoto,
-            { copyPhotoId: photo.photoId, cardId, source: "ownerLoad", goesLive },
+            // Offered by the operator now: the owner's yes was checked above.
+            { copyPhotoId: photo.photoId, cardId, source: "ownerLoad", goesLive, offeredAt: Date.now() },
           );
           if (outcome === "live") run.loaded++;
           else if (outcome === "waiting") run.waiting++;

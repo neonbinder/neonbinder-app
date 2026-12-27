@@ -2221,6 +2221,7 @@ export const recordIntakePhotoSide = internalMutation({
     if (await sharesPhotos(ctx, row.userId)) {
       await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, {
         items: [{ matchId: row._id, side: args.side }],
+        offeredAt: Date.now(),
       });
     }
     return null;

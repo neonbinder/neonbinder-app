@@ -349,6 +349,58 @@ describe("which photo is loaded", () => {
   });
 });
 
+describe("which of several copies", () => {
+  /** A copy whose front is its pair's own scan, so the pair's verdict is its tier. */
+  async function scanned(s: S, cardId: Card, verdict: Partial<Doc<"intakeMatches">>, sides: Side[] = ["front"]) {
+    const copy = await photographed(s, cardId, sides);
+    await paired(s, copy.copyId, cardId, undefined, verdict);
+    await s.t.run((ctx) =>
+      ctx.db.patch(copy.photos.front!, { source: "intake", scan: { jobId: "job-1", entryIndex: 0 } }),
+    );
+    return copy;
+  }
+  const printed = { versionBand: "matched" as const, decidedBy: "serial" as const };
+
+  test("one that can go live before one that must wait, whatever its sides or age", async () => {
+    const s = await setup();
+    const byPair = await gone(s, ["front", "back"]);
+    await paired(s, byPair.copyId, s.fx.gooden1);
+    const bySale = await gone(s);
+    await sold(s, bySale.copyId, s.fx.gooden1);
+    expect((await load(s)).run).toMatchObject({ loaded: 1, waiting: 1 });
+    const rows = await stockRows(s);
+    expect(rows.map((r) => [r.side, r.status, r.copyPhotoId]).sort()).toEqual([
+      ["back", "submitted", byPair.photos.back],
+      ["front", "live", bySale.photos.front],
+    ]);
+  });
+
+  test("the surest front before both sides and age; the back from the next copy", async () => {
+    const s = await setup();
+    const byHand = await photographed(s, s.fx.gooden1, ["front", "back"]);
+    await scanned(s, s.fx.gooden1, {});
+    const surest = await scanned(s, s.fx.gooden1, printed);
+    await load(s);
+    expect(await loaded(s)).toEqual(
+      new Map([
+        [`${s.fx.gooden1}:front`, surest.photos.front],
+        [`${s.fx.gooden1}:back`, byHand.photos.back],
+      ]),
+    );
+    expect((await verify(s)).counts).toMatchObject({ missingSides: 0 });
+  });
+
+  test("a held copy still comes before a surer gone one", async () => {
+    const s = await setup();
+    const sale = await scanned(s, s.fx.gooden1, printed);
+    await s.t.run((ctx) => ctx.db.delete(sale.copyId));
+    await sold(s, sale.copyId, s.fx.gooden1);
+    const held = await photographed(s, s.fx.gooden1, ["front"]);
+    await load(s);
+    expect(await loaded(s)).toEqual(new Map([[`${s.fx.gooden1}:front`, held.photos.front]]));
+  });
+});
+
 describe("the order of the load", () => {
   test("oldest photo first, whatever the cards' ids, and a stopped load goes on from there", async () => {
     const s = await setup();
@@ -628,5 +680,17 @@ describe("verify", () => {
         { kind: "wrongCard", id: s.fx.gooden1 },
       ]),
     );
+  });
+});
+
+describe("the owner's answer", () => {
+  test("turned off and on again just before the load: it loads", async () => {
+    const s = await setup();
+    await photographed(s, s.fx.gooden1, ["front"]);
+    await s.t.run(async (ctx) => {
+      const profile = (await ctx.db.query("userProfiles").first())!;
+      await ctx.db.patch(profile._id, { stockPhotoConsent: { allowed: true, at: Date.now() } });
+    });
+    expect((await load(s)).run).toMatchObject({ loaded: 1, dropped: {} });
   });
 });

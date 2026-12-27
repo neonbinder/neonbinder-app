@@ -883,11 +883,16 @@ export const purge = internalMutation({
  *
  *   npx convex run publishedChecklists:forgetUploader '{"userId":"user_..."}'
  *
- * and, NEO-976, the stock photos made from their card photos, with sharing off
- * first (so an offer still queued makes no new one):
+ * and, NEO-976, their id off the stock photos made from their card photos,
+ * with sharing off first (so an offer still queued makes no new one; it is
+ * refused while sharing is on):
  *
+ *   npx convex env set ALLOW_STOCK_PHOTO_CONSENT 1
  *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"user_...","allowed":false,"arm":true}'
+ *   npx convex env remove ALLOW_STOCK_PHOTO_CONSENT
  *   npx convex run stockPhotoConsent:forgetSharer '{"userId":"user_..."}'
+ *
+ *   (production: the same with --prod)
  *
  * The id must be a Clerk user id (`user_…`, exactly as the account carries
  * it). Anything else is refused with an error before a row is read, so a

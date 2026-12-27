@@ -122,7 +122,7 @@ const files = (photoId: Id<"catalogCardPhotos">) => ({
 });
 
 const begin = (s: S, copyPhotoId: Id<"collectionCopyPhotos">, cardId: Id<"cardChecklist">, source: Source = "scan") =>
-  s.t.mutation(internal.catalogPhotos.beginSharedRender, { copyPhotoId, cardId, source });
+  s.t.mutation(internal.catalogPhotos.beginSharedRender, { copyPhotoId, cardId, source, offeredAt: Date.now() });
 
 const commit = (s: S, photoId: Id<"catalogCardPhotos">, goesLive: boolean) =>
   s.t.mutation(internal.catalogPhotos.commitRender, { ...files(photoId), goesLive });
@@ -231,7 +231,13 @@ describe("offerSharedPhoto", () => {
     await consent(s, true);
     const { photos } = await photographedCopy(s, s.fx.gooden1);
     const enqueue = vi.spyOn(stockPhotoPool, "enqueueAction").mockResolvedValue("work" as never);
-    const args = { copyPhotoId: photos.front, cardId: s.fx.gooden1, source: "scan" as const, goesLive: true };
+    const args = {
+      copyPhotoId: photos.front,
+      cardId: s.fx.gooden1,
+      source: "scan" as const,
+      goesLive: true,
+      offeredAt: Date.now(),
+    };
     await s.t.run(async (ctx) => await offerSharedPhoto(ctx, args));
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(enqueue.mock.calls[0][2]).toEqual(args);
@@ -436,6 +442,7 @@ describe("renderSharedPhoto (preprocess and R2 stubbed)", () => {
         cardId: s.fx.gooden1,
         source: "scan",
         goesLive,
+        offeredAt: Date.now(),
       });
     return { s, copy, run, log };
   }
@@ -782,6 +789,36 @@ describe("approve", () => {
     await s.t.run((ctx) => ctx.db.delete(photos.front));
     expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] })).toMatchObject({ approved: 1 });
     expect(await rowOf(s, front)).toMatchObject({ status: "live", copyPhotoId: again });
+  });
+
+  test("a rejection undone while an edit renders does not stick to the edit", async () => {
+    const s = await setup();
+    const { front, copyId, photos } = await sharedPair(s, false);
+    await s.admin.mutation(api.catalogPhotos.rejectPhotos, { photoIds: [front] });
+    const pending = await s.t.run(async (ctx) => {
+      const { token } = (await ctx.db.get(photos.front))!;
+      const { photoId } = await reserveEditPhoto(ctx, {
+        ownerId: ME.subject,
+        copyId,
+        side: "front",
+        expectToken: token,
+        pendingEdit: { turns: 1, crop: null, version: 0, requestedAt: Date.now(), status: "rendering" },
+      });
+      return { photoId, expectToken: token };
+    });
+    await s.admin.mutation(api.catalogPhotos.undoRejectPhotos, { photoIds: [front] });
+    await s.t.run((ctx) =>
+      commitEditedPhoto(ctx, {
+        ownerId: ME.subject,
+        ...pending,
+        contentType: "image/jpeg",
+        imageBytes: 100,
+        thumbBytes: 10,
+      }),
+    );
+    const edited = await photoRow(s, pending.photoId);
+    expect(edited?.status).toBe("live");
+    expect(edited?.stockRejected).toBeUndefined();
   });
 
   test("a rejection after a turn is not lost by undoing the turn, nor its Undo", async () => {

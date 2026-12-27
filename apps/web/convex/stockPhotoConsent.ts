@@ -35,7 +35,12 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getCurrentUserId, requireSignedIn } from "./auth";
-import { deleteCatalogPhotoRows, liveCatalogPhotosOf, type CatalogPhotoRow } from "./lib/catalogPhotoRows";
+import {
+  CARD_ROWS_CAP,
+  deleteCatalogPhotoRows,
+  liveCatalogPhotosOf,
+  type CatalogPhotoRow,
+} from "./lib/catalogPhotoRows";
 import { CLERK_USER_ID, DELETED_UPLOADER } from "./lib/publishedChecklistSections";
 import { SHARED_PHOTO_SOURCES } from "./schema";
 
@@ -112,13 +117,18 @@ export const continueDropShares = internalMutation({
   },
 });
 
-/** Record the answer (creating the profile row when there is none); "no" drops what is unpublished. */
+/**
+ * Record the answer (creating the profile row when there is none); "no" drops
+ * what is unpublished. `at` is when the answer last changed: offers made before
+ * it are dead (`catalogPhotos.ownerSharesPhotos`), so the same answer again
+ * leaves it.
+ */
 async function writeConsent(ctx: MutationCtx, userId: string, allowed: boolean): Promise<void> {
   const now = Date.now();
   const stockPhotoConsent = { allowed, at: now };
   const profile = await profileOf(ctx, userId);
-  if (profile) await ctx.db.patch(profile._id, { stockPhotoConsent });
-  else await ctx.db.insert("userProfiles", { userId, stockPhotoConsent });
+  if (!profile) await ctx.db.insert("userProfiles", { userId, stockPhotoConsent });
+  else if (profile.stockPhotoConsent?.allowed !== allowed) await ctx.db.patch(profile._id, { stockPhotoConsent });
   // `+ 1`: a row made earlier in this same millisecond goes too.
   if (!allowed) await dropUnpublished(ctx, userId, now + 1);
 }
@@ -197,7 +207,7 @@ export const set = mutation({
         : [],
     );
     if (items.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items });
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items, offeredAt: Date.now() });
     }
     return null;
   },
@@ -234,18 +244,25 @@ export const setForOwner = internalMutation({
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Forget who shared: of the stock photos made from `userId`'s photos, the ones
- * never published are deleted with their files. A live one (and one replaced
- * within the hour) stays, because it belongs to the card, but no longer says
- * whose it was: `addedBy` becomes `DELETED_UPLOADER`, and the copy, its photo
- * and `sharedBy` go. An admin's edit of one loses the same and keeps the admin.
- * How to run it, and the ids it takes: `publishedChecklists.forgetUploader`.
+ * Forget who shared: of the stock photos made from `userId`'s photos (shared
+ * ones, their photo suggestions and their card requests), the ones never
+ * published are deleted with their files. A live one (and one replaced within
+ * the hour) stays, because it belongs to the card, but no longer says whose it
+ * was:
+ *   - shared: `addedBy` becomes `DELETED_UPLOADER`, and the copy, its photo and
+ *     `sharedBy` go. An admin's edit of one loses the same and keeps the admin.
+ *   - suggested: `addedBy` becomes `DELETED_UPLOADER`, and `requestId` goes.
+ *   - from a card request: `requestId` goes (`addedBy` is the admin's).
+ * Refused while their sharing is on, which could publish more. How to run it,
+ * and the ids it takes: `publishedChecklists.forgetUploader`.
  *
- * Per run, `FORGET_SHARER_PER_RUN` rows of `by_shared_by`. A handled row leaves
- * that index, so a full page means more may remain and the job runs again.
+ * Per run, `FORGET_SHARER_PER_RUN` rows of `by_shared_by`, as many suggestion
+ * rows and as many of their card requests. A handled row leaves its index, so a
+ * full page means more may remain; card requests are walked with `cursor`
+ * (null: walked to the end), which the job passes to itself.
  */
 export const forgetSharer = internalMutation({
-  args: { userId: v.string() },
+  args: { userId: v.string(), cursor: v.optional(v.union(v.string(), v.null())) },
   returns: v.object({ deleted: v.number(), anonymised: v.number(), more: v.boolean() }),
   handler: async (ctx, args) => {
     if (args.userId.length === 0 || args.userId === DELETED_UPLOADER) {
@@ -256,23 +273,66 @@ export const forgetSharer = internalMutation({
         `Not a user id: ${JSON.stringify(args.userId)}. Pass the account's Clerk id exactly, starting "user_".`,
       );
     }
-    const rows = await ctx.db
+    if (await sharesPhotos(ctx, args.userId)) {
+      throw new ConvexError("Refused: this account's photo sharing is still on. Turn it off first.");
+    }
+    const counts = { deleted: 0, anonymised: 0 };
+
+    const shared = await ctx.db
       .query("catalogCardPhotos")
       .withIndex("by_shared_by", (q) => q.eq("sharedBy", args.userId))
       .take(FORGET_SHARER_PER_RUN);
-    const unpublished = rows.filter((row) => row.status !== "live" && row.status !== "replaced");
-    await deleteCatalogPhotoRows(ctx, unpublished);
-    for (const row of rows) {
-      if (row.status !== "live" && row.status !== "replaced") continue;
-      await ctx.db.patch(row._id, {
-        ...(row.addedBy === args.userId ? { addedBy: DELETED_UPLOADER } : {}),
-        sharedBy: undefined,
-        copyId: undefined,
-        copyPhotoId: undefined,
-      });
+    await forgetRows(ctx, shared, counts, (row) => ({
+      ...(row.addedBy === args.userId ? { addedBy: DELETED_UPLOADER } : {}),
+      sharedBy: undefined,
+      copyId: undefined,
+      copyPhotoId: undefined,
+    }));
+
+    const suggested = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_added_by_source_and_status", (q) => q.eq("addedBy", args.userId).eq("source", "suggestion"))
+      .take(FORGET_SHARER_PER_RUN);
+    await forgetRows(ctx, suggested, counts, () => ({ addedBy: DELETED_UPLOADER, requestId: undefined }));
+
+    let cursor = args.cursor ?? null;
+    let requestsDone = args.cursor === null;
+    if (!requestsDone) {
+      const page = await ctx.db
+        .query("requests")
+        .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", args.userId).eq("kind", "card"))
+        .paginate({ cursor, numItems: FORGET_SHARER_PER_RUN });
+      for (const request of page.page) {
+        const rows = await ctx.db
+          .query("catalogCardPhotos")
+          .withIndex("by_request", (q) => q.eq("requestId", request._id))
+          .take(CARD_ROWS_CAP);
+        await forgetRows(ctx, rows, counts, () => ({ requestId: undefined }));
+      }
+      requestsDone = page.isDone;
+      cursor = page.isDone ? null : page.continueCursor;
     }
-    const more = rows.length === FORGET_SHARER_PER_RUN;
-    if (more) await ctx.scheduler.runAfter(0, internal.stockPhotoConsent.forgetSharer, { userId: args.userId });
-    return { deleted: unpublished.length, anonymised: rows.length - unpublished.length, more };
+
+    const more =
+      shared.length === FORGET_SHARER_PER_RUN || suggested.length === FORGET_SHARER_PER_RUN || !requestsDone;
+    if (more) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoConsent.forgetSharer, { userId: args.userId, cursor });
+    }
+    return { ...counts, more };
   },
 });
+
+/** Delete the rows never published; take `forget`'s fields off the live and just-replaced ones. */
+async function forgetRows(
+  ctx: MutationCtx,
+  rows: readonly CatalogPhotoRow[],
+  counts: { deleted: number; anonymised: number },
+  forget: (row: CatalogPhotoRow) => Partial<CatalogPhotoRow>,
+): Promise<void> {
+  const published = (row: CatalogPhotoRow) => row.status === "live" || row.status === "replaced";
+  const unpublished = rows.filter((row) => !published(row));
+  await deleteCatalogPhotoRows(ctx, unpublished);
+  for (const row of rows.filter(published)) await ctx.db.patch(row._id, forget(row));
+  counts.deleted += unpublished.length;
+  counts.anonymised += rows.length - unpublished.length;
+}

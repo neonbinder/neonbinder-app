@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { DELETED_UPLOADER } from "./lib/publishedChecklistSections";
 import { CONSENT_ENV_FLAG, DROP_SHARES_PER_BATCH, FORGET_SHARER_PER_RUN } from "./stockPhotoConsent";
 import {
@@ -15,6 +16,7 @@ import {
   copyOf,
   landPhoto,
   landScan,
+  offered,
   offers,
   run,
   savedPair,
@@ -169,7 +171,7 @@ describe("saying yes from a run", () => {
     const w = await saved();
     await w.me.mutation(api.stockPhotoConsent.set, { allowed: true, runId: w.runId });
     await run(w);
-    expect(offers()).toEqual([
+    expect(offered()).toEqual([
       { copyPhotoId: w.front, cardId: w.fx.gooden1, source: "scan", goesLive: true },
       { copyPhotoId: w.other, cardId: w.fx.strawberry2, source: "scan", goesLive: false },
     ]);
@@ -338,6 +340,7 @@ describe("forgetSharer", () => {
       copyPhotoId,
       cardId: w.fx.gooden1,
       source: "handPhoto",
+      offeredAt: Date.now(),
     }))!;
     await w.t.mutation(internal.catalogPhotos.commitRender, { photoId: made.photoId, ...size, goesLive: true });
     const edit = await stockRow(w, {
@@ -348,6 +351,7 @@ describe("forgetSharer", () => {
       pendingEdit: { turns: 1, crop: null, version: 0, requestedAt: 1, status: "rendering" },
     });
     await w.t.mutation(internal.photoEditRows.commitCatalogEdit, { photoId: edit, expectToken: made.token, ...size });
+    await consent(w, false);
     expect(await forget(w)).toEqual({ deleted: 0, anonymised: 2, more: false });
     expect(JSON.stringify(await stockRows(w))).not.toContain(ME.subject);
     expect((await stockRows(w)).map((r) => r.status)).toEqual(["replaced", "live"]);
@@ -373,5 +377,85 @@ describe("forgetSharer", () => {
       expect(await forget(w, id)).toEqual({ deleted: 0, anonymised: 0, more: false });
     }
     expect(await stockRows(w)).toHaveLength(1);
+  });
+});
+
+describe("forgetSharer: suggestions, card requests, and sharing still on", () => {
+  const forget = (w: World, userId: string = ME.subject) =>
+    w.t.mutation(internal.stockPhotoConsent.forgetSharer, { userId });
+
+  const request = (w: World, kind: "card" | "photo", ownerId = ME.subject) =>
+    w.t.run((ctx) => {
+      const base = {
+        ownerId,
+        state: "closed" as const,
+        label: "Request",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: 0,
+      };
+      return kind === "card"
+        ? ctx.db.insert("requests", { ...base, kind, subject: {}, detail: {} })
+        : ctx.db.insert("requests", { ...base, kind, subject: { cardId: w.fx.gooden1 }, detail: { sides: [] } });
+    });
+
+  test("refused while their sharing is on, and nothing is touched", async () => {
+    const w = await sharingWorld();
+    await consent(w, true);
+    await stockRow(w, { sharedBy: ME.subject });
+    const before = await stockRows(w);
+    await expect(forget(w)).rejects.toThrow(/sharing is still on/);
+    expect(await stockRows(w)).toEqual(before);
+    await consent(w, false);
+    expect(await forget(w)).toMatchObject({ deleted: 1 });
+  });
+
+  test("their id comes off suggested and requested photos; the unpublished ones go", async () => {
+    const w = await sharingWorld();
+    const suggestion = { source: "suggestion" as const, needsReview: undefined, requestId: await request(w, "photo") };
+    const requested = {
+      source: "cardRequest" as const,
+      addedBy: "user_admin000001",
+      needsReview: undefined,
+      requestId: await request(w, "card"),
+    };
+    const theirs = { ...requested, requestId: await request(w, "card", THEM.subject) };
+    const kept: Array<Id<"catalogCardPhotos">> = [];
+    for (const row of [suggestion, requested]) {
+      for (const status of ["live", "replaced"] as const) kept.push(await stockRow(w, { ...row, status }));
+      for (const status of ["pending", "submitted", "failed"] as const) await stockRow(w, { ...row, status });
+    }
+    const other = await stockRow(w, { ...theirs, status: "live" });
+
+    expect(await forget(w)).toEqual({ deleted: 6, anonymised: 4, more: false });
+    const left = await stockRows(w);
+    expect(left.map((r) => r._id)).toEqual([...kept, other]);
+    expect(left.map((r) => [r.addedBy, r.requestId])).toEqual([
+      [DELETED_UPLOADER, undefined],
+      [DELETED_UPLOADER, undefined],
+      ["user_admin000001", undefined],
+      ["user_admin000001", undefined],
+      ["user_admin000001", theirs.requestId],
+    ]);
+    expect(await forget(w)).toEqual({ deleted: 0, anonymised: 0, more: false });
+  });
+
+  test("more card requests than one run takes are all reached", async () => {
+    const w = await sharingWorld();
+    for (let i = 0; i <= FORGET_SHARER_PER_RUN; i += 1) {
+      await stockRow(w, {
+        source: "cardRequest",
+        status: "live",
+        needsReview: undefined,
+        addedBy: "user_admin000001",
+        requestId: await request(w, "card"),
+      });
+    }
+    expect(await forget(w)).toMatchObject({ anonymised: FORGET_SHARER_PER_RUN, more: true });
+    await run(w);
+    expect((await stockRows(w)).filter((r) => r.requestId !== undefined)).toEqual([]);
   });
 });

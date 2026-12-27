@@ -506,6 +506,7 @@ export const commitUpload = internalMutation({
     if (photo.source === undefined && (await sharesPhotos(ctx, args.ownerId))) {
       await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, {
         photos: [{ photoId: photo._id, source: "handPhoto", goesLive: false }],
+        offeredAt: Date.now(),
       });
     }
     return null;
@@ -601,8 +602,9 @@ export const swap = mutation({
 // collector saves (`reserveEditPhoto`, carrying `pendingEdit`), filled in the
 // background by the render, and made live by `commitEditedPhoto`, which
 // retires the row it was made from to `replaced`: the hour the sweep gives a
-// replaced row is Undo's window (`undoEditedPhoto`). `scan` and (NEO-976)
-// `stockRejected` are carried onto every edit row.
+// replaced row is Undo's window (`undoEditedPhoto`). `scan` is carried onto
+// every edit row, and (NEO-976) a landed edit takes `stockRejected` from the
+// photo it replaces.
 // ───────────────────────────────────────────────────────────────────────────
 
 /** Pending edit rows of one line, oldest first (bounded: a few per side at most). */
@@ -700,7 +702,6 @@ export async function reserveEditPhoto(
     since: now,
     source: "edit",
     ...(live.scan ? { scan: live.scan } : {}),
-    ...(live.stockRejected ? { stockRejected: true as const } : {}),
     pendingEdit: args.pendingEdit,
   });
   return { photoId, token, live };
@@ -760,8 +761,8 @@ export async function commitEditedPhoto(
     imageBytes: args.imageBytes,
     thumbBytes: args.thumbBytes,
     pendingEdit: undefined,
-    // NEO-976: rejected while the edit was rendering.
-    ...(live.stockRejected ? { stockRejected: true as const } : {}),
+    // NEO-976: rejected, or a rejection undone, as of now.
+    stockRejected: live.stockRejected,
   });
   await repointStockPhotos(ctx, copy._id, live._id, photo._id);
   if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
@@ -795,7 +796,9 @@ async function repointStockPhotos(
  * The Undo of an edit, inside the hour its replaced row lives: the edit row
  * goes back to `replaced` and the row it replaced (`replacesPhotoId`) comes
  * back live, on the side the edit sits now. The edit row's pointer is cleared
- * with it, so an undone edit can't be undone again (no toggling forever).
+ * with it, so an undone edit can't be undone again (no toggling forever). It
+ * keeps `undoneToPhotoId` instead, which only a queued stock photo offer
+ * follows (`catalogPhotos.currentCopyPhoto`).
  * Refused once anything else changed that side, or the replaced row is gone.
  */
 export async function undoEditedPhoto(
@@ -814,7 +817,12 @@ export async function undoEditedPhoto(
     return nothing();
   }
   const now = Date.now();
-  await ctx.db.patch(edited._id, { status: "replaced", since: now, replacesPhotoId: undefined });
+  await ctx.db.patch(edited._id, {
+    status: "replaced",
+    since: now,
+    replacesPhotoId: undefined,
+    undoneToPhotoId: previous._id,
+  });
   await ctx.db.patch(previous._id, {
     status: "live",
     side: edited.side,

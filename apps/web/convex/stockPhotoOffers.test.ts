@@ -9,7 +9,7 @@ import { RateLimiter, DAY, HOUR } from "@convex-dev/rate-limiter";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { commitEditedPhoto, reserveEditPhoto } from "./copyPhotos";
+import { commitEditedPhoto, reserveEditPhoto, undoEditedPhoto } from "./copyPhotos";
 import {
   MAX_STOCK_PHOTO_OFFERS_PER_DAY,
   SCAN_SIDES_PER_BATCH,
@@ -24,6 +24,7 @@ import {
   copyOf,
   landPhoto,
   landScan,
+  offered,
   offers,
   run,
   savedPair,
@@ -70,7 +71,7 @@ describe("a saved scan", () => {
     const front = await landScan(w, pair.matchId, pair.copyId, "front");
     const back = await landScan(w, pair.matchId, pair.copyId, "back");
     await run(w);
-    expect(offers()).toEqual([
+    expect(offered()).toEqual([
       { copyPhotoId: front, cardId: w.fx.gooden1, source: "scan", goesLive: true },
       { copyPhotoId: back, cardId: w.fx.gooden1, source: "scan", goesLive: true },
     ]);
@@ -104,7 +105,7 @@ describe("a saved scan", () => {
     await run(w);
     await landScan(w, pair.matchId, pair.restId!, "front");
     await run(w);
-    expect(offers()).toEqual([{ copyPhotoId: front, cardId: w.fx.gooden1, source: "scan", goesLive: true }]);
+    expect(offered()).toEqual([{ copyPhotoId: front, cardId: w.fx.gooden1, source: "scan", goesLive: true }]);
   });
 
   test("a split save whose first line never got it offers the second's", async () => {
@@ -176,7 +177,7 @@ describe("a saved scan", () => {
       ...Array.from({ length: SCAN_SIDES_PER_BATCH }, () => ({ matchId: pair.matchId, side: "back" as const })),
       { matchId: pair.matchId, side: "front" as const },
     ];
-    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items });
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items, offeredAt: Date.now() });
     expect(offers()).toEqual([]);
     await run(w);
     expect(offers()).toHaveLength(1);
@@ -189,7 +190,7 @@ describe("a photo added by hand", () => {
     const copyId = await copyOf(w, w.fx.gooden1);
     const photoId = await landPhoto(w, copyId, "front");
     await run(w);
-    expect(offers()).toEqual([
+    expect(offered()).toEqual([
       { copyPhotoId: photoId, cardId: w.fx.gooden1, source: "handPhoto", goesLive: false },
     ]);
   });
@@ -238,6 +239,7 @@ describe("a photo added by hand", () => {
     await stockRow(w, { side: "back", copyId, copyPhotoId: back, source: "handPhoto" });
     await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
       photos: [front, back].map((photoId) => ({ photoId, source: "handPhoto" as const, goesLive: false })),
+      offeredAt: Date.now(),
     });
     expect(offers()).toEqual([]);
   });
@@ -265,15 +267,18 @@ describe("a photo added by hand", () => {
   });
 });
 
+/** Spend some of a collector's daily allowance. */
+const spendAllowance = (w: World, count: number) =>
+  w.t.run((ctx) =>
+    new RateLimiter(components.rateLimiter).limit(ctx, "stockPhotoOffersOwner", {
+      key: ME.subject,
+      config: { kind: "fixed window", period: DAY, start: 0, rate: MAX_STOCK_PHOTO_OFFERS_PER_DAY },
+      count,
+    }),
+  );
+
 describe("the daily cap", () => {
-  const spend = (w: World, count: number) =>
-    w.t.run((ctx) =>
-      new RateLimiter(components.rateLimiter).limit(ctx, "stockPhotoOffersOwner", {
-        key: ME.subject,
-        config: { kind: "fixed window", period: DAY, start: 0, rate: MAX_STOCK_PHOTO_OFFERS_PER_DAY },
-        count,
-      }),
-    );
+  const spend = spendAllowance;
 
   test("offers up to the cap, then puts the rest off to the next day and logs how many", async () => {
     const w = await sharingWorld();
@@ -285,12 +290,16 @@ describe("the daily cap", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
       photos: [front, back].map((photoId) => ({ photoId, source: "handPhoto" as const, goesLive: false })),
+      offeredAt: Date.now(),
     });
     expect(offers()).toMatchObject([{ copyPhotoId: front }]);
     expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "stockPhotoOffersPutOff", count: 1 }));
     expect(await putOff(w)).toEqual([
       {
-        photos: [{ photoId: back, source: "handPhoto", goesLive: false, was: { copyId, side: "back" } }],
+        photos: [
+          { photoId: back, source: "handPhoto", goesLive: false, was: { copyId, side: "back", editedFrom: [] } },
+        ],
+        offeredAt: expect.any(Number),
       },
     ]);
   });
@@ -327,9 +336,9 @@ describe("the daily cap", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 23, 59) });
     const w = await longRun(3);
     await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY - 2);
-    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items });
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items, offeredAt: Date.now() });
     expect(offers().map((o) => o.copyPhotoId)).toEqual(w.photos.slice(0, 2));
-    expect(await putOff(w)).toEqual([{ items: w.items.slice(2) }]);
+    expect(await putOff(w)).toEqual([{ items: w.items.slice(2), offeredAt: expect.any(Number) }]);
 
     // The next day opens nearly full: one more goes, the rest wait again.
     const [first] = await putOffRows(w);
@@ -350,26 +359,27 @@ describe("the daily cap", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 12) });
     const w = await longRun(1);
     await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY);
-    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items });
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items, offeredAt: Date.now() });
     const [row] = await putOffRows(w);
     vi.setSystemTime(row.scheduledTime);
     const onTheDay = () => w.t.mutation(internal.stockPhotoOffers.offerScanSides, row.args[0] as never);
-    await consent(w, false);
-    await onTheDay();
-    expect(offers()).toEqual([]);
-    await consent(w, true);
     await w.t.run((ctx) => ctx.db.patch(w.photos[0], { stockRejected: true }));
     await onTheDay();
     expect(offers().map((o) => o.copyPhotoId)).toEqual([w.photos[1]]);
+    vi.mocked(stockPhotoPool.enqueueAction).mockClear();
+    await consent(w, false);
+    await onTheDay();
+    expect(offers()).toEqual([]);
   });
 
   test("a side put off and then offered another way makes one stock photo", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 12) });
     const w = await longRun(1);
     await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY);
-    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: [w.items[0]] });
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: [w.items[0]], offeredAt: Date.now() });
     await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
       photos: [{ photoId: w.photos[0], source: "scan", goesLive: false }],
+      offeredAt: Date.now(),
     });
     const rows = await putOffRows(w);
     vi.setSystemTime(Math.max(...rows.map((r) => r.scheduledTime)));
@@ -387,11 +397,11 @@ describe("the daily cap", () => {
     const copyId = await copyOf(w, w.fx.gooden1);
     const front = await landPhoto(w, copyId, "front");
     await consent(w, true);
-    const was = { copyId, side: "front" as const };
+    const was = { copyId, side: "front" as const, editedFrom: [] };
     const edited = await turnNow(w, copyId);
     await w.t.run((ctx) => ctx.db.delete(front));
     const photos = [{ photoId: front, source: "handPhoto" as const, goesLive: false, was }];
-    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, { photos });
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, { photos, offeredAt: Date.now() });
     expect(offers()).toMatchObject([{ copyPhotoId: edited, goesLive: false }]);
   });
 
@@ -430,7 +440,7 @@ describe("Change version", () => {
     await changeVersion(w, w.copyId, w.fx.gold1);
     await run(w);
     expect((await stockRows(w)).map((r) => r._id)).toEqual([other]);
-    expect(offers()).toEqual([
+    expect(offered()).toEqual([
       { copyPhotoId: w.front, cardId: w.fx.gold1, source: "scan", goesLive: false },
       { copyPhotoId: w.back, cardId: w.fx.gold1, source: "scan", goesLive: false },
     ]);
@@ -465,7 +475,7 @@ describe("Change version", () => {
     await madeFrom(w, w.copyId, w.front, { source: "handPhoto" });
     await changeVersion(w, w.copyId, w.fx.gold1);
     await run(w);
-    expect(offers()).toEqual([
+    expect(offered()).toEqual([
       { copyPhotoId: w.front, cardId: w.fx.gold1, source: "handPhoto", goesLive: false },
     ]);
   });
@@ -557,8 +567,9 @@ const turnNow = async (w: World, copyId: Id<"collectionCopies">, side: "front" |
 /** The pool starting one queued render, and that render finishing. */
 const begin = (w: World, { goesLive: _goesLive, ...offer }: Offer) =>
   w.t.mutation(internal.catalogPhotos.beginSharedRender, offer);
-const finish = (w: World, started: { photoId: Id<"catalogCardPhotos"> }, goesLive: boolean) =>
+const finish = (w: World, started: { photoId: Id<"catalogCardPhotos"> }, goesLive: boolean, offeredAt?: number) =>
   w.t.mutation(internal.catalogPhotos.commitRender, {
+    ...(offeredAt !== undefined ? { offeredAt } : {}),
     photoId: started.photoId,
     contentType: "image/jpeg",
     imageBytes: 120_000,
@@ -598,7 +609,7 @@ describe("a photo turned or cropped after it was offered", () => {
     const turn = await startTurn(w, w.copyId);
     const started = (await begin(w, w.offer))!;
     const edited = await landTurn(w, turn);
-    expect(await finish(w, started, true)).toBe(false);
+    expect(await finish(w, started, true, w.offer.offeredAt)).toBe(false);
     expect(await stockRows(w)).toEqual([]);
     expect(offers()[1]).toEqual({ ...w.offer, copyPhotoId: edited });
     expect(await finish(w, (await begin(w, offers()[1]))!, true)).toBe(true);
@@ -620,6 +631,7 @@ describe("a photo turned or cropped after it was offered", () => {
     const edited = await turnNow(w, copyId);
     await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
       photos: [{ photoId: front, source: "handPhoto", goesLive: false }],
+      offeredAt: Date.now(),
     });
     expect(offers()).toMatchObject([{ copyPhotoId: edited }]);
   });
@@ -682,5 +694,146 @@ describe("Change version while an offer is queued", () => {
     expect(await begin(w, w.offer)).toBeNull();
     expect(await begin(w, offers()[1])).not.toBeNull();
     expect(await stockRows(w)).toMatchObject([{ cardId: w.fx.gold1 }]);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Sharing turned off and on again, and an edit undone, while an offer waits
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A clock the test moves, so a later answer has a later `at`. */
+const clock = () => vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 12) });
+const later = () => vi.setSystemTime(Date.now() + 1000);
+const answer = async (w: World, allowed: boolean) => {
+  later();
+  await w.me.mutation(api.stockPhotoConsent.set, { allowed });
+};
+const consentAt = (w: World) =>
+  w.t.run(async (ctx) => (await ctx.db.query("userProfiles").first())?.stockPhotoConsent?.at);
+
+describe("an offer made before sharing was turned off", () => {
+  test("queued on the pool: it stays dead once sharing is on again; a new one goes", async () => {
+    clock();
+    const w = await queuedScan();
+    await answer(w, false);
+    expect(await begin(w, w.offer)).toBeNull();
+    await answer(w, true);
+    expect(await begin(w, w.offer)).toBeNull();
+    expect(await stockRows(w)).toEqual([]);
+    await landPhoto(w, w.copyId, "back");
+    later();
+    await run(w);
+    expect(await begin(w, offers().at(-1)!)).not.toBeNull();
+  });
+
+  test("being rendered when the yes is newer: nothing is published", async () => {
+    clock();
+    const w = await queuedScan();
+    const started = (await begin(w, w.offer))!;
+    later();
+    await consent(w, true);
+    expect(await finish(w, started, true, w.offer.offeredAt)).toBe(false);
+    expect(await stockRows(w)).toEqual([]);
+  });
+
+  test("the same answer again leaves its time, and the offer still goes", async () => {
+    clock();
+    const w = await queuedScan();
+    const before = await consentAt(w);
+    await answer(w, true);
+    expect(await consentAt(w)).toBe(before);
+    expect(await begin(w, w.offer)).not.toBeNull();
+    await answer(w, false);
+    const off = await consentAt(w);
+    expect(off).toBeGreaterThan(before!);
+    await answer(w, false);
+    expect(await consentAt(w)).toBe(off);
+  });
+
+  test("put off by the cap: not offered after off and on again", async () => {
+    clock();
+    const w = await sharingWorld();
+    const copyId = await copyOf(w, w.fx.gooden1);
+    const front = await landPhoto(w, copyId, "front");
+    await consent(w, true);
+    await spendAllowance(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
+      photos: [{ photoId: front, source: "handPhoto", goesLive: false }],
+      offeredAt: Date.now(),
+    });
+    const [row] = (await w.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter(
+      (f) => f.name.includes("offerPhotos") && f.scheduledTime > Date.now(),
+    );
+    await answer(w, false);
+    await answer(w, true);
+    vi.setSystemTime(row.scheduledTime);
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, row.args[0] as never);
+    expect(offers()).toEqual([]);
+  });
+
+  test("a first yes offers what the run saved, and those render", async () => {
+    clock();
+    const w = await sharingWorld();
+    const runId = await startRun(w);
+    const pair = await savedPair(w, runId, w.fx.gooden1);
+    await landScan(w, pair.matchId, pair.copyId, "front");
+    later();
+    await w.me.mutation(api.stockPhotoConsent.set, { allowed: true, runId });
+    later();
+    await run(w);
+    expect(offers()).toHaveLength(1);
+    expect(await begin(w, offers()[0])).not.toBeNull();
+  });
+});
+
+describe("an edit undone while an offer naming it waits", () => {
+  const undo = (w: World, copyId: Id<"collectionCopies">, photoId: Id<"collectionCopyPhotos">) =>
+    w.t.run((ctx) => undoEditedPhoto(ctx, { ownerId: ME.subject, copyId, photoId }));
+
+  test("queued on the pool: the restored photo is used, however many turns were undone", async () => {
+    const w = await queuedScan();
+    const once = await turnNow(w, w.copyId);
+    const twice = await turnNow(w, w.copyId);
+    await undo(w, w.copyId, twice);
+    await undo(w, w.copyId, once);
+    const started = (await begin(w, { ...w.offer, copyPhotoId: twice }))!;
+    expect(started.from.token).toBe((await photoOf(w, w.front))?.token);
+    expect(await finish(w, started, true)).toBe(true);
+    expect(await stockRows(w)).toMatchObject([{ copyPhotoId: w.front, status: "live" }]);
+  });
+
+  test("turned again after the Undo: the newest picture", async () => {
+    const w = await queuedScan();
+    const once = await turnNow(w, w.copyId);
+    await undo(w, w.copyId, once);
+    const again = await turnNow(w, w.copyId);
+    const started = (await begin(w, { ...w.offer, copyPhotoId: once }))!;
+    expect(started.from.token).toBe((await photoOf(w, again))?.token);
+  });
+
+  test("undone, then replaced by another upload: the offer is dropped", async () => {
+    const w = await queuedScan();
+    const once = await turnNow(w, w.copyId);
+    await undo(w, w.copyId, once);
+    await landPhoto(w, w.copyId, "front");
+    expect(await begin(w, { ...w.offer, copyPhotoId: once })).toBeNull();
+  });
+
+  test("put off, undone and swept: the restored photo is offered, on whichever side it is", async () => {
+    const w = await sharingWorld();
+    const copyId = await copyOf(w, w.fx.gooden1);
+    const front = await landPhoto(w, copyId, "front");
+    await consent(w, true);
+    const edited = await turnNow(w, copyId);
+    await undo(w, copyId, edited);
+    await w.t.run((ctx) => ctx.db.delete(edited));
+    await w.me.mutation(api.copyPhotos.swap, { copyId });
+    const was = { copyId, side: "front" as const, editedFrom: [front] };
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
+      photos: [{ photoId: edited, source: "handPhoto", goesLive: false, was }],
+      offeredAt: Date.now(),
+    });
+    expect(offers()).toMatchObject([{ copyPhotoId: front }]);
   });
 });

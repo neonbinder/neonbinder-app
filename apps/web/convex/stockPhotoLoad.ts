@@ -11,9 +11,11 @@
  *
  *   - Every live photo of the owner, whatever made it. A rejected one
  *     (`stockRejected`) is left out.
- *   - One copy per card: held before gone, then a copy with both sides, then
- *     the oldest. Both sides come from that copy where it has both; where it
- *     has one, the next copy may fill the other.
+ *   - One copy per card: held before gone, then a copy that can go live before
+ *     one that must wait, then the surest front (its tier,
+ *     `stockPhotoEvidence.ts`), then a copy with both sides, then the oldest.
+ *     Both sides come from that copy where it has both; where it has one, the
+ *     next copy may fill the other.
  *   - A copy whose line is gone has its card from the sale line that took it
  *     (`items[].from[].copyId`), else from the intake pair that saved it. Two
  *     cards, or none, is reported and skipped.
@@ -30,7 +32,8 @@ import type { Id } from "./_generated/dataModel";
 import { internalQuery } from "./_generated/server";
 import { offerableSharedPhoto, ownerSharesPhotos } from "./catalogPhotos";
 import { CARD_ROWS_CAP, liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
-import { photoSideValidator } from "./schema";
+import { matchReferenceTierValidator, photoSideValidator } from "./schema";
+import { stockPhotoEvidence, type MatchReferenceTier } from "./stockPhotoEvidence";
 
 /** Rows of the owner's photos, or of stock photos, one query reads. */
 const ROWS_PAGE = 1000;
@@ -241,6 +244,28 @@ export const loadCards = internalQuery({
   },
 });
 
+const contestedFrontValidator = v.object({
+  photoId: v.id("collectionCopyPhotos"),
+  cardId: v.id("cardChecklist"),
+});
+export type ContestedFront = Infer<typeof contestedFrontValidator>;
+
+/** The tier each of these fronts would be kept with (`stockPhotoEvidence`). One with none is left out. */
+export const loadFrontTiers = internalQuery({
+  args: { fronts: v.array(contestedFrontValidator) },
+  returns: v.array(v.object({ photoId: v.id("collectionCopyPhotos"), tier: matchReferenceTierValidator })),
+  handler: async (ctx, args) => {
+    const out: Array<{ photoId: Id<"collectionCopyPhotos">; tier: MatchReferenceTier }> = [];
+    for (const { photoId, cardId } of args.fronts) {
+      const photo = await ctx.db.get(photoId);
+      if (!photo) continue;
+      const { evidence } = await stockPhotoEvidence(ctx, photo, cardId);
+      if (evidence !== undefined) out.push({ photoId, tier: evidence });
+    }
+    return out;
+  },
+});
+
 const stockRowValidator = v.object({
   cardId: v.id("cardChecklist"),
   copyId: v.optional(v.id("collectionCopies")),
@@ -404,24 +429,43 @@ export function byPhotoAge(a: Pick<PlannedCard, "at" | "cardId">, b: Pick<Planne
 
 type Candidate = ResolvedCopy & { photos: Partial<Record<LoadSide, LoadPhoto>> };
 
-/** Held before gone, then both sides, then the oldest. */
-function inLoadOrder(a: Candidate, b: Candidate): number {
+type FrontTiers = ReadonlyMap<Id<"collectionCopyPhotos">, MatchReferenceTier>;
+
+/** The order the header's "one copy per card" rule tries a card's copies in. */
+function inLoadOrder(tiers: FrontTiers) {
+  const tierOf = (c: Candidate) => (c.photos.front ? (tiers.get(c.photos.front.photoId) ?? 0) : 0);
   const both = (c: Candidate) => (c.photos.front && c.photos.back ? 0 : 1);
-  return (
+  return (a: Candidate, b: Candidate): number =>
     Number(b.held) - Number(a.held) ||
+    Number(waitsForReview(a)) - Number(waitsForReview(b)) ||
+    tierOf(b) - tierOf(a) ||
     both(a) - both(b) ||
     a.createdAt - b.createdAt ||
-    (a.copyId < b.copyId ? -1 : 1)
-  );
+    (a.copyId < b.copyId ? -1 : 1);
 }
 
-/** What to load, card by card (`byPhotoAge`), and the counts of everything left out. */
-export function planOwnerLoad(args: {
+type LoadInput = {
   photos: readonly LoadPhoto[];
   copies: ReadonlyMap<Id<"collectionCopies">, ResolvedCopy>;
   cards: ReadonlyMap<Id<"cardChecklist">, LoadCard>;
   excluded: ReadonlySet<Id<"collectionCopies">>;
-}): { cards: PlannedCard[]; counts: LoadPlanCounts; samples: LoadSample[] } {
+};
+
+/** The fronts `planOwnerLoad` needs tiers for: those of cards with more than one copy to choose from. */
+export function contestedFronts(args: LoadInput): ContestedFront[] {
+  return [...groupByCard(args).byCard].flatMap(([cardId, candidates]) =>
+    candidates.length < 2
+      ? []
+      : candidates.flatMap((c) => (c.photos.front ? [{ photoId: c.photos.front.photoId, cardId }] : [])),
+  );
+}
+
+/** Each card's copies that may be loaded from, and the counts of everything left out. */
+function groupByCard(args: LoadInput): {
+  byCard: Map<Id<"cardChecklist">, Candidate[]>;
+  counts: LoadPlanCounts;
+  samples: LoadSample[];
+} {
   const counts = emptyPlanCounts();
   const samples: LoadSample[] = [];
   const photosOf = new Map<Id<"collectionCopies">, Partial<Record<LoadSide, LoadPhoto>>>();
@@ -469,11 +513,19 @@ export function planOwnerLoad(args: {
     byCard.set(copy.cardId, [...(byCard.get(copy.cardId) ?? []), { ...copy, photos }]);
   }
   counts.cards = byCard.size;
+  return { byCard, counts, samples };
+}
 
+/** What to load, card by card (`byPhotoAge`), and the counts of everything left out. */
+export function planOwnerLoad(
+  args: LoadInput & { tiers: FrontTiers },
+): { cards: PlannedCard[]; counts: LoadPlanCounts; samples: LoadSample[] } {
+  const { byCard, counts, samples } = groupByCard(args);
+  const order = inLoadOrder(args.tiers);
   const cards: PlannedCard[] = [];
   for (const cardId of byCard.keys()) {
     const card = args.cards.get(cardId)!;
-    const ranked = byCard.get(cardId)!.sort(inLoadOrder);
+    const ranked = byCard.get(cardId)!.sort(order);
     const used = new Set<Id<"collectionCopies">>();
     const sides: PlannedSide[] = [];
     let at: number | undefined;

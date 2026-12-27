@@ -411,6 +411,27 @@ describe("what the check reads", () => {
     expect(await borders(s, [s.fx.gooden1, s.fx.strawberry2])).toEqual([]);
   });
 
+  test("resuming leaves one log line naming the action, the checklist and the admin", async () => {
+    const s = await setup();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const resume = () =>
+      s.admin.mutation(api.matchReferences.resumeChecklistReferences, { checklistId: s.fx.baseId });
+    await resume();
+    expect(log).not.toHaveBeenCalled();
+    await s.admin.mutation(api.matchReferences.stopChecklistReferences, { checklistId: s.fx.baseId });
+    await resume();
+    expect(log.mock.calls).toEqual([
+      [
+        JSON.stringify({
+          msg: "match_references",
+          action: "resume",
+          checklistId: s.fx.baseId,
+          resumedBy: ADMIN.subject,
+        }),
+      ],
+    ]);
+  });
+
   test("a stopped checklist gives nothing until it is resumed", async () => {
     const s = await setup();
     await stockPhoto(s, s.fx.gooden1, SCAN);
@@ -633,6 +654,34 @@ describe("the repair", () => {
   });
 });
 
+describe("verify: a weaker stock photo than the old reference", () => {
+  const verify = (s: S, args: Record<string, unknown> = {}) =>
+    s.t.action(internal.matchReferences.verifyStockReferences, args as never);
+
+  test("counts each checklist once, by the best usable of each", async () => {
+    const s = await setup();
+    await shares(s, true);
+    // Base: a lesser old row beside a printed one; the best stock photo is below the printed one.
+    await oldRef(s, s.fx.gooden1, T.keptMatched);
+    const { copyId } = await oldRef(s, s.fx.strawberry2, T.printed);
+    await stockPhoto(s, s.fx.gooden1, SCAN);
+    // Gold: the stock photo is as sure as the old one.
+    await oldRef(s, s.fx.gold1, T.singleChecklist);
+    await stockPhoto(s, s.fx.gold1, SCAN);
+
+    for (const pageSize of [1, 50]) {
+      const { state } = await verify(s, { pageSize });
+      expect(state.counts).toMatchObject({ checklistWeakerStock: 1, checklistWithoutStock: 0 });
+      expect(state.samples).toContainEqual({ kind: "checklistWeakerStock", id: s.fx.baseId });
+    }
+    // Without the printed row, the best old one is below the stock photo.
+    expect((await verify(s, { excludeCopyIds: [copyId] })).state.counts).toMatchObject({ checklistWeakerStock: 0 });
+    // Reviewed outranks printed.
+    await stockPhoto(s, s.fx.gooden1Sliding);
+    expect((await verify(s)).state.counts).toMatchObject({ checklistWeakerStock: 0 });
+  });
+});
+
 describe("the drain of the old rows", () => {
   const run = (s: S, args: Record<string, unknown> = {}) =>
     s.t.action(internal.matchReferenceActions.drainMatchReferences, args as never);
@@ -706,6 +755,7 @@ describe("verify", () => {
     expect(complete).toBe(true);
     expect(state.counts).toEqual({
       missingReference: 1,
+      checklistWeakerStock: 0,
       staleReference: 1,
       deadReference: 1,
       missingBorder: 1,

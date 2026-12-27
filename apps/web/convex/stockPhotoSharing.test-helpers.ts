@@ -30,6 +30,7 @@ export type Offer = {
   cardId: Id<"cardChecklist">;
   source: "scan" | "handPhoto" | "ownerLoad";
   goesLive: boolean;
+  offeredAt: number;
 };
 
 export async function sharingWorld() {
@@ -54,6 +55,9 @@ export const run = (w: World) => w.t.finishAllScheduledFunctions(() => vi.advanc
 /** Every render queued on `stockPhotoPool`, in order. */
 export const offers = (): Offer[] =>
   vi.mocked(stockPhotoPool.enqueueAction).mock.calls.map((call) => (call as unknown[])[2] as Offer);
+
+/** `offers`, without when each was offered: what was asked for. */
+export const offered = () => offers().map(({ offeredAt: _offeredAt, ...offer }) => offer);
 
 /** Write the answer straight in, running none of what saying it would. */
 export const consent = (w: World, allowed: boolean, userId = ME.subject) =>

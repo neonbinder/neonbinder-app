@@ -388,6 +388,7 @@ const faultKindValidator = v.union(
   v.literal("deadReference"),
   v.literal("missingBorder"),
   v.literal("checklistWithoutStock"),
+  v.literal("checklistWeakerStock"),
 );
 type FaultKind = Infer<typeof faultKindValidator>;
 
@@ -402,6 +403,8 @@ const verifyCountsValidator = v.object({
   missingBorder: v.number(),
   /** A checklist with a usable old reference and no usable stock one. */
   checklistWithoutStock: v.number(),
+  /** A checklist whose best usable stock photo ranks below its best usable old reference. */
+  checklistWeakerStock: v.number(),
 });
 
 const verifyStateValidator = v.object({
@@ -413,7 +416,7 @@ const verifyStateValidator = v.object({
   /** The last old-table checklist judged, so its later rows are skipped. */
   judged: v.union(v.id("selectorOptions"), v.null()),
   counts: verifyCountsValidator,
-  /** A card id, or a checklist id for `checklistWithoutStock`. */
+  /** A card id, or a checklist id for `checklistWithoutStock` and `checklistWeakerStock`. */
   samples: v.array(v.object({ kind: faultKindValidator, id: v.string() })),
 });
 type VerifyState = Infer<typeof verifyStateValidator>;
@@ -423,15 +426,15 @@ function fault(state: VerifyState, kind: FaultKind, id: string): void {
   if (state.samples.filter((s) => s.kind === kind).length < SAMPLE_LIMIT) state.samples.push({ kind, id });
 }
 
-/** Whether the check could use any stock reference of the checklist. */
-async function hasStockReference(ctx: QueryCtx, checklistId: Id<"selectorOptions">): Promise<boolean> {
+/** The rank of the best stock reference of the checklist the check could use; null with none. */
+async function bestStockRank(ctx: QueryCtx, checklistId: Id<"selectorOptions">): Promise<number | null> {
   const rows = await ctx.db
     .query("stockReferences")
     .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId))
     .order("desc")
     .take(ROWS_PER_CHECKLIST);
-  for (const row of rows) if (await liveStockFrontOf(ctx, row)) return true;
-  return false;
+  for (const row of rows) if (await liveStockFrontOf(ctx, row)) return row.rank;
+  return null;
 }
 
 export const verifyStockReferencesPage = internalQuery({
@@ -469,15 +472,18 @@ export const verifyStockReferencesPage = internalQuery({
       return { state, isDone: false };
     }
     const excluded = new Set(args.excludeCopyIds);
-    // In checklist order, so one checklist's rows come together.
-    const page = await ctx.db.query("matchReferences").withIndex("by_checklist").paginate(opts);
+    // In checklist order, so one checklist's rows come together, highest tier
+    // first: the first usable one is its best (tiers and ranks share a scale).
+    const page = await ctx.db.query("matchReferences").withIndex("by_checklist").order("desc").paginate(opts);
     for (const row of page.page) {
       if (row.checklistId === state.judged || excluded.has(row.copyId)) continue;
       if (!(await liveFrontOf(ctx, row))) continue;
       state.judged = row.checklistId;
       // A stopped checklist's old reference is not usable either.
       if (await referencesStopped(ctx, row.checklistId)) continue;
-      if (!(await hasStockReference(ctx, row.checklistId))) fault(state, "checklistWithoutStock", row.checklistId);
+      const rank = await bestStockRank(ctx, row.checklistId);
+      if (rank === null) fault(state, "checklistWithoutStock", row.checklistId);
+      else if (rank < row.tier) fault(state, "checklistWeakerStock", row.checklistId);
     }
     state.legacyScanned += page.page.length;
     state.cursor = page.continueCursor;
@@ -487,7 +493,7 @@ export const verifyStockReferencesPage = internalQuery({
 
 /**
  * Read-only: what the stock references lack or hold wrongly, and the checklists
- * that would lose their examples at the switch. `excludeCopyIds` are old
+ * that would lose their examples at the switch, or get a less sure one. `excludeCopyIds` are old
  * references that don't count. Re-run with `resume` until `complete`.
  */
 export const verifyStockReferences = internalAction({
@@ -511,6 +517,7 @@ export const verifyStockReferences = internalAction({
         deadReference: 0,
         missingBorder: 0,
         checklistWithoutStock: 0,
+        checklistWeakerStock: 0,
       },
       samples: [],
     };

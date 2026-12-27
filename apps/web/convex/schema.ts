@@ -6360,11 +6360,14 @@ export default defineSchema({
     // NEO-481 — on a landed edit row: the photo it replaced, while Undo can
     // still put that one back. Undo clears it, so an edit is undone once.
     replacesPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — on an edit row an Undo took back: the photo that came back, so
+    // a stock photo offer naming the edit can follow it. Nothing else reads it.
+    undoneToPhotoId: v.optional(v.id("collectionCopyPhotos")),
     // NEO-976 — an admin rejected this photo as a stock photo, so it is never
     // offered again. A fact about this image, on its own row: it survives the
     // rejected stock photo's sweep and an Undo that gives the photo a new
-    // copy, and goes when the photo does. Carried onto edit rows, like `scan`.
-    // Server-only.
+    // copy, and goes when the photo does. A landed edit takes it from the photo
+    // it replaces. Server-only.
     stockRejected: v.optional(v.literal(true)),
   })
     .index("by_copy_and_status", ["copyId", "status"])

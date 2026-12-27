@@ -949,13 +949,22 @@ export type SharedPhotoRefusal =
   | "noConsent"
   | "sideTaken";
 
-/** Whether this owner said yes to sharing (`stockPhotoConsent`). */
-export async function ownerSharesPhotos(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
+/**
+ * Whether this owner said yes to sharing (`stockPhotoConsent`). With
+ * `offeredAt`, also that the yes is no newer than the offer: one made before
+ * sharing was turned off stays dead once it is turned on again.
+ */
+export async function ownerSharesPhotos(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  offeredAt?: number,
+): Promise<boolean> {
   const profile = await ctx.db
     .query("userProfiles")
     .withIndex("by_user", (q) => q.eq("userId", ownerId))
     .first();
-  return profile?.stockPhotoConsent?.allowed === true;
+  const consent = profile?.stockPhotoConsent;
+  return consent?.allowed === true && (offeredAt === undefined || consent.at <= offeredAt);
 }
 
 /** Landed edits one offer is followed through, at most. */
@@ -964,8 +973,9 @@ const MAX_FOLLOWED_EDITS = 20;
 /**
  * The photo an offer of `photoId` is for now: itself while live, else the
  * copy's live photo that is that one turned or cropped (each edit points at the
- * row it replaced, `replacesPhotoId`). Null when it is gone, or another upload
- * took its place. An edit still rendering has replaced nothing yet.
+ * row it replaced, `replacesPhotoId`), or, for an edit since undone, the photo
+ * the Undo restored (or a later edit of that). Null when it is gone, or another
+ * upload took its place. An edit still rendering has replaced nothing yet.
  */
 export async function currentCopyPhoto(
   ctx: Pick<QueryCtx, "db">,
@@ -975,19 +985,37 @@ export async function currentCopyPhoto(
   if (!offered) return null;
   if (offered.status === "live") return offered;
   if (offered.status !== "replaced") return null;
+  // An edit since undone stands for the photo its Undo restored.
+  let meant = offered;
+  for (let step = 0; meant.undoneToPhotoId && step < MAX_FOLLOWED_EDITS; step++) {
+    const restored = await ctx.db.get(meant.undoneToPhotoId);
+    if (!restored) break;
+    if (restored.status === "live") return restored;
+    meant = restored;
+  }
   const live = await ctx.db
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", offered.copyId).eq("status", "live"))
     .take(2);
   // Both sides: a front/back swap before the edit moved the picture.
   for (const photo of live) {
-    let before = photo.replacesPhotoId;
-    for (let step = 0; before && step < MAX_FOLLOWED_EDITS; step++) {
-      if (before === offered._id) return photo;
-      before = (await ctx.db.get(before))?.replacesPhotoId;
-    }
+    if ((await editedFrom(ctx, photo)).includes(meant._id)) return photo;
   }
   return null;
+}
+
+/** The rows this photo was edited from, newest first. A swept one ends the chain. */
+export async function editedFrom(
+  ctx: Pick<QueryCtx, "db">,
+  photo: Pick<Doc<"collectionCopyPhotos">, "replacesPhotoId">,
+): Promise<Array<Id<"collectionCopyPhotos">>> {
+  const ids: Array<Id<"collectionCopyPhotos">> = [];
+  let before = photo.replacesPhotoId;
+  while (before && ids.length < MAX_FOLLOWED_EDITS) {
+    ids.push(before);
+    before = (await ctx.db.get(before))?.replacesPhotoId;
+  }
+  return ids;
 }
 
 /** Whether a stock photo made from this copy photo is waiting, or being made. */
@@ -1016,11 +1044,16 @@ type SharedPhotoOffer =
  *   - the copy photo is gone, replaced by another upload, or rejected;
  *   - the card is gone, or the copy is on another card or graded;
  *   - the copy is gone, unless `soldToo`;
- *   - the owner's consent is not yes.
+ *   - the owner's consent is not yes, or was given after `offeredAt`.
  */
 async function standingSharedPhoto(
   ctx: Pick<QueryCtx, "db">,
-  args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; soldToo: boolean },
+  args: {
+    copyPhotoId: Id<"collectionCopyPhotos"> | undefined;
+    cardId: Id<"cardChecklist">;
+    soldToo: boolean;
+    offeredAt?: number;
+  },
 ): Promise<SharedPhotoOffer> {
   const photo = args.copyPhotoId ? await currentCopyPhoto(ctx, args.copyPhotoId) : null;
   if (!photo) return { refused: "photoGone" };
@@ -1034,7 +1067,7 @@ async function standingSharedPhoto(
   } else if (!args.soldToo) {
     return { refused: "copyGone" };
   }
-  if (!(await ownerSharesPhotos(ctx, photo.ownerId))) return { refused: "noConsent" };
+  if (!(await ownerSharesPhotos(ctx, photo.ownerId, args.offeredAt))) return { refused: "noConsent" };
   return { refused: null, photo, card };
 }
 
@@ -1045,7 +1078,12 @@ async function standingSharedPhoto(
  */
 export async function offerableSharedPhoto(
   ctx: Pick<QueryCtx, "db">,
-  args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; source: SharedPhotoSource },
+  args: {
+    copyPhotoId: Id<"collectionCopyPhotos"> | undefined;
+    cardId: Id<"cardChecklist">;
+    source: SharedPhotoSource;
+    offeredAt?: number;
+  },
 ): Promise<SharedPhotoOffer> {
   const offer = await standingSharedPhoto(ctx, { ...args, soldToo: args.source === "ownerLoad" });
   if (offer.refused !== null) return offer;
@@ -1059,7 +1097,8 @@ export async function offerableSharedPhoto(
  * once (still to be reviewed), else waiting for an admin. Nothing is written
  * until the render starts, and whether the photo may be used is checked there
  * and again at commit. Render tickets and hourly caps do not apply. Whether to
- * offer at all, and any daily cap, is the caller's.
+ * offer at all, and any daily cap, is the caller's. `offeredAt` is when it was
+ * first offered, which a later yes does not revive (`ownerSharesPhotos`).
  */
 export async function offerSharedPhoto(
   ctx: MutationCtx,
@@ -1068,6 +1107,7 @@ export async function offerSharedPhoto(
     cardId: Id<"cardChecklist">;
     source: SharedPhotoSource;
     goesLive: boolean;
+    offeredAt: number;
   },
 ): Promise<void> {
   await stockPhotoPool.enqueueAction(ctx, internal.photoEdits.renderSharedPhoto, {
@@ -1075,6 +1115,7 @@ export async function offerSharedPhoto(
     cardId: args.cardId,
     source: args.source,
     goesLive: args.goesLive,
+    offeredAt: args.offeredAt,
   });
 }
 
@@ -1088,6 +1129,7 @@ export const beginSharedRender = internalMutation({
     copyPhotoId: v.id("collectionCopyPhotos"),
     cardId: v.id("cardChecklist"),
     source: sharedPhotoSourceValidator,
+    offeredAt: v.number(),
   },
   returns: v.union(
     v.null(),
@@ -1139,8 +1181,14 @@ async function commitSharedRender(
   source: SharedPhotoSource,
   files: Pick<Row, "contentType" | "imageBytes" | "thumbBytes" | "width" | "height">,
   goesLive: boolean,
+  offeredAt: number | undefined,
 ): Promise<boolean> {
-  const offer = await offerableSharedPhoto(ctx, { copyPhotoId: row.copyPhotoId, cardId: row.cardId, source });
+  const offer = await offerableSharedPhoto(ctx, {
+    copyPhotoId: row.copyPhotoId,
+    cardId: row.cardId,
+    source,
+    offeredAt,
+  });
   if (offer.refused !== null) {
     await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
     return false;
@@ -1149,7 +1197,13 @@ async function commitSharedRender(
   // so they go and the new one takes its place in the queue.
   if (offer.photo._id !== row.copyPhotoId) {
     await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
-    await offerSharedPhoto(ctx, { copyPhotoId: offer.photo._id, cardId: row.cardId, source, goesLive });
+    await offerSharedPhoto(ctx, {
+      copyPhotoId: offer.photo._id,
+      cardId: row.cardId,
+      source,
+      goesLive,
+      offeredAt: offeredAt ?? row._creationTime,
+    });
     return false;
   }
   const now = Date.now();
@@ -1186,6 +1240,8 @@ export const commitRender = internalMutation({
     ticketId: v.optional(v.id("photoEditTickets")),
     /** NEO-976, a shared photo: live at once. Absent: it waits for an admin. */
     goesLive: v.optional(v.boolean()),
+    /** NEO-976, a shared photo: when it was offered (`ownerSharesPhotos`). */
+    offeredAt: v.optional(v.number()),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
@@ -1199,7 +1255,9 @@ export const commitRender = internalMutation({
       width: args.width,
       height: args.height,
     };
-    if (isSharedSource(row.source)) return await commitSharedRender(ctx, row, row.source, files, args.goesLive === true);
+    if (isSharedSource(row.source)) {
+      return await commitSharedRender(ctx, row, row.source, files, args.goesLive === true, args.offeredAt);
+    }
     if (row.source !== "suggestion" && row.source !== "cardRequest") return false;
     if (!(await ctx.db.get(row.cardId))) {
       await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);

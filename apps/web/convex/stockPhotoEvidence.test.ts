@@ -62,7 +62,7 @@ async function made(
   cardId: Id<"cardChecklist">,
   { goesLive = true, source = "scan" as "scan" | "handPhoto" | "ownerLoad" } = {},
 ): Promise<Stock> {
-  const started = (await w.t.mutation(internal.catalogPhotos.beginSharedRender, { copyPhotoId, cardId, source }))!;
+  const started = (await w.t.mutation(internal.catalogPhotos.beginSharedRender, { copyPhotoId, cardId, source, offeredAt: Date.now() }))!;
   await w.t.mutation(internal.catalogPhotos.commitRender, {
     photoId: started.photoId,
     contentType: "image/jpeg",
