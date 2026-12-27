@@ -358,3 +358,4 @@
 - [Wide-pick Add cards](patterns_wide_pick_add_cards_specs.md) — NEO-939 recorded answers, name-order upload, link the player, second-tab read-back, plants
 - [NEO-941 checklist pieces](patterns_neo941_checklist_pieces_spec_and_plants.md) — refusal texts, set_setup counts; --expect from the first assertion a plant reaches
 - [Take-down warning specs](patterns_take_down_warning_specs.md) — NEO-973 settle a No before a reload; silent-save plant; stale Vite plant; in-person sale; "No league" target card, binder copy by Take off sale; BSC borrowed photo by "1 updated"
+- [Stuck listing specs](patterns_stuck_listing_specs.md) — NEO-982 refused take-downs: DELETE names no card, end() hits the fault, keep the refusal for the next Sync, app-only plants

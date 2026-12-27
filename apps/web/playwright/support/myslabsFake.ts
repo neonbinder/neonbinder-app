@@ -71,9 +71,10 @@ export const myslabsFault = {
   /**
    * Answer MySlabs' recorded 400 grade refusal (NEO-770, `myslabsRefusal`,
    * services/fake-bsc/CONTRACT.md "Fake MySlabs"). It answers a slab's POST
-   * (MYSLABS_PATH.slabs) or PUT (MYSLABS_PATH.slab). `cardId` is the Convex card
+   * (MYSLABS_PATH.slabs), PUT or DELETE (MYSLABS_PATH.slab). `cardId` is the Convex card
    * id NB sends as `external_id`, so the refusal lands on that one card; leave it
-   * out and every matching write is refused.
+   * out and every matching write is refused. A DELETE has no body to name its card,
+   * so a rule with a `cardId` never matches one (NEO-982): leave it out there.
    */
   refusal: (
     pathTemplate: string,

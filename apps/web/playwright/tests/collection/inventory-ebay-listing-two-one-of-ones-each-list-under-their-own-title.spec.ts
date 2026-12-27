@@ -1,7 +1,8 @@
 // NEO-979 (R1): two raw copies of a print-run-1 card list on eBay as two listings, each under its own
 // title and at its own price, once the collector gives one of them a Title add-on; until then one copy
 // lists and the other is held back. NEO-973: a copy that loses its only photo comes down alone, after a
-// warning, and never borrows the other's. A sale takes exactly the copy that sold.
+// warning, and never borrows the other's. NEO-982: when eBay refuses to take that listing down, the seller
+// is told on the dashboard and on the card, and says when it is fixed. A sale takes exactly the copy that sold.
 //
 // The flow, as the user lives it, on the stand-in eBay (NEO-555: the worker's own fake seller):
 //   0. Profile -> Credentials -> eBay: wired to the stand-in, not connected. A deployment with no eBay
@@ -20,7 +21,13 @@
 //   4b. NEO-973, both listings live. "Remove front" on the second copy's only photo asks "Take this off
 //      eBay?": eBay needs a photo and this leaves none, though the other copy of the same card, in the same
 //      condition and the same box, has one. The keyboard is on Cancel, and Cancel changes nothing: the photo
-//      stays, and asking again gets the same warning. "Yes, take it down", Sync: "1 listed", and eBay has
+//      stays, and asking again gets the same warning. "Yes, take it down", and (NEO-982) eBay refuses the
+//      take-down with a 400: the set reads "2 listed, 1 error" (both are still up), and the dashboard's Needs
+//      a Look says the card is still up on eBay and could sell twice. Its link opens the card's panel on the
+//      same words, eBay's own reason, "Open on eBay" to the listing, and "I fixed it on eBay", which clears
+//      the panel and the dashboard. The next Sync, with eBay still refusing, sends no take-down for it: "1
+//      listed", no error, nothing stuck. (The fake has no way to end a listing by hand, so on the fake the
+//      offer stays live; NB takes the seller's word, and going up again reuses it.) NB then holds
 //      exactly one live listing of the card. It is the first copy's: removing ITS photo still asks (Cancel),
 //      which it does only for a copy whose own listing is up. The second copy waits for a photo of its own
 //      (it has not borrowed the first's): the dashboard's tile opens it, not the card's first boxed copy, on
@@ -48,7 +55,8 @@
 // add-on that does not free the copy, a sale taking the other copy or ending its listing, a listing sent at
 // the other copy's price or at the $1 common price; a last photo removed with no warning, or saved on Cancel;
 // a copy with no photo kept up on its twin's; the wrong listing taken down, or both; the photo tile opening
-// the card's first copy when it is the second that waits.
+// the card's first copy when it is the second that waits; a refused take-down that says nothing on the
+// dashboard or the card, or keeps saying it once the seller has fixed it.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -83,6 +91,7 @@ import {
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
 import { expectDashboardLoaded } from "../../support/dashboard";
+import { EBAY_PATH, ebayFault } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, escapeRe } from "../../support/set-builder";
 import {
@@ -106,6 +115,7 @@ import {
   sharedTitleOnDashboard,
   titleAddOn,
 } from "./one-of-one-copies";
+import { expectNotStuck, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
 
 const EBAY = "eBay";
 const SPORT = "Baseball";
@@ -124,6 +134,9 @@ const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when i
 const COMMON_PRICE = "1.00";
 const COPY_A: CopyInput = { photo: PHOTO_A, price: "11", note: NOTE_A };
 const COPY_B: CopyInput = { photo: PHOTO_B, price: "14", note: NOTE_B };
+/** NEO-982: the refusal eBay answers a take-down with, and its own words for it (the fake's text for 25002). */
+const REFUSED_ID = 25002;
+const REFUSED_WORDS = "A user error has occurred.";
 /** The second copy's Acquired date: long before the first copy's (today). */
 const LONG_AGO = "2001-05-05";
 
@@ -133,8 +146,10 @@ const written: { connected?: boolean; disconnected?: boolean; title?: string } =
 // Pass or fail, the account ends with eBay NOT connected: on a failure the disconnect takes down anything
 // already up. The box, its copies and the common price are left as they stood: the set is this attempt's
 // own, so nothing reads them again (in CI the failure reset clears the account's rows too).
-test.afterEach(async ({ context }) => {
+test.afterEach(async ({ context, ebayFake }) => {
   if (!written.connected || written.disconnected) return;
+  // Before Disconnect, which takes the listings down: still refused, they would stay up.
+  await ebayFake.setFaults([]);
   const clean = await context.newPage();
   try {
     // Disconnect waits out a run under way, so the run ends first.
@@ -374,6 +389,8 @@ test(
     await photos.removeFront.click();
     await expect(warning.dialog).toBeVisible();
     await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
+    // NEO-982: eBay will refuse the take-down. Set before the yes, so no drain (the press's or the poll's) gets in first.
+    await ebayFake.setFaults([ebayFault.error(EBAY_PATH.withdraw, 400, [REFUSED_ID])]);
     await warning.yes.click();
     await expect(warning.dialog).toBeHidden();
     await expect(photos.said).toHaveText("Front photo removed.");
@@ -381,9 +398,25 @@ test(
     await expect(photos.front).toHaveCount(0);
     await panel.close();
 
+    // Refused, so both are still up, and the set says so.
+    const refused = await pressSyncAndFollow(checklist);
+    await expect(refused.line).toHaveText(new RegExp(`^${EBAY}2 listed, 1 error(?!s)`));
+    const stuck: StuckListingFacts = {
+      platform: EBAY,
+      title: SHARED_TITLE,
+      reason: REFUSED_WORDS,
+      url: /^https:\/\/www\.(sandbox\.)?ebay\.com\/itm\/\d+$/,
+      cardId,
+    };
+    await fixStuckListing(page, panel, stuck, { wholePage: false });
+
+    // eBay still refuses take-downs: a listing marked fixed is not sent one, so nothing comes back.
+    checklist = await openChecklist();
     const onlyA = await pressSyncAndFollow(checklist);
     await expect(onlyA.listed(1)).toBeVisible();
-    // Exactly one live listing of the card on eBay (the read refuses none, or two)...
+    await expectNotStuck(page, stuck);
+    await ebayFake.setFaults([]);
+    // Exactly one live listing of the card in NB's books (the read refuses none, or two)...
     expect((await ebayFake.item(NUM)).packageType, "one copy's listing is still up on eBay").not.toBeNull();
     // ...and it is the first copy's: removing its photo asks first, as only a listed copy's does.
     checklist = await openChecklist();
