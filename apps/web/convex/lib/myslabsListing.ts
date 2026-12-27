@@ -19,6 +19,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { keeperOfCardListing, stackedDetailOf } from "./distinctCopies";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { hasListingCondition } from "./listingReadiness";
@@ -194,8 +195,68 @@ export interface MyslabsListingCopy extends AgedCopy {
   condition?: NbCondition;
   minPriceCents?: number;
   hasPhotos: boolean;
-  /** One of a kind: it neither lends nor borrows a photo (`listingPhotoLender`). */
+  /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), so its own slab. */
+  distinct?: boolean;
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne?: boolean;
   serialNumber?: string;
+  listingLabel?: string;
+}
+
+/** What `assignMyslabsKeys` reads of a link row. */
+export interface MyslabsKeyLink {
+  status: string;
+  /** The distinct copy the slab belongs to, once NB has said so. */
+  copyId: string | null;
+}
+
+/**
+ * NEO-979 — hands each card's existing raw slab (`R-<A..E>`, one for every copy
+ * until this ticket) on (`keeperOfCardListing`): its owner copy takes that key,
+ * and ordinary copies it no longer stands for take `R-<A..E>-S`. A slab sold and
+ * waiting for payment, or half made, is handed on too. Changes the targets in place.
+ */
+export function assignMyslabsKeys(input: {
+  skuOwnerPart: string;
+  targets: MyslabsTarget[];
+  linkOf: (sku: string) => MyslabsKeyLink | null;
+  copies: readonly MyslabsListingCopy[];
+}): void {
+  const copyById = new Map(input.copies.map((c) => [c.copyId as string, c]));
+  const byKey = new Map<string, { cardId: Id<"cardChecklist">; cardKey: string; targets: MyslabsTarget[] }>();
+  for (const t of input.targets) {
+    const cardKey = t.target.kind === "raw" ? myslabsListingKey(t.target) : null;
+    if (cardKey === null) continue;
+    const group = byKey.get(`${t.cardId}|${cardKey}`);
+    if (group) group.targets.push(t);
+    else byKey.set(`${t.cardId}|${cardKey}`, { cardId: t.cardId, cardKey, targets: [t] });
+  }
+  const isOut = (link: MyslabsKeyLink | null): boolean =>
+    link !== null && (link.status === "live" || link.status === "pending" || link.status === "posting");
+  const rekey = (t: MyslabsTarget, listingKey: string) => {
+    const sku = buildMyslabsSku(input.skuOwnerPart, t.cardId, listingKey);
+    if (sku === null) return;
+    t.listingKey = listingKey;
+    t.sku = sku;
+  };
+  for (const { cardId, cardKey, targets } of byKey.values()) {
+    const cardSku = buildMyslabsSku(input.skuOwnerPart, cardId, cardKey);
+    const link = cardSku === null ? null : input.linkOf(cardSku);
+    if (link === null) continue;
+    const shared = targets.find((t) => t.copy === undefined);
+    const own = targets.filter((t) => t.copy !== undefined);
+    const keeper = keeperOfCardListing({
+      ownerCopyId: link.copyId,
+      out: isOut(link),
+      hasShared: shared !== undefined,
+      // A photo of their own: one borrowed from a lender (NEO-973) keeps no slab for them.
+      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null && copyById.get(shared.photoCopyId)?.homeIsBox !== false,
+      distinct: own.filter((t) => !isOut(input.linkOf(t.sku))).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
+    });
+    if (shared && keeper.sharedMoves) rekey(shared, `${cardKey}-S`);
+    const heir = own.find((t) => t.copy?.copyId === keeper.copyId);
+    if (heir) rekey(heir, cardKey);
+  }
 }
 
 /**
@@ -225,6 +286,8 @@ export interface MyslabsTarget {
    * NEO-973); else null.
    */
   photoCopyId: Id<"collectionCopies"> | null;
+  /** NEO-979: the one distinct copy this slab is for, and what its title adds. Absent on a shared one. */
+  copy?: { copyId: Id<"collectionCopies">; serialNumber?: string; listingLabel?: string };
   held?: MyslabsTargetHold;
 }
 
@@ -244,6 +307,7 @@ export type MyslabsHoldReason =
   | "graderNotTaken"
   | "missingAspect"
   | "titleTooLong"
+  | "sharedTitle"
   | "rejected"
   | "mayBeListed";
 
@@ -254,6 +318,8 @@ export interface MyslabsHold {
   detail?: string;
   /** The key held back, when one is known. */
   listingKey?: string;
+  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  copyId?: Id<"collectionCopies">;
 }
 
 /**
@@ -264,7 +330,7 @@ export interface MyslabsHold {
  * minimum (`belowMinimum`, counted once per card), or no photo (`noPhoto`).
  * NEO-973: a raw group with none borrows from a raw copy of the card outside
  * the listed boxes in the exact condition of one of its boxed copies; a slab
- * never borrows.
+ * never borrows, nor does a distinct copy (NEO-979), whose key is its own.
  * Held targets come back too (`targets`), so the drain can tell them from a
  * count at zero (a held `posting` slab waits); `ready` is what may be sent. A
  * `noPrice` target produces no entry in `holds`: it is NB's decision not to
@@ -328,7 +394,9 @@ export function foldMyslabsTargets(input: {
       }
       target = { kind: "raw", condition: myslabsConditionOf(copy.condition) };
     }
-    const listingKey = myslabsListingKey(target);
+    const cardKey = myslabsListingKey(target);
+    // NEO-979: a distinct copy's key names the copy, so it is a group of one.
+    const listingKey = cardKey !== null && copy.distinct ? `${cardKey}-${copy.copyId}` : cardKey;
     const sku = listingKey === null ? null : buildMyslabsSku(input.skuOwnerPart, copy.cardId, listingKey);
     if (listingKey === null || sku === null) {
       hold({ cardId: copy.cardId, reason: "noCondition" });
@@ -353,6 +421,14 @@ export function foldMyslabsTargets(input: {
     }
     const photoCopyId = pickPhotoCopy(sorted, lenders.get(`${cardId}|${listingKey}`));
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
+    if (sorted[0].distinct) {
+      const { copyId, serialNumber, listingLabel } = sorted[0];
+      t.copy = {
+        copyId,
+        ...(serialNumber !== undefined ? { serialNumber } : {}),
+        ...(listingLabel !== undefined ? { listingLabel } : {}),
+      };
+    }
     if (price === null) {
       // NB's own decision not to list a common (MySlabs never takes the common
       // price): the target is held, so the drain takes a live slab down
@@ -364,6 +440,11 @@ export function foldMyslabsTargets(input: {
     } else if (photoCopyId === null) {
       t.held = "noPhoto";
       hold({ cardId, reason: "noPhoto", listingKey });
+    }
+    // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped. Said only
+    // of a slab that would otherwise go up (NEO-762: NB's own decisions not to list are never per card).
+    if (t.copy && t.held === undefined && count > 1) {
+      hold({ cardId, reason: "sharedTitle", detail: stackedDetailOf(sorted[0]), listingKey, copyId: t.copy.copyId });
     }
     targets.push(t);
   }

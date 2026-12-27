@@ -76,12 +76,17 @@ import {
   myslabsSkuOwnerPart,
   myslabsCategoryOf,
   myslabsContentHash,
+  assignMyslabsKeys,
+  myslabsListingKey,
+  MYSLABS_TITLE_MAX,
   myslabsListingText,
   myslabsYearOf,
   type MyslabsHold,
   type MyslabsListingTarget,
   type MyslabsTarget,
 } from "./lib/myslabsListing";
+import { compareCopiesOldestFirst } from "./lib/listingCopyOrder";
+import { copyListingTitles } from "./lib/copyListingTitle";
 import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
@@ -102,7 +107,9 @@ import {
 /** Cards one facts / links / photos read covers. */
 const READ_CHUNK = 50;
 /** Link rows one card may have (a graded copy each, plus the raw conditions). */
-const LINKS_PER_CARD = 100;
+const LINKS_PER_CARD = 500;
+/** Cards one links read covers: every card full is 8,000 rows, under the 8,192 a query may return. */
+const LINK_CARD_CHUNK = 16;
 const MAX_DETAIL = 160;
 /** Links read to find a live one with a slab id, or a posting one (`ownerHasLiveOrPostingMyslabsSlab`). */
 const LIVE_SLAB_PROBE = 20;
@@ -182,11 +189,13 @@ const statusValidator = v.union(
 );
 
 const linkOutValidator = v.object({
+  linkId: v.id("myslabsListingLinks"),
   cardId: v.id("cardChecklist"),
   listingKey: v.string(),
   target: myslabsListingTargetValidator,
   sku: v.string(),
   slabId: v.union(v.string(), v.null()),
+  copyId: v.union(v.id("collectionCopies"), v.null()),
   status: statusValidator,
   pushed: v.union(pushedValidator, v.null()),
 });
@@ -198,18 +207,20 @@ export const myslabsLinksForCards = internalQuery({
   returns: v.array(linkOutValidator),
   handler: async (ctx, args) => {
     const out: LinkOut[] = [];
-    for (const cardId of args.cardIds.slice(0, READ_CHUNK)) {
+    for (const cardId of args.cardIds.slice(0, LINK_CARD_CHUNK)) {
       const rows = await ctx.db
         .query("myslabsListingLinks")
         .withIndex("by_owner_card_key", (q) => q.eq("ownerId", args.ownerId).eq("cardId", cardId))
         .take(LINKS_PER_CARD);
       for (const row of rows) {
         out.push({
+          linkId: row._id,
           cardId: row.cardId,
           listingKey: row.listingKey,
           target: row.target,
           sku: row.sku,
           slabId: row.slabId ?? null,
+          copyId: row.copyId ?? null,
           status: row.status,
           pushed: row.pushed ?? null,
         });
@@ -246,12 +257,37 @@ export const ownerHasLiveOrPostingMyslabsSlab = internalQuery({
 
 // ── Writes ─────────────────────────────────────────────────────────────────
 
+/**
+ * NEO-979 — says which copy each slab is for, once. It writes `copyId` and
+ * nothing else: the run's read of status and times may be behind.
+ */
+export const claimMyslabsLinkCopies = internalMutation({
+  args: {
+    ownerId: v.string(),
+    claims: v.array(v.object({ linkId: v.id("myslabsListingLinks"), copyId: v.id("collectionCopies") })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    for (const claim of args.claims.slice(0, 200)) {
+      const row = await ctx.db.get(claim.linkId);
+      if (row && row.ownerId === args.ownerId && row.copyId === undefined) {
+        await ctx.db.patch(row._id, { copyId: claim.copyId });
+      }
+    }
+    return null;
+  },
+});
+
 const linkWriteValidator = v.object({
   cardId: v.id("cardChecklist"),
   listingKey: v.string(),
   target: myslabsListingTargetValidator,
   sku: v.string(),
   status: statusValidator,
+  /** NEO-979: the distinct copy the slab is for; set once, never cleared. */
+  copyId: v.optional(v.id("collectionCopies")),
+  /** NEO-979: the copy whose photos this POST or PUT sends. Absent keeps the stored value. */
+  photoCopyId: v.optional(v.id("collectionCopies")),
   /** The id MySlabs gave the slab. Absent keeps the stored one, except on `posting` (see below). */
   slabId: v.optional(v.string()),
   /** What NB just sent. Absent keeps the stored value. */
@@ -300,6 +336,8 @@ export const recordMyslabsLinks = internalMutation({
       const fields = {
         sku: link.sku,
         status: link.status,
+        ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
+        ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
         ...remembered,
         ...(link.status === "posting" ? { slabId: undefined } : link.slabId !== undefined ? { slabId: link.slabId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
@@ -316,6 +354,8 @@ export const recordMyslabsLinks = internalMutation({
           target: link.target,
           sku: link.sku,
           status: link.status,
+          ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
+          ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
           ...(link.slabId !== undefined && link.status !== "posting" ? { slabId: link.slabId } : {}),
           ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
           lastPushedAt: now,
@@ -642,10 +682,10 @@ async function withdrawLiveForCards(
   cardIds: ReadonlyArray<Id<"cardChecklist">>,
 ): Promise<{ kind: "done" | "off"; failedCards: string[] } | { kind: "stop"; failure: MyslabsFailure; failedCards: string[] }> {
   const live: LinkOut[] = [];
-  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+  for (let i = 0; i < cardIds.length; i += LINK_CARD_CHUNK) {
     const page = await ctx.runQuery(internal.listingDrainMyslabs.myslabsLinksForCards, {
       ownerId: args.ownerId,
-      cardIds: cardIds.slice(i, i + READ_CHUNK),
+      cardIds: cardIds.slice(i, i + LINK_CARD_CHUNK),
     });
     for (const link of page) if (link.status === "live" && link.slabId) live.push(link);
   }
@@ -795,6 +835,8 @@ async function syncMyslabsVariant(
     }
   }
   const skuOwnerPart = await myslabsSkuOwnerPart(ownerId);
+  // Oldest first, so of two distinct copies with one title the older keeps it (NEO-979).
+  copies.sort((a, b) => compareCopiesOldestFirst(a, b));
   const fold = foldMyslabsTargets({
     skuOwnerPart,
     copies,
@@ -824,13 +866,15 @@ async function syncMyslabsVariant(
   }
   const cardIds = [...inPlay] as Array<Id<"cardChecklist">>;
   const links = new Map<string, LinkOut>();
-  for (let i = 0; i < cardIds.length; i += READ_CHUNK) {
+  for (let i = 0; i < cardIds.length; i += LINK_CARD_CHUNK) {
     const page = await ctx.runQuery(internal.listingDrainMyslabs.myslabsLinksForCards, {
       ownerId,
-      cardIds: cardIds.slice(i, i + READ_CHUNK),
+      cardIds: cardIds.slice(i, i + LINK_CARD_CHUNK),
     });
     for (const link of page) links.set(link.sku, link);
   }
+  // NEO-979: a slab that stood for the card now belongs to one distinct copy.
+  assignMyslabsKeys({ skuOwnerPart, targets: fold.targets, linkOf: (sku) => links.get(sku) ?? null, copies });
 
   const problems: StoredProblem[] = [];
   const addHold = (h: MyslabsHold) => {
@@ -838,6 +882,7 @@ async function syncMyslabsVariant(
       cardId: h.cardId,
       reason: h.reason,
       ...(h.detail ? { detail: h.detail.slice(0, MAX_DETAIL) } : {}),
+      ...(h.copyId ? { copyId: h.copyId } : {}),
     });
   };
   for (const h of fold.holds) addHold(h);
@@ -872,6 +917,28 @@ async function syncMyslabsVariant(
     }
   }
 
+  // NEO-979: each distinct copy's own title, no two the same. A live slab that
+  // is held back this run is still up under its title; one coming down
+  // (NEO-973) frees it.
+  const withdrawing = new Set(toWithdraw.map((l) => l.sku));
+  const isLive = (t: MyslabsTarget) => links.get(t.sku)?.status === "live" && !withdrawing.has(t.sku);
+  const { titles, shared: sharedTitle } = copyListingTitles({
+    targets: fold.targets.filter((t) => isLive(t) || fold.ready.includes(t)),
+    scope: fold.targets,
+    isLive,
+    cardOf: (cardId) => facts.get(cardId),
+    max: MYSLABS_TITLE_MAX,
+  });
+  // A slab just handed to a copy is recorded as that copy's before anything is
+  // sent, so a sale on it takes that copy whatever happens next.
+  const claims = fold.targets.flatMap((t) => {
+    const link = links.get(t.sku);
+    return t.copy && link && link.copyId === null ? [{ linkId: link.linkId, copyId: t.copy.copyId }] : [];
+  });
+  for (let i = 0; i < claims.length; i += 200) {
+    await ctx.runMutation(internal.listingDrainMyslabs.claimMyslabsLinkCopies, { ownerId, claims: claims.slice(i, i + 200) });
+  }
+
   // Plan each listing.
   const plans: Plan[] = [];
   for (const t of fold.ready) {
@@ -890,7 +957,12 @@ async function syncMyslabsVariant(
       addHold({ cardId: t.cardId, reason: "missingAspect", listingKey: t.listingKey, detail: "Year" });
       continue;
     }
-    const said = myslabsListingText(f, t.target.kind === "graded" ? { grader: t.target.grader, grade: t.target.grade } : undefined);
+    if (sharedTitle.has(t.sku)) {
+      addHold({ cardId: t.cardId, reason: "sharedTitle", listingKey: t.listingKey, copyId: t.copy?.copyId });
+      continue;
+    }
+    const text = t.copy ? { ...f, listingTitle: titles.get(t.sku) ?? f.listingTitle } : f;
+    const said = myslabsListingText(text, t.target.kind === "graded" ? { grader: t.target.grader, grade: t.target.grade } : undefined);
     if (!said.ok) {
       // Never cut a title to fit (a cut would chop the print run): NB's own hold.
       console.log(
@@ -1054,19 +1126,37 @@ async function syncMyslabsVariant(
     listingKey: plan.listingKey,
     target: plan.slabTarget,
     sku: plan.target.sku,
+    ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
+    ...sentPhotosOf(plan),
     status: "live",
     slabId,
     pushed: plan.pushed,
   });
+  /** NEO-979: whose photos the plan's body carries, as the link records it. */
+  const sentPhotosOf = (plan: Plan) =>
+    plan.target.photoCopyId === null ? {} : { photoCopyId: plan.target.photoCopyId };
 
   const puts = plans.filter((p) => p.action === "put");
   const posts = plans.filter((p) => p.action === "post");
+  // NEO-979: a card slab no copy owns, due to come down where a copy now lists
+  // by itself, comes down before anything is posted: the two must never be up
+  // together.
+  const distinctKeys = new Set(
+    fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${myslabsListingKey(t.target)}`] : [])),
+  );
+  const withdrawFirst = toWithdraw.filter(
+    (l) => l.status === "live" && l.copyId === null && distinctKeys.has(`${l.cardId}|${l.listingKey}`),
+  );
+  const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
+  /** Card keys whose slab is still up: their new copy slabs wait for the next run. */
+  const stillUpKeys = new Set<string>();
+
   ledger.add(
     (
       [
-        ["offers", puts.length > 0],
+        ["offers", puts.length > 0 || withdrawFirst.length > 0],
         ["publish", posts.length > 0],
-        ["withdraw", toWithdraw.length > 0],
+        ["withdraw", withdrawLast.length > 0],
       ] as Array<[MyslabsStep, boolean]>
     )
       .filter(([, wanted]) => wanted)
@@ -1108,9 +1198,101 @@ async function syncMyslabsVariant(
     return null;
   };
 
+  /**
+   * NEO-973: the card read again right before a slab the plan still had a
+   * target for (held for price, minimum or photo) comes down, its keys handed
+   * out as the next run would (the same links, with the copies claimed above).
+   * A photo or price added since the plan leaves it up.
+   */
+  const listableAgain = async (link: LinkOut): Promise<boolean> => {
+    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+      ownerId,
+      setId: input.setId,
+      variantId,
+      cardIds: [link.cardId],
+    });
+    const latest = await ctx.runQuery(internal.listingDrainMyslabs.myslabsVariantInput, { ownerId, variantId });
+    const again = foldMyslabsTargets({
+      skuOwnerPart,
+      copies: now.copies,
+      minimumCents: latest.kind === "ok" ? latest.settings.minimumCents : settings.minimumCents,
+    });
+    const claimed = new Map(claims.map((c) => [c.linkId, c.copyId]));
+    assignMyslabsKeys({
+      skuOwnerPart,
+      targets: again.targets,
+      linkOf: (sku) => {
+        const found = links.get(sku);
+        return found ? { ...found, copyId: found.copyId ?? claimed.get(found.linkId) ?? null } : null;
+      },
+      copies: now.copies,
+    });
+    return again.ready.some((t) => t.sku === link.sku);
+  };
+
+  /**
+   * Takes one slab down (offers rejected), or looks for the one a crashed POST
+   * may have made when nothing is left to list. `end` stops the variant;
+   * `stillUp`: it is or may be up (MySlabs refused, it sold, the lookup was not
+   * believed, or NB found it can list it after all). A count at 0 is not re-read.
+   */
+  const withdraw = async (link: LinkOut): Promise<{ end: VariantResult } | { stillUp: boolean }> => {
+    if (!(await drainHeld())) {
+      await finish({ kind: "error", error: STOPPED_ERROR }, false);
+      return { end: { kind: "off" } };
+    }
+    let slabId = link.slabId;
+    if (slabId === null) {
+      // A `posting` intent with nothing to list: the slab, if it was made, comes down.
+      const found = await findSlabByExternalId(ctx, session, link.sku, "for-sale", lookupOptions);
+      if (!found.ok) {
+        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+        return { end: await fail(found.failure) };
+      }
+      if (found.value.kind === "unconfirmed") {
+        // An empty list while NB has a live or posting slab is not believed (NEO-819,
+        // vacation mode): the slab may be live, so the link is not ended. It
+        // stays `posting`, held for the collector.
+        addHold({ cardId: link.cardId, reason: "mayBeListed", listingKey: link.listingKey });
+        return { stillUp: true };
+      }
+      if (found.value.kind === "absent") {
+        // The for-sale list was read to its end without the SKU: no slab was made.
+        await write([linkWriteOf(link, "ended")]);
+        return { stillUp: false };
+      }
+      slabId = found.value.slab.id;
+      await write([{ ...linkWriteOf(link, "live"), slabId }]);
+    }
+    // A `posting` slab with a target waits and is never here (`toWithdraw`).
+    if (targetSkus.has(link.sku) && (await listableAgain(link))) return { stillUp: true };
+    const r = await deleteSlab(ctx, session, slabId);
+    if (!r.ok && STOPPING.has(r.failure.kind)) return { end: await fail(r.failure) };
+    if (!r.ok && r.failure.httpStatus === 403) {
+      // Sold or in the payment flow: the sale path's now. Never touched again here.
+      await write([{ ...linkWriteOf(link, "pending"), slabId }]);
+      liveNow.delete(link.sku);
+      return { stillUp: true };
+    }
+    if (!r.ok) {
+      if (isRefusal(r.failure)) {
+        reject(link.cardId, "withdraw", r.failure);
+        // A gone card has no other way back to this slab: keep its row queued.
+        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+        return { stillUp: true };
+      }
+      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+      return { end: await fail(r.failure) };
+    }
+    zeroed += 1;
+    liveNow.delete(link.sku);
+    await write([{ ...linkWriteOf(link, "ended"), slabId }]);
+    return { stillUp: false };
+  };
+
   // 1. Changes to slabs NB already holds: one full PUT each, only when what NB
   //    last sent differs.
-  await step("offers", puts.length > 0);
+  await step("offers", puts.length > 0 || withdrawFirst.length > 0);
   for (const plan of puts) {
     if (!(await drainHeld())) {
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
@@ -1118,6 +1300,12 @@ async function syncMyslabsVariant(
     }
     const stop = await putPlan(plan);
     if (stop) return stop;
+  }
+  for (const link of withdrawFirst) {
+    failingStep = "withdraw";
+    const r = await withdraw(link);
+    if ("end" in r) return r.end;
+    if (r.stillUp) stillUpKeys.add(`${link.cardId}|${link.listingKey}`);
   }
 
   // 2. New slabs: POST behind a written `posting` intent, after a look for the
@@ -1128,7 +1316,17 @@ async function syncMyslabsVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
-    const base = { cardId: plan.target.cardId, listingKey: plan.listingKey, target: plan.slabTarget, sku: plan.target.sku };
+    if (plan.target.copy && stillUpKeys.has(`${plan.target.cardId}|${myslabsListingKey(plan.target.target)}`)) {
+      keepQueued.add(plan.target.cardId);
+      continue;
+    }
+    const base = {
+      cardId: plan.target.cardId,
+      listingKey: plan.listingKey,
+      target: plan.slabTarget,
+      sku: plan.target.sku,
+      ...(plan.target.copy ? { copyId: plan.target.copy.copyId } : {}),
+    };
     if (plan.adoptFirst) {
       const found = await findSlabByExternalId(ctx, session, plan.target.sku, "for-sale", lookupOptions);
       if (!found.ok) {
@@ -1183,11 +1381,11 @@ async function syncMyslabsVariant(
         addHold({ cardId: plan.target.cardId, reason: "mayBeListed", listingKey: plan.listingKey });
         continue;
       }
-      // `absent` from a list NB believes, and not sold: the earlier create made no slab. The `posting` link is
-      // already written, so fall through to the normal POST.
-    } else {
-      await write([{ ...base, status: "posting" }]);
+      // `absent` from a list NB believes, and not sold: the earlier create made no slab, so fall
+      // through to the normal POST.
     }
+    // The intent, with whose photos this POST carries: an adopted slab keeps it.
+    await write([{ ...base, ...sentPhotosOf(plan), status: "posting" }]);
     const r = await createSlab(ctx, session, plan.bodyFor("POST"));
     if (r.ok) {
       await write([landed(plan, r.value.id)]);
@@ -1213,82 +1411,10 @@ async function syncMyslabsVariant(
     return await fail(r.failure);
   }
 
-  /**
-   * NEO-973: the card read again right before a slab the plan still had a
-   * target for (held for price, minimum or photo) comes down, so a photo or
-   * price added since the plan leaves it up. A count at 0 is not re-read.
-   */
-  const listableAgain = async (link: LinkOut): Promise<boolean> => {
-    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
-      ownerId,
-      setId: input.setId,
-      variantId,
-      cardIds: [link.cardId],
-    });
-    const latest = await ctx.runQuery(internal.listingDrainMyslabs.myslabsVariantInput, { ownerId, variantId });
-    const again = foldMyslabsTargets({
-      skuOwnerPart,
-      copies: now.copies,
-      minimumCents: latest.kind === "ok" ? latest.settings.minimumCents : settings.minimumCents,
-    });
-    return again.ready.some((t) => t.sku === link.sku);
-  };
-
-  // 3. Take down live slabs whose count went to 0 or whose card NB can no
-  //    longer list (offers rejected), and look for the slab a crashed POST may
-  //    have made when nothing is left to list.
-  await step("withdraw", toWithdraw.length > 0);
-  for (const link of toWithdraw) {
-    if (!(await drainHeld())) {
-      await finish({ kind: "error", error: STOPPED_ERROR }, false);
-      return { kind: "off" };
-    }
-    let slabId = link.slabId;
-    if (slabId === null) {
-      // A `posting` intent with nothing to list: the slab, if it was made, comes down.
-      const found = await findSlabByExternalId(ctx, session, link.sku, "for-sale", lookupOptions);
-      if (!found.ok) {
-        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-        return await fail(found.failure);
-      }
-      if (found.value.kind === "unconfirmed") {
-        // An empty list while NB has a live or posting slab is not believed (NEO-819,
-        // vacation mode): the slab may be live, so the link is not ended. It
-        // stays `posting`, held for the collector.
-        addHold({ cardId: link.cardId, reason: "mayBeListed", listingKey: link.listingKey });
-        continue;
-      }
-      if (found.value.kind === "absent") {
-        // The for-sale list was read to its end without the SKU: no slab was made.
-        await write([linkWriteOf(link, "ended")]);
-        continue;
-      }
-      slabId = found.value.slab.id;
-      await write([{ ...linkWriteOf(link, "live"), slabId }]);
-    }
-    // A `posting` slab with a target waits and is never here (`toWithdraw`).
-    if (targetSkus.has(link.sku) && (await listableAgain(link))) continue;
-    const r = await deleteSlab(ctx, session, slabId);
-    if (!r.ok && STOPPING.has(r.failure.kind)) return await fail(r.failure);
-    if (!r.ok && r.failure.httpStatus === 403) {
-      // Sold or in the payment flow: the sale path's now. Never touched again here.
-      await write([{ ...linkWriteOf(link, "pending"), slabId }]);
-      liveNow.delete(link.sku);
-      continue;
-    }
-    if (!r.ok) {
-      if (isRefusal(r.failure)) {
-        reject(link.cardId, "withdraw", r.failure);
-        // A gone card has no other way back to this slab: keep its row queued.
-        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-        continue;
-      }
-      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-      return await fail(r.failure);
-    }
-    zeroed += 1;
-    liveNow.delete(link.sku);
-    await write([{ ...linkWriteOf(link, "ended"), slabId }]);
+  await step("withdraw", withdrawLast.length > 0);
+  for (const link of withdrawLast) {
+    const r = await withdraw(link);
+    if ("end" in r) return r.end;
   }
 
   await finish(

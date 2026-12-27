@@ -174,6 +174,7 @@ import {
   type SyncStatus,
   type BigBoxHandle,
 } from "./types";
+import type { CardTitleFacts } from "@/lib/collection/title-add-on";
 import { toSetProblems, toSyncStatus } from "./syncStatus";
 import { useBigBoxWindow, type BigBoxReader } from "../binders/useBigBoxWindow";
 
@@ -535,6 +536,7 @@ export function toCopy(raw: RawCopy, homes?: Homes): Copy {
     acquiredAt: raw.acquiredOn ?? "",
     ...(raw.location ? { location: raw.location } : {}),
     notes: raw.notes ?? "",
+    ...(raw.listingLabel ? { listingLabel: raw.listingLabel } : {}),
   };
 }
 
@@ -611,6 +613,8 @@ function toRawCopy(copy: Copy): RawCopy {
 function toRawDetails(d: CopyDetails, homeId?: string): RawDetails {
   const notes = d.notes.trim();
   const location = d.location?.trim();
+  // One-spaced, as the server stores it, so the optimistic fold compares like with like.
+  const listingLabel = d.listingLabel?.replace(/\s+/g, " ").trim();
   const out: Record<string, unknown> = { quantity: d.quantity };
   if (d.condition) out.condition = d.condition;
   if (d.graded) {
@@ -626,6 +630,7 @@ function toRawDetails(d: CopyDetails, homeId?: string): RawDetails {
   if (d.acquiredAt) out.acquiredOn = d.acquiredAt;
   if (location) out.location = location;
   if (notes) out.notes = notes;
+  if (listingLabel) out.listingLabel = listingLabel;
   if (d.slot !== undefined) out.slot = d.slot;
   if (d.upForTrade) out.upForTrade = true;
   const home = homeId ?? d.homeId;
@@ -645,6 +650,7 @@ function fromRawDetails(raw: RawDetails): CopyDetails {
     acquiredAt: raw.acquiredOn ?? "",
     ...(raw.location ? { location: raw.location } : {}),
     notes: raw.notes ?? "",
+    ...(raw.listingLabel ? { listingLabel: raw.listingLabel } : {}),
     ...(raw.homeId ? { homeId: raw.homeId } : {}),
     ...(raw.slot !== undefined ? { slot: raw.slot } : {}),
     ...(raw.upForTrade ? { upForTrade: true } : {}),
@@ -2072,7 +2078,8 @@ function foldsInto(row: RawCopy, next: RawDetails & { hasPhotos?: boolean }): bo
     row.minPriceCents === next.minPriceCents &&
     row.acquiredOn === next.acquiredOn &&
     row.location === next.location &&
-    row.notes === next.notes
+    row.notes === next.notes &&
+    row.listingLabel === next.listingLabel
   );
 }
 
@@ -2103,6 +2110,7 @@ function isPlainRow(r: RawCopy, defaultCondition: Condition = DEFAULT_CONDITION)
     r.minPriceCents === undefined &&
     r.location === undefined &&
     r.notes === undefined &&
+    r.listingLabel === undefined &&
     r.upForTrade !== true
   );
 }
@@ -3527,6 +3535,19 @@ function useCardListedOnQuery(cardId: CardId | null): CardListedOnView | undefin
   return useQuery(api.cardListedOn.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/** NEO-979 — what one card's copy titles are composed from (`cardListedOn.titleFacts`): two documents, safe to subscribe. */
+function useCopyTitleFactsQuery(cardId: CardId | null): CardTitleFacts | null | undefined {
+  return useQuery(api.cardListedOn.titleFacts, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
+}
+
+/** NEO-979 — the copy a shared title was held on (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
+function useSharedTitleCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined {
+  return useQuery(
+    api.cardListedOn.sharedTitleCopy,
+    cardId ? { cardId: cardId as Id<"cardChecklist">, platform } : "skip",
+  ) as CopyId | null | undefined;
+}
+
 /** NEO-831 — this dealer's sticker caption for one card (`stickerCaptions.forCard`): one card row and one override row, safe to subscribe. */
 function useStickerCaptionQuery(cardId: CardId | null): StickerCaptionView | null | undefined {
   return useQuery(api.stickerCaptions.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
@@ -3642,6 +3663,8 @@ function useConvexListing(): ListingExtension {
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
       useStickerCaption: useStickerCaptionQuery,
+      useCopyTitleFacts: useCopyTitleFactsQuery,
+      useSharedTitleCopy: useSharedTitleCopyQuery,
       setStickerCaption: async (cardId, caption) => {
         try {
           await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });

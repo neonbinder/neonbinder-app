@@ -521,7 +521,8 @@ export function sameLineItem(a: Omit<DemoCopy, "id" | "cardId">, b: Omit<DemoCop
     (a.costBasis ?? null) === (b.costBasis ?? null) &&
     (a.minPrice ?? null) === (b.minPrice ?? null) &&
     (a.location ?? "") === (b.location ?? "") &&
-    a.notes.trim() === b.notes.trim()
+    a.notes.trim() === b.notes.trim() &&
+    (a.listingLabel ?? "") === (b.listingLabel ?? "")
   );
 }
 
@@ -601,6 +602,7 @@ export function isPlainLine(copy: Omit<DemoCopy, "id" | "cardId">): boolean {
     copy.minPrice === undefined &&
     !copy.location?.trim() &&
     !copy.notes.trim() &&
+    !copy.listingLabel?.trim() &&
     !copy.upForTrade
   );
 }

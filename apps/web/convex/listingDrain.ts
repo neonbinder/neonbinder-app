@@ -781,6 +781,8 @@ const storedProblemValidator = v.object({
   platformCardId: v.optional(v.string()),
   reason: listingProblemReasonValidator,
   detail: v.optional(v.string()),
+  /** NEO-979: the copy a `sharedTitle` hold is about. */
+  copyId: v.optional(v.id("collectionCopies")),
 });
 
 const finishOutcomeValidator = v.union(
@@ -1389,12 +1391,39 @@ const copyOutValidator = v.object({
   acquiredOn: v.optional(v.string()),
   creationTime: v.number(),
   hasPhotos: v.boolean(),
-  /** NEO-973: a serial-numbered copy neither lends nor borrows a photo. */
+  /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), never a unit of the card's stock. */
+  distinct: v.optional(v.literal(true)),
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne: v.optional(v.literal(true)),
+  /** NEO-973: a distinct copy neither lends nor borrows a photo (`lib/listingPhotoLender`). */
   serialNumber: v.optional(v.string()),
+  listingLabel: v.optional(v.string()),
   /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
   grading: v.optional(collectionCopyGradingValidator),
 });
 export type CopyOut = typeof copyOutValidator.type;
+
+/**
+ * The owner's stored lines as the folds read them (`lib/listingCopyRow`), each
+ * home and card read once. The card says whether a raw copy is its own item
+ * (NEO-979, its print run), so it is read only for a raw copy that lists, or
+ * one with photos that could lend them (NEO-973).
+ */
+function listingCopyReader(ctx: QueryCtx, ownerId: string) {
+  const listed = new Map<Id<"collectionContainers">, boolean>();
+  const printRuns = new Map<Id<"cardChecklist">, number | undefined>();
+  return async (row: Doc<"collectionCopies">, cardId: Id<"cardChecklist">): Promise<CopyOut> => {
+    let lists = listed.get(row.homeId);
+    if (lists === undefined) {
+      const home = await ctx.db.get(row.homeId);
+      lists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
+      listed.set(row.homeId, lists);
+    }
+    const asked = row.grading === undefined && (lists || row.hasPhotos === true);
+    if (asked && !printRuns.has(cardId)) printRuns.set(cardId, (await ctx.db.get(cardId))?.printRun);
+    return listingCopyOf(row, cardId, lists, asked ? printRuns.get(cardId) : undefined);
+  };
+}
 
 /**
  * One page of the owner's copies in the variant, with whether each one lists
@@ -1418,20 +1447,12 @@ export const variantCopiesPage = internalQuery({
         q.eq("ownerId", args.ownerId).eq("setId", args.setId).eq("variantId", args.variantId),
       )
       .paginate({ numItems: COPY_PAGE_SIZE, cursor: args.cursor });
-    const listed = new Map<string, boolean>();
-    const homeLists = async (homeId: Id<"collectionContainers">): Promise<boolean> => {
-      const known = listed.get(homeId);
-      if (known !== undefined) return known;
-      const home = await ctx.db.get(homeId);
-      const lists = home !== null && home.ownerId === args.ownerId && listsOnMarketplaces(home);
-      listed.set(homeId, lists);
-      return lists;
-    };
+    const copyOf = listingCopyReader(ctx, args.ownerId);
     const copies: CopyOut[] = [];
     for (const row of page.page) {
       const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
       if (cardId === null) continue;
-      copies.push(listingCopyOf(row, cardId, await homeLists(row.homeId)));
+      copies.push(await copyOf(row, cardId));
     }
     return { copies, cursor: page.continueCursor, isDone: page.isDone };
   },
@@ -1453,7 +1474,7 @@ export const withdrawalRecheckInput = internalQuery({
   },
   returns: v.object({ copies: v.array(copyOutValidator), commonPriceCents: v.union(v.number(), v.null()) }),
   handler: async (ctx, args) => {
-    const listed = new Map<string, boolean>();
+    const copyOf = listingCopyReader(ctx, args.ownerId);
     const copies: CopyOut[] = [];
     for (const cardId of args.cardIds) {
       const rows = await ctx.db
@@ -1462,13 +1483,7 @@ export const withdrawalRecheckInput = internalQuery({
         .take(MAX_LINES_PER_CARD);
       for (const row of rows) {
         if (row.setId !== args.setId || row.variantId !== args.variantId) continue;
-        let lists = listed.get(row.homeId);
-        if (lists === undefined) {
-          const home = await ctx.db.get(row.homeId);
-          lists = home !== null && home.ownerId === args.ownerId && listsOnMarketplaces(home);
-          listed.set(row.homeId, lists);
-        }
-        copies.push(listingCopyOf(row, cardId, lists));
+        copies.push(await copyOf(row, cardId));
       }
     }
     return { copies, commonPriceCents: await commonPriceCentsOf(ctx, args.ownerId, args.variantId) };
@@ -1846,6 +1861,7 @@ function bscCopyOf(c: CopyOut): ListingCopy {
     creationTime: c.creationTime,
     hasPhotos: c.hasPhotos,
     ...(c.serialNumber !== undefined ? { serialNumber: c.serialNumber } : {}),
+    ...(c.distinct ? { distinct: true } : {}),
   };
 }
 

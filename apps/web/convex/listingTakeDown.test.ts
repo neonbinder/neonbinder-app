@@ -1216,3 +1216,89 @@ describe("a full batch", () => {
     ).rejects.toThrow("more than 100 lines at once");
   }, 60_000);
 });
+
+// NEO-979: a raw 1/1 or numbered copy is its own listing, so the question is
+// about that listing, whatever else of the card is up.
+describe("a distinct copy's own listing", () => {
+  const printRun = (s: S, run: number) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(s.card, { printRun: run } as never);
+    });
+  /** The copy's own eBay and MySlabs listings, as the drains leave them. */
+  async function liveOwn(s: S, copyId: CopyId) {
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER,
+        platform: "ebay",
+        cardId: s.card,
+        conditionCode: "NM",
+        sku: `NB3-${copyId}-NM`,
+        copyId,
+        status: "live",
+        lastUpdated: 0,
+      });
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER,
+        cardId: s.card,
+        listingKey: `R-A-${copyId}`,
+        target: { kind: "raw", condition: "A" } as never,
+        sku: `NB3-${s.card}-R-A-${copyId}`,
+        copyId,
+        status: "live",
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+  }
+
+  test("its photo removed asks, though an ordinary copy still lists", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    await addShown(s);
+    const numbered = await addShown(s, { serialNumber: "12/50" });
+    await live(s, { ebay: ["NM"], myslabs: ["R-A"] });
+    await liveOwn(s, numbered);
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: numbered, side: "front" }));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1", "myslabs:noPhoto:1"]);
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("an unnumbered 1/1 graded asks about eBay, though the other 1/1 still lists", async () => {
+    const s = await setup();
+    await printRun(s, 1);
+    const first = await addShown(s);
+    const second = await addShown(s);
+    await liveOwn(s, first);
+    await liveOwn(s, second);
+
+    const data = await refusal(update(s, second, { grading: { grader: "PSA", grade: "10" }, condition: undefined }));
+
+    expect(why(data)).toEqual(["ebay:graded:1"]);
+  });
+
+  test("a binder copy's photo is not one it can fall back on", async () => {
+    const s = await setup();
+    await printRun(s, 1);
+    const boxed = await addShown(s);
+    await addShown(s, { homeId: s.binder });
+    await liveOwn(s, boxed);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: boxed, side: "front" }));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1", "myslabs:noPhoto:1"]);
+  });
+
+  test("a serial number typed on a listed plain copy that keeps its photo and price: no question", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const copyId = await addShown(s);
+    await live(s, { ebay: ["NM"], myslabs: ["R-A"] });
+
+    await update(s, copyId, { serialNumber: "12/50" });
+
+    expect((await copyRow(s, copyId))?.serialNumber).toBe("12/50");
+  });
+});

@@ -29,12 +29,19 @@
  *  - a listing link (or the BSC sync record) is read only for a card and
  *    platform where the rule would refuse if that listing were live.
  *
+ * NEO-979: on eBay and MySlabs a listing is one SKU or key, handed out as the
+ * drain hands it (`assignEbaySkus`, `assignMyslabsKeys`), which reads the card's
+ * link rows. A card with a distinct copy reads them at once. Any other card is
+ * first judged on the fold's own keys, as though every listing were live and
+ * new, and reads them only when that would refuse.
+ *
  * Everything is read by the caller's `ownerId`.
  */
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { bscListedOn } from "../lib/collection/listed-on";
+import { copyPhotoObjectKey, copyPhotoTokenOf } from "./copyPhotos";
 import type { ListingPlatformKey } from "../lib/marketplace/listing-copy";
 import { MAX_LINES_PER_CARD } from "./collection";
 import { commonPriceCentsOf } from "./listingGate";
@@ -43,7 +50,15 @@ import type { BscEra } from "./lib/bscConditions";
 import { bscSyncFactsOf } from "./lib/bscSyncFacts";
 import { eraOfVariant } from "./lib/eraOfVariant";
 import { ebayCardLeague, newEbayLeagueCache } from "./lib/ebayLeagueCheck";
-import { ebayListingText } from "./lib/ebayListing";
+import { copyListingTitle, type CopyTitleFacts } from "./lib/copyListingTitle";
+import {
+  ebayCopySkuOf,
+  ebayListingText,
+  EBAY_TITLE_MAX,
+  foldEbayTargets,
+  UNCHECKED_EBAY_SKUS,
+  type EbaySkuLink,
+} from "./lib/ebayListing";
 import { listingCopyOf } from "./lib/listingCopyRow";
 import {
   bscView,
@@ -57,19 +72,29 @@ import {
   reasonsThatTakeItDown,
   takeDownMessage,
   type ListingComesDownData,
+  type EbayHandOut,
   type ListingView,
   type TakeDownEntry,
   type TakeDownReason,
 } from "./lib/listingTakeDown";
-import { myslabsListingText, myslabsSkuOwnerPart, myslabsYearOf, type MyslabsListingCopy } from "./lib/myslabsListing";
+import {
+  buildMyslabsSku,
+  myslabsListingText,
+  myslabsSkuOwnerPart,
+  myslabsYearOf,
+  MYSLABS_TITLE_MAX,
+  type MyslabsKeyLink,
+  type MyslabsListingCopy,
+} from "./lib/myslabsListing";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 
 type Platform = ListingPlatformKey;
 type Card = Doc<"cardChecklist">;
 
 const PLATFORMS: readonly Platform[] = ["bsc", "ebay", "myslabs"];
-/** A card has at most one eBay link per condition bucket (four today). */
-const EBAY_LINKS_PER_CARD = 8;
+/** Link rows read for one card, as the drains read them: a listing per bucket or condition, and one per distinct copy. */
+const EBAY_LINKS_PER_CARD = 500;
+const MYSLABS_LINKS_PER_CARD = 500;
 /** Live MySlabs links a minimum change looks through once it has found one to report. */
 export const MINIMUM_CHECK_LINKS = 200;
 /**
@@ -89,14 +114,33 @@ const SHARED_REF_CHECK_EVERY = 50;
  * past, so these reads stop first and answer from what they have.
  */
 export const READ_BYTES_RESERVE = 4 * 1024 * 1024;
+/** The database calls every open-ended walk leaves unmade of the transaction's limit. */
+const DATABASE_QUERIES_RESERVE = 500;
 /** Past this many cards, the owner's queued BSC changes are read once, not per card. */
 const OUTBOX_SCAN_FROM_CARDS = 20;
 /** The most queued rows that one read takes; with more, it is per card again. */
 const OUTBOX_SCAN_ROWS = 200;
 
-/** Whether there is room for one more read (`READ_BYTES_RESERVE`). */
+/** Whether there is room for one more read (`READ_BYTES_RESERVE`, `DATABASE_QUERIES_RESERVE`). */
 async function roomToRead(ctx: MutationCtx): Promise<boolean> {
-  return (await ctx.meta.getTransactionMetrics()).bytesRead.remaining >= READ_BYTES_RESERVE;
+  const metrics = await ctx.meta.getTransactionMetrics();
+  return (
+    metrics.bytesRead.remaining >= READ_BYTES_RESERVE &&
+    metrics.databaseQueries.remaining >= DATABASE_QUERIES_RESERVE
+  );
+}
+
+/** What the eBay hand-out reads of a link row, and whether it is up. */
+type EbayLink = EbaySkuLink & { status: "draft" | "live" | "ended" };
+
+function ebayLinkOf(row: Doc<"marketplaceListingLinks">): EbayLink {
+  return {
+    status: row.status,
+    copyId: row.copyId ?? null,
+    images: row.images ?? [],
+    pushed: row.pushed ?? null,
+    photoCopyId: row.photoCopyId ?? null,
+  };
 }
 
 /** One transaction's reads, each made once. Homes, prices, years and settings are not written by a gated mutation. */
@@ -109,7 +153,8 @@ class Reads {
   private readonly cards = new Map<string, Card | null>();
   /** A card's variant as its lines file it (the drains read lines by it). */
   private readonly variants = new Map<string, Id<"selectorOptions">>();
-  private readonly ebayLive = new Map<string, Set<string>>();
+  private readonly ebayRows = new Map<string, Map<string, EbayLink | null>>();
+  private readonly myslabsRows = new Map<string, Map<string, MyslabsKeyLink>>();
   private readonly myslabsLive = new Map<string, boolean>();
   private readonly bscRefs = new Map<Id<"selectorOptions">, Map<string, number>>();
   private readonly syncs = new Map<string, Doc<"marketplaceListingSyncs"> | null>();
@@ -138,7 +183,9 @@ class Reads {
         this.homes.set(row.homeId, listed);
       }
       if (row.variantId) this.variants.set(cardId, row.variantId);
-      out.push(listingCopyOf(row, cardId, listed));
+      // The card says whether a raw copy is its own item (NEO-979): read as the drain reads it.
+      const asked = row.grading === undefined && (listed || row.hasPhotos === true);
+      out.push(listingCopyOf(row, cardId, listed, asked ? (await this.card(cardId))?.printRun : undefined));
     }
     return out;
   }
@@ -176,19 +223,148 @@ class Reads {
     return this.minimum;
   }
 
+  async skuOwnerPart(): Promise<string> {
+    this.skuPart ??= await myslabsSkuOwnerPart(this.ownerId);
+    return this.skuPart;
+  }
+
+  /**
+   * One platform's view of a card's lines. `handOut`: eBay and MySlabs listings
+   * keyed as the drain hands them out, from the card's link rows (NEO-979);
+   * `asItWas` says the lines are from before the writes. Without it the fold's
+   * own keys, and no link is read.
+   */
   async view(
     platform: Platform,
     cardId: Id<"cardChecklist">,
     lines: readonly MyslabsListingCopy[],
+    handOut?: { asItWas: boolean },
   ): Promise<ListingView> {
     if (platform === "myslabs") {
-      this.skuPart ??= await myslabsSkuOwnerPart(this.ownerId);
-      return myslabsView(lines, await this.myslabsMinimum(), this.skuPart);
+      const minimum = await this.myslabsMinimum();
+      const part = await this.skuOwnerPart();
+      if (!handOut) return myslabsView(lines, minimum, part);
+      const rows = await this.myslabsLinks(cardId);
+      return myslabsView(lines, minimum, part, (sku) => rows.get(sku) ?? null);
     }
     const variantId = await this.variantOf(cardId);
     const common = variantId ? await this.commonPrice(variantId) : null;
-    if (platform === "ebay") return ebayView(lines, common);
+    if (platform === "ebay") {
+      if (!handOut) return ebayView(lines, common);
+      return ebayView(lines, common, await this.ebayHandOut(cardId, lines, common, handOut.asItWas));
+    }
     return bscView(lines, variantId ? await eraOfVariant(this.ctx, variantId, this.eras) : null, common);
+  }
+
+  /** The card's eBay link rows by SKU. */
+  private async ebayLinks(cardId: Id<"cardChecklist">): Promise<Map<string, EbayLink | null>> {
+    let rows = this.ebayRows.get(cardId);
+    if (!rows) {
+      const links = await this.ctx.db
+        .query("marketplaceListingLinks")
+        .withIndex("by_owner_platform_card_condition", (q) =>
+          q.eq("ownerId", this.ownerId).eq("platform", "ebay").eq("cardId", cardId),
+        )
+        .take(EBAY_LINKS_PER_CARD);
+      rows = new Map(links.map((l) => [l.sku, ebayLinkOf(l)]));
+      this.ebayRows.set(cardId, rows);
+    }
+    return rows;
+  }
+
+  /** The card's MySlabs link rows, by the SKU the drain gives each row's listing key. */
+  async myslabsLinks(cardId: Id<"cardChecklist">): Promise<Map<string, MyslabsKeyLink>> {
+    let rows = this.myslabsRows.get(cardId);
+    if (!rows) {
+      const links = await this.ctx.db
+        .query("myslabsListingLinks")
+        .withIndex("by_owner_card_key", (q) => q.eq("ownerId", this.ownerId).eq("cardId", cardId))
+        .take(MYSLABS_LINKS_PER_CARD);
+      const part = await this.skuOwnerPart();
+      rows = new Map(
+        links.map((l) => [
+          buildMyslabsSku(part, cardId, l.listingKey) ?? l.sku,
+          { status: l.status, copyId: l.copyId ?? null },
+        ]),
+      );
+      this.myslabsRows.set(cardId, rows);
+    }
+    return rows;
+  }
+
+  /**
+   * What `assignEbaySkus` reads for a card (`listingDrainEbay.syncEbayVariant`):
+   * its links, a distinct copy's own listing still filed under the card it left
+   * (by SKU), and, for a listing no copy owns yet, whose photos it carries.
+   */
+  private async ebayHandOut(
+    cardId: Id<"cardChecklist">,
+    lines: readonly MyslabsListingCopy[],
+    common: number | null,
+    asItWas: boolean,
+  ): Promise<EbayHandOut> {
+    const rows = await this.ebayLinks(cardId);
+    const { targets } = foldEbayTargets({ copies: lines, commonPriceCents: common, skus: UNCHECKED_EBAY_SKUS });
+    const distinct: Array<Id<"collectionCopies">> = [];
+    let unclaimed = false;
+    for (const t of targets) {
+      if (!t.copy) continue;
+      distinct.push(t.copy.copyId);
+      if (!rows.has(t.sku)) {
+        const sku = ebayCopySkuOf(t.copy.copyId, t.conditionCode);
+        const row = await this.ctx.db
+          .query("marketplaceListingLinks")
+          .withIndex("by_owner_platform_sku", (q) =>
+            q.eq("ownerId", this.ownerId).eq("platform", "ebay").eq("sku", sku),
+          )
+          .first();
+        rows.set(t.sku, row ? ebayLinkOf(row) : null);
+      }
+      const card = rows.get(UNCHECKED_EBAY_SKUS.card(cardId, t.conditionCode));
+      if (card && card.copyId === null && card.status !== "ended") unclaimed = true;
+    }
+    const keys = new Map<string, string[]>();
+    if (unclaimed) {
+      for (const copyId of distinct) keys.set(copyId, await this.photoKeys(copyId, asItWas));
+      for (const link of rows.values()) {
+        if (link) link.photoCopyId ??= await this.picturedOwner(link);
+      }
+    }
+    return { linkOf: (sku) => rows.get(sku) ?? null, photoKeysOf: (copyId) => keys.get(copyId) ?? [] };
+  }
+
+  /**
+   * A copy's photo keys: the live ones, or (`asItWas`) those it had too, since
+   * a photo this write took off is no longer live.
+   */
+  private async photoKeys(copyId: Id<"collectionCopies">, asItWas: boolean): Promise<string[]> {
+    const statuses = asItWas ? (["live", "detached", "replaced"] as const) : (["live"] as const);
+    const out: string[] = [];
+    for (const status of statuses) {
+      const photos = await this.ctx.db
+        .query("collectionCopyPhotos")
+        .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", status))
+        .take(2);
+      for (const p of photos) {
+        if (p.ownerId === this.ownerId) out.push(copyPhotoObjectKey(p.token, "image", p.contentType));
+      }
+    }
+    return out;
+  }
+
+  /** For a link that did not record whose photos it carries, as the drain asks it. */
+  private async picturedOwner(link: EbayLink): Promise<string | null> {
+    if (link.pushed?.quantity !== 1) return null;
+    for (const image of link.images) {
+      const token = copyPhotoTokenOf(image.photoToken);
+      if (token === null) continue;
+      const photo = await this.ctx.db
+        .query("collectionCopyPhotos")
+        .withIndex("by_token", (q) => q.eq("token", token))
+        .first();
+      if (photo && photo.ownerId === this.ownerId) return photo.copyId;
+    }
+    return null;
   }
 
   /**
@@ -204,21 +380,12 @@ class Reads {
     queued: boolean,
   ): Promise<boolean> {
     if (isUnlistedKey(key)) return false;
-    if (platform === "ebay") {
-      let live = this.ebayLive.get(cardId);
-      if (!live) {
-        const links = await this.ctx.db
-          .query("marketplaceListingLinks")
-          .withIndex("by_owner_platform_card_condition", (q) =>
-            q.eq("ownerId", this.ownerId).eq("platform", "ebay").eq("cardId", cardId),
-          )
-          .take(EBAY_LINKS_PER_CARD);
-        live = new Set(links.filter((l) => l.status === "live").map((l) => l.conditionCode as string));
-        this.ebayLive.set(cardId, live);
-      }
-      return live.has(key);
-    }
+    if (platform === "ebay") return (await this.ebayLinks(cardId)).get(key)?.status === "live";
     if (platform === "myslabs") {
+      const rows = this.myslabsRows.get(cardId);
+      if (rows) {
+        return rows.get(buildMyslabsSku(await this.skuOwnerPart(), cardId, key) ?? "")?.status === "live";
+      }
       // The one link of this listing: a card keeps a link for every slab it ever had.
       const linkKey = `${cardId}|${key}`;
       let live = this.myslabsLive.get(linkKey);
@@ -301,6 +468,28 @@ class Reads {
     return (holders.get(ref) ?? 0) > 1;
   }
 
+  private async sportValue(sportId: Card["sportId"]): Promise<Doc<"selectorOptions"> | null> {
+    let sport = this.sports.get(sportId);
+    if (sport === undefined) {
+      sport = await this.ctx.db.get(sportId);
+      this.sports.set(sportId, sport);
+    }
+    return sport;
+  }
+
+  /** The title one distinct copy's listing would go under (`lib/copyListingTitle`, as the drain composes it). */
+  private async copyTitle(card: Card, copy: CopyTitleFacts, view: ListingView, max: number): Promise<string> {
+    const sport = (await this.sportValue(card.sportId))?.value;
+    return copyListingTitle({
+      title: card.listingTitle,
+      ...(typeof card.printRun === "number" ? { printRun: card.printRun } : {}),
+      ...(sport ? { sport } : {}),
+      copy,
+      hasOtherListing: [...view.reasons.keys()].filter((k) => !isUnlistedKey(k)).length > 1,
+      max,
+    });
+  }
+
   /**
    * Why the card itself keeps a listing from going up, whatever the copy.
    * `newListing`: judged as a listing not up yet (eBay holds a missing league
@@ -315,19 +504,23 @@ class Reads {
   ): Promise<Set<TakeDownReason>> {
     const out = new Set<TakeDownReason>();
     if (isUnlistedKey(key)) return out;
+    // NEO-979: a distinct copy's listing goes under its own title.
+    const copy = view.copies.get(key);
+    const title = async (max: number): Promise<string> =>
+      copy ? await this.copyTitle(card, copy, view, max) : card.listingTitle;
     switch (platform) {
       case "ebay": {
-        if (!ebayListingText(card).ok) out.add("titleTooLong");
+        if (!ebayListingText({ ...card, listingTitle: await title(EBAY_TITLE_MAX) }).ok) out.add("titleTooLong");
         if (newListing) {
-          if (!this.sports.has(card.sportId)) this.sports.set(card.sportId, await this.ctx.db.get(card.sportId));
-          const { noLeague } = await ebayCardLeague(this.ctx, card, this.sports.get(card.sportId), this.leagues);
+          const { noLeague } = await ebayCardLeague(this.ctx, card, await this.sportValue(card.sportId), this.leagues);
           if (noLeague) out.add("noLeague");
         }
         break;
       }
       case "myslabs": {
         if (myslabsYearOf(card.features?.season) === null) out.add("noYear");
-        if (!myslabsListingText(card, view.gradings.get(key)).ok) out.add("titleTooLong");
+        const listingTitle = await title(MYSLABS_TITLE_MAX);
+        if (!myslabsListingText({ ...card, listingTitle }, view.gradings.get(key)).ok) out.add("titleTooLong");
         break;
       }
       case "bsc":
@@ -446,10 +639,13 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
     return lines;
   };
   const views = new Map<string, ListingView>();
-  const viewOf = async (platform: Platform, cardId: Id<"cardChecklist">) => {
-    const key = `${platform}|${cardId}`;
+  const viewOf = async (platform: Platform, cardId: Id<"cardChecklist">, handOut: boolean) => {
+    const key = `${platform}|${cardId}|${handOut}`;
     let view = views.get(key);
-    if (!view) views.set(key, (view = await reads.view(platform, cardId, await linesOf(cardId))));
+    if (!view) {
+      const lines = await linesOf(cardId);
+      views.set(key, (view = await reads.view(platform, cardId, lines, handOut ? { asItWas: false } : undefined)));
+    }
     return view;
   };
 
@@ -458,44 +654,69 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
     const left = await linesOf(cardId);
     // All its stock left sale, and none went to another card: nothing to ask.
     if (!left.some((l) => l.homeIsBox) && !before.some((l) => movedBy.has(l.copyId))) continue;
+    // NEO-979: a distinct copy among the lines, or where one of them went.
+    let split = [...before, ...left].some((l) => l.distinct && l.homeIsBox);
+    for (const line of before) {
+      const move = movedBy.get(line.copyId);
+      if (move && (await linesOf(move.cardId)).some((l) => l.distinct && l.homeIsBox)) split = true;
+    }
     for (const platform of watch.platforms) {
-      const was = await reads.view(platform, cardId, before);
-      const after = await viewOf(platform, cardId);
-      const isLive = (key: string) => reads.isLive(platform, cardId, key, was, queued);
-      for (const key of new Set(was.keyOf.values())) {
-        if (isUnlistedKey(key)) continue;
-        const stuck = new Set(was.reasons.get(key) ?? []);
-        const options: Array<Set<TakeDownReason>> = [];
-        if (hasStock(after, key)) {
-          options.push(after.reasons.get(key) ?? new Set());
-        } else {
-          // Its stock left this listing: judge wherever it is still for sale.
-          for (const copyId of membersOf(was, key)) {
-            const move = movedBy.get(copyId);
-            const onto = move ? move.cardId : cardId;
-            const view = await viewOf(platform, onto);
-            const nextKey = view.keyOf.get(move ? move.to : copyId);
-            const card = nextKey === undefined ? null : await reads.card(onto);
-            if (nextKey === undefined || !card) continue;
-            const newListing = onto !== cardId || !(await isLive(nextKey));
-            const reasons = new Set(view.reasons.get(nextKey) ?? []);
-            for (const r of await reads.cardReasons(platform, card, nextKey, view, newListing)) reasons.add(r);
-            // Only a version change can land on a card whose BSC id another
-            // card holds too; looked up only when the old listing is up.
-            if (platform === "bsc" && onto !== cardId && (await isLive(key)) && (await reads.sharesBscRef(card))) {
-              reasons.add("noLink");
+      /**
+       * The listings this card loses. `handOut`: keyed as the drain keys them,
+       * and judged on the links; otherwise on the fold's own keys, as though
+       * every listing were up and any other one new (nothing is read for it).
+       */
+      const lostOf = async (handOut: boolean): Promise<Down[]> => {
+        const judged = handOut || platform === "bsc";
+        const was = await reads.view(platform, cardId, before, handOut ? { asItWas: true } : undefined);
+        const after = await viewOf(platform, cardId, handOut);
+        const isLive = async (onto: Id<"cardChecklist">, key: string) =>
+          !judged || (await reads.isLive(platform, onto, key, was, queued));
+        const lostListings: Down[] = [];
+        for (const key of new Set(was.keyOf.values())) {
+          if (isUnlistedKey(key)) continue;
+          const stuck = new Set(was.reasons.get(key) ?? []);
+          const options: Array<Set<TakeDownReason>> = [];
+          if (hasStock(after, key)) {
+            options.push(after.reasons.get(key) ?? new Set());
+          } else {
+            // Its stock left this listing: judge wherever it is still for sale.
+            for (const copyId of membersOf(was, key)) {
+              const move = movedBy.get(copyId);
+              const onto = move ? move.cardId : cardId;
+              const view = await viewOf(platform, onto, handOut);
+              const nextKey = view.keyOf.get(move ? move.to : copyId);
+              const card = nextKey === undefined ? null : await reads.card(onto);
+              if (nextKey === undefined || !card) continue;
+              // NEO-979: a distinct copy's eBay SKU names the copy, so its listing
+              // follows it to another card and is revised, not made again.
+              const followed = judged && platform === "ebay" && nextKey === key;
+              const newListing =
+                !followed && (!judged || onto !== cardId || !(await reads.isLive(platform, onto, nextKey, was, queued)));
+              const reasons = new Set(view.reasons.get(nextKey) ?? []);
+              for (const r of await reads.cardReasons(platform, card, nextKey, view, newListing)) reasons.add(r);
+              // Only a version change can land on a card whose BSC id another
+              // card holds too; looked up only when the old listing is up.
+              if (platform === "bsc" && onto !== cardId && (await isLive(cardId, key)) && (await reads.sharesBscRef(card))) {
+                reasons.add("noLink");
+              }
+              options.push(reasons);
             }
-            options.push(reasons);
+            const card = options.length === 0 ? null : await reads.card(cardId);
+            if (!card) continue;
+            for (const r of await reads.cardReasons(platform, card, key, was, false)) stuck.add(r);
           }
-          const card = options.length === 0 ? null : await reads.card(cardId);
-          if (!card) continue;
-          for (const r of await reads.cardReasons(platform, card, key, was, false)) stuck.add(r);
+          const lost = reasonsThatTakeItDown(stuck, options);
+          // The listing is read last: only a card that would lose one costs it.
+          if (lost.length === 0 || !(await isLive(cardId, key))) continue;
+          for (const reason of lost) lostListings.push({ platform, reason, listing: `${cardId}|${platform}|${key}` });
         }
-        const lost = reasonsThatTakeItDown(stuck, options);
-        // The listing is read last: only a card that would lose one costs it.
-        if (lost.length === 0 || !(await isLive(key))) continue;
-        for (const reason of lost) out.push({ platform, reason, listing: `${cardId}|${platform}|${key}` });
-      }
+        return lostListings;
+      };
+      if (platform === "bsc") out.push(...(await lostOf(false)));
+      // A card whose listings could not be lost on the fold's own keys has none
+      // to lose however they are handed out, unless a distinct copy is in play.
+      else if (split || (await lostOf(false)).length > 0) out.push(...(await lostOf(true)));
     }
   }
   return out;
@@ -582,7 +803,15 @@ export async function refuseMinimumTakeDown(
         break;
       }
       const lines = await reads.lines(link.cardId);
-      view = { before: myslabsView(lines, oldCents, skuPart), after: myslabsView(lines, newCents, skuPart) };
+      // NEO-979: where a card's slabs are handed out (a distinct copy, or a
+      // second card slab), key them as the drain does, from the card's links.
+      const handedOut = lines.some((l) => l.distinct && l.homeIsBox) || link.listingKey.endsWith("-S");
+      const rows = handedOut ? await reads.myslabsLinks(link.cardId) : null;
+      const linkOf = rows ? (sku: string) => rows.get(sku) ?? null : undefined;
+      view = {
+        before: myslabsView(lines, oldCents, skuPart, linkOf),
+        after: myslabsView(lines, newCents, skuPart, linkOf),
+      };
       views.set(link.cardId, view);
     }
     if (!hasStock(view.after, link.listingKey)) continue;

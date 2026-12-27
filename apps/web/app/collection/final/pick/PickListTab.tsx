@@ -1057,11 +1057,13 @@ const NOT_IN_NB_NAME = "not in Neon Binder";
 
 function rowName(row: PickRow, options: { withOrder?: boolean; withSlot?: boolean; withTeam?: boolean } = {}): string {
   const c = row.card;
-  const extra = row.grade
+  const what = row.grade
     ? `${row.grade.grader} ${row.grade.grade}, cert ${row.grade.cert}`
     : row.serial
       ? `${row.condition}, ${row.serial}`
       : row.condition;
+  // NEO-979: two copies of a 1/1 differ only by their title add-on.
+  const extra = row.label ? `${what}, ${row.label}` : what;
   const orders = row.orders.map(orderLabel).join(" and ");
   // A card-less row's title (the listing's words, "Unmatched sale" or "A sale
   // with no title") says nothing of its order, so its name always carries it:
@@ -1321,6 +1323,7 @@ function PickTable({
             <p className="text-sm text-ink-2">
               {thumb.grade ? `${thumb.grade.grader} ${thumb.grade.grade}, cert ${thumb.grade.cert}` : thumb.condition}
               {thumb.serial ? `, numbered ${thumb.serial}` : ""}
+              {thumb.label ? `, ${thumb.label}` : ""}
             </p>
           </div>
         </P3Dialog>
@@ -1570,8 +1573,10 @@ function Row({
   const serial = row.serial ? (
     <span className="text-base font-bold leading-6 tabular-nums text-ink @min-[62rem]:text-xl @min-[62rem]:leading-7">{row.serial}</span>
   ) : null;
+  // NEO-979: the copy's title add-on, beside the serial: which of two alike to pull.
+  const label = row.label ? <span className="text-sm font-semibold text-ink wrap-anywhere">{row.label}</span> : null;
   const setText = facts ? (
-    showSet || serial ? (
+    showSet || serial || label ? (
       <span className="flex min-w-0 max-w-60 flex-col gap-1">
         {showSet && (
           <span className="flex flex-wrap items-center gap-1.5">
@@ -1580,6 +1585,7 @@ function Row({
           </span>
         )}
         {serial}
+        {label}
       </span>
     ) : null
   ) : null;
@@ -1964,6 +1970,7 @@ function CondensedRow({
         {showSet && showSport && <SportChip code={facts.sportCode} name={facts.sportName} />}
         {showSet && <span className="text-ink">{facts.setTitle}</span>}
         {row.serial && <span className="whitespace-nowrap font-semibold tabular-nums text-ink">{row.serial}</span>}
+        {row.label && <span className="font-semibold text-ink wrap-anywhere">{row.label}</span>}
       </span>
       {notInNb}
     </span>
@@ -1982,6 +1989,7 @@ function CondensedRow({
         </span>
       )}
       {row.serial && <span className="font-semibold tabular-nums text-ink">{row.serial}</span>}
+      {row.label && <span className="font-semibold text-ink wrap-anywhere">{row.label}</span>}
       {notInNb}
     </span>
   ) : (

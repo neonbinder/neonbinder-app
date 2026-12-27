@@ -58,6 +58,7 @@ export const SYNC_HELD_REASONS = [
   "setupIncomplete",
   "noLeague",
   "titleTooLong",
+  "sharedTitle",
   "graderNotTaken",
   "mayBeListed",
 ] as const;

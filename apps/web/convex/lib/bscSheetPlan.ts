@@ -100,8 +100,9 @@ export interface ListingCopy extends AgedCopy {
   /** The copy's own floor, integer cents. */
   minPriceCents?: number;
   hasPhotos: boolean;
-  /** One of a kind: it neither lends nor borrows a photo (`listingPhotoLender`). */
   serialNumber?: string;
+  /** Its own item (`distinctCopies.isDistinctCopy`): it neither lends nor borrows a photo. BSC still counts it. */
+  distinct?: boolean;
 }
 
 /** One BSC row's worth of NB stock: (NB card, BSC condition). */

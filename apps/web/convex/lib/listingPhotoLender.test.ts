@@ -175,16 +175,47 @@ describe("a serial-numbered copy (NEO-973)", () => {
     expect(pickPhotoHeir([aged("a", 1, { serialNumber }), aged("b", 2)], "Near Mint")).toBe("b");
   });
 
-  test("outside the listed boxes its photo supplies nothing, so another still takes them", () => {
+  test("its photo supplies nothing to another copy, wherever it lives, so another still takes them", () => {
     const serialLender = aged("s", 1, { homeIsBox: false, hasPhotos: true, serialNumber });
     expect(pickPhotoHeir([serialLender, aged("b", 2)], "Near Mint")).toBe("b");
-    expect(pickPhotoHeir([aged("s", 1, { hasPhotos: true, serialNumber }), aged("b", 2)], "Near Mint")).toBeNull();
+    // NEO-979: boxed, it lists by itself, so the plain copy beside it has nothing to show.
+    expect(pickPhotoHeir([aged("s", 1, { hasPhotos: true, serialNumber }), aged("b", 2)], "Near Mint")).toBe("b");
   });
 
   test("a lender reaches only a condition with a boxed copy that may borrow", () => {
     const lender = { condition: "Near Mint" as const };
     expect(lenderReachesListing(lender, [boxed({ serialNumber })])).toBe(false);
     expect(lenderReachesListing(lender, [boxed({ serialNumber }), boxed()])).toBe(true);
-    expect(lenderReachesListing(lender, [boxed({ serialNumber, hasPhotos: true }), boxed()])).toBe(false);
+    // NEO-979: the serial copy's photo is its own listing's, so the plain one still borrows.
+    expect(lenderReachesListing(lender, [boxed({ serialNumber, hasPhotos: true }), boxed()])).toBe(true);
+    expect(lenderReachesListing(lender, [boxed({ serialNumber }), boxed({ hasPhotos: true })])).toBe(false);
+  });
+});
+
+// NEO-979: a raw 1/1 with no serial number written is as distinct, which only
+// the card's print run says (`distinct`, set where the lines are read).
+describe("a 1/1 with no serial number (NEO-979)", () => {
+  const aged = (copyId: string, creationTime: number, over: Partial<LenderCopy> = {}) => ({
+    ...boxed(over),
+    copyId,
+    homeId: "h",
+    creationTime,
+  });
+  const distinct = true;
+
+  test("never lends and never borrows", () => {
+    expect(canLendPhoto(binder({ distinct }))).toBe(false);
+    const lender = aged("lender", 1, { homeIsBox: false, hasPhotos: true });
+    expect(pickPhotoCopy([aged("a", 2, { distinct })], [lender])).toBeNull();
+  });
+
+  test("is never given a departed copy's photos, and its own photo serves no other", () => {
+    expect(pickPhotoHeir([aged("a", 1, { distinct })], "Near Mint")).toBeNull();
+    expect(pickPhotoHeir([aged("a", 1, { distinct }), aged("b", 2)], "Near Mint")).toBe("b");
+    expect(pickPhotoHeir([aged("a", 1, { distinct, hasPhotos: true }), aged("b", 2)], "Near Mint")).toBe("b");
+  });
+
+  test("no lender reaches it", () => {
+    expect(lenderReachesListing({ condition: "Near Mint" }, [boxed({ distinct })])).toBe(false);
   });
 });

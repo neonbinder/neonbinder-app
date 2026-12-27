@@ -6,9 +6,12 @@
  *
  * Pure and env-free: every answer about what lists comes from the drains' own
  * folds (`foldEbayTargets`, `foldMyslabsTargets`, `foldBscTargets`), over the
- * lines the caller read. Nothing here restates a listing rule; which line
- * belongs to which listing is the fold run over that line alone.
- * `listingTakeDown.ts` does the reads and refuses the write.
+ * lines the caller read, and on eBay and MySlabs from the drains' own hand-out
+ * of a card's listings (`assignEbaySkus`, `assignMyslabsKeys`, NEO-979): a
+ * listing is keyed as the drain would key it, one per distinct copy. Nothing
+ * here restates a listing rule; which line belongs to which listing is the fold
+ * run over that line alone. `listingTakeDown.ts` does the reads and refuses the
+ * write.
  *
  * Only NB's own reasons count (`TakeDownReason`): a marketplace's refusal or a
  * passing trouble is not something this change causes.
@@ -17,11 +20,14 @@ import type { Id } from "../_generated/dataModel";
 import { PLATFORM_NAME, type ListingPlatformKey } from "../../lib/marketplace/listing-copy";
 import type { BscEra } from "./bscConditions";
 import { foldBscTargets, type ListingCopy, type ListingProblemReason } from "./bscSheetPlan";
-import { foldEbayTargets } from "./ebayListing";
+import type { CopyTitleFacts } from "./copyListingTitle";
+import { assignEbaySkus, foldEbayTargets, UNCHECKED_EBAY_SKUS as skus, type EbaySkuLink } from "./ebayListing";
 import {
+  assignMyslabsKeys,
   centsToMyslabsValue,
   foldMyslabsTargets,
   type MyslabsGrader,
+  type MyslabsKeyLink,
   type MyslabsListingCopy,
 } from "./myslabsListing";
 
@@ -75,6 +81,8 @@ export interface ListingView {
   reasons: Map<string, Set<TakeDownReason>>;
   /** MySlabs: a graded key's grader and grade (they end its title). */
   gradings: Map<string, { grader: string; grade: string }>;
+  /** NEO-979: the keys that are one distinct copy's own listing, and what its title adds. */
+  copies: Map<string, CopyTitleFacts>;
 }
 
 /** A key that stands for stock no listing takes (a slab on eBay, a line with no condition). */
@@ -83,7 +91,7 @@ export function isUnlistedKey(key: string): boolean {
 }
 
 function emptyView(): ListingView {
-  return { keyOf: new Map(), reasons: new Map(), gradings: new Map() };
+  return { keyOf: new Map(), reasons: new Map(), gradings: new Map(), copies: new Map() };
 }
 
 function put(view: ListingView, copyId: string, key: string, reasons?: TakeDownReason[]): void {
@@ -92,23 +100,38 @@ function put(view: ListingView, copyId: string, key: string, reasons?: TakeDownR
   else if (!view.reasons.has(key)) view.reasons.set(key, new Set());
 }
 
+/**
+ * NEO-979: what `assignEbaySkus` reads of the card's link rows. Absent: the
+ * fold's own SKUs, before any listing is handed on.
+ */
+export interface EbayHandOut {
+  linkOf: (sku: string) => EbaySkuLink | null;
+  photoKeysOf: (copyId: string) => readonly string[];
+}
+
+/** Keyed by SKU, the drain's own. */
 export function ebayView(
   lines: readonly MyslabsListingCopy[],
   commonPriceCents: number | null,
+  handOut?: EbayHandOut,
 ): ListingView {
   const view = emptyView();
-  const skuFor = () => ""; // never sent
-  for (const t of foldEbayTargets({ copies: lines, commonPriceCents, skuFor }).targets) {
+  const { targets } = foldEbayTargets({ copies: lines, commonPriceCents, skus });
+  const defaults = targets.map((t) => t.sku);
+  if (handOut) assignEbaySkus({ targets, copies: lines, skus, ...handOut });
+  const keyOf = new Map(targets.map((t, i) => [defaults[i], t.sku]));
+  for (const t of targets) {
     const reasons = new Set<TakeDownReason>();
     if (t.priceCents === null) reasons.add("noPrice");
     if (t.photoCopyId === null) reasons.add("noPhoto");
-    view.reasons.set(t.conditionCode, reasons);
+    view.reasons.set(t.sku, reasons);
+    if (t.copy) view.copies.set(t.sku, t.copy);
   }
   for (const line of lines) {
-    const one = foldEbayTargets({ copies: [line], commonPriceCents, skuFor });
+    const one = foldEbayTargets({ copies: [line], commonPriceCents, skus });
     const target = one.targets[0];
     const hold = one.holds[0];
-    if (target) put(view, line.copyId, target.conditionCode);
+    if (target) put(view, line.copyId, keyOf.get(target.sku) ?? target.sku);
     else if (hold) {
       const reason: TakeDownReason = hold.reason === "graded" ? "graded" : "noCondition";
       put(view, line.copyId, `!${reason}`, [reason]);
@@ -117,18 +140,25 @@ export function ebayView(
   return view;
 }
 
+/** Keyed by listing key, as the drain would hand them out (`linkOf`: the card's link rows by SKU). */
 export function myslabsView(
   lines: readonly MyslabsListingCopy[],
   minimumCents: number,
   skuOwnerPart: string,
+  linkOf?: (sku: string) => MyslabsKeyLink | null,
 ): ListingView {
   const view = emptyView();
-  for (const t of foldMyslabsTargets({ skuOwnerPart, copies: lines, minimumCents }).targets) {
+  const { targets } = foldMyslabsTargets({ skuOwnerPart, copies: lines, minimumCents });
+  const defaults = targets.map((t) => t.sku);
+  if (linkOf) assignMyslabsKeys({ skuOwnerPart, targets, linkOf, copies: lines });
+  const keyOf = new Map(targets.map((t, i) => [defaults[i], t.listingKey]));
+  for (const t of targets) {
     const reasons = new Set<TakeDownReason>();
     if (t.priceCents === null) reasons.add("noPrice");
     else if (t.priceCents < minimumCents) reasons.add("belowMinimum");
     if (t.photoCopyId === null) reasons.add("noPhoto");
     view.reasons.set(t.listingKey, reasons);
+    if (t.copy) view.copies.set(t.listingKey, t.copy);
     if (t.target.kind === "graded") {
       view.gradings.set(t.listingKey, { grader: t.target.grader as MyslabsGrader, grade: t.target.grade });
     }
@@ -136,7 +166,7 @@ export function myslabsView(
   for (const line of lines) {
     const one = foldMyslabsTargets({ skuOwnerPart, copies: [line], minimumCents });
     const target = one.targets[0];
-    if (target) put(view, line.copyId, target.listingKey);
+    if (target) put(view, line.copyId, keyOf.get(target.sku) ?? target.listingKey);
     else if (one.holds[0]) {
       // A slab whose grade or cert MySlabs cannot take, or a raw line with no condition.
       const reason: TakeDownReason = line.graded ? "graded" : "noCondition";

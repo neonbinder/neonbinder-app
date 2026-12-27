@@ -78,6 +78,7 @@ import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { lenderReachesListing, pickPhotoHeir, type LenderCopy } from "./lib/listingPhotoLender";
+import { isDistinctCopy } from "./lib/distinctCopies";
 import { compareCopiesOldestFirst, type AgedCopy } from "./lib/listingCopyOrder";
 import { hasListingCondition } from "./lib/listingReadiness";
 // NEO-939 — a copy's front photo may be a reference scan; every change to it keeps the reference in step.
@@ -163,6 +164,11 @@ export function copyPhotoObjectKey(token: string, size: Size, contentType: Photo
   return `copy-photos/${token}/${size}.${contentType === "image/webp" ? "webp" : "jpg"}`;
 }
 
+/** The photo token a `copyPhotoObjectKey` was made from, or null for another key. */
+export function copyPhotoTokenOf(key: string): string | null {
+  return /^copy-photos\/([^/]+)\/(?:image|thumb)\.(?:jpg|webp)$/.exec(key)?.[1] ?? null;
+}
+
 /** 128 random bits as hex. */
 function newToken(): string {
   const bytes = new Uint8Array(16);
@@ -231,10 +237,19 @@ export async function ownerPhotoUrlsByCopyId(
   return out;
 }
 
+/** A card's own print run; a private card has none. */
+async function printRunOfCard(ctx: Pick<QueryCtx, "db">, cardId: CopyRow["cardId"]): Promise<number | undefined> {
+  const id = ctx.db.normalizeId("cardChecklist", cardId);
+  return id === null ? undefined : (await ctx.db.get(id))?.printRun;
+}
+
 /**
  * NEO-973: the condition a copy lends photos under: a raw copy's listing
  * condition. A graded copy, a serial-numbered one (`lib/listingPhotoLender`),
- * or one with no condition, lends to nothing and passes nothing on.
+ * or one with no condition, lends to nothing and passes nothing on. A 1/1 with
+ * no serial number is as distinct, which only its card says: it reaches no one
+ * (`cardsALenderReaches`) and finds no taker (`passPhotosOn`), as every raw
+ * copy of its card is distinct too.
  */
 export function lendingCondition(
   copy: Pick<CopyRow, "condition" | "grading" | "serialNumber">,
@@ -281,10 +296,12 @@ export async function cardsALenderReaches(
         .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", lender.cardId))
         .take(MAX_LINES_PER_CARD + 1);
       boxed = [];
+      const printRun = await printRunOfCard(ctx, lender.cardId);
       for (const row of rows) {
         if (!(await homeLists(row.homeId))) continue;
         boxed.push({
           homeIsBox: true,
+          distinct: isDistinctCopy({ graded: row.grading !== undefined, serialNumber: row.serialNumber, printRun }),
           graded: row.grading !== undefined,
           quantity: row.quantity,
           condition: row.condition,
@@ -475,9 +492,11 @@ export async function passPhotosOn(
       .query("collectionCopies")
       .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
       .take(MAX_LINES_PER_CARD + 1);
+    const printRun = await printRunOfCard(ctx, cardId);
     const left = [];
     for (const row of lines) {
       left.push({
+        distinct: isDistinctCopy({ graded: row.grading !== undefined, serialNumber: row.serialNumber, printRun }),
         copyId: row._id,
         homeId: row.homeId,
         ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),

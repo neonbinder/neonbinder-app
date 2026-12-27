@@ -507,6 +507,33 @@ describe("a serial-numbered copy (NEO-973)", () => {
     expect(await liveOf(s, plain)).toEqual([{ side: "front", token, source: "passedOn" }]);
   });
 
+  test("NEO-979: a 1/1 with no serial number written passes nothing on and takes nothing", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.cardId, { printRun: 1 } as never);
+    });
+    const donor = await add(s, { day: "2026-01-01" });
+    const left = await add(s, { day: "2026-02-01" });
+    await photograph(s, donor);
+
+    await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+
+    expect(await liveOf(s, left)).toEqual([]);
+    expect((await copy(s, left))?.hasPhotos).toBeUndefined();
+  });
+
+  test("NEO-979: a 1/1 in a binder queues nothing for its new photo", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.cardId, { printRun: 1 } as never);
+    });
+    await add(s, {});
+    const lender = await add(s, { homeId: s.binder });
+    await clearOutbox(s);
+    await photograph(s, lender);
+    expect(await outbox(s)).toEqual([]);
+  });
+
   test("in a binder its new photo queues nothing", async () => {
     const s = await setup();
     await add(s, {});
