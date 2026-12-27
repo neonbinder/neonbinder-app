@@ -19,11 +19,32 @@ const FOX =
 const GQ = "Full-length portrait, hair up, strapless white dress, GQ Men of the Year backdrop. Slide mount ©1997.";
 
 describe("ebayCopyTitle", () => {
-  it("adds the words, dropping the sport and then NNO to fit", () => {
+  it("adds the words without NNO, dropping the sport to fit", () => {
     expect(ebayCopyTitle(FACTS, { listingLabel: "FOX backdrop" }, true)).toBe(
       "2026 HA America's 250 Slideshow of America Jennifer Lopez RELIC /1 FOX backdrop",
     );
     expect(ebayCopyTitle(FACTS, {}, true)).toBe(FACTS.listingTitle);
+  });
+
+  it("drops #NNO too, to fit eBay's 80 exactly", () => {
+    const facts: CardTitleFacts = {
+      listingTitle: "2026 HA America's 250 Slideshow of America Sylvester Stallone #NNO RELIC /1",
+      printRun: 1,
+    };
+    const title = ebayCopyTitle(facts, { serialNumber: "1/1", listingLabel: "w/ Frank" }, true);
+    expect(title).toBe("2026 HA America's 250 Slideshow of America Sylvester Stallone RELIC 1/1 w/ Frank");
+    expect(title).toHaveLength(80);
+    expect(titleAddOnView({
+      facts,
+      copy: { notes: "", serialNumber: "1/1", listingLabel: "w/ Frank" },
+      others: [{ notes: "", distinct: true, listed: true }],
+    }).error).toBeUndefined();
+  });
+
+  it("drops #NNO under the limit too, keeping the sport; a copy with no words keeps it", () => {
+    const facts: CardTitleFacts = { listingTitle: "2026 Topps #NNO Baseball", sport: "Baseball" };
+    expect(ebayCopyTitle(facts, { listingLabel: "gold" }, false)).toBe("2026 Topps Baseball gold");
+    expect(ebayCopyTitle(facts, {}, true)).toBe("2026 Topps #NNO Baseball");
   });
 
   it("spaces the words as the server stores them", () => {

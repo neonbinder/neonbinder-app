@@ -32,8 +32,10 @@ describe("copyListingTitle", () => {
       copyListingTitle({ title: "Show #5 /1", printRun: 1, copy: { serialNumber: "1/1" }, hasOtherListing: true, max: 80 }),
     ).toBe("Show #5 1/1");
   });
-  test("a copy with neither keeps the card's title exactly", () => {
+  test("a copy with neither keeps the card's title exactly, NNO included", () => {
     expect(title({ serialNumber: "  ", listingLabel: "" })).toBe("2021 Topps #1 Gold /50 Baseball");
+    const numberless = "2021 Topps #NNO Gold /50 Baseball";
+    expect(title({}, { title: numberless })).toBe(numberless);
   });
   test("a title with no print-run word gets the serial appended", () => {
     expect(
@@ -55,29 +57,48 @@ describe("copyListingTitle", () => {
       "2021 Topps #1 Gold /50 Baseball silver",
     );
   });
-  test("over the limit, the sport at the end goes before anything else", () => {
-    const got = title({ listingLabel: "abc" }, { title: "2021 Topps NNO /50 Baseball", max: 30 });
-    expect(got).toBe("2021 Topps NNO /50 abc");
+  test.each(["NNO", "#NNO"])("a copy's own title never says %s, even under the limit", (nno) => {
+    const stored = `2021 Topps ${nno} /50 Baseball`;
+    expect(title({ listingLabel: "abc" }, { title: stored })).toBe("2021 Topps /50 Baseball abc");
+    expect(title({ serialNumber: "12/50" }, { title: stored })).toBe("2021 Topps 12/50 Baseball");
+  });
+  test("only the whole word in that case goes", () => {
+    expect(title({ listingLabel: "abc" }, { title: "2021 nno NNOX #1 /50" })).toBe("2021 nno NNOX #1 /50 abc");
+  });
+  test("the label is never altered, even if it says NNO", () => {
+    expect(title({ listingLabel: "NNO #NNO" }, { title: "2021 Topps #NNO /50" })).toBe("2021 Topps /50 NNO #NNO");
+  });
+  test("an NNO card's copy fits eBay's 80 exactly once NNO and the sport go", () => {
+    const got = copyListingTitle({
+      title: "2026 HA America's 250 Slideshow of America Sylvester Stallone #NNO RELIC /1",
+      printRun: 1,
+      copy: { serialNumber: "1/1", listingLabel: "w/ Frank" },
+      hasOtherListing: true,
+      max: 80,
+    });
+    expect(got).toBe("2026 HA America's 250 Slideshow of America Sylvester Stallone RELIC 1/1 w/ Frank");
+    expect(got).toHaveLength(80);
+  });
+  test("under the limit with NNO gone, the sport stays", () => {
+    const got = title({ listingLabel: "abc" }, { title: "2021 Topps #NNO /50 Baseball", max: 27 });
+    expect(got).toBe("2021 Topps /50 Baseball abc");
+  });
+  test("over the limit without NNO, the sport at the end goes", () => {
+    const got = title({ listingLabel: "abc" }, { title: "2021 Topps #NNO /50 Baseball", max: 26 });
+    expect(got).toBe("2021 Topps /50 abc");
   });
   test("a hyphenated sport is dropped whole", () => {
     const got = title({ listingLabel: "xyz" }, { title: "Show #1 /50 Non Sport", sport: "Non-Sport", max: 18 });
     expect(got).toBe("Show #1 /50 xyz");
   });
-  test("still over after the sport, NNO goes next", () => {
-    expect(title({ listingLabel: "abcdef" }, { title: "2021 Topps NNO /50 Baseball", max: 24 })).toBe(
-      "2021 Topps /50 abcdef",
-    );
-  });
-  test("still over after both, nothing else is cut and the full title is returned for the platform to hold", () => {
-    const got = title({ listingLabel: "x".repeat(40) }, { title: "2021 Topps NNO /50 Baseball", max: 30 });
-    expect(got).toBe(`2021 Topps NNO /50 Baseball ${"x".repeat(40)}`);
+  test("still over with a label, the sport stays and NNO does not, for the platform to hold", () => {
+    const got = title({ listingLabel: "x".repeat(40) }, { title: "2021 Topps #NNO /50 Baseball", max: 30 });
+    expect(got).toBe(`2021 Topps /50 Baseball ${"x".repeat(40)}`);
   });
   test("a serial that alone does not fit is left off: the stored title goes up whole", () => {
-    const stored = "2021 Topps NNO /50 Baseball";
-    expect(title({ serialNumber: "12/50" }, { title: stored, sport: undefined, max: stored.length })).toBe(
-      "2021 Topps /50 Baseball".replace("/50", "12/50"),
-    );
     expect(title({ serialNumber: "12/50" }, { title: "2021 Topps #1 /50", max: 17 })).toBe("2021 Topps #1 /50");
+    const stored = "2021 Topps #NNO /50 Baseball";
+    expect(title({ serialNumber: "12/50" }, { title: stored, max: 15 })).toBe(stored);
   });
   test("the label limit is 40", () => {
     expect(MAX_LISTING_LABEL_CHARS).toBe(40);
