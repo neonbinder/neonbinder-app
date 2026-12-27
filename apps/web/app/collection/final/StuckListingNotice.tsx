@@ -1,0 +1,256 @@
+import { ArrowTopRightOnSquareIcon, CheckCircleIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
+import { useEffect, useId, useRef, useState } from "react";
+import NeonButton from "@/components/modules/NeonButton";
+import type { MarkStuckFixed, StuckListing } from "./data/types";
+import {
+  fixedStuckListing,
+  openStuckListing,
+  STUCK_FIX_FAILED,
+  STUCK_FIXED,
+  STUCK_FIXING,
+  stuckReasonLine,
+  stuckSentence,
+} from "./inventory/listing/copy";
+
+/**
+ * NEO-982 — a listing a marketplace refused to take down (or to lower), so a
+ * card could sell twice. The collector opens it on the marketplace, fixes it
+ * there, and says so here (`stuckListings.markFixed`, taken on their word).
+ *
+ * The card's panel draws `StuckListingNotices`; the dashboard's Needs a Look
+ * uses the same pieces for its items (`app/dashboard/screen/ToDo`). Neither
+ * reads Convex: the list and `markFixed` are handed in, so the logged-out
+ * demo, which has none, never gets there.
+ *
+ * The list is subscribed, so a fixed listing leaves it at once. One the
+ * collector fixed here keeps its place with the done line (`useStuckRows`),
+ * which takes the keyboard: the button it was on is gone.
+ */
+
+export interface StuckRow {
+  item: StuckListing;
+  /** The server took the collector's word for it: the row says so. */
+  fixed: boolean;
+}
+
+export interface StuckRows {
+  rows: StuckRow[];
+  /** The collector pressed the row at `index`: keep it in place. */
+  press(item: StuckListing, index: number): void;
+  fixed(linkId: string): void;
+  /** Not taken: the server's list decides whether the row stays. */
+  refused(linkId: string): void;
+}
+
+interface Held extends StuckRow {
+  index: number;
+  /** A fixed row the server's list has since dropped. */
+  left: boolean;
+}
+
+/** The server's stuck listings, plus the ones being fixed or just fixed here. */
+export function useStuckRows(live: readonly StuckListing[] | undefined): StuckRows {
+  const [held, setHeld] = useState<ReadonlyMap<string, Held>>(new Map());
+
+  // A listing flagged again after it was fixed here is news: drop the done line for it.
+  if (live && held.size > 0) {
+    const flagged = new Set(live.map((i) => i.linkId));
+    let next: Map<string, Held> | null = null;
+    for (const [linkId, row] of held) {
+      if (!row.fixed) continue;
+      if (!row.left && !flagged.has(linkId)) (next ??= new Map(held)).set(linkId, { ...row, left: true });
+      else if (row.left && flagged.has(linkId)) (next ??= new Map(held)).delete(linkId);
+    }
+    if (next) setHeld(next);
+  }
+
+  const rows: StuckRow[] = (live ?? []).filter((i) => !held.has(i.linkId)).map((item) => ({ item, fixed: false }));
+  for (const row of [...held.values()].sort((a, b) => a.index - b.index)) {
+    rows.splice(row.index, 0, { item: row.item, fixed: row.fixed });
+  }
+
+  return {
+    rows,
+    press: (item, index) =>
+      setHeld((prev) => new Map(prev).set(item.linkId, { item, index, fixed: false, left: false })),
+    fixed: (linkId) =>
+      setHeld((prev) => {
+        const row = prev.get(linkId);
+        return row ? new Map(prev).set(linkId, { ...row, fixed: true }) : prev;
+      }),
+    refused: (linkId) =>
+      setHeld((prev) => {
+        const next = new Map(prev);
+        next.delete(linkId);
+        return next;
+      }),
+  };
+}
+
+/**
+ * Two listings on one marketplace would name their controls the same, so a
+ * screen reader hears which is which; "" when there is only one.
+ */
+export function stuckSuffix(items: readonly StuckListing[], item: StuckListing): string {
+  const same = items.filter((i) => i.platform === item.platform);
+  if (same.length < 2) return "";
+  return ` (listing ${same.findIndex((i) => i.linkId === item.linkId) + 1} of ${same.length})`;
+}
+
+/**
+ * The two ways out: the listing on its marketplace, and "I fixed it". While
+ * the press is out the button stays focusable and says it is busy, so a
+ * second press sends nothing. A refusal (the server's words, or a failed
+ * call) shows under them.
+ */
+export function StuckListingActions({
+  item,
+  suffix,
+  markFixed,
+  onPress,
+  onFixed,
+  onRefused,
+}: {
+  item: StuckListing;
+  suffix: string;
+  markFixed: MarkStuckFixed;
+  onPress: () => void;
+  onFixed: () => void;
+  onRefused: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+
+  async function press() {
+    // aria-disabled, not disabled: it stays focusable while the press runs.
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    onPress();
+    try {
+      const result = await markFixed(item.platform, item.linkId);
+      if (result.ok) {
+        onFixed();
+        return;
+      }
+      setError(result.error);
+    } catch {
+      setError(STUCK_FIX_FAILED);
+    }
+    setBusy(false);
+    onRefused();
+  }
+
+  return (
+    <div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-6 items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
+        >
+          {openStuckListing(item.platform)}
+          <ArrowTopRightOnSquareIcon aria-hidden="true" className="size-4 shrink-0" />
+          {suffix && <span className="sr-only">{suffix}</span>}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+        <NeonButton
+          type="button"
+          variant="secondary"
+          outline
+          size="2"
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
+          aria-describedby={error ? errorId : undefined}
+          onClick={() => void press()}
+          className="max-sm:min-h-11"
+        >
+          {fixedStuckListing(item.platform)}
+          {suffix && <span className="sr-only">{suffix}</span>}
+        </NeonButton>
+      </div>
+      {/* Mounted with the button, empty at rest, so "busy" is announced when it fills. */}
+      <p role="status" className="sr-only">
+        {busy ? STUCK_FIXING : ""}
+      </p>
+      {/* Mounted with the button, so a refusal is announced; empty, it takes no room. */}
+      <p id={errorId} role="alert" className="mt-2 text-sm text-neon-pink-text empty:hidden">
+        {error}
+      </p>
+    </div>
+  );
+}
+
+/** What a fixed row says. It takes the keyboard as it arrives; no role="status", so that move is the one announcement. */
+export function StuckFixedLine({ icon = false }: { icon?: boolean }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return (
+    <p
+      ref={ref}
+      tabIndex={-1}
+      className="flex items-center gap-2 rounded-sm text-sm font-semibold text-neon-green-text focus-outline"
+    >
+      {icon && <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />}
+      <span>{STUCK_FIXED}</span>
+    </p>
+  );
+}
+
+/** The card panel's notices, one per stuck listing of this card. Nothing when there are none. */
+export default function StuckListingNotices({
+  listings,
+  markFixed,
+  cardName,
+}: {
+  /** `undefined` while loading. */
+  listings: readonly StuckListing[] | undefined;
+  markFixed: MarkStuckFixed;
+  /** Names the card when the listing has no title of its own. */
+  cardName: string;
+}) {
+  const stuck = useStuckRows(listings);
+  if (stuck.rows.length === 0) return null;
+  const items = stuck.rows.map((r) => r.item);
+  return (
+    <div className="space-y-3">
+      {stuck.rows.map(({ item, fixed }, index) => {
+        const { before, title, after } = stuckSentence({ ...item, title: item.title ?? cardName });
+        const reason = stuckReasonLine(item);
+        return (
+          <div key={`stuck-${item.linkId}`}>
+            {fixed ? (
+              <StuckFixedLine icon />
+            ) : (
+              <>
+                <div className="flex items-start gap-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink">
+                  <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <p>
+                      {before}
+                      {title}
+                      {after}
+                    </p>
+                    {reason && <p className="mt-1">{reason}</p>}
+                  </div>
+                </div>
+                <StuckListingActions
+                  item={item}
+                  suffix={stuckSuffix(items, item)}
+                  markFixed={markFixed}
+                  onPress={() => stuck.press(item, index)}
+                  onFixed={() => stuck.fixed(item.linkId)}
+                  onRefused={() => stuck.refused(item.linkId)}
+                />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

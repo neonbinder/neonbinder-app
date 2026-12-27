@@ -25,6 +25,7 @@ import UsageCounts from "./UsageCounts";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
 import { pageCount, shelfOrder, type ShelfBinder } from "./shelf-model";
+import { useStuckRows } from "@/app/collection/final/StuckListingNotice";
 import { NeedsALook, needsALook, OutTheDoor } from "./ToDo";
 import "./combined.css";
 
@@ -248,7 +249,13 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
   const ordersToShip = !waiting("sales") && (data.sales?.unshipped.length ?? 0) > 0;
   // NEO-912: the hopper is only the scans still open; the runs sorted are stat widgets.
   const hopper = waiting("hopper") ? <Pending className="h-28" /> : hopperShows(data.intake) ? <Hopper intake={data.intake} wanted={wanted} /> : null;
-  const look = waiting("look") ? <Pending className="h-20" /> : needsALook(data) ? <NeedsALook data={data} /> : null;
+  // NEO-982: held here, so a listing fixed on its own snag keeps its done line once the list drops it.
+  const stuck = useStuckRows(data.stuckListings?.items);
+  const look = waiting("look") ? (
+    <Pending className="h-20" />
+  ) : needsALook(data) || stuck.rows.length > 0 ? (
+    <NeedsALook data={data} stuck={stuck} />
+  ) : null;
   const closest = boards[0] ? { label: boards[0].label, need: boards[0].need } : null;
 
   const leadKnown = !waiting("sales") && (ordersToShip || !waiting("boards"));

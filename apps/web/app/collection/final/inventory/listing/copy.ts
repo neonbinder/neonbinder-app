@@ -5,6 +5,7 @@ import type {
   SaleItem,
   SalePlatform,
   SellerAccountStall,
+  StuckListing,
   SyncProblem,
   SyncStep,
   SyncStepStatus,
@@ -341,6 +342,52 @@ export const RELEASING_MYSLABS_HOLD = "Queuing it…";
 export const RELEASED_MYSLABS_HOLD = `Queued for ${MYSLABS_NAME}. It goes up on your next sync.`;
 /** The release didn't reach NB (the server's own refusals say their reason). */
 export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another shot.";
+
+// NEO-982 — a marketplace refused a take-down (or, on eBay, a lower quantity),
+// so a card could sell twice. Said on the dashboard and on the card's panel.
+
+/**
+ * The sentence about a stuck listing, split around the card's title so the
+ * dashboard can make the title a link. A card that's gone from NB has no
+ * title to name: the whole sentence is `before`, and `title` is null.
+ */
+export function stuckSentence(
+  item: Pick<StuckListing, "platform" | "kind" | "cardId" | "title" | "offered" | "wanted">,
+): { before: string; title: string | null; after: string } {
+  const name = PLATFORM_NAME[item.platform];
+  if (item.cardId === null) {
+    return { before: `Still up on ${name}: a card that's no longer in NeonBinder.`, title: null, after: "" };
+  }
+  const title = item.title ?? "one of your cards";
+  if (item.kind === "over" && item.offered !== undefined && item.wanted !== undefined) {
+    return {
+      before: `${name} still offers ${item.offered} of `,
+      title,
+      after: `, and you have ${item.wanted}. We couldn't lower it, so it could sell twice.`,
+    };
+  }
+  return { before: `Still up on ${name}: `, title, after: ". We couldn't take it down, so it could sell twice." };
+}
+
+/** The marketplace's own reason for refusing. */
+export function stuckReasonLine(item: Pick<StuckListing, "platform" | "reason">): string | null {
+  return item.reason ? `${PLATFORM_NAME[item.platform]} said: ${item.reason}` : null;
+}
+
+export function openStuckListing(platform: StuckListing["platform"]): string {
+  return `Open on ${PLATFORM_NAME[platform]}`;
+}
+
+export function fixedStuckListing(platform: StuckListing["platform"]): string {
+  return `I fixed it on ${PLATFORM_NAME[platform]}`;
+}
+
+export const STUCK_FIXING = "Marking it fixed…";
+export const STUCK_FIXED = "Got it. NeonBinder has this one fixed.";
+/** The press didn't reach NB (the server's own refusals say their reason). */
+export const STUCK_FIX_FAILED = "That didn't go through. Give it another shot.";
+/** The server answers the oldest twenty; this says the rest are coming. */
+export const STUCK_MORE = "There are more stuck listings. Fix these and the rest show up.";
 
 /** The paused and expired lines for the admin's read-only view, about the collector rather than to them. */
 export function pausedLineReadOnly(platform: ListingPlatform): string {

@@ -1,7 +1,19 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { ArchiveBoxIcon, BanknotesIcon, CheckCircleIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import { EBAY_UNTITLED_ITEM, EBAY_UNTITLED_SALE } from "@/app/collection/final/inventory/listing/copy";
+import {
+  EBAY_UNTITLED_ITEM,
+  EBAY_UNTITLED_SALE,
+  STUCK_MORE,
+  stuckReasonLine,
+  stuckSentence,
+} from "@/app/collection/final/inventory/listing/copy";
+import {
+  StuckFixedLine,
+  StuckListingActions,
+  stuckSuffix,
+  type StuckRows,
+} from "@/app/collection/final/StuckListingNotice";
 import type { DashboardData, SaleLine, SaleProblem, SalesData, UnshippedSale } from "../fake-data";
 import { daysAgoLabel, isLate, MARKETPLACES } from "../dash-labels";
 import { CardTitle, count, MarketBadge, orderAnchor, RAIL_PANEL, RailHeading, Thumb } from "./bits";
@@ -9,8 +21,8 @@ import { PanelLink } from "./panelLink";
 
 /**
  * NEO-464 combined dashboard — the to-do: Out the Door (every order still to
- * ship, oldest first) and Needs a Look (oversold lines, boxed cards not
- * listed). The screen places them (`DashboardScreen`); each shows only when
+ * ship, oldest first) and Needs a Look (oversold lines, listings a
+ * marketplace would not take down, boxed cards not listed). The screen places them (`DashboardScreen`); each shows only when
  * the account's data has something for it: Out the Door when the account
  * sells (`data.sales`), Needs a Look when there is a problem order or a box
  * with cards not listed (`needsALook`). No persona, no layout of its own.
@@ -81,10 +93,18 @@ function problemOrders(data: DashboardData): UnshippedSale[] {
   return (data.sales?.unshipped ?? []).filter((o) => o.hasProblem);
 }
 
-/** How many Needs a Look items there are: in-person sales to confirm, problem orders and boxes to list. Scans live in the hopper. */
+/**
+ * How many Needs a Look items there are: in-person sales to confirm, problem orders, stuck listings
+ * and boxes to list. Scans live in the hopper.
+ */
 function lookItems(data: DashboardData): number {
   const unlisted = data.unlistedBoxes.reduce((n, b) => n + b.unlisted, 0);
-  return problemOrders(data).length + (unlisted > 0 ? 1 : 0) + ((data.inPersonToConfirm ?? 0) > 0 ? 1 : 0);
+  return (
+    problemOrders(data).length +
+    (data.stuckListings?.items.length ?? 0) +
+    (unlisted > 0 ? 1 : 0) +
+    ((data.inPersonToConfirm ?? 0) > 0 ? 1 : 0)
+  );
 }
 
 // ------------------------------------------------------------- Out the Door
@@ -342,7 +362,7 @@ function problemText(line: SaleLine & { problem: SaleProblem }): string {
 
 // ------------------------------------------------------------- Needs a Look
 
-export function NeedsALook({ data }: { data: DashboardData }) {
+export function NeedsALook({ data, stuck }: { data: DashboardData; stuck: StuckRows }) {
   const orders = problemOrders(data);
   const unlisted = data.unlistedBoxes.reduce((n, b) => n + b.unlisted, 0);
   const { pathname } = useLocation();
@@ -384,6 +404,8 @@ export function NeedsALook({ data }: { data: DashboardData }) {
           </Snag>
         ))}
 
+        <StuckListings data={data} stuck={stuck} />
+
         {unlisted > 0 && (
           <Snag tone="quiet" icon={<ArchiveBoxIcon className="size-5" />}>
             <p className="font-semibold text-ink">{count(unlisted, "boxed card")} not listed yet</p>
@@ -398,6 +420,74 @@ export function NeedsALook({ data }: { data: DashboardData }) {
         )}
       </ul>
     </section>
+  );
+}
+
+/**
+ * NEO-982 — a listing a marketplace would not take down (or lower), so the
+ * card could sell twice: one snag each. The card's title opens its panel,
+ * which holds the link to the listing and "I fixed it"; a card that is gone
+ * has no panel, so its snag holds both itself.
+ */
+function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows }) {
+  const items = stuck.rows.map((r) => r.item);
+  const cardIds = items.flatMap((i) => (i.cardId === null ? [] : [i.cardId]));
+  const gone = items.filter((i) => i.cardId === null);
+  const markFixed = data.stuckListings?.markFixed;
+
+  return (
+    <>
+      {stuck.rows.map(({ item, fixed }, index) => {
+        const { before, title, after } = stuckSentence(item);
+        const reason = item.cardId === null ? stuckReasonLine(item) : null;
+        return (
+          <Snag
+            key={`stuck-${item.linkId}`}
+            tone={fixed ? "quiet" : "danger"}
+            icon={
+              fixed ? (
+                <CheckCircleIcon className="size-5 text-neon-green-text" />
+              ) : (
+                <ExclamationTriangleIcon className="size-5" />
+              )
+            }
+          >
+            {fixed ? (
+              <StuckFixedLine />
+            ) : (
+              <>
+                <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">
+                  {before}
+                  {item.cardId !== null && (
+                    <PanelLink
+                      cardId={item.cardId}
+                      side="inventory"
+                      list={cardIds}
+                      className="rounded-sm font-semibold underline underline-offset-2 focus-outline"
+                    >
+                      {title}
+                    </PanelLink>
+                  )}
+                  {after}
+                </p>
+                {reason && <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{reason}</p>}
+                {item.cardId === null && markFixed && (
+                  <StuckListingActions
+                    item={item}
+                    suffix={stuckSuffix(gone, item)}
+                    markFixed={markFixed}
+                    onPress={() => stuck.press(item, index)}
+                    onFixed={() => stuck.fixed(item.linkId)}
+                    onRefused={() => stuck.refused(item.linkId)}
+                  />
+                )}
+              </>
+            )}
+          </Snag>
+        );
+      })}
+      {data.stuckListings?.more && <li className="py-3 text-sm text-ink-2 first:pt-0 last:pb-0">{STUCK_MORE}</li>}
+    </>
   );
 }
 

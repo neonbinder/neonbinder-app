@@ -14,14 +14,20 @@ const h = vi.hoisted(() => ({
   httpQuery: vi.fn(),
   setAuth: vi.fn(),
   made: [] as string[],
+  mutate: vi.fn(),
+  subscribed: undefined as unknown,
+  asked: [] as string[],
   getToken: vi.fn(),
   auth: { isLoaded: true, isSignedIn: true, sessionClaims: undefined as { aud?: string } | undefined },
 }));
 
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: h.socketQuery }),
-  useMutation: () => vi.fn(),
-  useQuery: () => undefined,
+  useMutation: () => h.mutate,
+  useQuery: (ref: Parameters<typeof getFunctionName>[0]) => {
+    h.asked.push(getFunctionName(ref));
+    return h.subscribed;
+  },
 }));
 vi.mock("convex/browser", () => ({
   ConvexHttpClient: class {
@@ -49,6 +55,7 @@ import {
   useSalesTotalsRaw,
   useSetBoards,
   useSmartChecklists,
+  useStuckListings,
   useSyncAlertsRaw,
 } from "./useDashboardServer";
 
@@ -178,5 +185,22 @@ describe("NEO-853: the sales totals and the hopper's today", () => {
       () => expect(result.current).toEqual({ today: { cents: 0, orders: 0, more: false }, week: { cents: 0, orders: 0, more: false } }),
       { timeout: 4000 },
     );
+  });
+});
+
+describe("NEO-982: the stuck listings", () => {
+  it("are subscribed, undefined until answered, and 'fixed' sends the link", async () => {
+    h.subscribed = undefined;
+    const { result, rerender } = renderHook(() => useStuckListings());
+    expect(result.current).toBeUndefined();
+    h.subscribed = { items: [], more: true };
+    rerender();
+    expect(h.asked).toContain("stuckListings:mine");
+    expect(result.current).toMatchObject({ items: [], more: true });
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+    await result.current!.markFixed("ebay", "link-1");
+    expect(h.mutate).toHaveBeenCalledWith({ platform: "ebay", linkId: "link-1" });
   });
 });

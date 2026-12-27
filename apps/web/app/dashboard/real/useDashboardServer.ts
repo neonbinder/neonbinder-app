@@ -21,6 +21,8 @@
  *   and New Listings' (lines that landed in a box), at most 60.
  * - read once on mount, too: the sync status (the cards waiting to sync and
  *   the sets whose last sync failed or held cards back).
+ * - subscribed, NEO-982: the listings a marketplace refused to take down
+ *   (`stuckListings.mine`: at most 20), so one leaves as it is fixed.
  * - subscribed, NEO-831: how many in-person sales wait for the seller to
  *   confirm (`inPersonSales.pending`: at most 21 rows, no card reads), so the
  *   action appears while a buyer taps at the table.
@@ -30,9 +32,11 @@
 
 import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MarkStuckFixed } from "@/app/collection/final/data/types";
 import { api } from "@/convex/_generated/api";
 import { useOneOffQuery, type OneOffQuery } from "@/src/hooks/useOneOffQuery";
+import type { DashboardData } from "../fake-data";
 
 export type CompletionRaw = FunctionReturnType<typeof api.dashboard.justCompleted>[number];
 export type SetBoardRaw = NonNullable<FunctionReturnType<typeof api.dashboard.setBoard>>;
@@ -120,6 +124,14 @@ export function useFreshPullLines(sinceMs: number): FreshPullsRaw | undefined {
  */
 export function useNewListingLines(sinceMs: number): NewListingsRaw | undefined {
   return useQuery(api.dashboard.newListings, { sinceMs });
+}
+
+/** NEO-982 — the collector's stuck listings, subscribed, and the way to say one is fixed. */
+export function useStuckListings(): DashboardData["stuckListings"] {
+  const raw = useQuery(api.stuckListings.mine, {});
+  const mark = useMutation(api.stuckListings.markFixed);
+  const markFixed = useCallback<MarkStuckFixed>((platform, linkId) => mark({ platform, linkId }), [mark]);
+  return useMemo(() => (raw ? { items: raw.items, more: raw.more, markFixed } : undefined), [raw, markFixed]);
 }
 
 const NO_SYNC_ALERTS: SyncAlertsRaw = { pending: [], sets: [], more: false };
