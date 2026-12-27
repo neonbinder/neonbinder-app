@@ -111,6 +111,9 @@ type S = Awaited<ReturnType<typeof setup>>;
 
 type StockFields = Partial<Omit<Doc<"catalogCardPhotos">, "_id" | "_creationTime" | "cardId">>;
 
+/** A stock photo made from an Add Cards scan on one checklist, not reviewed yet. */
+const SCAN = { source: "scan", fromScan: true, needsReview: true, evidence: T.singleChecklist } as const;
+
 /** A stock photo row as `catalogPhotos` leaves it, without the reference hook. */
 async function stockRow(s: S, cardId: Id<"cardChecklist">, fields: StockFields = {}) {
   const token = `stock${++photos}`;
@@ -228,7 +231,7 @@ describe("a card's reference follows its live front stock photo", () => {
         checklistId: s.fx.baseId,
         cardId: s.fx.gooden1,
         photoId: front,
-        rank: RANK.unreviewed,
+        rank: RANK.unsure,
       }),
     ]);
     // Approval: the same photo, now reviewed.
@@ -240,7 +243,7 @@ describe("a card's reference follows its live front stock photo", () => {
 
   test("the same photo keeps its numbers; a new one is measured again; none left ends the row", async () => {
     const s = await setup();
-    const first = await stockPhoto(s, s.fx.gooden1, { needsReview: true });
+    const first = await stockPhoto(s, s.fx.gooden1, SCAN);
     expect(await queued(s)).toEqual([[s.fx.gooden1]]);
     await measure(s, s.fx.gooden1);
     expect(await refOf(s, s.fx.gooden1)).toMatchObject({ border: BORDER });
@@ -253,7 +256,7 @@ describe("a card's reference follows its live front stock photo", () => {
     expect(await queued(s)).toHaveLength(1);
 
     await s.t.run((ctx) => ctx.db.patch(first, { status: "replaced" }));
-    const second = await stockPhoto(s, s.fx.gooden1);
+    const second = await stockPhoto(s, s.fx.gooden1, SCAN);
     const row = await refOf(s, s.fx.gooden1);
     expect(row).toMatchObject({ photoId: second });
     expect(row?.border).toBeUndefined();
@@ -266,7 +269,7 @@ describe("a card's reference follows its live front stock photo", () => {
 
   test("only a Base checklist is measured", async () => {
     const s = await setup();
-    await stockPhoto(s, s.fx.gold1);
+    await stockPhoto(s, s.fx.gold1, SCAN);
     expect(await queued(s)).toEqual([]);
     await measure(s, s.fx.gold1);
     expect(measured.calls).toEqual([]);
@@ -274,9 +277,9 @@ describe("a card's reference follows its live front stock photo", () => {
 
   test("numbers are kept only for the photo measured", async () => {
     const s = await setup();
-    const first = await stockPhoto(s, s.fx.gooden1);
+    const first = await stockPhoto(s, s.fx.gooden1, SCAN);
     await s.t.run((ctx) => ctx.db.patch(first, { status: "replaced" }));
-    await stockPhoto(s, s.fx.gooden1);
+    await stockPhoto(s, s.fx.gooden1, SCAN);
     expect(
       await s.t.mutation(internal.stockReferences.saveStockBorder, {
         cardId: s.fx.gooden1,
@@ -330,7 +333,7 @@ describe("a card's reference follows its live front stock photo", () => {
 describe("a card moved to another row", () => {
   test("the row and the review list's group follow it, and a Base destination asks for numbers", async () => {
     const s = await setup();
-    const live = await stockPhoto(s, s.fx.gold1, { needsReview: true, checklistId: s.fx.goldId });
+    const live = await stockPhoto(s, s.fx.gold1, { ...SCAN, checklistId: s.fx.goldId });
     const waiting = await stockRow(s, s.fx.gold1, {
       status: "submitted",
       needsReview: true,
@@ -379,7 +382,7 @@ describe("what the check reads", () => {
   ])("a row with %s is refused before it is cleaned up", async (_name, breakIt) => {
     const s = await setup();
     const other = await stockPhoto(s, s.fx.strawberry2);
-    const broken = await stockPhoto(s, s.fx.gooden1);
+    const broken = await stockPhoto(s, s.fx.gooden1, { ...SCAN, needsReview: undefined });
     await setBorder(s, s.fx.gooden1, BORDER);
     await breakIt(s, broken);
     expect(await keysFor(s)).toEqual([await stockKey(s, other)]);
@@ -388,8 +391,8 @@ describe("what the check reads", () => {
 
   test("Base borders are every measured photo's, reviewed ones first", async () => {
     const s = await setup();
-    await stockPhoto(s, s.fx.gooden1);
-    await stockPhoto(s, s.fx.strawberry2, { needsReview: true });
+    await stockPhoto(s, s.fx.gooden1, { ...SCAN, needsReview: undefined });
+    await stockPhoto(s, s.fx.strawberry2, SCAN);
     await setBorder(s, s.fx.strawberry2, OTHER_BORDER);
     // The reviewed photo has no numbers yet, so it is not usable.
     expect(await borders(s)).toEqual([OTHER_BORDER]);
@@ -401,7 +404,7 @@ describe("what the check reads", () => {
 
   test("a stopped checklist gives nothing until it is resumed", async () => {
     const s = await setup();
-    await stockPhoto(s, s.fx.gooden1);
+    await stockPhoto(s, s.fx.gooden1, SCAN);
     await setBorder(s, s.fx.gooden1, BORDER);
     await s.admin.mutation(api.matchReferences.stopChecklistReferences, { checklistId: s.fx.baseId });
     await s.admin.mutation(api.matchReferences.stopChecklistReferences, { checklistId: s.fx.baseId });
@@ -575,7 +578,7 @@ describe("the repair", () => {
   /** A front with no row, and a row whose photo has gone. */
   async function broken() {
     const s = await setup();
-    await stockRow(s, s.fx.gooden1);
+    await stockRow(s, s.fx.gooden1, SCAN);
     const gone = await stockPhoto(s, s.fx.gold1);
     await s.t.run((ctx) => ctx.db.delete(gone));
     await cancelScheduled(s.t as never);
@@ -664,7 +667,7 @@ describe("verify", () => {
   test("counts what is missing, stale, dead, unmeasured and uncovered, and writes nothing", async () => {
     const s = await setup();
     // A front with no row.
-    await stockRow(s, s.fx.gooden1);
+    await stockRow(s, s.fx.gooden1, SCAN);
     // A row behind its photo's review.
     const stale = await stockPhoto(s, s.fx.futureStar, { needsReview: true });
     await s.t.run((ctx) => ctx.db.patch(stale, { needsReview: undefined }));

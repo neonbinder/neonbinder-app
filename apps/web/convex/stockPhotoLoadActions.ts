@@ -3,7 +3,8 @@
  * (`stockPhotoLoad.ts` has the rules), and checks it afterwards.
  *
  * Each photo is one `photoEdits.renderSharedPhoto` (source `ownerLoad`): live
- * at once and left on the admins' review list. `RENDERS_AT_ONCE` run together.
+ * at once, or waiting (`stockPhotoLoad.waitsForReview`), and on the admins'
+ * review list either way. `RENDERS_AT_ONCE` run together.
  * A side that has a live stock photo is never touched, so a second run writes
  * nothing and a stopped one is run again.
  *
@@ -38,6 +39,7 @@ import { getObjectBytes, r2Config, signedGetUrl, type R2Config } from "./lib/r2"
 import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import {
   addSample,
+  byPhotoAge,
   emptyPlanCounts,
   loadPlanCountsFields,
   loadSampleValidator,
@@ -215,17 +217,21 @@ async function sourceSize(config: R2Config, photo: LoadPhoto): Promise<"fine" | 
 // Walking the plan
 // ───────────────────────────────────────────────────────────────────────────
 
+/** The last card walked, in the load's order. */
+const walkedToValidator = v.object({ at: v.number(), cardId: v.id("cardChecklist") });
+type WalkedTo = Infer<typeof walkedToValidator>;
+
 /**
  * The cards after `after`, `atOnce` at a time, their sides one after another,
  * until the page or the time is used up. Every card taken is finished.
  */
 async function walkCards(
   cards: readonly PlannedCard[],
-  opts: { after: string | null; pageSize: number; atOnce: number; startedAt: number },
+  opts: { after: WalkedTo | null; pageSize: number; atOnce: number; startedAt: number },
   each: (side: PlannedSide) => Promise<void>,
-): Promise<{ after: string | null; walked: number; complete: boolean }> {
+): Promise<{ after: WalkedTo | null; walked: number; complete: boolean }> {
   const { after } = opts;
-  const rest = after === null ? cards : cards.filter((card) => card.cardId > after);
+  const rest = after === null ? cards : cards.filter((card) => byPhotoAge(card, after) > 0);
   let next = 0;
   const lane = async () => {
     while (next < rest.length && next < opts.pageSize) {
@@ -235,7 +241,8 @@ async function walkCards(
     }
   };
   await Promise.all(Array.from({ length: opts.atOnce }, lane));
-  return { after: next > 0 ? rest[next - 1].cardId : after, walked: next, complete: next >= rest.length };
+  const last = next > 0 ? { at: rest[next - 1].at, cardId: rest[next - 1].cardId } : after;
+  return { after: last, walked: next, complete: next >= rest.length };
 }
 
 const pageOf = (pageSize: number | undefined) =>
@@ -248,7 +255,10 @@ const pageOf = (pageSize: number | undefined) =>
 const loadRunValidator = v.object({
   /** Cards walked, over every call. */
   cards: v.number(),
+  /** Live at once. */
   loaded: v.number(),
+  /** Loaded to wait for an admin. */
+  waiting: v.number(),
   tooSmall: v.number(),
   unreadable: v.number(),
   failed: v.number(),
@@ -257,7 +267,7 @@ const loadRunValidator = v.object({
 });
 type LoadRun = Infer<typeof loadRunValidator>;
 
-const loadResumeValidator = v.object({ after: v.union(v.string(), v.null()), run: loadRunValidator });
+const loadResumeValidator = v.object({ after: v.union(walkedToValidator, v.null()), run: loadRunValidator });
 type LoadResume = Infer<typeof loadResumeValidator>;
 
 const loadResultValidator = v.object({
@@ -275,6 +285,7 @@ type LoadResult = Infer<typeof loadResultValidator>;
 const emptyRun = (): LoadRun => ({
   cards: 0,
   loaded: 0,
+  waiting: 0,
   tooSmall: 0,
   unreadable: 0,
   failed: 0,
@@ -335,7 +346,7 @@ export const loadOwnerStockPhotos = internalAction({
         atOnce: armed ? RENDERS_AT_ONCE : HEADERS_AT_ONCE,
         startedAt,
       },
-      async ({ side, cardId, photo }) => {
+      async ({ side, cardId, photo, goesLive }) => {
         const sample = (kind: string) => addSample(run.samples, { kind, id: photo.copyId, side });
         const size = await sourceSize(config, photo);
         if (size !== "fine") {
@@ -347,9 +358,10 @@ export const loadOwnerStockPhotos = internalAction({
         try {
           const outcome: "live" | "waiting" | "dropped" | "failed" = await ctx.runAction(
             internal.photoEdits.renderSharedPhoto,
-            { copyPhotoId: photo.photoId, cardId, source: "ownerLoad", goesLive: true },
+            { copyPhotoId: photo.photoId, cardId, source: "ownerLoad", goesLive },
           );
           if (outcome === "live") run.loaded++;
+          else if (outcome === "waiting") run.waiting++;
           else if (outcome === "dropped") {
             const reason: string = await ctx.runQuery(internal.stockPhotoLoad.loadDropReason, {
               copyPhotoId: photo.photoId,
@@ -376,8 +388,10 @@ export const loadOwnerStockPhotos = internalAction({
         armed,
         complete: walked.complete,
         sidesToLoad: plan.counts.sidesToLoad,
+        sidesToWait: plan.counts.sidesToWait,
         cards: run.cards,
         loaded: run.loaded,
+        waiting: run.waiting,
         tooSmall: run.tooSmall,
         unreadable: run.unreadable,
         failed: run.failed,
@@ -405,7 +419,7 @@ export const loadOwnerStockPhotos = internalAction({
 // ───────────────────────────────────────────────────────────────────────────
 
 const verifyResumeValidator = v.object({
-  after: v.union(v.string(), v.null()),
+  after: v.union(walkedToValidator, v.null()),
   missingSides: v.number(),
   tooSmall: v.number(),
   unreadable: v.number(),
@@ -416,7 +430,7 @@ const verifyLoadResultValidator = v.object({
   complete: v.boolean(),
   resume: v.optional(verifyResumeValidator),
   counts: v.object({
-    /** Eligible sides with no live stock photo that could have one. */
+    /** Eligible sides whose photo is neither live nor waiting as a stock photo, and could be. */
     missingSides: v.number(),
     /** Eligible sides whose source is too small to make one from. */
     tooSmall: v.number(),

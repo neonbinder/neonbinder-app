@@ -5,7 +5,7 @@
  * collector does fails because an offer did.
  */
 
-import { RateLimiter, DAY } from "@convex-dev/rate-limiter";
+import { RateLimiter, DAY, HOUR } from "@convex-dev/rate-limiter";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -13,6 +13,7 @@ import { commitEditedPhoto, reserveEditPhoto } from "./copyPhotos";
 import {
   MAX_STOCK_PHOTO_OFFERS_PER_DAY,
   SCAN_SIDES_PER_BATCH,
+  nextOfferDay,
   scanGoesLive,
 } from "./stockPhotoOffers";
 import { stockPhotoPool } from "./stockPhotoPool";
@@ -274,7 +275,7 @@ describe("the daily cap", () => {
       }),
     );
 
-  test("offers up to the cap, then skips and logs how many", async () => {
+  test("offers up to the cap, then puts the rest off to the next day and logs how many", async () => {
     const w = await sharingWorld();
     const copyId = await copyOf(w, w.fx.gooden1);
     const front = await landPhoto(w, copyId, "front");
@@ -286,8 +287,119 @@ describe("the daily cap", () => {
       photos: [front, back].map((photoId) => ({ photoId, source: "handPhoto" as const, goesLive: false })),
     });
     expect(offers()).toMatchObject([{ copyPhotoId: front }]);
-    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "stockPhotoOffersCapped", skipped: 1 }));
+    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "stockPhotoOffersPutOff", count: 1 }));
+    expect(await putOff(w)).toEqual([
+      {
+        photos: [{ photoId: back, source: "handPhoto", goesLive: false, was: { copyId, side: "back" } }],
+      },
+    ]);
   });
+
+  test("the next day is the next UTC day's first hour", () => {
+    const noon = Date.UTC(2026, 11, 26, 12);
+    const midnight = Date.UTC(2026, 11, 27);
+    for (const now of [noon, midnight - 1]) {
+      expect(nextOfferDay(now)).toBeGreaterThanOrEqual(midnight);
+      expect(nextOfferDay(now)).toBeLessThan(midnight + HOUR);
+    }
+    expect(nextOfferDay(midnight)).toBeGreaterThanOrEqual(midnight + DAY);
+  });
+
+  /** A run of `count` Matched cards, front and back landed before a yes. */
+  async function longRun(count: number) {
+    const w = await sharingWorld();
+    const runId = await startRun(w);
+    const items: Array<{ matchId: Id<"intakeMatches">; side: "front" | "back" }> = [];
+    const photos: Id<"collectionCopyPhotos">[] = [];
+    for (const cardId of [w.fx.gooden1, w.fx.strawberry2, w.fx.gold1].slice(0, count)) {
+      const pair = await savedPair(w, runId, cardId);
+      for (const side of ["front", "back"] as const) {
+        photos.push(await landScan(w, pair.matchId, pair.copyId, side));
+        items.push({ matchId: pair.matchId, side });
+      }
+    }
+    await consent(w, true);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return { ...w, items, photos };
+  }
+
+  test("a run past the cap goes up over the days, each side offered once and none lost", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 23, 59) });
+    const w = await longRun(3);
+    await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY - 2);
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items });
+    expect(offers().map((o) => o.copyPhotoId)).toEqual(w.photos.slice(0, 2));
+    expect(await putOff(w)).toEqual([{ items: w.items.slice(2) }]);
+
+    // The next day opens nearly full: one more goes, the rest wait again.
+    const [first] = await putOffRows(w);
+    vi.setSystemTime(first.scheduledTime);
+    await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY - 1);
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, first.args[0] as never);
+    expect(offers()).toHaveLength(3);
+    const again = (await putOffRows(w)).at(-1)!;
+    expect(again.scheduledTime - first.scheduledTime).toBeGreaterThan(DAY - HOUR);
+    vi.setSystemTime(again.scheduledTime);
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, again.args[0] as never);
+    expect(offers().map((o) => o.copyPhotoId)).toEqual(w.photos);
+    // Nothing is put off again.
+    expect(await putOffRows(w)).toEqual([]);
+  });
+
+  test("the skips are asked again on the day: rejected or no longer shared by then, it is not offered", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 12) });
+    const w = await longRun(1);
+    await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY);
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: w.items });
+    const [row] = await putOffRows(w);
+    vi.setSystemTime(row.scheduledTime);
+    const onTheDay = () => w.t.mutation(internal.stockPhotoOffers.offerScanSides, row.args[0] as never);
+    await consent(w, false);
+    await onTheDay();
+    expect(offers()).toEqual([]);
+    await consent(w, true);
+    await w.t.run((ctx) => ctx.db.patch(w.photos[0], { stockRejected: true }));
+    await onTheDay();
+    expect(offers().map((o) => o.copyPhotoId)).toEqual([w.photos[1]]);
+  });
+
+  test("a side put off and then offered another way makes one stock photo", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 12) });
+    const w = await longRun(1);
+    await spend(w, MAX_STOCK_PHOTO_OFFERS_PER_DAY);
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, { items: [w.items[0]] });
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
+      photos: [{ photoId: w.photos[0], source: "scan", goesLive: false }],
+    });
+    const rows = await putOffRows(w);
+    vi.setSystemTime(Math.max(...rows.map((r) => r.scheduledTime)));
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, rows[0].args[0] as never);
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, rows[1].args[0] as never);
+    for (const { goesLive, ...offer } of offers()) {
+      const started = await w.t.mutation(internal.catalogPhotos.beginSharedRender, offer);
+      if (started) await finish(w, started, goesLive);
+    }
+    expect(await stockRows(w)).toMatchObject([{ copyPhotoId: w.photos[0], status: "live" }]);
+  });
+
+  test("a hand photo turned while it was put off is offered as it is now, once its old row is swept", async () => {
+    const w = await sharingWorld();
+    const copyId = await copyOf(w, w.fx.gooden1);
+    const front = await landPhoto(w, copyId, "front");
+    await consent(w, true);
+    const was = { copyId, side: "front" as const };
+    const edited = await turnNow(w, copyId);
+    await w.t.run((ctx) => ctx.db.delete(front));
+    const photos = [{ photoId: front, source: "handPhoto" as const, goesLive: false, was }];
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, { photos });
+    expect(offers()).toMatchObject([{ copyPhotoId: edited, goesLive: false }]);
+  });
+
+  const putOffRows = async (w: World) =>
+    (await w.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter(
+      (f) => f.name.includes("stockPhotoOffers") && f.scheduledTime - Date.now() > 0,
+    );
+  const putOff = async (w: World) => (await putOffRows(w)).map((f) => f.args[0]);
 });
 
 describe("Change version", () => {

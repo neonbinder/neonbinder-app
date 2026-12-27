@@ -108,8 +108,8 @@ const referenceValidator = v.object({
 });
 
 /**
- * Admin: a checklist's reference photos (stock photos), reviewed first and
- * newest within that, each with its card and its read URLs. Nothing about who
+ * Admin: a checklist's reference photos (stock photos) in the order the check
+ * tries them (`STOCK_REFERENCE_RANK`, then newest), each with its card and its read URLs. Nothing about who
  * added it. A row a reader would refuse is left out, so a page can run short.
  * A bad id is an empty, finished page.
  */
@@ -396,7 +396,7 @@ const verifyCountsValidator = v.object({
   staleReference: v.number(),
   /** A reference whose photo is not the card's live front. */
   deadReference: v.number(),
-  /** A Base front with no border numbers. */
+  /** A Base front that may give border numbers and has none. */
   missingBorder: v.number(),
   /** A checklist with a usable old reference and no usable stock one. */
   checklistWithoutStock: v.number(),

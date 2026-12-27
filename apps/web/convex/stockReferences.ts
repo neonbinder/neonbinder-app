@@ -16,16 +16,20 @@
  * `followMovedStockPhotos` (`setShapeMove.ts`). A reader still re-checks the
  * row (`liveStockFrontOf`), so one left behind is never used.
  *
- * The rank (`STOCK_REFERENCE_RANK`), highest tried first:
- *   2 `reviewed`    an admin approved the photo, or added it;
- *   1 `unreviewed`  live, but no admin has reviewed it
- *                   (`catalogCardPhotos.needsReview`).
+ * The rank (`STOCK_REFERENCE_RANK`), highest tried first, newest within one:
+ *   `reviewed`  an admin approved the photo, or added it;
+ *   the tier    not reviewed, but its scan earned one: printed, collector,
+ *               single checklist, kept Matched (`stockPhotoEvidence.ts`);
+ *   `unsure`    not reviewed, and it earned none.
  * A photo still waiting for review (`submitted`) is not live, so it has no row.
  *
  * ## Border numbers
  *
- * A Base row gets its photo's 12 border numbers, measured from the stock
- * photo's own file on `intakeCheckPool`, at most
+ * A Base row gets its photo's 12 border numbers, but only from a photo that may
+ * give them (`givesBorder`): off an Add Cards scan, and either reviewed or with
+ * a tier. A photo approved later gets them then. They are the ones its pair's
+ * check measured (`catalogCardPhotos.scanBorder`), else they are measured from
+ * the stock photo's own file on `intakeCheckPool`, at most
  * `MAX_BORDER_MEASUREMENTS_PER_HOUR` for whoever added the photos. A row keeps
  * them while its photo is the same. Over the allowance nothing is queued;
  * `matchReferenceActions.backfillStockReferences` measures what is missing.
@@ -70,6 +74,17 @@ async function isBaseChecklist(ctx: Pick<QueryCtx, "db">, checklistId: Id<"selec
   return row !== null && row.level === "variantType" && variantTypeKind(row) === "base";
 }
 
+/** Where a photo comes in the order its checklist's photos are tried. */
+export function stockReferenceRank(photo: Pick<CatalogPhotoRow, "needsReview" | "evidence">): StockReferenceRank {
+  if (!photo.needsReview) return STOCK_REFERENCE_RANK.reviewed;
+  return photo.evidence ?? STOCK_REFERENCE_RANK.unsure;
+}
+
+/** Whether a photo's border may stand for its Base (the header). */
+export function givesBorder(photo: Pick<CatalogPhotoRow, "fromScan" | "needsReview" | "evidence">): boolean {
+  return photo.fromScan === true && stockReferenceRank(photo) !== STOCK_REFERENCE_RANK.unsure;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Deriving one card's row
 // ───────────────────────────────────────────────────────────────────────────
@@ -87,9 +102,9 @@ export type StockReferencePlan = {
   insert?: Fields;
   patch?: { id: Id<"stockReferences">; fields: Fields };
   remove: Array<Id<"stockReferences">>;
-  /** The row will be on a Base checklist with no border numbers. */
+  /** The row will be on a Base checklist, its photo may give border numbers, and it has none. */
   needsBorder: boolean;
-  /** The photo or checklist is new to the row, so nobody is computing them yet. */
+  /** The photo or checklist is new to the row, or the photo was just approved: nobody is computing them yet. */
   isNewWork: boolean;
   /** Whose border allowance a measurement spends: who added the photo. */
   addedBy?: string;
@@ -113,20 +128,26 @@ export async function planStockReference(
     checklistId: card.selectorOptionId,
     cardId,
     photoId: front._id,
-    rank: front.needsReview ? STOCK_REFERENCE_RANK.unreviewed : STOCK_REFERENCE_RANK.reviewed,
-    border: samePhoto ? existing?.border : undefined,
+    rank: stockReferenceRank(front),
+    border: givesBorder(front) ? ((samePhoto ? existing?.border : undefined) ?? front.scanBorder) : undefined,
   };
-  const needsBorder = fields.border === undefined && (await isBaseChecklist(ctx, fields.checklistId));
+  const needsBorder =
+    givesBorder(front) && fields.border === undefined && (await isBaseChecklist(ctx, fields.checklistId));
   const remove = rows.slice(1).map((r) => r._id);
   const rest = { needsBorder, addedBy: front.addedBy };
   if (!existing) return { insert: fields, remove, isNewWork: true, ...rest };
 
   const moved = existing.checklistId !== fields.checklistId;
-  const changed = moved || !samePhoto || existing.rank !== fields.rank;
+  const changed =
+    moved ||
+    !samePhoto ||
+    existing.rank !== fields.rank ||
+    JSON.stringify(existing.border) !== JSON.stringify(fields.border);
+  const nowSure = existing.rank === STOCK_REFERENCE_RANK.unsure && fields.rank !== STOCK_REFERENCE_RANK.unsure;
   return {
     ...(changed ? { patch: { id: existing._id, fields } } : {}),
     remove,
-    isNewWork: moved || !samePhoto,
+    isNewWork: moved || !samePhoto || nowSure,
     ...rest,
   };
 }
@@ -283,7 +304,7 @@ export const stockBorderTarget = internalQuery({
     const row = await rowOfCard(ctx, args.cardId);
     if (!row || row.border !== undefined || !(await isBaseChecklist(ctx, row.checklistId))) return null;
     const photo = await liveStockFrontOf(ctx, row);
-    if (!photo) return null;
+    if (!photo || !givesBorder(photo)) return null;
     return {
       photoId: photo._id,
       key: catalogPhotoObjectKey(photo.token, "image", photo.contentType),
@@ -303,7 +324,9 @@ export const saveStockBorder = internalMutation({
   handler: async (ctx, args) => {
     if (args.border.length !== BORDER_VALUE_COUNT) return false;
     const row = await rowOfCard(ctx, args.cardId);
-    if (!row || row.photoId !== args.photoId || !(await liveStockFrontOf(ctx, row))) return false;
+    if (!row || row.photoId !== args.photoId) return false;
+    const photo = await liveStockFrontOf(ctx, row);
+    if (!photo || !givesBorder(photo)) return false;
     await ctx.db.patch(row._id, { border: args.border });
     return true;
   },

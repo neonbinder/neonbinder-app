@@ -1219,15 +1219,22 @@ export const matchReferenceTierValidator = v.union(
 /**
  * NEO-976 — which stock photo of a version is compared against first; higher
  * is tried first. Numbers, so `stockReferences.by_checklist` sorts by them.
+ * Between the two ends, a photo no admin has reviewed keeps the tier its scan
+ * earned (`catalogCardPhotos.evidence`).
  */
 export const STOCK_REFERENCE_RANK = {
-  /** Live, not yet reviewed (`catalogCardPhotos.needsReview`). */
-  unreviewed: 1,
+  /** Not reviewed, and nothing says how its version was decided: tried last. */
+  unsure: 0,
+  ...MATCH_REFERENCE_TIER,
   /** An admin approved it or added it. */
-  reviewed: 2,
+  reviewed: 5,
 } as const;
 export const stockReferenceRankValidator = v.union(
-  v.literal(STOCK_REFERENCE_RANK.unreviewed),
+  v.literal(STOCK_REFERENCE_RANK.unsure),
+  v.literal(STOCK_REFERENCE_RANK.keptMatched),
+  v.literal(STOCK_REFERENCE_RANK.singleChecklist),
+  v.literal(STOCK_REFERENCE_RANK.collector),
+  v.literal(STOCK_REFERENCE_RANK.printed),
   v.literal(STOCK_REFERENCE_RANK.reviewed),
 );
 /**
@@ -5467,12 +5474,13 @@ export default defineSchema({
     cardId: v.id("cardChecklist"),
     photoId: v.id("catalogCardPhotos"),
     rank: stockReferenceRankValidator,
-    // The photo's 12 border numbers, as on `intakePairChecks`. Base only;
+    // The photo's 12 border numbers, as on `intakePairChecks`. Base only, and
+    // only for a photo that may give them (`stockReferences.givesBorder`);
     // absent until measured.
     border: v.optional(v.array(v.number())),
   })
-    // A version's best example (eq checklist, order desc: reviewed first, then
-    // newest) and the Base row's border numbers.
+    // A version's best example (eq checklist, order desc: highest rank first,
+    // then newest) and the Base row's border numbers.
     .index("by_checklist", ["checklistId", "rank"])
     // The one row of a card: the writer.
     .index("by_card", ["cardId"]),
@@ -6399,7 +6407,7 @@ export default defineSchema({
    * NEO-976 — a photo its owner agreed to share (`SHARED_PHOTO_SOURCES`) is
    * copied here too. Until an admin approves it, it carries `needsReview`, and
    * `status` says which of two states it is in:
-   *   - `live`: shown and compared against already (rank 1);
+   *   - `live`: shown and compared against already, below the reviewed ones;
    *   - `submitted`: waiting, shown to nobody but admins. It has no request,
    *     so the hourly sweep must not take it for an orphaned suggestion.
    * Approval clears `needsReview`. A rejected row leaves like any other, and
@@ -6438,6 +6446,17 @@ export default defineSchema({
     // that puts the copy back under a new id re-points `copyId`.
     copyId: v.optional(v.id("collectionCopies")),
     copyPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — what the photo says about its version, worked out once when it
+    // is made from the copy photo (`stockPhotoEvidence.ts`). All three describe
+    // the image, so they stay through a swap, a removal and its Undo; an
+    // admin's edit carries the first two, and its picture has no numbers yet.
+    //   fromScan    it came off an Add Cards scan (or an edit of one): only
+    //               such a photo gives a Base its border numbers
+    //   evidence    the tier its intake pair earned; absent: none
+    //   scanBorder  the 12 border numbers that pair's check measured on it
+    fromScan: v.optional(v.literal(true)),
+    evidence: v.optional(matchReferenceTierValidator),
+    scanBorder: v.optional(v.array(v.number())),
     // NEO-976 — no admin has reviewed this shared photo. Set when the row is
     // made and cleared by approval, never by leaving `live`, so an Undo cannot
     // bring it back as reviewed. A list keeps only `live` and `submitted` rows.

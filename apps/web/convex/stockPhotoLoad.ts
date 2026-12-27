@@ -17,15 +17,19 @@
  *   - A copy whose line is gone has its card from the sale line that took it
  *     (`items[].from[].copyId`), else from the intake pair that saved it. Two
  *     cards, or none, is reported and skipped.
- *   - Left out: graded copies, private cards, the excluded copies, and a side
- *     that already has a live stock photo.
+ *   - Live at once, except a gone copy found only by its intake pair, or that
+ *     nothing says was not graded (`waitsForReview`): those wait for an admin.
+ *   - Left out: graded copies, private cards, the excluded copies, a side that
+ *     already has a live stock photo, and a photo already waiting as one.
+ *   - Oldest photo first, as the references were filled before (NEO-939): of
+ *     two that are equally sure, the check tries the newest first.
  */
 
 import { v, type Infer } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalQuery } from "./_generated/server";
 import { offerableSharedPhoto, ownerSharesPhotos } from "./catalogPhotos";
-import { liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
+import { CARD_ROWS_CAP, liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
 import { photoSideValidator } from "./schema";
 
 /** Rows of the owner's photos, or of stock photos, one query reads. */
@@ -79,6 +83,8 @@ const loadCardValidator = v.object({
   numbered: v.boolean(),
   /** The sides with a live stock photo. */
   covered: v.array(photoSideValidator),
+  /** The copy photos already made into a stock photo that is waiting for an admin. */
+  waitingPhotoIds: v.array(v.id("collectionCopyPhotos")),
 });
 export type LoadCard = Infer<typeof loadCardValidator>;
 
@@ -220,10 +226,15 @@ export const loadCards = internalQuery({
     for (const cardId of args.cardIds) {
       const card = await ctx.db.get(cardId);
       if (!card) continue;
+      const waiting = await ctx.db
+        .query("catalogCardPhotos")
+        .withIndex("by_card_and_status", (q) => q.eq("cardId", cardId).eq("status", "submitted"))
+        .take(CARD_ROWS_CAP);
       cards.push({
         cardId,
         numbered: card.printRun !== undefined,
         covered: (await liveCatalogPhotosOf(ctx, cardId)).map((row) => row.side),
+        waitingPhotoIds: waiting.flatMap((row) => (row.copyPhotoId ? [row.copyPhotoId] : [])),
       });
     }
     return cards;
@@ -288,6 +299,10 @@ export type ResolvedCopy = {
   createdAt: number;
 };
 
+/** Whether an admin looks first: only a pair says which card it is, or nothing says it was not graded. */
+export const waitsForReview = (copy: Pick<ResolvedCopy, "foundBy" | "gradeUnknown">): boolean =>
+  copy.foundBy === "pair" || copy.gradeUnknown;
+
 const cardsNamed = (lines: readonly GoneLine[]): Array<Id<"cardChecklist">> => [
   ...new Set(lines.flatMap((line) => (line.cardId ? [line.cardId] : []))),
 ];
@@ -333,16 +348,21 @@ export const loadPlanCountsFields = {
   /** Cards at least one eligible copy is of. */
   cards: v.number(),
   sidesToLoad: v.number(),
+  /** Of those, the ones that will wait for an admin (`goneByPair`, `gradeUnknown`). */
+  sidesToWait: v.number(),
+  /** Sides left alone: their photo is waiting for an admin already. */
+  alreadyWaiting: v.number(),
   /** Sides left alone: they have a live stock photo. */
   covered: v.number(),
   excludedCopies: v.number(),
   privateCopies: v.number(),
   gradedCopies: v.number(),
   goneBySale: v.number(),
+  /** Loaded to wait: only an intake pair says which card they are of. */
   goneByPair: v.number(),
   goneNotFound: v.number(),
   goneTied: v.number(),
-  /** Loaded all the same: nothing says they were graded. */
+  /** Loaded to wait: nothing says whether they were graded. */
   gradeUnknown: v.number(),
   cardGoneCopies: v.number(),
   /** Eligible copies no side is taken from. */
@@ -369,8 +389,18 @@ export function addSample(samples: LoadSample[], sample: LoadSample): void {
   if (samples.filter((s) => s.kind === sample.kind).length < LOAD_SAMPLE_LIMIT) samples.push(sample);
 }
 
-export type PlannedSide = { side: LoadSide; cardId: Id<"cardChecklist">; photo: LoadPhoto };
-export type PlannedCard = { cardId: Id<"cardChecklist">; sides: PlannedSide[] };
+export type PlannedSide = { side: LoadSide; cardId: Id<"cardChecklist">; photo: LoadPhoto; goesLive: boolean };
+export type PlannedCard = {
+  cardId: Id<"cardChecklist">;
+  /** When the photo of its front was made (its back's, with no front): the load's order. */
+  at: number;
+  sides: PlannedSide[];
+};
+
+/** The load's order: oldest photo first, then card id. */
+export function byPhotoAge(a: Pick<PlannedCard, "at" | "cardId">, b: Pick<PlannedCard, "at" | "cardId">): number {
+  return a.at - b.at || (a.cardId === b.cardId ? 0 : a.cardId < b.cardId ? -1 : 1);
+}
 
 type Candidate = ResolvedCopy & { photos: Partial<Record<LoadSide, LoadPhoto>> };
 
@@ -385,7 +415,7 @@ function inLoadOrder(a: Candidate, b: Candidate): number {
   );
 }
 
-/** What to load, card by card in card id order, and the counts of everything left out. */
+/** What to load, card by card (`byPhotoAge`), and the counts of everything left out. */
 export function planOwnerLoad(args: {
   photos: readonly LoadPhoto[];
   copies: ReadonlyMap<Id<"collectionCopies">, ResolvedCopy>;
@@ -441,27 +471,37 @@ export function planOwnerLoad(args: {
   counts.cards = byCard.size;
 
   const cards: PlannedCard[] = [];
-  for (const cardId of [...byCard.keys()].sort()) {
+  for (const cardId of byCard.keys()) {
     const card = args.cards.get(cardId)!;
     const ranked = byCard.get(cardId)!.sort(inLoadOrder);
     const used = new Set<Id<"collectionCopies">>();
     const sides: PlannedSide[] = [];
+    let at: number | undefined;
     for (const side of SIDES) {
       const from = ranked.find((c) => c.photos[side]);
       if (!from) continue;
       used.add(from.copyId);
+      // Before the skips, so a card keeps its place when a stopped load goes on.
+      at ??= from.photos[side]!.createdAt;
       if (card.covered.includes(side)) {
         counts.covered++;
         continue;
       }
       const photo = from.photos[side]!;
-      sides.push({ side, cardId, photo });
+      if (card.waitingPhotoIds.includes(photo.photoId)) {
+        counts.alreadyWaiting++;
+        continue;
+      }
+      const goesLive = !waitsForReview(from);
+      sides.push({ side, cardId, photo, goesLive });
       counts.sidesToLoad++;
+      if (!goesLive) counts.sidesToWait++;
       counts.sourceBytes += photo.imageBytes;
       if (from.numbered || card.numbered) counts.numberedSides++;
     }
     counts.extraCopies += ranked.length - used.size;
-    cards.push({ cardId, sides });
+    cards.push({ cardId, at: at ?? 0, sides });
   }
+  cards.sort(byPhotoAge);
   return { cards, counts, samples };
 }

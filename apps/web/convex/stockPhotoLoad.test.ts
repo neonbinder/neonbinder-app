@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { intakeCheckPool } from "./intakeCheckPool";
-import schema from "./schema";
+import schema, { STOCK_REFERENCE_RANK } from "./schema";
 import { LOAD_CONFIRM_TOKEN, LOAD_ENV_FLAG } from "./stockPhotoLoadActions";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
@@ -163,7 +163,7 @@ async function gone(s: S, sides: Side[] = ["front"]) {
 }
 
 let orders = 0;
-const sold = (s: S, copyId: Copy, cardId: Card, from: { grading?: Doc<"collectionCopies">["grading"] } = {}) =>
+const sold = (s: S, copyId: Copy, cardId: Card | undefined, from: { grading?: Doc<"collectionCopies">["grading"] } = {}) =>
   s.t.run((ctx) =>
     ctx.db.insert("marketplaceSales", {
       ownerId: OWNER,
@@ -176,7 +176,7 @@ const sold = (s: S, copyId: Copy, cardId: Card, from: { grading?: Doc<"collectio
       items: [
         {
           platformCardId: "p",
-          cardId,
+          ...(cardId ? { cardId } : {}),
           condition: "near-mint",
           quantity: 1,
           priceCents: 100,
@@ -196,7 +196,13 @@ const sold = (s: S, copyId: Copy, cardId: Card, from: { grading?: Doc<"collectio
     }),
   );
 
-const paired = (s: S, copyId: Copy, cardId: Card, defaults?: Doc<"intakeRuns">["defaults"]) =>
+const paired = (
+  s: S,
+  copyId: Copy,
+  cardId: Card,
+  defaults?: Doc<"intakeRuns">["defaults"],
+  verdict: Partial<Doc<"intakeMatches">> = {},
+) =>
   s.t.run(async (ctx) => {
     const runId = await ctx.db.insert("intakeRuns", {
       userId: OWNER,
@@ -231,6 +237,7 @@ const paired = (s: S, copyId: Copy, cardId: Card, defaults?: Doc<"intakeRuns">["
       savedCopyId: copyId,
       savedQuantity: 1,
       savedAt: 1,
+      ...verdict,
     });
   });
 
@@ -342,6 +349,46 @@ describe("which photo is loaded", () => {
   });
 });
 
+describe("the order of the load", () => {
+  test("oldest photo first, whatever the cards' ids, and a stopped load goes on from there", async () => {
+    const s = await setup();
+    const cards = [s.fx.gooden1, s.fx.strawberry2, s.fx.gooden1Sliding].sort().reverse();
+    for (const cardId of cards) await photographed(s, cardId, ["front"]);
+    let out = await load(s, { pageSize: 1 });
+    while (!out.complete) out = await load(s, { pageSize: 1, resume: out.resume });
+    const refs = await s.t.run((ctx) => ctx.db.query("stockReferences").collect());
+    expect(refs.map((r) => r.cardId)).toEqual(cards);
+  });
+
+  test("the surest scan is tried first, not the last one loaded", async () => {
+    const s = await setup();
+    const scan = async (cardId: Card, verdict: Partial<Doc<"intakeMatches">>) => {
+      const { copyId, photos } = await photographed(s, cardId, ["front"]);
+      await paired(s, copyId, cardId, undefined, verdict);
+      await s.t.run((ctx) =>
+        ctx.db.patch(photos.front!, { source: "intake", scan: { jobId: "job-1", entryIndex: 0 } }),
+      );
+    };
+    await scan(s.fx.gooden1, { versionBand: "matched", decidedBy: "serial" });
+    await scan(s.fx.strawberry2, {});
+    // Newest, and by hand: nothing says how its version was decided.
+    await photographed(s, s.fx.gooden1Sliding, ["front"]);
+    await load(s);
+    const refs = await s.t.run((ctx) =>
+      ctx.db
+        .query("stockReferences")
+        .withIndex("by_checklist", (q) => q.eq("checklistId", s.fx.baseId))
+        .order("desc")
+        .collect(),
+    );
+    expect(refs.map((r) => [r.cardId, r.rank])).toEqual([
+      [s.fx.gooden1, STOCK_REFERENCE_RANK.printed],
+      [s.fx.strawberry2, STOCK_REFERENCE_RANK.singleChecklist],
+      [s.fx.gooden1Sliding, STOCK_REFERENCE_RANK.unsure],
+    ]);
+  });
+});
+
 describe("a copy whose line is gone", () => {
   test("its sale line's card before its pair's, and a pair's when no sale names it", async () => {
     const s = await setup();
@@ -352,13 +399,48 @@ describe("a copy whose line is gone", () => {
     await paired(s, byPair.copyId, s.fx.gold1);
 
     const out = await load(s);
-    expect(out.plan).toMatchObject({ goneBySale: 1, goneByPair: 1, gradeUnknown: 1, goneNotFound: 0, goneTied: 0 });
+    expect(out.plan).toMatchObject({
+      goneBySale: 1,
+      goneByPair: 1,
+      gradeUnknown: 1,
+      goneNotFound: 0,
+      goneTied: 0,
+      sidesToLoad: 2,
+      sidesToWait: 1,
+    });
+    expect(out.run).toMatchObject({ loaded: 1, waiting: 1, failed: 0 });
     expect(await loaded(s)).toEqual(
       new Map([
         [`${s.fx.strawberry2}:front`, bySale.photos.front],
         [`${s.fx.gold1}:front`, byPair.photos.front],
       ]),
     );
+  });
+
+  test("found only by its pair, it waits for an admin, and a second run leaves it waiting", async () => {
+    const s = await setup();
+    const copy = await gone(s, ["front", "back"]);
+    await paired(s, copy.copyId, s.fx.gold1);
+    expect((await dryRun(s)).plan).toMatchObject({ goneByPair: 1, gradeUnknown: 1, sidesToLoad: 2, sidesToWait: 2 });
+    await load(s);
+    const before = await stockRows(s);
+    expect(before.map((r) => [r.status, r.needsReview, r.source])).toEqual([
+      ["submitted", true, "ownerLoad"],
+      ["submitted", true, "ownerLoad"],
+    ]);
+    expect(await s.t.run((ctx) => ctx.db.query("stockReferences").collect())).toEqual([]);
+    expect((await load(s)).plan).toMatchObject({ sidesToLoad: 0, alreadyWaiting: 2 });
+    expect(await stockRows(s)).toEqual(before);
+    expect((await verify(s)).counts).toMatchObject({ missingSides: 0 });
+  });
+
+  test("a sale line that names no card says it was not graded, but the pair still waits", async () => {
+    const s = await setup();
+    const copy = await gone(s);
+    await sold(s, copy.copyId, undefined);
+    await paired(s, copy.copyId, s.fx.gold1);
+    expect((await load(s)).plan).toMatchObject({ goneByPair: 1, gradeUnknown: 0, sidesToWait: 1 });
+    expect(await stockRows(s)).toMatchObject([{ status: "submitted" }]);
   });
 
   test("two cards, or none, is skipped and reported, never guessed", async () => {

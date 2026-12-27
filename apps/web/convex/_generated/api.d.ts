@@ -551,6 +551,7 @@ import type * as sportConfig from "../sportConfig.js";
 import type * as sportTeamless from "../sportTeamless.js";
 import type * as stickerCaptions from "../stickerCaptions.js";
 import type * as stockPhotoConsent from "../stockPhotoConsent.js";
+import type * as stockPhotoEvidence from "../stockPhotoEvidence.js";
 import type * as stockPhotoLoad from "../stockPhotoLoad.js";
 import type * as stockPhotoLoadActions from "../stockPhotoLoadActions.js";
 import type * as stockPhotoOffers from "../stockPhotoOffers.js";
@@ -1135,6 +1136,7 @@ declare const fullApi: ApiFromModules<{
   sportTeamless: typeof sportTeamless;
   stickerCaptions: typeof stickerCaptions;
   stockPhotoConsent: typeof stockPhotoConsent;
+  stockPhotoEvidence: typeof stockPhotoEvidence;
   stockPhotoLoad: typeof stockPhotoLoad;
   stockPhotoLoadActions: typeof stockPhotoLoadActions;
   stockPhotoOffers: typeof stockPhotoOffers;

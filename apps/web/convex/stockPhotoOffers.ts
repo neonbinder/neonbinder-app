@@ -20,12 +20,16 @@
  * another card (`catalogPhotos.beginSharedRender`).
  *
  * Skipped before anything is queued: no consent, a photo rejected before, a
- * graded copy, a private card, a side that has a live stock photo, a photo
- * already waiting, and anything past `MAX_STOCK_PHOTO_OFFERS_PER_DAY`.
+ * graded copy, a private card, a side that has a live stock photo and a photo
+ * already waiting.
+ *
+ * Past `MAX_STOCK_PHOTO_OFFERS_PER_DAY` the rest is put off to the next UTC day
+ * (`nextOfferDay`), when the skips are asked again and that day's allowance
+ * applies, so a long run goes up over several days.
  */
 
-import { DAY, RateLimiter } from "@convex-dev/rate-limiter";
-import { v } from "convex/values";
+import { DAY, HOUR, RateLimiter } from "@convex-dev/rate-limiter";
+import { v, type Infer } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
@@ -39,6 +43,7 @@ import {
 import { CARD_ROWS_CAP, deleteCatalogPhotoRows, liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
 import { photoSideValidator } from "./schema";
 import { sharesPhotos } from "./stockPhotoConsent";
+import { isScanPhoto } from "./stockPhotoEvidence";
 import { syncStockReference } from "./stockReferences";
 
 /** Sides one collector may have offered in a UTC day. */
@@ -53,11 +58,6 @@ const OFFER_LIMIT = "stockPhotoOffersOwner";
 
 type CopyPhoto = Doc<"collectionCopyPhotos">;
 
-/** Whether a copy photo came off an Add Cards scan (a hand edit of one included). */
-function isScanPhoto(photo: CopyPhoto): boolean {
-  return photo.source === "intake" || photo.scan !== undefined;
-}
-
 /**
  * Whether a saved pair's scans go live at once: NB's own Matched answer (a
  * wide run's `versionBand`, else the single checklist's `band`). Never a
@@ -68,7 +68,15 @@ export function scanGoesLive(row: Pick<Doc<"intakeMatches">, "byUser" | "version
   return (row.versionBand ?? row.band) === "matched";
 }
 
-/** Offer one copy photo if it may be: the skips above, then the daily cap. */
+/**
+ * When offers past today's allowance are made: the next UTC day, where its
+ * window opens, at a moment of its first hour so a pile of them is spread out.
+ */
+export function nextOfferDay(now: number): number {
+  return (Math.floor(now / DAY) + 1) * DAY + Math.floor(Math.random() * HOUR);
+}
+
+/** Offer one copy photo if it may be: the skips above, then the day's allowance. */
 async function offerCopyPhoto(
   ctx: MutationCtx,
   photoId: Id<"collectionCopyPhotos">,
@@ -96,27 +104,54 @@ async function offerCopyPhoto(
   return "offered";
 }
 
-function logCapped(skipped: number): void {
-  if (skipped > 0) console.log(JSON.stringify({ event: "stockPhotoOffersCapped", skipped }));
+function logPutOff(count: number): void {
+  console.log(JSON.stringify({ event: "stockPhotoOffersPutOff", count }));
 }
 
+const photoOfferValidator = v.object({
+  photoId: v.id("collectionCopyPhotos"),
+  source: sharedPhotoSourceValidator,
+  goesLive: v.boolean(),
+  /** Set on one put off: where the photo was, should it be edited meanwhile. */
+  was: v.optional(v.object({ copyId: v.id("collectionCopies"), side: photoSideValidator })),
+});
+type PhotoOffer = Infer<typeof photoOfferValidator>;
+
+/**
+ * The photo an offer is for. The row of one turned or cropped is swept within
+ * the hour, so an offer that waited a day finds the edit where the photo was.
+ * (Another upload in its place made an offer of its own.)
+ */
+async function offeredPhotoId(ctx: MutationCtx, { photoId, was }: PhotoOffer): Promise<Id<"collectionCopyPhotos">> {
+  if (!was || (await ctx.db.get(photoId))) return photoId;
+  const live = await ctx.db
+    .query("collectionCopyPhotos")
+    .withIndex("by_copy_and_status", (q) => q.eq("copyId", was.copyId).eq("status", "live"))
+    .take(2);
+  return live.find((p) => p.side === was.side && p.source === "edit")?._id ?? photoId;
+}
+
+/** Offer photos by id. Those past the day's allowance are put off together. */
 export const offerPhotos = internalMutation({
-  args: {
-    photos: v.array(
-      v.object({
-        photoId: v.id("collectionCopyPhotos"),
-        source: sharedPhotoSourceValidator,
-        goesLive: v.boolean(),
-      }),
-    ),
-  },
+  args: { photos: v.array(photoOfferValidator) },
   returns: v.null(),
   handler: async (ctx, args) => {
-    let capped = 0;
-    for (const { photoId, source, goesLive } of args.photos) {
-      if ((await offerCopyPhoto(ctx, photoId, source, goesLive)) === "capped") capped += 1;
+    const putOff: PhotoOffer[] = [];
+    for (const offer of args.photos) {
+      const photoId = await offeredPhotoId(ctx, offer);
+      if ((await offerCopyPhoto(ctx, photoId, offer.source, offer.goesLive)) !== "capped") continue;
+      const photo = await currentCopyPhoto(ctx, photoId);
+      putOff.push({
+        photoId: photo?._id ?? photoId,
+        source: offer.source,
+        goesLive: offer.goesLive,
+        ...(photo ? { was: { copyId: photo.copyId, side: photo.side } } : {}),
+      });
     }
-    logCapped(capped);
+    if (putOff.length > 0) {
+      logPutOff(putOff.length);
+      await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerPhotos, { photos: putOff });
+    }
     return null;
   },
 });
@@ -124,7 +159,8 @@ export const offerPhotos = internalMutation({
 /**
  * Offer saved pairs' scans, one per pair and side: a split save (NEO-974) has
  * the scan on two copies, and the first that still has it is the one offered.
- * `SCAN_SIDES_PER_BATCH` a transaction.
+ * `SCAN_SIDES_PER_BATCH` a transaction. They are all one collector's, so the
+ * first past the day's allowance puts itself and the rest off to the next day.
  */
 export const offerScanSides = internalMutation({
   args: {
@@ -135,8 +171,8 @@ export const offerScanSides = internalMutation({
   handler: async (ctx, args) => {
     const start = args.index ?? 0;
     const end = Math.min(start + SCAN_SIDES_PER_BATCH, args.items.length);
-    let capped = 0;
-    for (const { matchId, side } of args.items.slice(start, end)) {
+    for (let index = start; index < end; index++) {
+      const { matchId, side } = args.items[index];
       const row = await ctx.db.get(matchId);
       if (!row) continue;
       const lines = [
@@ -156,11 +192,15 @@ export const offerScanSides = internalMutation({
         if (!photo) continue;
         // Moved to another card since the save: the collector corrected it.
         const goesLive = scanGoesLive(row) && copy.cardId === row.cardId;
-        if ((await offerCopyPhoto(ctx, photo._id, "scan", goesLive)) === "capped") capped += 1;
+        if ((await offerCopyPhoto(ctx, photo._id, "scan", goesLive)) === "capped") {
+          const items = args.items.slice(index);
+          logPutOff(items.length);
+          await ctx.scheduler.runAt(nextOfferDay(Date.now()), internal.stockPhotoOffers.offerScanSides, { items });
+          return null;
+        }
         break;
       }
     }
-    logCapped(capped);
     if (end < args.items.length) {
       await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerScanSides, { items: args.items, index: end });
     }

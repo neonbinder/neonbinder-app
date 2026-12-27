@@ -20,16 +20,18 @@ import { copyPhotoObjectKey } from "./copyPhotos";
 import { catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
 import { liveFrontOf, referencesFromPrivateScans, referencesStopped } from "./matchReferences";
 import { baseOf } from "./setShapeMove";
-import { liveStockFrontOf } from "./stockReferences";
+import { givesBorder, liveStockFrontOf } from "./stockReferences";
 
 /** Versions one check asks references for. */
 export const MAX_REFERENCE_VERSIONS = 8;
 /** A version's rows looked through for one that is live and of another card. */
 const ROWS_PER_VERSION = 25;
-/** A Base checklist's rows looked through for border numbers. */
+/** A Base checklist's rows used for border numbers. */
 const BASE_BORDER_ROWS = 100;
+/** Its stock rows looked through for those: many (an admin's uploads) can have none. */
+const BASE_STOCK_ROWS = 500;
 
-/** Reviewed first, newest within a rank. */
+/** Highest rank first (`STOCK_REFERENCE_RANK`), newest within it. */
 async function stockRows(ctx: QueryCtx, checklistId: Id<"selectorOptions">, limit: number) {
   return await ctx.db
     .query("stockReferences")
@@ -110,8 +112,9 @@ export const referencesForCheck = internalQuery({
 });
 
 /**
- * The Base's border numbers, from reviewed and unreviewed photos alike: a card
- * is compared to the nearest one, so leaving some out makes a Base look unlike it.
+ * The Base's border numbers, from every photo that may give them
+ * (`stockReferences.givesBorder`): a card is compared to the nearest one, so
+ * leaving some out makes a Base look unlike it.
  */
 async function stockBorders(
   ctx: QueryCtx,
@@ -119,9 +122,11 @@ async function stockBorders(
   excluded: ReadonlySet<Id<"cardChecklist">>,
 ): Promise<number[][]> {
   const out: number[][] = [];
-  for (const row of await stockRows(ctx, baseId, BASE_BORDER_ROWS)) {
+  const measured = (await stockRows(ctx, baseId, BASE_STOCK_ROWS)).filter((row) => row.border);
+  for (const row of measured.slice(0, BASE_BORDER_ROWS)) {
     if (!row.border || excluded.has(row.cardId)) continue;
-    if (await liveStockFrontOf(ctx, row)) out.push(row.border);
+    const photo = await liveStockFrontOf(ctx, row);
+    if (photo && givesBorder(photo)) out.push(row.border);
   }
   return out;
 }

@@ -95,6 +95,7 @@ import {
   photoEditCropValidator,
   photoSideValidator,
 } from "./schema";
+import { stockPhotoEvidence } from "./stockPhotoEvidence";
 import { stockPhotoPool } from "./stockPhotoPool";
 import { syncStockReference } from "./stockReferences";
 
@@ -832,9 +833,11 @@ export async function reserveCatalogEditPhoto(
  * right). If no live row carries that token any more, nothing is written and
  * the reason comes back for the edit row. Every check runs before a write.
  *
- * NEO-976: the edit keeps the copy and photo a shared photo was made from. It
- * carries no `needsReview` (an admin made it), while the row it replaced keeps
- * its own, so an Undo brings that one back as unreviewed as it was.
+ * NEO-976: the edit keeps the copy and photo a shared photo was made from, and
+ * what they said about its version (its border numbers aside: they were
+ * measured on the uncut picture). It carries no `needsReview` (an admin made
+ * it), while the row it replaced keeps its own, so an Undo brings that one back
+ * as unreviewed as it was.
  */
 export async function commitEditedCatalogPhoto(
   ctx: MutationCtx,
@@ -877,6 +880,8 @@ export async function commitEditedCatalogPhoto(
     pendingEdit: undefined,
     ...(live.copyId ? { copyId: live.copyId } : {}),
     ...(live.copyPhotoId ? { copyPhotoId: live.copyPhotoId } : {}),
+    ...(live.fromScan ? { fromScan: live.fromScan } : {}),
+    ...(live.evidence !== undefined ? { evidence: live.evidence } : {}),
   });
   await syncStockReference(ctx, photo.cardId);
   return { ok: true };
@@ -1132,6 +1137,7 @@ async function commitSharedRender(
     side: offer.photo.side,
     copyId: offer.photo.copyId,
     checklistId: offer.card.selectorOptionId,
+    ...(await stockPhotoEvidence(ctx, offer.photo, offer.card._id)),
   };
   if (goesLive) await goLive(ctx, { ...row, side: offer.photo.side }, now, patch);
   else await ctx.db.patch(row._id, { ...patch, status: "submitted", since: now });
