@@ -587,7 +587,7 @@ describe("the way to a checklist's reference scans (NEO-939)", () => {
   it("links to this checklist's scans beside the heading", () => {
     state.cards = [card("1", "Fernando Tatís Jr.")];
     render(ui());
-    expect(screen.getByRole("link", { name: "See matching scans" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: "See stock photos" }).getAttribute("href")).toBe(
       `/catalog/reference-scans?checklist=${VARIANT_ID}`,
     );
   });
@@ -595,6 +595,6 @@ describe("the way to a checklist's reference scans (NEO-939)", () => {
   it("offers nothing on a checklist with no cards, which can have no scans", () => {
     state.cards = [];
     render(ui());
-    expect(screen.queryByRole("link", { name: "See matching scans" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "See stock photos" })).toBeNull();
   });
 });

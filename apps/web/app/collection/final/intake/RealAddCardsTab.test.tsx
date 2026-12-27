@@ -60,6 +60,8 @@ const mocks = vi.hoisted(() => {
       unread: new Set<string>(),
       /** NEO-939 — the card ids of each `intakeMatchCards` chunk last asked for, in order. */
       asked: [] as string[][],
+      /** NEO-976 — whether the run should ask about sharing card photos (`askForRun`). */
+      askSharing: false,
       /** NEO-939 — whether wide picks are on (`widePicksAvailable`). */
       widePicks: false,
       /** The listing gate the store answers (NEO-370); undefined = loading. */
@@ -201,6 +203,8 @@ vi.mock("convex/react", () => ({
         return mocks.data.matches;
       case "intakeRuns.listIntakeMatchRows":
         return wide.rows(mocks.data.matches);
+      case "stockPhotoConsent.askForRun":
+        return mocks.data.askSharing;
       case "intakeIdentify.widePicksAvailable":
         return mocks.data.widePicks;
       case "copyPhotos.photosOf":
@@ -2530,6 +2534,22 @@ describe("leaving a run (NEO-452)", () => {
     const done = screen.getByRole("button", { name: "Done adding photos" });
     expect(done.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(done.getAttribute("aria-describedby")!)?.textContent).toBe("Photos are still going up.");
+  });
+});
+
+describe("RealAddCardsTab asks once about stock photos (NEO-976)", () => {
+  afterEach(() => {
+    mocks.data.askSharing = false;
+  });
+
+  it("asks on the open run when the server says to, and saves the answer with the run", async () => {
+    const runId = freshRunId();
+    setRun(runId);
+    mocks.data.askSharing = true;
+    render(<Tab runId={runId} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, share them" }));
+    expect(mocks.mutation("stockPhotoConsent.set")).toHaveBeenCalledWith({ allowed: true, runId });
+    expect(screen.queryByRole("button", { name: "Yes, share them" })).toBeNull();
   });
 });
 

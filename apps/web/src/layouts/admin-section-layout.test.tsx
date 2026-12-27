@@ -59,7 +59,7 @@ const CATALOG_TOOLS = [
   // NEO-856.
   ["Caption Words", "/catalog/caption-words"],
   // NEO-939.
-  ["Scans", "/catalog/reference-scans"],
+  ["Photos", "/catalog/reference-scans"],
 ];
 
 const ADMIN_TOOLS = [
@@ -224,6 +224,6 @@ describe("the hubs", () => {
     // NEO-856.
     expect(screen.getByText(/abbreviations and droppable words/i)).toBeTruthy();
     // NEO-939.
-    expect(screen.getByText(/card scans NB matches a checklist against/i)).toBeTruthy();
+    expect(screen.getByText(/stock photos NB matches a checklist against/i)).toBeTruthy();
   });
 });

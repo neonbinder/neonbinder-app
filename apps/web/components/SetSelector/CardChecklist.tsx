@@ -3334,13 +3334,13 @@ export default function CardChecklist({
                 </span>
               )}
             </h2>
-            {/* NEO-939 — the scans NB matches this checklist against. */}
+            {/* NEO-939 — the stock photos (NEO-976) NB matches this checklist against. */}
             {cards.length > 0 && (
               <Link
                 to={`/catalog/reference-scans?checklist=${variantId}`}
                 className="rounded py-0.5 text-sm text-neon-blue-text underline underline-offset-4 focus-outline"
               >
-                See matching scans
+                See stock photos
               </Link>
             )}
           </div>

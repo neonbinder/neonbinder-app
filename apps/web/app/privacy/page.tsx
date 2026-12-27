@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-23", label: "December 23, 2026" };
+const LAST_UPDATED = { iso: "2026-12-26", label: "December 26, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -221,17 +221,33 @@ export default function PrivacyPage() {
                 if you show that copy there.
               </P>
               <P>
-                The front photo of a card you save, whether it came from a scan or you added it yourself,
-                may be compared privately with other collectors&apos; scans to work out which version a
-                card is. Comparing it never shows it to another collector. NeonBinder admins can view
-                these scans and photos and stop them being used this way. Removing the card or selling it
-                ends that use. Our image service reads the card and checks its version with
-                Anthropic&apos;s Claude.
-              </P>
-              <P>
                 When a copy sells, its photos stay with the sale, so your Pick List can show you the exact
                 card to pull. Only you see them there. They&apos;re kept until you delete your account; to
                 have them removed sooner, email <ContactLink />.
+              </P>
+            </Sub>
+            <Sub title="Photos you share as stock photos">
+              <P>
+                Your card photos become stock photos, or help match other collectors&apos; cards, only if
+                you choose to share them. Sharing is off unless you say yes, either when NeonBinder asks
+                or in your profile settings.
+              </P>
+              <P>
+                When you share, NeonBinder makes its own copies of your card photos, front and back, both
+                from your scans and the ones you add by hand. A copy can become the stock photo everyone
+                sees for that card, and is used to work out which version a scanned card is. Any serial
+                number on your card can be seen in it. Graded cards are not used.
+              </P>
+              <P>
+                Not every photo gets used. Some go live right away, others wait for a NeonBinder admin
+                first, and admins can take any of them down or stop them being used for matching. To check a
+                card&apos;s version, our image service reads it with Anthropic&apos;s Claude.
+              </P>
+              <P>
+                You can turn sharing off in your profile settings whenever you like. No new copies are
+                made after that, and copies still waiting for an admin are deleted. Stock photos already
+                made from your photos stay, even if you turn sharing off, remove your own photo or sell
+                the card.
               </P>
             </Sub>
             <Sub title="Marketplace connections">
@@ -456,6 +472,7 @@ export default function PrivacyPage() {
                 Want a BuySportsCards or SportLots sign-in removed? Email us and we&apos;ll delete it.
               </li>
               <li>Edit or delete your cards, boxes and photos any time. Photos of copies that sold are removed on request.</li>
+              <li>Turn sharing your card photos as stock photos on or off in your profile settings.</li>
               <li>
                 Make your trade shelf or for-sale cards private from your public profile settings. A card
                 you&apos;ve printed a price sticker for stays visible to anyone with its sticker&apos;s link
@@ -473,7 +490,8 @@ export default function PrivacyPage() {
               are deleted after two days, apart from the photos we make from them for a card you save,
               which stay on that copy. Photos you replace or remove are deleted from storage soon
               after. Photos of a copy that sold stay with the sale until you delete your account or ask
-              us to remove them. A set&apos;s checklist stays until an admin replaces or removes it, and
+              us to remove them. Stock photos made from photos you shared are separate copies and stay.
+              A set&apos;s checklist stays until an admin replaces or removes it, and
               then it&apos;s deleted; one left half-added for an hour is deleted too. The notes that tie a
               set&apos;s inserts and parallels to parts of its checklist go when those are rebuilt or
               deleted. When you ask us to delete your account, we delete it and the data tied to it.

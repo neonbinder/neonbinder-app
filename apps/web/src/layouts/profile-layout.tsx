@@ -82,6 +82,7 @@ function useWarmProfileQueries() {
   useQuery(api.shipping.getMyReturnAddress); // shipping
   useQuery(api.userProfile.getDefaultCondition); // settings: default card condition
   useQuery(api.userProfile.getMinStickerPrice); // settings: minimum price to print a QR
+  useQuery(api.stockPhotoConsent.get); // settings: share card photos as stock photos
   useQuery(api.ebayConnect.connectionState); // credentials, eBay tab: connection and setup
 }
 

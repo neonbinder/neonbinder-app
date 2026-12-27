@@ -89,7 +89,7 @@ const TOOL_DETAILS: Record<
   },
   "/catalog/reference-scans": {
     description:
-      "See the card scans NB matches a checklist against, and stop it using them.",
+      "See the stock photos NB matches a checklist against, and stop it matching with them.",
     icon: PhotoIcon,
     accent: "text-neon-electric-text hover:border-neon-electric-text",
   },

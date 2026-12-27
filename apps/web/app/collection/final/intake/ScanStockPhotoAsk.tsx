@@ -1,0 +1,120 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import NeonButton from "@/components/modules/NeonButton";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { isEditableTarget } from "@/lib/dom/is-editable-target";
+import Overlay from "../../prototypes/p1/Overlay";
+import { QTY_ATTR } from "./ui";
+
+/** How often a waiting question looks again; it opens after two clear looks in a row. */
+export const ASK_LOOK_MS = 250;
+
+/**
+ * Whether the question has to wait: a dialog is up (the card drawer, the photo
+ * viewer, a confirm), or the collector is typing. A save parks focus in the
+ * next card's Count by itself, so that field counts only once something has
+ * been typed in it.
+ */
+function busy(typedIn: Element | null): boolean {
+  if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return true;
+  const el = document.activeElement;
+  if (!el || !(isEditableTarget(el) || el instanceof HTMLSelectElement)) return false;
+  return !el.hasAttribute(QTY_ATTR) || el === typedIn;
+}
+
+/**
+ * NEO-976: the one-time question after a run's first save, whether the
+ * collector's card photos may become stock photos. The server says when to ask
+ * (`stockPhotoConsent.askForRun`); the save is already done and nothing waits
+ * on the answer. "Yes" offers the run's saved cards too. "No thanks", Escape
+ * and a click outside all record no.
+ *
+ * Focus opens on the title, so an Enter meant for the next card answers
+ * nothing, and goes back to where it was on close (`Overlay`).
+ */
+export default function ScanStockPhotoAsk({
+  runId,
+  onError,
+}: {
+  runId: Id<"intakeRuns">;
+  /** The answer didn't save. */
+  onError: (error: unknown) => void;
+}) {
+  const ask = useQuery(api.stockPhotoConsent.askForRun, { runId });
+  const save = useMutation(api.stockPhotoConsent.set);
+  const [open, setOpen] = useState(false);
+  const [answered, setAnswered] = useState(false);
+  const headingId = useId();
+  const bodyId = useId();
+
+  // Listening from the start: the collector can type before the question is due.
+  const typedIn = useRef<Element | null>(null);
+  useEffect(() => {
+    const typed = (event: Event) => {
+      typedIn.current = event.target instanceof Element ? event.target : null;
+    };
+    const left = () => {
+      typedIn.current = null;
+    };
+    document.addEventListener("input", typed, true);
+    document.addEventListener("focusout", left, true);
+    return () => {
+      document.removeEventListener("input", typed, true);
+      document.removeEventListener("focusout", left, true);
+    };
+  }, []);
+
+  const due = ask === true && !answered;
+  // Two looks, so a closing drawer has handed focus back before this takes it.
+  useEffect(() => {
+    if (!due || open) return;
+    let clearBefore = false;
+    const timer = setInterval(() => {
+      const clear = !busy(typedIn.current);
+      if (clear && clearBefore) setOpen(true);
+      clearBefore = clear;
+    }, ASK_LOOK_MS);
+    return () => clearInterval(timer);
+  }, [due, open]);
+
+  if (!due || !open) return null;
+
+  const answer = (allowed: boolean) => {
+    setAnswered(true);
+    void save(allowed ? { allowed, runId } : { allowed }).catch(onError);
+  };
+
+  return (
+    <Overlay labelledBy={headingId} onClose={() => answer(false)} variant="modal">
+      <div className="space-y-4">
+        <h2
+          id={headingId}
+          tabIndex={-1}
+          aria-describedby={bodyId}
+          className="m-0 text-lg font-bold text-ink text-balance focus:outline-none"
+        >
+          Share your card photos with the hobby?
+        </h2>
+        <div id={bodyId} className="space-y-2 text-sm text-ink-2 text-pretty">
+          <p className="m-0">
+            Your card photos, even ones you add by hand, can become the stock photo everyone sees for that card
+            and help NeonBinder match cards.
+          </p>
+          <p className="m-0">
+            Say yes and NeonBinder&apos;s copy stays, even if you sell the card or turn this off later. You can
+            change this anytime in Settings.
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-3">
+          <NeonButton type="button" variant="negative" outline className="max-sm:min-h-11" onClick={() => answer(false)}>
+            No thanks
+          </NeonButton>
+          <NeonButton type="button" variant="primary" className="max-sm:min-h-11" onClick={() => answer(true)}>
+            Yes, share them
+          </NeonButton>
+        </div>
+      </div>
+    </Overlay>
+  );
+}

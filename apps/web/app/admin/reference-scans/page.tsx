@@ -12,15 +12,16 @@ import { cardName, checklistTitle } from "./checklistWords";
 
 /**
  * /catalog/reference-scans?checklist=<id> — NEO-939. The front photos NB matches
- * one checklist's cards against (NEO-976: stock photos, each saying whether an
- * admin has reviewed it), and the switch that stops NB using them. The
- * functions behind it are requireAdmin server-side. Nothing here says whose
+ * one checklist's cards against, and the switch that stops NB matching with
+ * them. NEO-976: they are stock photos, each saying whether an admin has
+ * reviewed it, and the screen calls them that (the address keeps its name).
+ * The functions behind it are requireAdmin server-side. Nothing here says whose
  * photo is whose.
  *
- * The checklist is in the URL, and is reached from "See matching scans" on the
+ * The checklist is in the URL, and is reached from "See stock photos" on the
  * Set Builder's card list; there is no picker here.
  *
- * The server leaves out a scan whose copy or photo has since gone, so a page
+ * The server leaves out a photo whose copy or photo has since gone, so a page
  * can come back short (or empty) with more behind it: the list keeps loading
  * until it holds what was asked for, or there is no more.
  *
@@ -34,18 +35,18 @@ type Scan = FunctionReturnType<typeof api.matchReferences.listChecklistReference
 export const PAGE_SIZE = 24;
 
 export default function AdminReferenceScansPage() {
-  useDocumentTitle("Reference Scans · Admin");
+  useDocumentTitle("Stock Photos · Admin");
   const [params] = useSearchParams();
   const checklistId = params.get("checklist")?.trim() ?? "";
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-semibold">Reference Scans</h2>
+      <h2 className="text-2xl font-semibold">Stock Photos</h2>
       {checklistId ? (
         <Sentry.ErrorBoundary key={checklistId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
           <Checklist checklistId={checklistId} />
         </Sentry.ErrorBoundary>
       ) : (
-        <NoChecklist message="No checklist picked. Open one in the Set Builder and press See matching scans." />
+        <NoChecklist message="No checklist picked. Open one in the Set Builder and press See stock photos." />
       )}
     </div>
   );
@@ -66,7 +67,7 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="flex flex-col items-start gap-3">
       <p role="alert" className="text-sm text-notice-danger-ink">
-        Couldn&apos;t load these scans.
+        Couldn&apos;t load these stock photos.
       </p>
       <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={onRetry}>
         Try again
@@ -78,7 +79,7 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
 function Loading() {
   return (
     <p role="status" className="text-sm text-ink-3">
-      Loading scans…
+      Loading stock photos…
     </p>
   );
 }
@@ -106,19 +107,19 @@ function Scans({ summary }: { summary: Summary }) {
   useEffect(() => {
     if (status === "CanLoadMore" && results.length < wanted) loadMore(PAGE_SIZE);
   }, [status, results.length, wanted, loadMore]);
-  // How many scans were listed at the last press of "Show more scans".
+  // How many photos were listed at the last press of "Show more stock photos".
   const [shownBefore, setShownBefore] = useState<number | null>(null);
   const arrived = shownBefore === null || filling ? null : Math.max(0, results.length - shownBefore);
   const arrivedWords =
     arrived === null
       ? ""
       : arrived === 0
-        ? "No more scans."
+        ? "No more stock photos."
         : arrived === 1
-          ? "1 more scan added."
-          : `${arrived} more scans added.`;
+          ? "1 more stock photo added."
+          : `${arrived} more stock photos added.`;
 
-  // The last page takes "Show more scans" away: the keyboard stays on the scans.
+  // The last page takes "Show more stock photos" away: the keyboard stays on the photos.
   const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
@@ -140,7 +141,7 @@ function Scans({ summary }: { summary: Summary }) {
     try {
       await (action === "stop" ? stop : resume)({ checklistId });
     } catch (error) {
-      const failed = action === "stop" ? "Couldn't stop these scans." : "Couldn't start these scans again.";
+      const failed = action === "stop" ? "Couldn't stop matching with these photos." : "Couldn't start matching with these photos again.";
       setProblem(`${failed} ${writeErrorMessage(error)}`);
     } finally {
       setSaving(null);
@@ -152,10 +153,10 @@ function Scans({ summary }: { summary: Summary }) {
   const count = exhausted ? results.length : summary.total;
   const over = !exhausted && summary.truncated;
   const state = stopped
-    ? `Stopped ${new Date(stoppedAt).toLocaleDateString([], { dateStyle: "medium" })}. NB isn't using any scans from this checklist.`
+    ? `Stopped ${new Date(stoppedAt).toLocaleDateString([], { dateStyle: "medium" })}. NB isn't matching with any stock photos from this checklist.`
     : count === 0
-      ? "NB isn't using any scans from this checklist yet."
-      : `NB is using ${over ? "more than " : ""}${count} ${count === 1 && !over ? "scan" : "scans"} to match cards.`;
+      ? "NB isn't matching with any stock photos from this checklist yet."
+      : `NB is using ${over ? "more than " : ""}${count} ${count === 1 && !over ? "stock photo" : "stock photos"} to match cards.`;
   const stopping = saving ? saving === "stop" : !stopped;
   const sport = summary.set?.sport?.name;
 
@@ -180,8 +181,8 @@ function Scans({ summary }: { summary: Summary }) {
               : saving === "resume"
                 ? "Starting…"
                 : stopped
-                  ? "Start using scans again"
-                  : "Stop using scans"}
+                  ? "Start matching with stock photos again"
+                  : "Stop matching with stock photos"}
           </NeonButton>
         </div>
         <p
@@ -203,21 +204,21 @@ function Scans({ summary }: { summary: Summary }) {
         ref={listRef}
         tabIndex={-1}
         role="group"
-        aria-label="Front scans"
+        aria-label="Front stock photos"
         className="space-y-6 rounded-md focus-outline"
       >
         {status === "LoadingFirstPage" && <Loading />}
         {results.length > 0 && (
           // ph-no-capture: session recordings never hold other collectors' photo links.
-          <ul aria-label="Front scans" className="ph-no-capture grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]">
+          <ul aria-label="Front stock photos" className="ph-no-capture grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]">
             {results.map((scan, i) => (
               // Every frame here is a front, so its "Front" caption is left off.
               <li key={scan.referenceId} className="flex min-w-0 flex-col items-start gap-1 [&_figcaption]:hidden">
                 <PhotoFrame
                   side="front"
                   lazy
-                  // Two scans can be of one card, so each link's name carries its place.
-                  alt={`Scan ${i + 1}, ${cardName(scan.card)}`}
+                  // Two photos can be of one card, so each link's name carries its place.
+                  alt={`Stock photo ${i + 1}, ${cardName(scan.card)}`}
                   photo={{ imageUrl: scan.imageUrl, thumbUrl: scan.thumbUrl }}
                 />
                 <p className="max-w-full text-sm font-medium text-ink wrap-anywhere">{cardName(scan.card)}</p>
@@ -241,7 +242,7 @@ function Scans({ summary }: { summary: Summary }) {
               setWanted(results.length + PAGE_SIZE);
             }}
           >
-            {filling ? "Loading more…" : "Show more scans"}
+            {filling ? "Loading more…" : "Show more stock photos"}
           </NeonButton>
         )}
         {/* There from the first press, so what it then says is announced. */}

@@ -60,10 +60,10 @@ export const CATALOG_SECTIONS = [
   // NEO-856. The words sticker captions are shortened with; vocabulary about
   // cards like Tags, so it sits right beside it.
   { label: "Caption Words", path: "/catalog/caption-words" },
-  // NEO-939. The card scans NB matches a checklist against; a view over one
-  // checklist rather than a vocabulary, so it comes last. One short word: nine
-  // tabs have to fit one line.
-  { label: "Scans", path: "/catalog/reference-scans" },
+  // NEO-939. The stock photos (NEO-976) NB matches a checklist against; a view
+  // over one checklist rather than a vocabulary, so it comes last. One short
+  // word: nine tabs have to fit one line.
+  { label: "Photos", path: "/catalog/reference-scans" },
 ];
 
 /** The tab that carries the open-request count. */
