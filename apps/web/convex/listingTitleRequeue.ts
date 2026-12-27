@@ -20,6 +20,13 @@
  * collectors hold never makes the operator's save heavy: `updateCard` queues
  * inline when the card has at most one page of copies (one indexed read when
  * nobody holds it), and otherwise hands off to a scheduled, paged chain.
+ *
+ * NEO-978 — a card whose autograph type was just answered is queued the same
+ * way: eBay is the one marketplace with a field for that type, so it is the one that
+ * held the card (`noAutographType`). A writer that walks many cards (Update
+ * Cards, the format cascade, the repair) queues each through
+ * `queueRetitledCardLater`, so its own page costs one schedule a card however
+ * many collectors hold them.
  */
 
 import { v } from "convex/values";
@@ -82,6 +89,14 @@ export async function queueRetitledCardNow(
     return 0;
   }
   return await queueOwnersOf(ctx, cardId, copies);
+}
+
+/** `queueRetitledCardNow` in a transaction of its own, for a writer that walks many cards. */
+export async function queueRetitledCardLater(
+  ctx: MutationCtx,
+  cardId: Id<"cardChecklist">,
+): Promise<void> {
+  await ctx.scheduler.runAfter(0, internal.listingTitleRequeue.queueRetitledCard, { cardId });
 }
 
 /**

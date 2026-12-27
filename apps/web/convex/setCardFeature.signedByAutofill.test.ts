@@ -328,3 +328,26 @@ describe("setCardFeature: 'None' and '' never seed signedBy (NEO-217)", () => {
     expect(card!.features?.signedBy).toBe("Mike Trout");
   });
 });
+
+describe("NEO-978: the AU chip and the autograph type move together", () => {
+  test("a type puts AU on; AU off clears the type; None leaves AU waiting for an answer", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const { cardId } = await seedCard(t, { playerNames: ["Mike Trout"] });
+    const set = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setCardFeature, { cardChecklistId: cardId, key: "autographed", value });
+    const card = () => t.run(async (ctx) => (await ctx.db.get(cardId))!);
+
+    await set("Sticker/Label");
+    expect((await card()).attributes).toEqual(["AU"]);
+
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id: cardId, attributes: ["RC"] });
+    expect((await card()).attributes).toEqual(["RC"]);
+    expect((await card()).features).not.toHaveProperty("autographed");
+
+    await set("On Card");
+    await set("None");
+    expect((await card()).attributes).toEqual(["RC", "AU"]);
+    expect((await card()).features?.autographed).toBe("None");
+  });
+});

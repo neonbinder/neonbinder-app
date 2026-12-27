@@ -52,6 +52,12 @@ import {
 } from "./features/deriveCardFeatures";
 import { resolvedCardKeys, resolvedTraitKeys } from "./features/cardFeatureResolution";
 import {
+  autographChipMissing,
+  autographTypeMissing,
+  chipWriteInStep,
+  withAutographChip,
+} from "./lib/autographRule";
+import {
   autoChipsForPatch,
   autoChipsOfCard,
   newTeamFormsCache,
@@ -7655,7 +7661,7 @@ export const addCustomCard = mutation({
         newTeamFormsCache(),
       ),
     });
-    const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
+    let storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
     // NEO-710 — the form has no run field, so the card is born with its row's
     // default Print run when the row has one (`bornCardPrintRun`).
     const bornPrintRun = bornCardPrintRun(undefined, inheritedFeatures);
@@ -7663,6 +7669,10 @@ export const addCustomCard = mutation({
       { cardNumber: args.cardNumber, attributes: storedAttributes },
       { sportValue: "", inheritedFeatures, parallelLeafValue: chainFacts.parallelLeafValue },
     );
+    // NEO-978 — born with a known autograph type is born signed (AU).
+    if (autographChipMissing({ attributes: storedAttributes, features: mergedFeatures })) {
+      storedAttributes = withAutographChip(storedAttributes, mergedFeatures.autographed);
+    }
     // NEO-345 — and Signed By seeded, by the rule `buildCardRowForInsert` and
     // `setCardFeature` apply: only when autographed just became non-None and
     // nothing names a signer yet. The names are the ones the title uses.
@@ -8566,6 +8576,21 @@ export async function updateCardImpl(
     if (earned) filtered.attributes = earned;
   }
 
+  // NEO-978 — the AU chip and the autograph type move together: a chip write
+  // that takes AU off clears the type in this same patch, before the text below
+  // is built. Answering "is it signed" also ends a "which type" hold, so the
+  // card is queued for eBay after the patch.
+  let autographHoldEnded = false;
+  if (Array.isArray(filtered.attributes)) {
+    const stored = await loadStoredCard();
+    const step = chipWriteInStep(stored, filtered.attributes as string[]);
+    filtered.attributes = step.attributes;
+    if (step.features) filtered.features = step.features;
+    autographHoldEnded =
+      autographTypeMissing(stored) &&
+      !autographTypeMissing({ attributes: step.attributes, features: step.features ?? stored.features });
+  }
+
   // NEO-645 T4 — the walk's write rebuilds the title and description from
   // the card as this write leaves it, whatever the stored text is. Runs on
   // the final `filtered` (teams, players, names, features all settled), and
@@ -8706,7 +8731,7 @@ export async function updateCardImpl(
   // a card with a page of copies or fewer, a scheduled paged chain beyond
   // that (`listingTitleRequeue`), so the save stays light however many
   // collectors hold the card.
-  if (titleChanged || walkRetitled) {
+  if (titleChanged || walkRetitled || autographHoldEnded) {
     await queueRetitledCardNow(ctx, id);
   }
   return null;
@@ -10517,15 +10542,25 @@ export async function setCardFeatureImpl(
     await seedSignedByOnAutograph(ctx, card, features);
   }
 
+  // NEO-978 — a known type means the card is signed: AU goes on in this write.
+  const next: Partial<Doc<"cardChecklist">> = { features };
+  if (args.key === "autographed" && autographChipMissing({ attributes: card.attributes, features })) {
+    next.attributes = withAutographChip(card.attributes, features.autographed);
+  }
+
   // NEO-535 — an autograph, short print or parallel the description carries
   // rebuilds an unedited description in the same write.
-  const listingDescription = await refreshedListingDescription(ctx, card, { features });
+  const listingDescription = await refreshedListingDescription(ctx, card, next);
   await ctx.db.patch(args.cardChecklistId, {
-    features,
+    ...next,
     ...(listingDescription !== undefined ? { listingDescription } : {}),
     lastUpdated: Date.now(),
   });
   if (args.regenerateListing) await regenerateListingNow(ctx, args.cardChecklistId);
+  // NEO-978 — the type is answered: the card can list on eBay again.
+  if (autographTypeMissing(card) && !autographTypeMissing({ ...card, ...next })) {
+    await queueRetitledCardNow(ctx, args.cardChecklistId);
+  }
   return null;
 }
 
@@ -25507,6 +25542,18 @@ export const commitCardChecklistChunk = internalMutation({
             continue;
           }
           contentPatch[field] = incoming[field];
+        }
+        // NEO-978 — a known autograph type means signed: accepted chips without
+        // AU (or no chips at all, which arrives as undefined) never unsign a
+        // card whose type is known.
+        if (
+          "attributes" in contentPatch &&
+          autographChipMissing({ attributes: card.attributes, features: existing.features })
+        ) {
+          contentPatch.attributes = withAutographChip(
+            card.attributes,
+            existing.features?.autographed,
+          );
         }
         /*
          * NEO-254 — `playerLinks` RIDES WITH `playerIds`; it is never diffed
