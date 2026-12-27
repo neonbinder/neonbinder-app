@@ -5,10 +5,10 @@ import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "../PublicCollectionDemo";
 
 /**
- * NEO-844 — the demo's Add cards tab holds a box the way the server does: a
- * variant with no common price (a price on the card is no stand-in) shows the
- * note and the quick choices, and setting one lifts it. Binders are never held.
- * The set cascade has its own tests, so a stand-in picks the variant here.
+ * NEO-844, NEO-975 — the demo's Add cards tab holds a box the way the server
+ * does: a variant with no common price shows the note and the quick choices, a
+ * card with a price of its own saves all the same, one with neither does not,
+ * and setting a common price lifts it. Binders are never held. The set cascade has its own tests, so a stand-in picks the variant here.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) }));
 // The demo seeds 25¢ on every checklist; this stand-in leaves Refractor unpriced, to reach the hold.
@@ -43,7 +43,7 @@ const renderTab = (side: "inventory" | "collection") =>
     </Theme>,
   );
 
-const NOTE = /^Price tag first! Refractor has no common price yet\. Set one before you save these cards\.$/;
+const NOTE = /^Price tag first! Refractor has no common price yet\. Set one, or price each card as you go\.$/;
 const ready = async () => {
   await screen.findByRole("button", { name: "Pick Refractor" });
   await act(async () => {});
@@ -89,6 +89,145 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" }));
     expect(screen.queryByText(NOTE)).toBeNull();
   });
+
+  /** Refractor picked in a box, with the scripted cards read and waiting. */
+  const waiting = async (run: () => Promise<void>) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("inventory");
+      await ready();
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" })));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const matched = () => Number(screen.getByRole("button", { name: /^Save \d+ matched$/ }).textContent!.match(/\d+/)![0]);
+  const prices = () =>
+    within(screen.getByRole("region", { name: /^Needs you/ })).getAllByRole("textbox", { name: /^Price, / }) as HTMLInputElement[];
+  const said = () => screen.getAllByRole("status").map((s) => s.textContent ?? "");
+  /** The status line is given its words a frame after they change. */
+  const aFrame = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  /** The first tile in Needs you with a card to save. Saving takes the whole tile away. */
+  const tile = () => prices().find((p) => !p.disabled)!.closest("li")!;
+  const onTile = (card: HTMLElement) => ({
+    yes: () => within(card).getByRole("button", { name: "Yes" }),
+    qty: () => within(card).getByRole("textbox", { name: /^(Qty|Had \d+ →)$/ }),
+    price: () => within(card).getByRole("textbox", { name: /^Price, / }) as HTMLInputElement,
+  });
+  const press = async (element: HTMLElement) => {
+    await act(async () => void fireEvent.click(element));
+    await aFrame();
+  };
+  const enter = async (field: HTMLElement, value?: string) => {
+    if (value !== undefined) fireEvent.change(field, { target: { value } });
+    await act(async () => void fireEvent.keyDown(field, { key: "Enter" }));
+    await aFrame();
+  };
+  const HELD_LINE = "Set a common price for Refractor, or price this card, first.";
+  /** Defaults, opened, with its Min price typed. */
+  const minPrice = async (value: string) => {
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Defaults:/ })));
+    await act(async () => void fireEvent.change(screen.getByRole("textbox", { name: /^Min price/ }), { target: { value } }));
+  };
+
+  it("NEO-975: with no common price and no price of their own, the matched cards are not saved and the choices take focus", async () => {
+    await waiting(async () => {
+      const before = matched();
+      expect(before).toBeGreaterThan(1);
+      await press(screen.getByRole("button", { name: `Save ${before} matched` }));
+      expect(matched()).toBe(before);
+      expect(said()).toContain(`${before} cards need a price first. Set a common price, or price each one.`);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set the common price for Refractor to 18¢" }));
+    });
+  }, 30_000);
+
+  it("NEO-975: a card with a price of its own saves, the rest are said once, and no common price is written", async () => {
+    await waiting(async () => {
+      const before = matched();
+      const field = prices()[0];
+      fireEvent.change(field, { target: { value: "3" } });
+      await act(async () => void fireEvent.blur(field));
+      await press(screen.getByRole("button", { name: `Save ${before} matched` }));
+      expect(matched()).toBe(before - 1);
+      const left = before - 1;
+      expect(said()).toContain(
+        left === 1
+          ? "1 card needs a price first. Set a common price, or price that card."
+          : `${left} cards need a price first. Set a common price, or price each one.`,
+      );
+      // The note stays: the card's price is not the set's common price.
+      expect(screen.getByText(NOTE)).toBeTruthy();
+    });
+  }, 30_000);
+
+  it.each([
+    ["Yes", (card: HTMLElement) => press(onTile(card).yes())],
+    ["Enter in the quantity", (card: HTMLElement) => enter(onTile(card).qty())],
+  ])("NEO-975: %s on a card with no price anywhere saves nothing and says why", async (_name, save) => {
+    await waiting(async () => {
+      const card = tile();
+      await save(card);
+      expect(card.isConnected).toBe(true);
+      expect(said()).toContain(HELD_LINE);
+    });
+  }, 30_000);
+
+  it("NEO-975: a quantity above 0 is refused with no price; 0 puts no card in, so it is allowed", async () => {
+    await waiting(async () => {
+      const card = tile();
+      await enter(onTile(card).qty(), "2");
+      expect(card.isConnected).toBe(true);
+      expect(said()).toContain(HELD_LINE);
+      await enter(onTile(card).qty(), "0");
+      expect(card.isConnected).toBe(false);
+    });
+  }, 30_000);
+
+  it("NEO-975: Enter in a price saves the card at it", async () => {
+    await waiting(async () => {
+      const card = tile();
+      await enter(onTile(card).price(), "3");
+      expect(card.isConnected).toBe(false);
+      expect(said()).not.toContain(HELD_LINE);
+    });
+  }, 30_000);
+
+  it("NEO-975: the Min price in Defaults is a price for every card", async () => {
+    await waiting(async () => {
+      await minPrice("2");
+      const card = tile();
+      expect(onTile(card).price().value).toBe("2.00");
+      await press(onTile(card).yes());
+      expect(card.isConnected).toBe(false);
+      expect(said()).not.toContain(HELD_LINE);
+    });
+  }, 30_000);
+
+  it.each([
+    ["Yes", (card: HTMLElement) => press(onTile(card).yes())],
+    ["Enter on the blank", (card: HTMLElement) => enter(onTile(card).price(), "")],
+  ])("NEO-975: a price blanked on a tile falls back to the Min price, then %s saves", async (name, save) => {
+    await waiting(async () => {
+      await minPrice("2");
+      const card = tile();
+      if (name === "Yes") {
+        const field = onTile(card).price();
+        fireEvent.change(field, { target: { value: "" } });
+        await act(async () => void fireEvent.blur(field));
+        expect(field.value).toBe("2.00");
+      }
+      await save(card);
+      expect(card.isConnected).toBe(false);
+      expect(said()).not.toContain(HELD_LINE);
+    });
+  }, 30_000);
 
   it("a binder is never held, whatever the variant", async () => {
     renderTab("collection");

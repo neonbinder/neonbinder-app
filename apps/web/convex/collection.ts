@@ -1586,6 +1586,9 @@ async function moveCounts(
  * (`isOneOfAKind`) can't see them yet. NEO-979: a raw copy of a card with a
  * print run of 1 starts its own line the same way.
  *
+ * NEO-975: `ownPriceStands` is photo intake's save only (`saveIntakeMatch`):
+ * the copy's own price gets it into a box with no common price.
+ *
  * NEO-464: every add files cards into a home (Main included: it is a binder),
  * so the line it lands on takes `filedAt`, whether the add folds or starts a
  * line (Jason, 2026-11-10: "adding cards to a binder in any way is filed").
@@ -1600,7 +1603,7 @@ export async function addOne(
   raw: DetailsArg,
   defaultCondition: Condition,
   gate: ListingGate = new ListingGate(ctx, ownerId),
-  { keepsOwnLine = false }: { keepsOwnLine?: boolean } = {},
+  { keepsOwnLine = false, ownPriceStands = false }: { keepsOwnLine?: boolean; ownPriceStands?: boolean } = {},
 ): Promise<{
   result: typeof addResultValidator.type;
   change: CountChange;
@@ -1609,7 +1612,7 @@ export async function addOne(
   const home = await resolveHome(ctx, ownerId, raw.homeId);
   checkSlot(home, cleaned.slot);
   const place = await placeOfCopyCard(ctx, ownerId, cardId);
-  await gate.require(home, gatedCopy(place, cleaned));
+  await gate.require(home, gatedCopy(place, cleaned), { ownPriceStands });
   const lines = await ctx.db
     .query("collectionCopies")
     .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
@@ -2761,9 +2764,15 @@ export const updateCopy = mutation({
     const home = await ctx.db.get(row.homeId);
     // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
     // in that box, so it needs the owner's common price as an add does (the
-    // price only: the line's condition was never held here). A plain edit, or
-    // a lower, or an Undo, never is.
-    if (args.undo !== true && home?.kind === "box" && cleaned.quantity > row.quantity) {
+    // price only: the line's condition was never held here).
+    // NEO-975: a boxed card may have gone in on its own price alone, so an edit
+    // that REMOVES that price needs the common price too (Jason, asked whether
+    // NB should stop that while the set has no common price: "yes"). Changing
+    // it is not held, nor is a line that never had one. Any other edit, a
+    // lower, or an Undo, never is.
+    const raises = cleaned.quantity > row.quantity;
+    const removesOwnPrice = row.minPriceCents !== undefined && cleaned.minPriceCents === undefined;
+    if (args.undo !== true && home?.kind === "box" && (raises || removesOwnPrice)) {
       await new ListingGate(ctx, ownerId).require(home, gatedCopy(row, cleaned), { priceOnly: true });
     }
     if (home) {

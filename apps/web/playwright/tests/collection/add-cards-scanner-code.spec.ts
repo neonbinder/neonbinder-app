@@ -23,11 +23,11 @@
 // Each section picks 2024 Topps Chrome Base first (`pickIntakeSet`); the held
 // button is asserted once, on the Collection side.
 //
-// NEO-844: a box needs the set's common price too, so on the Inventory side the
-// button is held again after the pick ("Set a common price first, then get a
-// code.") until one is set from the run bar's note. That half picks 2024 Topps
-// Chrome Future Stars and first clears any price an earlier spec left on it. A
-// binder asks for none: the Collection side gets its code with the set alone.
+// NEO-975: a box needs the set and nothing more. On the Inventory side the set has
+// no common price: the run bar's note offers one, "Use a scanner" is ready with
+// nothing held against it, and the code is minted with no price set. The note stays
+// up through the run until a price is set from it. That half picks 2024 Topps
+// Chrome Future Stars and first clears any price an earlier spec left on it.
 //
 // The app's side of the join, and of Done, is driven live by
 // scanner-app-done-both-ways.spec.ts. Its wire contract is also pinned in
@@ -169,19 +169,26 @@ test(
       // The set's checklist, the tab's last block, is where a price an earlier spec left is cleared.
       const checklistName = `Checklist, ${title}`;
       await clearCommonPriceIfSet(page, page.getByRole("region", { name: checklistName, exact: true }), title);
-      // A set but no common price: held, with the run bar's note saying where to set one.
-      const note = page.getByText(`Price tag first! ${title} has no common price yet. Set one and your photos go up.`, { exact: true });
-      await expect(note).toBeVisible();
-      await expect(scannerButton).toBeDisabled();
-      await expect(scannerButton).toHaveAccessibleDescription("Set a common price first, then get a code.");
-      await expectAccessible(page, { label: "Add cards into a box, Use a scanner held until the set has a common price" });
-      await ensureCommonPrice(page, page.getByRole("group", { name: "Price tag first", exact: true }), title);
-      await expect(note).toHaveCount(0);
+      // NEO-975: a set with no common price holds nothing. The run bar's note offers one
+      // (scoped to the note: a screen-reader-only status line can say the same words).
+      const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
+      const noteLine = priceNote.getByText(`Price tag first! ${title} has no common price yet. Set one, or price each card as you go.`, {
+        exact: true,
+      });
+      await expect(noteLine).toBeVisible();
       await expect(scannerButton).toBeEnabled();
-      await expect(scannerButton).not.toHaveAccessibleDescription(/common price/);
+      // No reason is given against the button: it has no description at all.
+      await expect(scannerButton).toHaveAccessibleDescription("");
       await expect(page).not.toHaveURL(/[?&]run=/);
       const boxCode = await useScanner(page);
       expect(boxCode).not.toBe(code);
+      // The code is out with no price set, and the note is still up for the run.
+      await expect(noteLine).toBeVisible();
+      await expectAccessible(page, { label: "Add cards into a box, scanner code shown with no common price for the set" });
+      // A price from the note takes the note down; the run and its code stay.
+      await ensureCommonPrice(page, priceNote, title);
+      await expect(priceNote).toHaveCount(0);
+      await expect(page.getByRole("group", { name: "Scanner code" })).toBeVisible();
       await page.getByRole("button", { name: "Done adding photos" }).click();
       await expect(page.getByText(NO_PHOTOS)).toBeVisible();
     } finally {

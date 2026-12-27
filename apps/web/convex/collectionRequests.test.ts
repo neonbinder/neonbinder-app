@@ -623,6 +623,22 @@ describe("filing a private card into a catalog card with copies in a box (NEO-84
     expect((await copies(s)).map((r) => [r.cardId, r.homeId])).toEqual([[built.b20, box]]);
   });
 
+  test("NEO-975: a boxed line's own price does not stand in for the common price when filing it", async () => {
+    const { s, canseco, built, box } = await setUp86();
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: canseco.privateCardId,
+      details: { quantity: 1, homeId: box, minPriceCents: 500 },
+    });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    await expect(
+      s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 }),
+    ).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
+    expect((await copies(s)).map((r) => [r.cardId, r.minPriceCents])).toEqual([[canseco.privateCardId, 500]]);
+  });
+
   test("a line only in a binder is never held", async () => {
     const { s, canseco, built, binder } = await setUp86();
     await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });

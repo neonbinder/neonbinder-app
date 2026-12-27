@@ -86,6 +86,9 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [vi.mock of an action module can miss one export](reference_vi_mock_of_an_action_module_can_miss_one_export.md) — mock the adapter underneath; SL ids are digits
 - [A React hook cannot move under convex/](reference_a_react_hook_cannot_move_under_convex.md) — extract pure settle/run fns, export-star stub at the old path
 - [Concurrent actions skip the vi.mock](reference_convex_test_concurrent_actions_skip_the_vi_mock.md) — two parallel runAction calls to a mocked module hit the real one; test budgets with one batch in flight
+- [fireEvent.change sends no native input event](reference_fireevent_change_sends_no_native_input_event.md) — own document `input` listeners need fireEvent.input
+- [Let the opening focus frame run](reference_let_the_opening_focus_frame_run_before_asserting_focus.md) — a just-opened form refocuses in a rAF and steals focus from a held press; await a frame before acting
+- [happy-dom refuses decimal submit](reference_happy_dom_number_step_refuses_decimal_submit.md) — step="0.01" + any decimal = stepMismatch; a button click never submits
 - [Nested t.run deadlocks](reference_convex_test_nested_t_run_deadlocks.md) — helper calling t.run inside t.run hangs; looks like load timeouts plus stray errors after
 - [Seed stored counts before asserting them](reference_seed_stored_counts_or_the_recount_hides_a_dropped_change.md) — absent count/tally is recounted from rows, hiding a dropped CountChange
 - [Card panel test on the demo store](reference_card_panel_test_on_the_demo_store.md) — real fixture card id, listing needs capability + stubListing, inventory side for box homes

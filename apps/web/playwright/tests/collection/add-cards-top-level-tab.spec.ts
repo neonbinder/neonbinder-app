@@ -9,17 +9,19 @@
 //     checklist shows; the scanner is held for a home; two photos dropped are turned
 //     away ("Pick a binder or box first ..."), nothing waits and no run starts.
 //   - A box: the photos are held for a set, and moving the pick to Main and back keeps
-//     them. The set picked, they wait on its common price; 25¢ sends them. The open run
-//     moves only among boxes, its checklist boxes a copy into that box, and the card
-//     drawer adds to the inventory. A reload keeps the box.
+//     them. The set picked, they go up at once, though it has no common price (NEO-975):
+//     the run bar's note offers one or a price on each card, and stays up on the open run
+//     until 25¢ is set. The open run moves only among boxes, its checklist boxes a copy
+//     into that box, and the card drawer adds to the inventory. A reload keeps the box.
 //   - New run after that reload starts on nothing again. The box with no common price
-//     asks for one and shows its Min price; Main picked instead, no price is left
+//     offers one and shows its Min price; Main picked instead, no price is left
 //     anywhere, Have files into Main, the drawer adds to the collection, and two photos
 //     go up at once. That run moves only among binders.
-//   - That run left open, photos wait on the box's price again. Main's run, opened from
-//     Recent runs, takes none of them, and a drop on it is refused in the drop zone and in
-//     the status line, both naming the box and New run. New run has the box still picked
-//     and the two photos still waiting on its price; Remove photos empties the tray.
+//   - That run left open and the page loaded afresh, photos dropped for the box wait for a
+//     set. Main's run, opened from Recent runs, takes none of them, and a drop on it is
+//     refused in the drop zone and in the status line, both naming the box and New run.
+//     New run has the box still picked and the two photos still waiting for its set;
+//     Remove photos empties the tray.
 //   - Recent runs lists the runs of both kinds; opening each picks its own home.
 //
 // The picker's headings say each home's kind, so its options are bare names ("Main",
@@ -104,9 +106,10 @@ test(
     const newRunButton = page.getByRole("button", { name: "New run", exact: true });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     const recentRuns = page.getByRole("region", { name: "Recent runs", exact: true });
-    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`${boxName} (box)`)}, `) });
+    // A run's row says where it went, its set by its full title, and when.
+    const boxRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`${boxName} (box), ${baseTitle}`)}, `) });
     // The latest run into Main; earlier specs on this worker leave older ones below it.
-    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe("Main (binder)")}, `) }).first();
+    const latestMainRun = recentRuns.getByRole("button", { name: new RegExp(`^Into ${escapeRe(`Main (binder), ${baseTitle}`)}, `) }).first();
     const pickFirst = "Pick a binder or box first: the cards need somewhere to go.";
     const waitingForSet = said("2 photos waiting. Pick a set and they're off.");
     const anyWaiting = said(/\bphotos? waiting\b/);
@@ -174,7 +177,7 @@ test(
       await page.keyboard.press("Escape");
       await expect(settings).toBeHidden();
       await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
-      // An earlier spec on this worker may have priced Base; held photos would then go up at the set pick.
+      // An earlier spec on this worker may have priced Base; the note below needs it unpriced.
       await inventoryTabs(page).getByRole("link", { name: "Checklists", exact: true }).click();
       await clearCommonPriceIfSet(page, await drillToCollectorBase(page, TOPPS_CHROME_2024), baseTitle);
       // The tab strip the new page does not have, seen here so its absence below means something.
@@ -238,27 +241,30 @@ test(
       await expect(waitingForSet).toBeVisible();
       await expect(page).toHaveURL(/\/add-cards$/);
 
-      // --- The set: its checklist for the box, and the photos wait on a price ----------------
+      // --- The set, with no common price: the photos go up at once (NEO-975) -----------------
       const title = await pickIntakeSet(page, TOPPS_CHROME_2024);
       const checklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
       const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
       const show = checklist.getByRole("radiogroup", { name: "Show" });
+      const boxRunId = await expectSent();
+      await expect(picked).toHaveText(boxOption);
+      await expectHomeGroups(putThemIn, ["Boxes"]);
       await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
-      await expect(said("2 photos waiting on a price.")).toBeVisible();
-      await expect(priceNote).toBeVisible();
-      await expect(page).toHaveURL(/\/add-cards$/);
+      // The open run still offers the price. Read inside the note: a status line says the same words.
+      await expect(
+        priceNote.getByText(`Price tag first! ${title} has no common price yet. Set one, or price each card as you go.`, { exact: true }),
+      ).toBeVisible();
       // Axe reads the page with the list narrowed (nothing in stock): every row of the set
       // makes one read about 20 s (GUIDE "Accessibility checks").
       await show.getByRole("radio", { name: "In stock", exact: true }).click();
       await expect(quantityList(checklist).getByRole("listitem")).toHaveCount(0);
-      await expectAccessible(page, { label: "Add Cards into a box, photos waiting on the set's common price" });
+      await expectAccessible(page, { label: "Add Cards into a box, a run under way with no common price for its set" });
 
-      // --- The price sends them, and the open run stays among boxes -------------------------
+      // --- The price set in the note: the note goes, the run stays ---------------------------
       priced = true;
       await ensureCommonPrice(page, priceNote, title);
-      const boxRunId = await expectSent();
-      await expect(picked).toHaveText(boxOption);
-      await expectHomeGroups(putThemIn, ["Boxes"]);
+      await expect(priceNote).toHaveCount(0);
+      await expect(page).toHaveURL(openRun);
 
       // --- The checklist and the card drawer are the inventory's ----------------------------
       await show.getByRole("radio", { name: "All", exact: true }).click();
@@ -303,7 +309,7 @@ test(
       await expect(anyChecklist).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards, nothing picked, with recent runs" });
 
-      // --- A box asks for a price; Main in its place asks for none --------------------------
+      // --- A box offers a common price; Main in its place offers none -----------------------
       await putThemIn.selectOption({ label: boxOption });
       await pickIntakeSet(page, TOPPS_CHROME_2024);
       await clearCommonPriceIfSet(page, checklist, title);
@@ -352,14 +358,19 @@ test(
       await expectHomeGroups(putThemIn, ["Binders"]);
 
       // --- Photos waiting for a box never go into a binder's run ------------------------------
-      // Main's run stays open, so it could take them.
+      // Main's run stays open, so it could take them. The fresh load drops the set picked
+      // above: with no set, photos for the box have to wait (a missing price holds none).
       await newRunButton.click();
       await expect(page).toHaveURL(/\/add-cards$/);
+      await page.reload();
+      await expect(heading).toBeVisible({ timeout: LAUNCH_GATE });
+      const noSetPicked = page.getByRole("button", { name: "Set: pick one", exact: true });
+      await expect(noSetPicked).toBeVisible();
       await putThemIn.selectOption({ label: boxOption });
-      await expect(priceNote).toBeVisible();
+      await expect(picked).toHaveText(boxOption);
       await dropzone.setInputFiles(PHOTOS);
-      const waitingForPrice = said("2 photos waiting on a price.");
-      await expect(waitingForPrice).toBeVisible();
+      await expect(waitingForSet).toBeVisible();
+      await expect(page).toHaveURL(/\/add-cards$/);
       await latestMainRun.click();
       await expect(page).toHaveURL(new RegExp(`/add-cards\\?run=${mainRunId}$`));
       await expect(picked).toHaveText(mainOption);
@@ -374,19 +385,25 @@ test(
       await expect(waitingForNewRun).toBeVisible();
       await expect(tryAgain).toHaveCount(0);
       await expect(doneButton).toBeVisible();
+      // Main's run brings its own set's checklist, with no set picked since the load: the run
+      // itself names it by the same full title the pick did (NEO-975).
+      await expect(page.getByRole("button", { name: `Set: ${title}`, exact: true })).toBeVisible();
+      const runChecklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
+      const runShow = runChecklist.getByRole("radiogroup", { name: "Show" });
+      await expect(runChecklist.getByText(/^In Main: Have \d+ of \d+/)).toBeVisible();
       // Axe on the narrowed list again: Main holds none of the set.
-      await show.getByRole("radio", { name: "Haves", exact: true }).click();
-      await expect(details).toHaveCount(0);
+      await runShow.getByRole("radio", { name: "Haves", exact: true }).click();
+      await expect(runChecklist.getByRole("button", { name: `Details for ${short}`, exact: true })).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards, a drop refused on a binder run while photos wait for a box" });
 
-      // New run: the box is still picked, and the two photos are still its, waiting on the price.
+      // New run: the box is still picked, and the two photos are still its, waiting for a set.
       await newRunButton.click();
       await expect(page).toHaveURL(/\/add-cards$/);
       await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Binders", "Boxes"]);
       await expect(page.getByText(wrongKind, { exact: true })).toHaveCount(0);
-      await expect(waitingForPrice).toBeVisible();
-      await expect(priceNote).toBeVisible();
+      await expect(noSetPicked).toBeVisible();
+      await expect(waitingForSet).toBeVisible();
       await page.getByRole("button", { name: "Remove photos", exact: true }).click();
       await expect(said("Photos removed.")).toBeVisible();
       await expect(anyWaiting).toHaveCount(0);
@@ -406,10 +423,10 @@ test(
       await expect(runClosedNote).toBeVisible();
       await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
-      await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
+      await expect(runChecklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
       // The list narrowed again, as above.
-      await show.getByRole("radio", { name: "In stock", exact: true }).click();
-      await expect(quantityList(checklist).getByRole("listitem")).toHaveCount(0);
+      await runShow.getByRole("radio", { name: "In stock", exact: true }).click();
+      await expect(quantityList(runChecklist).getByRole("listitem")).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards, a box run opened from Recent runs" });
 
       // --- Clean up (R7) ----------------------------------------------------------------------

@@ -1378,6 +1378,17 @@ export function isCommonPriceRefusal(error: unknown): boolean {
 }
 
 /**
+ * NEO-975 — the checklist a photo intake save was refused for (`variantId` on
+ * that `COMMON_PRICE_NEEDED` refusal, `convex/listingGate.ts`), so Add Cards
+ * can tell its run's own checklist from a card matched elsewhere.
+ */
+export function commonPriceRefusalVariant(error: unknown): string | undefined {
+  const data = (error as { data?: unknown } | null)?.data;
+  const variantId = data && typeof data === "object" ? (data as { variantId?: unknown }).variantId : undefined;
+  return typeof variantId === "string" ? variantId : undefined;
+}
+
+/**
  * NEO-844 — the server refused to clear a common price because cards of that
  * checklist are still in the collector's boxes (`COMMON_PRICE_IN_USE`,
  * `convex/commonPrices.ts`; a client cannot import it, so the code is copied).

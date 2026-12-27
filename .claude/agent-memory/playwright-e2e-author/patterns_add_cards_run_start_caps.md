@@ -110,3 +110,7 @@ possible causes to tell apart.** Read the "Add cards status" line in `error-cont
   `convex/lib/` included). Check file times.
 Either way the run stays "collecting" and holds one of the two active slots until it has
 been idle for its limit.
+
+**A run opened with no set picked names itself by the full set title** (`variantTitle`,
+NEO-975), the same words the picker uses. It falls back to the bare variant name only when no
+title can be built, so a locator built from `pickIntakeSet`'s title holds after a reload.
