@@ -17,6 +17,8 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { commitEditedPhoto, reserveEditPhoto, undoEditedPhoto } from "./copyPhotos";
 import schema from "./schema";
 import {
   CATALOG_PHOTO_COPY,
@@ -146,6 +148,29 @@ async function sharedPair(s: S, goesLive: boolean, cardId = s.fx.gooden1) {
   const front = await shared(s, copy.photos.front, cardId, goesLive);
   const back = await shared(s, copy.photos.back, cardId, goesLive);
   return { ...copy, front, back };
+}
+
+/** A sold copy's live photo: its line is gone. */
+async function soldPhoto(ctx: { db: MutationCtx["db"] }, copyId: Id<"collectionCopies">) {
+  return await ctx.db.insert("collectionCopyPhotos", {
+    copyId,
+    ownerId: ME.subject,
+    side: "front",
+    token: newToken(),
+    contentType: "image/jpeg",
+    imageBytes: 1,
+    thumbBytes: 1,
+    status: "live",
+    since: 1,
+  });
+}
+
+/** The id of a copy that has been sold. */
+async function soldCopy(s: S) {
+  await consent(s, true);
+  const { copyId } = await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1 } });
+  await s.t.run((ctx) => ctx.db.delete(copyId));
+  return copyId;
 }
 
 /** A shared-photo row written straight in. */
@@ -451,6 +476,11 @@ describe("renderSharedPhoto (preprocess and R2 stubbed)", () => {
     const w = await world({ render: 422 });
     expect(await w.run(true)).toBe("failed");
     expect((await rows(w.s)).map((r) => r.status)).toEqual(["failed"]);
+    // The log says a render failed and its code, never the error or whose photo.
+    const lines = vi.mocked(console.warn).mock.calls.map((call) => String(call[0]));
+    expect(lines.filter((line) => line.startsWith("[renderCatalogPhoto]"))).toEqual([
+      "[renderCatalogPhoto] render failed (no code)",
+    ]);
   });
 });
 
@@ -584,6 +614,10 @@ describe("reading the review list", () => {
     expect(out.page[0].imageUrl).toContain("/catalog-photo/");
     expect(JSON.stringify(out)).not.toContain(ME.subject);
     expect(JSON.stringify(out)).not.toContain("addedBy");
+    expect(JSON.stringify(out)).not.toContain("sharedBy");
+    const { copyId, copyPhotoId } = (await rowOf(s, front))!;
+    expect(JSON.stringify(out)).not.toContain(copyId);
+    expect(JSON.stringify(out)).not.toContain(copyPhotoId);
   });
 
   test("a page is capped", async () => {
@@ -639,14 +673,115 @@ describe("approve", () => {
 
   test("two waiting photos for one side in one call: the first goes live, the other is dropped", async () => {
     const s = await setup();
-    const a = await insertShared(s);
-    const b = await insertShared(s);
+    await consent(s, true);
+    const one = await photographedCopy(s, s.fx.gooden1);
+    const two = await photographedCopy(s, s.fx.gooden1);
+    const a = await shared(s, one.photos.front, s.fx.gooden1, false);
+    const b = await shared(s, two.photos.front, s.fx.gooden1, false);
     expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [a, b, a] })).toEqual({
       approved: 1,
       dropped: 1,
       skipped: 0,
     });
     expect((await rows(s)).map((r) => [r._id, r.status])).toEqual([[a, "live"]]);
+  });
+
+  /** Turn a copy's live photo by hand, landed; and take that back. */
+  async function turn(s: S, copyId: Id<"collectionCopies">, photoId: Id<"collectionCopyPhotos">) {
+    const { token } = (await photoRow(s, photoId))!;
+    return await s.t.run(async (ctx) => {
+      const edit = await reserveEditPhoto(ctx, {
+        ownerId: ME.subject,
+        copyId,
+        side: "front",
+        expectToken: token,
+        pendingEdit: { turns: 1, crop: null, version: 0, requestedAt: Date.now(), status: "rendering" },
+      });
+      const out = await commitEditedPhoto(ctx, {
+        ownerId: ME.subject,
+        photoId: edit.photoId,
+        expectToken: token,
+        contentType: "image/jpeg",
+        imageBytes: 100,
+        thumbBytes: 10,
+      });
+      expect(out.ok).toBe(true);
+      return edit.photoId;
+    });
+  }
+
+  type Waiting = Awaited<ReturnType<typeof sharedPair>>;
+  const gone: Array<[string, (s: S, w: Waiting) => Promise<unknown>]> = [
+    ["sharing was turned off", (s) => consent(s, false)],
+    ["the photo was rejected", (s, w) => s.t.run((ctx) => ctx.db.patch(w.photos.front, { stockRejected: true }))],
+    ["the copy is graded", (s, w) => s.t.run((ctx) => ctx.db.patch(w.copyId, { grading: { grader: "PSA", grade: "9" } }))],
+    ["the copy is on another card", (s, w) => s.t.run((ctx) => ctx.db.patch(w.copyId, { cardId: s.fx.strawberry2 }))],
+    ["the photo was taken off the copy", (s, w) => s.me.mutation(api.copyPhotos.remove, { copyId: w.copyId, side: "front" })],
+    ["another upload took its place", async (s, w) => {
+      const { photoId } = await s.t.mutation(internal.copyPhotos.reserveUpload, {
+        ownerId: ME.subject,
+        copyId: w.copyId,
+        side: "front",
+        contentType: "image/jpeg",
+        imageBytes: 300_000,
+        thumbBytes: 20_000,
+      });
+      await s.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
+    }],
+  ];
+
+  test.each(gone)("a waiting photo is dropped, never published, once %s", async (_why, change) => {
+    const s = await setup();
+    const w = await sharedPair(s, false);
+    await change(s, w);
+    expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [w.front] })).toEqual({
+      approved: 0,
+      dropped: 1,
+      skipped: 0,
+    });
+    expect(await rowOf(s, w.front)).toBeNull();
+    expect(synced()).toEqual([]);
+  });
+
+  test("a whole checklist's approval asks the same", async () => {
+    const s = await setup();
+    await sharedPair(s, false);
+    await consent(s, false);
+    const out = await s.admin.mutation(api.catalogPhotos.approveChecklist, { checklistId: await baseChecklist(s) });
+    expect(out).toEqual({ approved: 0, dropped: 2, more: false });
+    expect(await rows(s)).toEqual([]);
+  });
+
+  test("a waiting photo whose copy has sold may still be approved", async () => {
+    const s = await setup();
+    const { front, copyId } = await sharedPair(s, false);
+    await s.t.run((ctx) => ctx.db.delete(copyId));
+    expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] })).toMatchObject({ approved: 1 });
+    expect(await rowOf(s, front)).toMatchObject({ status: "live" });
+  });
+
+  test("one the collector has turned since still stands, after the old picture is swept and after an Undo", async () => {
+    const s = await setup();
+    const { front, copyId, photos } = await sharedPair(s, false);
+    const edited = await turn(s, copyId, photos.front);
+    expect((await rowOf(s, front))?.copyPhotoId).toBe(edited);
+    await s.t.run((ctx) => undoEditedPhoto(ctx, { ownerId: ME.subject, copyId, photoId: edited }));
+    expect((await rowOf(s, front))?.copyPhotoId).toBe(photos.front);
+    const again = await turn(s, copyId, photos.front);
+    await s.t.run((ctx) => ctx.db.delete(photos.front));
+    expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] })).toMatchObject({ approved: 1 });
+    expect(await rowOf(s, front)).toMatchObject({ status: "live", copyPhotoId: again });
+  });
+
+  test("a rejection after a turn is not lost by undoing the turn, nor its Undo", async () => {
+    const s = await setup();
+    const { front, copyId, photos } = await sharedPair(s, false);
+    const edited = await turn(s, copyId, photos.front);
+    await s.admin.mutation(api.catalogPhotos.rejectPhotos, { photoIds: [front] });
+    await s.t.run((ctx) => undoEditedPhoto(ctx, { ownerId: ME.subject, copyId, photoId: edited }));
+    expect(await photoRow(s, photos.front)).toMatchObject({ status: "live", stockRejected: true });
+    await s.admin.mutation(api.catalogPhotos.undoRejectPhotos, { photoIds: [front] });
+    expect((await photoRow(s, photos.front))?.stockRejected).toBeUndefined();
   });
 
   test("an id with nothing to review is skipped", async () => {
@@ -672,6 +807,29 @@ describe("approve", () => {
       expect(await rows(s)).toEqual(before);
     },
   );
+});
+
+describe("an ordinary remove of a shared photo", () => {
+  test.each([true, false])("marks the scan so it is not offered again, and Undo lifts it (approved first: %s)", async (approved) => {
+    const s = await setup();
+    const { front, photos } = await sharedPair(s, true);
+    if (approved) await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] });
+    await s.admin.mutation(api.catalogPhotos.remove, { cardId: s.fx.gooden1, side: "front" });
+    expect((await photoRow(s, photos.front))?.stockRejected).toBe(true);
+    expect((await photoRow(s, photos.back))?.stockRejected).toBeUndefined();
+    expect(await begin(s, photos.front, s.fx.gooden1)).toBeNull();
+    await s.admin.mutation(api.catalogPhotos.undoRemove, { photoId: front });
+    expect((await photoRow(s, photos.front))?.stockRejected).toBeUndefined();
+    expect((await rowOf(s, front))?.status).toBe("live");
+  });
+
+  test("of an admin's own upload marks nobody's photo", async () => {
+    const s = await setup();
+    const { photos } = await photographedCopy(s, s.fx.gooden1);
+    await upload(s, s.fx.gooden1, "front");
+    await s.admin.mutation(api.catalogPhotos.remove, { cardId: s.fx.gooden1, side: "front" });
+    expect((await photoRow(s, photos.front))?.stockRejected).toBeUndefined();
+  });
 });
 
 describe("reject and Undo", () => {
@@ -831,6 +989,7 @@ describe("a whole checklist", () => {
 
   async function many(s: S, status: "live" | "submitted") {
     const card = await s.t.run(async (ctx) => (await ctx.db.get(s.fx.gooden1))!);
+    const copyId = await soldCopy(s);
     // One card per row, so each has its own side to fill.
     return await s.t.run(async (ctx) => {
       const { _id, _creationTime, ...fields } = card;
@@ -853,6 +1012,7 @@ describe("a whole checklist", () => {
             addedBy: ME.subject,
             needsReview: true,
             checklistId: card.selectorOptionId,
+            copyPhotoId: await soldPhoto(ctx, copyId),
           }),
         );
       }
@@ -960,14 +1120,20 @@ describe("a whole checklist", () => {
     expect((await rowOf(s, ids[0]))?.status).toBe("replaced");
   });
 
-  test("an Undo past the hour is refused", async () => {
+  test.each([
+    ["past the hour", -CATALOG_PHOTO_HOLD_MS - 1],
+    ["of a rejection that has not happened yet", 60_000],
+  ])("an Undo %s is refused, and touches nothing", async (_when, offset) => {
     const s = await setup();
+    await insertShared(s);
+    const before = await rows(s);
     await expect(
       s.admin.mutation(api.catalogPhotos.undoRejectChecklist, {
         checklistId: await baseChecklist(s),
-        rejectedAt: Date.now() - CATALOG_PHOTO_HOLD_MS - 1,
+        rejectedAt: Date.now() + offset,
       }),
     ).rejects.toThrow(CATALOG_PHOTO_COPY.cantUndo);
+    expect(await rows(s)).toEqual(before);
   });
 });
 

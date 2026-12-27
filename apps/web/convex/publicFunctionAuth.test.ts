@@ -5702,6 +5702,9 @@ describe("NEO-381: catalog stock photos", () => {
     ["stockPhotoLoad.ts", "loadCards", "internalQuery"],
     ["stockPhotoLoad.ts", "loadStockRowsPage", "internalQuery"],
     ["stockPhotoLoad.ts", "loadDropReason", "internalQuery"],
+    // NEO-976: the operator's consent setter and account deletion.
+    ["stockPhotoConsent.ts", "setForOwner", "internalMutation"],
+    ["stockPhotoConsent.ts", "forgetSharer", "internalMutation"],
     // The public entry points.
     ["catalogPhotos.ts", "reviewChecklists", "query"],
     ["catalogPhotos.ts", "reviewChecklist", "query"],

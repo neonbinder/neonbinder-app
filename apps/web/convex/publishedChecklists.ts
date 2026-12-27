@@ -49,6 +49,7 @@ import {
   BATCH_MAX_BYTES,
   BATCH_MAX_ROWS,
   BATCH_MAX_SECTIONS,
+  CLERK_USER_ID,
   DELETED_UPLOADER,
   FORGET_UPLOADER_PER_RUN,
   LEAF_READ_MAX_BYTES,
@@ -882,6 +883,12 @@ export const purge = internalMutation({
  *
  *   npx convex run publishedChecklists:forgetUploader '{"userId":"user_..."}'
  *
+ * and, NEO-976, the stock photos made from their card photos, with sharing off
+ * first (so an offer still queued makes no new one):
+ *
+ *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"user_...","allowed":false,"arm":true}'
+ *   npx convex run stockPhotoConsent:forgetSharer '{"userId":"user_..."}'
+ *
  * The id must be a Clerk user id (`user_…`, exactly as the account carries
  * it). Anything else is refused with an error before a row is read, so a
  * mistyped or padded id (" user_…", "admin_…") can never anonymise rows that
@@ -893,9 +900,6 @@ export const purge = internalMutation({
  * the index range, so a full page means more may remain and the job runs
  * again; a short page on both tables ends the chain.
  */
-/** A Clerk user id, as `createdByUserId` holds it: `user_` then the rest. */
-const CLERK_USER_ID = /^user_/;
-
 export const forgetUploader = internalMutation({
   args: { userId: v.string() },
   returns: v.object({ headers: v.number(), links: v.number(), more: v.boolean() }),

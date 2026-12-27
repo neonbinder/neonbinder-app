@@ -71,6 +71,7 @@ describe("PrivacyPage", () => {
       .getByRole("heading", { level: 3, name: "Photos you share as stock photos" })
       .parentElement!.textContent!.replace(/\s+/g, " ");
     expect(text).toContain("only if you choose to share them. Sharing is off unless you say yes");
+    expect(text).toContain('The one exception is a photo you send us for a card, as "Requests to our crew" explains.');
     expect(text).toContain("both from your scans and the ones you add by hand.");
     expect(text).toContain("the stock photo everyone sees for that card");
     expect(text).toContain("used to work out which version a scanned card is.");
@@ -82,6 +83,16 @@ describe("PrivacyPage", () => {
     // The private comparing of every saved front is gone.
     expect(screen.queryByText(/compared privately/)).toBeNull();
     expect(screen.queryByText(/ends that use/)).toBeNull();
+  });
+
+  it("says a photo sent with a card request or suggested for a card may become its stock photo (NEO-976)", () => {
+    renderPrivacy();
+    const text = screen
+      .getByRole("heading", { level: 3, name: "Requests to our crew" })
+      .parentElement!.textContent!.replace(/\s+/g, " ");
+    expect(text).toContain(
+      "one you send with a card request, or suggest for a card, may also become that card's stock photo. Then everyone can see it, and it helps match other collectors' cards.",
+    );
   });
 
   it("says shared stock photos are kept, and where to turn sharing off (NEO-976)", () => {

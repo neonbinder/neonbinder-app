@@ -33,6 +33,7 @@ import {
 } from "./lib/catalogView";
 import { catalogPhotoUrlsOf } from "./lib/catalogPhotoRows";
 import { STOCK_REFERENCE_RANK } from "./schema";
+import { sharesPhotos } from "./stockPhotoConsent";
 import { applyStockPlan, liveStockFrontOf, planStockReference } from "./stockReferences";
 
 type Row = Doc<"matchReferences">;
@@ -57,7 +58,8 @@ export function referencesFromPrivateScans(): boolean {
 
 /**
  * The photo an old row may be used with, or null: the copy exists, still holds
- * that card on that checklist, and the photo is its live front.
+ * that card on that checklist, the photo is its live front, and its owner
+ * shares their photos (NEO-976).
  */
 export async function liveFrontOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<PhotoRow | null> {
   const copy = await ctx.db.get(row.copyId);
@@ -66,7 +68,7 @@ export async function liveFrontOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<
   if (!card || card.selectorOptionId !== row.checklistId) return null;
   const photo = await ctx.db.get(row.photoId);
   if (!photo || photo.status !== "live" || photo.side !== "front" || photo.copyId !== row.copyId) return null;
-  return photo;
+  return (await sharesPhotos(ctx, row.ownerId)) ? photo : null;
 }
 
 async function stopOf(ctx: Pick<QueryCtx, "db">, checklistId: Id<"selectorOptions">) {

@@ -218,6 +218,15 @@ async function oldRef(s: S, cardId: Id<"cardChecklist">, tier: (typeof T)[keyof 
   return { copyId, photoId, key: `copy-photos/${photo.token}/image.jpg` };
 }
 
+/** The collector's answer about sharing, written straight in. */
+const shares = (s: S, allowed: boolean) =>
+  s.t.run(async (ctx) => {
+    const profile = (await ctx.db.query("userProfiles").collect()).find((p) => p.userId === ME.subject);
+    const stockPhotoConsent = { allowed, at: 1 };
+    if (profile) await ctx.db.patch(profile._id, { stockPhotoConsent });
+    else await ctx.db.insert("userProfiles", { userId: ME.subject, stockPhotoConsent });
+  });
+
 describe("a card's reference follows its live front stock photo", () => {
   test("written for a front, ranked by review; a back or a waiting photo makes none", async () => {
     const s = await setup();
@@ -443,9 +452,24 @@ describe("the legacy switch", () => {
     expect(await borders(s)).toEqual([]);
   });
 
+  test("at true, an old row counts only while its owner shares their photos", async () => {
+    vi.stubEnv(LEGACY_REFERENCES_ENV, "true");
+    const { s, high } = await both();
+    // Never asked, then a no.
+    for (const allowed of [undefined, false]) {
+      if (allowed !== undefined) await shares(s, allowed);
+      expect(await keysFor(s)).toEqual([]);
+      expect(await borders(s)).toEqual([]);
+    }
+    await shares(s, true);
+    expect(await keysFor(s)).toEqual([high.key]);
+    expect(await borders(s)).toHaveLength(2);
+  });
+
   test("at true, the old rows are read as before: highest tier, never the checked card, dead rows refused", async () => {
     vi.stubEnv(LEGACY_REFERENCES_ENV, "true");
     const { s, low, high } = await both();
+    await shares(s, true);
     expect(await keysFor(s)).toEqual([high.key]);
     expect(await keysFor(s, [s.fx.strawberry2])).toEqual([low.key]);
     expect((await borders(s)).sort()).toEqual([BORDER, OTHER_BORDER].sort());
@@ -674,6 +698,7 @@ describe("verify", () => {
     // A row whose photo has gone; its checklist also has an old reference.
     const gone = await stockPhoto(s, s.fx.gold1);
     await s.t.run((ctx) => ctx.db.delete(gone));
+    await shares(s, true);
     await oldRef(s, s.fx.gold1, T.printed);
     const before = await refs(s);
 
@@ -692,6 +717,7 @@ describe("verify", () => {
 
   test("a checklist is covered by any usable stock photo, and an excluded or stopped one needs none", async () => {
     const s = await setup();
+    await shares(s, true);
     const { copyId } = await oldRef(s, s.fx.gold1, T.printed);
     await oldRef(s, s.fx.gooden1, T.printed);
     await oldRef(s, s.fx.strawberry2, T.printed);

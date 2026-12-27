@@ -197,7 +197,9 @@ export default function PrivacyPage() {
               <P>
                 When you ask us to add a card or a set, or report cards a sync held back, we keep what you
                 write, any photos you attach and our crew&apos;s replies, so the conversation is there when
-                you come back. Only you and NeonBinder&apos;s admins can read it.
+                you come back. Only you and NeonBinder&apos;s admins can read it, except for card photos: one
+                you send with a card request, or suggest for a card, may also become that card&apos;s stock
+                photo. Then everyone can see it, and it helps match other collectors&apos; cards.
               </P>
             </Sub>
             <Sub title="Card photos">
@@ -230,7 +232,8 @@ export default function PrivacyPage() {
               <P>
                 Your card photos become stock photos, or help match other collectors&apos; cards, only if
                 you choose to share them. Sharing is off unless you say yes, either when NeonBinder asks
-                or in your profile settings.
+                or in your profile settings. The one exception is a photo you send us for a card, as
+                &quot;Requests to our crew&quot; explains.
               </P>
               <P>
                 When you share, NeonBinder makes its own copies of your card photos, front and back, both

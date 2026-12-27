@@ -763,10 +763,32 @@ export async function commitEditedPhoto(
     // NEO-976: rejected while the edit was rendering.
     ...(live.stockRejected ? { stockRejected: true as const } : {}),
   });
+  await repointStockPhotos(ctx, copy._id, live._id, photo._id);
   if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
   // Listings follow the new file, and only now that it exists.
   await queueIfHomeLists(ctx, args.ownerId, copy);
   return { ok: true, previousPhotoId: live._id };
+}
+
+/**
+ * NEO-976 — stock photos made from `from` name `to` instead: the row an edit
+ * replaced is swept within the hour, and one still waiting for an admin would
+ * look as if its photo were gone. One still rendering is left: its commit sees
+ * the change and starts again from the new picture.
+ */
+async function repointStockPhotos(
+  ctx: MutationCtx,
+  copyId: Id<"collectionCopies">,
+  from: Id<"collectionCopyPhotos">,
+  to: Id<"collectionCopyPhotos">,
+): Promise<void> {
+  const made = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_copy", (q) => q.eq("copyId", copyId))
+    .take(CARD_ROWS_CAP);
+  for (const row of made) {
+    if (row.copyPhotoId === from && row.status !== "pending") await ctx.db.patch(row._id, { copyPhotoId: to });
+  }
 }
 
 /**
@@ -793,7 +815,14 @@ export async function undoEditedPhoto(
   }
   const now = Date.now();
   await ctx.db.patch(edited._id, { status: "replaced", since: now, replacesPhotoId: undefined });
-  await ctx.db.patch(previous._id, { status: "live", side: edited.side, since: now });
+  await ctx.db.patch(previous._id, {
+    status: "live",
+    side: edited.side,
+    since: now,
+    // NEO-976: rejected, or a rejection undone, since the edit.
+    stockRejected: edited.stockRejected,
+  });
+  await repointStockPhotos(ctx, copy._id, edited._id, previous._id);
   await queueIfHomeLists(ctx, args.ownerId, copy);
   return null;
 }

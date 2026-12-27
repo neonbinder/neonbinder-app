@@ -12,7 +12,7 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import schema from "./schema";
+import schema, { STOCK_REFERENCE_RANK } from "./schema";
 import { syncCardMatchKeys } from "./cardMatchKeys";
 import {
   deleteIntakeCheck,
@@ -302,7 +302,7 @@ async function world(limits?: { databaseQueries?: number; documentsRead?: number
         .withIndex("by_match", (q) => q.eq("matchId", p.matchId))
         .unique(),
     );
-  /** NEO-976 — a live front stock photo of another card, and its reference under `checklistId`. */
+  /** NEO-976 — another card's live, reviewed front stock photo off a scan, and its reference under `checklistId`. */
   async function reference(checklistId: RowId, cardNumber: string, border?: number[]) {
     const cardId = await card(checklistId, cardNumber, { players: [ids.other] });
     await t.run(async (ctx) => {
@@ -315,14 +315,15 @@ async function world(limits?: { databaseQueries?: number; documentsRead?: number
         contentType: "image/jpeg",
         imageBytes: 100,
         thumbBytes: 10,
-        source: "upload",
+        source: "scan",
+        fromScan: true,
         addedBy: THEM,
       });
       await ctx.db.insert("stockReferences", {
         checklistId,
         cardId,
         photoId,
-        rank: 2,
+        rank: STOCK_REFERENCE_RANK.reviewed,
         ...(border ? { border } : {}),
       });
     });

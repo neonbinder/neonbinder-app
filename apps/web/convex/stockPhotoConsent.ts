@@ -7,13 +7,14 @@
  *   the Add Cards question).
  * - `askForRun`: whether an Add Cards run should put the question now.
  * - `setForOwner`: the operator's armed setter for one owner, for the rollout.
+ * - `forgetSharer`: for account deletion (below).
  *
  * Turning it off stops new offers and deletes what of theirs has not been
  * published: photos waiting for review, unfinished renders and rejected
  * waiting ones. Live stock photos stay.
  *
- * Saying yes from a run also offers the cards it has already saved
- * (`stockPhotoOffers.offerScanSides`).
+ * A first yes from a run also offers the cards it has already saved
+ * (`stockPhotoOffers.offerScanSides`). A yes after a no does not.
  *
  * This module imports nothing that imports `copyPhotos` or `intakeRuns`, which
  * both read it (`sharesPhotos`).
@@ -22,17 +23,20 @@
  *
  *   # Dry run: what the owner has now (writes nothing)
  *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"<id>","allowed":true}'
- *   # Armed
+ *   # Arm, set, disarm
+ *   npx convex env set ALLOW_STOCK_PHOTO_CONSENT 1
  *   npx convex run stockPhotoConsent:setForOwner '{"ownerId":"<id>","allowed":true,"arm":true}'
+ *   npx convex env remove ALLOW_STOCK_PHOTO_CONSENT
  *   #    production: the same with --prod
  */
 
-import { v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { getCurrentUserId, requireSignedIn } from "./auth";
 import { deleteCatalogPhotoRows, liveCatalogPhotosOf, type CatalogPhotoRow } from "./lib/catalogPhotoRows";
+import { CLERK_USER_ID, DELETED_UPLOADER } from "./lib/publishedChecklistSections";
 import { SHARED_PHOTO_SOURCES } from "./schema";
 
 export const stockPhotoConsentStateValidator = v.union(v.literal("unasked"), v.literal("yes"), v.literal("no"));
@@ -40,6 +44,12 @@ export type StockPhotoConsentState = Infer<typeof stockPhotoConsentStateValidato
 
 /** Unpublished rows deleted per transaction when sharing is turned off. */
 export const DROP_SHARES_PER_BATCH = 100;
+
+/** `setForOwner` writes only while the deployment has this set to `1` (or `true`). */
+export const CONSENT_ENV_FLAG = "ALLOW_STOCK_PHOTO_CONSENT";
+
+/** Rows one `forgetSharer` run handles. */
+export const FORGET_SHARER_PER_RUN = 100;
 
 /** The row states that have not been published: unfinished, waiting, and rejected-while-waiting. */
 const UNPUBLISHED = ["pending", "submitted", "failed"] as const;
@@ -158,8 +168,8 @@ export const askForRun = query({
 
 /**
  * Save the signed-in collector's answer. Closing the question without an
- * answer is `allowed: false`. With `runId`, a new "yes" also offers the run's
- * already saved cards, in the background; a side whose scan lands later offers
+ * answer is `allowed: false`. With `runId`, a first answer of "yes" also offers
+ * the run's already saved cards, in the background; a side whose scan lands later offers
  * itself (`intakeRuns.recordIntakePhotoSide`).
  */
 export const set = mutation({
@@ -171,7 +181,7 @@ export const set = mutation({
     if (args.runId && (!run || run.userId !== userId)) throw new Error("Intake run not found");
     const before = await consentStateOf(ctx, userId);
     await writeConsent(ctx, userId, args.allowed);
-    if (!args.allowed || before === "yes" || !run) return null;
+    if (!args.allowed || before !== "unasked" || !run) return null;
 
     // Read in this transaction: the sides that have landed by now are exactly
     // the ones no offer was made for.
@@ -193,22 +203,76 @@ export const set = mutation({
   },
 });
 
-/** Operator only: set one owner's answer. Writes nothing without `arm`. */
+/**
+ * Operator only: set one owner's answer. Writes nothing without `arm`, and is
+ * refused for an id with no profile (a mistyped one) or, armed, without
+ * `ALLOW_STOCK_PHOTO_CONSENT`.
+ */
 export const setForOwner = internalMutation({
   args: { ownerId: v.string(), allowed: v.boolean(), arm: v.optional(v.boolean()) },
   returns: v.object({
     armed: v.boolean(),
-    /** False usually means a mistyped id. Armed, the row is created. */
-    hadProfile: v.boolean(),
     before: stockPhotoConsentStateValidator,
     after: stockPhotoConsentStateValidator,
   }),
   handler: async (ctx, args) => {
     const armed = args.arm === true;
-    const hadProfile = (await profileOf(ctx, args.ownerId)) !== null;
+    const flag = process.env[CONSENT_ENV_FLAG];
+    if (armed && flag !== "1" && flag !== "true") {
+      throw new ConvexError(`Refused: set ${CONSENT_ENV_FLAG}=1 on the deployment first.`);
+    }
+    if (!(await profileOf(ctx, args.ownerId))) throw new ConvexError("Refused: no profile has that id.");
     const before = await consentStateOf(ctx, args.ownerId);
     if (armed) await writeConsent(ctx, args.ownerId, args.allowed);
     const after = await consentStateOf(ctx, args.ownerId);
-    return { armed, hadProfile, before, after };
+    return { armed, before, after };
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Account deletion
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Forget who shared: of the stock photos made from `userId`'s photos, the ones
+ * never published are deleted with their files. A live one (and one replaced
+ * within the hour) stays, because it belongs to the card, but no longer says
+ * whose it was: `addedBy` becomes `DELETED_UPLOADER`, and the copy, its photo
+ * and `sharedBy` go. An admin's edit of one loses the same and keeps the admin.
+ * How to run it, and the ids it takes: `publishedChecklists.forgetUploader`.
+ *
+ * Per run, `FORGET_SHARER_PER_RUN` rows of `by_shared_by`. A handled row leaves
+ * that index, so a full page means more may remain and the job runs again.
+ */
+export const forgetSharer = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({ deleted: v.number(), anonymised: v.number(), more: v.boolean() }),
+  handler: async (ctx, args) => {
+    if (args.userId.length === 0 || args.userId === DELETED_UPLOADER) {
+      return { deleted: 0, anonymised: 0, more: false };
+    }
+    if (!CLERK_USER_ID.test(args.userId)) {
+      throw new ConvexError(
+        `Not a user id: ${JSON.stringify(args.userId)}. Pass the account's Clerk id exactly, starting "user_".`,
+      );
+    }
+    const rows = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_shared_by", (q) => q.eq("sharedBy", args.userId))
+      .take(FORGET_SHARER_PER_RUN);
+    const unpublished = rows.filter((row) => row.status !== "live" && row.status !== "replaced");
+    await deleteCatalogPhotoRows(ctx, unpublished);
+    for (const row of rows) {
+      if (row.status !== "live" && row.status !== "replaced") continue;
+      await ctx.db.patch(row._id, {
+        ...(row.addedBy === args.userId ? { addedBy: DELETED_UPLOADER } : {}),
+        sharedBy: undefined,
+        copyId: undefined,
+        copyPhotoId: undefined,
+      });
+    }
+    const more = rows.length === FORGET_SHARER_PER_RUN;
+    if (more) await ctx.scheduler.runAfter(0, internal.stockPhotoConsent.forgetSharer, { userId: args.userId });
+    return { deleted: unpublished.length, anonymised: rows.length - unpublished.length, more };
   },
 });

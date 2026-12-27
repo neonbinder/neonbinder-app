@@ -759,7 +759,8 @@ async function runCatalogRender(ctx: ActionCtx, args: CatalogRender): Promise<"k
       }
     }
   } catch (err) {
-    console.warn(`[renderCatalogPhoto] ${args.photoId}: ${messageOf(err)}`);
+    // Its code only: the error can quote a signed address or a file's key.
+    console.warn(`[renderCatalogPhoto] render failed (${parsePreprocessErrorCode(messageOf(err)) ?? "no code"})`);
     // Best effort: no row ever names files a failed render wrote (security audit).
     for (const key of written) await deleteObject(config, key).catch(() => {});
     await fail(failureWords(err, PHOTO_EDIT_COPY.renderFailed));

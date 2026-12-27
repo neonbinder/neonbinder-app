@@ -6446,6 +6446,10 @@ export default defineSchema({
     // that puts the copy back under a new id re-points `copyId`.
     copyId: v.optional(v.id("collectionCopies")),
     copyPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — beside those two: the Clerk id of the collector whose photo it
+    // is (on an admin's edit, `addedBy` is the admin). Server-only. All three
+    // go when the collector's account does (`stockPhotoConsent.forgetSharer`).
+    sharedBy: v.optional(v.string()),
     // NEO-976 — what the photo says about its version, worked out once when it
     // is made from the copy photo (`stockPhotoEvidence.ts`). All three describe
     // the image, so they stay through a swap, a removal and its Undo; an
@@ -6485,6 +6489,8 @@ export default defineSchema({
     // NEO-976 — every stock photo made from one copy: its version changed, or
     // an Undo gave it a new id.
     .index("by_copy", ["copyId"])
+    // NEO-976 — account deletion: `forgetSharer` pages the deleted user's.
+    .index("by_shared_by", ["sharedBy"])
     // NEO-976 — the admins' review list, both states: all of it, oldest first
     // (eq true, by _creationTime), and one checklist's, or checklist by
     // checklist.

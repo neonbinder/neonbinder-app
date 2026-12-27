@@ -33,8 +33,11 @@
  * (`offerSharedPhoto`, one render on `stockPhotoPool`). The copy goes live at
  * once (`goesLive`) or waits (`submitted`, no request), and either way carries
  * `needsReview` until an admin approves it. A shared photo only ever fills an
- * EMPTY side: the first live photo wins. A rejection marks the collector's
- * photo (`collectionCopyPhotos.stockRejected`) so it is not offered again.
+ * EMPTY side: the first live photo wins. A rejection, or an admin taking a
+ * live one down (`remove`), marks the collector's photo
+ * (`collectionCopyPhotos.stockRejected`) so it is not offered again; their
+ * Undos clear the mark. Approving a waiting one asks first whether it may
+ * still be used (`standingSharedPhoto`).
  *
  * ## Matching
  *
@@ -50,7 +53,7 @@
  * to admins, and the redirect serves those two statuses only.
  *
  * Admin functions use `requireAdmin`; the collector's use `requireSignedIn`
- * and are owner-scoped. `addedBy` never leaves the server.
+ * and are owner-scoped. `addedBy` and `sharedBy` never leave the server.
  */
 
 import { v, type Infer } from "convex/values";
@@ -618,7 +621,9 @@ export const finishUpload = action({
 /**
  * Admin: take the stock photo off one side. It stops showing at once and is
  * kept an hour for `undoRemove` (the sweep then deletes it and its files).
- * Returns the removed row's id for the Undo, or null when the side had none.
+ * A shared photo's source is marked as a rejection marks it, so the same scan
+ * is not offered again. Returns the removed row's id for the Undo, or null when
+ * the side had none.
  */
 export const remove = mutation({
   args: { cardId: v.id("cardChecklist"), side: photoSideValidator },
@@ -627,6 +632,7 @@ export const remove = mutation({
     await requireAdmin(ctx);
     const live = (await liveCatalogPhotosOf(ctx, args.cardId)).find((row) => row.side === args.side);
     if (!live) return null;
+    for (const id of await rejectedSourcesOf(ctx, live)) await ctx.db.patch(id, { stockRejected: true });
     await ctx.db.patch(live._id, { status: "replaced", since: Date.now(), replacesPhotoId: undefined });
     await syncStockReference(ctx, args.cardId);
     return { photoId: live._id };
@@ -647,6 +653,7 @@ export const undoRemove = mutation({
     if ((await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
       refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.sideTaken);
     }
+    for (const id of await rejectedSourcesOf(ctx, row)) await ctx.db.patch(id, { stockRejected: undefined });
     await ctx.db.patch(row._id, { status: "live", since: Date.now() });
     await syncStockReference(ctx, row.cardId);
     return null;
@@ -833,7 +840,7 @@ export async function reserveCatalogEditPhoto(
  * right). If no live row carries that token any more, nothing is written and
  * the reason comes back for the edit row. Every check runs before a write.
  *
- * NEO-976: the edit keeps the copy and photo a shared photo was made from, and
+ * NEO-976: the edit keeps whose copy and photo a shared photo was made from, and
  * what they said about its version (its border numbers aside: they were
  * measured on the uncut picture). It carries no `needsReview` (an admin made
  * it), while the row it replaced keeps its own, so an Undo brings that one back
@@ -880,6 +887,7 @@ export async function commitEditedCatalogPhoto(
     pendingEdit: undefined,
     ...(live.copyId ? { copyId: live.copyId } : {}),
     ...(live.copyPhotoId ? { copyPhotoId: live.copyPhotoId } : {}),
+    ...(live.sharedBy ? { sharedBy: live.sharedBy } : {}),
     ...(live.fromScan ? { fromScan: live.fromScan } : {}),
     ...(live.evidence !== undefined ? { evidence: live.evidence } : {}),
   });
@@ -994,27 +1002,26 @@ export async function alreadyOffered(
   return made.some((row) => row.copyPhotoId === photo._id && (row.status === "pending" || row.status === "submitted"));
 }
 
-/**
- * The copy photo and card a shared render is for, while the photo may still
- * become the card's stock photo; else why not. Asked when the render starts and
- * again when it commits. A photo turned or cropped since the offer stands for
- * it (`currentCopyPhoto`), so the returned `photo` may be a newer row than
- * `copyPhotoId`. Refused when:
- *   - the copy photo is gone, replaced by another upload, or rejected;
- *   - the card is gone, or the copy is on another card or graded;
- *   - the copy is gone (`ownerLoad` excepted: it also loads sold copies);
- *   - the owner's consent is not yes;
- *   - the side already has a live stock photo (the first one wins).
- */
-export async function offerableSharedPhoto(
-  ctx: Pick<QueryCtx, "db">,
-  args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; source: SharedPhotoSource },
-): Promise<
+type SharedPhotoOffer =
   | { refused: Exclude<SharedPhotoRefusal, "copyMoved"> }
   /** `movedTo`: the card the copy is on now. */
   | { refused: "copyMoved"; movedTo: string }
-  | { refused: null; photo: Doc<"collectionCopyPhotos">; card: Doc<"cardChecklist"> }
-> {
+  | { refused: null; photo: Doc<"collectionCopyPhotos">; card: Doc<"cardChecklist"> };
+
+/**
+ * The collector's photo and the card a shared photo is for, while the photo may
+ * still be used for it; else why not. One turned or cropped since stands for it
+ * (`currentCopyPhoto`), so the returned `photo` may be a newer row than
+ * `copyPhotoId`. Refused when:
+ *   - the copy photo is gone, replaced by another upload, or rejected;
+ *   - the card is gone, or the copy is on another card or graded;
+ *   - the copy is gone, unless `soldToo`;
+ *   - the owner's consent is not yes.
+ */
+async function standingSharedPhoto(
+  ctx: Pick<QueryCtx, "db">,
+  args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; soldToo: boolean },
+): Promise<SharedPhotoOffer> {
   const photo = args.copyPhotoId ? await currentCopyPhoto(ctx, args.copyPhotoId) : null;
   if (!photo) return { refused: "photoGone" };
   if (photo.stockRejected) return { refused: "rejected" };
@@ -1024,12 +1031,26 @@ export async function offerableSharedPhoto(
   if (copy) {
     if (copy.cardId !== card._id) return { refused: "copyMoved", movedTo: copy.cardId };
     if (copy.grading !== undefined) return { refused: "graded" };
-  } else if (args.source !== "ownerLoad") {
+  } else if (!args.soldToo) {
     return { refused: "copyGone" };
   }
   if (!(await ownerSharesPhotos(ctx, photo.ownerId))) return { refused: "noConsent" };
-  if ((await liveCatalogPhotosOf(ctx, card._id)).some((r) => r.side === photo.side)) return { refused: "sideTaken" };
   return { refused: null, photo, card };
+}
+
+/**
+ * Whether a shared render may go ahead: `standingSharedPhoto` (`ownerLoad` also
+ * takes sold copies' photos), and its side has no live stock photo (the first
+ * one wins). Asked when the render starts and again when it commits.
+ */
+export async function offerableSharedPhoto(
+  ctx: Pick<QueryCtx, "db">,
+  args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; source: SharedPhotoSource },
+): Promise<SharedPhotoOffer> {
+  const offer = await standingSharedPhoto(ctx, { ...args, soldToo: args.source === "ownerLoad" });
+  if (offer.refused !== null) return offer;
+  const live = await liveCatalogPhotosOf(ctx, offer.card._id);
+  return live.some((r) => r.side === offer.photo.side) ? { refused: "sideTaken" } : offer;
 }
 
 /**
@@ -1103,6 +1124,7 @@ export const beginSharedRender = internalMutation({
       addedBy: photo.ownerId,
       copyId: photo.copyId,
       copyPhotoId: photo._id,
+      sharedBy: photo.ownerId,
       needsReview: true,
       checklistId: card.selectorOptionId,
     });
@@ -1691,6 +1713,20 @@ const reviewPhotoValidator = v.object({
 });
 
 /**
+ * What a card's two sides share when they are of one copy: the first stock
+ * photo made from that copy, never the copy's own id.
+ */
+async function pairKeyOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<string> {
+  const first = row.copyId
+    ? await ctx.db
+        .query("catalogCardPhotos")
+        .withIndex("by_copy", (q) => q.eq("copyId", row.copyId))
+        .first()
+    : null;
+  return `${row.cardId}:${(first ?? row)._id}`;
+}
+
+/**
  * One checklist's photos to review, oldest first. A page can hold fewer than
  * asked for (rows with nothing to review are left out), and a card's two
  * sides may land on two pages: group by `pairKey`.
@@ -1719,7 +1755,7 @@ export const reviewPhotos = query({
       page.push({
         photoId: row._id,
         cardId: row.cardId,
-        pairKey: `${row.cardId}:${row.copyId ?? row._id}`,
+        pairKey: await pairKeyOf(ctx, row),
         side: row.side,
         state,
         card: await reader.cardWithPath(card),
@@ -1751,8 +1787,8 @@ async function splitPartnersOf(
 }
 
 /**
- * The collector's photos a rejection of this stock photo marks (and its Undo
- * clears): the one it was made from, the copy's current photo on that side,
+ * The collector's photos a rejection or removal of this stock photo marks (and
+ * its Undo clears): the one it was made from, the copy's current photo on that side,
  * and a split save's other line's.
  */
 async function rejectedSourcesOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<Array<Id<"collectionCopyPhotos">>> {
@@ -1775,8 +1811,9 @@ async function rejectedSourcesOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<A
 }
 
 /**
- * Approve one photo: a live one is marked reviewed; a waiting one goes live,
- * or is dropped if its side has a photo by now.
+ * Approve one photo: a live one is marked reviewed; a waiting one goes live, or
+ * is dropped if its side has a photo by now or it may not be used any more
+ * (`standingSharedPhoto`; its copy may have sold).
  */
 async function approveShared(ctx: MutationCtx, row: Row, now: number): Promise<"approved" | "dropped" | "skipped"> {
   const state = reviewStateOf(row);
@@ -1787,7 +1824,12 @@ async function approveShared(ctx: MutationCtx, row: Row, now: number): Promise<"
     await syncStockReference(ctx, row.cardId);
     return "approved";
   }
-  if ((await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
+  const { refused } = await standingSharedPhoto(ctx, {
+    copyPhotoId: row.copyPhotoId,
+    cardId: row.cardId,
+    soldToo: true,
+  });
+  if (refused !== null || (await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
     await deleteCatalogPhotoRows(ctx, [row]);
     return "dropped";
   }
@@ -1838,7 +1880,9 @@ async function pickedRows(ctx: Pick<QueryCtx, "db">, photoIds: ReadonlyArray<Id<
 
 /**
  * Admin: approve photos, one or up to 50. `dropped` counts waiting photos
- * whose side filled since; `skipped`, ids with nothing left to review.
+ * whose side filled since, or that may not be used any more (sharing turned
+ * off, rejected, graded, moved to another card, or taken off the copy);
+ * `skipped`, ids with nothing left to review.
  */
 export const approvePhotos = mutation({
   args: { photoIds: v.array(v.id("catalogCardPhotos")) },
@@ -2016,7 +2060,8 @@ export const undoRejectChecklist = mutation({
   returns: v.object({ restored: v.number(), sideTaken: v.number(), more: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    if (Date.now() - args.rejectedAt > CATALOG_PHOTO_HOLD_MS) {
+    const age = Date.now() - args.rejectedAt;
+    if (age < 0 || age > CATALOG_PHOTO_HOLD_MS) {
       refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
     }
     const { counts, more } = await checklistPass(ctx, {
