@@ -704,15 +704,16 @@ function ChecklistPhotos({
   // behind it), else the next photo's box.
   const region = useRef<HTMLDivElement>(null);
   const boxes = useRef(new Map<string, HTMLInputElement>());
-  const owed = useRef<{ ids: Set<string>; after: string[]; toSelectAll: boolean } | null>(null);
+  const owed = useRef<{ ids: Set<string>; after: string[]; toSelectAll: boolean; from: Element | null } | null>(null);
   useEffect(() => {
     const due = owed.current;
     if (!due || ordered.some((p) => due.ids.has(p.photoId))) return;
     if (ordered.length === 0 && !exhausted) return;
     owed.current = null;
     const active = document.activeElement;
-    // Gone off to something else meanwhile: leave the keyboard there.
-    if (active && active !== document.body && active.isConnected && !region.current?.contains(active)) return;
+    // Gone off to something else meanwhile, another photo included: leave the keyboard there.
+    const left = !active || active === document.body || !active.isConnected;
+    if (!left && active !== due.from && active !== region.current) return;
     const next = ordered.find((p) => due.after.includes(p.photoId)) ?? ordered[ordered.length - 1];
     if (!next) heading.current?.focus();
     else if (due.toSelectAll) selectAll.current?.focus();
@@ -734,7 +735,12 @@ function ChecklistPhotos({
   ) => {
     if (ids.length === 0 || (isOnePhoto(key) ? inHand(ids[0]) : off)) return;
     const at = ordered.findIndex((p) => p.photoId === ids[0]);
-    const due = { ids: new Set<string>(ids), after: ordered.slice(at + 1).map((p) => p.photoId), toSelectAll };
+    const due = {
+      ids: new Set<string>(ids),
+      after: ordered.slice(at + 1).map((p) => p.photoId),
+      toSelectAll,
+      from: document.activeElement,
+    };
     owed.current = due;
     if (!(await decision(ids, key))) {
       // A later press owns the keyboard now.
@@ -992,6 +998,7 @@ function ChecklistPhotos({
                               outline
                               className="max-sm:min-h-11"
                               aria-label={`${approving ? "Approving…" : "Approve"} ${name}`}
+                              aria-describedby={photo.sideTaken ? takenBy : undefined}
                               aria-disabled={locked || undefined}
                               onClick={() => void decide(onApprove, [photo.photoId], approveKey, false)}
                             >

@@ -527,6 +527,25 @@ describe("a checklist's photos", () => {
     expect(screen.getByText("Nothing left to review here. Nice.")).toBeTruthy();
   });
 
+  it("leaves the keyboard on another photo it moved to while a decision was saving", async () => {
+    let answer = () => {};
+    const now = takes((ids) => ({ approved: ids.length, dropped: 0, skipped: 0 }));
+    set_(
+      "approvePhotos",
+      vi.fn((args: { photoIds: string[] }) => new Promise((resolve) => (answer = () => void now(args).then(resolve)))),
+    );
+    await show();
+    button("Approve front of #13 Player 13").focus();
+    await press("Approve front of #13 Player 13");
+    box("Select front of #27 Player 27").focus();
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByRole("button", { name: /Approv.* front of #13 Player 13/ })).toBeNull();
+    expect(document.activeElement).toBe(box("Select front of #27 Player 27"));
+  });
+
   it.each(["Approve all (3)", "Reject all (3)"])(
     "rereads the counts once %s has finished in the background",
     async (name) => {

@@ -220,7 +220,7 @@ describe("the scans", () => {
     const items = within(screen.getByRole("list", { name: "Front stock photos" })).getAllByRole("listitem");
     expect(within(items[0]).getByText("Reviewed")).toBeTruthy();
     // The unreviewed one leads to its checklist on the shared photo review.
-    const review = within(items[1]).getByRole("link", { name: "Not reviewed yet: stock photo 2, #2 Player 2" });
+    const review = within(items[1]).getByRole("link", { name: "Not reviewed yet, open review: stock photo 2, #2 Player 2" });
     expect(review.textContent).toBe("Not reviewed yet");
     expect(review.getAttribute("href")).toBe(`/admin/card-requests?kind=photos&open=${SUMMARY.checklistId}`);
     expect(within(items[0]).queryByRole("link", { name: /^Not reviewed/ })).toBeNull();

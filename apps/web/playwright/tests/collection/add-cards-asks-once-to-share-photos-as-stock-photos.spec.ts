@@ -150,7 +150,7 @@ test(
       await expectAccessible(page, { label: "Stock Photos: two shared scans, not reviewed yet" });
 
       // "Not reviewed yet" leads to this checklist on the shared photo review, and Back returns.
-      await stock.front(label(abe)).getByRole("link", { name: /^Not reviewed yet: / }).click();
+      await stock.front(label(abe)).getByRole("link", { name: /^Not reviewed yet, open review: / }).click();
       await expect(page).toHaveURL(/\/admin\/card-requests\?kind=photos&open=/);
       await expect(
         page.getByRole("group", { name: "Photo review", exact: true }).getByRole("heading", { level: 3, name: `${setTitle} Base`, exact: true }),

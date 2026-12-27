@@ -230,7 +230,7 @@ function Scans({ summary }: { summary: Summary }) {
                   <Link
                     to={`/admin/card-requests?kind=photos&open=${checklistId}`}
                     // Every unreviewed photo has one, so each says which photo it is.
-                    aria-label={`Not reviewed yet: stock photo ${i + 1}, ${cardName(scan.card)}`}
+                    aria-label={`Not reviewed yet, open review: stock photo ${i + 1}, ${cardName(scan.card)}`}
                     className="inline-flex min-h-11 max-w-full items-center rounded-sm text-xs text-neon-blue-text underline underline-offset-2 focus-outline"
                   >
                     Not reviewed yet
