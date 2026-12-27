@@ -4072,6 +4072,159 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
     });
   });
 
+  describe("a refused withdrawal holds back only what the stuck listing offers (NEO-973)", () => {
+    /** A 1/50 live under its own NB3; eBay refuses every withdrawal from here on. */
+    async function lone() {
+      const { s, v, card } = await cardWith(50);
+      const d = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }), "tokD");
+      await sync(s, v, card);
+      const sku = `NB3-${d.copyId}-NM`;
+      expect(published()).toEqual([sku]);
+      ebay.withdrawRefused = true;
+      return { s, v, card, d: d.copyId as Id<"collectionCopies">, sku };
+    }
+
+    test.each(["removed", "moved to a binder"] as const)("a listed 1/50 %s: the other copies still publish", async (how) => {
+      const { s, v, card, d, sku } = await lone();
+      const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+      await s.t.run(async (ctx) => {
+        if (how === "removed") await ctx.db.delete(d);
+        else await ctx.db.patch(d, { homeId: binder });
+      });
+      const e = await addWithPhoto(s, card, nm(s, { serialNumber: "2/50" }), "tokE");
+      await addWithPhoto(s, card, nm(s, { condition: "Excellent" }), "tokP");
+
+      await sync(s, v, card);
+
+      expect(withdraws()).toHaveLength(1);
+      expect(published()).toEqual([sku, `NB2-${card}-EX`, `NB3-${e.copyId}-NM`].sort());
+    });
+
+    test("the serial cleared on the only numbered copy: NB2 waits for its NB3 to come down", async () => {
+      const { s, v, card, d, sku } = await lone();
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(d, { serialNumber: undefined });
+      });
+
+      await sync(s, v, card);
+
+      expect(published()).toEqual([sku]);
+      ebay.withdrawRefused = false;
+      await sync(s, v, card);
+      expect(published()).toEqual([`NB2-${card}-NM`]);
+    });
+
+    test("so does NB4, when the copy whose serial is cleared had taken over NB2", async () => {
+      const { s, v, card } = await cardWith(50);
+      const x = await addWithPhoto(s, card, nm(s), "tokX");
+      await sync(s, v, card);
+      const sku = `NB2-${card}-NM`;
+      const id = x.copyId as Id<"collectionCopies">;
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(id, { serialNumber: "1/50" });
+      });
+      await sync(s, v, card);
+      expect(await copyLink(s, sku)).toMatchObject({ copyId: x.copyId });
+      ebay.withdrawRefused = true;
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(id, { serialNumber: undefined });
+      });
+
+      await sync(s, v, card);
+
+      expect(published()).toEqual([sku]);
+      ebay.withdrawRefused = false;
+      await sync(s, v, card);
+      expect(published()).toEqual([`NB4-${card}-NM`]);
+    });
+
+    test("a copy eBay can no longer list is offered by no other listing, so it holds nothing back", async () => {
+      const { s, v, card, d, sku } = await lone();
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(d, { condition: undefined, grading: { grader: "PSA", grade: "10" } });
+      });
+      await addWithPhoto(s, card, nm(s, { condition: "Excellent" }), "tokP");
+
+      await sync(s, v, card);
+
+      expect(published()).toEqual([sku, `NB2-${card}-EX`].sort());
+    });
+
+    test("a listing that does not offer too much holds nothing back", async () => {
+      const { s, v, card, d, sku } = await lone();
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(d, { minPriceCents: undefined });
+      });
+      const e = await addWithPhoto(s, card, nm(s, { serialNumber: "2/50" }), "tokE");
+
+      await sync(s, v, card);
+
+      expect(withdraws()).toHaveLength(1);
+      expect(published()).toEqual([sku, `NB3-${e.copyId}-NM`].sort());
+    });
+
+    test("removed and put back (a new line, the same pictures): it is not published beside its old listing", async () => {
+      const { s, v, card, d, sku } = await lone();
+      const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId: d, takeDown: ["ebay"] });
+      const back = await addedWithPrice(s.t, OWNER, [card], () =>
+        s.me.mutation(api.collection.restoreCopy, {
+          cardId: removed.cardId,
+          details: removed.details,
+          photoIds: removed.photoIds,
+          takeDown: ["ebay"],
+        }),
+      );
+      expect(back.copyId).not.toBe(d);
+
+      await sync(s, v, card);
+
+      expect(published()).toEqual([sku]);
+      ebay.withdrawRefused = false;
+      await sync(s, v, card);
+      expect(published()).toEqual([`NB3-${back.copyId}-NM`]);
+    });
+  });
+
+  test("a pictured boxed copy that gets a serial keeps the listing while its plain twin borrows from a binder copy", async () => {
+    const { s, v, card } = await cardWith(50);
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    await addWithPhoto(s, card, nm(s, { homeId: binder }), "tokLender");
+    const a = await addWithPhoto(s, card, nm(s, { notes: "a" }), "tokA");
+    await add(s, card, nm(s, { notes: "b" }));
+    await sync(s, v, card);
+    const sku = `NB2-${card}-NM`;
+    expect(await copyLink(s, sku)).toMatchObject({ photoCopyId: a.copyId, pushed: { quantity: 2 } });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(a.copyId as Id<"collectionCopies">, { serialNumber: "12/50" });
+    });
+
+    await sync(s, v, card);
+
+    expect(await copyLink(s, sku)).toMatchObject({ copyId: a.copyId, status: "live" });
+    expect(published()).toEqual([sku, `NB4-${card}-NM`].sort());
+  });
+
+  test("a card left waiting with no queued row is queued for eBay only", async () => {
+    const { s, v, card } = await cardWith(50);
+    await s.t.run(async (ctx) => {
+      for (const platform of ["bsc", "myslabs"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId: OWNER, platform, listingStartedAt: NOW, lastUpdated: NOW });
+      }
+      await ctx.db.patch(card, { platformData: { bsc: { ref: "bsc-1", src: "b0" } } } as never);
+    });
+    const d = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }), "tokD");
+    await sync(s, v, card);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(d.copyId as Id<"collectionCopies">, { serialNumber: undefined });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    ebay.withdrawRefused = true;
+
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect((await outbox(s)).map((r) => [r.cardId, r.platform])).toEqual([[card, "ebay"]]);
+  });
+
   describe("a listing handed to one copy while it cannot be revised", () => {
     /** A live NB2 at quantity 2, then both copies become 1/1s. */
     async function handover(over: { title?: string; labels?: [string, string] } = {}) {

@@ -1669,15 +1669,31 @@ async function syncEbayVariant(
     return { stillUp: false };
   };
   // NEO-979: a card listing no copy owns, due to come down where a copy now
-  // lists by itself, or one offering more than NB holds on a card with such a
-  // copy (claimed or not, in any condition), comes down before anything is
-  // published: the two must never be up together.
+  // lists by itself, comes down before anything is published: the two must never
+  // be up together. So does a listing offering more than NB holds when what it
+  // offers can go up elsewhere (NEO-973): a claimed one whose copy eBay can
+  // still list, or whose pictures are a listing copy's (an Undo gives the line a
+  // new id), and, on a card with a copy that lists by itself, an unclaimed one
+  // or one offering more than one. Any other comes down last, so a refusal
+  // holds back nothing it doesn't offer.
   const distinctBuckets = new Set(fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${t.conditionCode}`] : [])));
-  const withdrawFirst = toWithdraw.filter(
-    (l) =>
-      (l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`)) ||
-      (splitCards.has(l.cardId) && (l.pushed?.quantity ?? 0) > (targetOf.get(l.sku)?.quantity ?? 0)),
+  const listableCopies = new Set<string>(
+    copies.flatMap((c) =>
+      foldEbayTargets({ copies: [c], commonPriceCents: input.commonPriceCents }).targets.length > 0 ? [c.copyId] : [],
+    ),
   );
+  const sentKeys = new Set(
+    priced.flatMap((t) => (photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? []).map((p) => p.key)),
+  );
+  const withdrawFirst = toWithdraw.filter((l) => {
+    if (l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`)) return true;
+    const offered = l.pushed?.quantity ?? 0;
+    if (offered <= (targetOf.get(l.sku)?.quantity ?? 0)) return false;
+    if (l.copyId !== null && (listableCopies.has(l.copyId) || l.images.some((i) => sentKeys.has(i.photoToken)))) {
+      return true;
+    }
+    return splitCards.has(l.cardId) && (l.copyId === null || offered > 1);
+  });
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
 
   // 1. Pictures (only for listings whose item content is being sent). A

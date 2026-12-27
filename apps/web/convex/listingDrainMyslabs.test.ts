@@ -2333,6 +2333,212 @@ describe("MySlabs drain: a slab showing a borrowed photo stays the ordinary copi
   });
 });
 
+describe("MySlabs drain: a slab comes down before its copy is posted under another key (NEO-973)", () => {
+  const nm = (s: S, over: Record<string, unknown> = {}) => ({ homeId: s.box, condition: "Near Mint", minPriceCents: 2500, ...over });
+  const sent = () => myslabs.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
+  const posted = () => myslabs.callsTo("POST").map((c) => c.json?.external_id);
+
+  async function cardsWith(printRun?: number, count = 1) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: Array.from({ length: count }, (_, i) => ({ number: String(i + 1) })) });
+    if (printRun !== undefined) {
+      await s.t.run(async (ctx) => {
+        for (const id of v.cardIds) await ctx.db.patch(id, { printRun } as never);
+      });
+    }
+    const card = v.cardIds[0];
+    const sync = async () => {
+      await queue(s, [{ cardId: card, variantId: v.variantId }]);
+      await drain(s);
+    };
+    return { s, v, card, sync };
+  }
+  const patch = (s: S, copyId: string, change: Record<string, unknown>) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(copyId as Id<"collectionCopies">, change as never);
+    });
+  const slabOf = async (s: S, copyId: string) => (await links(s)).find((l) => l.copyId === copyId)!.slabId as string;
+  const refuseNextDelete = () => {
+    myslabs.calls = [];
+    myslabs.fail("DELETE /slabs/{id}", 400);
+  };
+
+  test.each([
+    ["1/50", 50, { serialNumber: "1/50" }, { serialNumber: "2/50" }],
+    ["lone 1/1", 1, { listingLabel: "silver" }, { listingLabel: "gold" }],
+  ] as const)("a listed %s regraded is posted only after its old slab is gone", async (_name, run, its, others) => {
+    const { s, card, sync } = await cardsWith(run);
+    const x = await addWithPhoto(s, card, nm(s, its));
+    await sync();
+    const old = await slabOf(s, x.copyId);
+    await patch(s, x.copyId, { condition: "Excellent" });
+    const other = await addWithPhoto(s, card, nm(s, others));
+    refuseNextDelete();
+
+    await sync();
+
+    expect(sent()).toContain(`DELETE /slabs/${old}`);
+    expect(posted()).toEqual([skuOf(card, `R-A-${other.copyId}`)]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, `R-B-${x.copyId}`)]);
+  });
+
+  test("so is a slab no copy owns, beside a card's new copy slabs", async () => {
+    const { s, card, sync } = await cardsWith();
+    const x = await addWithPhoto(s, card, nm(s));
+    await sync();
+    const old = (await linkFor(s, card, "R-A"))!.slabId as string;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 1 } as never);
+    });
+    await patch(s, x.copyId, { condition: "Excellent" });
+    await addWithPhoto(s, card, nm(s, { condition: undefined, grading: { grader: "PSA", grade: "10" } }));
+    refuseNextDelete();
+
+    await sync();
+
+    expect(sent()).toContain(`DELETE /slabs/${old}`);
+    expect(posted()).toEqual([skuOf(card, "G-PSA-10")]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, `R-B-${x.copyId}`)]);
+  });
+
+  test.each([
+    ["its serial cleared", { serialNumber: undefined }, "R-A"],
+    ["graded", { condition: undefined, grading: { grader: "PSA", grade: "10" } }, "G-PSA-10"],
+  ] as const)("a listed 1/50 with %s joins a shared key only after its own slab is gone", async (_name, change, key) => {
+    const { s, card, sync } = await cardsWith(50);
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    await sync();
+    const old = await slabOf(s, x.copyId);
+    await patch(s, x.copyId, change);
+    await addWithPhoto(s, card, nm(s, { condition: "Excellent" }));
+    refuseNextDelete();
+
+    await sync();
+
+    expect(posted()).toEqual([skuOf(card, "R-B")]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, key)]);
+  });
+
+  test("and under R-A-S, when the copy whose serial is cleared had taken over R-A", async () => {
+    const { s, card, sync } = await cardsWith(50);
+    const x = await addWithPhoto(s, card, nm(s));
+    await sync();
+    const old = (await linkFor(s, card, "R-A"))!.slabId as string;
+    await patch(s, x.copyId, { serialNumber: "1/50" });
+    await sync();
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: x.copyId });
+    await patch(s, x.copyId, { serialNumber: undefined });
+    refuseNextDelete();
+
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, "R-A-S")]);
+  });
+
+  test("a create whose answer was lost: the copy waits until that slab is found and taken down", async () => {
+    const { s, card, sync } = await cardsWith(50);
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    myslabs.loseNextCreateAnswer();
+    await sync();
+    expect(await linkFor(s, card, `R-A-${x.copyId}`)).toMatchObject({ status: "posting" });
+    const [made] = [...myslabs.slabs.keys()];
+    await patch(s, x.copyId, { condition: "Excellent" });
+    myslabs.forSaleListEmpty = true;
+    myslabs.calls = [];
+
+    await sync();
+
+    expect(sent()).toEqual([]);
+
+    myslabs.forSaleListEmpty = false;
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${made}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, `R-B-${x.copyId}`)]);
+  });
+
+  test("a copy moved to another card keeps the old card queued until its slab there is gone", async () => {
+    const { s, v, card, sync } = await cardsWith(50, 2);
+    const to = v.cardIds[1];
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    await sync();
+    const old = await slabOf(s, x.copyId);
+    await patch(s, x.copyId, { cardId: to });
+    await queue(s, [{ cardId: card, variantId: v.variantId }, { cardId: to, variantId: v.variantId }]);
+    refuseNextDelete();
+
+    await drain(s);
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`]);
+
+    myslabs.calls = [];
+    await drain(s);
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(to, `R-A-${x.copyId}`)]);
+  });
+
+  test("a pictured boxed copy that gets a serial keeps the slab while its plain twin borrows from a binder copy", async () => {
+    const { s, card, sync } = await cardsWith(50);
+    const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    await addWithPhoto(s, card, nm(s, { homeId: binder }));
+    const a = await addWithPhoto(s, card, nm(s, { notes: "a" }));
+    await add(s, card, nm(s, { notes: "b" }));
+    await sync();
+    const slabId = (await linkFor(s, card, "R-A"))!.slabId;
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ photoCopyId: a.copyId });
+    await patch(s, a.copyId, { serialNumber: "12/50" });
+    myslabs.calls = [];
+
+    await sync();
+
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ copyId: a.copyId, slabId, status: "live" });
+    expect(posted()).toEqual([skuOf(card, "R-A-S")]);
+  });
+
+  test("a card left waiting with no queued row is queued for MySlabs only", async () => {
+    const { s, v, card, sync } = await cardsWith(50);
+    await s.t.run(async (ctx) => {
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId: OWNER, platform, listingStartedAt: NOW, lastUpdated: NOW });
+      }
+      await ctx.db.patch(card, { platformData: { bsc: { ref: "bsc-1", src: "b0" } } } as never);
+    });
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    await sync();
+    await patch(s, x.copyId, { condition: "Excellent" });
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    refuseNextDelete();
+
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect((await outbox(s)).map((r) => [r.cardId, r.platform])).toEqual([[card, "myslabs"]]);
+  });
+});
+
 // NEO-973's take-down beside NEO-979's own listings.
 describe("MySlabs drain: a card slab a copy took over comes down, or stays, under its own key", () => {
   async function handedOver() {

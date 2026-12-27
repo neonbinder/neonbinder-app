@@ -133,7 +133,7 @@ const OUTBOX_SCAN_FROM_CARDS = 20;
 const OUTBOX_SCAN_ROWS = 200;
 
 /** A batch whose distinct copies are more than one transaction can check. */
-const TOO_MANY_TO_CHECK = "That's too many cards to check at once. Remove them in smaller bites.";
+const TOO_MANY_TO_CHECK = "That's too many cards to check at once. Try fewer at a time.";
 
 /** Whether there is room for one more read (`READ_BYTES_RESERVE`, `DATABASE_QUERIES_RESERVE`). */
 async function roomToRead(ctx: MutationCtx, queriesReserve = DATABASE_QUERIES_RESERVE): Promise<boolean> {
@@ -378,6 +378,12 @@ class Reads {
       },
       photoKeysOf: (copyId) => keys.get(copyId) ?? [],
     };
+  }
+
+  /** Reads the photos, and whose a listing pictures, again: a write may have taken a side off. */
+  forgetPhotos(): void {
+    this.photos.clear();
+    this.picturedOwners.clear();
   }
 
   /**
@@ -810,6 +816,8 @@ export async function refuseTakeDown(
 ): Promise<void> {
   if (!watch) return;
   watch.reads.written = true;
+  // A few cards can afford it; a bigger batch keeps what it read (the transaction's read limit).
+  if (watch.cards.length <= 3) watch.reads.forgetPhotos();
   const down = await takenDown(watch, moved);
   if (down.length === 0) return;
 

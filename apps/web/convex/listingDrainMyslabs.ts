@@ -1140,20 +1140,46 @@ async function syncMyslabsVariant(
 
   const puts = plans.filter((p) => p.action === "put");
   const posts = plans.filter((p) => p.action === "post");
-  // NEO-979: a card slab no copy owns, due to come down where a copy now lists
-  // by itself, comes down before anything is posted: the two must never be up
-  // together.
+  // NEO-979: a slab that is out (live, or a POST whose answer was lost) and
+  // still stands for a copy posted under another key this run comes down before
+  // that post: a copy is never up twice. A claimed slab holds its own copy's
+  // post, shared key or its own (NEO-973). One no copy owns holds the card's
+  // copy slabs: those of its key, or all of them when nothing folds to it.
   const distinctKeys = new Set(
     fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${myslabsListingKey(t.target)}`] : [])),
   );
   // The ordinary copies' second key (`R-A-S`) is beside the copy slabs of `R-A` too.
   const cardKeyOf = (listingKey: string): string => listingKey.replace(/^(R-[A-E])-S$/, "$1");
+  const copyById = new Map(copies.map((c) => [c.copyId as string, c]));
+  const postsBehind = (link: LinkOut): Plan[] => {
+    if (link.copyId === null) {
+      const nothingFolds = !targetSkus.has(link.sku);
+      return posts.filter(
+        (p) =>
+          p.target.copy !== undefined &&
+          p.target.cardId === link.cardId &&
+          (nothingFolds || myslabsListingKey(p.target.target) === cardKeyOf(link.listingKey)),
+      );
+    }
+    const owner = copyById.get(link.copyId);
+    if (!owner) return [];
+    // The key the copy folds into now; none outside a listed box.
+    const key = foldMyslabsTargets({ skuOwnerPart, copies: [owner], minimumCents: settings.minimumCents }).targets[0]?.listingKey;
+    return posts.filter((p) =>
+      p.target.copy
+        ? p.target.copy.copyId === owner.copyId
+        : p.target.cardId === owner.cardId && myslabsListingKey(p.target.target) === key,
+    );
+  };
+  const behind = new Map(toWithdraw.map((l) => [l, postsBehind(l)]));
   const withdrawFirst = toWithdraw.filter(
-    (l) => l.status === "live" && l.copyId === null && distinctKeys.has(`${l.cardId}|${cardKeyOf(l.listingKey)}`),
+    (l) => behind.get(l)!.length > 0 || (l.copyId === null && distinctKeys.has(`${l.cardId}|${cardKeyOf(l.listingKey)}`)),
   );
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
-  /** Card keys whose slab is still up: their new copy slabs wait for the next run. */
-  const stillUpKeys = new Set<string>();
+  /** Posts whose copy may still be up elsewhere: they wait for the next run. */
+  const waiting = new Set<Plan>();
+  /** The cards of those slabs: read again next run, or the copy would be posted unseen. */
+  const stuckCards = new Set<Id<"cardChecklist">>();
 
   ledger.add(
     (
@@ -1309,14 +1335,18 @@ async function syncMyslabsVariant(
     failingStep = "withdraw";
     const r = await withdraw(link);
     if ("end" in r) return r.end;
-    if (r.stillUp) stillUpKeys.add(`${link.cardId}|${cardKeyOf(link.listingKey)}`);
+    const held = r.stillUp ? behind.get(link)! : [];
+    if (held.length === 0) continue;
+    for (const plan of held) waiting.add(plan);
+    stuckCards.add(link.cardId);
+    keepQueued.add(link.cardId);
   }
-  const waits = (plan: Plan): boolean =>
-    plan.target.copy !== undefined && stillUpKeys.has(`${plan.target.cardId}|${myslabsListingKey(plan.target.target)}`);
   // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
   // (a Sync press) is queued, so the next run posts it.
   const queuedCards = new Set(mineCards.values());
-  const unqueued = [...new Set(posts.filter((p) => waits(p) && !queuedCards.has(p.target.cardId)).map((p) => p.target.cardId))];
+  const unqueued = [...new Set([...[...waiting].map((p) => p.target.cardId), ...stuckCards])].filter(
+    (id) => !queuedCards.has(id),
+  );
   for (let i = 0; i < unqueued.length; i += READ_CHUNK) {
     await ctx.runMutation(internal.listingOutbox.queueOwnerCards, {
       ownerId,
@@ -1333,7 +1363,7 @@ async function syncMyslabsVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
-    if (waits(plan)) {
+    if (waiting.has(plan)) {
       keepQueued.add(plan.target.cardId);
       continue;
     }

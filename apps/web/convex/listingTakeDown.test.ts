@@ -15,6 +15,7 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import schema from "./schema";
 import {
   LISTING_COMES_DOWN,
@@ -23,7 +24,13 @@ import {
   type TakeDownEntry,
 } from "./lib/listingTakeDown";
 import { copyPhotoObjectKey } from "./copyPhotos";
-import { MINIMUM_CHECK_LINES, MINIMUM_WALK_LINKS, READ_BYTES_RESERVE } from "./listingTakeDown";
+import {
+  MINIMUM_CHECK_LINES,
+  MINIMUM_WALK_LINKS,
+  READ_BYTES_RESERVE,
+  refuseTakeDown,
+  watchListings,
+} from "./listingTakeDown";
 import { MAX_LINES_PER_CARD, MAX_REMOVE_BATCH } from "./collection";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
@@ -1399,6 +1406,39 @@ describe("a card listing beside distinct copies", () => {
     expect(await world(s)).toEqual(before);
   });
 
+  test("removing the one side an unclaimed listing pictures asks, though the copy keeps its other side", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const serial = await addShown(s, { serialNumber: "12/50" });
+    const { token } = await photograph(s, serial, "back");
+    await add(s);
+    // Up at two, so the back picture alone says it is the serial copy's.
+    await legacy(s, { pictured: token, quantity: 2 });
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: serial, side: "back" }));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1"]);
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("after the writes a side a write replaced no longer pictures the copy", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const serial = await addShown(s, { serialNumber: "12/50" });
+    const { token, photoId } = await photograph(s, serial, "back");
+    await add(s);
+    await legacy(s, { pictured: token, quantity: 2 });
+
+    const write = s.t.run(async (ctx) => {
+      const watch = await watchListings(ctx, OWNER, [s.card], undefined);
+      await ctx.db.patch(photoId, { status: "replaced" });
+      await refuseTakeDown(watch);
+    });
+
+    expect(why(await refusal(write))).toEqual(["ebay:noPhoto:1"]);
+  });
+
   /** Two copies of a 1/1: the slab goes to the older (`a`), the eBay listing pictures the newer (`b`). */
   async function twoOneOfOnes() {
     const s = await setup();
@@ -1553,7 +1593,7 @@ describe("a card listing beside distinct copies", () => {
 // The hand-out reads each distinct copy's photos; it must never run the
 // transaction out of reads, and never skip them either.
 describe("the cost of the hand-out", () => {
-  const TOO_MANY = "That's too many cards to check at once. Remove them in smaller bites.";
+  const TOO_MANY = "That's too many cards to check at once. Try fewer at a time.";
 
   test("with no room left to read a copy's photos the write is refused in NB's words, and nothing is saved", async () => {
     const s = await setup({ transactionLimits: { databaseQueries: 500 } });
@@ -1574,8 +1614,112 @@ describe("the cost of the hand-out", () => {
     expect(await world(s)).toEqual(before);
   });
 
-  test("100 lines of 100 cards with six numbered copies each, every listing unclaimed: saved or asked, never a read error", async () => {
-    // Enough copies that reading each one's photos more than once runs out of reads.
+  test("before the writes a per-copy read leaves 1,500 database calls for them and the reads after", async () => {
+    // Too few to start: the same batch would pass with only the 500 the walks leave.
+    const s = await setup({ transactionLimits: { databaseQueries: 1500 } });
+    await s.t.run(async (ctx) => ctx.db.patch(s.card, { printRun: 1 } as never));
+    const a = await addShown(s);
+    await addShown(s);
+    await live(s, { ebay: ["NM"] });
+    const before = await world(s);
+
+    const error = await s.me.mutation(api.copyPhotos.remove, { copyId: a, side: "front" }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(ConvexError);
+    const data = (error as ConvexError<string | object>).data;
+    expect(typeof data === "string" ? JSON.parse(data) : data).toEqual({ code: "COLLECTION_LIMIT", message: TOO_MANY });
+    expect(await world(s)).toEqual(before);
+  });
+
+  /** `count` cards, each with `lines` added to it: the fixture's two, then copies of the first. */
+  async function cards(s: S, count: number): Promise<CardId[]> {
+    const more = await s.t.run(async (ctx) => {
+      const { _id, _creationTime, ...card } = (await ctx.db.get(s.card))!;
+      const out: CardId[] = [];
+      for (let i = 2; i < count; i += 1) {
+        out.push(await ctx.db.insert("cardChecklist", { ...card, cardNumber: `X-${i}` }));
+      }
+      return out;
+    });
+    await priceEveryVariant(s.t, OWNER);
+    return [s.card, s.card2, ...more];
+  }
+
+  /** Every index read `run` makes, as `table.index`. */
+  const indexReads = (s: S, run: (ctx: MutationCtx) => Promise<unknown>) =>
+    s.t.run(async (ctx) => {
+      const seen: string[] = [];
+      const query = ctx.db.query.bind(ctx.db);
+      (ctx.db as { query: unknown }).query = (table: never) => {
+        const builder = query(table) as unknown as { withIndex: (...args: unknown[]) => unknown };
+        const withIndex = builder.withIndex.bind(builder);
+        builder.withIndex = (...args: unknown[]) => {
+          seen.push(`${table}.${args[0]}`);
+          return withIndex(...args);
+        };
+        return builder;
+      };
+      await run(ctx as unknown as MutationCtx);
+      return seen;
+    });
+
+  test("after the writes a line with no photo has none read", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => ctx.db.patch(s.card, { printRun: 1 } as never));
+    await addShown(s);
+    await add(s);
+    await live(s, { ebay: ["NM"] });
+
+    // Judged twice: both copies as the card was, then only the photographed one.
+    const reads = await indexReads(s, async (ctx) => refuseTakeDown(await watchListings(ctx, OWNER, [s.card], undefined)));
+
+    expect(reads.filter((read) => read === "collectionCopyPhotos.by_copy_and_status")).toHaveLength(3);
+  });
+
+  test("a listing's pictured copy is looked up once, however often the listing is judged", async () => {
+    const s = await setup();
+    const ids = await cards(s, 4);
+    for (const id of ids) {
+      await s.t.run(async (ctx) => ctx.db.patch(id, { printRun: 1 } as never));
+      const copyId = await addShown(s, {}, id);
+      await s.t.run(async (ctx) => {
+        const [shown] = await ctx.db
+          .query("collectionCopyPhotos")
+          .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId))
+          .collect();
+        await ctx.db.insert("marketplaceListingLinks", {
+          ownerId: OWNER,
+          platform: "ebay",
+          cardId: id,
+          conditionCode: "NM",
+          sku: `NB2-${id}-NM`,
+          status: "live",
+          images: [{ url: "https://i.ebayimg.com/x.jpg", photoToken: imageKey(shown.token) }],
+          pushed: {
+            quantity: 1,
+            priceCents: 2500,
+            fulfillmentPolicyId: "F",
+            paymentPolicyId: "P",
+            returnPolicyId: "R",
+            bestOffer: false,
+            contentHash: "h",
+          },
+          lastUpdated: 0,
+        });
+      });
+    }
+
+    // Judged twice: as the cards were, and after a write that changed nothing.
+    const reads = await indexReads(s, async (ctx) => refuseTakeDown(await watchListings(ctx, OWNER, ids, undefined)));
+
+    expect(reads.filter((read) => read === "collectionCopyPhotos.by_token")).toHaveLength(ids.length);
+  });
+
+  test("100 lines of 100 cards with six numbered copies each, every listing unclaimed: saved, never a read error", async () => {
+    // A full batch with several copies to hand out per card still fits one transaction.
     const NUMBERED = 6;
     const s = await setup({ transactionLimits: true });
     const [template, variant] = await s.t.run(async (ctx) => {
@@ -1666,7 +1810,7 @@ describe("the cost of the hand-out", () => {
       (e: unknown) => e,
     );
 
-    if (error !== null) expect(error).toBeInstanceOf(ConvexError);
+    expect(error).toBeNull();
   }, 60_000);
 });
 
