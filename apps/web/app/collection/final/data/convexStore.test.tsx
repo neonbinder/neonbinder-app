@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, ownStatusOf, toCardWithPath } from "./convexStore";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
@@ -39,6 +39,7 @@ import {
 } from "./store";
 import { variantLabel } from "./labels";
 import { installFakeXhr } from "@/lib/testing/fake-xhr";
+import { isTakeDownDeclined, TakeDownPartly } from "@/lib/marketplace/take-down";
 import { REAL_CAPABILITIES, type Card, type Copy } from "./types";
 
 /**
@@ -852,13 +853,13 @@ describe("NEO-979: a copy's title add-on between the view and the server", () =>
     const ext = renderHook(() => useCollectionStore().listing!, { wrapper }).result.current;
     queried.length = 0;
     const read = renderHook(
-      ({ id }: { id: string | null }) => [ext.useCopyTitleFacts!(id), ext.useSharedTitleCopy!(id, "myslabs")],
+      ({ id }: { id: string | null }) => [ext.useCopyTitleFacts!(id), ext.useHeldCopy!(id, "myslabs", "noPhoto")],
       { initialProps: { id: "card1" as string | null }, wrapper },
     );
     expect(read.result.current).toEqual([{ listingTitle: "T" }, "copy9"]);
     expect(queried.filter((q) => q.name.startsWith("cardListedOn:"))).toEqual([
       { name: "cardListedOn:titleFacts", args: { cardId: "card1" } },
-      { name: "cardListedOn:sharedTitleCopy", args: { cardId: "card1", platform: "myslabs" } },
+      { name: "cardListedOn:sharedTitleCopy", args: { cardId: "card1", platform: "myslabs", reason: "noPhoto" } },
     ]);
     read.rerender({ id: null });
     expect(read.result.current).toEqual([undefined, undefined]);
@@ -3560,5 +3561,289 @@ describe("Change version (NEO-946)", () => {
     await pressed.catch(() => {});
     expect(await moving).toMatchObject({ message: UNSAVED_LINE_MESSAGE });
     expect(moves()).toEqual([]);
+  });
+});
+
+describe("NEO-973 — a write that would take a listing down asks first", () => {
+  const writes = () => calls.list.filter((c) => c.name !== "collectionContainers:ensureSystem");
+  const actions = () => renderHook(() => useCollectionActions(), { wrapper }).result.current;
+
+  const refusal = (...platforms: ("bsc" | "ebay" | "myslabs")[]) =>
+    Object.assign(new Error("refused"), {
+      data: {
+        code: "LISTING_COMES_DOWN",
+        platforms,
+        reasons: platforms.map((platform) => ({ platform, reason: "noPhoto", count: 1 })),
+        message: "That is the last photo. The listing comes down on the next sync.",
+      },
+    });
+  /** The server: `name` is refused until every one of `platforms` is confirmed, then answers. */
+  const gate = (name: string, platforms: ("bsc" | "ebay" | "myslabs")[], answer: unknown = null) =>
+    calls.answers.set(name, (args: { takeDown?: string[] }) => {
+      const left = platforms.filter((p) => !args.takeDown?.includes(p));
+      if (left.length) throw refusal(...left);
+      return typeof answer === "function" ? (answer as (a: unknown) => unknown)(args) : answer;
+    });
+  const press = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  };
+  const YES = "Yes, take it down";
+  const REMOVED = { cardId: "card1", details: { quantity: 2, homeId: "home1" } };
+
+  it("a removal: asks, then removes with takeDown; its Undo asks again when refused", async () => {
+    gate("collection:removeCopy", ["ebay"], { removed: REMOVED });
+    gate("collection:restoreCopy", ["myslabs"], { copyId: "back" });
+    const a = actions();
+    const pending = a.removeCopy(COPY);
+    await act(async () => {});
+    expect(screen.getByRole("dialog", { name: "Take this off eBay?" })).toBeTruthy();
+    await press(YES);
+    const result = await pending;
+    expect(writes()).toEqual([
+      { name: "collection:removeCopy", args: { copyId: "copy1" } },
+      { name: "collection:removeCopy", args: { copyId: "copy1", takeDown: ["ebay"] } },
+    ]);
+
+    calls.list.length = 0;
+    const undoing = result.undo();
+    await act(async () => {});
+    expect(screen.getByRole("dialog", { name: "Take this off MySlabs?" })).toBeTruthy();
+    await press(YES);
+    await undoing;
+    // The removal's yes is not carried into its Undo.
+    expect(writes().map((w) => w.args)).toEqual([REMOVED, { ...REMOVED, takeDown: ["myslabs"] }]);
+  });
+
+  it("a no sends nothing more and tells the caller nothing happened", async () => {
+    gate("collection:updateCopy", ["ebay"]);
+    const pending = actions().updateCopy(COPY, { notes: "x" });
+    const failed = pending.catch((e: unknown) => e);
+    await act(async () => {});
+    await press("Cancel");
+    expect(isTakeDownDeclined(await failed)).toBe(true);
+    expect(writes()).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["setBoxQuantity", "collectionInventory:setBoxQuantity"],
+    ["moveCopy", "collection:moveCopy"],
+    ["placeCopy", "collection:placeCopy"],
+  ])("%s asks too", async (write, name) => {
+    gate(name, ["bsc"], {
+      before: 2,
+      after: 1,
+      inverse: { cardId: "card1", boxId: "box1", steps: [] },
+      copyId: "copy1",
+      folded: false,
+      split: false,
+      from: { homeId: "home1", quantity: 2 },
+    });
+    const a = actions();
+    const pending =
+      write === "setBoxQuantity"
+        ? a.setBoxQuantity(CARD, { id: "box1", kind: "box", name: "Show box", count: null }, 1)
+        : write === "moveCopy"
+          ? a.moveCopy(COPY, "home2")
+          : a.placeCopy(COPY, 3);
+    await act(async () => {});
+    await press(YES);
+    await pending;
+    expect(writes()[1]).toMatchObject({ name, args: { takeDown: ["bsc"] } });
+  });
+
+  it("a split confirmed keeps its drawn line's placeholder, so a press on it reaches the server's line", async () => {
+    const RAW = { _id: "copy1", cardId: "card1", variantId: "base1", setId: "set1", homeId: "home1", quantity: 2, lastUpdated: 1 };
+    const IN_VARIANT = { variantId: "base1" };
+    local.set("collection:copiesInVariant", IN_VARIANT, [RAW]);
+    const rows = () => local.get("collection:copiesInVariant", IN_VARIANT) as (typeof RAW)[];
+    let land!: (r: unknown) => void;
+    const answer = new Promise((resolve) => (land = resolve));
+    gate("collection:moveCopy", ["ebay"], (args: { copyId: string }) =>
+      args.copyId === "copy1" ? answer : { copyId: "copy-home3", folded: false, split: false, from: { homeId: "home2", quantity: 1 } },
+    );
+    const a = actions();
+    const first = a.moveCopy(COPY, "home2", { quantity: 1 });
+    const firstDrawn = rows().find((r) => r._id !== "copy1")!._id;
+    await act(async () => {});
+    await press(YES);
+    const drawn = rows().find((r) => r._id !== "copy1")!;
+    expect(drawn._id).toBe(firstDrawn);
+
+    const second = a.moveCopy({ ...COPY, id: drawn._id, homeId: "home2", quantity: 1 }, "home3");
+    await act(async () => {});
+    land({ copyId: "copy-real", folded: false, split: true, from: { homeId: "home1", quantity: 1 } });
+    await act(async () => {
+      await first;
+    });
+    // The second move would take it down too, and asks for itself.
+    await act(async () => {});
+    await press(YES);
+    await act(async () => {
+      await second;
+    });
+    expect(writes()[writes().length - 1]).toEqual({
+      name: "collection:moveCopy",
+      args: { copyId: "copy-real", toHomeId: "home3", takeDown: ["ebay"] },
+    });
+  });
+
+  it("removing a photo asks, and so does a version change", async () => {
+    gate("copyPhotos:remove", ["ebay"]);
+    const photos = renderHook(() => useCopyPhotos()!, { wrapper }).result.current;
+    const removing = photos.removePhoto(COPY, "front");
+    await act(async () => {});
+    await press(YES);
+    await removing;
+    expect(writes()[1]).toEqual({ name: "copyPhotos:remove", args: { copyId: "copy1", side: "front", takeDown: ["ebay"] } });
+
+    cleanup();
+    calls.list.length = 0;
+    gate("copyVersion:changeVersion", ["myslabs"], { copyId: "copy1", merged: false });
+    const change = renderHook(() => useChangeVersion()!, { wrapper }).result.current;
+    const moving = change.change(COPY, { ...CARD, id: "card9" });
+    await act(async () => {});
+    await press(YES);
+    await expect(moving).resolves.toEqual({ copyId: "copy1", merged: false });
+    expect(writes()[1]).toEqual({ name: "copyVersion:changeVersion", args: { copyId: "copy1", cardId: "card9", takeDown: ["myslabs"] } });
+  });
+
+  describe("a batch's Undo, sent in parts", () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `n${i}`);
+    const cards = ids.map((_, i) => ({ ...CARD, id: `card${i}` }));
+    const PREVIOUS = { quantity: 1, homeId: "home1" };
+    const added = () =>
+      calls.answers.set("collection:addHaves", [
+        ...ids.map((copyId, i) => ({ cardId: `card${i}`, copyId, merged: false })),
+        { cardId: "cardS", copyId: "stacked", merged: true, previous: PREVIOUS },
+      ]);
+    const removedFor = (args: { copyIds: string[] }) => ({
+      removed: args.copyIds.map((id) => ({ cardId: `of-${id}`, details: { quantity: 1, homeId: "home1" } })),
+    });
+    /** Refuses each part that holds one of `held` until eBay is confirmed. */
+    const refusingPart = (...held: string[]) =>
+      calls.answers.set("collection:removeCopies", (args: { copyIds: string[]; takeDown?: string[] }) => {
+        if (held.some((id) => args.copyIds.includes(id)) && !args.takeDown) throw refusal("ebay");
+        return removedFor(args);
+      });
+    const undoBatch = async () => {
+      added();
+      const result = await actions().addMany([...cards, { ...CARD, id: "cardS" }]);
+      calls.list.length = 0;
+      const undoing = result.undo();
+      const settled = undoing.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      await act(async () => {});
+      return { settled };
+    };
+    const sent = () =>
+      writes().map((w) => ({
+        name: w.name,
+        lines: (w.args as { copyIds?: string[] }).copyIds?.length,
+        takeDown: (w.args as { takeDown?: string[] }).takeDown,
+      }));
+
+    it("goes 100 lines at a time, and each part asks for itself", async () => {
+      refusingPart("n100", "n200");
+      calls.answers.set("collection:updateCopy", (args: { takeDown?: string[] }) => {
+        if (!args.takeDown) throw refusal("ebay");
+        return { previous: { quantity: 2 } };
+      });
+      const { settled } = await undoBatch();
+      await press(YES);
+      // The second part's yes says nothing about the third, or the stacked line.
+      await press(YES);
+      await press(YES);
+      expect(await settled).toBeNull();
+      expect(sent()).toEqual([
+        { name: "collection:removeCopies", lines: 100, takeDown: undefined },
+        { name: "collection:removeCopies", lines: 100, takeDown: undefined },
+        { name: "collection:removeCopies", lines: 100, takeDown: ["ebay"] },
+        { name: "collection:removeCopies", lines: 50, takeDown: undefined },
+        { name: "collection:removeCopies", lines: 50, takeDown: ["ebay"] },
+        { name: "collection:updateCopy", lines: undefined, takeDown: undefined },
+        { name: "collection:updateCopy", lines: undefined, takeDown: ["ebay"] },
+      ]);
+    });
+
+    it("a no to a later part, after a yes to an earlier one, keeps the earlier parts", async () => {
+      refusingPart("n100", "n200");
+      const { settled } = await undoBatch();
+      await press(YES);
+      await press("Cancel");
+      const error = (await settled) as TakeDownPartly;
+      expect(error.words).toBe("Took back 200 of 251 cards. The rest are still in your collection.");
+      expect(writes()).toHaveLength(4);
+    });
+
+    it("a no to the first part changes nothing", async () => {
+      refusingPart("n0");
+      const { settled } = await undoBatch();
+      await press("Cancel");
+      const error = await settled;
+      expect(isTakeDownDeclined(error)).toBe(true);
+      expect(error).not.toBeInstanceOf(TakeDownPartly);
+      expect(writes()).toHaveLength(1);
+    });
+
+    it("a no partway stops, says how many came off, and its Undo puts those back", async () => {
+      refusingPart("n200");
+      calls.answers.set("collection:restoreCopy", { copyId: "back" });
+      const { settled } = await undoBatch();
+      await press("Cancel");
+      const error = (await settled) as TakeDownPartly;
+      expect(error).toBeInstanceOf(TakeDownPartly);
+      expect(error.words).toBe("Took back 200 of 251 cards. The rest are still in your collection.");
+      expect(writes()).toHaveLength(3);
+
+      calls.list.length = 0;
+      await act(async () => {
+        await error.undo();
+      });
+      expect(writes()).toHaveLength(200);
+      expect(writes()[0]).toEqual({
+        name: "collection:restoreCopy",
+        args: { cardId: "of-n0", details: { quantity: 1, homeId: "home1" } },
+      });
+    });
+
+    it("a no partway through putting them back leaves only the rest for the next press", async () => {
+      refusingPart("n100");
+      calls.answers.set("collection:restoreCopy", (args: { cardId: string; takeDown?: string[] }) => {
+        if (["of-n3", "of-n7"].includes(args.cardId) && !args.takeDown) throw refusal("bsc");
+        return { copyId: "back" };
+      });
+      const { settled } = await undoBatch();
+      await press("Cancel");
+      const first = (await settled) as TakeDownPartly;
+
+      calls.list.length = 0;
+      const again = first.undo().then(
+        () => null,
+        (e: unknown) => e,
+      );
+      await act(async () => {});
+      await press("Cancel");
+      const second = (await again) as TakeDownPartly;
+      expect(second.words).toBe("Put back 3 of 100 cards. The rest are still out of your collection.");
+
+      calls.list.length = 0;
+      const last = second.undo();
+      await act(async () => {});
+      await press(YES);
+      // That yes was one card's own: the next refused one asks for itself.
+      await press(YES);
+      await act(async () => {
+        await last;
+      });
+      expect((writes()[0].args as { cardId: string }).cardId).toBe("of-n3");
+      expect(writes()[1].args).toMatchObject({ cardId: "of-n3", takeDown: ["bsc"] });
+      expect(writes()[2].args).not.toHaveProperty("takeDown");
+      expect((writes()[writes().length - 1].args as { cardId: string }).cardId).toBe("of-n99");
+    });
   });
 });

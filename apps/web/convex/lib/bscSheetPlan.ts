@@ -23,8 +23,10 @@
  * that ref is never compared with NB's, so a wrong link within this variant's
  * sheet lists as linked. The guards that remain are on the link itself: no
  * ref, a ref shared by two NB cards, a ref not on this sheet, a duplicate or
- * unreadable row, a condition not read, no price. Each is a problem and
- * leaves that BSC row untouched.
+ * unreadable row, a condition not read. Each is a problem and leaves that BSC
+ * row untouched. No price is a problem too, but NB cannot list the card at
+ * all, so its row goes to 0 (NEO-973, Jason: "yes take it down if nobody is
+ * there to confirm").
  *
  * Never two rows with the same (card.id, condition) in one push: BSC answered
  * that with a 500 that was half applied (NEO-370 spike).
@@ -38,6 +40,7 @@ import {
 } from "./bscConditions";
 import { bscDollarsToCents, centsToBscDollars, checkBscPrice } from "./bscMoney";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { buildListingSku } from "./listingSku";
 
@@ -83,7 +86,7 @@ export interface ListingProblem {
 
 // ── Step 1: fold copies into targets ───────────────────────────────────────
 
-/** A copy as the fold reads it. `homeIsBox` false = a binder copy, never for sale. */
+/** A copy as the fold reads it. `homeIsBox` false = a binder copy, never for sale (it may lend photos). */
 export interface ListingCopy extends AgedCopy {
   copyId: Id<"collectionCopies">;
   homeId: Id<"collectionContainers">;
@@ -97,6 +100,9 @@ export interface ListingCopy extends AgedCopy {
   /** The copy's own floor, integer cents. */
   minPriceCents?: number;
   hasPhotos: boolean;
+  serialNumber?: string;
+  /** Its own item (`distinctCopies.isDistinctCopy`): it neither lends nor borrows a photo. BSC still counts it. */
+  distinct?: boolean;
 }
 
 /** One BSC row's worth of NB stock: (NB card, BSC condition). */
@@ -110,7 +116,10 @@ export interface BscTarget {
   sku: string;
   /** The oldest copy folded in: its box is the SKU's. */
   oldestCopyId: Id<"collectionCopies">;
-  /** The oldest copy folded in that has photos: they list. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they list. With none, the
+   * oldest lender's (`listingPhotoLender`, NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
 }
 
@@ -120,6 +129,12 @@ export interface FoldBscTargetsInput {
   era: BscEra | null;
   /** The owner's `variantCommonPrices` row for this variant, cents. */
   commonPriceCents: number | null | undefined;
+  /**
+   * A target's SKU. The drain never passes it (`buildListingSku`); the
+   * take-down check (`lib/listingTakeDown`, NEO-973) wants only the grouping
+   * and price, and must not fail a collector's write over a SKU it never sends.
+   */
+  skuFor?: typeof buildListingSku;
 }
 
 export function foldBscTargets(input: FoldBscTargetsInput): {
@@ -129,8 +144,19 @@ export function foldBscTargets(input: FoldBscTargetsInput): {
   const problems = new ProblemList();
   const groups = new Map<string, { cardId: Id<"cardChecklist">; bscCondition: BscRawCondition; copies: ListingCopy[] }>();
 
+  // NEO-973: catalog copies outside the listed boxes, by the same key: photos only.
+  const lenders = new Map<string, ListingCopy[]>();
+
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue; // a binder copy is never for sale
+    if (!copy.homeIsBox) {
+      // A binder copy is never for sale.
+      if (copy.card.kind !== "catalog" || input.era === null || !canLendPhoto(copy)) continue;
+      const key = `${copy.card.id}|${bscConditionFor(copy.condition, input.era)}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     if (copy.card.kind === "private") {
       problems.add({ reason: "private_card", cardId: copy.card.id });
@@ -173,9 +199,9 @@ export function foldBscTargets(input: FoldBscTargetsInput): {
       bscCondition,
       quantity,
       priceCents,
-      sku: buildListingSku({ cardId, bscCondition, boxId: oldest.homeId }),
+      sku: (input.skuFor ?? buildListingSku)({ cardId, bscCondition, boxId: oldest.homeId }),
       oldestCopyId: oldest.copyId,
-      photoCopyId: sorted.find((c) => c.hasPhotos)?.copyId ?? null,
+      photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${bscCondition}`)),
     });
   }
   return { targets, problems: problems.list() };
@@ -485,7 +511,8 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
     }
     const price = checkBscPrice(target.priceCents);
     if (!price.ok) {
-      blockedKeys.add(key);
+      // NEO-973: with no price NB lists none of it, so pass 3 takes the row to 0.
+      handledKeys.delete(key);
       problems.add({ reason: price.reason, cardId: target.cardId, bscCardId: ref, bscCondition: target.bscCondition });
       continue;
     }

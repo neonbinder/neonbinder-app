@@ -83,6 +83,8 @@ import { moveSections } from "./collectionBoxSections";
 import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
 import { HIDDEN_CHARS, MAX_LISTING_LABEL_CHARS } from "./lib/copyListingTitle";
 import { ListingGate, type GatedCopy } from "./listingGate";
+import { refuseTakeDown, watchListings } from "./listingTakeDown";
+import { takeDownArg } from "./lib/takeDownArg";
 import { requireSignedIn } from "./auth";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
@@ -92,7 +94,16 @@ import {
   setRefValidator,
 } from "./lib/catalogView";
 import { MAX_SET_VARIANTS, hiddenAsEmpty, walkSetVariants } from "./collectionCatalog";
-import { detachPhotos, reattachPhotos } from "./copyPhotos";
+import {
+  cardsALenderReaches,
+  detachPhotos,
+  lendingCondition,
+  passedOnCardIds,
+  passPhotosOn,
+  reattachPhotos,
+  type DepartedPhotoCopy,
+  type PhotoLender,
+} from "./copyPhotos";
 import { referenceEnded, syncMatchReference } from "./matchReferences";
 import {
   collectionCopyConditionValidator,
@@ -109,8 +120,13 @@ export const MAX_COPY_QUANTITY = 999;
 export const MAX_LINES_PER_CARD = 200;
 /** At the line limit. A line with photos can't stack, so removing one is always on offer. */
 export const TOO_MANY_LINES = `You already have ${MAX_LINES_PER_CARD} lines of this card. Remove one, or stack any without photos, to make room.`;
-/** Cards `addHaves` and copies `removeCopies` take per call. */
+/** Cards `addHaves` takes per call. */
 export const MAX_BATCH = 200;
+/**
+ * Lines `removeCopies` takes per call. Fewer: beside its own writes a removal
+ * hands photos on (NEO-973 `passPhotosOn`) and runs the take-down check.
+ */
+export const MAX_REMOVE_BATCH = 100;
 /** Lines one variant's copy list reads. */
 export const MAX_VARIANT_COPIES = 2000;
 /** Lines `setCompletion` reads for one set. */
@@ -993,7 +1009,10 @@ async function collectionLinesOf(
  *   3. the building-set `cards` (the same gained/lost cards, by set),
  *   4. NEO-815: a box's section rows (`moveSections`),
  *   5. NEO-370: the listing outbox, for every card a write touched in a box
- *      (`enqueueListingCards`).
+ *      (`enqueueListingCards`), and NEO-973: for a card whose photographed
+ *      line left a binder while boxed copies could be showing its photos.
+ *      Before that, a photographed line that is gone passes its photos on to a
+ *      boxed copy left with none (`copyPhotos.passPhotosOn`).
  *
  * A card's collection presence before the write is its collection lines now
  * minus the net collection lines the changes added, so a card is read only
@@ -1062,21 +1081,60 @@ export async function applyCopyChanges(
       inserted: c.before === null,
     })),
   );
+  // NEO-973: a photographed line that sold or was removed passes its photos on
+  // to a boxed copy left with none. Here, after every write of the call, so no
+  // line that is going takes them and no sync sees the listing without a photo.
+  const departed: DepartedPhotoCopy[] = [];
+  for (const change of changes) {
+    const { photographedCopyId: copyId, photographedCondition: condition, before } = change;
+    if (!copyId || condition === undefined || change.after !== null || before === null) continue;
+    departed.push({
+      copyId,
+      homeId: before.homeId,
+      cardId: change.cardId,
+      condition,
+      creationTime: before.at ?? 0,
+      ...(change.photographedAcquiredOn !== undefined ? { acquiredOn: change.photographedAcquiredOn } : {}),
+    });
+  }
+  const passedOn = await passPhotosOn(ctx, ownerId, departed);
   // NEO-370: a box copy is for sale, so a write whose row lived in a box
   // before or after may change what the collector lists. Queue those cards
   // for every platform they list on (a sale applied from one platform comes
   // through here too, which is how it reaches the others). Any box, listed
   // or in-person: the drain reads the whole variant and counts only the
   // listed boxes, so a move from one to the other is pushed as a 0 or a
-  // count. Binder-only writes queue nothing; an owner who lists nowhere
-  // costs one read.
+  // count. Binder-only writes queue nothing, except NEO-973: a photographed
+  // line that leaves a binder (deleted, sold, filed onto another card) queues
+  // its card when a boxed copy could have been showing its photos. A move
+  // between binders changes nothing. An owner who lists nowhere costs one read.
   const forSale: CopyCardId[] = [];
+  const lendersGone: PhotoLender[] = [];
   for (const change of changes) {
     const wasBoxed = change.before !== null && (await sides.is(change.before.homeId, "inventory"));
     const isBoxed = change.after !== null && (await sides.is(change.after.homeId, "inventory"));
     if (wasBoxed || isBoxed) forSale.push(change.cardId);
+    else if (change.after === null && change.photographedCondition !== undefined) {
+      lendersGone.push({ cardId: change.cardId, condition: change.photographedCondition });
+    }
   }
+  forSale.push(...(await cardsALenderReaches(ctx, ownerId, lendersGone)));
+  // A boxed copy that took photos changed what its card's listing shows.
+  forSale.push(...passedOn);
   await enqueueListingCards(ctx, { ownerId, cardIds: forSale });
+}
+
+/**
+ * NEO-973: queue the cards where one of these lenders reaches a listing
+ * (`copyPhotos.cardsALenderReaches`). No photo refresh: nothing was
+ * re-shot, the listing only picks its photos again.
+ */
+export async function queueLentPhotos(
+  ctx: MutationCtx,
+  ownerId: string,
+  lenders: readonly PhotoLender[],
+): Promise<void> {
+  await enqueueListingCards(ctx, { ownerId, cardIds: await cardsALenderReaches(ctx, ownerId, lenders) });
 }
 
 /**
@@ -1336,20 +1394,28 @@ export type CountChange = {
   after: Counted | null;
   /** NEO-939 — the line, when it has photos: its reference scan may need to follow. */
   photographedCopyId?: Id<"collectionCopies">;
+  /** NEO-973 — that line's `lendingCondition`, when it has one: boxed copies may show its photos. */
+  photographedCondition?: PhotoLender["condition"];
+  /** NEO-973 — that line's `acquiredOn`, for the order its photos are passed on in. */
+  photographedAcquiredOn?: string;
 };
 
 /** A `CountChange` for one of `row`'s writes. */
 export function changeOf(
-  row: Pick<CopyRow, "cardId" | "setId"> & Partial<Pick<CopyRow, "_id" | "hasPhotos">>,
+  row: Pick<CopyRow, "cardId" | "setId"> &
+    Partial<Pick<CopyRow, "_id" | "hasPhotos" | "condition" | "grading" | "serialNumber" | "acquiredOn">>,
   before: Counted | null,
   after: Counted | null,
 ): CountChange {
+  const condition = row.hasPhotos ? lendingCondition(row) : undefined;
   return {
     cardId: row.cardId,
     setId: row.setId,
     before,
     after,
     ...(row.hasPhotos && row._id ? { photographedCopyId: row._id } : {}),
+    ...(condition !== undefined ? { photographedCondition: condition } : {}),
+    ...(condition !== undefined && row.acquiredOn !== undefined ? { photographedAcquiredOn: row.acquiredOn } : {}),
   };
 }
 
@@ -2752,6 +2818,7 @@ export const updateCopy = mutation({
      * the caller's own copy, so a forged flag only lets them raise their own.
      */
     undo: v.optional(v.boolean()),
+    takeDown: takeDownArg,
   },
   returns: v.object({ previous: copyDetailsValidator }),
   handler: async (ctx, args) => {
@@ -2762,6 +2829,7 @@ export const updateCopy = mutation({
     }
     const cleaned = cleanDetails(args.details, await defaultConditionOf(ctx, ownerId));
     const home = await ctx.db.get(row.homeId);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
     // NEO-844: an edit that RAISES the quantity of a copy in a box puts cards
     // in that box, so it needs the owner's common price as an add does (the
     // price only: the line's condition was never held here).
@@ -2809,37 +2877,58 @@ export const updateCopy = mutation({
         counted({ ...row, quantity: cleaned.quantity, upForTrade: cleaned.upForTrade, slot: cleaned.slot }),
       ),
     ]);
+    // NEO-973: a photographed binder line whose condition or grading changed
+    // may stop lending to one group of boxed copies and start on another. A
+    // boxed line is queued above already.
+    const was = lendingCondition(row);
+    const is = lendingCondition(cleaned);
+    if (row.hasPhotos && home && home.kind !== "box" && was !== is) {
+      await queueLentPhotos(
+        ctx,
+        ownerId,
+        [was, is].flatMap((condition) => (condition ? [{ cardId: row.cardId, condition }] : [])),
+      );
+    }
+    await refuseTakeDown(watch);
     return { previous };
   },
 });
 
 /** Remove a line item. Returns what `restoreCopy` needs to put it back. */
 export const removeCopy = mutation({
-  args: { copyId: v.id("collectionCopies") },
+  args: { copyId: v.id("collectionCopies"), takeDown: takeDownArg },
   returns: v.object({ removed: removedCopyValidator }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
     const photoIds = await detachPhotos(ctx, row);
     await ctx.db.delete(row._id);
     await pocketEmptied(ctx, row.homeId, row.slot);
     await applyCopyChanges(ctx, ownerId, [changeOf(row, counted(row), null)]);
+    await refuseTakeDown(watch);
     return { removed: { cardId: row.cardId, details: detailsOf(row), ...(photoIds ? { photoIds } : {}) } };
   },
 });
 
-/** Remove up to `MAX_BATCH` line items. All are checked before any is removed. */
+/** Remove up to `MAX_REMOVE_BATCH` line items. All are checked before any is removed. */
 export const removeCopies = mutation({
-  args: { copyIds: v.array(v.id("collectionCopies")) },
+  args: { copyIds: v.array(v.id("collectionCopies")), takeDown: takeDownArg },
   returns: v.object({ removed: v.array(removedCopyValidator) }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    if (args.copyIds.length > MAX_BATCH) {
-      refuse(COLLECTION_ERRORS.limit, `That's more than ${MAX_BATCH} lines at once. Remove them in smaller bites.`);
+    if (args.copyIds.length > MAX_REMOVE_BATCH) {
+      refuse(COLLECTION_ERRORS.limit, `That's more than ${MAX_REMOVE_BATCH} lines at once. Remove them in smaller bites.`);
     }
     const unique = [...new Set(args.copyIds)];
     const rows = [];
     for (const id of unique) rows.push(await ownCopy(ctx, ownerId, id));
+    const watch = await watchListings(
+      ctx,
+      ownerId,
+      rows.map((row) => row.cardId),
+      args.takeDown,
+    );
     const removed: Array<typeof removedCopyValidator.type> = [];
     for (const row of rows) {
       const photoIds = await detachPhotos(ctx, row);
@@ -2852,6 +2941,7 @@ export const removeCopies = mutation({
       ownerId,
       rows.map((row) => changeOf(row, counted(row), null)),
     );
+    await refuseTakeDown(watch);
     return { removed };
   },
 });
@@ -2870,6 +2960,7 @@ export const restoreCopy = mutation({
     details: copyDetailsValidator,
     /** NEO-377 — the removed line's photos (`removed.photoIds`), put back when still kept. */
     photoIds: v.optional(v.array(v.id("collectionCopyPhotos"))),
+    takeDown: takeDownArg,
   },
   returns: v.object({ copyId: v.id("collectionCopies") }),
   handler: async (ctx, args) => {
@@ -2893,6 +2984,10 @@ export const restoreCopy = mutation({
     if (lines.length >= MAX_LINES_PER_CARD) {
       refuse(COLLECTION_ERRORS.limit, TOO_MANY_LINES);
     }
+    // An Undo takes passed-on photos back, from whichever card holds them now.
+    const watch = await watchListings(ctx, ownerId, [args.cardId], args.takeDown, () =>
+      passedOnCardIds(ctx, ownerId, args.photoIds ?? []),
+    );
     const copyId = await ctx.db.insert("collectionCopies", {
       ownerId,
       cardId: args.cardId,
@@ -2901,10 +2996,17 @@ export const restoreCopy = mutation({
       homeId: home._id,
       lastUpdated: Date.now(),
     });
-    if (args.photoIds) await reattachPhotos(ctx, ownerId, args.photoIds, copyId);
+    const photosBack = args.photoIds ? await reattachPhotos(ctx, ownerId, args.photoIds, copyId) : false;
     await applyCopyChanges(ctx, ownerId, [
       changeOf({ cardId: args.cardId, setId: place.setId }, null, countedNew({ ...cleaned, homeId: home._id }, place)),
     ]);
+    // NEO-973: a binder line back with its photos may lend them again. A boxed
+    // line is queued above already.
+    const condition = lendingCondition(cleaned);
+    if (photosBack && home.kind !== "box" && condition !== undefined) {
+      await queueLentPhotos(ctx, ownerId, [{ cardId: args.cardId, condition }]);
+    }
+    await refuseTakeDown(watch);
     return { copyId };
   },
 });
@@ -2945,12 +3047,16 @@ export const moveCopy = mutation({
      * only lets them move their own cards.
      */
     undo: v.optional(v.boolean()),
+    takeDown: takeDownArg,
   },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const row = await ownCopy(ctx, ownerId, args.copyId);
-    return await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
+    const moved = await moveCopyCore(ctx, ownerId, row, args.toHomeId, args.quantity, args.slot, args.minPriceCents, args.undo === true);
+    await refuseTakeDown(watch);
+    return moved;
   },
 });
 
@@ -2962,7 +3068,7 @@ export const moveCopy = mutation({
  * (undo = the inverse move).
  */
 export const placeCopy = mutation({
-  args: { copyId: v.id("collectionCopies"), slot: v.union(v.number(), v.null()) },
+  args: { copyId: v.id("collectionCopies"), slot: v.union(v.number(), v.null()), takeDown: takeDownArg },
   returns: moveResultValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -2973,7 +3079,10 @@ export const placeCopy = mutation({
         refuse(COLLECTION_ERRORS.invalid, "A card in a binder always sits in a pocket. Move it to another pocket instead.");
       }
     }
-    return await moveCopyCore(ctx, ownerId, row, row.homeId, undefined, args.slot ?? undefined);
+    const watch = await watchListings(ctx, ownerId, [row.cardId], args.takeDown);
+    const placed = await moveCopyCore(ctx, ownerId, row, row.homeId, undefined, args.slot ?? undefined);
+    await refuseTakeDown(watch);
+    return placed;
   },
 });
 

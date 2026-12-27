@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-23", label: "December 23, 2026" };
+const LAST_UPDATED = { iso: "2026-12-25", label: "December 25, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -216,9 +216,11 @@ export default function PrivacyPage() {
               <P>
                 When you save a scanned card, a full-size image and a thumbnail made from the scans of its
                 front and back go on that copy in Cloudflare R2, just like a photo you add yourself. They
-                stay until you replace or remove them. They go on the listing when that
-                copy lists on a marketplace you&apos;ve connected, and they show on your public profile
-                if you show that copy there.
+                stay until you replace or remove them. These photos, scanned or added yourself, can go on your
+                marketplace listings for that card, including when another copy of it in the same
+                condition is the one for sale. They show on your public profile if you show that copy
+                there. If you sell or remove a copy, its photos can also go on another copy of the same
+                card in the same condition, if there&apos;s no other photo NeonBinder can use for it.
               </P>
               <P>
                 The front photo of a card you save, whether it came from a scan or you added it yourself,
@@ -231,7 +233,8 @@ export default function PrivacyPage() {
               <P>
                 When a copy sells, its photos stay with the sale, so your Pick List can show you the exact
                 card to pull. Only you see them there. They&apos;re kept until you delete your account; to
-                have them removed sooner, email <ContactLink />.
+                have them removed sooner, email <ContactLink />. If that photo also moved to another copy,
+                removing it there leaves the one kept with the sale.
               </P>
             </Sub>
             <Sub title="Marketplace connections">

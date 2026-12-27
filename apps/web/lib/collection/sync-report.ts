@@ -147,6 +147,27 @@ export function liveHoldsOf<P extends { reason: string }>(
   return { problems: kept, total: truncated ? kept.length : Math.max(0, total - (problems.length - kept.length)) };
 }
 
+/**
+ * NEO-973 — a record can hold one card twice for one reason in the same words
+ * (two copies of a 1/1 with no photo, two conditions with no price). That is one
+ * held-back card: one line, and one in the count. A problem naming no card is
+ * kept as it is. `total` loses the repeats seen among the kept problems.
+ */
+export function oncePerCard<P extends { cardId?: string; reason: string; detail?: string }>(
+  problems: readonly P[],
+  total: number,
+): { problems: P[]; total: number } {
+  const seen = new Set<string>();
+  const once = problems.filter((p) => {
+    if (p.cardId === undefined) return true;
+    const key = JSON.stringify([p.cardId, p.reason, p.detail ?? ""]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { problems: once, total: total - (problems.length - once.length) };
+}
+
 /** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
 export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
   return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;
@@ -338,14 +359,15 @@ export function syncReportDetail(reason: string, detail: string | undefined): st
 /**
  * What a report copies from a sync's held-back list: the reportable problems
  * that name an NB card (a platform row NB cannot tie to a card names none),
- * at most `MAX_SYNC_REPORT_CARDS`, and how many there are in all.
+ * at most `MAX_SYNC_REPORT_CARDS`, and how many there are in all. A repeat
+ * is one card, as the set's row counts it (`oncePerCard`, NEO-973).
  */
-export function reportableProblems<R extends string, C>(
+export function reportableProblems<R extends string, C extends string>(
   problems: ReadonlyArray<{ cardId?: C; reason: R; detail?: string }>,
 ): { cards: Array<{ cardId: C; reason: R; detail?: string }>; heldBack: number } {
   const cards: Array<{ cardId: C; reason: R; detail?: string }> = [];
   let heldBack = 0;
-  for (const p of problems) {
+  for (const p of oncePerCard(problems, problems.length).problems) {
     if (p.cardId === undefined || !isReportableSyncReason(p.reason)) continue;
     heldBack += 1;
     if (cards.length >= MAX_SYNC_REPORT_CARDS) continue;

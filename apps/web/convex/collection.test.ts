@@ -976,6 +976,150 @@ describe("usage events (NEO-787)", () => {
   });
 });
 
+// NEO-973 — a binder copy's photos stand in for a boxed copy of the same card
+// and condition that has none, so a change to that binder copy queues the card.
+describe("a copy that lends its photos queues the card when it changes (NEO-973)", () => {
+  async function lending(over: { boxedPhotos?: boolean; boxedCondition?: "Near Mint" | "Poor" } = {}) {
+    const { t, fx, me, them } = await setup();
+    const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box" })).containerId;
+    const binder = (await me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    const other = (await me.mutation(api.collectionContainers.create, { kind: "binder", name: "Dupes" })).containerId;
+    const add = async (homeId: Id<"collectionContainers">, condition: string) =>
+      (await me.mutation(api.collection.addLineItem, {
+        cardId: fx.gooden1,
+        details: { quantity: 1, homeId, condition } as never,
+      })).copyId;
+    const lender = await add(binder, "Near Mint");
+    const boxed = await add(box, over.boxedCondition ?? "Near Mint");
+    /** A live front on the line, as `copyPhotos` leaves it. */
+    const photograph = (copyId: Id<"collectionCopies">) =>
+      t.run(async (ctx) => {
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId: ME.subject,
+          copyId,
+          side: "front",
+          token: `token-${copyId}`,
+          contentType: "image/webp",
+          imageBytes: 100,
+          thumbBytes: 10,
+          status: "live",
+          since: Date.now(),
+        });
+        await ctx.db.patch(copyId, { hasPhotos: true });
+      });
+    await photograph(lender);
+    if (over.boxedPhotos) await photograph(boxed);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject,
+        platform: "ebay",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    /** The queued rows as [card, photo refresh], then emptied. */
+    const takeQueued = () =>
+      t.run(async (ctx) => {
+        const rows = await ctx.db.query("listingOutbox").collect();
+        for (const row of rows) await ctx.db.delete(row._id);
+        return rows.map((r) => [r.cardId, r.refreshPhotos ?? false]);
+      });
+    return { t, fx, me, them, box, binder, other, lender, boxed, takeQueued, queuedOnce: [[fx.gooden1, false]] };
+  }
+
+  test("removing it queues the card, and putting it back queues it again", async () => {
+    const w = await lending();
+    const { removed } = await w.me.mutation(api.collection.removeCopy, { copyId: w.lender });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+    await w.me.mutation(api.collection.restoreCopy, removed);
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+  });
+
+  test("removing it with a batch queues the card", async () => {
+    const w = await lending();
+    await w.me.mutation(api.collection.removeCopies, { copyIds: [w.lender] });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+  });
+
+  test("moving it between binders queues nothing", async () => {
+    const w = await lending();
+    await w.me.mutation(api.collection.moveCopy, { copyId: w.lender, toHomeId: w.other });
+    expect(await w.takeQueued()).toEqual([]);
+  });
+
+  test("changing its condition away from the boxed copy's, or back to it, queues the card", async () => {
+    const w = await lending();
+    const edit = (details: Record<string, unknown>) =>
+      w.me.mutation(api.collection.updateCopy, { copyId: w.lender, details: { quantity: 1, ...details } as never });
+    await edit({ condition: "Poor" });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+    await edit({ condition: "Near Mint" });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+    await edit({ condition: "Near Mint", notes: "no change to what it lends" });
+    expect(await w.takeQueued()).toEqual([]);
+  });
+
+  test("grading it, or taking the grade off, queues the card", async () => {
+    const w = await lending();
+    const edit = (details: Record<string, unknown>) =>
+      w.me.mutation(api.collection.updateCopy, { copyId: w.lender, details: { quantity: 1, ...details } as never });
+    await edit({ condition: "Near Mint", grading: { grader: "PSA", grade: "9" } });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+    await edit({ condition: "Near Mint" });
+    expect(await w.takeQueued()).toEqual(w.queuedOnce);
+  });
+
+  test("nothing is queued when the boxed copy has its own photo", async () => {
+    const w = await lending({ boxedPhotos: true });
+    await w.me.mutation(api.collection.updateCopy, { copyId: w.lender, details: { quantity: 1, condition: "Poor" } });
+    await w.me.mutation(api.collection.updateCopy, { copyId: w.lender, details: { quantity: 1, condition: "Near Mint" } });
+    const { removed } = await w.me.mutation(api.collection.removeCopy, { copyId: w.lender });
+    await w.me.mutation(api.collection.restoreCopy, removed);
+    expect(await w.takeQueued()).toEqual([]);
+  });
+
+  test("nothing is queued when the boxed copy is another condition, or the line has no photos", async () => {
+    const poor = await lending({ boxedCondition: "Poor" });
+    await poor.me.mutation(api.collection.removeCopy, { copyId: poor.lender });
+    expect(await poor.takeQueued()).toEqual([]);
+
+    const w = await lending();
+    const bare = await w.me.mutation(api.collection.addLineItem, {
+      cardId: w.fx.gooden1,
+      details: { quantity: 1, homeId: w.other, condition: "Near Mint", notes: "no photos" },
+    });
+    await w.takeQueued();
+    await w.me.mutation(api.collection.removeCopy, { copyId: bare.copyId });
+    expect(await w.takeQueued()).toEqual([]);
+  });
+
+  test("another collector's photographed copy never queues mine, and theirs never queues from my box", async () => {
+    const w = await lending({ boxedPhotos: true });
+    const theirs = await w.them.mutation(api.collection.addHave, { cardId: w.fx.gooden1 });
+    await w.t.run((ctx) => ctx.db.patch(theirs.copyId, { hasPhotos: true, condition: "Near Mint" }));
+    await w.takeQueued();
+    await w.them.mutation(api.collection.removeCopy, { copyId: theirs.copyId });
+    expect(await w.takeQueued()).toEqual([]);
+
+    // Their binder copy, my photoless boxed copy: still nothing, on their change.
+    const mine = await lending();
+    await mine.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: THEM.subject,
+        platform: "ebay",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+    });
+    const their = await mine.them.mutation(api.collection.addHave, { cardId: mine.fx.gooden1 });
+    await mine.t.run((ctx) => ctx.db.patch(their.copyId, { hasPhotos: true, condition: "Near Mint" }));
+    await mine.takeQueued();
+    await mine.them.mutation(api.collection.removeCopy, { copyId: their.copyId });
+    expect(await mine.takeQueued()).toEqual([]);
+  });
+});
+
 describe("listingLabel, what sets a copy apart (NEO-979)", () => {
   const addLabelled = async (s: Awaited<ReturnType<typeof setup>>, listingLabel: string | undefined) =>
     s.me.mutation(api.collection.addLineItem, {

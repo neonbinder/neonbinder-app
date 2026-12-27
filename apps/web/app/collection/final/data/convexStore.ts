@@ -73,6 +73,14 @@ import type {
 import { setLabel } from "@/convex/lib/catalogView";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isOptimisticId, OPTIMISTIC_ID_PREFIX } from "../lineKeys";
+import { useTakeDownHost } from "@/components/modules/TakeDownDialog";
+import {
+  isTakeDownDeclined,
+  TakeDownPartly,
+  writeWithTakeDown,
+  type TakeDownArgs,
+  type TakeDownPrompt,
+} from "@/lib/marketplace/take-down";
 import { variantWords } from "@/lib/collection/variant-words";
 import { assignStableChunks } from "@/lib/collection/stable-chunks";
 import { finishForVariant } from "./finish";
@@ -106,6 +114,7 @@ import {
   type SharingExtension,
   type BinderMemoryExtension,
   type ListingExtension,
+  type HeldCopyReason,
   type ChangeVersionExtension,
   type CopyVersions,
   type VersionSearch,
@@ -196,8 +205,12 @@ const ENTITY_LIMIT = 100;
 const CARDS_PER_CALL = 200;
 /** Line items one `collection.ownedCards` page asks for (the server reads at most 64). */
 const OWNED_LINES_PER_PAGE = 60;
-/** Copies `removeCopies` takes per call (the server's cap). */
-const REMOVE_BATCH = 200;
+/**
+ * Copies one `removeCopies` call is sent: the server's cap. The take-down check
+ * reads each card's listings, and a part of about 180 lines can run out of
+ * Convex's index ranges (NEO-973).
+ */
+const REMOVE_BATCH = 100;
 /** Card ids per `copiesOfMany` call (the server's cap). */
 const COPIES_OF_MANY = 50;
 /** Line items one `collectionOwnedSearch.ownedMatches` page reads (the server's cap). */
@@ -1677,6 +1690,16 @@ function optimisticIdFor(args: object, n = 0): RawCopy["_id"] {
   return id;
 }
 
+/** NEO-973 — the same write sent again (a take-down confirmed): the lines it draws keep their ids. */
+function drawsAs(from: object, to: object): void {
+  let ids = drawnIds.get(from);
+  if (!ids) {
+    ids = new Map();
+    drawnIds.set(from, ids);
+  }
+  drawnIds.set(to, ids);
+}
+
 /** The placeholder ids a write's optimistic update drew, by line. */
 function drawnBy(args: object): ReadonlyMap<number, RawCopy["_id"]> {
   return drawnIds.get(args) ?? new Map();
@@ -1697,12 +1720,12 @@ const landing = new Map<string, Promise<RawCopy["_id"] | null>>();
  * for each placeholder its optimistic update drew, the server's id for that
  * line (`realId`, from the write's answer and the line's place in it).
  */
-function landsAs<A extends object, R>(
-  send: (args: A) => Promise<R>,
+function landsAs<A extends object, R, E extends unknown[]>(
+  send: (args: A, ...rest: E) => Promise<R>,
   realId: (result: R, n: number, args: A) => RawCopy["_id"] | undefined,
-): (args: A) => Promise<R> {
-  return (args) => {
-    const call = send(args);
+): (args: A, ...rest: E) => Promise<R> {
+  return (args, ...rest) => {
+    const call = send(args, ...rest);
     for (const [n, id] of drawnBy(args)) {
       landing.set(
         id,
@@ -2335,7 +2358,7 @@ function createdId(result: unknown): string {
   return (result as { containerId: string }).containerId;
 }
 
-function useConvexActions(): CollectionActions {
+function useConvexActions(prompt: () => TakeDownPrompt): CollectionActions {
   // What each optimistic update needs beyond its args: the card's place
   // (adds) and the copy as the action saw it (everything else), recorded by
   // the action just before it calls the mutation.
@@ -2560,26 +2583,40 @@ function useConvexActions(): CollectionActions {
         applyBoxSteps(local, args.inverse, cards.current.get(args.inverse.cardId), (n) => optimisticIdFor(args, n)),
       ),
     };
+    // NEO-973 — a write the server may refuse because it would take a listing
+    // down: ask, then send it again with what was confirmed. Each write asks
+    // for itself, a batch's too: the server's words count only what it was sent.
+    const asks =
+      <A extends TakeDownArgs, R>(send: (args: A) => Promise<R>) =>
+      (args: A) =>
+        writeWithTakeDown(send, args, prompt(), (a, takeDown) => {
+          const next = { ...a, takeDown };
+          drawsAs(a, next);
+          return next;
+        });
     // The writes whose optimistic update can draw a line: each placeholder
     // learns its real id from the answer (`landedCopy`).
     return {
       ...drawing,
+      updateCopy: asks(drawing.updateCopy),
+      removeCopy: asks(drawing.removeCopy),
+      removeCopies: asks(drawing.removeCopies),
       addHave: landsAs(drawing.addHave, (r) => r.copyId),
       addHaves: landsAs(drawing.addHaves, (r, n, args) =>
         r[n]?.cardId === args.cardIds[n] ? r[n].copyId : r.find((x) => x.cardId === args.cardIds[n])?.copyId,
       ),
       addLineItem: landsAs(drawing.addLineItem, (r) => r.copyId),
-      restoreCopy: landsAs(drawing.restoreCopy, (r) => r.copyId),
+      restoreCopy: landsAs(asks(drawing.restoreCopy), (r) => r.copyId),
       // A split's drawn line is the part that moved: the line the server says the cards are now.
-      moveCopy: landsAs(drawing.moveCopy, (r) => r.copyId),
-      placeCopy: landsAs(drawing.placeCopy, (r) => r.copyId),
+      moveCopy: landsAs(asks(drawing.moveCopy), (r) => r.copyId),
+      placeCopy: landsAs(asks(drawing.placeCopy), (r) => r.copyId),
       // A raise draws at most one line; its undo step names the line the server wrote.
-      setBoxQuantity: landsAs(drawing.setBoxQuantity, (r) => {
+      setBoxQuantity: landsAs(asks(drawing.setBoxQuantity), (r) => {
         for (const step of r.inverse.steps) if (step.op !== "restore") return step.copyId;
         return undefined;
       }),
       // The redo is the undo's steps reversed: step n's line is named at the mirror place.
-      undoBoxQuantity: landsAs(drawing.undoBoxQuantity, (r, n) => {
+      undoBoxQuantity: landsAs(asks(drawing.undoBoxQuantity), (r, n) => {
         const step = r.inverse.steps[r.inverse.steps.length - 1 - n];
         return step && step.op !== "restore" ? step.copyId : undefined;
       }),
@@ -2602,6 +2639,7 @@ function useConvexActions(): CollectionActions {
     undoBoxQuantityBase,
     setSettingsBase,
     setBoxSortBase,
+    prompt,
   ]);
 
   return useMemo<CollectionActions>(() => {
@@ -2712,11 +2750,55 @@ function useConvexActions(): CollectionActions {
                 });
               }
             }
-            for (const part of chunk(inserted, REMOVE_BATCH)) {
-              await m.removeCopies({ copyIds: part.map((r) => r.copyId) });
-            }
-            for (const r of results) {
-              if (r.merged && r.previous) await m.updateCopy({ copyId: r.copyId, details: r.previous });
+            // NEO-973 — one action sent in parts: each part asks for itself,
+            // and a no stops there.
+            const removals: Awaited<ReturnType<typeof m.removeCopies>>[] = [];
+            const unstacks: { copyId: RawCopy["_id"]; was: Awaited<ReturnType<typeof m.updateCopy>> }[] = [];
+            let done = 0;
+            try {
+              for (const part of chunk(inserted, REMOVE_BATCH)) {
+                removals.push(await m.removeCopies({ copyIds: part.map((r) => r.copyId) }));
+                done += part.length;
+              }
+              for (const r of results) {
+                if (r.merged && r.previous) {
+                  unstacks.push({ copyId: r.copyId, was: await m.updateCopy({ copyId: r.copyId, details: r.previous }) });
+                  done += 1;
+                }
+              }
+            } catch (error) {
+              if (!isTakeDownDeclined(error) || done === 0) throw error;
+              const total = inserted.length + results.filter((r) => r.merged && r.previous).length;
+              // The Undo of what did come off. A no partway through it leaves
+              // only what is still out for the next press.
+              const out = [
+                ...removals.flatMap((r) => r.removed).map((removed) => () => m.restoreCopy(removed)),
+                ...unstacks.map(
+                  ({ copyId, was }) =>
+                    () =>
+                      m.updateCopy({ copyId, details: was.previous, undo: true }),
+                ),
+              ];
+              const taken = out.length;
+              const putBack = async (): Promise<void> => {
+                const before = out.length;
+                try {
+                  while (out.length > 0) {
+                    await out[0]();
+                    out.shift();
+                  }
+                } catch (refused) {
+                  if (!isTakeDownDeclined(refused) || out.length === before) throw refused;
+                  throw new TakeDownPartly(
+                    `Put back ${(taken - out.length).toLocaleString("en-US")} of ${taken.toLocaleString("en-US")} cards. The rest are still out of your collection.`,
+                    putBack,
+                  );
+                }
+              };
+              throw new TakeDownPartly(
+                `Took back ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} cards. The rest are still in your collection.`,
+                putBack,
+              );
             }
           },
         };
@@ -3242,7 +3324,7 @@ function takeResizedPhoto(file: File): Promise<ResizedPhoto> {
  * NEO-377 — copy photos: resize in the browser, upload both files straight
  * to R2 through signed URLs, then let Convex check and attach them.
  */
-function useConvexCopyPhotos(): CopyPhotosExtension {
+function useConvexCopyPhotos(prompt: () => TakeDownPrompt): CopyPhotosExtension {
   const startUpload = useAction(api.copyPhotos.startUpload);
   const finishUpload = useAction(api.copyPhotos.finishUpload);
   const remove = useMutation(api.copyPhotos.remove);
@@ -3324,14 +3406,15 @@ function useConvexCopyPhotos(): CopyPhotosExtension {
       },
       async removePhoto(drawn, side) {
         const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
-        await remove({ copyId: copy.id as RawCopy["_id"], side });
+        // NEO-973 — the last photo of a listed card: ask first.
+        await writeWithTakeDown(remove, { copyId: copy.id as RawCopy["_id"], side }, prompt());
       },
       async swapPhotos(drawn) {
         const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
         await swap({ copyId: copy.id as RawCopy["_id"] });
       },
     }),
-    [startUpload, finishUpload, remove, swap, submitSuggestion],
+    [startUpload, finishUpload, remove, swap, submitSuggestion, prompt],
   );
 }
 
@@ -3458,11 +3541,11 @@ function useCopyTitleFactsQuery(cardId: CardId | null): CardTitleFacts | null | 
   return useQuery(api.cardListedOn.titleFacts, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
-/** NEO-979 — the copy a shared title was held on (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
-function useSharedTitleCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined {
+/** NEO-979 — the copy a card was held on for one reason (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
+function useHeldCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs", reason: HeldCopyReason): CopyId | null | undefined {
   return useQuery(
     api.cardListedOn.sharedTitleCopy,
-    cardId ? { cardId: cardId as Id<"cardChecklist">, platform } : "skip",
+    cardId ? { cardId: cardId as Id<"cardChecklist">, platform, reason } : "skip",
   ) as CopyId | null | undefined;
 }
 
@@ -3582,7 +3665,7 @@ function useConvexListing(): ListingExtension {
       useCardListedOn: useCardListedOnQuery,
       useStickerCaption: useStickerCaptionQuery,
       useCopyTitleFacts: useCopyTitleFactsQuery,
-      useSharedTitleCopy: useSharedTitleCopyQuery,
+      useHeldCopy: useHeldCopyQuery,
       setStickerCaption: async (cardId, caption) => {
         try {
           await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });
@@ -3719,7 +3802,7 @@ function useCommonPriceGateQuery(
   return { needed: gate.commonPriceRequired && cents === null, price: cents === null ? null : cents / 100 };
 }
 
-function useConvexChangeVersion(): ChangeVersionExtension {
+function useConvexChangeVersion(prompt: () => TakeDownPrompt): ChangeVersionExtension {
   const changeVersion = useMutation(api.copyVersion.changeVersion);
   return useMemo(
     () => ({
@@ -3729,13 +3812,14 @@ function useConvexChangeVersion(): ChangeVersionExtension {
       useCommonPriceGate: useCommonPriceGateQuery,
       async change(copy: Copy, card: Card) {
         const line = isOptimisticId(copy.id) ? await landedCopy(copy) : copy;
-        return await changeVersion({
-          copyId: line.id as Id<"collectionCopies">,
-          cardId: card.id as Id<"cardChecklist">,
-        });
+        return await writeWithTakeDown(
+          changeVersion,
+          { copyId: line.id as Id<"collectionCopies">, cardId: card.id as Id<"cardChecklist"> },
+          prompt(),
+        );
       },
     }),
-    [changeVersion],
+    [changeVersion, prompt],
   );
 }
 
@@ -3745,7 +3829,9 @@ function useConvexChangeVersion(): ChangeVersionExtension {
 
 /** Mounts the Convex store. Inside the signed-in shell only (every read needs a collector). */
 export function ConvexCollectionProvider({ children }: { children: ReactNode }) {
-  const actions = useConvexActions();
+  // NEO-973 — the one place every card write asks "take it down?" from.
+  const takeDown = useTakeDownHost();
+  const actions = useConvexActions(takeDown.prompt);
   // Main, Unsorted, the Want List and Up for Trade exist for every collector
   // who has a shelf: make them once per mount (idempotent on the server). A refusal
   // here shows up again on the first real write, with its words.
@@ -3757,10 +3843,10 @@ export function ConvexCollectionProvider({ children }: { children: ReactNode }) 
     void Promise.resolve(ensureSystem({})).catch(() => undefined);
   }, [ensureSystem]);
   const sharing = useConvexSharing();
-  const photos = useConvexCopyPhotos();
+  const photos = useConvexCopyPhotos(takeDown.prompt);
   const binderMemory = useConvexBinderMemory();
   const listing = useConvexListing();
-  const changeVersion = useConvexChangeVersion();
+  const changeVersion = useConvexChangeVersion(takeDown.prompt);
   const value = useMemo<CollectionStoreValue>(
     () => ({
       kind: "convex",
@@ -3779,6 +3865,7 @@ export function ConvexCollectionProvider({ children }: { children: ReactNode }) 
     CollectionStoreContext.Provider,
     { value },
     createElement(CardImagesProvider, { useImages: photos.useCardImages, children }),
+    takeDown.dialog,
   );
 }
 

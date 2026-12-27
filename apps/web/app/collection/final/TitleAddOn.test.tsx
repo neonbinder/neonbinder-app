@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -8,7 +8,7 @@ import { cardsInSet, sets } from "../prototypes/_shared/data";
 import CardDetail, { type HeldBack } from "./CardDetail";
 import { DemoCollectionProvider, demoCard } from "./data/demoStore";
 import { CollectionStoreContext, SideProvider, useCollectionActions, useCopiesOf } from "./data/store";
-import type { Card, Side } from "./data/types";
+import type { Card, Copy, Side } from "./data/types";
 import { stubListing } from "./inventory/listing/stubListing";
 import { PageApiContext, type PageApi } from "./pageApi";
 import { initialCollectionState, UNSORTED_BOX_ID } from "./store";
@@ -57,15 +57,26 @@ const server: {
   printRun: number;
   addGate: Promise<void> | null;
   asked: string[];
-} = { namesOldest: false, namesGone: false, waiting: false, heldId: null, printRun: 1, addGate: null, asked: [] };
+  /** NEO-973: the reason each ask was for, the copy (by its place) the server names, and which notes' copies have a photo. */
+  reasons: string[];
+  namesNth: number | null;
+  pictured: string[];
+} = { namesOldest: false, namesGone: false, waiting: false, heldId: null, printRun: 1, addGate: null, asked: [], reasons: [], namesNth: null, pictured: [] };
+
+/** The store's copies of a card, those whose note is in `server.pictured` with a photo. */
+function usePictured(copies: readonly Copy[] | undefined) {
+  return useMemo(() => copies?.map((c) => (server.pictured.includes(c.notes) ? { ...c, hasPhotos: true } : c)), [copies]);
+}
 
 function WithTitleFacts({ children }: { children: ReactNode }) {
   const store = useContext(CollectionStoreContext)!;
+  const useCopiesOfPictured = (id: Parameters<typeof store.data.useCopiesOf>[0]) => usePictured(store.data.useCopiesOf(id));
   return (
     <CollectionStoreContext.Provider
       value={{
         ...store,
         capabilities: { ...store.capabilities, marketplaceListing: true },
+        data: { ...store.data, useCopiesOf: useCopiesOfPictured },
         actions: {
           ...store.actions,
           addLineItem: async (...args: Parameters<typeof store.actions.addLineItem>) => {
@@ -76,8 +87,11 @@ function WithTitleFacts({ children }: { children: ReactNode }) {
         },
         listing: stubListing({
           useCopyTitleFacts: (id) => (id ? FACTS : undefined),
-          useSharedTitleCopy: (id, platform) => {
-            if (id) server.asked.push(platform);
+          useHeldCopy: (id, platform, reason) => {
+            if (id) {
+              server.asked.push(platform);
+              server.reasons.push(reason);
+            }
             return id ? server.heldId : undefined;
           },
         }),
@@ -89,12 +103,20 @@ function WithTitleFacts({ children }: { children: ReactNode }) {
 }
 
 /** The server's answer, settled before the panel first draws. */
-function nameHeldCopy(oldestId: string) {
-  server.heldId = server.waiting ? undefined : server.namesOldest ? oldestId : server.namesGone ? "gone" : null;
+function nameHeldCopy(ids: readonly string[]) {
+  const nth = server.namesNth !== null ? ids[server.namesNth] : null;
+  server.heldId = server.waiting ? undefined : server.namesOldest ? ids[0] : server.namesGone ? "gone" : nth;
 }
 
 /** Draws the panel once the copies it is about are in the store. */
-type SeedOptions = { labels?: (string | undefined)[]; quantities?: number[]; binders?: number[] };
+type SeedOptions = {
+  labels?: (string | undefined)[];
+  quantities?: number[];
+  binders?: number[];
+  prices?: (number | undefined)[];
+  serials?: (string | undefined)[];
+  slabs?: number[];
+};
 
 function Seeded({ card, notes, held, options }: { card: Card; notes: string[]; held?: HeldBack; options: SeedOptions }) {
   const writes = useCollectionActions();
@@ -106,12 +128,12 @@ function Seeded({ card, notes, held, options }: { card: Card; notes: string[]; h
     void (async () => {
       for (const [i, note] of notes.entries()) {
         const home = options.binders?.includes(i) ? {} : { homeId: UNSORTED_BOX_ID };
-        await writes.addLineItem(card, { quantity: options.quantities?.[i] ?? 1, condition: "Near Mint", acquiredAt: "", notes: note, listingLabel: options.labels?.[i], ...home }, { keepsOwnLine: true });
+        await writes.addLineItem(card, { quantity: options.quantities?.[i] ?? 1, condition: "Near Mint", acquiredAt: "", notes: note, listingLabel: options.labels?.[i], minPrice: options.prices?.[i], serialNumber: options.serials?.[i], ...(options.slabs?.includes(i) ? { graded: { grader: "PSA", grade: "9" } } : {}), ...home }, { keepsOwnLine: true });
       }
     })();
   }, [card, notes, writes, options]);
   if ((copies?.length ?? 0) < notes.length) return null;
-  nameHeldCopy(copies![0].id);
+  nameHeldCopy(copies!.map((c) => c.id));
   return <CardDetail card={card} onCancelAdd={() => {}} held={held} />;
 }
 
@@ -143,6 +165,9 @@ beforeEach(() => {
   server.waiting = false;
   server.addGate = null;
   server.asked.length = 0;
+  server.reasons.length = 0;
+  server.namesNth = null;
+  server.pictured = [];
 });
 afterEach(cleanup);
 
@@ -320,5 +345,104 @@ describe("Title add-on", () => {
     expect(within(form).getByRole<HTMLInputElement>("textbox", { name: "Title add-on" }).value).toBe("FOX backdrop");
     expect(within(form).queryByText(TITLE_TAKEN)).toBeNull();
     await act(async () => answer());
+  });
+});
+
+/** NEO-973: two copies of one card held for a photo or a price must open the one that lacks it. */
+describe("a card held back for a photo or a price", () => {
+  const PHOTO = { platform: "ebay", reason: "noPhoto" } as const;
+  const PRICE = { platform: "ebay", reason: "noPrice" } as const;
+  const HAS_PHOTO = "the pictured one";
+  const BARE = "the bare one";
+  const THIRD = "a third one";
+
+  const openForm = async () => (await screen.findByRole("button", { name: "Save copy" })).closest("form")!;
+  const noteOf = (form: HTMLElement) => within(form).getByRole<HTMLTextAreaElement>("textbox", { name: "Notes" }).value;
+  /** The note of the copy opened for a photo, once the keyboard is on its "Add front". */
+  async function openedForPhoto() {
+    const form = await openForm();
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-copy-photo-add")).toBe("front"));
+    return noteOf(form);
+  }
+  async function openedForPrice() {
+    const form = await openForm();
+    await waitFor(() => expect(document.activeElement?.hasAttribute("data-copy-price")).toBe(true));
+    return noteOf(form);
+  }
+
+  it("opens the copy the server held for its photo, not the first copy in a box", async () => {
+    server.pictured = [HAS_PHOTO];
+    server.namesNth = 1;
+    show([HAS_PHOTO, BARE], PHOTO);
+    expect(await openedForPhoto()).toBe(BARE);
+    expect(server.reasons).toContain("noPhoto");
+  });
+
+  it("with none named (a shared listing), opens a copy that has no photo", async () => {
+    server.printRun = 100;
+    server.pictured = [HAS_PHOTO];
+    show([HAS_PHOTO, BARE], PHOTO);
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("with none named, takes an ordinary copy before one that lists by itself", async () => {
+    server.printRun = 50;
+    show([THIRD, BARE], PHOTO, "collection", [], { serials: ["1/50"] });
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("with none named, passes over a slab, which eBay never lists", async () => {
+    server.printRun = 100;
+    show([THIRD, BARE], PHOTO, "collection", [], { slabs: [0] });
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("opens the other copy without a photo when the named one has since been given one", async () => {
+    server.pictured = [HAS_PHOTO];
+    server.namesNth = 0;
+    show([HAS_PHOTO, BARE], PHOTO);
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("opens the named copy when it has a photo and no other lacks one (the photo could not be sent)", async () => {
+    server.pictured = [HAS_PHOTO, THIRD];
+    server.namesNth = 1;
+    show([HAS_PHOTO, THIRD], PHOTO);
+    expect(await openedForPhoto()).toBe(THIRD);
+  });
+
+  it("picks a copy without a photo when the named one is gone", async () => {
+    server.pictured = [HAS_PHOTO];
+    server.namesGone = true;
+    show([HAS_PHOTO, BARE], PHOTO);
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("picks a copy without a photo when the named one has moved to a binder", async () => {
+    server.pictured = [HAS_PHOTO];
+    server.namesNth = 2;
+    show([HAS_PHOTO, BARE, THIRD], PHOTO, "collection", [], { binders: [2] });
+    expect(await openedForPhoto()).toBe(BARE);
+  });
+
+  it("opens no form while the server has not said which copy it held", async () => {
+    server.waiting = true;
+    show([HAS_PHOTO, BARE], PHOTO);
+    await screen.findByText(/^Held back from eBay/);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("button", { name: "Save copy" })).toBeNull();
+  });
+
+  it("opens the copy the server held for its price, on Price", async () => {
+    server.namesNth = 1;
+    show([THIRD, BARE], PRICE);
+    expect(await openedForPrice()).toBe(BARE);
+    expect(server.reasons).toContain("noPrice");
+  });
+
+  it("with none named for a price, opens a copy with no price of its own", async () => {
+    server.printRun = 100;
+    show([THIRD, BARE], PRICE, "collection", [], { prices: [5, undefined] });
+    expect(await openedForPrice()).toBe(BARE);
   });
 });

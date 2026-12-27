@@ -128,12 +128,60 @@ describe("foldBscTargets (NEO-370)", () => {
     expect([...byCondition.values()].filter((id) => id !== null)).toEqual([good.copyId]);
   });
 
-  test("a zero-quantity or binder copy with photos never supplies them", () => {
+  test("a boxed photo wins over an older binder copy; a zero-quantity copy never supplies one", () => {
     const empty = copy({ creationTime: 0, quantity: 0, hasPhotos: true });
     const binder = copy({ creationTime: 1, homeIsBox: false, hasPhotos: true });
     const live = copy({ creationTime: 9_000_000_000, hasPhotos: true });
     const { targets } = foldBscTargets({ copies: [empty, binder, live], era: "modern", commonPriceCents: 40 });
     expect(targets[0].photoCopyId).toBe(live.copyId);
+  });
+
+  // NEO-973: the lender supplies the photos and nothing else.
+  test("boxed copies with no photo use a binder copy's; quantity, price, SKU and oldest copy stay the box's", () => {
+    const boxed = copy({ quantity: 2, minPriceCents: 500 });
+    const binder = copy({ boxN: 9, homeIsBox: false, hasPhotos: true, creationTime: 1, quantity: 7, minPriceCents: 9999 });
+    const without = foldBscTargets({ copies: [boxed], era: "modern", commonPriceCents: 40 });
+    const withLender = foldBscTargets({ copies: [boxed, binder], era: "modern", commonPriceCents: 40 });
+    expect(withLender.targets).toEqual([{ ...without.targets[0], photoCopyId: binder.copyId }]);
+    expect(withLender.targets[0]).toMatchObject({ quantity: 2, priceCents: 500, oldestCopyId: boxed.copyId });
+    expect(withLender.problems).toEqual(without.problems);
+  });
+
+  test("the lender needs the exact condition: modern folds Mint into near mint, but a Mint copy lends only to a boxed Mint one", () => {
+    const boxed = copy({ condition: "Near Mint" });
+    const mint = copy({ condition: "Mint", homeIsBox: false, hasPhotos: true });
+    const photoOf = (copies: Parameters<typeof foldBscTargets>[0]["copies"], era: "modern" | "vintage") =>
+      foldBscTargets({ copies, era, commonPriceCents: 40 }).targets.map((t) => t.photoCopyId);
+    expect(photoOf([boxed, mint], "modern")).toEqual([null]);
+    expect(photoOf([boxed, mint], "vintage")).toEqual([null]);
+    // Boxed Near Mint and boxed Mint share the modern group, so the Mint lender serves it.
+    expect(photoOf([boxed, copy({ condition: "Mint" }), mint], "modern")).toEqual([mint.copyId]);
+  });
+
+  test("another condition, a slab, a copy with no condition, another card and a private card don't lend", () => {
+    const boxed = copy();
+    for (const over of [
+      { condition: "Excellent" as const },
+      { graded: true },
+      { condition: undefined },
+      { cardN: 2 },
+      { card: { kind: "private" as const, id: privateCard(1) } },
+    ]) {
+      const { targets, problems } = foldBscTargets({
+        copies: [boxed, copy({ homeIsBox: false, hasPhotos: true, ...over })],
+        era: "modern",
+        commonPriceCents: 40,
+      });
+      expect(targets.map((t) => t.photoCopyId)).toEqual([null]);
+      expect(problems).toEqual([]);
+    }
+  });
+
+  test("two lenders: the oldest supplies them", () => {
+    const newer = copy({ homeIsBox: false, hasPhotos: true, creationTime: 9_000_000_000 });
+    const older = copy({ homeIsBox: false, hasPhotos: true, creationTime: 1_000 });
+    const { targets } = foldBscTargets({ copies: [copy(), newer, older], era: "modern", commonPriceCents: 40 });
+    expect(targets[0].photoCopyId).toBe(older.copyId);
   });
 
   test("two photo copies on one age day: the earlier created supplies them, then the lower id", () => {
@@ -463,12 +511,26 @@ describe("planBscSheet (NEO-370)", () => {
     expect(plan.problems).toEqual([
       { reason: "no_price", cardId: card(1), bscCardId: "bsc-1", bscCondition: "near_mint" },
     ]);
-    // The refused row stays as it is on BSC (not zeroed); card 2 is set at $1,500 and card 3 at 25¢.
-    expect(plan.puts).toHaveLength(2);
+    // Card 2 is set at $1,500, card 3 at 25¢, and card 1, which NB cannot list
+    // with no price, goes to 0 (NEO-973).
+    expect(plan.puts).toHaveLength(3);
     expect(plan.puts[0]).toMatchObject({ kind: "set", bscCardId: "bsc-2" });
     expect(plan.puts[0].row.price).toBe(1500);
     expect(plan.puts[1]).toMatchObject({ kind: "set", bscCardId: "bsc-3" });
     expect(plan.puts[1].row.price).toBe(0.25);
+    expect(plan.puts[2]).toMatchObject({ kind: "zero", bscCardId: "bsc-1", row: { availableQuantity: 0 } });
+    expect(plan.counts).toMatchObject({ listed: 2, toSet: 2, toZero: 1 });
+  });
+
+  test("a card with no price whose row is at 0 already, or whose id is shared, sends nothing (NEO-973)", () => {
+    const plan = planBscSheet({
+      sheetRows: [sheetRow("bsc-1", "1", "near_mint"), sheetRow("bsc-2", "2", "near_mint", { availableQuantity: 3 })],
+      conditionsRead: MODERN,
+      targets: [target({ cardN: 1, priceCents: null }), target({ cardN: 2, priceCents: null })],
+      cards: [nbCard(1, "1", "bsc-1"), nbCard(2, "2", "bsc-2"), nbCard(3, "3", "bsc-2")],
+    });
+    expect(plan.puts).toEqual([]);
+    expect(plan.problems.map((p) => p.reason).sort()).toEqual(["no_price", "shared_bsc_id"]);
   });
 
   test("a target whose BSC id is not on the sheet, or whose condition was not read", () => {

@@ -21,6 +21,7 @@ import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { keeperOfCardListing, stackedDetailOf } from "./distinctCopies";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
 
@@ -207,6 +208,8 @@ export interface MyslabsKeyLink {
   status: string;
   /** The distinct copy the slab belongs to, once NB has said so. */
   copyId: string | null;
+  /** The copy whose photos the slab was sent with, when NB knows. */
+  photoCopyId?: string | null;
 }
 
 /**
@@ -248,7 +251,13 @@ export function assignMyslabsKeys(input: {
       ownerCopyId: link.copyId,
       out: isOut(link),
       hasShared: shared !== undefined,
-      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
+      // A photo of their own, or (NEO-973) a slab that shows none of the distinct copies:
+      // one sent with a borrowed photo is the ordinary copies' still.
+      sharedHasPhotos:
+        shared !== undefined &&
+        shared.photoCopyId !== null &&
+        (copyById.get(shared.photoCopyId)?.homeIsBox !== false ||
+          (link.photoCopyId != null && !own.some((t) => t.copy?.copyId === link.photoCopyId))),
       distinct: own.filter((t) => !isOut(input.linkOf(t.sku))).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
     });
     if (shared && keeper.sharedMoves) rekey(shared, `${cardKey}-S`);
@@ -258,11 +267,10 @@ export function assignMyslabsKeys(input: {
 }
 
 /**
- * Why a target is not listed yet. NB's own: the target still exists, so a LIVE
- * listing is left as it is (production's rule: a hold is "NB can't say", never
- * zero). `noPrice` and `belowMinimum` are NB's own decisions not to list a
- * card (MySlabs never takes the common price): neither is reported card by
- * card, and `belowMinimum` is counted.
+ * Why a target is not listed. NB's own: NB cannot list the card at all, so the
+ * drain withdraws a live slab of it (NEO-973). `noPrice` and `belowMinimum`
+ * are NB's own decisions not to list a card (MySlabs never takes the common
+ * price): neither is reported card by card, and `belowMinimum` is counted.
  */
 export type MyslabsTargetHold = "noPrice" | "belowMinimum" | "noPhoto";
 
@@ -279,7 +287,11 @@ export interface MyslabsTarget {
    * takes the common price (Jason, Q1). Null = none (held `noPrice`, never reported).
    */
   priceCents: number | null;
-  /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they are the listing's. With
+   * none, a raw target takes the oldest lender's (`listingPhotoLender`,
+   * NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
   /** NEO-979: the one distinct copy this slab is for, and what its title adds. Absent on a shared one. */
   copy?: { copyId: Id<"collectionCopies">; serialNumber?: string; listingLabel?: string };
@@ -311,9 +323,9 @@ export interface MyslabsHold {
   reason: MyslabsHoldReason;
   /** NB-written. */
   detail?: string;
-  /** The key held back, when one is known (a held listing keeps its live state). */
+  /** The key held back, when one is known. */
   listingKey?: string;
-  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  /** NEO-979: the distinct copy a `sharedTitle` or (NEO-973) `noPhoto` hold is about. */
   copyId?: Id<"collectionCopies">;
 }
 
@@ -323,8 +335,11 @@ export interface MyslabsHold {
  * grader, grade, cert). A group is held back when it has no price of its own
  * (`noPrice`; a slab never takes the common price), a price under the owner's
  * minimum (`belowMinimum`, counted once per card), or no photo (`noPhoto`).
- * Held targets come back too (`targets`), so the drain leaves a live listing
- * alone rather than read a hold as zero; `ready` is what may be sent. A
+ * NEO-973: a raw group with none borrows from a raw copy of the card outside
+ * the listed boxes in the exact condition of one of its boxed copies; a slab
+ * never borrows, nor does a distinct copy (NEO-979), whose key is its own.
+ * Held targets come back too (`targets`), so the drain can tell them from a
+ * count at zero (a held `posting` slab waits); `ready` is what may be sent. A
  * `noPrice` target produces no entry in `holds`: it is NB's decision not to
  * list a common, never reported card by card (NEO-803, NEO-762).
  */
@@ -346,8 +361,20 @@ export function foldMyslabsTargets(input: {
     string,
     { cardId: Id<"cardChecklist">; listingKey: string; target: MyslabsListingTarget; sku: string; copies: MyslabsListingCopy[] }
   >();
+  // NEO-973: raw copies outside the listed boxes, by the same key: photos only.
+  // A raw key never equals a graded one, so no slab finds a lender.
+  const lenders = new Map<string, MyslabsListingCopy[]>();
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue;
+    if (!copy.homeIsBox) {
+      if (!canLendPhoto(copy)) continue;
+      const lentKey = myslabsListingKey({ kind: "raw", condition: myslabsConditionOf(copy.condition) });
+      if (lentKey === null) continue;
+      const key = `${copy.cardId}|${lentKey}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     let target: MyslabsListingTarget;
     if (copy.graded) {
@@ -399,7 +426,7 @@ export function foldMyslabsTargets(input: {
       const p = c.minPriceCents ?? null;
       if (p !== null && (price === null || p > price)) price = p;
     }
-    const photoCopyId = sorted.find((c) => c.hasPhotos)?.copyId ?? null;
+    const photoCopyId = pickPhotoCopy(sorted, lenders.get(`${cardId}|${listingKey}`));
     const t: MyslabsTarget = { cardId, listingKey, target, sku, count, priceCents: price, photoCopyId };
     if (sorted[0].distinct) {
       const { copyId, serialNumber, listingLabel } = sorted[0];
@@ -411,15 +438,15 @@ export function foldMyslabsTargets(input: {
     }
     if (price === null) {
       // NB's own decision not to list a common (MySlabs never takes the common
-      // price): the target is held, so a live listing stays, and nothing is
-      // reported card by card (NEO-762, NEO-803).
+      // price): the target is held, so the drain takes a live slab down
+      // (NEO-973), and nothing is reported card by card (NEO-762, NEO-803).
       t.held = "noPrice";
     } else if (price < input.minimumCents) {
       t.held = "belowMinimum";
       belowCards.add(cardId);
     } else if (photoCopyId === null) {
       t.held = "noPhoto";
-      hold({ cardId, reason: "noPhoto", listingKey });
+      hold({ cardId, reason: "noPhoto", listingKey, copyId: t.copy?.copyId });
     }
     // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped. Said only
     // of a slab that would otherwise go up (NEO-762: NB's own decisions not to list are never per card).

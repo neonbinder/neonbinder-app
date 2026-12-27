@@ -1,3 +1,4 @@
+import { TakeDownDeclined } from "@/lib/marketplace/take-down";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -1655,3 +1656,42 @@ describe("the Saved mark (NEO-844)", () => {
   });
 });
 
+
+describe("NEO-973 — a no at the take-down warning", () => {
+  const no = async () => {
+    throw new TakeDownDeclined();
+  };
+
+  it("puts the number back and says nothing", async () => {
+    const rig = setup(undefined, { write: no });
+    type(field(), "0");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity).toHaveBeenCalledTimes(1);
+    expect(field().value).toBe("2");
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText("Saving")).toBeNull();
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(screen.queryByText(/Didn't save/)).toBeNull();
+    expect(rig.api.notify).not.toHaveBeenCalled();
+    // The next count writes as ever.
+    type(field(), "1");
+    fireEvent.blur(field());
+    await flush();
+    expect(rig.setBoxQuantity).toHaveBeenCalledTimes(2);
+  });
+
+  it("the warning taking the keyboard is not leaving the field: nothing half-typed is written", async () => {
+    const rig = setup();
+    const warning = document.createElement("div");
+    warning.setAttribute("data-take-down", "");
+    const cancel = warning.appendChild(document.createElement("button"));
+    document.body.appendChild(warning);
+    type(field(), "1");
+    fireEvent.blur(field(), { relatedTarget: cancel });
+    await flush();
+    expect(rig.setBoxQuantity).not.toHaveBeenCalled();
+    expect(field().value).toBe("1");
+    warning.remove();
+  });
+});

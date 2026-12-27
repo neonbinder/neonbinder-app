@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 23, 2026").getAttribute("datetime")).toBe("2026-12-23");
+    expect(screen.getByText("December 25, 2026").getAttribute("datetime")).toBe("2026-12-25");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -74,6 +74,22 @@ describe("PrivacyPage", () => {
     expect(text).toContain("checks its version with Anthropic's Claude.");
     // Stock photos from scans are a later release: nothing is promised here.
     expect(screen.queryByText(/stock (photo|image)/i)).toBeNull();
+  });
+
+  it("says a sold or removed copy's photos can go on another copy, and what removing one there leaves (NEO-973)", () => {
+    renderPrivacy();
+    const collect = within(screen.getByRole("region", { name: "What we collect" }));
+    const text = collect.getByText(/its photos can also go on another copy/).textContent!.replace(/\s+/g, " ");
+    expect(text).toContain(
+      "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if there's no other photo NeonBinder can use for it.",
+    );
+    expect(text).toContain(
+      "These photos, scanned or added yourself, can go on your marketplace listings for that card, including when another copy of it in the same condition is the one for sale.",
+    );
+    const sold = collect.getByText(/its photos stay with the sale/).textContent!.replace(/\s+/g, " ");
+    expect(sold).toContain(
+      "If that photo also moved to another copy, removing it there leaves the one kept with the sale.",
+    );
   });
 
   it("covers eBay and lets the visitor jump to each section", () => {

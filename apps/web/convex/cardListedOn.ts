@@ -35,9 +35,9 @@ import {
   pushesCounts,
   type ListingPlatform,
 } from "./listingOutbox";
-import { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL } from "./listingDrain";
+import { bscSyncFactsOf } from "./lib/bscSyncFacts";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
-import { eraOfVariant } from "./listingSales";
+import { eraOfVariant } from "./lib/eraOfVariant";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
 import { stackedCopiesOf } from "../lib/collection/sync-report";
@@ -156,20 +156,7 @@ export const forCard = query({
           syncing: bscSyncing,
           pushableConditions: pushable.size,
           outboxPending: await outboxPending(ctx, ownerId, "bsc", args.cardId),
-          sync: record
-            ? {
-                lastSuccessAt: record.lastSuccessAt,
-                status: record.status,
-                problems: record.problems.map((p) => ({
-                  ...(p.cardId !== undefined ? { cardId: p.cardId } : {}),
-                  ...(p.platformCardId !== undefined ? { platformCardId: p.platformCardId } : {}),
-                  reason: p.reason,
-                  photoRefreshGaveUp: p.reason === "rejected" && p.detail === PHOTO_REFRESH_GAVE_UP_DETAIL,
-                  duplicateSheetRow: p.reason === "rejected" && p.detail === DUPLICATE_SHEET_ROW_DETAIL,
-                })),
-                problemsTotal: record.problemsTotal,
-              }
-            : null,
+          sync: record ? bscSyncFactsOf(record) : null,
         });
       }
     }
@@ -208,12 +195,17 @@ export const titleFacts = query({
 });
 
 /**
- * NEO-979 — the copy the last sync held as `sharedTitle` on this card, so the
- * panel opens that copy's form. From the caller's own sync record; null when
- * it names none.
+ * NEO-979 — the copy the last sync held on this card for `reason`, so the panel
+ * opens that copy's form: a shared title (the default), or (NEO-973) a missing
+ * photo or price. From the caller's own sync record; null when it names none,
+ * as for a listing that stands for several copies.
  */
 export const sharedTitleCopy = query({
-  args: { cardId: v.id("cardChecklist"), platform: v.union(v.literal("ebay"), v.literal("myslabs")) },
+  args: {
+    cardId: v.id("cardChecklist"),
+    platform: v.union(v.literal("ebay"), v.literal("myslabs")),
+    reason: v.optional(v.union(v.literal("sharedTitle"), v.literal("noPhoto"), v.literal("noPrice"))),
+  },
   returns: v.union(v.id("collectionCopies"), v.null()),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -225,10 +217,10 @@ export const sharedTitleCopy = query({
         q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", args.platform),
       )
       .unique();
+    const reason = args.reason ?? "sharedTitle";
     // A stacked pair (its `detail`) needs splitting, not words: not the copy to open.
     const held = record?.problems.find(
-      (p) =>
-        p.reason === "sharedTitle" && p.cardId === args.cardId && p.copyId !== undefined && !stackedCopiesOf(p.detail),
+      (p) => p.reason === reason && p.cardId === args.cardId && p.copyId !== undefined && !stackedCopiesOf(p.detail),
     );
     return held?.copyId ?? null;
   },

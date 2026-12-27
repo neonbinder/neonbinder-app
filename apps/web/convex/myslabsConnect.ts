@@ -30,6 +30,8 @@ import { requireSignedIn } from "./auth";
 import { isPlatformPaused } from "./marketplacePause";
 import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } from "./listingOutbox";
 import { platformSettings } from "./listingSync";
+import { refuseMinimumTakeDown } from "./listingTakeDown";
+import { takeDownArg } from "./lib/takeDownArg";
 import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
 import { myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
 import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
@@ -173,13 +175,23 @@ export const connectionState = query({
  * Re-queues. Unchanged: nothing written, nothing queued.
  */
 export const setMinimum = mutation({
-  args: { cents: v.number() },
+  args: {
+    cents: v.number(),
+    /**
+     * NEO-973: `myslabs` once the collector has confirmed that live listings
+     * under the new minimum come down; else raising it over any is refused,
+     * `LISTING_COMES_DOWN` (`listingTakeDown.refuseMinimumTakeDown`).
+     */
+    takeDown: takeDownArg,
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     if (!isValidMyslabsCents(args.cents)) throw new ConvexError(MYSLABS_MINIMUM_REFUSED);
     const row = await settingsOf(ctx, ownerId);
-    if (myslabsSettingsOf(row).minimumCents === args.cents) return null;
+    const current = myslabsSettingsOf(row).minimumCents;
+    if (current === args.cents) return null;
+    await refuseMinimumTakeDown(ctx, ownerId, current, args.cents, args.takeDown);
     await patchSettings(ctx, ownerId, { minimumCents: args.cents });
     await settingsChanged(ctx, ownerId);
     return null;

@@ -1,3 +1,4 @@
+import { TakeDownDeclined } from "@/lib/marketplace/take-down";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -1367,6 +1368,37 @@ describe("the card drawer on the real collection", () => {
       expect(photos.addPhoto.mock.calls.map((c) => (c[2] as File).name)).toEqual(["front.jpg", "back.jpg"]);
       expect(drawer.isConnected).toBe(true);
     });
+  });
+
+  it("NEO-973: a no at the take-down warning leaves the Edit form open with what was typed, and says nothing", async () => {
+    const { actions } = renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`);
+    actions.updateCopy.mockRejectedValue(new TakeDownDeclined());
+    actions.removeCopy.mockRejectedValue(new TakeDownDeclined());
+    fireEvent.click(screen.getByRole("button", { name: "Details for #1 Shohei Ohtani" }));
+    const drawer = screen.getByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Edit #1 Shohei Ohtani, Raw" }));
+    const form = within(drawer).getByRole("button", { name: "Save copy" }).closest("form")!;
+    const notes = within(form).getAllByRole("textbox").at(-1) as HTMLInputElement;
+    fireEvent.change(notes, { target: { value: "From the card show" } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Save copy" }));
+    });
+    expect(actions.updateCopy).toHaveBeenCalledTimes(1);
+    expect(within(drawer).getByRole("button", { name: "Save copy" })).toBeTruthy();
+    expect(notes.isConnected).toBe(true);
+    expect(notes.value).toBe("From the card show");
+    const spoken = () =>
+      [...screen.queryAllByRole("status"), ...screen.queryAllByRole("alert")].map((s) => s.textContent).join(" ");
+    expect(spoken()).not.toMatch(/Saved #1|Nothing changed|didn't/);
+    expect(within(drawer).queryByRole("button", { name: "Undo" })).toBeNull();
+
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    await act(async () => {
+      fireEvent.click(within(drawer).getByRole("button", { name: "Remove #1 Shohei Ohtani, Raw" }));
+    });
+    expect(actions.removeCopy).toHaveBeenCalledTimes(1);
+    expect(spoken()).not.toMatch(/Removed #1|Nothing changed|didn't/);
+    expect(within(drawer).queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   it("edits and removes a copy, each with Undo", async () => {

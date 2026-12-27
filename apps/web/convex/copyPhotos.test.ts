@@ -13,7 +13,13 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { MAX_LINES_PER_CARD } from "./collection";
-import { MAX_COPY_PHOTO_BYTES, MAX_COPY_PHOTO_UPLOADS_PER_HOUR, PHOTO_HOLD_MS, copyPhotoObjectKey } from "./copyPhotos";
+import {
+  MAX_COPY_PHOTO_BYTES,
+  MAX_COPY_PHOTO_UPLOADS_PER_HOUR,
+  PHOTO_HOLD_MS,
+  cardsALenderReaches,
+  copyPhotoObjectKey,
+} from "./copyPhotos";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { priceEveryVariant } from "../lib/testing/common-prices";
@@ -716,7 +722,7 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
       photographedFirst: true,
       change: async (s: S, copyId: Id<"collectionCopies">) => {
         await s.me.mutation(api.copyPhotos.swap, { copyId });
-        expect((await photoRows(s))[0].side).toBe("back");
+        expect((await photoRows(s)).find((photo) => photo.copyId === copyId)?.side).toBe("back");
       },
     },
   ];
@@ -761,6 +767,81 @@ describe("NEO-432: a photo change queues the card only when the copy's home list
     expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.ownerId === ME.subject)).toBe(true);
     // NEO-481: a photo change asks the drains to send the photo again, over a seller photo too.
     expect(rows.every((r) => r.refreshPhotos === true)).toBe(true);
+  });
+
+  // NEO-973: a binder photo that a boxed copy with no photo can use does reach a listing.
+  describe("NEO-973: a copy outside the listed boxes lends its photos to a boxed copy with none", () => {
+    /** A copy outside the listed boxes (the lender) beside a boxed copy of the same card. */
+    async function lenderAndBoxed(
+      s: S,
+      photographedFirst: boolean,
+      boxed: { photographed?: boolean; condition?: string } = {},
+      lenderHome: "binder" | "in-person box" = "binder",
+    ): Promise<Id<"collectionCopies">> {
+      const home = await makeHome(s, lenderHome);
+      const box = await makeHome(s, "listed box");
+      const lender = await addCopy(s, { homeId: home, condition: "Near Mint" });
+      const boxedCopy = await addCopy(s, { homeId: box, condition: boxed.condition ?? "Near Mint" });
+      if (boxed.photographed) await photograph(s, boxedCopy, "front");
+      if (photographedFirst) await photograph(s, lender, "front");
+      await listEverywhere(s);
+      expect(await outboxRows(s)).toEqual([]);
+      return lender;
+    }
+
+    describe.each(["binder", "in-person box"] as const)("the lender is in the %s", (lenderHome) => {
+      test.each(CHANGES)("$name queues the card when the boxed copy has no photo", async ({ photographedFirst, change }) => {
+        const s = await setup();
+        const lender = await lenderAndBoxed(s, photographedFirst, {}, lenderHome);
+        await change(s, lender);
+        const rows = await outboxRows(s);
+        expect(rows.map((r) => r.platform).sort()).toEqual(["bsc", "ebay"]);
+        // No refresh: a lender's photo never replaces a seller photo on BSC.
+        expect(rows.every((r) => r.cardId === s.fx.gooden1 && r.refreshPhotos === undefined)).toBe(true);
+      });
+    });
+
+    test.each(CHANGES)("$name queues nothing when the boxed copy has its own photo", async ({ photographedFirst, change }) => {
+      const s = await setup();
+      const lender = await lenderAndBoxed(s, photographedFirst, { photographed: true });
+      await change(s, lender);
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test.each(CHANGES)("$name queues nothing when the boxed copy is another condition", async ({ photographedFirst, change }) => {
+      const s = await setup();
+      const lender = await lenderAndBoxed(s, photographedFirst, { condition: "Poor" });
+      await change(s, lender);
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test("another collector's boxed copy never counts", async () => {
+      const s = await setup();
+      const binder = await makeHome(s, "binder");
+      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      await priceEveryVariant(s.t, THEM.subject);
+      const { containerId: theirBox } = await s.them.mutation(api.collectionContainers.create, {
+        kind: "box",
+        name: "Their box",
+      });
+      await s.them.mutation(api.collection.addLineItem, {
+        cardId: s.fx.gooden1,
+        details: { quantity: 1, condition: "Near Mint", homeId: theirBox },
+      });
+      await listEverywhere(s);
+      await photograph(s, lender, "front");
+      expect(await outboxRows(s)).toEqual([]);
+    });
+
+    test("an owner who lists nowhere queues nothing", async () => {
+      const s = await setup();
+      const binder = await makeHome(s, "binder");
+      const box = await makeHome(s, "listed box");
+      const lender = await addCopy(s, { homeId: binder, condition: "Near Mint" });
+      await addCopy(s, { homeId: box, condition: "Near Mint" });
+      await photograph(s, lender, "front");
+      expect(await outboxRows(s)).toEqual([]);
+    });
   });
 
   test("a copy pointing at another collector's listed box queues nothing", async () => {
@@ -894,6 +975,26 @@ describe("two retry URLs and parallel checks (NEO-466)", () => {
   });
 });
 
+
+describe("NEO-973: lending photos to a listing", () => {
+  test("lenders that are all private cards read nothing: a private card never lists", async () => {
+    const s = await setup();
+    const { privateCardId } = await s.me.mutation(api.collectionRequests.requestCard, {
+      setId: s.fx.setId,
+      variantId: s.fx.baseId,
+      cardNumber: "7",
+      player: "Mike Piazza",
+    });
+    const reads = await s.t.run(async (ctx) => {
+      const query = vi.fn();
+      const get = vi.fn();
+      const db = { normalizeId: ctx.db.normalizeId.bind(ctx.db), query, get } as unknown as typeof ctx.db;
+      expect(await cardsALenderReaches({ db }, ME.subject, [{ cardId: privateCardId, condition: "Near Mint" }])).toEqual([]);
+      return query.mock.calls.length + get.mock.calls.length;
+    });
+    expect(reads).toBe(0);
+  });
+});
 
 describe("NEO-381: cardPhotos falls back to the card's stock photo", () => {
   /** A stock photo row on a catalog card, written straight in. */

@@ -29,6 +29,12 @@ export const SHARED_TITLE_TILE = "Another copy of this card already lists under 
 const heldNotice = (platform: string) =>
   `Held back from ${platform}: another copy of this card already lists under this title. Add a few words to your copy below and it goes up next sync.`;
 
+export const NO_PHOTO_TILE = "eBay listings need a photo. Add one to a copy of this card and it goes up.";
+const NO_PHOTO_NOTICE = "Held back from eBay: listings there need a photo. Add one to your copy below and it goes up next sync.";
+/** NEO-973: what "Take this off eBay?" says when the one photo a live listing has is removed. */
+export const LAST_PHOTO_WARNING =
+  "eBay listings need a photo, and this leaves none. The listing comes down on the next sync. If it goes back up, eBay gives it a new item number and no watchers.";
+
 /** Two of the seed's hand-made front photos, committed for the intake specs (about 1000 px wide). */
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake");
 export const PHOTO_A = path.join(FIXTURES, "03-bowe-front.jpg");
@@ -75,6 +81,34 @@ export function cardPanel(page: Page, setLabel: string, short: string) {
   };
 }
 export type CardPanel = ReturnType<typeof cardPanel>;
+
+/** The photo box of a copy's Edit form. `said` is its status line: "" once nothing is being saved. */
+export function photoBox(form: Locator) {
+  const box = form.getByRole("region", { name: /^Photos of / });
+  return {
+    front: box.getByRole("button", { name: /^Open front of Raw, / }),
+    noFront: box.getByText("No front photo yet"),
+    noBack: box.getByText("No back photo yet"),
+    addFront: box.getByRole("button", { name: "Add front", exact: true }),
+    removeFront: box.getByRole("button", { name: "Remove front", exact: true, disabled: false }),
+    file: box.getByLabel("Front photo file", { exact: true }),
+    said: box.getByRole("status"),
+  };
+}
+
+/**
+ * With the card's panel open on its two lines, one copy's Edit form: `line` is what tells its Edit button
+ * apart ("Raw, Excellent", or that with its add-on after it).
+ * Contract: EXIT the form is open on the copy with that note, and a front photo is the only photo it has.
+ */
+export async function editPicturedCopy(panel: CardPanel, line: string, copy: CopyInput): Promise<void> {
+  await expect(panel.lines(2)).toBeVisible();
+  await panel.yourCopies.getByRole("button", { name: `Edit ${panel.short}, ${line}`, exact: true }).click();
+  await expect(panel.editForm.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue(copy.note);
+  const photos = photoBox(panel.editForm);
+  await expect(photos.front).toBeVisible();
+  await expect(photos.noBack).toBeAttached();
+}
 
 /** The one card on the open checklist, as its quantity field names it ("Quantity of <card>"). */
 export async function onlyCard(boxList: Locator): Promise<string> {
@@ -191,11 +225,12 @@ export async function addSecondCopy(
   await panel.close();
 }
 
-/** The set on the dashboard's Sync status for one marketplace, and its tile for a copy held on a shared title. */
+/** The set on the dashboard's Sync status for one marketplace, and its tiles for a copy held on a shared title or (eBay) for a photo. */
 export function sharedTitleOnDashboard(page: Page, set: string, platform: string) {
   const region = page.getByRole("region", { name: "Sync status", exact: true });
   const article = region.getByRole("article", { name: new RegExp(`\\b${escapeRe(set)}\\b.* on ${platform}$`) });
-  return { region, article, tile: article.getByRole("link").filter({ hasText: SHARED_TITLE_TILE }) };
+  const links = article.getByRole("link");
+  return { region, article, tile: links.filter({ hasText: SHARED_TITLE_TILE }), noPhotoTile: links.filter({ hasText: NO_PHOTO_TILE }) };
 }
 
 /**
@@ -227,6 +262,29 @@ export async function openHeldCopy(
   await expect(addOn.preview(sharedTitle)).toBeVisible();
   // The visible line describes the field; the same words are also in its live region.
   await expect(addOn.field).toHaveAccessibleDescription(new RegExp(escapeRe(TITLE_TAKEN)));
+}
+
+/**
+ * NEO-973: the dashboard's tile for a copy eBay holds for a photo, opened: the panel with the reason, the
+ * Edit form on `held` and the keyboard on "Add front". The sync names the copy it held, so pass the SECOND
+ * copy: a panel that opened the card's first copy in a box would show a copy that already has its photo.
+ * Contract: EXIT that form is open over the dashboard.
+ */
+export async function openCopyHeldForPhoto(page: Page, panel: CardPanel, held: CopyInput, set: string): Promise<void> {
+  await page.goto("/dashboard");
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+  const { noPhotoTile } = sharedTitleOnDashboard(page, set, "eBay");
+  await expect(noPhotoTile).toHaveCount(1);
+  await noPhotoTile.click();
+  await expect(panel.drawer).toBeVisible();
+  await expect(page).toHaveURL(/[?&]held=ebay\.noPhoto(&|$)/);
+  await expect(panel.drawer.getByText(NO_PHOTO_NOTICE, { exact: true })).toBeVisible();
+  await expect(panel.lines(2)).toBeVisible();
+  await expect(panel.editForm.getByRole("textbox", { name: "Notes", exact: true }), "the copy with no photo is the one to fix").toHaveValue(held.note);
+  const photos = photoBox(panel.editForm);
+  await expect(photos.noFront).toBeAttached();
+  await expect(photos.front).toHaveCount(0);
+  await expect(photos.addFront).toBeFocused();
 }
 
 /**

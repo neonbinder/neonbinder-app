@@ -357,3 +357,4 @@
 - [Parallel build starts behind the walk](patterns_parallel_build_starts_behind_the_walk.md) — NEO-933 count: hold build 1, assert the rise on parallel 2
 - [Wide-pick Add cards](patterns_wide_pick_add_cards_specs.md) — NEO-939 recorded answers, name-order upload, link the player, second-tab read-back, plants
 - [NEO-941 checklist pieces](patterns_neo941_checklist_pieces_spec_and_plants.md) — refusal texts, set_setup counts; --expect from the first assertion a plant reaches
+- [Take-down warning specs](patterns_take_down_warning_specs.md) — NEO-973 settle a No before a reload; silent-save plant; stale Vite plant; in-person sale; "No league" target card, binder copy by Take off sale; BSC borrowed photo by "1 updated"

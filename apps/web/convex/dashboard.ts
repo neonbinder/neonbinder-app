@@ -67,7 +67,7 @@ import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
 import { MAX_PICK_FROM } from "./lib/pickLines";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
-import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, isRetiredHold, liveHoldsOf, storedProblems } from "../lib/collection/sync-report";
+import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, liveHoldsOf, oncePerCard, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator, salePlatformValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
 import { MAX_SORTED_LINES, type StoredRule } from "../lib/collection/binder-rule";
@@ -1450,6 +1450,8 @@ export const syncAlerts = query({
       record: Doc<"marketplaceListingSyncs">;
       failed: boolean;
       heldBack: number;
+      /** The record's live problems, each held-back card once (`oncePerCard`). */
+      problems: Doc<"marketplaceListingSyncs">["problems"];
       /** A failed run, or a card only our crew can fix (NEO-759: these come first). */
       error: boolean;
     }> = [];
@@ -1474,9 +1476,10 @@ export const syncAlerts = query({
         // only those no longer appears.
         // NEO-803: a MySlabs `noPrice` stored by an older run is not counted either.
         const live = liveHoldsOf(record.platform, record.problems, outcome.heldBack);
-        const heldBack = heldBackOf(live.total, live.problems);
+        const once = oncePerCard(live.problems, live.total);
+        const heldBack = heldBackOf(once.total, once.problems);
         const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
-        if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, error });
+        if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, problems: once.problems, error });
       }
     }
     // NEO-759: sets with an error (a failed run, or a card only our crew can fix) first, then sets holding
@@ -1486,7 +1489,7 @@ export const syncAlerts = query({
     // The set named with its brand, as the cards' listing titles under it name it (NEO-464).
     const labels = new ListingLabels(ctx, { brand: true });
     const sets = [];
-    for (const { record, failed, heldBack } of found.slice(0, SYNC_ALERTS_SHOWN)) {
+    for (const { record, failed, heldBack, problems } of found.slice(0, SYNC_ALERTS_SHOWN)) {
       sets.push({
         platform: record.platform,
         variantId: record.variantId,
@@ -1497,9 +1500,7 @@ export const syncAlerts = query({
         heldBack,
         // NEO-759: informational holds are left out, and cards only our crew can fix are named first.
         cards: storedProblems(
-          record.problems.filter(
-            (p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason) && !isRetiredHold(record.platform, p.reason),
-          ),
+          problems.filter((p) => p.cardId !== undefined && !isInformationalSyncReason(p.reason)),
           SYNC_CARDS_NAMED,
         ).flatMap((p) =>
           p.cardId === undefined

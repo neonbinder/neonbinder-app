@@ -2472,7 +2472,12 @@ describe("syncAlerts", () => {
       lastRunAt: number;
       lastSuccessAt?: number;
       lastError?: string;
-      problems?: Array<{ cardId?: Id<"cardChecklist">; reason: "noPrice" | "noLink" | "rejected" | "noCondition"; detail?: string }>;
+      problems?: Array<{
+        cardId?: Id<"cardChecklist">;
+        copyId?: Id<"collectionCopies">;
+        reason: "noPrice" | "noPhoto" | "noLink" | "rejected" | "noCondition";
+        detail?: string;
+      }>;
       problemsTotal?: number;
       ownerId?: string;
     },
@@ -2539,7 +2544,8 @@ describe("syncAlerts", () => {
         { cardId: s.fx.gold1, reason: "noPrice" },
         { reason: "noLink" },
         { cardId: s.fx.gold1, reason: "rejected", detail: "Too blurry" },
-        ...Array.from({ length: SYNC_CARDS_NAMED + 2 }, () => ({ cardId: s.fx.gold1, reason: "noPrice" as const })),
+        // Each in words of its own: repeats of one hold are one (NEO-973).
+        ...Array.from({ length: SYNC_CARDS_NAMED + 2 }, (_, i) => ({ cardId: s.fx.gold1, reason: "noPrice" as const, detail: `d${i}` })),
       ],
       problemsTotal: SYNC_CARDS_NAMED + 40,
     });
@@ -2556,6 +2562,32 @@ describe("syncAlerts", () => {
     // The reportable card is named first, ahead of the seller-fix holds stored before it.
     expect(out.sets[1].cards[0]).toEqual({ cardId: s.fx.gold1, reason: "rejected", detail: "Too blurry" });
     expect(typeof out.sets[0].setLabel).toBe("string");
+  });
+
+  test("NEO-973: two copies of one card held for one reason are one held-back card; another reason is its own", async () => {
+    const s = await setup();
+    const copy = () => line(s, s.fx.gooden1, s.fx.baseId, { homeId: s.homes.box, lastUpdated: NOW });
+    const [a, b] = [await copy(), await copy()];
+    await record(s, {
+      platform: "ebay",
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [
+        { cardId: s.fx.gooden1, copyId: a, reason: "noPhoto" },
+        { cardId: s.fx.gooden1, copyId: b, reason: "noPhoto" },
+        { cardId: s.fx.gooden1, copyId: b, reason: "noPrice" },
+        { cardId: s.fx.gold1, reason: "noPhoto" },
+      ],
+      problemsTotal: 4,
+    });
+    const [set] = (await s.me.query(api.dashboard.syncAlerts, {})).sets;
+    expect(set.heldBack).toBe(3);
+    expect(set.cards).toEqual([
+      { cardId: s.fx.gooden1, reason: "noPhoto" },
+      { cardId: s.fx.gooden1, reason: "noPrice" },
+      { cardId: s.fx.gold1, reason: "noPhoto" },
+    ]);
   });
 
   test("NEO-803: a MySlabs noPrice stored by an older run is neither counted nor named; BSC and eBay noPrice stay", async () => {

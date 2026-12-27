@@ -163,14 +163,14 @@ export function ConfirmDialog({
           ? "confirm-dialog-description confirm-dialog-error"
           : "confirm-dialog-description"
       }
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 outline-none"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-scrim p-4 outline-none"
       onKeyDown={handleKeyDown}
       onClick={() => {
         if (!busy) onCancel();
       }}
     >
       <div
-        className="w-full max-w-md rounded-lg border border-rule-strong bg-field p-6 shadow-xl shadow-offset"
+        className="my-auto w-full max-w-md rounded-lg border border-rule-strong bg-field p-6 shadow-xl shadow-offset"
         onClick={(event) => event.stopPropagation()}
       >
         <h2
