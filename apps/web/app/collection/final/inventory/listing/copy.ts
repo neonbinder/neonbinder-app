@@ -344,7 +344,16 @@ export const RELEASED_MYSLABS_HOLD = `Queued for ${MYSLABS_NAME}. It goes up on 
 export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another shot.";
 
 // NEO-982 — a marketplace refused a take-down (or, on eBay, a lower quantity),
-// so a card could sell twice. Said on the dashboard and on the card's panel.
+// so a card can still sell there. Said on the dashboard and on the card's panel.
+
+type StuckFacts = Pick<StuckListing, "platform" | "kind" | "cardId" | "offered" | "wanted">;
+
+/** The counts of a listing offering too many; null when the listing is one that is still up. */
+function overCounts(item: Pick<StuckFacts, "kind" | "offered" | "wanted">): { offered: number; wanted: number } | null {
+  return item.kind === "over" && item.offered !== undefined && item.wanted !== undefined
+    ? { offered: item.offered, wanted: item.wanted }
+    : null;
+}
 
 /**
  * The sentence about a stuck listing, split around the card's title so the
@@ -352,21 +361,43 @@ export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another s
  * title to name: the whole sentence is `before`, and `title` is null.
  */
 export function stuckSentence(
-  item: Pick<StuckListing, "platform" | "kind" | "cardId" | "title" | "offered" | "wanted">,
+  item: StuckFacts & Pick<StuckListing, "title">,
 ): { before: string; title: string | null; after: string } {
   const name = PLATFORM_NAME[item.platform];
   if (item.cardId === null) {
     return { before: `Still up on ${name}: a card that's no longer in NeonBinder.`, title: null, after: "" };
   }
-  const title = item.title ?? "one of your cards";
-  if (item.kind === "over" && item.offered !== undefined && item.wanted !== undefined) {
+  const title = stuckTitle(item);
+  const over = overCounts(item);
+  if (over) {
     return {
-      before: `${name} still offers ${item.offered} of `,
+      before: `Too many on ${name}: `,
       title,
-      after: `, and you have ${item.wanted}. We couldn't lower it, so it could sell twice.`,
+      after: `. The listing offers ${over.offered}, but NeonBinder has ${over.wanted} to sell there. We couldn't lower it, so it could oversell.`,
     };
   }
-  return { before: `Still up on ${name}: `, title, after: ". We couldn't take it down, so it could sell twice." };
+  return { before: `Still up on ${name}: `, title, after: ". We couldn't take it down, so it can still sell there." };
+}
+
+/** What a stuck listing's card is called when it has no title of its own. */
+export function stuckTitle(item: Pick<StuckListing, "title">): string {
+  return item.title ?? "one of your cards";
+}
+
+/** What to do about it. A card that's gone has no copies below to put right. */
+export function stuckInstruction(item: StuckFacts): string {
+  const name = PLATFORM_NAME[item.platform];
+  const over = overCounts(item);
+  if (over) {
+    const change = `Change the quantity to ${over.wanted} on ${name}, then tell us here.`;
+    return item.cardId === null ? change : `${change} If ${name}'s count is right, fix your copies below and Sync.`;
+  }
+  switch (item.platform) {
+    case "ebay":
+      return `End the listing on ${name}, then tell us here.`;
+    case "myslabs":
+      return `Take it down on ${name}, then tell us here.`;
+  }
 }
 
 /** The marketplace's own reason for refusing. */
@@ -374,16 +405,35 @@ export function stuckReasonLine(item: Pick<StuckListing, "platform" | "reason">)
   return item.reason ? `${PLATFORM_NAME[item.platform]} said: ${item.reason}` : null;
 }
 
-export function openStuckListing(platform: StuckListing["platform"]): string {
-  return `Open on ${PLATFORM_NAME[platform]}`;
+/** "Go to" when NB has no id for the listing, so the link is the site's front page. */
+export function openStuckListing(item: Pick<StuckListing, "platform" | "urlIsListing">): string {
+  return `${item.urlIsListing ? "Open on" : "Go to"} ${PLATFORM_NAME[item.platform]}`;
 }
 
-export function fixedStuckListing(platform: StuckListing["platform"]): string {
-  return `I fixed it on ${PLATFORM_NAME[platform]}`;
+export function fixedStuckListing(item: StuckFacts): string {
+  const name = PLATFORM_NAME[item.platform];
+  const over = overCounts(item);
+  return over ? `It's at ${over.wanted} on ${name} now` : `I took it down on ${name}`;
 }
+
+/** The done line. A card that's gone has no copies for the next Sync to check. */
+export function stuckFixedText(item: StuckFacts): string {
+  const name = PLATFORM_NAME[item.platform];
+  const over = overCounts(item);
+  if (over) return `Got it. NeonBinder has ${name} at ${over.wanted}.`;
+  const down = `Got it. NeonBinder has it down on ${name}.`;
+  return item.cardId === null ? down : `${down} The next Sync double-checks your copies.`;
+}
+
+/** Which of several stuck listings of one card on one marketplace this is. */
+export function stuckPositionLabel({ n, of }: { n: number; of: number }): string {
+  return `Listing ${n} of ${of}`;
+}
+
+/** A dashboard link to the card: its visible words, then which card. */
+export const STUCK_OPEN_CARD = "Open the card to fix it";
 
 export const STUCK_FIXING = "Marking it fixed…";
-export const STUCK_FIXED = "Got it. NeonBinder has this one fixed.";
 /** The press didn't reach NB (the server's own refusals say their reason). */
 export const STUCK_FIX_FAILED = "That didn't go through. Give it another shot.";
 /** The server answers the oldest twenty; this says the rest are coming. */

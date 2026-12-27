@@ -17,3 +17,8 @@ component mounted while the list is empty.
 Telling identical controls apart with an sr-only suffix: the accessible-name
 computation puts a space before an sr-only span, so ", listing 1 of 2" reads
 "Label , listing 1 of 2". Use " (listing 1 of 2)".
+
+A refused press must keep the held row too when the list has already dropped
+it, or the error and focus unmount with it. The press closure holds a stale
+list, so mark the row `refused` and decide during render (drop the hold only
+while the live list still has it).

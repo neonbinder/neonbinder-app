@@ -5,12 +5,17 @@ import {
   EBAY_UNTITLED_ITEM,
   EBAY_UNTITLED_SALE,
   STUCK_MORE,
+  STUCK_OPEN_CARD,
+  stuckInstruction,
+  stuckPositionLabel,
   stuckReasonLine,
   stuckSentence,
+  stuckTitle,
 } from "@/app/collection/final/inventory/listing/copy";
 import {
   StuckFixedLine,
   StuckListingActions,
+  stuckPosition,
   stuckSuffix,
   type StuckRows,
 } from "@/app/collection/final/StuckListingNotice";
@@ -424,15 +429,15 @@ export function NeedsALook({ data, stuck }: { data: DashboardData; stuck: StuckR
 }
 
 /**
- * NEO-982 — a listing a marketplace would not take down (or lower), so the
- * card could sell twice: one snag each. The card's title opens its panel,
- * which holds the link to the listing and "I fixed it"; a card that is gone
- * has no panel, so its snag holds both itself.
+ * NEO-982 — a listing a marketplace would not take down (or lower), so it can
+ * still sell there: one snag each. The card's title, and the action under the
+ * sentence, open its panel, which holds the link to the listing and the way to
+ * say it is fixed; a card that is gone has no panel, so its snag holds both
+ * itself.
  */
 function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows }) {
   const items = stuck.rows.map((r) => r.item);
   const cardIds = items.flatMap((i) => (i.cardId === null ? [] : [i.cardId]));
-  const gone = items.filter((i) => i.cardId === null);
   const markFixed = data.stuckListings?.markFixed;
 
   return (
@@ -440,6 +445,8 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
       {stuck.rows.map(({ item, fixed }, index) => {
         const { before, title, after } = stuckSentence(item);
         const reason = item.cardId === null ? stuckReasonLine(item) : null;
+        const position = stuckPosition(items, item);
+        const suffix = stuckSuffix(position);
         return (
           <Snag
             key={`stuck-${item.linkId}`}
@@ -453,9 +460,10 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
             }
           >
             {fixed ? (
-              <StuckFixedLine />
+              <StuckFixedLine item={item} />
             ) : (
               <>
+                {position && <p className="text-sm font-semibold text-ink">{stuckPositionLabel(position)}</p>}
                 <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">
                   {before}
                   {item.cardId !== null && (
@@ -463,6 +471,7 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
                       cardId={item.cardId}
                       side="inventory"
                       list={cardIds}
+                      label={suffix ? `${title}${suffix}` : undefined}
                       className="rounded-sm font-semibold underline underline-offset-2 focus-outline"
                     >
                       {title}
@@ -471,10 +480,24 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
                   {after}
                 </p>
                 {reason && <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{reason}</p>}
+                {item.cardId === null && (
+                  <p className="mt-1 text-sm font-medium text-ink [overflow-wrap:anywhere]">{stuckInstruction(item)}</p>
+                )}
+                {item.cardId !== null && (
+                  <PanelLink
+                    cardId={item.cardId}
+                    side="inventory"
+                    list={cardIds}
+                    label={`${STUCK_OPEN_CARD}: ${stuckTitle(item)}${suffix}`}
+                    className="mt-1 inline-flex min-h-9 items-center rounded-md text-sm font-medium text-neon-blue-text hover:underline focus-outline max-sm:min-h-11"
+                  >
+                    {STUCK_OPEN_CARD}
+                  </PanelLink>
+                )}
                 {item.cardId === null && markFixed && (
                   <StuckListingActions
                     item={item}
-                    suffix={stuckSuffix(gone, item)}
+                    suffix={suffix}
                     markFixed={markFixed}
                     onPress={() => stuck.press(item, index)}
                     onFixed={() => stuck.fixed(item.linkId)}

@@ -79,10 +79,11 @@ describe("CardDetail, a stuck listing", () => {
       cardId: card.id,
       title: "A listed title",
       url: "https://myslabs.com",
+      urlIsListing: false,
     };
     show((node) => <WithStuck items={[item]}>{node}</WithStuck>);
     expect(asked).toContain(card.id);
-    const button = screen.getByRole("button", { name: "I fixed it on MySlabs" });
+    const button = screen.getByRole("button", { name: "I took it down on MySlabs" });
     const copies = screen.getByRole("region", { name: /^Your copies of/ });
     expect(button.compareDocumentPosition(copies) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -90,6 +91,6 @@ describe("CardDetail, a stuck listing", () => {
   it("says nothing in a store with no listing (the demo)", () => {
     show((node) => node);
     expect(screen.queryByText(/Still up on/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /I fixed it/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /I took it down|It's at/ })).toBeNull();
   });
 });

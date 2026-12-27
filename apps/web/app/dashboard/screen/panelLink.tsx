@@ -118,6 +118,7 @@ export function PanelLink({
   held,
   heldList,
   twin = false,
+  label,
   className,
   children,
 }: {
@@ -134,6 +135,8 @@ export function PanelLink({
    * Tab order, so the card is one stop and named once.
    */
   twin?: boolean;
+  /** The link's accessible name, when its visible words alone would not tell it apart. It starts with them. */
+  label?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -153,6 +156,7 @@ export function PanelLink({
       onPointerEnter={preloadCardPanel}
       onFocus={preloadCardPanel}
       {...(twin ? { tabIndex: -1, "aria-hidden": true } : {})}
+      aria-label={label}
       className={className}
     >
       {children}

@@ -54,6 +54,7 @@ import {
   useSalesRaw,
   useSalesTotalsRaw,
   useSetBoards,
+  useSetProblemsReader,
   useSmartChecklists,
   useStuckListings,
   useSyncAlertsRaw,
@@ -189,6 +190,15 @@ describe("NEO-853: the sales totals and the hopper's today", () => {
 });
 
 describe("NEO-982: the stuck listings", () => {
+  it("are left out of a set's 'Show all', which Needs a Look already shows", async () => {
+    h.socketQuery.mockResolvedValue({ problems: [], problemsTotal: 0 });
+    const { result } = renderHook(() => useSetProblemsReader());
+    await result.current("variant-1" as never, "ebay");
+    const [[ref, args]] = h.socketQuery.mock.calls;
+    expect(getFunctionName(ref as never)).toBe("listingSync:syncSetProblems");
+    expect(args).toEqual({ variantId: "variant-1", platform: "ebay", omitStillUp: true });
+  });
+
   it("are subscribed, undefined until answered, and 'fixed' sends the link", async () => {
     h.subscribed = undefined;
     const { result, rerender } = renderHook(() => useStuckListings());

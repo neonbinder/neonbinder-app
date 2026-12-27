@@ -21,13 +21,15 @@ function listing(over: Partial<StuckListing> = {}): StuckListing {
     cardId: "card-1",
     title: TITLE,
     url: "https://www.ebay.com/itm/1234",
+    urlIsListing: true,
     ...over,
   };
 }
 
-const UP = `Still up on eBay: ${TITLE}. We couldn't take it down, so it could sell twice.`;
-const DONE = "Got it. NeonBinder has this one fixed.";
-const BUTTON = "I fixed it on eBay";
+const UP = `Still up on eBay: ${TITLE}. We couldn't take it down, so it can still sell there.`;
+const DONE = "Got it. NeonBinder has it down on eBay. The next Sync double-checks your copies.";
+const BUTTON = "I took it down on eBay";
+const OVER = { kind: "over", offered: 3, wanted: 1 } as const;
 
 function draw(listings: readonly StuckListing[] | undefined, markFixed: MarkStuckFixed) {
   const element = (next: readonly StuckListing[] | undefined) => (
@@ -52,24 +54,41 @@ describe("what a stuck listing says", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.getByRole("button", { name: BUTTON })).toBeTruthy();
+    expect(says("End the listing on eBay, then tell us here.")).not.toBeNull();
+    expect(screen.queryByText(/^Listing \d/)).toBeNull();
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
-  it("over: what eBay still offers against what the collector has", () => {
-    draw([listing({ kind: "over", offered: 3, wanted: 1 })], ok());
+  it("over: what the listing offers against what NeonBinder has to sell there, and what to do", async () => {
+    draw([listing(OVER)], ok());
     expect(
-      says(`eBay still offers 3 of ${TITLE}, and you have 1. We couldn't lower it, so it could sell twice.`),
+      says(
+        `Too many on eBay: ${TITLE}. The listing offers 3, but NeonBinder has 1 to sell there. We couldn't lower it, so it could oversell.`,
+      ),
+    ).not.toBeNull();
+    expect(
+      says("Change the quantity to 1 on eBay, then tell us here. If eBay's count is right, fix your copies below and Sync."),
     ).not.toBeNull();
     expect(screen.queryByText(/said:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "It's at 1 on eBay now" }));
+    await screen.findByText("Got it. NeonBinder has eBay at 1.");
   });
 
   it("MySlabs is named throughout, and a listing with no title takes the card's name", () => {
     draw([listing({ platform: "myslabs", title: null })], ok());
     expect(
-      says("Still up on MySlabs: Elly De La Cruz #12. We couldn't take it down, so it could sell twice."),
+      says("Still up on MySlabs: Elly De La Cruz #12. We couldn't take it down, so it can still sell there."),
     ).not.toBeNull();
+    expect(says("Take it down on MySlabs, then tell us here.")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Open on MySlabs (opens in a new tab)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "I fixed it on MySlabs" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "I took it down on MySlabs" })).toBeTruthy();
+  });
+
+  it("with no listing id the link goes to the site, and says so", () => {
+    draw([listing({ urlIsListing: false, url: "https://www.ebay.com" })], ok());
+    const link = screen.getByRole("link", { name: "Go to eBay (opens in a new tab)" });
+    expect(link.getAttribute("href")).toBe("https://www.ebay.com");
+    expect(screen.queryByRole("link", { name: /Open on/ })).toBeNull();
   });
 
   it("nothing at all while loading, or with nothing stuck", () => {
@@ -80,8 +99,17 @@ describe("what a stuck listing says", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("two listings on one marketplace are told apart to a screen reader", () => {
-    draw([listing(), listing({ linkId: "link-2", url: "https://www.ebay.com/itm/5678" })], ok());
+  it("two listings on one marketplace are numbered, on screen and in their controls' names", () => {
+    draw(
+      [
+        listing(),
+        listing({ linkId: "link-2", url: "https://www.ebay.com/itm/5678" }),
+        listing({ linkId: "link-3", platform: "myslabs" }),
+      ],
+      ok(),
+    );
+    expect(screen.getAllByText(/^Listing \d of \d$/).map((p) => p.textContent)).toEqual(["Listing 1 of 2", "Listing 2 of 2"]);
+    expect(screen.getByRole("button", { name: "I took it down on MySlabs" })).toBeTruthy();
     expect(screen.getByRole("button", { name: `${BUTTON} (listing 1 of 2)` })).toBeTruthy();
     expect(screen.getByRole("button", { name: `${BUTTON} (listing 2 of 2)` })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open on eBay (listing 2 of 2) (opens in a new tab)" })).toBeTruthy();
@@ -142,6 +170,36 @@ describe("I fixed it", () => {
     expect(markFixed).toHaveBeenCalledTimes(2);
   });
 
+  it("refused after the list has dropped it: the row stays, with its error and the keyboard", async () => {
+    let answer!: (v: { ok: false; error: string }) => void;
+    const markFixed = vi.fn<MarkStuckFixed>(() => new Promise((resolve) => (answer = resolve)));
+    const view = draw([listing()], markFixed);
+    const button = screen.getByRole("button", { name: BUTTON });
+    button.focus();
+    fireEvent.click(button);
+    view.list([]);
+    await act(async () => answer({ ok: false, error: "A sync is running. Try again in a moment." }));
+    expect(screen.getByRole("alert").textContent).toBe("A sync is running. Try again in a moment.");
+    expect(screen.getByRole("button", { name: BUTTON })).toBe(button);
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(button);
+    view.list([]);
+    expect(says(UP)).not.toBeNull();
+
+    // Pressed again, it is taken: the done line, as for any other.
+    fireEvent.click(button);
+    await act(async () => answer({ ok: true }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(DONE).closest("p")));
+  });
+
+  it("refused and still listed: the list decides, so the row leaves when it does", async () => {
+    const view = draw([listing()], vi.fn<MarkStuckFixed>().mockResolvedValue({ ok: false, error: "Nope." }));
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Nope."));
+    view.list([]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("a press that never reaches NeonBinder says so", async () => {
     draw([listing()], vi.fn<MarkStuckFixed>().mockRejectedValue(new Error("offline")));
     fireEvent.click(screen.getByRole("button", { name: BUTTON }));
@@ -158,7 +216,7 @@ describe("I fixed it", () => {
     await screen.findByText(DONE);
     view.list([second]);
     const done = screen.getByText(DONE);
-    const other = screen.getByRole("button", { name: "I fixed it on MySlabs" });
+    const other = screen.getByRole("button", { name: "I took it down on MySlabs" });
     expect(done.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

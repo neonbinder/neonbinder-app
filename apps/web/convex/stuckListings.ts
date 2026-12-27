@@ -48,6 +48,8 @@ export const stuckListingValidator = v.object({
   reason: v.optional(v.string()),
   /** The listing on the marketplace, else the marketplace's site. */
   url: v.string(),
+  /** `url` is this listing; false: NB has no id for it, so `url` is the site's front page. */
+  urlIsListing: v.boolean(),
 });
 export type StuckListing = Infer<typeof stuckListingValidator>;
 
@@ -60,12 +62,16 @@ function isStuck(row: EbayRow | MyslabsRow): boolean {
   return row.status === "live" && row.stuck !== undefined;
 }
 
-function urlOf({ platform, row }: StuckRow, ebayWebBase: string): string {
+function urlOf({ platform, row }: StuckRow, ebayWebBase: string): { url: string; urlIsListing: boolean } {
   if (platform === "ebay") {
     const id = row.listingId;
-    return id !== undefined && /^\d+$/.test(id) ? `${ebayWebBase}/itm/${id}` : ebayWebBase;
+    return id !== undefined && /^\d+$/.test(id)
+      ? { url: `${ebayWebBase}/itm/${id}`, urlIsListing: true }
+      : { url: ebayWebBase, urlIsListing: false };
   }
-  return row.slabId !== undefined ? `${MYSLABS_WEB}/slab/view/${encodeURIComponent(row.slabId)}/` : MYSLABS_WEB;
+  return row.slabId !== undefined
+    ? { url: `${MYSLABS_WEB}/slab/view/${encodeURIComponent(row.slabId)}/`, urlIsListing: true }
+    : { url: MYSLABS_WEB, urlIsListing: false };
 }
 
 /** Oldest first refusal first. */
@@ -103,7 +109,7 @@ async function stuckListingsOf(ctx: QueryCtx, rows: StuckRow[]): Promise<StuckLi
       ...(stuck.kind === "over" && offered !== undefined ? { offered } : {}),
       ...(stuck.kind === "over" && stuck.quantity !== undefined ? { wanted: stuck.quantity } : {}),
       ...(stuck.reason !== undefined ? { reason: stuck.reason } : {}),
-      url: urlOf(entry, ebayWebBase),
+      ...urlOf(entry, ebayWebBase),
     });
   }
   return items;

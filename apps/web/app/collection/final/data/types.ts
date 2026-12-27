@@ -1096,7 +1096,7 @@ export type ListingPlatform = "bsc" | "ebay" | "myslabs";
 
 /**
  * NEO-982 — a listing a marketplace refused to take down (`kind: "up"`) or to
- * lower (`"over"`, eBay only), so the card could sell twice, as
+ * lower (`"over"`, eBay only), so the card can still sell there, as
  * `convex/stuckListings.ts` answers it: the server decides what is stuck and
  * builds `url`. `cardId` null: the card is no longer in NeonBinder.
  */

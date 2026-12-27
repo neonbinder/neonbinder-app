@@ -144,13 +144,14 @@ export function useSyncAlertsRaw(): SyncAlertsRaw | undefined {
 /**
  * Every held-back card of one set, read once when "Show all" opens it (a
  * one-off `convex.query`, never a subscription: the set's list can be long).
+ * `omitStillUp` (NEO-982): a stuck listing is in Needs a Look, not here too.
  */
 export function useSetProblemsReader(): (
   variantId: SyncAlertsRaw["sets"][number]["variantId"],
   platform: SyncAlertsRaw["sets"][number]["platform"],
 ) => Promise<SetProblemsRaw> {
   const convex = useConvex();
-  return useCallback((variantId, platform) => convex.query(api.listingSync.syncSetProblems, { variantId, platform }), [convex]);
+  return useCallback((variantId, platform) => convex.query(api.listingSync.syncSetProblems, { variantId, platform, omitStillUp: true }), [convex]);
 }
 
 /**

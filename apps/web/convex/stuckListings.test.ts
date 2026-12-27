@@ -151,6 +151,7 @@ describe("mine and forCard", () => {
         cardId: s.cardId,
         title: "2021 Topps #1",
         url: "https://myslabs.com/slab/view/8675309/",
+        urlIsListing: true,
       },
       {
         platform: "ebay",
@@ -162,6 +163,7 @@ describe("mine and forCard", () => {
         wanted: 1,
         reason: "Nope.",
         url: "https://www.ebay.com/itm/110123456789",
+        urlIsListing: true,
       },
     ];
     expect(await s.me.query(api.stuckListings.mine, {})).toEqual({ items: expected, more: false });
@@ -231,10 +233,20 @@ describe("mine and forCard", () => {
     const s = await setup();
     await ebayLink(s, { stuck: { kind: "up", at: 1 } });
     await ebayLink(s, { stuck: { kind: "up", at: 2 }, listingId: "../x" });
-    expect((await s.me.query(api.stuckListings.mine, {})).items.map((i) => i.url)).toEqual([
-      "https://www.sandbox.ebay.com/itm/110123456789",
-      "https://www.sandbox.ebay.com",
+    expect((await s.me.query(api.stuckListings.mine, {})).items.map((i) => [i.url, i.urlIsListing])).toEqual([
+      ["https://www.sandbox.ebay.com/itm/110123456789", true],
+      ["https://www.sandbox.ebay.com", false],
     ]);
+  });
+
+  test("a slab with no id goes to MySlabs' front page, and says it is not the listing", async () => {
+    const s = await setup();
+    const id = await myslabsLink(s, { stuck: { kind: "up", at: 1 } });
+    await s.t.run((ctx) => ctx.db.patch(id, { slabId: undefined }));
+    expect((await s.me.query(api.stuckListings.forCard, { cardId: s.cardId }))[0]).toMatchObject({
+      url: "https://myslabs.com",
+      urlIsListing: false,
+    });
   });
 });
 
