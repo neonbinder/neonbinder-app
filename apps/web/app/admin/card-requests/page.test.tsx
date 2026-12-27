@@ -142,6 +142,39 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe("the photos-to-review count on the Shared photos chip (NEO-976)", () => {
+  const radio = (name: string) => within(chips()).getByRole("radio", { name });
+  const pills = () => chips().querySelectorAll(".tab-count");
+
+  it("shows nothing while the count loads and at zero", () => {
+    show(["/admin/card-requests"]);
+    expect(pills()).toHaveLength(0);
+    expect(radio("Shared photos").hasAttribute("aria-describedby")).toBe(false);
+    cleanup();
+    answers.set("catalogPhotos:reviewCount", { count: 0, more: false });
+    show(["/admin/card-requests"]);
+    expect(pills()).toHaveLength(0);
+  });
+
+  it.each([
+    [{ count: 12, more: false }, "12", "12 to review"],
+    [{ count: 99, more: true }, "99+", "99+ to review"],
+  ])("shows %j as a pink %s on that chip only, with the name unchanged", (answer, text, said) => {
+    answers.set("catalogPhotos:reviewCount", answer);
+    show(["/admin/card-requests"]);
+    const chip = radio("Shared photos");
+    expect(pills()).toHaveLength(1);
+    const pill = chip.querySelector(".tab-count")!;
+    expect(pill.classList.contains("tab-count-pink")).toBe(true);
+    expect(pill.getAttribute("aria-hidden")).toBe("true");
+    expect(pill.firstChild?.textContent).toBe(text);
+    expect(document.getElementById(chip.getAttribute("aria-describedby")!)?.textContent).toBe(said);
+    for (const other of ["Waiting", "Card requests", "Sync reports"]) {
+      expect(radio(other).hasAttribute("aria-describedby")).toBe(false);
+    }
+  });
+});
+
 describe("Collector Requests in the URL", () => {
   it("is titled Collector Requests", () => {
     show(["/admin/card-requests"]);

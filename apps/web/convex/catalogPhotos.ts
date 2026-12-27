@@ -90,6 +90,7 @@ import {
 } from "./lib/catalogPhotoRows";
 import { imageDimensions, longEdgeOf } from "./lib/imageDimensions";
 import { MAX_REVIEW_PHOTOS_PER_CALL, waitingFirst } from "./lib/photoReview";
+import { UNREAD_BADGE_CAP } from "../lib/requests/limits";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { getObjectBytes, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import {
@@ -1650,6 +1651,32 @@ function reviewStateOf(row: Row): ReviewState | null {
   if (row.status === "live") return "live";
   return row.status === "submitted" && row.requestId === undefined ? "waiting" : null;
 }
+
+/**
+ * NEO-976 — how many photos the review list shows (live but not reviewed, plus
+ * waiting), to `UNREAD_BADGE_CAP`: the count on the admin tab, the Collector
+ * Requests sub-tab and the Shared photos chip. Those subscribe to it, so it
+ * reads at most cap + 1 rows, shared by the two statuses the list keeps.
+ */
+export const reviewCount = query({
+  args: {},
+  returns: v.object({ count: v.number(), more: v.boolean() }),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    let read = 0;
+    let count = 0;
+    for (const status of ["live", "submitted"] as const) {
+      if (read > UNREAD_BADGE_CAP) break;
+      const rows = await ctx.db
+        .query("catalogCardPhotos")
+        .withIndex("by_needs_review_and_status", (q) => q.eq("needsReview", true).eq("status", status))
+        .take(UNREAD_BADGE_CAP + 1 - read);
+      read += rows.length;
+      count += rows.filter((row) => reviewStateOf(row) !== null).length;
+    }
+    return { count: Math.min(count, UNREAD_BADGE_CAP), more: count > UNREAD_BADGE_CAP };
+  },
+});
 
 const reviewChecklistValidator = v.object({
   checklistId: v.id("selectorOptions"),

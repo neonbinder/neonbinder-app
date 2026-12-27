@@ -1,9 +1,10 @@
 import { useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import ChipGroup from "@/app/collection/final/ChipGroup";
+import { NavCountBadge, navCountDescription, navCountText, withReview } from "@/components/modules/binder-tabs";
 import NeonButton from "@/components/modules/NeonButton";
 import { Switch } from "@/components/primitives/Switch";
 import { RESOLUTION_WORDS } from "@/lib/requests/kinds";
@@ -229,6 +230,27 @@ export default function AdminCollectorRequestsPage() {
   const sync = view === "sync";
   const resolved = resolvedOf(params, view);
 
+  // NEO-976: the shared photos to review, in a pink count on their chip (none at zero or while it loads).
+  const review = useQuery(api.catalogPhotos.reviewCount, {});
+  const reviewCount = withReview(undefined, review);
+  const reviewText = navCountText(reviewCount);
+  const reviewId = useId();
+  const chips = CHIPS.map((chip) =>
+    chip.value === "photos" && reviewText
+      ? {
+          ...chip,
+          describedBy: reviewId,
+          // A flex row keeps the chip its own height; the pill tucks nearer the rounded end.
+          label: (
+            <span className="-mr-1 inline-flex items-center gap-2.5">
+              {chip.label}
+              <NavCountBadge id={reviewId} text={reviewText} description={navCountDescription(reviewCount)} tone="pink" />
+            </span>
+          ),
+        }
+      : chip,
+  );
+
   const list = useQuery(
     api.requests.queue,
     view === "photos"
@@ -346,7 +368,7 @@ export default function AdminCollectorRequestsPage() {
           <ChipGroup
             label="Show"
             value={view}
-            options={CHIPS}
+            options={chips}
             onChange={showView}
             className="flex flex-wrap gap-2"
             chipClass={chipClass}

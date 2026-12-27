@@ -99,6 +99,7 @@ import {
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectDashboardLoaded } from "../../support/dashboard";
+import { onNavLink } from "../../support/main-nav";
 import { drillToCustom } from "../../support/set-builder";
 import type { Locator, Page } from "@playwright/test";
 
@@ -164,28 +165,6 @@ const requestRow = (page: Page, label: string) =>
 
 /** The Requests page's thread pane. */
 const threadPane = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
-
-/**
- * A tab's link in the main nav: the right-hand tabs on a desktop, the menu's row on a phone (opened and closed around
- * `check`). `check` also gets where the link stands (the nav on a desktop, the open menu on a phone), for an axe scan.
- */
-async function onNavLink(
-  page: Page,
-  isMobile: boolean,
-  name: "Requests" | "Admin",
-  check: (link: Locator, around: Locator) => Promise<void>,
-) {
-  if (!isMobile) {
-    const nav = page.getByRole("navigation", { name: "Main" });
-    await check(nav.getByRole("link", { name, exact: true }), nav);
-    return;
-  }
-  await page.getByRole("button", { name: "Open menu", exact: true }).click();
-  const menu = page.getByRole("dialog", { name: "Menu" });
-  await check(menu.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }), menu);
-  await menu.getByRole("button", { name: "Close menu", exact: true }).click();
-  await expect(menu).toBeHidden();
-}
 
 /** Close the collector's open request on this set from its thread on /requests (the body's last step, and the hook's). */
 async function closeOpenRequest(page: Page, label: string) {
@@ -462,10 +441,10 @@ test(
     // Waiting is open requests only: no Resolved switch.
     await expect(resolvedSwitch).toHaveCount(0);
     // The tab counts the open requests, every collector's on a shared deployment: with this report open there is a
-    // count, and only its presence is this report's.
+    // count, and only its presence is this report's. Another run's shared photos may be counted after it.
     await expect(
       crew.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Collector Requests", exact: true }),
-    ).toHaveAccessibleDescription(/^[1-9]\d*\+? open$/);
+    ).toHaveAccessibleDescription(/^[1-9]\d*\+? open(, \d+\+? to review)?$/);
     await expectAccessible(crew, { label: "Collector Requests, Waiting with a sync report and the open count" });
     await openSyncReports();
     // The collector's note is a message the crew has not opened, and the row quotes it.
@@ -682,7 +661,7 @@ test(
     // Open again, but the crew has written on it: still no Withdraw.
     await expect(withdrawInThread).toHaveCount(0);
     // The crew's unread count is on the Admin tab (it counts every collector's, so only its presence is this report's).
-    await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(/^\d+\+? unread$/));
+    await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(/^\d+\+? unread(, \d+\+? to review)?$/));
 
     // --- The crew sees "New message" on the reopened report, quoting the collector's newest words ---
     await crew.goto("/admin/card-requests");

@@ -13,6 +13,8 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 export interface ChipOption<T extends string> {
   value: T;
   label: ReactNode;
+  /** The id of the text that describes this chip (a count beside its label). */
+  describedBy?: string;
 }
 
 /** The pill look, on and off (prototype 3's Chip). */
@@ -84,6 +86,7 @@ export default function ChipGroup<T extends string>({
             type="button"
             role="radio"
             aria-checked={checked}
+            aria-describedby={o.describedBy}
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}

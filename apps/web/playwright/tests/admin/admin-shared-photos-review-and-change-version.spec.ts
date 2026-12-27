@@ -4,6 +4,9 @@
 // When the collector then files the copy under another version, its photo comes off the old
 // card and waits for the admin on the new one.
 //
+// While photos are up for review, the Admin tab, the Collector Requests sub-tab and the Shared
+// photos chip each say how many are to review (presence only: the count is deployment-wide).
+//
 // Three scanned cards, so both kinds are in the list:
 //   #1 (Base only) and #2 (Base and Gold, sure of Base): Matched, so their photos are live
 //      already ("Live now") and reviewing one only confirms it or takes it down.
@@ -35,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { changeVersionButton, changeVersionDialog, removeLine, shelfCard, versionDrawer, type VersionCard } from "../../support/change-version";
 import { expectPhotosSent, intakeDropzone } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { onNavLink } from "../../support/main-nav";
 import { drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 import { openStockPhotos, setSharing, STOCK_PHOTO_LANDS, stockPhotosPage } from "../../support/stock-photos";
 import { addPlayerCard, drillSetPanelToSet, intakeLanes, pickUseButton, recordScans } from "../../support/wide-pick";
@@ -49,7 +53,7 @@ const HAND_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..",
 test(
   "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, and Change version sends a photo to wait on the new card (NEO-976)",
   { tag: ["@admin"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const where = { sport: `rvs${T}`, year: "2024", manufacturer: "Topps", set: `rvt${T}` };
     const setTitle = `2024 ${where.set}`;
@@ -177,6 +181,14 @@ test(
       await expect(page.getByRole("radio", { name: "Shared photos", exact: true })).toBeChecked({ timeout: LAUNCH_GATE });
       const ours = queue.getByRole("button", { name: new RegExp(`^${baseName} `) });
       await expect(ours).toContainText("4 live, 2 waiting");
+      // The photos to review are counted on the chip and on the way down to it: Admin, then Collector Requests. The
+      // count is every collector's on a shared deployment, so only its presence is this run's.
+      const toReview = /(^|, )[1-9]\d*\+? to review$/;
+      await expect(page.getByRole("radio", { name: "Shared photos", exact: true })).toHaveAccessibleDescription(toReview);
+      await expect(
+        page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Collector Requests", exact: true }),
+      ).toHaveAccessibleDescription(toReview);
+      await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(toReview));
       await expect(page.getByText("Pick a checklist to review its photos.", { exact: true })).toBeVisible();
       await expectAccessible(page, { label: "Collector Requests, Shared photos: the checklists to review" });
       await ours.click();

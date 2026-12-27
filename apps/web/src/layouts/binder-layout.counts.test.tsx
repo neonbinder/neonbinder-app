@@ -9,7 +9,14 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const queries = vi.hoisted(() => [] as { name: string; skipped: boolean }[]);
-const state = vi.hoisted(() => ({ authenticated: true, role: undefined as string | undefined, loaded: true }));
+const state = vi.hoisted(() => ({
+  authenticated: true,
+  role: undefined as string | undefined,
+  loaded: true,
+  // The crew's two reads, so either can be left still loading (NEO-976).
+  unreadLoading: false,
+  reviewLoading: false,
+}));
 const given = vi.hoisted(() => ({ tabs: undefined as unknown, header: undefined as unknown, nav: undefined as unknown }));
 
 vi.mock("convex/react", async () => {
@@ -20,7 +27,9 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       queries.push({ name, skipped: args === "skip" });
       if (args === "skip") return undefined;
-      return name === "requests:counts" ? { unread: 2, more: false } : { unread: 9, more: true };
+      if (name === "requests:counts") return { unread: 2, more: false };
+      if (name === "catalogPhotos:reviewCount") return state.reviewLoading ? undefined : { count: 12, more: false };
+      return state.unreadLoading ? undefined : { unread: 9, more: true };
     },
   };
 });
@@ -28,7 +37,10 @@ vi.mock("@clerk/clerk-react", () => ({
   useUser: () => ({ user: { publicMetadata: { role: state.role } }, isLoaded: state.loaded }),
 }));
 vi.mock("@/components/modules/binder-header", () => ({ default: (p: { counts: unknown }) => ((given.header = p.counts), null) }));
-vi.mock("@/components/modules/binder-tabs", () => ({ default: (p: { counts: unknown }) => ((given.tabs = p.counts), null) }));
+vi.mock("@/components/modules/binder-tabs", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  default: (p: { counts: unknown }) => ((given.tabs = p.counts), null),
+}));
 vi.mock("@/components/modules/mobile-nav", () => ({ default: () => null }));
 
 import BinderLayout from "./binder-layout";
@@ -51,6 +63,8 @@ beforeEach(() => {
   state.authenticated = true;
   state.role = undefined;
   state.loaded = true;
+  state.unreadLoading = false;
+  state.reviewLoading = false;
   given.tabs = given.header = undefined;
 });
 afterEach(cleanup);
@@ -60,6 +74,7 @@ describe("BinderLayout unread counts", () => {
     show();
     expect(live("requests:counts")).toBe(true);
     expect(live("requests:crewCounts")).toBe(false);
+    expect(live("catalogPhotos:reviewCount")).toBe(false);
     expect(given.tabs).toEqual({ requests: { unread: 2, more: false } });
     expect(given.header).toBe(given.tabs);
   });
@@ -67,7 +82,23 @@ describe("BinderLayout unread counts", () => {
   it("an admin also reads the crew's", () => {
     state.role = "admin";
     show();
-    expect(given.tabs).toEqual({ requests: { unread: 2, more: false }, crew: { unread: 9, more: true } });
+    expect(given.tabs).toEqual({
+      requests: { unread: 2, more: false },
+      crew: { unread: 9, more: true, review: { count: 12, more: false } },
+    });
+    expect(given.header).toBe(given.tabs);
+  });
+
+  it("an admin's two counts arrive on their own: one still loading doesn't hide the other (NEO-976)", () => {
+    state.role = "admin";
+    state.unreadLoading = true;
+    show();
+    expect(given.tabs).toMatchObject({ crew: { unread: 0, more: false, review: { count: 12, more: false } } });
+    cleanup();
+    state.unreadLoading = false;
+    state.reviewLoading = true;
+    show();
+    expect((given.tabs as { crew: unknown }).crew).toEqual({ unread: 9, more: true });
   });
 
   it("an admin whose role has not loaded does not read the crew's yet", () => {
@@ -75,6 +106,7 @@ describe("BinderLayout unread counts", () => {
     state.loaded = false;
     show();
     expect(live("requests:crewCounts")).toBe(false);
+    expect(live("catalogPhotos:reviewCount")).toBe(false);
   });
 
   it("a signed-out visitor reads nothing", () => {
@@ -83,6 +115,7 @@ describe("BinderLayout unread counts", () => {
     show();
     expect(live("requests:counts")).toBe(false);
     expect(live("requests:crewCounts")).toBe(false);
+    expect(live("catalogPhotos:reviewCount")).toBe(false);
     expect(given.tabs).toEqual({});
   });
 
@@ -91,6 +124,7 @@ describe("BinderLayout unread counts", () => {
     show([]);
     expect(live("requests:counts")).toBe(false);
     expect(live("requests:crewCounts")).toBe(false);
+    expect(live("catalogPhotos:reviewCount")).toBe(false);
     expect(given.tabs).toEqual({});
   });
 });

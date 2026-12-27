@@ -4674,6 +4674,8 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
     ["requests.crewCounts", (t) => t.query(api.requests.crewCounts, {})],
     // NEO-916: the admin nav's open-request count.
     ["requests.crewOpenCounts", (t) => t.query(api.requests.crewOpenCounts, {})],
+    // NEO-976: the admin nav's photos-to-review count.
+    ["catalogPhotos.reviewCount", (t) => t.query(api.catalogPhotos.reviewCount, {})],
     ["requests.crewMarkRead", (t) => t.mutation(api.requests.crewMarkRead, { id: NOT_AN_ID })],
     ["requests.crewReply", (t) => t.mutation(api.requests.crewReply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
     [
@@ -5713,6 +5715,7 @@ describe("NEO-381: catalog stock photos", () => {
     ["stockPhotoConsent.ts", "setForOwner", "internalMutation"],
     ["stockPhotoConsent.ts", "forgetSharer", "internalMutation"],
     // The public entry points.
+    ["catalogPhotos.ts", "reviewCount", "query"],
     ["catalogPhotos.ts", "reviewChecklists", "query"],
     ["catalogPhotos.ts", "reviewChecklist", "query"],
     ["catalogPhotos.ts", "reviewPhotos", "query"],
@@ -5756,11 +5759,11 @@ describe("NEO-381: catalog stock photos", () => {
   const ADMIN_FNS = [
     "startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline",
     "reviewChecklists", "reviewChecklist", "reviewPhotos", "approvePhotos", "rejectPhotos", "undoRejectPhotos",
-    "approveChecklist", "rejectChecklist", "undoRejectChecklist",
+    "approveChecklist", "rejectChecklist", "undoRejectChecklist", "reviewCount",
   ];
   const COLLECTOR_FNS = ["submit", "withdraw", "mySuggestion", "suggestion"];
 
-  test("catalogPhotos' public surface is exactly the nineteen admin calls and the four collector calls", () => {
+  test("catalogPhotos' public surface is exactly the twenty admin calls and the four collector calls", () => {
     expect(publicFns.sort()).toEqual([...ADMIN_FNS, ...COLLECTOR_FNS].sort());
   });
 

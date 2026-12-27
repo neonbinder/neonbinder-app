@@ -11,7 +11,10 @@ import { resetPickDensityForTests, setPickDensity } from "@/src/hooks/usePickDen
 
 // The header, tabs and phone nav reach Clerk and Convex; the width is all this tests.
 vi.mock("@/components/modules/binder-header", () => ({ default: () => null }));
-vi.mock("@/components/modules/binder-tabs", () => ({ default: () => null }));
+vi.mock("@/components/modules/binder-tabs", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  default: () => null,
+}));
 vi.mock("@/components/modules/mobile-nav", () => ({ default: () => null }));
 
 // The counts: signed in, not an admin, nothing to read (the width is all this tests).

@@ -534,6 +534,56 @@ describe("the review list is admin-only", () => {
   });
 });
 
+describe("reviewCount (the counts on the admin tabs and the Shared photos chip)", () => {
+  const count = (s: S) => s.admin.query(api.catalogPhotos.reviewCount, {});
+
+  test("counts the photos the list shows: live but not reviewed, and waiting", async () => {
+    const s = await setup();
+    expect(await count(s)).toEqual({ count: 0, more: false });
+    await insertShared(s, { status: "live" });
+    await insertShared(s, { status: "submitted", side: "back" });
+    // A second checklist's counts too.
+    await insertShared(s, { cardId: s.fx.gold1, status: "submitted" });
+    expect(await count(s)).toEqual({ count: 3, more: false });
+  });
+
+  test("leaves out rows with nothing to review", async () => {
+    const s = await setup();
+    // Each keeps `needsReview`, as a row that leaves `live` does.
+    for (const status of ["pending", "replaced", "failed"] as const) await insertShared(s, { status });
+    // Reviewed: live, and waiting on a request (a suggestion), neither carries `needsReview`.
+    await insertShared(s, { status: "live", needsReview: undefined });
+    await insertShared(s, { status: "submitted", needsReview: undefined, source: "suggestion" });
+    expect(await count(s)).toEqual({ count: 0, more: false });
+  });
+
+  test("drops one as it is approved", async () => {
+    const s = await setup();
+    const id = await insertShared(s, { status: "live" });
+    await insertShared(s, { status: "submitted", side: "back" });
+    await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [id] });
+    expect(await count(s)).toEqual({ count: 1, more: false });
+  });
+
+  test.each([
+    ["exactly the cap", 50, 49, { count: 99, more: false }],
+    ["one past it, over the two statuses", 50, 50, { count: 99, more: true }],
+    ["past it in live alone", 101, 1, { count: 99, more: true }],
+    ["the cap in live, one waiting", 99, 1, { count: 99, more: true }],
+  ])("is capped: %s", async (_name, live, waiting, want) => {
+    const s = await setup();
+    for (let i = 0; i < live; i++) await insertShared(s, { status: "live" });
+    for (let i = 0; i < waiting; i++) await insertShared(s, { status: "submitted" });
+    expect(await count(s)).toEqual(want);
+  });
+
+  test("refuses a collector and an anonymous caller", async () => {
+    const s = await setup();
+    await expect(s.me.query(api.catalogPhotos.reviewCount, {})).rejects.toThrow(/admin access required/i);
+    await expect(s.t.query(api.catalogPhotos.reviewCount, {})).rejects.toThrow(/not authenticated/i);
+  });
+});
+
 describe("reading the review list", () => {
   test("one checklist by id has its title, sport and counts, and 0 once nothing is left", async () => {
     const s = await setup();

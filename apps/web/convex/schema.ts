@@ -6507,10 +6507,10 @@ export default defineSchema({
     .index("by_copy", ["copyId"])
     // NEO-976 — account deletion: `forgetSharer` pages the deleted user's.
     .index("by_shared_by", ["sharedBy"])
-    // NEO-976 — the admins' review list, both states: all of it, oldest first
-    // (eq true, by _creationTime), and one checklist's, or checklist by
-    // checklist.
-    .index("by_needs_review", ["needsReview"])
+    // NEO-976 — the admins' review list, both states: how many photos it shows
+    // (eq true + "live", then "submitted"), and one checklist's, or checklist
+    // by checklist.
+    .index("by_needs_review_and_status", ["needsReview", "status"])
     .index("by_needs_review_and_checklist", ["needsReview", "checklistId"]),
 
   /**

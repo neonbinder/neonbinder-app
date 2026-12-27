@@ -39,7 +39,8 @@ vi.mock("convex/react", async () => {
   return {
     useConvex: () => convex,
     useQuery: (ref: never, args: unknown) => {
-      if (args === "skip") return undefined;
+      // The chip's photos-to-review count (NEO-976) is on every view, and no request queue.
+      if (args === "skip" || getFunctionName(ref) === "catalogPhotos:reviewCount") return undefined;
       server.queue.push(getFunctionName(ref));
       return { rows: [], more: false };
     },
