@@ -359,14 +359,18 @@ describe("the price", () => {
     expect(await world(s)).toEqual(before);
   });
 
-  test("with no common price, clearing it takes eBay and BSC down too", async () => {
+  // NEO-975 refuses the plain edit first (no common price to fall back on); an Undo is not held by that rule.
+  test("with no common price, an Undo that clears it takes eBay and BSC down too", async () => {
     const s = await setup();
     const copyId = await addShown(s);
     await s.t.run(async (ctx) => {
       for (const row of await ctx.db.query("variantCommonPrices").collect()) await ctx.db.delete(row._id);
     });
     await live(s, { ebay: ["NM"], bsc: true });
-    const data = await refusal(update(s, copyId, { minPriceCents: undefined }));
+    await expect(update(s, copyId, { minPriceCents: undefined })).rejects.toThrow("COMMON_PRICE_NEEDED");
+    const data = await refusal(
+      s.me.mutation(api.collection.updateCopy, { copyId, details: details(s, { minPriceCents: undefined }), undo: true }),
+    );
     expect(why(data)).toEqual(["bsc:noPrice:1", "ebay:noPrice:1"]);
   });
 
