@@ -346,13 +346,16 @@ export const RELEASE_MYSLABS_FAILED = "That didn't go through. Give it another s
 // NEO-982 — a marketplace refused a take-down (or, on eBay, a lower quantity),
 // so a card can still sell there. Said on the dashboard and on the card's panel.
 
-type StuckFacts = Pick<StuckListing, "platform" | "kind" | "cardId" | "offered" | "wanted">;
+type StuckFacts = Pick<StuckListing, "platform" | "kind" | "cardId" | "wanted">;
 
-/** The counts of a listing offering too many; null when the listing is one that is still up. */
-function overCounts(item: Pick<StuckFacts, "kind" | "offered" | "wanted">): { offered: number; wanted: number } | null {
-  return item.kind === "over" && item.offered !== undefined && item.wanted !== undefined
-    ? { offered: item.offered, wanted: item.wanted }
-    : null;
+/**
+ * How many a listing offering too many should be at; null when the listing is
+ * one that should be down. NB holds none of a card that's gone, so that one is
+ * always to be taken down. eBay's own count is never said: NB only knows what it
+ * last sent, which a sale since has changed.
+ */
+function overCount(item: Pick<StuckFacts, "kind" | "cardId" | "wanted">): { wanted: number } | null {
+  return item.kind === "over" && item.cardId !== null && item.wanted !== undefined ? { wanted: item.wanted } : null;
 }
 
 /**
@@ -368,12 +371,12 @@ export function stuckSentence(
     return { before: `Still up on ${name}: a card that's no longer in NeonBinder.`, title: null, after: "" };
   }
   const title = stuckTitle(item);
-  const over = overCounts(item);
+  const over = overCount(item);
   if (over) {
     return {
       before: `Too many on ${name}: `,
       title,
-      after: `. The listing offers ${over.offered}, but NeonBinder has ${over.wanted} to sell there. We couldn't lower it, so it could oversell.`,
+      after: `. NeonBinder has ${over.wanted} to sell there, and we couldn't lower the listing, so it could oversell.`,
     };
   }
   return { before: `Still up on ${name}: `, title, after: ". We couldn't take it down, so it can still sell there." };
@@ -387,10 +390,9 @@ export function stuckTitle(item: Pick<StuckListing, "title">): string {
 /** What to do about it. A card that's gone has no copies below to put right. */
 export function stuckInstruction(item: StuckFacts): string {
   const name = PLATFORM_NAME[item.platform];
-  const over = overCounts(item);
+  const over = overCount(item);
   if (over) {
-    const change = `Change the quantity to ${over.wanted} on ${name}, then tell us here.`;
-    return item.cardId === null ? change : `${change} If ${name}'s count is right, fix your copies below and Sync.`;
+    return `Change the quantity to ${over.wanted} on ${name}, then tell us here. If ${name}'s count is right, fix your copies below and Sync.`;
   }
   switch (item.platform) {
     case "ebay":
@@ -412,14 +414,14 @@ export function openStuckListing(item: Pick<StuckListing, "platform" | "urlIsLis
 
 export function fixedStuckListing(item: StuckFacts): string {
   const name = PLATFORM_NAME[item.platform];
-  const over = overCounts(item);
+  const over = overCount(item);
   return over ? `It's at ${over.wanted} on ${name} now` : `I took it down on ${name}`;
 }
 
 /** The done line. A card that's gone has no copies for the next Sync to check. */
 export function stuckFixedText(item: StuckFacts): string {
   const name = PLATFORM_NAME[item.platform];
-  const over = overCounts(item);
+  const over = overCount(item);
   if (over) return `Got it. NeonBinder has ${name} at ${over.wanted}.`;
   const down = `Got it. NeonBinder has it down on ${name}.`;
   return item.cardId === null ? down : `${down} The next Sync double-checks your copies.`;
@@ -432,6 +434,9 @@ export function stuckPositionLabel({ n, of }: { n: number; of: number }): string
 
 /** A dashboard link to the card: its visible words, then which card. */
 export const STUCK_OPEN_CARD = "Open the card to fix it";
+
+/** A row whose press was refused and that has since left the server's list: nothing more to do. */
+export const STUCK_SORTED = "This one's sorted.";
 
 export const STUCK_FIXING = "Marking it fixed…";
 /** The press didn't reach NB (the server's own refusals say their reason). */

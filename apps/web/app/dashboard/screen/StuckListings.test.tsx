@@ -1,6 +1,6 @@
 /**
  * NEO-982 — Needs a Look's stuck listings: one snag each, the card's title
- * opening its panel; a card that is gone holds the link and "I fixed it"
+ * opening its panel; a card that is gone holds the link and the button
  * itself, and its done line stays once the subscribed list drops it.
  */
 
@@ -59,6 +59,7 @@ const BUTTON = "I took it down on eBay";
 const OPEN = "Open the card to fix it";
 const UP = `Still up on eBay: ${someCard.title}. We couldn't take it down, so it can still sell there.`;
 const MORE = "There are more stuck listings. Fix these and the rest show up.";
+const SORTED = "This one's sorted.";
 
 describe("Needs a Look, stuck listings", () => {
   it("is absent with none, and in the demo", () => {
@@ -87,10 +88,10 @@ describe("Needs a Look, stuck listings", () => {
     expect(within(look()!).queryByText(/then tell us here/)).toBeNull();
   });
 
-  it("over says both counts", () => {
+  it("over says what NeonBinder has to sell, never eBay's count", () => {
     render(<DashboardScreen data={withStuck([{ ...onCard, kind: "over", offered: 2, wanted: 1 }])} />, { wrapper });
     expect(rows()[0].textContent).toBe(
-      `Too many on eBay: ${someCard.title}. The listing offers 2, but NeonBinder has 1 to sell there. We couldn't lower it, so it could oversell.${OPEN}`,
+      `Too many on eBay: ${someCard.title}. NeonBinder has 1 to sell there, and we couldn't lower the listing, so it could oversell.${OPEN}`,
     );
   });
 
@@ -107,12 +108,13 @@ describe("Needs a Look, stuck listings", () => {
     expect(within(row).queryByRole("link", { name: new RegExp(OPEN) })).toBeNull();
   });
 
-  it("a gone card over its count says only the quantity to set, and ends on the count", async () => {
+  it("a gone card over its count is one to take down", async () => {
     render(<DashboardScreen data={withStuck([{ ...gone, kind: "over", offered: 2, wanted: 1 }])} />, { wrapper });
     expect(screen.getByText(GONE)).toBeTruthy();
-    expect(screen.getByText("Change the quantity to 1 on eBay, then tell us here.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "It's at 1 on eBay now" }));
-    await screen.findByText("Got it. NeonBinder has eBay at 1.");
+    expect(screen.getByText("End the listing on eBay, then tell us here.")).toBeTruthy();
+    expect(screen.queryByText(/Change the quantity/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await screen.findByText(DONE);
   });
 
   it("with no listing id a gone card's link goes to the site", () => {
@@ -173,16 +175,18 @@ describe("Needs a Look, stuck listings", () => {
     }
   });
 
-  it("a gone card's refused press keeps its item and error once the list drops it", async () => {
+  it("a gone card's refused press leaves one neutral line, with the keyboard, once the list drops it", async () => {
     const markFixed = vi.fn<MarkStuckFixed>().mockResolvedValue({ ok: false, error: "Nope." });
-    let answer!: (v: { ok: false; error: string }) => void;
-    markFixed.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     const { rerender } = render(<DashboardScreen data={withStuck([gone], false, markFixed)} />, { wrapper });
-    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
-    rerender(<DashboardScreen data={withStuck([], false, markFixed)} />);
-    answer({ ok: false, error: "Nope." });
+    const button = screen.getByRole("button", { name: BUTTON });
+    button.focus();
+    fireEvent.click(button);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Nope."));
-    expect(within(look()!).getByText(GONE)).toBeTruthy();
-    expect(within(look()!).getByRole("button", { name: BUTTON })).toBeTruthy();
+    expect(screen.queryByText(SORTED)).toBeNull();
+    rerender(<DashboardScreen data={withStuck([], false, markFixed)} />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(SORTED).closest("p")));
+    expect(within(look()!).queryByText(GONE)).toBeNull();
+    expect(within(look()!).queryByRole("button")).toBeNull();
+    expect(within(look()!).queryByRole("link", { name: /on eBay/ })).toBeNull();
   });
 });

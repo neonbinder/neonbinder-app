@@ -30,6 +30,7 @@ const UP = `Still up on eBay: ${TITLE}. We couldn't take it down, so it can stil
 const DONE = "Got it. NeonBinder has it down on eBay. The next Sync double-checks your copies.";
 const BUTTON = "I took it down on eBay";
 const OVER = { kind: "over", offered: 3, wanted: 1 } as const;
+const SORTED = "This one's sorted.";
 
 function draw(listings: readonly StuckListing[] | undefined, markFixed: MarkStuckFixed) {
   const element = (next: readonly StuckListing[] | undefined) => (
@@ -59,11 +60,11 @@ describe("what a stuck listing says", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
-  it("over: what the listing offers against what NeonBinder has to sell there, and what to do", async () => {
+  it("over: what NeonBinder has to sell there, never eBay's count, and what to do", async () => {
     draw([listing(OVER)], ok());
     expect(
       says(
-        `Too many on eBay: ${TITLE}. The listing offers 3, but NeonBinder has 1 to sell there. We couldn't lower it, so it could oversell.`,
+        `Too many on eBay: ${TITLE}. NeonBinder has 1 to sell there, and we couldn't lower the listing, so it could oversell.`,
       ),
     ).not.toBeNull();
     expect(
@@ -72,6 +73,15 @@ describe("what a stuck listing says", () => {
     expect(screen.queryByText(/said:/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "It's at 1 on eBay now" }));
     await screen.findByText("Got it. NeonBinder has eBay at 1.");
+  });
+
+  it("a card that's gone is taken down, not lowered: NeonBinder holds none of it", async () => {
+    draw([listing({ ...OVER, cardId: null, title: null })], ok());
+    expect(says("Still up on eBay: a card that's no longer in NeonBinder.")).not.toBeNull();
+    expect(says("End the listing on eBay, then tell us here.")).not.toBeNull();
+    expect(screen.queryByText(/Change the quantity/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await screen.findByText("Got it. NeonBinder has it down on eBay.");
   });
 
   it("MySlabs is named throughout, and a listing with no title takes the card's name", () => {
@@ -116,7 +126,7 @@ describe("what a stuck listing says", () => {
   });
 });
 
-describe("I fixed it", () => {
+describe("saying it's fixed", () => {
   it("says it is busy, sends one press, then leaves the done line with the keyboard", async () => {
     let answer!: (v: { ok: true }) => void;
     const markFixed = vi.fn<MarkStuckFixed>(() => new Promise((resolve) => (answer = resolve)));
@@ -170,7 +180,10 @@ describe("I fixed it", () => {
     expect(markFixed).toHaveBeenCalledTimes(2);
   });
 
-  it("refused after the list has dropped it: the row stays, with its error and the keyboard", async () => {
+  const refused = () => vi.fn<MarkStuckFixed>().mockResolvedValue({ ok: false, error: "Nope." });
+  const sortedLine = () => screen.getByText(SORTED).closest("p")!;
+
+  it("refused after the list has dropped it: one neutral line in its place, with the keyboard", async () => {
     let answer!: (v: { ok: false; error: string }) => void;
     const markFixed = vi.fn<MarkStuckFixed>(() => new Promise((resolve) => (answer = resolve)));
     const view = draw([listing()], markFixed);
@@ -178,26 +191,57 @@ describe("I fixed it", () => {
     button.focus();
     fireEvent.click(button);
     view.list([]);
+    // Still being pressed: the row is as it was.
+    expect(screen.queryByText(SORTED)).toBeNull();
     await act(async () => answer({ ok: false, error: "A sync is running. Try again in a moment." }));
-    expect(screen.getByRole("alert").textContent).toBe("A sync is running. Try again in a moment.");
-    expect(screen.getByRole("button", { name: BUTTON })).toBe(button);
-    expect(button.hasAttribute("aria-disabled")).toBe(false);
-    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(document.activeElement).toBe(sortedLine()));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(says(UP)).toBeNull();
+    expect(screen.queryByText(DONE)).toBeNull();
     view.list([]);
-    expect(says(UP)).not.toBeNull();
-
-    // Pressed again, it is taken: the done line, as for any other.
-    fireEvent.click(button);
-    await act(async () => answer({ ok: true }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(DONE).closest("p")));
+    expect(screen.getByText(SORTED)).toBeTruthy();
+    expect(markFixed).toHaveBeenCalledTimes(1);
   });
 
-  it("refused and still listed: the list decides, so the row leaves when it does", async () => {
-    const view = draw([listing()], vi.fn<MarkStuckFixed>().mockResolvedValue({ ok: false, error: "Nope." }));
-    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+  it("refused and still listed: the list's row stands, then says it's sorted when the list drops it", async () => {
+    const view = draw([listing()], refused());
+    const button = screen.getByRole("button", { name: BUTTON });
+    button.focus();
+    fireEvent.click(button);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Nope."));
+    view.list([listing({ reason: "Newer." })]);
+    expect(screen.getByText("eBay said: Newer.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: BUTTON })).toBe(button);
+    expect(document.activeElement).toBe(button);
     view.list([]);
+    expect(document.activeElement).toBe(sortedLine());
     expect(screen.queryByRole("button")).toBeNull();
+    expect(says(UP)).toBeNull();
+  });
+
+  it("the keyboard moved elsewhere stays there", async () => {
+    const view = draw([listing(), listing({ linkId: "link-2", platform: "myslabs" })], refused());
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await screen.findByText("Nope.");
+    const other = screen.getByRole("button", { name: "I took it down on MySlabs" });
+    other.focus();
+    view.list([listing({ linkId: "link-2", platform: "myslabs" })]);
+    expect(screen.getByText(SORTED)).toBeTruthy();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("a sorted listing flagged again says so again", async () => {
+    const view = draw([listing()], refused());
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await screen.findByText("Nope.");
+    view.list([]);
+    expect(screen.getByText(SORTED)).toBeTruthy();
+    view.list([listing()]);
+    expect(screen.queryByText(SORTED)).toBeNull();
+    expect(screen.getByRole("button", { name: BUTTON })).toBeTruthy();
+    expect(screen.queryByText("Nope.")).toBeNull();
   });
 
   it("a press that never reaches NeonBinder says so", async () => {

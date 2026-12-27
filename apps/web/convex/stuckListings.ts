@@ -40,7 +40,7 @@ export const stuckListingValidator = v.object({
   cardId: v.union(v.id("cardChecklist"), v.null()),
   /** The card's `listingTitle`; null with the card gone. */
   title: v.union(v.string(), v.null()),
-  /** `over` only: how many the listing still offers. */
+  /** `over` only: how many NB last sent it (not the marketplace's count: a sale since has lowered that). */
   offered: v.optional(v.number()),
   /** `over` only: how many NB asked for. */
   wanted: v.optional(v.number()),
@@ -173,13 +173,14 @@ const NOT_FOUND = "NeonBinder can't find that listing.";
 const SYNC_RUNNING = "A sync is running. Try again in a moment.";
 
 /**
- * "I fixed it on eBay" (or MySlabs): takes the seller's word that the listing
- * is now as NB asked, and records it so:
+ * The seller's button ("I took it down on eBay", "It's at 1 on eBay now"):
+ * takes their word that the listing is now as NB asked, and records it so:
  *
  * - eBay `up`: the link is `ended`, offering 0.
  * - MySlabs `up`: the link is `ended`; its slab id stays, so a late sale on it
  *   still routes.
  * - eBay `over`: the listing stays live, offering what NB asked for.
+ * - A card that's gone from NB: always as `up`, since NB holds none of it.
  *
  * The card's stuck line leaves its sync record and the card is queued (only
  * while the seller still syncs there), so the next Sync reads it again. It
@@ -216,9 +217,13 @@ export const markFixed = mutation({
 
     const now = Date.now();
     const cleared = { stuck: undefined, lastUpdated: now };
+    const cardId = found.row.cardId;
+    const card = await ctx.db.get(cardId);
+    // NB holds none of a card that's gone, so its listing was taken down, not lowered.
+    const kind = card ? stuck.kind : "up";
     if (found.platform === "ebay") {
       const { row } = found;
-      if (stuck.kind === "up") {
+      if (kind === "up") {
         await ctx.db.patch(row._id, {
           ...cleared,
           status: "ended",
@@ -231,11 +236,9 @@ export const markFixed = mutation({
         });
       }
     } else {
-      await ctx.db.patch(found.row._id, { ...cleared, ...(stuck.kind === "up" ? { status: "ended" as const } : {}) });
+      await ctx.db.patch(found.row._id, { ...cleared, ...(kind === "up" ? { status: "ended" as const } : {}) });
     }
 
-    const cardId = found.row.cardId;
-    const card = await ctx.db.get(cardId);
     if (card) {
       // `.take(2)`, not `.unique()`: a duplicate row must never fail the press.
       const syncs = await ctx.db

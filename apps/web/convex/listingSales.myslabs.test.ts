@@ -425,7 +425,7 @@ describe("MySlabs sale: paid", () => {
     expect(row?.stuck).toBeUndefined();
   });
 
-  test("NEO-982: after I fixed it, a late paid sale on that slab still routes: sold, and the copy drops once", async () => {
+  test("NEO-982: after the seller marks it fixed, a late paid sale on that slab still routes: sold, and the copy drops once", async () => {
     const s = own(await setup());
     const { cardId, slabId } = await liveRaw(s);
     await addRaw(s, cardId, "Near Mint");

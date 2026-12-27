@@ -3006,7 +3006,7 @@ describe("NEO-774 — a refused MySlabs release leaves the link posting, the hol
   });
 });
 
-// NEO-982 — "I fixed it" writes only the caller's own stuck link. An anonymous
+// NEO-982 — `markFixed` writes only the caller's own stuck link. An anonymous
 // call and another signed-in collector's call, for either site, leave the link,
 // the sync record, the outbox and the scheduler as they were.
 describe("NEO-982 — a refused markFixed writes nothing", () => {

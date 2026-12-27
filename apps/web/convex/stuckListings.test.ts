@@ -321,6 +321,18 @@ describe("markFixed", () => {
     expect(await outbox(s)).toEqual([]);
   });
 
+  test("an over listing of a card that's gone is taken down: ended at 0, nothing queued", async () => {
+    const s = await setup();
+    await listingState(s, "ebay");
+    const id = await ebayLink(s, { stuck: { kind: "over", at: 10, quantity: 1 } });
+    await s.t.run((ctx) => ctx.db.delete(s.cardId));
+    expect(await s.me.mutation(api.stuckListings.markFixed, { platform: "ebay", linkId: id })).toEqual({ ok: true });
+    const row = await get(s, id);
+    expect(row).toMatchObject({ status: "ended", pushed: { quantity: 0 } });
+    expect(row?.stuck).toBeUndefined();
+    expect(await outbox(s)).toEqual([]);
+  });
+
   test("works for a card gone from the catalog", async () => {
     const s = await setup();
     await listingState(s, "myslabs");

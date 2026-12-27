@@ -135,6 +135,8 @@ interface Offer {
   sku: string;
   status: "UNPUBLISHED" | "PUBLISHED";
   listingId?: string;
+  /** What a published offer's `listing.listingStatus` reads; `ACTIVE` unless set, omitted when null. */
+  listingStatus?: string | null;
   body: any;
 }
 
@@ -270,7 +272,16 @@ class FakeEbay {
       const sku = u.searchParams.get("sku");
       const found = [...this.offers.values()].filter((o) => o.sku === sku);
       return json(
-        { offers: found.map((o) => ({ offerId: o.offerId, sku: o.sku, status: o.status, listing: o.listingId ? { listingId: o.listingId } : undefined })) },
+        {
+          offers: found.map((o) => ({
+            offerId: o.offerId,
+            sku: o.sku,
+            status: o.status,
+            listing: o.listingId
+              ? { listingId: o.listingId, ...(o.listingStatus === null ? {} : { listingStatus: o.listingStatus ?? "ACTIVE" }) }
+              : undefined,
+          })),
+        },
       );
     }
     const put = /^\/sell\/inventory\/v1\/offer\/([^/]+)$/.exec(p);
@@ -5416,7 +5427,125 @@ describe("eBay drain: flagging a listing that may sell twice (NEO-982)", () => {
     expect((await link()).stuck?.kind).toBe("up");
   });
 
-  test("after I fixed it (taken down), a full sync neither flags it again nor relists it", async () => {
+  /** The reads of an offer by SKU. */
+  const offerReads = () => ebay.calls.filter((c) => c.method === "GET" && c.path === "/sell/inventory/v1/offer");
+  type Listed = Awaited<ReturnType<typeof listed>>;
+  /** The last copy has sold and eBay refuses the take-down with the 400 its contract lists for an offer that is gone. */
+  const soldOutRefused = async (
+    arrange: (offer: Offer) => void,
+    before: (l: Listed) => Promise<unknown> = async () => {},
+  ) => {
+    const l = await listed();
+    await before(l);
+    await l.setQuantity(0);
+    arrange(ebay.offerFor(l.sku)!);
+    failPath(WITHDRAW, 400, 25713);
+    ebay.calls = [];
+    await l.sync();
+    return l;
+  };
+  const unpublish = (offer: Offer) => {
+    offer.status = "UNPUBLISHED";
+    delete offer.listingId;
+  };
+  /** The ways eBay shows the listing is down. */
+  const DOWN: ReadonlyArray<[string, (offer: Offer) => void]> = [
+    ["its listing ENDED", (o) => void (o.listingStatus = "ENDED")],
+    ["its listing EBAY_ENDED", (o) => void (o.listingStatus = "EBAY_ENDED")],
+    ["the offer unpublished", unpublish],
+    ["no offer (an empty list)", () => ebay.offers.clear()],
+    ["no offer (a 404)", () => void (ebay.offerReadStatus = 404)],
+  ];
+  /** The ways it does not: still a listing, unclear, or a read that fails. */
+  const NOT_DOWN: ReadonlyArray<[string, (offer: Offer) => void]> = [
+    ["its listing ACTIVE", (o) => void (o.listingStatus = "ACTIVE")],
+    ["its listing OUT_OF_STOCK", (o) => void (o.listingStatus = "OUT_OF_STOCK")],
+    ["its listing INACTIVE", (o) => void (o.listingStatus = "INACTIVE")],
+    ["its listing NOT_LISTED", (o) => void (o.listingStatus = "NOT_LISTED")],
+    ["published with no listing status", (o) => void (o.listingStatus = null)],
+    ["the read answered 400", () => void (ebay.offerReadStatus = 400)],
+    ["the read answered 429", () => void (ebay.offerReadStatus = 429)],
+    ["the read answered 500", () => void (ebay.offerReadStatus = 500)],
+  ];
+
+  test.each(DOWN)("a refused take-down with %s is already ended: no flag, no problem", async (_name, arrange) => {
+    const { s, v, link, problems } = await soldOutRefused(arrange);
+
+    expect(await link()).toMatchObject({ status: "ended", pushed: { quantity: 0 } });
+    expect((await link()).stuck).toBeUndefined();
+    expect(await problems()).toEqual([]);
+    expect((await record(s, v.variantId))?.counts).toMatchObject({ zeroed: 1, skipped: 0 });
+    expect(await outbox(s)).toEqual([]);
+    expect(offerReads()).toHaveLength(1);
+  });
+
+  test.each(NOT_DOWN)("a refused take-down with %s is flagged", async (_name, arrange) => {
+    const { link, problems } = await soldOutRefused(arrange);
+
+    expect(await link()).toMatchObject({ status: "live", stuck: { kind: "up" } });
+    expect(await problems()).toEqual([expect.objectContaining({ stillUp: true })]);
+    expect(offerReads()).toHaveLength(1);
+  });
+
+  test("a refused take-down whose read times out is flagged", async () => {
+    const { link, setQuantity, sync } = await listed();
+    await setQuantity(0);
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith(WITHDRAW)) return Response.json({ errors: [{ errorId: 25713 }] }, { status: 400 });
+      if (path === "/sell/inventory/v1/offer") throw new DOMException("slow", "TimeoutError");
+      return ebay.fetch(url, init);
+    }) as typeof fetch);
+
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live", stuck: { kind: "up" } });
+  });
+
+  test("a take-down that lands reads nothing back", async () => {
+    const { link, setQuantity, sync } = await listed();
+    await setQuantity(0);
+    ebay.calls = [];
+
+    await sync();
+
+    expect((await link()).status).toBe("ended");
+    expect(offerReads()).toEqual([]);
+  });
+
+  test.each([404, 500])("a take-down answered %i reads nothing back", async (status) => {
+    const { setQuantity, sync } = await listed();
+    await setQuantity(0);
+    failPath(WITHDRAW, status);
+    ebay.calls = [];
+
+    await sync();
+
+    expect(offerReads()).toEqual([]);
+  });
+
+  test.each([
+    ["ENDED", "ended", undefined],
+    ["ACTIVE", "live", "up"],
+  ])("a gone variant's refused take-down reads the listing back: %s", async (listingStatus, status, stuck) => {
+    const { s, v, sync, link } = await listed();
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(v.variantId);
+    });
+    ebay.offers.forEach((o) => (o.listingStatus = listingStatus));
+    failPath(WITHDRAW, 400, 25713);
+    ebay.calls = [];
+
+    await sync();
+
+    expect((await link()).status).toBe(status);
+    expect((await link()).stuck?.kind).toBe(stuck);
+    expect(offerReads()).toHaveLength(1);
+    // Kept queued only while there is something left to take down.
+    expect((await outbox(s)).length).toBe(stuck ? 1 : 0);
+  });
+
+  test("after the seller marks it fixed (taken down), a full sync neither flags it again nor relists it", async () => {
     const { s, v, sync, link, setQuantity, problems } = await listed();
     await setQuantity(0);
     failPath(WITHDRAW, 400);
@@ -5436,7 +5565,7 @@ describe("eBay drain: flagging a listing that may sell twice (NEO-982)", () => {
     expect((await link()).stuck).toBeUndefined();
   });
 
-  test("after I fixed it (lowered), a full sync sends nothing", async () => {
+  test("after the seller marks it fixed (lowered), a full sync sends nothing", async () => {
     const { s, v, sync, sku, link, setQuantity } = await listed(2);
     await setQuantity(1);
     ebay.rejectQuantitySkus = new Set([sku]);
@@ -5521,6 +5650,50 @@ describe("eBay drain: a whole bulk call refused, a held raise, a moved copy (NEO
     await sync();
 
     expect(await link()).toMatchObject({ status: "live", pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+  });
+
+  test.each([
+    ["item", ITEMS, true],
+    ["price and quantity", PRICE_QTY, false],
+  ])("the whole bulk %s call refused for one listing keeps eBay's line", async (_name, path, retitled) => {
+    const { link, lower, retitle, sync } = await listedTwo();
+    await lower();
+    if (retitled) await retitle();
+    // A 403 carries eBay's text to the drain (a whole bulk call's 400 does not).
+    failPath(path, 403);
+
+    await sync();
+
+    expect((await link()).stuck?.reason).toBe("RAW-EBAY-TEXT.");
+  });
+
+  test.each([
+    ["item", ITEMS, true],
+    ["price and quantity", PRICE_QTY, false],
+  ])("the whole bulk %s call refused for several listings keeps no reason", async (_name, path, retitled) => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+    await listOnEbay(s);
+    const nm = { homeId: s.box, condition: "Near Mint", minPriceCents: 500, quantity: 2 };
+    const copies = [await addWithPhoto(s, v.cardIds[0], nm, "tokA"), await addWithPhoto(s, v.cardIds[1], nm, "tokB")];
+    const sync = async (seq: number) => {
+      await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId, seq })));
+      await drain(s);
+    };
+    await sync(1);
+    await s.t.run(async (ctx) => {
+      for (const copy of copies) await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { quantity: 1 });
+      if (retitled) for (const id of v.cardIds) await ctx.db.patch(id, { listingTitle: TITLE } as never);
+    });
+    failPath(path, 403);
+
+    await sync(2);
+
+    const flagged = (await links(s)).map((l) => l.stuck);
+    expect(flagged).toEqual([
+      { kind: "over", quantity: 1, at: expect.any(Number) },
+      { kind: "over", quantity: 1, at: expect.any(Number) },
+    ]);
   });
 
   test.each([

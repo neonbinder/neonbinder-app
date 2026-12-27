@@ -1,7 +1,7 @@
 /**
  * Dropping some of one card's problems from a variant's sync record and
  * recounting it. One home for NEO-774's `mayBeListed` hold (`lib/myslabsHold`)
- * and NEO-982's "I fixed it" (`stuckListings.markFixed`), so the two cannot
+ * and NEO-982's stuck-listing button (`stuckListings.markFixed`), so the two cannot
  * count differently. Also NEO-982's read without the `stillUp` lines.
  */
 import type { Doc, Id } from "../_generated/dataModel";

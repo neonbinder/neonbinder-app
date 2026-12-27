@@ -24,6 +24,9 @@ Quirks worth remembering when building on them:
 - `deleteInventoryItem` also deletes the SKU's unpublished offers and
   single-variation listings. The contract lists a missing SKU under 400/25702
   as well as a bare 404, so a 404 check alone may not catch "already gone".
+- Enum type pages (`.../types/slr:...`) are also JS apps and the contract only
+  links to them; a generated SDK on GitHub carries the values with their
+  descriptions (`gh search code EBAY_ENDED`, for `ListingStatusEnum`).
 - The fulfillment-policy create path carries a trailing slash in the spec.
 - Enums the contract only links to (Inventory `PackageTypeEnum`) are absent
   from the JSON and the doc page is a JS app; a generated SDK on GitHub

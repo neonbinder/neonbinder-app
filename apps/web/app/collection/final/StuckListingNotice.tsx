@@ -1,5 +1,5 @@
 import { ArrowTopRightOnSquareIcon, CheckCircleIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import type { MarkStuckFixed, StuckListing } from "./data/types";
 import {
@@ -7,6 +7,7 @@ import {
   openStuckListing,
   STUCK_FIX_FAILED,
   STUCK_FIXING,
+  STUCK_SORTED,
   stuckFixedText,
   stuckInstruction,
   stuckPositionLabel,
@@ -26,13 +27,17 @@ import {
  *
  * The list is subscribed, so a fixed listing leaves it at once. One the
  * collector fixed here keeps its place with the done line (`useStuckRows`),
- * which takes the keyboard: the button it was on is gone.
+ * which takes the keyboard: the button it was on is gone. One whose press was
+ * refused and that leaves the list some other way keeps its place too, saying
+ * only that it's sorted.
  */
 
 export interface StuckRow {
   item: StuckListing;
   /** The server took the collector's word for it: the row says so. */
   fixed: boolean;
+  /** The press was refused and the server's list has since dropped it: nothing left to press. */
+  sorted: boolean;
 }
 
 export interface StuckRows {
@@ -40,19 +45,21 @@ export interface StuckRows {
   /** The collector pressed the row at `index`: keep it in place. */
   press(item: StuckListing, index: number): void;
   fixed(linkId: string): void;
-  /** Not taken: the server's list shows the row, or it stays here if the list has dropped it. */
+  /** Not taken: the server's list shows the row, and it stays here, sorted, once the list drops it. */
   refused(linkId: string): void;
 }
 
-interface Held extends StuckRow {
+interface Held {
+  item: StuckListing;
+  fixed: boolean;
   index: number;
-  /** A fixed row the server's list has since dropped. */
+  /** A fixed or refused row the server's list has since dropped. */
   left: boolean;
   /** The press was not taken. */
   refused: boolean;
 }
 
-/** The server's stuck listings, plus the ones being fixed or just fixed here. */
+/** The server's stuck listings, plus the ones being fixed, just fixed or sorted here. */
 export function useStuckRows(live: readonly StuckListing[] | undefined): StuckRows {
   const [held, setHeld] = useState<ReadonlyMap<string, Held>>(new Map());
 
@@ -61,21 +68,22 @@ export function useStuckRows(live: readonly StuckListing[] | undefined): StuckRo
     const flagged = new Set(live.map((i) => i.linkId));
     let next: Map<string, Held> | null = null;
     for (const [linkId, row] of held) {
-      if (!row.fixed) {
-        // Refused and still listed: the list's own row stands. Dropped from it: kept, so its
-        // error is heard and the keyboard stays on the button.
-        if (row.refused && flagged.has(linkId)) (next ??= new Map(held)).delete(linkId);
-        continue;
-      }
+      // The press is still out: the row stays as it was pressed.
+      if (!row.fixed && !row.refused) continue;
       if (!row.left && !flagged.has(linkId)) (next ??= new Map(held)).set(linkId, { ...row, left: true });
       else if (row.left && flagged.has(linkId)) (next ??= new Map(held)).delete(linkId);
     }
     if (next) setHeld(next);
   }
 
-  const rows: StuckRow[] = (live ?? []).filter((i) => !held.has(i.linkId)).map((item) => ({ item, fixed: false }));
-  for (const row of [...held.values()].sort((a, b) => a.index - b.index)) {
-    rows.splice(row.index, 0, { item: row.item, fixed: row.fixed });
+  // Refused and still listed: the list's own row stands.
+  const kept = [...held.values()].filter((row) => !row.refused || row.left);
+  const keptIds = new Set(kept.map((row) => row.item.linkId));
+  const rows: StuckRow[] = (live ?? [])
+    .filter((i) => !keptIds.has(i.linkId))
+    .map((item) => ({ item, fixed: false, sorted: false }));
+  for (const row of kept.sort((a, b) => a.index - b.index)) {
+    rows.splice(row.index, 0, { item: row.item, fixed: row.fixed, sorted: row.refused });
   }
 
   return {
@@ -219,6 +227,31 @@ export function StuckFixedLine({ item, icon = false }: { item: StuckListing; ico
   );
 }
 
+/**
+ * What a refused row says once the list has dropped it. Its controls went with
+ * the old words, so it takes the keyboard if it was on one of them (it fell to
+ * the page), and leaves it alone anywhere else. A layout effect: a dialog would
+ * otherwise take the keyboard back to itself first.
+ */
+export function StuckSortedLine({ icon = false }: { icon?: boolean }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      ref.current?.focus({ preventScroll: true });
+    }
+  }, []);
+  return (
+    <p
+      ref={ref}
+      tabIndex={-1}
+      className="flex items-center gap-2 rounded-sm text-sm font-semibold text-ink-2 focus-outline"
+    >
+      {icon && <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />}
+      <span className="min-w-0">{STUCK_SORTED}</span>
+    </p>
+  );
+}
+
 /** The card panel's notices, one per stuck listing of this card. Nothing when there are none. */
 export default function StuckListingNotices({
   listings,
@@ -236,7 +269,7 @@ export default function StuckListingNotices({
   const items = stuck.rows.map((r) => r.item);
   return (
     <div className="space-y-3">
-      {stuck.rows.map(({ item, fixed }, index) => {
+      {stuck.rows.map(({ item, fixed, sorted }, index) => {
         const { before, title, after } = stuckSentence({ ...item, title: item.title ?? cardName });
         const reason = stuckReasonLine(item);
         const position = stuckPosition(items, item);
@@ -244,6 +277,8 @@ export default function StuckListingNotices({
           <div key={`stuck-${item.linkId}`}>
             {fixed ? (
               <StuckFixedLine item={item} icon />
+            ) : sorted ? (
+              <StuckSortedLine icon />
             ) : (
               <>
                 <div className="flex items-start gap-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink">

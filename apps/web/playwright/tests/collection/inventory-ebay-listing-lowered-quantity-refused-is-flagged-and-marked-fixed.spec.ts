@@ -1,5 +1,5 @@
 // NEO-982 (R1): when eBay refuses to lower a listing's quantity, the seller is told on the dashboard and on
-// the card that it offers more than NeonBinder has to sell, with both counts, and "It's at 2 on eBay now"
+// the card that there are too many on eBay, with how many NeonBinder has to sell, and "It's at 2 on eBay now"
 // clears both for good while the listing stays up.
 //
 // The flow, on the stand-in eBay (NEO-555: the worker's own fake seller):
@@ -11,8 +11,8 @@
 //   2. eBay is made to refuse price and quantity changes (400 on `bulk_update_price_quantity`, the one call a
 //      count alone is sent with), the quantity is lowered to 2 on the checklist and the set synced: its line
 //      reads "1 listed, 1 error".
-//   3. The dashboard's Needs a Look: "Too many on eBay: <title>. The listing offers 3, but NeonBinder has 2 to
-//      sell there. We couldn't lower it, so it could oversell." The set is not on the dashboard's Sync status
+//   3. The dashboard's Needs a Look: "Too many on eBay: <title>. NeonBinder has 2 to sell there, and we
+//      couldn't lower the listing, so it could oversell." The set is not on the dashboard's Sync status
 //      as well. Its links open the card's panel on the same words, eBay's own reason, what to do ("Change the
 //      quantity to 2 on eBay ..."), "Open on eBay" to the listing and "It's at 2 on eBay now". Pressed: the
 //      done line, and Back finds the dashboard without the item.
@@ -27,7 +27,7 @@
 // is proven is NB's side, which is all the seller sees here.
 //
 // What would turn this red: a refused lowering that only shows as an error on Sync status, or shows twice; the
-// wrong count, or the two swapped; the "still up" words for a listing that should stay up; a press that ends
+// wrong count; the "still up" words for a listing that should stay up; a press that ends
 // the listing in NB's books, or clears only one of the two places; a later Sync that sends the count again.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
@@ -106,7 +106,7 @@ test.afterEach(async ({ context, ebayFake }) => {
 });
 
 test(
-  "Inventory: an eBay listing eBay won't lower is flagged on the dashboard and the card with both counts, and saying it's at the right count clears it for good",
+  "Inventory: an eBay listing eBay won't lower is flagged on the dashboard and the card as too many, and saying it's at the right count clears it for good",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, ebayFake }) => {
     written.connected = false;
@@ -226,11 +226,11 @@ test(
     const refused = await pressSyncAndFollow(checklist);
     await expect(refused.line).toHaveText(new RegExp(`^${EBAY}1 listed, 1 error(?!s)`));
 
-    // --- 3. Told on the dashboard and on the card, with both counts; marked done there -----------------------
+    // --- 3. Told on the dashboard and on the card, with how many NB has; marked done there -----------------------
     const stuck: StuckListingFacts = {
       platform: EBAY,
       title: cardTitle,
-      over: { offered: LISTED, wanted: LEFT },
+      over: { wanted: LEFT },
       reason: REFUSED_WORDS,
       url: /^https:\/\/www\.(sandbox\.)?ebay\.com\/itm\/\d+$/,
       cardId,

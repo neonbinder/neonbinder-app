@@ -15,6 +15,7 @@ import {
 import {
   StuckFixedLine,
   StuckListingActions,
+  StuckSortedLine,
   stuckPosition,
   stuckSuffix,
   type StuckRows,
@@ -442,7 +443,7 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
 
   return (
     <>
-      {stuck.rows.map(({ item, fixed }, index) => {
+      {stuck.rows.map(({ item, fixed, sorted }, index) => {
         const { before, title, after } = stuckSentence(item);
         const reason = item.cardId === null ? stuckReasonLine(item) : null;
         const position = stuckPosition(items, item);
@@ -450,10 +451,12 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
         return (
           <Snag
             key={`stuck-${item.linkId}`}
-            tone={fixed ? "quiet" : "danger"}
+            tone={fixed || sorted ? "quiet" : "danger"}
             icon={
               fixed ? (
                 <CheckCircleIcon className="size-5 text-neon-green-text" />
+              ) : sorted ? (
+                <CheckCircleIcon className="size-5" />
               ) : (
                 <ExclamationTriangleIcon className="size-5" />
               )
@@ -461,6 +464,8 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
           >
             {fixed ? (
               <StuckFixedLine item={item} />
+            ) : sorted ? (
+              <StuckSortedLine />
             ) : (
               <>
                 {position && <p className="text-sm font-semibold text-ink">{stuckPositionLabel(position)}</p>}

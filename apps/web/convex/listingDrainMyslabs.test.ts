@@ -2934,7 +2934,7 @@ describe("MySlabs drain: flagging a slab that may sell twice (NEO-982)", () => {
     expect(await link()).toMatchObject({ status: "live" });
   });
 
-  test("after I fixed it, a full sync neither flags it again nor posts it, and its slab id stays", async () => {
+  test("after the seller marks it fixed, a full sync neither flags it again nor posts it, and its slab id stays", async () => {
     const { s, v, slabId, link, sync, problems } = await listedThenGone();
     myslabs.fail("DELETE /slabs/{id}", 400);
     await sync();

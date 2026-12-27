@@ -20,8 +20,8 @@ export interface StuckListingFacts {
   platform: "eBay" | "MySlabs";
   /** The card's listing title. */
   title: string;
-  /** Up, but offering too many: how many the listing offers, and how many NB has to sell. Absent: it should be down. */
-  over?: { offered: number; wanted: number };
+  /** Up, but offering too many: how many NB has to sell there. Absent: it should be down. */
+  over?: { wanted: number };
   /** The marketplace's own words for refusing. */
   reason: string;
   /** Where "Open on <marketplace>" goes: the listing itself. */
@@ -35,7 +35,7 @@ const OPEN_CARD = "Open the card to fix it";
 function words({ platform, title, over }: StuckListingFacts) {
   if (over) {
     return {
-      sentence: `Too many on ${platform}: ${title}. The listing offers ${over.offered}, but NeonBinder has ${over.wanted} to sell there. We couldn't lower it, so it could oversell.`,
+      sentence: `Too many on ${platform}: ${title}. NeonBinder has ${over.wanted} to sell there, and we couldn't lower the listing, so it could oversell.`,
       instruction: `Change the quantity to ${over.wanted} on ${platform}, then tell us here. If ${platform}'s count is right, fix your copies below and Sync.`,
       button: `It's at ${over.wanted} on ${platform} now`,
       done: `Got it. NeonBinder has ${platform} at ${over.wanted}.`,

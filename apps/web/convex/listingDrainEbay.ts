@@ -118,6 +118,7 @@ import {
   ebayRefusalLine,
   getCardCategoryAspects,
   getOfferBySku,
+  isSkuListingDown,
   openEbaySellerSession,
   publishOffer,
   sayEbayFailure,
@@ -1086,9 +1087,28 @@ export async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[
 }
 
 /**
+ * NEO-982: a standing refusal of a take-down is read back before the listing is
+ * called still up. eBay's contract lists 400 as well as 404 for `withdrawOffer`,
+ * so a listing eBay already ended (the last copy sold) can come back as a
+ * refusal. Only a read that shows it down counts (`isSkuListingDown`); the error
+ * id decides nothing, and a read that fails leaves the refusal standing.
+ */
+async function downDespiteRefusal(
+  ctx: DrainCtx,
+  session: EbaySellerSession,
+  sku: string,
+  failure: EbayFailure,
+): Promise<boolean> {
+  if (!isStandingRefusal(refusedStatusOf(failure))) return false;
+  const read = await isSkuListingDown(ctx, session, sku);
+  return read.ok && read.value;
+}
+
+/**
  * Withdraws the owner's live eBay listings for some cards (a gone variant's
- * queued cards) and records each one ended. Best effort per listing; a 404
- * is already down. `failedCards` are cards whose listing eBay would not end.
+ * queued cards) and records each one ended. Best effort per listing; a 404,
+ * or a refusal the read shows was needless (`downDespiteRefusal`), is already
+ * down. `failedCards` are cards whose listing eBay would not end.
  */
 async function withdrawLiveForCards(
   ctx: DrainCtx,
@@ -1145,7 +1165,7 @@ async function withdrawLiveForCards(
       for (const l of live) if (l.status === "live") failedCards.add(l.cardId);
       return { kind: "stop", failure: r.failure, failedCards: [...failedCards] };
     }
-    if (!r.ok && r.failure.httpStatus !== 404) {
+    if (!r.ok && r.failure.httpStatus !== 404 && !(await downDespiteRefusal(ctx, run.session, link.sku, r.failure))) {
       failedCards.add(link.cardId);
       if (isStandingRefusal(refusedStatusOf(r.failure))) {
         stuck.push({ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) });
@@ -1666,12 +1686,17 @@ async function syncEbayVariant(
   /** Whether a link is a live listing offering more than the count NB is sending. */
   const offersMore = (link: LinkOut | null, quantity: number): link is LinkOut =>
     link?.status === "live" && link.pushed !== null && link.pushed.quantity > quantity;
-  /** NEO-982: a whole bulk call refused leaves every listing NB was lowering with it offering too many. */
+  /**
+   * NEO-982: a whole bulk call refused leaves every listing NB was lowering with
+   * it offering too many. eBay's error is the call's: with more than one listing
+   * in it, it may be about another one, so no reason is kept.
+   */
   const flagRefusedCall = (r: EbayResult<unknown>, sent: ReadonlyArray<{ link: LinkOut | null; quantity: number }>): void => {
     if (r.ok || !isStandingRefusal(refusedStatusOf(r.failure))) return;
+    const why = sent.length === 1 ? stuckReasonOf(r.failure.errors) : {};
     for (const { link, quantity } of sent) {
       if (offersMore(link, quantity)) {
-        stuckSets.push({ linkId: link.linkId, kind: "over", quantity, ...stuckReasonOf(r.failure.errors) });
+        stuckSets.push({ linkId: link.linkId, kind: "over", quantity, ...why });
       }
     }
   };
@@ -1754,8 +1779,9 @@ async function syncEbayVariant(
     if (target && (await listableAgain(link, target.cardId))) return { stillUp: true };
     const r = await withdrawOffer(ctx, session, link.offerId as string);
     if (!r.ok && STOPPING.has(r.failure.kind)) return { end: (await stopOn(r)) as VariantResult };
-    // 404: eBay no longer has the offer live (ended or sold out elsewhere).
-    if (!r.ok && r.failure.httpStatus !== 404) {
+    // 404: eBay no longer has the offer live (ended or sold out elsewhere). It
+    // can say the same as a refusal, so a refusal is read back first.
+    if (!r.ok && r.failure.httpStatus !== 404 && !(await downDespiteRefusal(ctx, session, link.sku, r.failure))) {
       const problem: StoredProblem = {
         cardId: link.cardId,
         reason: "rejected",
