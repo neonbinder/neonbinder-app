@@ -27,7 +27,14 @@
  *  - after them, per card with stock before: its lines again. A card with
  *    nothing left for sale, none of it moved to another card, ends here;
  *  - a listing link (or the BSC sync record) is read only for a card and
- *    platform where the rule would refuse if that listing were live.
+ *    platform where the rule would refuse if that listing were live;
+ *  - a distinct copy's photos are read once, before and after sharing the read
+ *    (`Reads.photoKeys`), and only beside an eBay listing no copy owns yet. A
+ *    card with such a listing is handed out before the writes too: a photo a
+ *    write deletes is not there to be read afterwards;
+ *  - a read made per distinct copy asks for room first and, with none left,
+ *    refuses the write in plain words (`Reads.spare`): it is never skipped.
+ *    Before the writes it also leaves them their room.
  *
  * NEO-979: on eBay and MySlabs a listing is one SKU or key, handed out as the
  * drain hands it (`assignEbaySkus`, `assignMyslabsKeys`), which reads the card's
@@ -43,7 +50,7 @@ import type { MutationCtx } from "./_generated/server";
 import { bscListedOn } from "../lib/collection/listed-on";
 import { copyPhotoObjectKey, copyPhotoTokenOf } from "./copyPhotos";
 import type { ListingPlatformKey } from "../lib/marketplace/listing-copy";
-import { MAX_LINES_PER_CARD } from "./collection";
+import { COLLECTION_ERRORS, MAX_LINES_PER_CARD, refuse } from "./collection";
 import { commonPriceCentsOf } from "./listingGate";
 import { carriesPlatformRef, listingStatesOf, listsOnMarketplaces, pushesCounts } from "./listingOutbox";
 import type { BscEra } from "./lib/bscConditions";
@@ -116,17 +123,23 @@ const SHARED_REF_CHECK_EVERY = 50;
 export const READ_BYTES_RESERVE = 4 * 1024 * 1024;
 /** The database calls every open-ended walk leaves unmade of the transaction's limit. */
 const DATABASE_QUERIES_RESERVE = 500;
+/** Photo rows read for one copy: two sides live, and the hour's detached and replaced ones. */
+const PHOTO_ROWS_PER_COPY = 32;
+/** The database calls a per-copy read made before the writes leaves for them and the re-reads after. */
+const BEFORE_WRITES_QUERIES_RESERVE = 1500;
 /** Past this many cards, the owner's queued BSC changes are read once, not per card. */
 const OUTBOX_SCAN_FROM_CARDS = 20;
 /** The most queued rows that one read takes; with more, it is per card again. */
 const OUTBOX_SCAN_ROWS = 200;
 
+/** A batch whose distinct copies are more than one transaction can check. */
+const TOO_MANY_TO_CHECK = "That's too many cards to check at once. Remove them in smaller bites.";
+
 /** Whether there is room for one more read (`READ_BYTES_RESERVE`, `DATABASE_QUERIES_RESERVE`). */
-async function roomToRead(ctx: MutationCtx): Promise<boolean> {
+async function roomToRead(ctx: MutationCtx, queriesReserve = DATABASE_QUERIES_RESERVE): Promise<boolean> {
   const metrics = await ctx.meta.getTransactionMetrics();
   return (
-    metrics.bytesRead.remaining >= READ_BYTES_RESERVE &&
-    metrics.databaseQueries.remaining >= DATABASE_QUERIES_RESERVE
+    metrics.bytesRead.remaining >= READ_BYTES_RESERVE && metrics.databaseQueries.remaining >= queriesReserve
   );
 }
 
@@ -156,11 +169,17 @@ class Reads {
   private readonly ebayRows = new Map<string, Map<string, EbayLink | null>>();
   private readonly myslabsRows = new Map<string, Map<string, MyslabsKeyLink>>();
   private readonly myslabsLive = new Map<string, boolean>();
+  /** A distinct copy's photo keys: every row's, and the live ones'. */
+  private readonly photos = new Map<string, { all: string[]; live: string[] }>();
+  /** For a link with no recorded photo copy, by SKU: whose photos it carries. */
+  private readonly picturedOwners = new Map<string, string | null>();
   private readonly bscRefs = new Map<Id<"selectorOptions">, Map<string, number>>();
   private readonly syncs = new Map<string, Doc<"marketplaceListingSyncs"> | null>();
   private skuPart: string | undefined;
   private minimum: number | undefined;
   linesRead = 0;
+  /** Set once the gated writes are done (`refuseTakeDown`). */
+  written = false;
 
   constructor(
     readonly ctx: MutationCtx,
@@ -284,12 +303,25 @@ class Reads {
       rows = new Map(
         links.map((l) => [
           buildMyslabsSku(part, cardId, l.listingKey) ?? l.sku,
-          { status: l.status, copyId: l.copyId ?? null },
+          { status: l.status, copyId: l.copyId ?? null, photoCopyId: l.photoCopyId ?? null },
         ]),
       );
       this.myslabsRows.set(cardId, rows);
     }
     return rows;
+  }
+
+  /** Refuses the write when there is no room left for one more per-copy read. */
+  private async spare(): Promise<void> {
+    const reserve = this.written ? DATABASE_QUERIES_RESERVE : BEFORE_WRITES_QUERIES_RESERVE;
+    if (!(await roomToRead(this.ctx, reserve))) refuse(COLLECTION_ERRORS.limit, TOO_MANY_TO_CHECK);
+  }
+
+  /** Whether the card has an eBay listing no copy owns yet, still up or on its way. */
+  async hasUnclaimedEbayListing(cardId: Id<"cardChecklist">): Promise<boolean> {
+    return [...(await this.ebayLinks(cardId)).values()].some(
+      (link) => link !== null && link.copyId === null && link.status !== "ended",
+    );
   }
 
   /**
@@ -306,12 +338,13 @@ class Reads {
     const rows = await this.ebayLinks(cardId);
     const { targets } = foldEbayTargets({ copies: lines, commonPriceCents: common, skus: UNCHECKED_EBAY_SKUS });
     const distinct: Array<Id<"collectionCopies">> = [];
-    let unclaimed = false;
+    const unclaimed = new Map<string, EbayLink>();
     for (const t of targets) {
       if (!t.copy) continue;
       distinct.push(t.copy.copyId);
       if (!rows.has(t.sku)) {
         const sku = ebayCopySkuOf(t.copy.copyId, t.conditionCode);
+        await this.spare();
         const row = await this.ctx.db
           .query("marketplaceListingLinks")
           .withIndex("by_owner_platform_sku", (q) =>
@@ -320,51 +353,78 @@ class Reads {
           .first();
         rows.set(t.sku, row ? ebayLinkOf(row) : null);
       }
-      const card = rows.get(UNCHECKED_EBAY_SKUS.card(cardId, t.conditionCode));
-      if (card && card.copyId === null && card.status !== "ended") unclaimed = true;
+      const cardSku = UNCHECKED_EBAY_SKUS.card(cardId, t.conditionCode);
+      const link = rows.get(cardSku);
+      if (link && link.copyId === null && link.status !== "ended") unclaimed.set(cardSku, link);
     }
     const keys = new Map<string, string[]>();
-    if (unclaimed) {
-      for (const copyId of distinct) keys.set(copyId, await this.photoKeys(copyId, asItWas));
-      for (const link of rows.values()) {
-        if (link) link.photoCopyId ??= await this.picturedOwner(link);
+    const owners = new Map<string, string | null>();
+    if (unclaimed.size > 0) {
+      const photographed = new Set(lines.filter((l) => l.hasPhotos).map((l) => l.copyId));
+      for (const copyId of distinct) {
+        // Now, a line with no photo shows nothing, whatever was read of it before the writes.
+        if (!asItWas && !photographed.has(copyId)) continue;
+        const read = await this.photoKeys(copyId);
+        keys.set(copyId, asItWas ? read.all : read.live);
+      }
+      for (const [sku, link] of unclaimed) {
+        if (!link.photoCopyId) owners.set(sku, await this.picturedOwner(sku, link));
       }
     }
-    return { linkOf: (sku) => rows.get(sku) ?? null, photoKeysOf: (copyId) => keys.get(copyId) ?? [] };
+    return {
+      linkOf: (sku) => {
+        const link = rows.get(sku) ?? null;
+        return link && owners.has(sku) ? { ...link, photoCopyId: owners.get(sku) } : link;
+      },
+      photoKeysOf: (copyId) => keys.get(copyId) ?? [],
+    };
   }
 
   /**
-   * A copy's photo keys: the live ones, or (`asItWas`) those it had too, since
-   * a photo this write took off is no longer live.
+   * A copy's photo keys, read once: `live`, and `all` it had too (`detached`,
+   * `replaced`), since a photo a write took off is no longer live.
    */
-  private async photoKeys(copyId: Id<"collectionCopies">, asItWas: boolean): Promise<string[]> {
-    const statuses = asItWas ? (["live", "detached", "replaced"] as const) : (["live"] as const);
-    const out: string[] = [];
-    for (const status of statuses) {
-      const photos = await this.ctx.db
+  private async photoKeys(copyId: Id<"collectionCopies">): Promise<{ all: string[]; live: string[] }> {
+    let keys = this.photos.get(copyId);
+    if (!keys) {
+      await this.spare();
+      const rows = await this.ctx.db
         .query("collectionCopyPhotos")
-        .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", status))
-        .take(2);
-      for (const p of photos) {
-        if (p.ownerId === this.ownerId) out.push(copyPhotoObjectKey(p.token, "image", p.contentType));
+        .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId))
+        .take(PHOTO_ROWS_PER_COPY);
+      keys = { all: [], live: [] };
+      for (const p of rows) {
+        if (p.ownerId !== this.ownerId || (p.status !== "live" && p.status !== "detached" && p.status !== "replaced")) continue;
+        const key = copyPhotoObjectKey(p.token, "image", p.contentType);
+        keys.all.push(key);
+        if (p.status === "live") keys.live.push(key);
       }
+      this.photos.set(copyId, keys);
     }
-    return out;
+    return keys;
   }
 
   /** For a link that did not record whose photos it carries, as the drain asks it. */
-  private async picturedOwner(link: EbayLink): Promise<string | null> {
+  private async picturedOwner(sku: string, link: EbayLink): Promise<string | null> {
     if (link.pushed?.quantity !== 1) return null;
+    const known = this.picturedOwners.get(sku);
+    if (known !== undefined) return known;
+    let owner: string | null = null;
     for (const image of link.images) {
       const token = copyPhotoTokenOf(image.photoToken);
       if (token === null) continue;
+      await this.spare();
       const photo = await this.ctx.db
         .query("collectionCopyPhotos")
         .withIndex("by_token", (q) => q.eq("token", token))
         .first();
-      if (photo && photo.ownerId === this.ownerId) return photo.copyId;
+      if (photo && photo.ownerId === this.ownerId) {
+        owner = photo.copyId;
+        break;
+      }
     }
-    return null;
+    this.picturedOwners.set(sku, owner);
+    return owner;
   }
 
   /**
@@ -565,6 +625,8 @@ interface Watched {
   before: MyslabsListingCopy[];
   /** A BSC change was already waiting. */
   queued: boolean;
+  /** eBay's hand-out of `before`, read before the writes where an unclaimed listing needs it. */
+  ebayWas?: ListingView;
 }
 
 export interface ListingWatch {
@@ -616,7 +678,16 @@ export async function watchListings(
   for (const cardId of wanted) {
     const before = await reads.lines(cardId);
     if (!before.some((line) => line.homeIsBox)) continue;
-    cards.push({ cardId, before, queued: isQueued ? await isQueued(cardId) : false });
+    const handedOut =
+      platforms.includes("ebay") &&
+      before.some((line) => line.distinct && line.homeIsBox) &&
+      (await reads.hasUnclaimedEbayListing(cardId));
+    cards.push({
+      cardId,
+      before,
+      queued: isQueued ? await isQueued(cardId) : false,
+      ...(handedOut ? { ebayWas: await reads.view("ebay", cardId, before, { asItWas: true }) } : {}),
+    });
   }
   return cards.length > 0 ? { reads, platforms, cards } : null;
 }
@@ -650,7 +721,7 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
   };
 
   const out: Down[] = [];
-  for (const { cardId, before, queued } of watch.cards) {
+  for (const { cardId, before, queued, ebayWas } of watch.cards) {
     const left = await linesOf(cardId);
     // All its stock left sale, and none went to another card: nothing to ask.
     if (!left.some((l) => l.homeIsBox) && !before.some((l) => movedBy.has(l.copyId))) continue;
@@ -668,7 +739,10 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
        */
       const lostOf = async (handOut: boolean): Promise<Down[]> => {
         const judged = handOut || platform === "bsc";
-        const was = await reads.view(platform, cardId, before, handOut ? { asItWas: true } : undefined);
+        const was =
+          handOut && platform === "ebay" && ebayWas
+            ? ebayWas
+            : await reads.view(platform, cardId, before, handOut ? { asItWas: true } : undefined);
         const after = await viewOf(platform, cardId, handOut);
         const isLive = async (onto: Id<"cardChecklist">, key: string) =>
           !judged || (await reads.isLive(platform, onto, key, was, queued));
@@ -677,7 +751,10 @@ async function takenDown(watch: ListingWatch, moved: ReadonlyArray<MovedLine>): 
           if (isUnlistedKey(key)) continue;
           const stuck = new Set(was.reasons.get(key) ?? []);
           const options: Array<Set<TakeDownReason>> = [];
-          if (hasStock(after, key)) {
+          // NEO-979: a key now a distinct copy's, none of whose lines were in this
+          // listing, does not keep it up: its own lines are judged where they went.
+          const taker = after.copies.has(key) && !membersOf(after, key).some((id) => was.keyOf.get(id) === key);
+          if (hasStock(after, key) && !taker) {
             options.push(after.reasons.get(key) ?? new Set());
           } else {
             // Its stock left this listing: judge wherever it is still for sale.
@@ -732,6 +809,7 @@ export async function refuseTakeDown(
   moved: ReadonlyArray<MovedLine> = [],
 ): Promise<void> {
   if (!watch) return;
+  watch.reads.written = true;
   const down = await takenDown(watch, moved);
   if (down.length === 0) return;
 

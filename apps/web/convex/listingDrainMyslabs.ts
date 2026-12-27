@@ -196,6 +196,7 @@ const linkOutValidator = v.object({
   sku: v.string(),
   slabId: v.union(v.string(), v.null()),
   copyId: v.union(v.id("collectionCopies"), v.null()),
+  photoCopyId: v.union(v.id("collectionCopies"), v.null()),
   status: statusValidator,
   pushed: v.union(pushedValidator, v.null()),
 });
@@ -221,6 +222,7 @@ export const myslabsLinksForCards = internalQuery({
           sku: row.sku,
           slabId: row.slabId ?? null,
           copyId: row.copyId ?? null,
+          photoCopyId: row.photoCopyId ?? null,
           status: row.status,
           pushed: row.pushed ?? null,
         });
@@ -1144,8 +1146,10 @@ async function syncMyslabsVariant(
   const distinctKeys = new Set(
     fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${myslabsListingKey(t.target)}`] : [])),
   );
+  // The ordinary copies' second key (`R-A-S`) is beside the copy slabs of `R-A` too.
+  const cardKeyOf = (listingKey: string): string => listingKey.replace(/^(R-[A-E])-S$/, "$1");
   const withdrawFirst = toWithdraw.filter(
-    (l) => l.status === "live" && l.copyId === null && distinctKeys.has(`${l.cardId}|${l.listingKey}`),
+    (l) => l.status === "live" && l.copyId === null && distinctKeys.has(`${l.cardId}|${cardKeyOf(l.listingKey)}`),
   );
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
   /** Card keys whose slab is still up: their new copy slabs wait for the next run. */
@@ -1305,7 +1309,20 @@ async function syncMyslabsVariant(
     failingStep = "withdraw";
     const r = await withdraw(link);
     if ("end" in r) return r.end;
-    if (r.stillUp) stillUpKeys.add(`${link.cardId}|${link.listingKey}`);
+    if (r.stillUp) stillUpKeys.add(`${link.cardId}|${cardKeyOf(link.listingKey)}`);
+  }
+  const waits = (plan: Plan): boolean =>
+    plan.target.copy !== undefined && stillUpKeys.has(`${plan.target.cardId}|${myslabsListingKey(plan.target.target)}`);
+  // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
+  // (a Sync press) is queued, so the next run posts it.
+  const queuedCards = new Set(mineCards.values());
+  const unqueued = [...new Set(posts.filter((p) => waits(p) && !queuedCards.has(p.target.cardId)).map((p) => p.target.cardId))];
+  for (let i = 0; i < unqueued.length; i += READ_CHUNK) {
+    await ctx.runMutation(internal.listingOutbox.queueOwnerCards, {
+      ownerId,
+      cardIds: unqueued.slice(i, i + READ_CHUNK),
+      platforms: [platform],
+    });
   }
 
   // 2. New slabs: POST behind a written `posting` intent, after a look for the
@@ -1316,7 +1333,7 @@ async function syncMyslabsVariant(
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { kind: "off" };
     }
-    if (plan.target.copy && stillUpKeys.has(`${plan.target.cardId}|${myslabsListingKey(plan.target.target)}`)) {
+    if (waits(plan)) {
       keepQueued.add(plan.target.cardId);
       continue;
     }

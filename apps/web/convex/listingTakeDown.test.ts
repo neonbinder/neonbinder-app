@@ -10,6 +10,8 @@
 
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -20,6 +22,7 @@ import {
   type ListingComesDownData,
   type TakeDownEntry,
 } from "./lib/listingTakeDown";
+import { copyPhotoObjectKey } from "./copyPhotos";
 import { MINIMUM_CHECK_LINES, MINIMUM_WALK_LINKS, READ_BYTES_RESERVE } from "./listingTakeDown";
 import { MAX_LINES_PER_CARD, MAX_REMOVE_BATCH } from "./collection";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
@@ -47,7 +50,7 @@ afterEach(async () => {
   for (const t of settle) await cancelScheduled(t);
 });
 
-async function setup(options: { transactionLimits?: boolean | { bytesRead: number } } = {}) {
+async function setup(options: { transactionLimits?: boolean | { bytesRead: number } | { databaseQueries: number } } = {}) {
   vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
   const t = convexTest({ schema, modules, ...(options.transactionLimits ? { transactionLimits: options.transactionLimits } : {}) });
   instances.push(t);
@@ -1300,5 +1303,392 @@ describe("a distinct copy's own listing", () => {
     await update(s, copyId, { serialNumber: "12/50" });
 
     expect((await copyRow(s, copyId))?.serialNumber).toBe("12/50");
+  });
+});
+
+const imageKey = (token: string) => copyPhotoObjectKey(token, "image", "image/jpeg");
+
+// NEO-973 + NEO-979: the question is about the listings the drains would really
+// hand out, a borrowed photo and a legacy card listing included.
+describe("a card listing beside distinct copies", () => {
+  const printRun = (s: S, run: number) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(s.card, { printRun: run } as never);
+    });
+  /** A live eBay listing and MySlabs slab of the card made before any copy owned one. */
+  async function legacy(
+    s: S,
+    over: { pictured?: string; quantity?: number; photoCopyId?: CopyId; slabPhotoCopyId?: CopyId } = {},
+  ) {
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER,
+        platform: "ebay",
+        cardId: s.card,
+        conditionCode: "NM",
+        sku: `NB2-${s.card}-NM`,
+        status: "live",
+        ...(over.photoCopyId ? { photoCopyId: over.photoCopyId } : {}),
+        ...(over.pictured ? { images: [{ url: "https://i.ebayimg.com/x.jpg", photoToken: imageKey(over.pictured) }] } : {}),
+        ...(over.quantity !== undefined
+          ? {
+              pushed: {
+                quantity: over.quantity,
+                priceCents: 2500,
+                fulfillmentPolicyId: "F",
+                paymentPolicyId: "P",
+                returnPolicyId: "R",
+                bestOffer: false,
+                contentHash: "h",
+              },
+            }
+          : {}),
+        lastUpdated: 0,
+      });
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER,
+        cardId: s.card,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" } as never,
+        sku: `NB3-${s.card}-R-A`,
+        status: "live",
+        ...(over.slabPhotoCopyId ? { photoCopyId: over.slabPhotoCopyId } : {}),
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+  }
+
+  test("a distinct copy moved in beside a listing showing a borrowed photo asks nothing", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const lender = await addShown(s, { homeId: s.binder });
+    await add(s);
+    const serial = await addShown(s, { homeId: s.binder, serialNumber: "12/50", minPriceCents: undefined });
+    await legacy(s, { photoCopyId: lender, slabPhotoCopyId: lender });
+
+    await s.me.mutation(api.collection.moveCopy, { copyId: serial, toHomeId: s.box, quantity: 1 });
+
+    expect((await copyRow(s, serial))?.homeId).toBe(s.box);
+  });
+
+  test("removing the last ordinary copy beside an unpriced serial copy asks nothing", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const plain = await addShown(s);
+    await addShown(s, { serialNumber: "12/50", minPriceCents: undefined });
+    await legacy(s);
+
+    await s.me.mutation(api.collection.removeCopy, { copyId: plain });
+
+    expect(await copyRow(s, plain)).toBeNull();
+  });
+
+  test("unclaimed, no recorded photo copy, two 1/1s: removing the pictured copy's photo asks", async () => {
+    const s = await setup();
+    await printRun(s, 1);
+    await addShown(s);
+    const b = await add(s);
+    const { token } = await photograph(s, b);
+    await legacy(s, { pictured: token, quantity: 2 });
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: b, side: "front" }));
+
+    expect(why(data)).toContain("ebay:noPhoto:1");
+    expect(await world(s)).toEqual(before);
+  });
+
+  /** Two copies of a 1/1: the slab goes to the older (`a`), the eBay listing pictures the newer (`b`). */
+  async function twoOneOfOnes() {
+    const s = await setup();
+    await printRun(s, 1);
+    const a = await addShown(s, { acquiredOn: "2025-01-01" });
+    const b = await add(s, { acquiredOn: "2026-01-01" });
+    const { token } = await photograph(s, b);
+    await legacy(s, { pictured: token, quantity: 1 });
+    return { s, a, b };
+  }
+
+  test("two 1/1s under one legacy listing: removing the pictured copy's photo refuses for eBay, nothing saved", async () => {
+    const { s, b } = await twoOneOfOnes();
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: b, side: "front" }));
+
+    expect(why(data)).toEqual(["ebay:noPhoto:1"]);
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("removing the slab's copy's photo refuses for MySlabs only", async () => {
+    const { s, a } = await twoOneOfOnes();
+    const before = await world(s);
+
+    const data = await refusal(s.me.mutation(api.copyPhotos.remove, { copyId: a, side: "front" }));
+
+    expect(why(data)).toEqual(["myslabs:noPhoto:1"]);
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("removing the slab's copy's price doesn't ask about the other copy's eBay listing", async () => {
+    const { s, a } = await twoOneOfOnes();
+
+    const data = await refusal(update(s, a, { minPriceCents: undefined, acquiredOn: "2025-01-01" }));
+
+    expect(why(data)).toEqual(["myslabs:noPrice:1"]);
+  });
+
+  /** A 12/50 listed on eBay by itself (`NB3-`). */
+  async function liveOwnEbay(s: S, copyId: CopyId) {
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER,
+        platform: "ebay",
+        cardId: s.card,
+        conditionCode: "NM",
+        sku: `NB3-${copyId}-NM`,
+        copyId,
+        status: "live",
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+  }
+  const change = (s: S, copyId: CopyId) => s.me.mutation(api.copyVersion.changeVersion, { copyId, cardId: s.card2 });
+
+  test("a version change of a listed serial copy: its listing follows it, so a card with no league asks nothing", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const copyId = await addShown(s, { serialNumber: "12/50" });
+    await s.t.run(async (ctx) => {
+      const leagueId = await ctx.db.insert("leagues", {
+        name: "Major League Baseball",
+        nameNormalized: "major league baseball",
+        sportId: s.fx.sportId,
+        level: "major",
+        lastUpdated: 0,
+      });
+      await ctx.db.patch(s.card, { leagueId });
+    });
+    await liveOwnEbay(s, copyId);
+
+    await change(s, copyId);
+
+    expect((await copyRow(s, copyId))?.cardId).toBe(s.card2);
+  });
+
+  test("a version change of a listed serial copy to a card whose title is too long asks", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const copyId = await addShown(s, { serialNumber: "12/50" });
+    await s.t.run(async (ctx) => ctx.db.patch(s.card2, { listingTitle: "T".repeat(81) }));
+    await liveOwnEbay(s, copyId);
+
+    const data = await refusal(change(s, copyId));
+
+    expect(why(data)).toEqual(["ebay:titleTooLong:1"]);
+  });
+
+  test("a serial typed on a listed copy whose title only fits without it asks titleTooLong", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    const first = await addShown(s, { serialNumber: "1/50" });
+    // With its label the title fits (75); with the serial too it does not (81).
+    const plain = await addShown(s, { listingLabel: "gold" });
+    await s.t.run(async (ctx) => ctx.db.patch(s.card, { listingTitle: "T".repeat(70) }));
+    await liveOwnEbay(s, first);
+    // The card's own listing belongs to the first serial copy, so the plain one is up under NB4.
+    await s.t.run(async (ctx) => {
+      for (const [sku, copyId] of [
+        [`NB2-${s.card}-NM`, first],
+        [`NB4-${s.card}-NM`, undefined],
+      ] as const) {
+        await ctx.db.insert("marketplaceListingLinks", {
+          ownerId: OWNER,
+          platform: "ebay",
+          cardId: s.card,
+          conditionCode: "NM",
+          sku,
+          ...(copyId ? { copyId } : {}),
+          status: "live",
+          lastUpdated: 0,
+        });
+      }
+    });
+    const before = await world(s);
+
+    const data = await refusal(update(s, plain, { serialNumber: "12/50", listingLabel: "gold" }));
+
+    expect(why(data)).toEqual(["ebay:titleTooLong:1"]);
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("a minimum raised over a serial copy's slab, the ordinary one above it: one listing", async () => {
+    const s = await setup();
+    await printRun(s, 50);
+    await addShown(s, { minPriceCents: 9000 });
+    const serial = await addShown(s, { serialNumber: "12/50", minPriceCents: 1500 });
+    await live(s, { myslabs: ["R-A"] });
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER,
+        cardId: s.card,
+        listingKey: `R-A-${serial}`,
+        target: { kind: "raw", condition: "A" } as never,
+        sku: `NB3-${s.card}-R-A-${serial}`,
+        copyId: serial,
+        status: "live",
+        lastUpdated: 0,
+      });
+    });
+
+    const data = await refusal(s.me.mutation(api.myslabsConnect.setMinimum, { cents: 2000 }));
+
+    expect(data.reasons).toEqual([
+      { platform: "myslabs", reason: "belowMinimum", count: 1, minimumCents: 2000, capped: false },
+    ]);
+  });
+});
+
+// The hand-out reads each distinct copy's photos; it must never run the
+// transaction out of reads, and never skip them either.
+describe("the cost of the hand-out", () => {
+  const TOO_MANY = "That's too many cards to check at once. Remove them in smaller bites.";
+
+  test("with no room left to read a copy's photos the write is refused in NB's words, and nothing is saved", async () => {
+    const s = await setup({ transactionLimits: { databaseQueries: 500 } });
+    await s.t.run(async (ctx) => ctx.db.patch(s.card, { printRun: 1 } as never));
+    const a = await addShown(s);
+    await addShown(s);
+    await live(s, { ebay: ["NM"] });
+    const before = await world(s);
+
+    const error = await s.me.mutation(api.copyPhotos.remove, { copyId: a, side: "front" }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(ConvexError);
+    const data = (error as ConvexError<string | object>).data;
+    expect(typeof data === "string" ? JSON.parse(data) : data).toEqual({ code: "COLLECTION_LIMIT", message: TOO_MANY });
+    expect(await world(s)).toEqual(before);
+  });
+
+  test("100 lines of 100 cards with six numbered copies each, every listing unclaimed: saved or asked, never a read error", async () => {
+    // Enough copies that reading each one's photos more than once runs out of reads.
+    const NUMBERED = 6;
+    const s = await setup({ transactionLimits: true });
+    const [template, variant] = await s.t.run(async (ctx) => {
+      const card = (await ctx.db.get(s.card))!;
+      return [card, (await ctx.db.get(card.selectorOptionId))!] as const;
+    });
+    const removed: CopyId[] = [];
+    for (let start = 0; start < MAX_REMOVE_BATCH; start += 25) {
+      removed.push(
+        ...(await s.t.run(async (ctx) => {
+          const out: CopyId[] = [];
+          for (let i = start; i < start + 25; i += 1) {
+            const { _id: _variantId, _creationTime: _variantAt, ...row } = variant;
+            const variantId = await ctx.db.insert("selectorOptions", row);
+            const { _id, _creationTime, ...card } = template;
+            const cardId = await ctx.db.insert("cardChecklist", {
+              ...card,
+              selectorOptionId: variantId,
+              cardNumber: `N-${i}`,
+              printRun: 50,
+              platformData: { bsc: { ref: `bsc-n-${i}`, src: "b0" } },
+            });
+            const copies: CopyId[] = [];
+            for (let n = 0; n < NUMBERED; n += 1) {
+              const copyId = await ctx.db.insert("collectionCopies", {
+                ownerId: OWNER,
+                cardId,
+                variantId,
+                setId: s.fx.setId,
+                quantity: 1,
+                condition: "Near Mint",
+                homeId: s.box,
+                serialNumber: `${n + 1}/50`,
+                minPriceCents: 2500,
+                hasPhotos: true,
+                lastUpdated: 0,
+              });
+              copies.push(copyId);
+              await ctx.db.insert("collectionCopyPhotos", {
+                ownerId: OWNER,
+                copyId,
+                side: "front",
+                token: `cost${i}n${n}`,
+                contentType: "image/jpeg",
+                imageBytes: 1,
+                thumbBytes: 1,
+                status: "live",
+                since: 0,
+              });
+            }
+            await ctx.db.insert("marketplaceListingLinks", {
+              ownerId: OWNER,
+              platform: "ebay",
+              cardId,
+              conditionCode: "NM",
+              sku: `NB2-${cardId}-NM`,
+              status: "live",
+              images: [{ url: "https://i.ebayimg.com/x.jpg", photoToken: imageKey(`cost${i}n0`) }],
+              pushed: {
+                quantity: 1,
+                priceCents: 2500,
+                fulfillmentPolicyId: "F",
+                paymentPolicyId: "P",
+                returnPolicyId: "R",
+                bestOffer: false,
+                contentHash: "h",
+              },
+              lastUpdated: 0,
+            });
+            await ctx.db.insert("myslabsListingLinks", {
+              ownerId: OWNER,
+              cardId,
+              listingKey: "R-A",
+              target: { kind: "raw", condition: "A" } as never,
+              sku: `NB3-${cardId}-R-A`,
+              status: "live",
+              lastUpdated: 0,
+            });
+            out.push(copies[0]);
+          }
+          return out;
+        })),
+      );
+    }
+
+    const error = await s.me.mutation(api.collection.removeCopies, { copyIds: removed }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    if (error !== null) expect(error).toBeInstanceOf(ConvexError);
+  }, 60_000);
+});
+
+// `UNCHECKED_EBAY_SKUS` skips the id check a real SKU gets: only the take-down
+// check, which never sends one, may use it.
+describe("who may build an unchecked eBay SKU", () => {
+  test("only the take-down check imports UNCHECKED_EBAY_SKUS", () => {
+    const root = join(__dirname, "..");
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        if (entry.name === "node_modules" || entry.name === "_generated") return [];
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) return sources(path);
+        return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
+      });
+    const users = ["app", "components", "convex", "lib", "src"]
+      .flatMap((dir) => sources(join(root, dir)))
+      .filter((path) => /\bUNCHECKED_EBAY_SKUS\b/.test(readFileSync(path, "utf8")))
+      .map((path) => relative(root, path))
+      .sort();
+
+    // The definition, then the two halves of the take-down check.
+    expect(users).toEqual(["convex/lib/ebayListing.ts", "convex/lib/listingTakeDown.ts", "convex/listingTakeDown.ts"]);
   });
 });

@@ -1663,10 +1663,15 @@ async function syncEbayVariant(
     return { stillUp: false };
   };
   // NEO-979: a card listing no copy owns, due to come down where a copy now
-  // lists by itself, comes down before anything is published: the two must
-  // never be up together.
+  // lists by itself, or one offering more than NB holds on a card with such a
+  // copy (claimed or not, in any condition), comes down before anything is
+  // published: the two must never be up together.
   const distinctBuckets = new Set(fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${t.conditionCode}`] : [])));
-  const withdrawFirst = toWithdraw.filter((l) => l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`));
+  const withdrawFirst = toWithdraw.filter(
+    (l) =>
+      (l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`)) ||
+      (splitCards.has(l.cardId) && (l.pushed?.quantity ?? 0) > (targetOf.get(l.sku)?.quantity ?? 0)),
+  );
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
 
   // 1. Pictures (only for listings whose item content is being sent). A
@@ -2063,11 +2068,24 @@ async function syncEbayVariant(
     // Recorded at once: the steps after this one can end the run.
     await flushLinks();
   }
+  // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
+  // (a Sync press) is queued, so the next run publishes it.
+  const queuedCards = new Set(mineCards.values());
+  const unqueued = new Set<Id<"cardChecklist">>();
   for (const plan of plans) {
     if (plan.needsPublish && !plan.failed && stillOver.has(plan.target.cardId)) {
       plan.failed = true;
       keepQueued.add(plan.target.cardId);
+      if (!queuedCards.has(plan.target.cardId)) unqueued.add(plan.target.cardId);
     }
+  }
+  const toQueue = [...unqueued];
+  for (let i = 0; i < toQueue.length; i += READ_CHUNK) {
+    await ctx.runMutation(internal.listingOutbox.queueOwnerCards, {
+      ownerId,
+      cardIds: toQueue.slice(i, i + READ_CHUNK),
+      platforms: [platform],
+    });
   }
 
   /** A listing's link as this run leaves it: live with its listing id, or a draft. */

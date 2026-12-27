@@ -428,8 +428,13 @@ export function assignEbaySkus(input: {
       pushedQuantity: link.pushed?.quantity,
       photoCopyId: link.photoCopyId,
       hasShared: shared !== undefined,
-      // A photo of their own: one borrowed from a lender (NEO-973) keeps no listing for them.
-      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null && copyById.get(shared.photoCopyId)?.homeIsBox !== false,
+      // A photo of their own, or (NEO-973) a listing that shows none of the distinct copies:
+      // one sent with a borrowed photo is the ordinary copies' still.
+      sharedHasPhotos:
+        shared !== undefined &&
+        shared.photoCopyId !== null &&
+        (copyById.get(shared.photoCopyId)?.homeIsBox !== false ||
+          (link.photoCopyId != null && !own.some((t) => t.copy?.copyId === link.photoCopyId))),
       distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
       isPictured: (copyId) => input.photoKeysOf(copyId).some((k) => tokens.has(k)),
     });

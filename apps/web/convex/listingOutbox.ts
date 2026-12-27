@@ -44,6 +44,7 @@ import { internalMutation } from "./_generated/server";
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfigured, ebaySellerConflictsEnforced } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
+import { listingPlatformValidator } from "./schema";
 
 export type ListingPlatform = Doc<"marketplaceListingStates">["platform"];
 type StateRow = Doc<"marketplaceListingStates">;
@@ -430,10 +431,15 @@ export async function wakeVariantEverywhere(
 /**
  * Queue `cardIds` for `ownerId` (`enqueueListingCards`), from a copy writer
  * that does its own page and hands the listing work on rather than spend its
- * transaction on it (`backfillCopyCondition`). The caller bounds `cardIds`.
+ * transaction on it (`backfillCopyCondition`), or from an eBay or MySlabs run
+ * that left a card waiting with no row (`platforms`). The caller bounds `cardIds`.
  */
 export const queueOwnerCards = internalMutation({
-  args: { ownerId: v.string(), cardIds: v.array(v.string()) },
+  args: {
+    ownerId: v.string(),
+    cardIds: v.array(v.string()),
+    platforms: v.optional(v.array(listingPlatformValidator)),
+  },
   returns: v.object({ queued: v.number() }),
   handler: async (ctx, args) => ({ queued: await enqueueListingCards(ctx, args) }),
 });

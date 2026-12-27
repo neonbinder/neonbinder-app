@@ -208,6 +208,8 @@ export interface MyslabsKeyLink {
   status: string;
   /** The distinct copy the slab belongs to, once NB has said so. */
   copyId: string | null;
+  /** The copy whose photos the slab was sent with, when NB knows. */
+  photoCopyId?: string | null;
 }
 
 /**
@@ -249,8 +251,13 @@ export function assignMyslabsKeys(input: {
       ownerCopyId: link.copyId,
       out: isOut(link),
       hasShared: shared !== undefined,
-      // A photo of their own: one borrowed from a lender (NEO-973) keeps no slab for them.
-      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null && copyById.get(shared.photoCopyId)?.homeIsBox !== false,
+      // A photo of their own, or (NEO-973) a slab that shows none of the distinct copies:
+      // one sent with a borrowed photo is the ordinary copies' still.
+      sharedHasPhotos:
+        shared !== undefined &&
+        shared.photoCopyId !== null &&
+        (copyById.get(shared.photoCopyId)?.homeIsBox !== false ||
+          (link.photoCopyId != null && !own.some((t) => t.copy?.copyId === link.photoCopyId))),
       distinct: own.filter((t) => !isOut(input.linkOf(t.sku))).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
     });
     if (shared && keeper.sharedMoves) rekey(shared, `${cardKey}-S`);
