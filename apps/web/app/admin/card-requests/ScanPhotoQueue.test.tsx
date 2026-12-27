@@ -228,9 +228,13 @@ describe("the view in the URL", () => {
         ? { checklists: [{ ...ROW, checklistId: "v2", liveCount: 1000, more: true }], next: null }
         : { checklists: [ROW], next: "v1" },
     );
+    button("Try again").focus();
     await press("Try again");
     expect(within(list()).getAllByRole("listitem")).toHaveLength(1);
+    expect(document.activeElement).toBe(list());
+    button("Show more checklists").focus();
     await press("Show more checklists");
+    expect(document.activeElement).toBe(list());
     expect(within(list()).getAllByRole("listitem")).toHaveLength(2);
     expect(list().textContent).toContain("1000 live, 1 waiting, and more");
     expect(screen.queryByRole("button", { name: "Show more checklists" })).toBeNull();
@@ -261,6 +265,11 @@ describe("a checklist's photos", () => {
   it("says which is which when two copies of one card read the same", async () => {
     server.photos = [photo("a", 13, "front"), photo("d", 13, "front", { pairKey: "c13:other" })];
     await show();
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+      "#13 Player 13 (1 of 2)",
+      "#13 Player 13 (2 of 2)",
+    ]);
+    expect(screen.getByRole("list", { name: "Photos of #13 Player 13 (2 of 2)" })).toBeTruthy();
     expect(button("Approve front of #13 Player 13 (1 of 2)")).toBeTruthy();
     expect(button("Reject front of #13 Player 13 (2 of 2)")).toBeTruthy();
   });
@@ -287,6 +296,40 @@ describe("a checklist's photos", () => {
     await press("Undo");
     expect(mutation("undoRejectPhotos")).toHaveBeenCalledWith({ photoIds: ["b"] });
     await said("1 stayed off: that side has a new photo.");
+  });
+
+  it("keeps Undo just before the photos, says how to undo, and leaves the keyboard beside it", async () => {
+    await show();
+    button("Reject front of #13 Player 13").focus();
+    await press("Reject front of #13 Player 13");
+    // Not the next photo's box: that can be many Shift+Tabs from Undo.
+    expect(document.activeElement).toBe(box("Select all shown"));
+    const photosList = screen.getByRole("list", { name: "Photos to review" });
+    expect(button("Undo").compareDocumentPosition(photosList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain(
+        "Rejected 1 photo. Press Ctrl+Z or Command+Z to undo.",
+      ),
+    );
+    await said("Rejected 1 photo.");
+  });
+
+  it("leaves Ctrl+Z to a field being typed in", async () => {
+    await show();
+    await press("Reject front of #27 Player 27");
+    const field = document.body.appendChild(document.createElement("textarea"));
+    await act(async () => void fireEvent.keyDown(field, { key: "z", ctrlKey: true }));
+    field.remove();
+    expect(mutation("undoRejectPhotos")).not.toHaveBeenCalled();
+  });
+
+  it("names a photo's button by what it is doing while it saves", async () => {
+    set_("approvePhotos", vi.fn(() => new Promise(() => {})));
+    set_("rejectPhotos", vi.fn(() => new Promise(() => {})));
+    await show();
+    await press("Approve front of #13 Player 13");
+    expect(button("Approving… front of #13 Player 13").textContent).toBe("Approving…");
+    expect(button("Reject front of #13 Player 13")).toBeTruthy();
   });
 
   it("takes Undo from Ctrl+Z too", async () => {
@@ -351,9 +394,11 @@ describe("a checklist's photos", () => {
 
   it("approves a whole checklist without asking", async () => {
     await show();
+    button("Approve all").focus();
     await press("Approve all");
     expect(mutation("approveChecklist")).toHaveBeenCalledWith({ checklistId: "v1" });
     await said("Approved 3 photos.");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
   });
 
   it("says why an approve failed and keeps the photos", async () => {

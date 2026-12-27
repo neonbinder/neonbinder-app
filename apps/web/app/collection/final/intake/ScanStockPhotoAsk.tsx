@@ -11,7 +11,8 @@ import { QTY_ATTR } from "./ui";
 export const ASK_LOOK_MS = 250;
 
 /**
- * Whether the question has to wait: a dialog is up (the card drawer, the photo
+ * Whether the question has to wait (any key pressed also starts the quiet wait
+ * again): a dialog is up (the card drawer, the photo
  * viewer, a confirm), or the collector is typing. A save parks focus in the
  * next card's Count by itself, so that field counts only once something has
  * been typed in it.
@@ -70,12 +71,23 @@ export default function ScanStockPhotoAsk({
   useEffect(() => {
     if (!due || open) return;
     let clearBefore = false;
-    const timer = setInterval(() => {
+    const look = () => {
       const clear = !busy(typedIn.current);
       if (clear && clearBefore) setOpen(true);
       clearBefore = clear;
-    }, ASK_LOOK_MS);
-    return () => clearInterval(timer);
+    };
+    let timer = setInterval(look, ASK_LOOK_MS);
+    // Tabbing or arrowing on: the question must not land under the next key, where Escape answers no.
+    const restart = () => {
+      clearInterval(timer);
+      clearBefore = false;
+      timer = setInterval(look, ASK_LOOK_MS);
+    };
+    document.addEventListener("keydown", restart, true);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("keydown", restart, true);
+    };
   }, [due, open]);
 
   if (!due || !open) return null;
@@ -87,7 +99,8 @@ export default function ScanStockPhotoAsk({
 
   return (
     <Overlay labelledBy={headingId} onClose={() => answer(false)} variant="modal">
-      <div className="space-y-4">
+      {/* gap, not space-y: `m-0` on the heading and lines would cancel its margins. */}
+      <div className="flex flex-col gap-4">
         <h2
           id={headingId}
           tabIndex={-1}
@@ -96,7 +109,7 @@ export default function ScanStockPhotoAsk({
         >
           Share your card photos with the hobby?
         </h2>
-        <div id={bodyId} className="space-y-2 text-sm text-ink-2 text-pretty">
+        <div id={bodyId} className="flex flex-col gap-2 text-sm text-ink-2 text-pretty">
           <p className="m-0">
             Your card photos, even ones you add by hand, can become the stock photo everyone sees for that card
             and help NeonBinder match cards.

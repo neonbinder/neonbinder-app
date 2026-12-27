@@ -172,7 +172,8 @@ function Scans({ summary }: { summary: Summary }) {
           <NeonButton
             type="button"
             variant={stopping ? "negative" : "primary"}
-            className="max-sm:min-h-11"
+            // The longer words wrap on a phone rather than running off the card.
+            className="max-w-full max-sm:h-auto max-sm:min-h-11 max-sm:shrink max-sm:whitespace-normal max-sm:py-1.5"
             aria-disabled={saving ? true : undefined}
             onClick={() => void toggle()}
           >

@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/primitives/Checkbox";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { MAX_REVIEW_PHOTOS_PER_CALL } from "@/convex/lib/photoReview";
+import { isEditableTarget } from "@/lib/dom/is-editable-target";
 
 /**
  * NEO-976 — `/admin/card-requests?kind=photos`: the photos collectors shared as
@@ -23,8 +24,9 @@ import { MAX_REVIEW_PHOTOS_PER_CALL } from "@/convex/lib/photoReview";
  * to review, and the open one's photos (`&open=<checklist id>`, which the page
  * pushes, so Back returns to the list). A card's front and back from one copy
  * sit together (`pairKey`); every photo, a selection, or a whole checklist can
- * be decided. Rejecting offers Undo on the app's status line (and Ctrl/⌘+Z);
- * rejecting a whole checklist asks first.
+ * be decided. Rejecting offers Undo on the app's status line (and Ctrl/⌘+Z),
+ * which sits ahead of the photos in the tab order; rejecting a whole checklist
+ * asks first.
  *
  * The checklist list counts many rows, so it is read on demand and again after
  * each action, never subscribed to. The open checklist's photos are a live
@@ -42,6 +44,9 @@ const STATE_WORD = { live: "Live now", waiting: "Waiting" } as const;
 const SIDE_WORD = { front: "Front", back: "Back" } as const;
 
 const BACKGROUND = "The rest are finishing in the background.";
+
+/** Said with a notice that offers Undo, never shown: the button is some way off by keyboard, and it goes. */
+const UNDO_HOW = "Press Ctrl+Z or Command+Z to undo.";
 
 function batches<T>(items: readonly T[]): T[][] {
   const out: T[][] = [];
@@ -98,6 +103,19 @@ function titleOf(refs: Pick<ChecklistRow, "set" | "variant">): string {
 interface Listing {
   rows: ChecklistRow[];
   next: ListPage["next"];
+}
+
+/**
+ * For a button that goes once its work is done: the keyboard moves to the
+ * section around it rather than falling to the page.
+ */
+function useKeepFocusInSection() {
+  return useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) button.closest("section")?.focus({ preventScroll: true });
+    };
+  }, []);
 }
 
 /** The checklists with photos to review, read on demand: `reload` after anything that changes a count. */
@@ -193,6 +211,10 @@ export default function ScanPhotoQueue({
   const { listing, failed, loading, reload, more } = useChecklists();
   const line = useStatusLine();
   useFloatingClearance(line.notice !== null);
+  const notice = line.notice?.undo
+    ? { ...line.notice, announce: `${line.notice.announce ?? line.notice.message} ${UNDO_HOW}` }
+    : line.notice;
+  const listButtonRef = useKeepFocusInSection();
 
   const approve = useMutation(api.catalogPhotos.approvePhotos);
   const reject = useMutation(api.catalogPhotos.rejectPhotos);
@@ -281,14 +303,16 @@ export default function ScanPhotoQueue({
     }
   };
 
-  const approveAll = async (checklistId: Id<"selectorOptions">) => {
-    if (!start("approve-all")) return;
+  const approveAll = async (checklistId: Id<"selectorOptions">): Promise<boolean> => {
+    if (!start("approve-all")) return false;
     const ticket = line.beginWrite();
     try {
       const out = await approveChecklist({ checklistId });
       ticket.done(approvedWords({ ...out, skipped: 0 }));
+      return true;
     } catch (error) {
       ticket.refused(`Couldn't approve. ${writeErrorMessage(error)}`);
+      return false;
     } finally {
       finish();
     }
@@ -323,7 +347,7 @@ export default function ScanPhotoQueue({
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
-    if (document.querySelector('[role="dialog"]')) return;
+    if (document.querySelector('[role="dialog"]') || isEditableTarget(event.target)) return;
     event.preventDefault();
     line.undoLast();
   });
@@ -344,7 +368,14 @@ export default function ScanPhotoQueue({
               <p role="alert" className="text-sm text-notice-danger-ink">
                 {listing ? "Couldn't refresh the list." : "Couldn't load the photos."}
               </p>
-              <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={() => reload()}>
+              <NeonButton
+                ref={listButtonRef}
+                type="button"
+                variant="secondary"
+                outline
+                className="max-sm:min-h-11"
+                onClick={() => reload()}
+              >
                 Try again
               </NeonButton>
             </div>
@@ -369,7 +400,7 @@ export default function ScanPhotoQueue({
                         aria-current={open ? "true" : undefined}
                         onClick={() => onOpen(row.checklistId)}
                         className={`w-full min-w-0 rounded-md border px-3 py-2 text-left [overflow-wrap:anywhere] focus-outline ${
-                          open ? "border-neon-blue bg-raised" : "border-rule-strong hover:border-neon-blue"
+                          open ? "border-selection bg-raised" : "border-rule-strong hover:border-neon-blue"
                         }`}
                       >
                         <span className="block text-sm text-ink">{titleOf(row)} </span>
@@ -382,6 +413,7 @@ export default function ScanPhotoQueue({
               </ul>
               {listing.next && (
                 <NeonButton
+                  ref={listButtonRef}
                   type="button"
                   variant="secondary"
                   outline
@@ -397,6 +429,8 @@ export default function ScanPhotoQueue({
         </section>
 
         <section aria-label="Review" className="min-w-0">
+          {/* Floats at the foot of the page; here in the tab order so Undo is a few Shift+Tabs back. */}
+          <NoticeLine notice={notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
           {openId ? (
             <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
               <ChecklistPhotos
@@ -416,7 +450,6 @@ export default function ScanPhotoQueue({
           )}
         </section>
       </div>
-      <NoticeLine notice={line.notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
     </>
   );
 }
@@ -434,27 +467,6 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/**
- * Each photo's words ("front of #13 Elly De La Cruz"), for its picture and its
- * controls. Two copies of one card read the same, so those say which of the
- * two they are.
- */
-function photoWords(list: readonly Photo[]): Map<Photo["photoId"], string> {
-  const base = (p: Photo) => `${p.side} of ${cardName(p.card)}`;
-  const total = new Map<string, number>();
-  for (const p of list) total.set(base(p), (total.get(base(p)) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return new Map(
-    list.map((p) => {
-      const words = base(p);
-      const nth = (seen.get(words) ?? 0) + 1;
-      seen.set(words, nth);
-      const of = total.get(words) ?? 1;
-      return [p.photoId, of > 1 ? `${words} (${nth} of ${of})` : words];
-    }),
-  );
-}
-
 /** One copy's photos together, front first, the copies in `order`. */
 function pairsOf(list: readonly Photo[], order: readonly string[]): Photo[][] {
   const pairs = new Map<string, Photo[]>();
@@ -462,6 +474,26 @@ function pairsOf(list: readonly Photo[], order: readonly string[]): Photo[][] {
   return [...pairs]
     .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
     .map(([, pair]) => pair.sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1)));
+}
+
+/**
+ * Each copy's words ("#13 Elly De La Cruz"), by `pairKey`, for its heading and
+ * its photos' pictures and controls. Two copies of one card read the same, so
+ * those say which of the two they are.
+ */
+function copyWords(pairs: readonly Photo[][]): Map<string, string> {
+  const total = new Map<string, number>();
+  for (const [first] of pairs) total.set(cardName(first.card), (total.get(cardName(first.card)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return new Map(
+    pairs.map(([first]) => {
+      const who = cardName(first.card);
+      const nth = (seen.get(who) ?? 0) + 1;
+      seen.set(who, nth);
+      const of = total.get(who) ?? 1;
+      return [first.pairKey, of > 1 ? `${who} (${nth} of ${of})` : who];
+    }),
+  );
 }
 
 function ChecklistPhotos({
@@ -482,7 +514,7 @@ function ChecklistPhotos({
   busy: string | null;
   onApprove: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
   onReject: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
-  onApproveAll: (checklistId: Id<"selectorOptions">) => Promise<void>;
+  onApproveAll: (checklistId: Id<"selectorOptions">) => Promise<boolean>;
   onRejectAll: (checklistId: Id<"selectorOptions">) => Promise<string | null>;
   onEmptied: () => void;
   onBack: () => void;
@@ -505,7 +537,7 @@ function ChecklistPhotos({
   if (fresh.length > 0) setOrder([...order, ...new Set(fresh)]);
   const pairs = pairsOf(results, order);
   const ordered = pairs.flat();
-  const words = photoWords(ordered);
+  const words = copyWords(pairs);
   const empty = exhausted && ordered.length === 0;
 
   const emptied = useEffectEvent(onEmptied);
@@ -529,10 +561,12 @@ function ChecklistPhotos({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
-  // Where the keyboard goes once the photos just decided have left the list.
+  // Where the keyboard goes once the photos just decided have left the list:
+  // "Select all shown" after several (or after a reject, so Undo is close
+  // behind it), else the next photo's box.
   const region = useRef<HTMLDivElement>(null);
   const boxes = useRef(new Map<string, HTMLInputElement>());
-  const owed = useRef<{ ids: Set<string>; at: number; bulk: boolean } | null>(null);
+  const owed = useRef<{ ids: Set<string>; at: number; toSelectAll: boolean } | null>(null);
   useEffect(() => {
     const due = owed.current;
     if (!due || ordered.some((p) => due.ids.has(p.photoId))) return;
@@ -543,7 +577,7 @@ function ChecklistPhotos({
     if (active && active !== document.body && active.isConnected && !region.current?.contains(active)) return;
     const next = ordered[Math.min(due.at, ordered.length - 1)];
     if (!next) heading.current?.focus();
-    else if (due.bulk) selectAll.current?.focus();
+    else if (due.toSelectAll) selectAll.current?.focus();
     else boxes.current.get(next.photoId)?.focus();
   });
 
@@ -551,10 +585,10 @@ function ChecklistPhotos({
     decision: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>,
     ids: Id<"catalogCardPhotos">[],
     key: string,
-    bulk: boolean,
+    toSelectAll: boolean,
   ) => {
     if (busy || ids.length === 0) return;
-    owed.current = { ids: new Set(ids), at: ordered.findIndex((p) => p.photoId === ids[0]), bulk };
+    owed.current = { ids: new Set(ids), at: ordered.findIndex((p) => p.photoId === ids[0]), toSelectAll };
     if (!(await decision(ids, key))) {
       owed.current = null;
       return;
@@ -603,7 +637,15 @@ function ChecklistPhotos({
               variant="primary"
               className="max-sm:min-h-11"
               aria-disabled={off || undefined}
-              onClick={() => !off && void onApproveAll(checklistId)}
+              onClick={() =>
+                !off &&
+                void onApproveAll(checklistId).then((approved) => {
+                  // The buttons go once the list empties; a keyboard that has moved off stays put.
+                  const active = document.activeElement;
+                  const here = !active || active === document.body || region.current?.contains(active);
+                  if (approved && here) heading.current?.focus();
+                })
+              }
             >
               {busy === "approve-all" ? "Approving…" : "Approve all"}
             </NeonButton>
@@ -665,7 +707,8 @@ function ChecklistPhotos({
           <div
             role="group"
             aria-label="Selected photos"
-            className="sticky top-[var(--nb-header-h,0px)] z-[5] flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-rule bg-raised px-3 py-2 shadow-offset"
+            // Not stuck on a very short screen (400% zoom), where it and the header would hide the photos.
+            className="[@media(min-height:30rem)]:sticky top-[var(--nb-header-h,0px)] z-[5] flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-rule bg-raised px-3 py-2 shadow-offset"
           >
             <Checkbox
               ref={selectAll}
@@ -710,7 +753,7 @@ function ChecklistPhotos({
           >
             {pairs.map((pair) => {
               const card = pair[0].card;
-              const who = cardName(card);
+              const who = words.get(pair[0].pairKey) ?? "";
               return (
                 <li key={pair[0].pairKey} className="min-w-0 max-w-xl space-y-2 rounded-lg bg-raised p-3 shadow-offset">
                   <div>
@@ -719,7 +762,7 @@ function ChecklistPhotos({
                   </div>
                   <ul aria-label={`Photos of ${who}`} className="grid grid-cols-2 items-start gap-3">
                     {pair.map((photo) => {
-                      const name = words.get(photo.photoId) ?? "";
+                      const name = `${photo.side} of ${who}`;
                       const chosen = picked.has(photo.photoId);
                       // A card printed sideways takes the tile's width, so it is as readable as an upright one.
                       const wide = (photo.width ?? 0) > (photo.height ?? 0);
@@ -780,7 +823,7 @@ function ChecklistPhotos({
                               variant="primary"
                               outline
                               className="max-sm:min-h-11"
-                              aria-label={`Approve ${name}`}
+                              aria-label={`${busy === approveKey ? "Approving…" : "Approve"} ${name}`}
                               aria-disabled={off || undefined}
                               onClick={() => void decide(onApprove, [photo.photoId], approveKey, false)}
                             >
@@ -791,9 +834,9 @@ function ChecklistPhotos({
                               variant="negative"
                               outline
                               className="max-sm:min-h-11"
-                              aria-label={`Reject ${name}`}
+                              aria-label={`${busy === rejectKey ? "Rejecting…" : "Reject"} ${name}`}
                               aria-disabled={off || undefined}
-                              onClick={() => void decide(onReject, [photo.photoId], rejectKey, false)}
+                              onClick={() => void decide(onReject, [photo.photoId], rejectKey, true)}
                             >
                               {busy === rejectKey ? "Rejecting…" : "Reject"}
                             </NeonButton>

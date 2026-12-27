@@ -325,7 +325,7 @@ export default function AdminCollectorRequestsPage() {
   const [now] = useState(() => Date.now());
   const itemClass = (open: boolean) =>
     `w-full min-w-0 rounded-md border px-3 py-2 text-left [overflow-wrap:anywhere] focus-outline ${
-      open ? "border-neon-blue bg-raised" : "border-rule-strong hover:border-neon-blue"
+      open ? "border-selection bg-raised" : "border-rule-strong hover:border-neon-blue"
     }`;
   const chipClass = (on: boolean) =>
     `min-h-11 rounded-full sm:min-h-9 border px-3 text-sm focus-outline ${

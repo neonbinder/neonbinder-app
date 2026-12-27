@@ -135,6 +135,17 @@ describe("the sharing question", () => {
     expect(question()).toBeTruthy();
   });
 
+  it("starts the quiet wait again at any key, so it never lands under someone tabbing", async () => {
+    render(<Page />);
+    for (let i = 0; i < 6; i++) {
+      fireEvent.keyDown(saveButton(), { key: "Tab" });
+      await act(async () => void vi.advanceTimersByTime(ASK_LOOK_MS));
+    }
+    expect(question()).toBeNull();
+    await wait();
+    expect(question()).toBeTruthy();
+  });
+
   it("opens over a Count the save put focus in, and gives focus back to it", async () => {
     render(<Page />);
     field("Count").focus();

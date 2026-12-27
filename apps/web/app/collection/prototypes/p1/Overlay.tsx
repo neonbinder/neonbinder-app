@@ -49,7 +49,8 @@ function focusIsFree(): boolean {
  * made `inert` (so Tab cannot leave and a screen reader cannot wander), Tab
  * wrapped at both ends, Escape closes, and focus goes back to whatever opened
  * it. `drawer` slides in from the right like the admin CardDetailPanel;
- * `modal` is a centred box for small forms; `stage` is no box at all, a
+ * `modal` is a centred box for small forms, never taller than the screen (it
+ * scrolls itself); `stage` is no box at all, a
  * full-screen column for one object on the dimmed page (the public binder's
  * top loader). The stage lets clicks through to the scrim, so whatever its
  * children leave empty still closes it; a child that should catch a click
@@ -169,7 +170,7 @@ export default function Overlay({
             ? "pointer-events-none absolute inset-0 text-ink"
             : variant === "drawer"
             ? "absolute top-0 right-0 h-full w-full sm:w-[40rem] max-w-[95vw] bg-raised text-ink border-l border-rule-strong shadow-xl flex flex-col animate-slide-in-right"
-            : "absolute left-1/2 top-1/2 w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-rule bg-raised p-6 text-ink shadow-xl"
+            : "absolute left-1/2 top-1/2 max-h-[calc(100dvh-1rem)] w-[min(28rem,calc(100vw-2rem))] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-lg border border-rule bg-raised p-6 text-ink shadow-xl"
         }`}
       >
         {children}
