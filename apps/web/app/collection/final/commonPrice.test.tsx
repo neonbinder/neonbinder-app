@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { ConvexError } from "convex/values";
 import { DEMO_COMMON_PRICE, DemoRefusal, demoOps, demoVariantId, initialCollectionState, useDemoCollectionState } from "./store";
 import { sets } from "../prototypes/_shared/data";
 import { priceText } from "./CardDetail";
 import type { Copy } from "./data/types";
 import { DemoCollectionProvider, demoCard } from "./data/demoStore";
-import { isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices } from "./data/store";
+import { commonPriceRefusalVariant, isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices } from "./data/store";
 
 /** NEO-378 — the demo's common prices, and how a line reads its floor. */
 describe("demoOps.setCommonPrice", () => {
@@ -156,5 +157,23 @@ describe("the demo store's setCommonPrice (clearing needs no cards in a box)", (
     expect(result.current.p?.[binderOnly!]).toBeUndefined();
     await act(async () => undo());
     expect(result.current.p?.[binderOnly!]).toBe(0.25);
+  });
+});
+
+/** NEO-975 — the checklist a refused photo intake save names, read off the real error shape. */
+describe("commonPriceRefusalVariant", () => {
+  it("returns the id the refusal carries", () => {
+    const refusal = new ConvexError({ code: "COMMON_PRICE_NEEDED", message: "Set a common price.", variantId: "v1" });
+    expect(commonPriceRefusalVariant(refusal)).toBe("v1");
+  });
+
+  it.each([
+    ["no data", new Error("Nope.")],
+    ["no error at all", null],
+    ["string data", new ConvexError("Nope.")],
+    ["data with no variantId", new ConvexError({ code: "COMMON_PRICE_NEEDED", message: "Nope." })],
+    ["a variantId that is not a string", new ConvexError({ code: "COMMON_PRICE_NEEDED", variantId: 7 })],
+  ])("answers nothing for %s", (_name, error) => {
+    expect(commonPriceRefusalVariant(error)).toBeUndefined();
   });
 });

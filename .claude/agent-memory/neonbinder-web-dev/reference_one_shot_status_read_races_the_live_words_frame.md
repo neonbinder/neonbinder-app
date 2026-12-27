@@ -16,6 +16,10 @@ taken after a positive `waitFor` on the same line are safe. Other `role="status"
 regions (counts, skeletons, `CopyPhotosField`'s own line, "Page URL") are drawn
 directly and need no wait.
 
+Under `vi.useFakeTimers` the frame is faked too: advance it
+(`await act(() => vi.advanceTimersByTimeAsync(100))`) before the read, or a
+change that only shifts timing turns a passing test red (NEO-975).
+
 Notice timers: a `setTimeout(() => setX(null))` must clear only its own value
 (`prev?.id === id ? null : prev`), because it can fire between a newer value
 committing and the effect cleanup running. Two writers sharing one `toast`

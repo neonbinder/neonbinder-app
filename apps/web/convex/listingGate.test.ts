@@ -6,8 +6,9 @@
  * through to the common price." So every door that puts a catalog card into a
  * BOX needs the owner's common price for that card's exact variant, whether or
  * not the owner syncs, whether or not the box lists, raw or graded; a price of
- * the copy's own does not stand in. What stays free: a binder, the owner's
- * private cards, lowering, removing, editing a copy without raising it, moving
+ * the copy's own does not stand in. NEO-975: the one door where it does is a
+ * save from a photo intake run (`ownPriceStands`), and a run starts with no
+ * common price. What stays free: a binder, the owner's private cards, lowering, removing, editing a copy without raising it, moving
  * out of a box, and a move from one box to another (which keeps NEO-370's rule).
  *
  * NEO-370: on top of that, a collector set up for syncing adding raw copies to
@@ -27,7 +28,7 @@ import type { Id } from "./_generated/dataModel";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { PAUSED_PLATFORMS_ENV } from "./lib/marketplacePause";
-import { COMMON_PRICE_ERROR, LISTING_GATE_ERROR, listingGateMessage } from "./listingGate";
+import { COMMON_PRICE_ERROR, LISTING_GATE_ERROR, listingGateMessage, ListingGate } from "./listingGate";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -430,21 +431,44 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
     expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
   });
 
-  test("a photo intake run into the box starts only with the set's common price, whatever Min price it carries", async () => {
+  test("NEO-975: a photo intake run into the box starts with no common price, and writes none", async () => {
     const s = await begin();
-    await watch(s);
-    await refused(
-      s,
-      s.me.mutation(api.intakeRuns.createIntakeRun, {
-        jobId: JOB,
-        homeId: homeOf(s),
-        variantId: s.fx.baseId,
-        defaults: { minPriceCents: 50 },
-      }),
-    );
-    expect(await s.t.run((ctx) => ctx.db.query("intakeRuns").collect())).toEqual([]);
-    await priceBase(s);
     await s.me.mutation(api.intakeRuns.createIntakeRun, { jobId: JOB, homeId: homeOf(s), variantId: s.fx.baseId });
+    expect(await s.t.run((ctx) => ctx.db.query("intakeRuns").collect())).toHaveLength(1);
+    expect(await s.t.run((ctx) => ctx.db.query("variantCommonPrices").collect())).toEqual([]);
+  });
+
+  // Every other public door that adds into a box. `addHave` and `addHaves` take no price; an Undo
+  // is not an add. `fileAs` and `changeVersion` are pinned beside their own fixtures.
+  test("NEO-975: only an intake save takes a price of the copy's own: a new line, a raise and a move in are still refused", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.strawberry2,
+      details: { quantity: 1, homeId: s.binder, minPriceCents: 500 },
+    });
+    const inBinder = (await copies(s)).find((c) => c.homeId === s.binder)!;
+    for (const minPriceCents of [0, 500]) {
+      await s.t.run((ctx) => ctx.db.patch(line._id, { minPriceCents }));
+      await watch(s);
+      await refused(
+        s,
+        s.me.mutation(api.collection.addLineItem, {
+          cardId: s.fx.gooden1,
+          details: { quantity: 1, homeId: homeOf(s), minPriceCents },
+        }),
+      );
+      await refused(
+        s,
+        s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 2, minPriceCents } }),
+      );
+      await refused(s, raise(s, homeOf(s), 2));
+      await refused(
+        s,
+        s.me.mutation(api.collection.moveCopy, { copyId: inBinder._id, toHomeId: homeOf(s), minPriceCents }),
+      );
+      await refused(s, s.me.mutation(api.collection.moveCopy, { copyId: inBinder._id, toHomeId: homeOf(s) }));
+    }
   });
 
   test("a binder card sold into the box (Sell) needs the common price, whatever price the sale names", async () => {
@@ -510,6 +534,58 @@ describe.each(WHERE)("the doors, $name", ({ sync, home }) => {
         details: { quantity: 2, grading: { grader: "PSA", grade: "9" } },
       }),
     );
+  });
+
+  test("NEO-975: removing a boxed copy's own price with no common price is refused, zero included, and nothing changes", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    for (const minPriceCents of [0, 500]) {
+      await s.t.run((ctx) => ctx.db.patch(line._id, { minPriceCents }));
+      await watch(s);
+      await refused(s, s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1 } }));
+      await refused(
+        s,
+        s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, notes: "corner ding" } }),
+      );
+    }
+    await priceBase(s);
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
+  });
+
+  test("NEO-975: removing a graded boxed copy's own price is refused too", async () => {
+    const s = await begin();
+    await priceBase(s);
+    const grading = { grader: "PSA", grade: "9" };
+    const { copyId } = await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 1, homeId: homeOf(s), grading, minPriceCents: 500 },
+    });
+    await unprice(s);
+    await watch(s);
+    await refused(s, s.me.mutation(api.collection.updateCopy, { copyId, details: { quantity: 1, grading } }));
+  });
+
+  test("NEO-975: with no common price a boxed copy's own price still changes, to zero too, and a line that never had one is still edited", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, notes: "corner ding" } });
+    expect((await copies(s))[0]).toMatchObject({ notes: "corner ding" });
+    for (const minPriceCents of [900, 500, 0]) {
+      await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: { quantity: 1, minPriceCents } });
+      expect((await copies(s))[0].minPriceCents).toBe(minPriceCents);
+    }
+  });
+
+  test("NEO-975: an Undo of an edit that first priced a boxed copy takes the price off again with no common price", async () => {
+    const s = await begin();
+    const line = await stocked(s, homeOf(s), 1);
+    const priced = await s.me.mutation(api.collection.updateCopy, {
+      copyId: line._id,
+      details: { quantity: 1, minPriceCents: 500 },
+    });
+    await s.me.mutation(api.collection.updateCopy, { copyId: line._id, details: priced.previous, undo: true });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
   });
 
   test("an Undo of an edit that lowered a quantity raises it again with no common price; a fresh raise is refused", async () => {
@@ -599,6 +675,21 @@ describe("a binder and a private card are never held", () => {
     const [row] = await copies(s);
     await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3 } });
     expect((await copies(s))[0]).toMatchObject({ homeId: s.box, quantity: 3 });
+    // NEO-975: nor is taking its own price off again.
+    await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3, minPriceCents: 500 } });
+    await s.me.mutation(api.collection.updateCopy, { copyId: row._id, details: { quantity: 3 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
+  });
+
+  test("NEO-975: a binder card's own price comes off with no common price", async () => {
+    const s = await setup();
+    await syncOn(s);
+    const { copyId } = await s.me.mutation(api.collection.addLineItem, {
+      cardId: s.fx.gooden1,
+      details: { quantity: 1, homeId: s.binder, minPriceCents: 500 },
+    });
+    await s.me.mutation(api.collection.updateCopy, { copyId, details: { quantity: 1 } });
+    expect((await copies(s))[0].minPriceCents).toBeUndefined();
   });
 });
 
@@ -720,6 +811,35 @@ describe("the condition rule, unchanged (NEO-370, NEO-380)", () => {
     await priceBase(s);
     await raise(s, s.box, 3);
     expect((await copies(s)).map((c) => c.quantity)).toEqual([3]);
+  });
+
+  test("NEO-975: where the copy's own price stands in, the condition is still asked, and the refusal names the set", async () => {
+    const s = await setup();
+    await syncOn(s);
+    const attempt = (ownPriceCents: number | undefined, condition: string | undefined) =>
+      s.t.run(async (ctx) => {
+        const home = (await ctx.db.get(s.box))!;
+        await new ListingGate(ctx, ME.subject).require(
+          home,
+          { variantId: s.fx.baseId, graded: false, condition, ownPriceCents },
+          { ownPriceStands: true },
+        );
+      });
+    expect(await refusal(attempt(50, undefined))).toEqual({
+      code: LISTING_GATE_ERROR,
+      message: listingGateMessage("Show box", { needsPrice: false, needsCondition: true }),
+    });
+    expect(await refusal(attempt(undefined, "Excellent"))).toEqual({
+      code: COMMON_PRICE_ERROR,
+      message: "Set a common price for this checklist, or price this card, first.",
+      variantId: s.fx.baseId,
+    });
+    expect(await refusal(attempt(undefined, undefined))).toEqual({
+      code: COMMON_PRICE_ERROR,
+      message: "Set a common price for this checklist or price this card, and give the card a condition first.",
+      variantId: s.fx.baseId,
+    });
+    await attempt(0, "Excellent");
   });
 
   test("a raise on an edit never asks for a condition: only the price", async () => {

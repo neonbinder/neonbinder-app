@@ -19,7 +19,8 @@ doors only. Doors to enumerate on any "before X goes in, require Y" gate:
 - **relocation side-effects**: `collectionContainers.empty` dumps a box into
   Unsorted, which is a box that lists by default;
 - **state flips after the fact**: a box's listed flag off -> on, clearing a
-  copy's own price via `updateCopy`, removing a common price, starting sync.
+  copy's own price via an Undo or a box-to-box `moveCopy` with a null price
+  (a plain `updateCopy` edit is gated since NEO-975), removing a common price, starting sync.
   These are accepted only if the drain backstop is named as the guarantee.
 
 grep: `insert("collectionCopies"`, `patch(... homeId`, every caller of the

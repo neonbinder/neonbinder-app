@@ -10,12 +10,12 @@
 //      its Count stands at one copy.
 //   #4 is on both and nobody is sure: Check this, with a best guess. The
 //      collector picks the version in its drawer.
-// A box takes a card only with its checklist's common price, so "Prices needed"
-// lists the two checklists; one price answers both ("Use this price for all of
-// these"). "Save 2 matched" leaves the Likely Base card alone, and "Save 1 Likely
-// Base" takes only it. The panel below is empty at first, then lists the two
-// checklists with what is now in stock and never #9, which the set holds and no
-// box does; its "Show" filter is locked on "In stock". The saved copy of #3
+// A card with no price of its own goes into a box only at its checklist's common
+// price, and neither checklist has one, so "Prices needed" lists the two; one price
+// answers both ("Use this price for all of these"). "Save 2 matched" leaves the Likely
+// Base card alone, and "Save 1 Likely Base" takes only it. The panel below is empty at
+// first, then lists the two checklists with what is now in stock and never #9, which
+// the set holds and no box does; its "Show" filter is locked on "In stock". The saved copy of #3
 // carries 58/99.
 //
 // NO MODEL IS CALLED for the card check: what it reads and what each model says is

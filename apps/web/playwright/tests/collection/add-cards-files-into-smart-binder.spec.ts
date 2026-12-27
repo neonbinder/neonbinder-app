@@ -1,4 +1,4 @@
-// NEO-925, NEO-974 (R1): on Add cards, each identified card offers the smart
+// NEO-925, NEO-974, NEO-975 (R1): on Add cards, each identified card offers the smart
 // binders it fits ("Fits: <binder>"), and a tap files one copy there instead of
 // the run's home; any others go to the run's home (here its box), in one save.
 //
@@ -11,18 +11,19 @@
 // re-scan, asked again, no longer offers A (a binder takes one copy unless its
 // "more than one copy" setting is on, off by default, Jason 2026-12-21) and
 // still offers B. The run is then opened on the Add Cards tab (NEO-931), whose
-// tiles offer the same binders. McFadden's review drawer there offers both; with
+// tiles offer the same binders. The set still has no common price (the run bar's
+// "Price tag first" note is up). McFadden's review drawer there offers both; with
 // $1.50 and a Count of 3 typed, Fits B files one of him into B and the other two
-// into the box (NEO-974: "Saved +1 to B, +2 to <box>", still there after a reload)
-// and closes the drawer. The re-scan, answered as a second copy, saves into the box
-// as usual: no "to <binder>" on its Saved line. The shelf then has one card in each
-// binder, Bowe in A, and each card's drawer agrees: McFadden 1 in B with no price
-// and 2 in the box at $1.50, the scan's front and back on both lines; Bowe 1 in A
-// and 1 in the box.
+// into the box on that price of his own (NEO-975; NEO-974: "Saved +1 to B, +2 to
+// <box>", still there after a reload) and closes the drawer. The re-scan has no price
+// of its own, so the set gets its 25¢ common price from the note; answered as a second
+// copy, it saves into the box as usual: no "to <binder>" on its Saved line. The shelf
+// then has one card in each binder, Bowe in A, and each card's drawer agrees:
+// McFadden 1 in B with no price and 2 in the box at $1.50, the scan's front and back
+// on both lines; Bowe 1 in A and 1 in the box.
 //
-// Not here: a split refused whole when the box's checklist has no common price
-// (unit tests: intakeRuns, RealAddCardsTab). A run on one checklist holds its photos
-// until there is one, so this run always has it.
+// Not here (unit tests: intakeRuns, RealAddCardsTab): a split refused whole because
+// the box's copies have neither a price of their own nor a common price (NEO-975).
 //
 // The plan's second half (a binder run into a plain binder, scanning the card
 // already in A) is folded into this run as the test-coverage audit allowed: the
@@ -209,8 +210,9 @@ test(
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
       // The run picks the set's Insert > Base by `under` (the drawer's drill names it as a checklist).
       const title = await pickIntakeSet(page, { ...target, checklist: undefined }, { under: "Insert" });
-      // A new set has no common price: 25¢ from the run bar's note lets the photos go up.
-      await ensureCommonPrice(page, page.getByRole("group", { name: "Price tag first", exact: true }), title);
+      // NEO-975: a new set has no common price, and none is set until the split has saved without one.
+      // The run bar's note is up for as long as it is missing.
+      const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
 
       // --- Six photos: McFadden, Bowe, and the same Bowe card again -------------------------
       await intakeDropzone(page).setInputFiles(
@@ -312,6 +314,8 @@ test(
       await expect(fitsButton(rescan, binderA, BOWE)).toHaveCount(0);
 
       // --- McFadden's drawer there: three copies, and Fits B files one, boxes two and closes it ---
+      // NEO-975: still no common price, so the two for the box have only the price typed below to stand on.
+      await expect(priceNote).toBeVisible();
       await mcfadden.getByRole("button", { name: `Review ${MCFADDEN}`, exact: true }).click();
       const drawer = page.getByRole("dialog", { name: MCFADDEN });
       await expect(drawer.getByRole("button", { name: "Save this card", exact: true })).toBeVisible();
@@ -350,6 +354,8 @@ test(
       await expect(inA.getByText(`Saved +1 to ${binderA}`, { exact: true })).toBeVisible();
 
       // --- The re-scan, a second copy, saves into the box as usual ------------------------------
+      // It has no price of its own, so the set gets its common price first: 25¢ from the note, still up.
+      await ensureCommonPrice(page, priceNote, title);
       await rescan.getByRole("button", { name: "Second copy" }).click();
       // Answered, it reads like any Bowe tile, and it is the only one left.
       const lastBowe = bowe;

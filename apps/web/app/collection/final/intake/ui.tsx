@@ -868,7 +868,13 @@ export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: Int
 const CONDITIONS = ["Mint", "Near Mint", "Excellent", "Very Good", "Good", "Poor"];
 
 export function effectiveDetails(item: Item, defaults: Details): Details {
-  return { ...defaults, ...item.details, grading: item.details.grading ?? defaults.grading };
+  return {
+    ...defaults,
+    ...item.details,
+    grading: item.details.grading ?? defaults.grading,
+    // NEO-975: a blanked price is no price of the card's own, so the Min price stands, as on the signed-in screen.
+    priceCents: item.details.priceCents ?? defaults.priceCents,
+  };
 }
 
 /**

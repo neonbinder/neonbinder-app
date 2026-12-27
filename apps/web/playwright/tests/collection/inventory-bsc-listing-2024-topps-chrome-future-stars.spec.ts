@@ -26,19 +26,19 @@
 //      card is off.
 //      Photo intake (NEO-452) says nothing until a set is picked (the zone is
 //      open and not aria-disabled); picking the set shows the note once, in the
-//      run bar, with the price choices right in it, and puts the keyboard on the
-//      first one. Photos dropped then wait in the browser, "waiting on a
-//      price", and nothing is uploaded (no run on the URL); Remove photos
-//      empties the tray. A Min price in Defaults unlocks nothing: a second drop
-//      still waits under it. Setting the common price in the note, with the
-//      photos still waiting, sends them on their own ("Sent 2 photos.", a run on
-//      the URL; Done closes it). New run drops the Min price and asks for no
-//      price again: the common price is the checklist's, so back on it the note
-//      is gone and the + is on. The spec makes the checklist unpriced itself
-//      (step 1), so it never leans on what another spec left. ("Done
-//      adding photos" also shows "See what's syncing", but that path needs a
-//      real upload through preprocess and Vision, so it is covered by unit tests
-//      only.)
+//      run bar, with the price choices right in it, and leaves the keyboard on
+//      the Set button: a missing price holds nothing there (NEO-975), for a
+//      collector who syncs too. Photos dropped then go up at once ("Sent 2
+//      photos.", a run on the URL) with no price of any kind, and the note stays
+//      up on the run. A Min price typed in Defaults is only these cards' own
+//      price, so the note stays under it; the common price typed in the note
+//      ("Other") takes the note away. Done closes the run. New run has no Min
+//      price and asks for no price again: the common price is the checklist's,
+//      so back on it the note is gone and the + is on. The spec makes the
+//      checklist unpriced itself (step 1), so it never leans on what another
+//      spec left. ("Done adding photos" also shows "See what's syncing", but
+//      that path needs a real upload through preprocess and Vision, so it is
+//      covered by unit tests only.)
 //   2c. NEO-432: a photo on a BINDER copy never queues a card. With listing on,
 //      they give a third card a copy in their Main binder (Collection), attach a
 //      front photo through the copy drawer, swap it to the back and remove it,
@@ -323,8 +323,8 @@ const BINDER_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..
  */
 const LISTED_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "07-bowe-again-front.jpg");
 
-/** Two committed intake scans (a front and its back): dropped on Add cards to wait for a price. They are removed from the tray, never sent. */
-const HELD_PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) =>
+/** Two committed intake scans (a front and its back): dropped on Add cards, they start the run in 2b, which saves nothing. */
+const RUN_PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) =>
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", n),
 );
 
@@ -783,32 +783,33 @@ test(
     await expect(page.getByText(/^Price tag first!/)).toHaveCount(0);
     // Picking the set shows the note once, in the run bar, with the price choices in it.
     await pickIntakeSet(page, FUTURE_STARS);
-    const intakeLine = `Price tag first! ${TITLE} has no common price yet. Set one and your photos go up.`;
-    // The note is the zone's description (the sr-only copy in the status line is
-    // a second match for the text, so the note is read through what points at it).
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(intakeLine)));
-    // The set's checklist sits further down this page with the same price line of its
-    // own (NEO-750), and both set the one price. The note's is the first of the two.
-    const noteChoice = page.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true }).first();
-    const noteOther = page.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true }).first();
-    await expect(noteChoice).toBeFocused();
+    const intakeLine = `Price tag first! ${TITLE} has no common price yet. Set one, or price each card as you go.`;
+    // Read inside the note: an sr-only status line says the same words, and the set's
+    // checklist further down this page has the same price choices of its own (NEO-750).
+    const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
+    const noteLine = priceNote.getByText(intakeLine, { exact: true });
+    const noteChoice = priceNote.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true });
+    const noteOther = priceNote.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true });
+    await expect(noteLine).toBeVisible();
+    await expect(noteChoice).toBeVisible();
     await expect(noteOther).toBeVisible();
+    // NEO-975: a missing price holds nothing, so it takes no focus. The status line saying the
+    // words is the moment focus would have moved; the keyboard is still on the Set button.
+    await expect(said(intakeLine)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: `Set: ${TITLE}`, exact: true })).toBeFocused();
+    await expect(noteChoice).not.toBeFocused();
+    // Nor is it a reason the drop zone gives.
+    await expect(dropzone).not.toHaveAccessibleDescription(/Price tag first!/);
     await expectAccessible(page, { label: "Add cards, a set with no common price, the price choices in the note" });
-    // Photos dropped now wait for the price: a tray says so, and nothing goes up.
-    await dropzone.setInputFiles(HELD_PHOTOS);
-    const waitingTray = said("2 photos waiting on a price.");
-    await expect(waitingTray).toBeVisible();
-    // The zone's description holds the hint too, so the words are read inside it.
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(`${intakeLine} 2 photos waiting on a price.`)));
-    await expect(page.getByText("Sending your photos…")).toHaveCount(0);
-    await expect(page).not.toHaveURL(/[?&]run=/);
-    await expectAccessible(page, { label: "Add cards, photos waiting on a price" });
-    // Remove photos empties the tray, and the keyboard lands on the drop zone.
-    await page.getByRole("button", { name: "Remove photos", exact: true }).click();
-    await expect(waitingTray).toHaveCount(0);
-    await expect(dropzone).toBeFocused();
-    // A Min price is only these cards' own price: it unlocks nothing. Set first, then
-    // the same two photos dropped again still wait, under the same note.
+    // Photos dropped now, with no price of any kind, go up at once: no tray, a run on the URL.
+    await dropzone.setInputFiles(RUN_PHOTOS);
+    await expect(said("Sent 2 photos.")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]run=/);
+    written.runUrl = page.url();
+    await expect(said(/\bphotos? waiting\b/)).toHaveCount(0);
+    // The run still offers the common price.
+    await expect(noteLine).toBeVisible();
+    // A Min price is only these cards' own price: the note stays under it.
     const defaultsButton = page.getByRole("button", { name: /^Defaults: / });
     await defaultsButton.click();
     await expect(defaultsButton).toHaveAttribute("aria-expanded", "true");
@@ -817,29 +818,23 @@ test(
     await page.keyboard.press("Enter");
     // The button's name carries the Min price once it is in.
     await expect(defaultsButton).toHaveAccessibleName(new RegExp(`^Defaults: .+, ${escapeRegExp(PRICE_SHOWN)}$`));
-    await dropzone.setInputFiles(HELD_PHOTOS);
-    await expect(waitingTray).toBeVisible();
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(intakeLine)));
-    await expect(page).not.toHaveURL(/[?&]run=/);
-    // The central promise: the common price is set with the photos still waiting, and
-    // they go up on their own (no Start button): the tray empties, the status line
-    // says "Sent 2 photos." and the run is on the URL.
+    await expect(noteLine).toBeVisible();
+    await expectAccessible(page, { label: "Add cards, a run under way with no common price, its Min price set" });
+    // The common price typed in the note takes the note away; the run stays as it was.
     await noteOther.click();
-    const priceField = page.getByRole("textbox", { name: "Common price", exact: true });
+    const priceField = priceNote.getByRole("textbox", { name: "Common price", exact: true });
     await expect(priceField).toBeFocused();
     await priceField.fill(PRICE);
     written.priced = true;
     await page.keyboard.press("Enter");
     await expect(said(`Common price for ${TITLE} is ${PRICE_SHOWN}`)).toBeVisible();
-    await expect(said("Sent 2 photos.")).toBeVisible();
-    await expect(page).toHaveURL(/[?&]run=/);
-    written.runUrl = page.url();
-    await expect(waitingTray).toHaveCount(0);
+    await expect(priceNote).toHaveCount(0);
+    await expect(page).toHaveURL(written.runUrl);
     // Close the run so its batch slot frees (its photos keep being read; nothing is saved).
     await page.getByRole("button", { name: "Done adding photos" }).click();
     written.runUrl = undefined;
     await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
-    // New run: the Min price is blank again (the button's name carries none), the set
+    // New run: the Min price is blank (the button's name carries none), the set
     // stays, and no price is asked for: it is the checklist's, not the run's.
     await page.getByRole("button", { name: "New run", exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]run=/);

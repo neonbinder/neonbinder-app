@@ -588,9 +588,11 @@ export default function CardDetail({
   /**
    * NEO-844 — a catalog card goes into a box only with the common price for its
    * variant (`COMMON_PRICE_NEEDED`): adding a copy to a box, raising a box copy's
-   * count, and Move or Sell out of a binder. While there is none the action is
-   * held and the choices sit right by it. Still loading holds nothing here (the
-   * server refuses); binders, lowering, plain edits and box to box are never held.
+   * count, and Move or Sell out of a binder. NEO-975: so does removing a boxed
+   * copy's own price, which would leave it with none. While there is none the
+   * action is held and the choices sit right by it. Still loading holds nothing
+   * here (the server refuses); binders, lowering, plain edits and box to box are
+   * never held.
    */
   const unpriced = !card.own && commonPrice === null;
   const holdTitle = `${setLabel(card.set)} ${variantLabel(card.variant)}`;
@@ -722,10 +724,20 @@ export default function CardDetail({
   /** This line's form is closing, and its failure with it. Another line's waits for its own form. */
   const clearFailedAddOn = (copy: Copy) => setFailedAdd((now) => (now?.copyId === copy.id ? null : now));
 
+  /** Why an edit of `copy` to `value` waits on the common price, if it does. */
+  const editHeld = (copy: Copy, value: FormValue): "raise" | "removal" | null => {
+    if (!unpriced || copy.homeKind !== "box") return null;
+    if (value.quantity > copy.quantity) return "raise";
+    return copy.minPrice !== undefined && value.minPrice === undefined ? "removal" : null;
+  };
+
   const save = (copy: Copy, value: FormValue, trade: boolean, key: string) => {
-    if (unpriced && copy.homeKind === "box" && value.quantity > copy.quantity) return heldPress(editHoldRef);
+    if (editHeld(copy, value)) return heldPress(editHoldRef);
     const patch: Partial<CopyDetails> = {
       ...fromForm(value, copy.homeKind === "box" || copy.minPrice !== undefined),
+      // NEO-975 (Jason: "yes"): blanking a boxed card's Price clears its own. The
+      // key goes even when blank, or the store keeps the price it already has.
+      ...(copy.homeKind === "box" ? { minPrice: value.minPrice } : {}),
       ...(capabilities.trade ? { upForTrade: trade } : {}),
     };
     void api
@@ -939,8 +951,9 @@ export default function CardDetail({
         arriveCopyId={arriveCopyId}
         onArrived={onArrived}
         editing={editing}
-        renderEditor={(copy, i, photos) =>
-          editing && (
+        renderEditor={(copy, i, photos) => {
+          const waits = editing && editHeld(copy, editing.value);
+          return editing && (
             <CopyDetailsForm
               card={card}
               value={editing.value}
@@ -968,15 +981,20 @@ export default function CardDetail({
               titleAddOn={titleAddOnFor(editing.value, copy.homeKind === "box", !!editing.titleShown, copy)}
               extra={
                 <>
-                  {unpriced && copy.homeKind === "box" && editing.value.quantity > copy.quantity && (
-                    <CommonPriceHold variantId={card.variant.id} title={holdTitle} holdRef={editHoldRef} />
+                  {waits && !card.own && (
+                    <CommonPriceHold
+                      variantId={card.variant.id}
+                      title={holdTitle}
+                      holdRef={editHoldRef}
+                      ask={waits === "removal" ? "Set one before you clear this card's price." : undefined}
+                    />
                   )}
                   {photos}
                 </>
               }
             />
-          )
-        }
+          );
+        }}
         onEdit={(copy, key) => {
           // The collector chose a line: a held copy still being asked for no longer opens over it.
           setHeldEdit(null);
