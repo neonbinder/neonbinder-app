@@ -1677,9 +1677,12 @@ async function syncEbayVariant(
   // or one offering more than one. Any other comes down last, so a refusal
   // holds back nothing it doesn't offer.
   const distinctBuckets = new Set(fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${t.conditionCode}`] : [])));
-  const listableCopies = new Set<string>(
+  // What each copy folds into on its own: none when eBay cannot list it.
+  const aloneOf = new Map<string, EbayTarget>(
     copies.flatMap((c) =>
-      foldEbayTargets({ copies: [c], commonPriceCents: input.commonPriceCents }).targets.length > 0 ? [c.copyId] : [],
+      foldEbayTargets({ copies: [c], commonPriceCents: input.commonPriceCents }).targets.map(
+        (t): [string, EbayTarget] => [c.copyId, t],
+      ),
     ),
   );
   const sentKeys = new Set(
@@ -1689,7 +1692,7 @@ async function syncEbayVariant(
     if (l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`)) return true;
     const offered = l.pushed?.quantity ?? 0;
     if (offered <= (targetOf.get(l.sku)?.quantity ?? 0)) return false;
-    if (l.copyId !== null && (listableCopies.has(l.copyId) || l.images.some((i) => sentKeys.has(i.photoToken)))) {
+    if (l.copyId !== null && (aloneOf.has(l.copyId) || l.images.some((i) => sentKeys.has(i.photoToken)))) {
       return true;
     }
     return splitCards.has(l.cardId) && (l.copyId === null || offered > 1);
@@ -2078,14 +2081,39 @@ async function syncEbayVariant(
     }
     await flushLinks();
   }
+  /**
+   * NEO-973: whether a plan may offer what a stuck listing of one copy still
+   * does: that copy's own listing, the shared one it folds into now, or one
+   * showing its pictures (an Undo gives the line a new id).
+   */
+  const offersSameCopy = (link: LinkOut, plan: Plan): boolean => {
+    const alone = link.copyId === null ? undefined : aloneOf.get(link.copyId);
+    const { copy, cardId, conditionCode } = plan.target;
+    if (copy !== undefined && copy.copyId === link.copyId) return true;
+    if (copy === undefined && alone !== undefined && alone.copy === undefined) {
+      if (alone.cardId === cardId && alone.conditionCode === conditionCode) return true;
+    }
+    return plan.photos.some((p) => link.images.some((i) => i.photoToken === p.key));
+  };
+  /** Plans that may offer a copy a stuck listing still does: they wait. */
+  const waiting = new Set<Plan>();
+  /** The cards of those listings: read again next run, or the copy would be published unseen. */
+  const stuckCards = new Set<Id<"cardChecklist">>();
   for (const link of withdrawFirst) {
     failingStep = "withdraw";
     const r = await withdraw(link);
     if ("end" in r) return r.end;
-    // Left up, refused or listable after all: the card's new copy listings wait.
+    // Left up, refused or listable after all. A listing of no one copy, or
+    // offering several, holds the card's new listings; a copy's own holds only
+    // what may offer that copy (NEO-973).
     if (r.stillUp) {
-      stillOver.add(link.cardId);
       keepQueued.add(link.cardId);
+      if (link.copyId === null || (link.pushed?.quantity ?? 0) > 1) stillOver.add(link.cardId);
+      else {
+        const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
+        for (const plan of held) waiting.add(plan);
+        if (held.length > 0) stuckCards.add(link.cardId);
+      }
     }
     // Recorded at once: the steps after this one can end the run.
     await flushLinks();
@@ -2093,9 +2121,9 @@ async function syncEbayVariant(
   // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
   // (a Sync press) is queued, so the next run publishes it.
   const queuedCards = new Set(mineCards.values());
-  const unqueued = new Set<Id<"cardChecklist">>();
+  const unqueued = new Set<Id<"cardChecklist">>([...stuckCards].filter((id) => !queuedCards.has(id)));
   for (const plan of plans) {
-    if (plan.needsPublish && !plan.failed && stillOver.has(plan.target.cardId)) {
+    if (plan.needsPublish && !plan.failed && (stillOver.has(plan.target.cardId) || waiting.has(plan))) {
       plan.failed = true;
       keepQueued.add(plan.target.cardId);
       if (!queuedCards.has(plan.target.cardId)) unqueued.add(plan.target.cardId);

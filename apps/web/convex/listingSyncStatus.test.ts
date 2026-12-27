@@ -420,7 +420,7 @@ describe("syncStatus", () => {
           platform: "bsc",
           status: "idle",
           lastRunAt: i,
-          problems: Array.from({ length: 8 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+          problems: Array.from({ length: 8 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
           problemsTotal: 12,
           conditionsPushed: [],
           lastUpdated: 1,
@@ -595,7 +595,7 @@ describe("errors (NEO-759)", () => {
           status: "idle",
           lastRunAt: 100 - i,
           problems: [
-            ...Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+            ...Array.from({ length: 5 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
             { cardId: s.fx.strawberry2, reason: "rejected" as const },
           ],
           conditionsPushed: [],
@@ -624,7 +624,7 @@ describe("errors (NEO-759)", () => {
         platform: "bsc",
         status: "idle",
         lastRunAt: 1,
-        problems: Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "rejected" as const })),
+        problems: Array.from({ length: 5 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "rejected" as const, detail: `refused ${n}` })),
         conditionsPushed: [],
         lastUpdated: 1,
       });
@@ -681,6 +681,29 @@ describe("syncSetProblems", () => {
     const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "ebay" });
     expect(got.problems.map((p) => p.reason)).toEqual(["noPhoto", "noPrice"]);
     expect(got.problemsTotal).toBe(2);
+  });
+
+  test("NEO-973: the set row counts a card held twice once, as Show all does", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    const s = await setup();
+    const twice = <R extends "rejected" | "mayBeListed">(reason: R) => [
+      { cardId: s.fx.strawberry2, reason },
+      { cardId: s.fx.strawberry2, reason },
+    ];
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [...twice("rejected"), ...twice("mayBeListed")],
+      problemsTotal: 4,
+    });
+    const status = await s.me.query(api.listingSync.syncStatus, {});
+    const set = status.platforms.find((p) => p.platform === "myslabs")!.sets[0];
+    const all = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(set.problemsTotal).toBe(all.problemsTotal);
+    expect(set.problems.map((p) => p.reason)).toEqual(all.problems.map((p) => p.reason));
+    expect(set.errors.map((p) => p.reason)).toEqual(["rejected"]);
+    expect(set.errorsTotal).toBe(1);
+    expect(set.held.map((p) => p.reason)).toEqual(["mayBeListed"]);
+    expect(set.heldBack).toBe(1);
   });
 
   test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {
@@ -858,7 +881,7 @@ describe("admin Sync status", () => {
           platform: "bsc",
           status: "idle",
           lastRunAt: i,
-          problems: Array.from({ length: 4 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+          problems: Array.from({ length: 4 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
           conditionsPushed: [],
           lastUpdated: 1,
         });

@@ -2499,6 +2499,80 @@ describe("MySlabs drain: a slab comes down before its copy is posted under anoth
     expect(posted()).toEqual([skuOf(to, `R-A-${x.copyId}`)]);
   });
 
+  describe("a graded slab whose take-down keeps being refused holds only the card that was in it", () => {
+    async function graded() {
+      const { s, v, card, sync } = await cardsWith(50);
+      const g = await addWithPhoto(
+        s,
+        card,
+        nm(s, { condition: undefined, grading: { grader: "PSA", grade: "10" }, serialNumber: "1/50" }),
+      );
+      await sync();
+      const old = (await linkFor(s, card, "G-PSA-10"))!.slabId as string;
+      const refusedSync = async () => {
+        refuseNextDelete();
+        await sync();
+      };
+      return { s, v, card, sync, g, old, refusedSync };
+    }
+
+    test("removed: another numbered copy of the card is posted", async () => {
+      const { s, card, g, old, refusedSync } = await graded();
+      await s.t.run(async (ctx) => {
+        await ctx.db.delete(g.copyId as Id<"collectionCopies">);
+      });
+      const e = await addWithPhoto(s, card, nm(s, { serialNumber: "2/50" }));
+
+      await refusedSync();
+
+      expect(sent()).toContain(`DELETE /slabs/${old}`);
+      expect(posted()).toEqual([skuOf(card, `R-A-${e.copyId}`)]);
+    });
+
+    test("taken out of its slab: that card waits for the slab to come down, another does not", async () => {
+      const { s, card, sync, g, old, refusedSync } = await graded();
+      await patch(s, g.copyId, { grading: undefined, condition: "Near Mint" });
+      const e = await addWithPhoto(s, card, nm(s, { serialNumber: "2/50" }));
+
+      await refusedSync();
+      expect(posted()).toEqual([skuOf(card, `R-A-${e.copyId}`)]);
+      await refusedSync();
+      expect(sent()).toEqual([`DELETE /slabs/${old}`]);
+
+      myslabs.calls = [];
+      await sync();
+
+      expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+      expect(posted()).toEqual([skuOf(card, `R-A-${g.copyId}`)]);
+    });
+  });
+
+  test("on a Sync press, a copy moved to another card queues both, so it is not posted unseen", async () => {
+    const { s, v, card, sync } = await cardsWith(50, 2);
+    const to = v.cardIds[1];
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    await sync();
+    const old = await slabOf(s, x.copyId);
+    await patch(s, x.copyId, { cardId: to });
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    refuseNextDelete();
+
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect((await outbox(s)).map((r) => r.cardId).sort()).toEqual([card, to].sort());
+    refuseNextDelete();
+    await drain(s);
+    expect(sent()).toEqual([`DELETE /slabs/${old}`]);
+
+    myslabs.calls = [];
+    await drain(s);
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(to, `R-A-${x.copyId}`)]);
+  });
+
   test("a pictured boxed copy that gets a serial keeps the slab while its plain twin borrows from a binder copy", async () => {
     const { s, card, sync } = await cardsWith(50);
     const binder = (await s.me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;

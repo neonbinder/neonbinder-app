@@ -1267,9 +1267,14 @@ async function platformStatus(
   // NEO-803: a record stored by an older run may hold a retired hold; the row and its header read
   // the live ones, the same as "Show all" (`setProblemsOf`).
   const liveOf = new Map<Id<"marketplaceListingSyncs">, ReturnType<typeof liveHoldsOf<Doc<"marketplaceListingSyncs">["problems"][number]>>>();
-  for (const r of records) liveOf.set(r._id, liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length));
+  // NEO-973: one per held-back card, as "Show all" (`syncSetProblems`) lists them.
   for (const r of records) {
-    const reportable = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const live = liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length);
+    liveOf.set(r._id, oncePerCard(live.problems, live.total));
+  }
+  for (const r of records) {
+    const kept = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const reportable = oncePerCard(kept, kept.length).problems;
     const errors: SyncProblem[] = [];
     for (const p of reportable.slice(0, caps.errorsPerSet)) {
       const shown = await publicProblem(labels, p, budget);

@@ -1144,7 +1144,8 @@ async function syncMyslabsVariant(
   // still stands for a copy posted under another key this run comes down before
   // that post: a copy is never up twice. A claimed slab holds its own copy's
   // post, shared key or its own (NEO-973). One no copy owns holds the card's
-  // copy slabs: those of its key, or all of them when nothing folds to it.
+  // copy slabs: those of its key, or all of them when nothing folds to it. A
+  // graded one holds only the card that was in it, taken out of its slab.
   const distinctKeys = new Set(
     fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${myslabsListingKey(t.target)}`] : [])),
   );
@@ -1154,6 +1155,9 @@ async function syncMyslabsVariant(
   const postsBehind = (link: LinkOut): Plan[] => {
     if (link.copyId === null) {
       const nothingFolds = !targetSkus.has(link.sku);
+      if (nothingFolds && link.listingKey.startsWith("G-")) {
+        return posts.filter((p) => p.target.copy !== undefined && p.target.copy.copyId === link.photoCopyId);
+      }
       return posts.filter(
         (p) =>
           p.target.copy !== undefined &&
