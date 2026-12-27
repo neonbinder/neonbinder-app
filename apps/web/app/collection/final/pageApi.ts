@@ -86,6 +86,11 @@ export interface WriteTicket {
    * as saving, so Ctrl/⌘+Z is not left saying "Still saving.".
    */
   refusedElsewhere: () => void;
+  /**
+   * NEO-973 — the collector said no to a take-down warning: nothing was saved.
+   * Nothing is said, and the Undo this write took from the line goes back.
+   */
+  declined: () => void;
 }
 
 /** `api.beginWrite()`, or plain `notify` where the page gives none (a test rig). */
@@ -95,6 +100,7 @@ export function startWrite(api: PageApi): WriteTicket {
       done: (message, undo) => api.notify(message, undo),
       refused: (message) => api.notify(message),
       refusedElsewhere: () => {},
+      declined: () => {},
     }
   );
 }

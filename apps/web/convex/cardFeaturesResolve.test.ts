@@ -23,8 +23,9 @@ import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { generateListingDescription } from "./features/generateListing";
-import { listingInputsForStoredCard } from "./storedCardTitle";
+import { listingInputsForStoredCard, titleForStoredCard } from "./storedCardTitle";
 import { teamRowFields } from "./lib/teamRow";
 import {
   UPDATE_CARDS_CHECKLIST_CHANGED,
@@ -385,15 +386,20 @@ describe("updateCardsPage: Replace", () => {
       attributes: ["AU"],
       features: { autographed: "Sticker/Label" },
     });
-    const goldPlain = await card(t, rows.gold, { features: { autographed: "Sticker/Label" } });
+    const goldNoChip = await card(t, rows.gold, { features: { autographed: "Sticker/Label" } });
+    const goldPlain = await card(t, rows.gold);
     await runAll(t, rows.chrome);
 
     const after = await cardOf(t, a);
     expect(after.features).toEqual({ autographed: "Sticker/Label", signedBy: "Pat Signer, Sam Signer" });
     expect((await cardOf(t, noPlayers)).features).toEqual({ autographed: "Sticker/Label" });
-    // The parallel's own format gives its AU card its Autographed; a card without AU keeps its own.
+    // The parallel's own format gives its signed cards their type. NEO-978: a card with a known
+    // type is signed, chip or not; one with neither is never signed by a format.
     expect((await cardOf(t, gold)).features).toEqual({ autographed: "On Card" });
-    expect((await cardOf(t, goldPlain)).features).toEqual({ autographed: "Sticker/Label" });
+    expect((await cardOf(t, goldNoChip)).features).toEqual({ autographed: "On Card" });
+    expect((await cardOf(t, goldNoChip)).attributes).toEqual(["AU"]);
+    expect(await cardOf(t, goldPlain)).not.toHaveProperty("features.autographed");
+    expect((await cardOf(t, goldPlain)).attributes ?? []).toEqual([]);
   });
 });
 
@@ -468,7 +474,7 @@ describe("updateCardsPage: each card resolves from its own row", () => {
 });
 
 describe("updateCardsPage: paging and reruns", () => {
-  test("250 cards over 3 rows take 4 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
+  test("250 cards over 3 rows take 7 pages, the cursor resumes where it stopped, and a rerun finds every card matched and writes nothing", async () => {
     const t = harness();
     const rows = await seed(
       t,
@@ -496,11 +502,14 @@ describe("updateCardsPage: paging and reruns", () => {
     const pages = await runAll(t, rows.inserts);
     expect(pages.map((p) => [p.targetIndex, p.scanned, p.updated])).toEqual([
       [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [0, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
       [0, 30, 30],
-      [1, 60, 60],
-      [2, 60, 60],
+      [1, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [1, 10, 10],
+      [2, UPDATE_CARDS_PAGE, UPDATE_CARDS_PAGE],
+      [2, 10, 10],
     ]);
-    expect(pages.map((p) => p.targetCount)).toEqual([3, 3, 3, 3]);
+    expect(pages.map((p) => p.targetCount)).toEqual([3, 3, 3, 3, 3, 3, 3]);
     expect(pages[pages.length - 1].cursor).toBeNull();
     const total = await t.run(async (ctx) => {
       const all = await ctx.db.query("cardChecklist").collect();
@@ -627,14 +636,109 @@ describe("updateCardsPage: the listing description", () => {
   });
 });
 
+describe("updateCardsPage: a row's known autograph type signs its cards (NEO-978)", () => {
+  async function generatedTitle(t: T, id: CardId): Promise<string> {
+    return t.run(async (ctx) => (await titleForStoredCard(ctx, (await ctx.db.get(id))!)).title);
+  }
+
+  test("AU goes on with the type, a generated title gains AUTO, a typed one stays, and a second run writes nothing", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { autographed: "Sticker/Label" } });
+    const plain = await card(t, rows.chrome);
+    const typed = await card(t, rows.chrome, { listingTitle: "Hand typed title" });
+    const before = await generatedTitle(t, plain);
+    expect(before).not.toContain("AUTO");
+    await t.run((ctx) => ctx.db.patch(plain, { listingTitle: before }));
+
+    await runAll(t, rows.chrome);
+
+    for (const id of [plain, typed]) {
+      const after = await cardOf(t, id);
+      expect(after.attributes).toEqual(["AU"]);
+      expect(after.features?.autographed).toBe("Sticker/Label");
+    }
+    const title = (await cardOf(t, plain)).listingTitle;
+    expect(title).toContain("AUTO");
+    expect(title).toBe(await generatedTitle(t, plain));
+    expect((await cardOf(t, typed)).listingTitle).toBe("Hand typed title");
+
+    const again = await runAll(t, rows.chrome);
+    expect(again.reduce((n, p) => n + p.updated, 0)).toBe(0);
+  });
+
+  test("a card it signs and a held card it answers are each queued for eBay, never BSC; a second run queues nothing", async () => {
+    const t = harness();
+    const rows = await seed(t, { chrome: { autographed: "On Card" } });
+    const links = { platformData: { bsc: { ref: "bsc-1", src: "b0" }, sportlots: { ref: "sl-1", src: "s0" } } };
+    const unsigned = await card(t, rows.chrome, links);
+    const held = await card(t, rows.chrome, { ...links, attributes: ["AU"] });
+    await t.run(async (ctx) => {
+      const ownerId = "collector_neo978_update";
+      for (const platform of ["bsc", "ebay"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId, platform, listingStartedAt: NOW, lastUpdated: NOW });
+      }
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId, kind: "box", name: "Box", lastUpdated: NOW });
+      for (const cardId of [unsigned, held]) {
+        await ctx.db.insert("collectionCopies", {
+          ownerId,
+          cardId,
+          variantId: rows.chrome,
+          setId: rows.setName,
+          homeId,
+          quantity: 1,
+          lastUpdated: NOW,
+        });
+      }
+    });
+    const outbox = () => t.run((ctx) => ctx.db.query("listingOutbox").collect());
+
+    await runAll(t, rows.chrome);
+    await drainScheduled(t);
+
+    const queued = await outbox();
+    expect(queued.map((r) => `${r.cardId} ${r.platform}`).sort()).toEqual(
+      [`${unsigned} ebay`, `${held} ebay`].sort(),
+    );
+
+    await runAll(t, rows.chrome);
+    await drainScheduled(t);
+    expect(await outbox()).toEqual(queued);
+  });
+
+  test("a row's None never takes a known type off a card, and a mixed insert's format signs nobody", async () => {
+    const t = harness();
+    const rows = await seed(t, {
+      chrome: { autographed: "None" },
+      heritage: { autographed: "None", autographFormat: "On Card" },
+    });
+    const signed = await card(t, rows.chrome, { attributes: ["AU"], features: { autographed: "Sticker/Label" } });
+    const mixedSigned = await card(t, rows.heritage, { attributes: ["AU"], features: { autographed: "None" } });
+    const mixedPlain = await card(t, rows.heritage, { attributes: ["RC"], features: { autographed: "None" } });
+    await runAll(t, rows.inserts);
+    expect((await cardOf(t, signed)).features?.autographed).toBe("Sticker/Label");
+    expect((await cardOf(t, mixedSigned)).features?.autographed).toBe("On Card");
+    expect((await cardOf(t, mixedPlain)).attributes).toEqual(["RC"]);
+    expect((await cardOf(t, mixedPlain)).features?.autographed).toBe("None");
+  });
+
+  test("a full page of cards to sign, titles included, is one page's work", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 170 } });
+    harnesses.push(t);
+    const rows = await seed(t, { chrome: { autographed: "On Card" } }, { base: 0, inserts: 0 });
+    for (let i = 0; i < UPDATE_CARDS_PAGE; i++) await card(t, rows.chrome);
+    const [first] = await runAll(t, rows.chrome);
+    expect(first.updated).toBe(UPDATE_CARDS_PAGE);
+  });
+});
+
 describe("updateCardsPage: the cost of a page", () => {
-  test("a full page of 100 cards, each with its own player, team and description to rebuild, stays inside 320 documents", async () => {
-    // Measured on NEO-773: convex-test charges 312 documents for the page (the
-    // cap passes at 312 and fails at 311): the walk's row reads, the 100 cards,
-    // the shared team and the 100 players, plus the 100 patches counted as
+  test("a full page of 50 cards, each with its own player, team and description to rebuild, stays inside 170 documents", async () => {
+    // Measured on NEO-978: the page passes at a cap of 165 and fails at 160: the
+    // walk's row reads, the 50 cards, the shared team and the 50 players, plus
+    // the 50 patches counted as
     // reads. The cap is Convex's per-execution document limit made small enough
     // to fail if the page ever reads a card's chain per card.
-    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 320 } });
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 170 } });
     harnesses.push(t);
     const rows = await seed(t, { chrome: { era: MODERN, defaultPrintRun: "99", isRelic: "true" } }, {
       base: 0,

@@ -63,13 +63,14 @@ import {
   foldTargetOf,
   foldsInto,
   placeOf,
+  queueLentPhotos,
   refuse,
   foldShape,
   type FoldShape,
   newerAdded,
   newerListed,
 } from "./collection";
-import { dropPhotos } from "./copyPhotos";
+import { dropPhotos, lendingCondition } from "./copyPhotos";
 import { queueCardRequestPhotos } from "./catalogPhotos";
 import { pendingCatalogSourceIds } from "./lib/catalogPhotoRows";
 import { MAX_SET_VARIANTS, walkSetVariants } from "./collectionCatalog";
@@ -115,6 +116,17 @@ export const MAX_WITHDRAW_LINES = 2000;
 export const MAX_APPROVE_SET_LINES = 2000;
 /** Index reads one set approval may spend matching numbers. */
 export const MAX_APPROVE_SET_LOOKUPS = 2000;
+/**
+ * NEO-973: the index ranges `approveSet` keeps back of the transaction's
+ * 4,096 before it takes another card: one card's lines, move and discard, and
+ * the writes after the loop (about 35 for a one-line card), with headroom.
+ */
+const APPROVE_SET_QUERY_RESERVE = 200;
+/**
+ * ...plus this much for each line of the card moved and the card joined: a
+ * move reads about 3 ranges per line, 7 when every line is in its own home.
+ */
+const APPROVE_SET_QUERIES_PER_LINE = 10;
 /** Requests one page of `mine` lists. */
 export const MAX_REQUEST_LIST = 200;
 /** Same-number cards the review shows for one request. */
@@ -449,6 +461,17 @@ export async function moveOntoCatalogCard(
     });
   }
   await applyCopyChanges(ctx, ownerId, changes);
+  // NEO-973: photographed lines that arrived on the card may now lend their
+  // photos to its boxed copies (`rows` still read as they were: a line with
+  // photos never folds).
+  await queueLentPhotos(
+    ctx,
+    ownerId,
+    rows.flatMap((row) => {
+      const condition = row.hasPhotos ? lendingCondition(row) : undefined;
+      return condition ? [{ cardId, condition }] : [];
+    }),
+  );
   return rows.length;
 }
 
@@ -1287,8 +1310,13 @@ export const approveSet = mutation({
     });
     const cards = await cardsOfRequest(ctx, request);
     const budget = { lookups: MAX_APPROVE_SET_LOOKUPS, lines: MAX_APPROVE_SET_LINES };
+    // NEO-973: the move's photo reads make the transaction's index range limit
+    // the first one a big set meets, so stop short of it.
+    const queriesLeft = async () => (await ctx.meta.getTransactionMetrics()).databaseQueries.remaining;
     let matched = 0;
     for (const card of cards) {
+      // A card can look once in every variant before it moves.
+      if ((await queriesLeft()) < APPROVE_SET_QUERY_RESERVE + variants.length) break;
       if (budget.lookups < variants.length) break;
       const hits: Array<Id<"cardChecklist">> = [];
       for (const variantId of variants) {
@@ -1310,6 +1338,8 @@ export const approveSet = mutation({
       // refusing the whole approval.
       const held = await linesOf(ctx, request.ownerId, hits[0]);
       if (held.length + lines.length > MAX_LINES_PER_CARD) continue;
+      const needed = APPROVE_SET_QUERY_RESERVE + (held.length + lines.length) * APPROVE_SET_QUERIES_PER_LINE;
+      if ((await queriesLeft()) < needed) break;
       budget.lines -= lines.length;
       await moveOntoCatalogCard(ctx, request.ownerId, card._id, hits[0]);
       await discardPrivateCard(ctx, card);

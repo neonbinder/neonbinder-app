@@ -4,6 +4,7 @@ import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
 import NeonButton from "@/components/modules/NeonButton";
 import { Autocomplete } from "@/components/primitives/Autocomplete";
 import { Input } from "@/components/primitives/Input";
+import { isTakeDownDeclined } from "@/lib/marketplace/take-down";
 import CardFace from "../prototypes/_shared/CardFace";
 import { LABEL, QUIET_BUTTON } from "../prototypes/p1/ui";
 import Modal from "../prototypes/p2/Modal";
@@ -193,6 +194,12 @@ export default function ChangeVersionDialog({
         if (alive.current) onChanged(result, next);
       },
       (failure: unknown) => {
+        // NEO-973 — a no at the take-down warning: nothing moved, the picks stay.
+        if (isTakeDownDeclined(failure)) {
+          ticket.declined();
+          if (alive.current) setSaving(null);
+          return;
+        }
         if (!alive.current) {
           ticket.refused(writeErrorMessage(failure));
           return;

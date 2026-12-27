@@ -3,6 +3,8 @@ import { CheckIcon, ExclamationTriangleIcon, PlusIcon } from "@heroicons/react/2
 import { InformationCircleIcon, QueueListIcon } from "@heroicons/react/24/outline";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
+import { movesIntoTakeDown } from "@/components/modules/TakeDownDialog";
+import { isTakeDownDeclined } from "@/lib/marketplace/take-down";
 import { FOCUS, QUIET_BUTTON, useLiverySurface } from "../../prototypes/p1/ui";
 import type { RowActions } from "../CardRows";
 import { cardLabel, cardSubject, printRunLabel, setAndVariant, setLabel, shortCardName, teamNames, teamTextColor, variantLabel } from "../data/labels";
@@ -477,6 +479,12 @@ export default function QuantityRow({
         ticket.done(result.message, result.undo);
       },
       (error: unknown) => {
+        // NEO-973 — a no at the take-down warning: nothing written, the number back.
+        if (isTakeDownDeclined(error)) {
+          if (settle()) setStatus(IDLE);
+          ticket.declined();
+          return;
+        }
         const message = writeErrorMessage(error);
         if (settle()) setStatus({ kind: "error", message });
         ticket.refused(`${shortCardName(card)} didn't change. ${message}`);
@@ -691,7 +699,10 @@ export default function QuantityRow({
                   setDraft({ text: e.target.value.replace(/\D/g, "").slice(0, QUANTITY_FIELD_DIGITS), boxId: box.id });
                   if (status.kind !== "saving") setStatus(IDLE);
                 }}
-                onBlur={commit}
+                // NEO-973 — the take-down warning taking the keyboard is not leaving the field.
+                onBlur={(e) => {
+                  if (!movesIntoTakeDown(e.relatedTarget)) commit();
+                }}
                 onKeyDown={onFieldKey}
                 className={`min-h-11 w-12 px-2 py-1 text-right text-sm font-normal tabular-nums sm:min-h-9 sm:w-14 ${
                   shownDraft !== null ? "ring-1 ring-neon-yellow-text" : ""

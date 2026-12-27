@@ -13,10 +13,20 @@
  * of the copy's own does NOT stand in. Zero is a price. The refusal is
  * `COMMON_PRICE_NEEDED`.
  *
+ * **One door takes the card's own price instead (NEO-975).** Jason: "on the Add
+ * Cards screen right now we always require a min price set for the set. however
+ * that should be optional IF the user fills in the price on a specific card."
+ * A save from a photo intake run (`intakeRuns.saveIntakeMatch`, `ownPriceStands`
+ * in `RequireOptions`) goes in when the copy carries a price of its own (the
+ * card's, or the run's Min price), with no common price for its checklist. It
+ * writes no common price. With neither price it is refused, and that refusal
+ * also names the checklist (`variantId`). Starting a run needs no common price
+ * at all. Every other door below is unchanged.
+ *
  * Not held: a binder (Main included), a copy of the owner's own private card
  * (it has no variant), lowering, removing, editing a copy without raising its
- * quantity, moving out of a box, and a move from one box to another (already
- * in inventory; see below).
+ * quantity or removing its own price, moving out of a box, and a move from one
+ * box to another (already in inventory; see below).
  *
  * **A condition, only when the card would list (NEO-370, unchanged).** Jason,
  * 2026-11-01: a saved marketplace sign-in lists the collector's cards, and a
@@ -32,7 +42,8 @@
  *
  * The rule lives here, once (`ListingGate.require`); the screens only mirror
  * it (`forHome`, through `lib/listingReadiness.ts`). It guards the ADD doors,
- * the writes that put cards into a box:
+ * the writes that put cards into a box, and one edit that would leave a boxed
+ * card with no price at all:
  *   - every add into a home (`collection.addOne`: Have, a range, a line
  *     item, an intake save);
  *   - a line put back (`collection.restoreCopy`, the undo of a removal; by
@@ -40,6 +51,11 @@
  *   - an edit that RAISES the quantity of a copy in a box
  *     (`collection.updateCopy`; the price only, its condition is the line's
  *     own and was never held there);
+ *   - an edit that REMOVES the own price of a copy in a box (NEO-975,
+ *     `collection.updateCopy`; the price only): a card boxed on its own price
+ *     would be left with none. Jason, asked whether NB should stop that while
+ *     the set has no common price: "yes". Changing the price is free, and so
+ *     is editing a line that never had one;
  *   - a move into a box from a binder (`collection.moveCopyCore`, so
  *     `moveCopy`, Sell included). Sell can name the moving cards' own price
  *     (`minPriceCents`, NEO-479), but that price no longer stands in for the
@@ -52,8 +68,9 @@
  *     restores or raises a line (`undoBoxQuantity`; its inverse comes from
  *     the client, so it is checked, not trusted; main's rule only);
  *   - starting a photo intake run into a box (`intakeRuns.createIntakeRun`,
- *     which first refuses any run with no set: NEO-452), and every save from
- *     a run (`intakeRuns.saveIntakeMatch`, through `addOne`).
+ *     which first refuses any run with no set: NEO-452; the condition only,
+ *     NEO-975), and every save from a run (`intakeRuns.saveIntakeMatch`,
+ *     through `addOne`, where the copy's own price stands in).
  * Lowering, removing and moving out are never held.
  *
  * An Undo (`restoreCopy`, `undoBoxQuantity`, and `updateCopy` / `moveCopy`
@@ -80,7 +97,8 @@
  * It is not the only line. State that changes AFTER cards are in can still
  * leave a copy with no price or condition: a box emptied into Unsorted, a
  * box's "Listed on marketplaces" turned back on (`setContainerListed` off →
- * on), a copy's own price cleared. Those are not refused here; the drain's
+ * on), a copy's own price cleared by a move between boxes (`moveCopy` with
+ * `minPriceCents: null`) or an Undo. Those are not refused here; the drain's
  * `noPrice` / `noCondition` hold (`lib/bscSheetPlan.ts`) is the backstop: such
  * a copy is held back from the marketplace and shown on Sync status, never
  * listed without a price.
@@ -152,8 +170,17 @@ export function listingGateMessage(homeName: string, missing: Pick<ListingReadin
   return `${homeName} sells on your marketplaces, so cards going in need ${what} first. ${fix}`;
 }
 
-/** NEO-844: the refusal's words when the common price is missing (and the condition, when it is too). */
-export function commonPriceMessage(missing: Pick<ListingReadiness, "needsCondition">): string {
+/**
+ * NEO-844: the refusal's words when the common price is missing (and the
+ * condition, when it is too). NEO-975: where the card's own price would do
+ * (`ownPriceStands`, a photo intake save), the words say both ways out.
+ */
+export function commonPriceMessage(missing: Pick<ListingReadiness, "needsCondition">, ownPriceStands = false): string {
+  if (ownPriceStands) {
+    return missing.needsCondition
+      ? "Set a common price for this checklist or price this card, and give the card a condition first."
+      : "Set a common price for this checklist, or price this card, first.";
+  }
   return missing.needsCondition
     ? "Set a common price for this checklist and give the card a condition first."
     : "Set a common price for this checklist first.";
@@ -168,7 +195,7 @@ export interface RequireOptions {
    * copy's own price or the common price, and a condition.
    */
   from?: Pick<ContainerRow, "kind" | "listedOnMarketplaces"> | null;
-  /** Hold only the common price, never the condition: an edit raising a copy's quantity (its condition was never held there). */
+  /** Hold only the common price, never the condition: an edit raising a copy's quantity or removing its own price (NEO-975). Its condition was never held there. */
   priceOnly?: boolean;
   /**
    * An undo (NEO-844): cards boxed before the common-price rule may have no
@@ -178,6 +205,12 @@ export interface RequireOptions {
    * skipped.
    */
   undo?: boolean;
+  /**
+   * NEO-975: photo intake's save, and nothing else. The copy's own price
+   * (`GatedCopy.ownPriceCents`) meets the common-price requirement, and a
+   * refusal for want of both says so and names the checklist.
+   */
+  ownPriceStands?: boolean;
 }
 
 /**
@@ -219,7 +252,8 @@ export class ListingGate {
   /**
    * Refuses (a `ConvexError` the screens show) an add into `home` that lacks
    * what it needs: the owner's common price for a catalog card going into a
-   * box, and a condition when the card would list (see the header).
+   * box (or, with `ownPriceStands`, the copy's own price), and a condition when
+   * the card would list (see the header).
    */
   async require(
     home: Pick<ContainerRow, "name" | "kind" | "listedOnMarketplaces">,
@@ -233,9 +267,11 @@ export class ListingGate {
     const applies = !options.priceOnly && (await this.applies(home));
     const commonPriceRequired = !options.undo && !betweenBoxes && copy.variantId !== undefined;
     if (!applies && !commonPriceRequired) return;
+    const ownPriceStands = options.ownPriceStands === true;
     const readiness = listingReadiness({
       applies,
       commonPriceRequired,
+      ownPriceStands,
       graded: copy.graded,
       condition: copy.condition,
       ownPriceCents: copy.ownPriceCents,
@@ -243,7 +279,13 @@ export class ListingGate {
     });
     if (readiness.ready) return;
     if (commonPriceRequired && readiness.needsPrice) {
-      throw new ConvexError({ code: COMMON_PRICE_ERROR, message: commonPriceMessage(readiness) });
+      throw new ConvexError({
+        code: COMMON_PRICE_ERROR,
+        message: commonPriceMessage(readiness, ownPriceStands),
+        // NEO-975: an intake screen already offers its run's own common price; this
+        // says whether the refused card is on that checklist.
+        ...(ownPriceStands && copy.variantId !== undefined ? { variantId: copy.variantId } : {}),
+      });
     }
     throw new ConvexError({ code: LISTING_GATE_ERROR, message: listingGateMessage(home.name, readiness) });
   }

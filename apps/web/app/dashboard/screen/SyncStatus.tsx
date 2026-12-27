@@ -199,6 +199,9 @@ const tileOfCard = ({ card, reason, code, inEbaySettings }: HeldBackCard): HeldT
   code,
   inEbaySettings,
 });
+/** NEO-973: one card can be held twice for different reasons, so a tile is told apart by what it says, not by its card. */
+const tileKey = (t: HeldTile) => `${t.id} ${t.code} ${t.reason}`;
+
 const tileOfMore = (m: MoreHeldCard): HeldTile => ({
   id: m.cardId as CardId,
   title: m.title,
@@ -289,10 +292,10 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
   const [all, toggle] = useOpen(set.id);
   const [read, setRead] = useState<MoreRead>({ status: "idle" });
   const named = set.cards.map(tileOfCard);
-  const namedIds = new Set(named.map((t) => t.id));
+  const namedKeys = new Set(named.map(tileKey));
   // "Show all" reads the set's own list once, for the cards the page did not name.
   const tiles =
-    read.status === "done" ? [...named, ...read.cards.map(tileOfMore).filter((t) => !namedIds.has(t.id))] : named;
+    read.status === "done" ? [...named, ...read.cards.map(tileOfMore).filter((t) => !namedKeys.has(tileKey(t)))] : named;
   const cards = heldOrder(tiles);
   const unnamed = Math.max(0, set.heldBack - cards.length);
   const total = Math.max(cards.length, set.heldBack);
@@ -337,7 +340,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
           ? showingLine(total, set.setLabel, market)
           : "";
   // ↑ ↓ in a held-back card's panel walk the set's held-back cards in the order they show, the folded ones too, each with its reason.
-  const heldIds = cards.map((c) => c.id);
+  const heldIds = [...new Set(cards.map((c) => c.id))];
   const heldList = new Map(
     cards.flatMap((c) => {
       const held = heldOf(set.marketplace, c.code);
@@ -345,7 +348,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
     }),
   );
   const tile = (t: HeldTile) => (
-    <HeldTileLink key={t.id} t={t} marketplace={set.marketplace} heldIds={heldIds} heldList={heldList} />
+    <HeldTileLink key={tileKey(t)} t={t} marketplace={set.marketplace} heldIds={heldIds} heldList={heldList} />
   );
   // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
   const inEbaySettings = cards.some((c) => c.inEbaySettings);

@@ -42,6 +42,7 @@ import Overlay from "../../prototypes/p1/Overlay";
 import { EMPTY_DRILL } from "../catalog/drill";
 import {
   homesOnSide,
+  commonPriceRefusalVariant,
   isCommonPriceRefusal,
   useCard,
   useCommonPrices,
@@ -57,7 +58,14 @@ import { setLabel, variantLabel } from "../data/labels";
 import { CameoTag } from "../CameoTag";
 import type { CopyPhotos, Side } from "../data/types";
 import CommonPrice from "../inventory/CommonPrice";
-import { gateNoteLabel, intakeGateLine, ListingGateNote, SyncStatusLink, useIntakeRunLock } from "../inventory/listing/ListingGate";
+import {
+  gateNoteLabel,
+  intakeGateLine,
+  ListingGateNote,
+  SyncStatusLink,
+  unpricedCardsLine,
+  useIntakeRunLock,
+} from "../inventory/listing/ListingGate";
 import PrintPriceStickers from "../stickers/PrintPriceStickers";
 import { stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
 import { usePageApi } from "../pageApi";
@@ -191,20 +199,21 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * field only digits type; Enter saves and moves on.
  *
  * Photos can be dropped at any time (NEO-452). Nothing leaves the browser until
- * the run has a home, a set and, for a box (NEO-844), the collector's common
- * price for the set, plus a condition when the box lists on marketplaces for a
- * collector set up for syncing (NEO-370). Until then the photos wait in the
- * zone's tray (`./heldIntake`), then go up by themselves. The server refuses a
- * run with no set, and an unready run and each save the same way. After "Done
+ * the run has a home and a set, plus a condition when the box lists on
+ * marketplaces for a collector set up for syncing (NEO-370). Until then the
+ * photos wait in the zone's tray (`./heldIntake`), then go up by themselves. The
+ * server refuses a run with no set, and an unready run the same way. After "Done
  * adding photos" on a run into a box that lists, "See what's syncing" links to
  * Inventory → Sync status.
  *
- * With no set picked there is no price to ask about. Picking a set with no common
- * price shows the note with the common price choices (`CommonPrice`) right in it,
- * and moves focus to them once; setting one lets the photos go. The Min price in
- * Defaults is only an optional price of its own for these cards: it unlocks
- * nothing. No Start button, and nothing here goes in the URL but `?tab=add` and
- * `?run=`: the tray and the panels are in-view state.
+ * With no set picked there is no price to ask about. NEO-975: a set with no
+ * common price holds nothing back. A box run or setup for it shows the note with
+ * the common price choices (`CommonPrice`) right in it, before and during the
+ * run, until one is set, and never takes focus for the price alone. Each card
+ * can carry its own price instead: the tile's, or the Min price in Defaults. A
+ * save with neither and no common price is refused. No Start button, and nothing
+ * here goes in the URL but `?tab=add` and `?run=`: the tray and the panels are
+ * in-view state.
  *
  * Photos go up in this order: open a session, start the run, open it, then
  * upload into it. A refusal then comes before any bytes move, and the run is
@@ -234,9 +243,11 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * binders never do): prefilled with the run's Min price, else the common
  * price. Left as it started, or blank, it writes nothing, so the default never
  * freezes onto the copy; a different price goes on that card alone, never on
- * a common price. It is optional: a save never waits on it. A card matched
- * outside the run's set can need that checklist's common price: its save is
- * refused (`COMMON_PRICE_NEEDED`) and the same choices appear for it.
+ * a common price. NEO-975: a card needs it (or the run's Min price) only when
+ * its checklist has no common price. A save with neither is refused
+ * (`COMMON_PRICE_NEEDED`): for the run's own set the keyboard goes to the note
+ * already on screen, and a card matched outside it gets the same choices for its
+ * own checklist.
  *
  * NEO-931: the same screen is the top-level Add Cards page (`/add-cards`,
  * `anyHome`). Its one picker offers the binders and the boxes with nothing
@@ -614,7 +625,7 @@ function AddCardsScreen({
   const targetTitle = run
     ? variant && pickKeyOf(variant) === targetKey
       ? variant.title
-      : (run.variantName ?? run.pickTitle ?? null)
+      : (runSetName(run) ?? null)
     : (variant?.title ?? null);
   const lock = useIntakeRunLock({
     homeId: targetHome,
@@ -623,7 +634,9 @@ function AddCardsScreen({
     graded: shownDefaults.grading !== undefined,
     wide: targetWide,
   });
-  const gateLine = lock.locked ? intakeGateLine(homeName, targetTitle, lock, { collecting }) : "";
+  // NEO-975: the note also shows for a missing common price, which holds nothing.
+  const gateShown = lock.locked || lock.needsPrice;
+  const gateLine = gateShown ? intakeGateLine(homeName, targetTitle, lock, { collecting }) : "";
   const noHome = !loading && !run && !pickedHome;
   // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
   const refuseDrop = noHome || (anyHome && !runId && !homeId);
@@ -652,9 +665,9 @@ function AddCardsScreen({
   /**
    * May the photos go up by themselves? `lock.loaded` is not redundant with
    * `lock.ready`: this is the guard that keeps a set pick from auto-sending with
-   * the price still unknown. Elsewhere a loading gate reads as open, because a
-   * person is about to press something and the server still refuses. Here nobody
-   * presses anything, so "don't know yet" has to mean "wait".
+   * the condition rule still unknown. Elsewhere a loading gate reads as open,
+   * because a person is about to press something and the server still refuses.
+   * Here nobody presses anything, so "don't know yet" has to mean "wait".
    */
   const ready =
     !loading &&
@@ -684,8 +697,23 @@ function AddCardsScreen({
   const setButton = useRef<HTMLButtonElement>(null);
   const statusLine = useRef<HTMLParagraphElement>(null);
   const conditionRef = useRef<HTMLSelectElement>(null);
-  /** The held note: its common price choices are the fix for a missing price. */
+  /** The note: its common price choices are one fix for a missing price (the other is on each card). */
   const noteRef = useRef<HTMLDivElement>(null);
+  /** NEO-975: the note's other fix, focused when the condition is what's still missing. */
+  const conditionButton = useRef<HTMLButtonElement>(null);
+  /** NEO-975: where the keyboard goes once a refused save's price is set; false when that card has gone. */
+  const barReturn = useRef<(() => boolean) | null>(null);
+  /** NEO-975: a save was refused for the run's own common price, which the note already offers. */
+  const focusPriceBar = (back: () => boolean, typedSince: TypedSince) => {
+    barReturn.current = back;
+    // A frame on, after the save's own focus move. An open dialog keeps the keyboard, and so
+    // does any field typed in since the save went: leaving it would keep a half-typed price.
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at?.closest('[role="dialog"]') || (at && typedSince(at))) return;
+      noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    });
+  };
   /** The note's button: open Defaults with the condition focused (once the panel is drawn). */
   const openCondition = () => {
     setPanel("defaults");
@@ -1093,28 +1121,31 @@ function AddCardsScreen({
   useEffect(() => () => sayHeld(heldKey, ""), [heldKey]);
 
   /* ---------------------------------------------------------------- */
-  /* Opening Defaults once, on a new set or home with no price         */
+  /* Saying the note once, on a new set or home with no price         */
   /* ---------------------------------------------------------------- */
 
   /**
    * A pick or home change waiting on its answer. Consumed once, so closing the
-   * panel, clearing the Min price or an Undo never opens it again. An effect, not
-   * a `setPanel` in the pick: `onPick` runs before the Set panel's `close()`, whose
-   * `setPanel(null)` would overwrite it.
+   * panel, clearing the Min price or an Undo never says it again. An effect, not
+   * a focus call in the pick: `onPick` runs before the Set panel's `close()`,
+   * which would take focus back.
    */
   const pendingOpen = useRef<{ via: "pick" | "home"; pickKey?: string; homeId?: string } | null>(null);
   const [pickNonce, setPickNonce] = useState(0);
-  const [opened, setOpened] = useState<{ via: "pick" | "home" } | null>(null);
+  const [opened, setOpened] = useState<{ takeFocus: boolean } | null>(null);
   /** The warning, for a screen reader, when focus doesn't carry it (the note itself isn't a live region). */
   const [gateNews, setGateNews] = useState("");
-  // Said once. Left standing, the hold coming back would read it out a second time.
-  if (gateNews && !lock.locked) setGateNews("");
+  // Said once, and only while it is still the note's line (none once the note goes). Left
+  // standing, the same line coming back would read it out a second time.
+  if (gateNews && gateNews !== gateLine) setGateNews("");
   /**
-   * A set pick that leaves the photos waiting on a price moves focus to the note's
-   * common price choices, whose note says so. The tray's region is muted from the
-   * pick until then, or it talks over the choices ("2 photos waiting on a price").
-   * A pick that needs nothing has the tray say it again instead, remounting its
-   * words so the region speaks.
+   * A set pick that leaves the photos waiting on a condition, with no common price
+   * either, moves focus to the note's "Pick a condition", which the note describes.
+   * The tray's region is muted from the pick until then, or it talks over the
+   * note ("2 photos waiting on a condition"). A pick that needs nothing has the
+   * tray say it again instead, remounting its words so the region speaks.
+   * NEO-975: a missing price alone never takes focus (nothing waits on it); the
+   * status line says it.
    */
   const [trayQuiet, setTrayQuiet] = useState(false);
   const [trayEpoch, setTrayEpoch] = useState(0);
@@ -1204,7 +1235,8 @@ function AddCardsScreen({
       if (trayQuiet) sayTrayAgain();
       return;
     }
-    setOpened({ via: pending.via });
+    // NEO-975: only a missing condition still holds anything, so only it moves focus.
+    setOpened({ takeFocus: pending.via === "pick" && lock.needsCondition });
   });
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one edge, consumed once, on the server's answer for a pick; a value derived in render would reopen the panel after every close
@@ -1216,27 +1248,35 @@ function AddCardsScreen({
     const frame = requestAnimationFrame(() => {
       const focused = document.activeElement;
       const free = !focused || focused === document.body || focused === setButton.current;
-      // A home change opens the panel but never moves focus (WCAG 3.2.2).
-      const firstChoice = noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)");
-      if (opened.via === "pick" && free && firstChoice) firstChoice.focus();
+      // A home change never moves focus (WCAG 3.2.2).
+      const fix = conditionButton.current;
+      if (opened.takeFocus && free && fix) fix.focus();
       else setGateNews(latest.current.gateLine);
-      // Either way something has said it: the field and its note, or the status line.
+      // Either way something has said it: the button and its note, or the news region.
       setTrayQuiet(false);
     });
     return () => cancelAnimationFrame(frame);
   }, [opened]);
   // The note goes once its price is set, and the control that was pressed goes with it:
   // focus lands on the drop zone, the next thing to do, unless the collector already moved it.
-  const wasLocked = useRef(lock.locked);
+  // NEO-975: with a condition missing too, the note stays but its price choices go, so focus
+  // lands on "Pick a condition". After a refused save either way goes back to that card instead.
+  const wasShown = useRef(gateShown);
+  const wasPriceless = useRef(lock.needsPrice);
   useEffect(() => {
-    const was = wasLocked.current;
-    wasLocked.current = lock.locked;
-    if (!was || lock.locked) return;
+    const noteWent = wasShown.current && !gateShown;
+    const priceSet = wasPriceless.current && !lock.needsPrice && gateShown;
+    wasShown.current = gateShown;
+    wasPriceless.current = lock.needsPrice;
+    if (!noteWent && !priceSet) return;
     const frame = requestAnimationFrame(() => {
-      if (focusFell()) (dropInput.current ?? statusLine.current)?.focus();
+      const back = barReturn.current;
+      barReturn.current = null;
+      if (!focusFell() || back?.()) return;
+      (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [lock.locked]);
+  }, [gateShown, lock.needsPrice]);
 
   /* ---------------------------------------------------------------- */
 
@@ -1342,13 +1382,21 @@ function AddCardsScreen({
         </NeonButton>
       )}
       {/* In the bar, right above the panel: on a phone it would fall below a tall panel otherwise. */}
-      {lock.locked && (
+      {gateShown && (
         <div ref={noteRef} className="w-full">
           <ListingGateNote id={gateNoteId} line={gateLine} label={gateNoteLabel(lock)}>
-            {/* A box takes a card only with its checklist's common price: set it right here. */}
+            {/* A box takes a card with no price of its own only at its checklist's common price: set it right here. */}
             {lock.needsPrice && targetVariantId && <CommonPrice variantId={targetVariantId} title={targetTitle ?? "this set"} />}
             {lock.needsCondition && (
-              <NeonButton size="1" variant="secondary" outline className="max-sm:min-h-11" onClick={openCondition}>
+              <NeonButton
+                ref={conditionButton}
+                size="1"
+                variant="secondary"
+                outline
+                className="max-sm:min-h-11"
+                aria-describedby={gateNoteId}
+                onClick={openCondition}
+              >
                 Pick a condition
               </NeonButton>
             )}
@@ -1360,6 +1408,7 @@ function AddCardsScreen({
           <DefaultsFields
             value={shownDefaults}
             showPrice={homeKind === "box"}
+            noCommonPrice={lock.needsPrice}
             conditionRef={conditionRef}
             onChange={writeDefaults}
             onRefused={(e) => notify(writeErrorMessage(e))}
@@ -1387,11 +1436,9 @@ function AddCardsScreen({
               ? `${pileWords(waiting)} waiting. Pick a set and they're off.`
               : lock.setHasNoCards
                 ? "That set has no cards to match against yet. Pick another one."
-                : lock.needsPrice
-                  ? `${pileWords(waiting)} waiting on a price.`
-                  : lock.needsCondition
-                    ? `${pileWords(waiting)} waiting on a condition.`
-                    : `${pileWords(waiting)} waiting.`;
+                : lock.needsCondition
+                  ? `${pileWords(waiting)} waiting on a condition.`
+                  : `${pileWords(waiting)} waiting.`;
   const tray = (
     <HeldTray
       id={trayId}
@@ -1429,11 +1476,9 @@ function AddCardsScreen({
           ? "Pick a set first, then get a code."
           : lock.setHasNoCards
             ? "That set has no cards to match against yet. Pick another one, then get a code."
-            : lock.needsPrice
-              ? "Set a common price first, then get a code."
-              : lock.needsCondition
-                ? "Pick a condition first, then get a code."
-                : undefined;
+            : lock.needsCondition
+              ? "Pick a condition first, then get a code."
+              : undefined;
 
   return (
     <SideProvider value={side}>
@@ -1537,7 +1582,10 @@ function AddCardsScreen({
           >
             {/* Heard here, seen in the drop zone: never in view twice. */}
             {refusalSaid ? <span className="sr-only">{held.note}</span> : held.note}
-            {lock.locked && gateNews && <span className="sr-only"> {gateNews}</span>}
+          </p>
+          {/* NEO-975: a region of its own, or the status line, read whole, says it again on every later change. */}
+          <p role="status" aria-live="polite" className="sr-only">
+            {gateNews}
           </p>
         </div>
         {run ? (
@@ -1553,6 +1601,7 @@ function AddCardsScreen({
                 closedByUser={closedByUser}
                 doneRef={watchFocus}
                 focusParked={focusParked}
+                onPriceBar={focusPriceBar}
               />
             </LocalPhotos.Provider>
           )
@@ -1706,6 +1755,7 @@ function DefaultsFields({
   onChange,
   onRefused,
   showPrice,
+  noCommonPrice,
   conditionRef,
 }: {
   value: RunDefaults;
@@ -1714,6 +1764,8 @@ function DefaultsFields({
   onRefused: (error: unknown) => void;
   /** A box run: the cards can carry a Min price (NEO-378). */
   showPrice: boolean;
+  /** NEO-975: the set has no common price yet, so a blank Min price falls back to none. */
+  noCommonPrice: boolean;
   conditionRef?: Ref<HTMLSelectElement>;
 }) {
   const priceHelpId = useId();
@@ -1810,7 +1862,7 @@ function DefaultsFields({
               className={FIELD}
               type="text"
               inputMode="decimal"
-              placeholder="Common price"
+              placeholder={noCommonPrice ? "Price each card" : "Common price"}
               value={priceText}
               aria-invalid={priceBad || undefined}
               aria-describedby={[priceBad ? priceErrorId : null, priceHelpId].filter(Boolean).join(" ")}
@@ -1829,7 +1881,9 @@ function DefaultsFields({
               Type a price like 1.50
             </span>
           )}
-          <span id={priceHelpId}>Leave it blank to sell at your common price.</span>
+          <span id={priceHelpId}>
+            {noCommonPrice ? "Leave it blank to price each card yourself." : "Leave it blank to sell at your common price."}
+          </span>
         </div>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">
@@ -1854,6 +1908,11 @@ function useRunSummaryType() {
   return useQuery(api.intakeRuns.getIntakeRun, "skip");
 }
 
+/** NEO-975: what a run's set is called: its checklist's full title, else (NEO-939) its wide pick's. */
+function runSetName(run: RunSummary): string | undefined {
+  return run.variantTitle ?? run.variantName ?? run.pickTitle;
+}
+
 function RecentRuns({
   runs,
   withKind,
@@ -1875,7 +1934,7 @@ function RecentRuns({
           <li key={r._id}>
             <button type="button" onClick={() => onOpen(r._id)} className={`text-sm text-neon-blue-text underline [overflow-wrap:anywhere] ${RING}`}>
               Into {withKind ? homeLabel(r.homeName, r.homeKind) : r.homeName}
-              {(r.variantName ?? r.pickTitle) ? `, ${r.variantName ?? r.pickTitle}` : ""},{" "}
+              {runSetName(r) ? `, ${runSetName(r)}` : ""},{" "}
               {new Date(r.lastActivityAt).toLocaleString()}
             </button>
           </li>
@@ -2044,6 +2103,7 @@ function RunWorkspace({
   closedByUser,
   doneRef,
   focusParked,
+  onPriceBar,
 }: {
   run: RunSummary;
   /** The run's match rows (`useRunMatches`), read above so the panel below shares them. */
@@ -2056,6 +2116,8 @@ function RunWorkspace({
   doneRef: Ref<HTMLButtonElement>;
   /** This commit's close just moved focus to the Pairing & matching heading (NEO-459). */
   focusParked: RefObject<boolean>;
+  /** NEO-975: send focus to the run's own common price choices; `back` returns to the card. */
+  onPriceBar: (back: () => boolean, typedSince: TypedSince) => void;
 }) {
   const { notify, inform } = usePageApi();
   const doneWhyId = useId();
@@ -2196,18 +2258,24 @@ function RunWorkspace({
     return pricePrefill(run.defaults?.minPriceCents, checklist ? commonPrices?.[checklist] : undefined);
   };
   /**
-   * NEO-481 — the price a tile kept (`keepPrice`) as the screen knows it before
-   * the row comes back with it, so a price typed and then Save clicked saves.
-   * Keyed by the card too: a price set for one card never carries to another.
-   * null is "back to the default".
+   * NEO-481 — a price a tile just kept (`keepPrice`) that the row has not come
+   * back with yet, so a price typed and then Save clicked is in that save
+   * (NEO-975: without it the save may be refused). A ref, so a save in the same
+   * press reads it. Keyed by the card too: a price set for one card never carries
+   * to another. null is "back to the default".
    */
-  const [kept, setKept] = useState<Record<string, number | null>>({});
+  const kept = useRef(new Map<string, number | null>());
   const keptKey = (row: IntakeMatchRow) => `${row.pairId}:${row.cardId ?? ""}`;
+  /** The card's own price as this screen has it: the one just kept, else the row's. */
+  const ownPriceOf = (row: IntakeMatchRow) => {
+    const key = keptKey(row);
+    return kept.current.has(key) ? (kept.current.get(key) ?? undefined) : row.minPriceCents;
+  };
   /**
-   * NEO-844 — a save into a box needs the common price of the card's own
-   * checklist. The run's lock holds every card of its set until that is set, so
-   * only a card matched elsewhere (a set the run left behind, kept) is refused
-   * here; its tile then offers the same choices for THAT card's checklist.
+   * NEO-844, NEO-975 — a save into a box with no price of the card's own needs
+   * the common price of the card's checklist. For the run's own set the note
+   * above already offers it, so only a card matched elsewhere (a wide pick, or a
+   * set the run left behind, kept) gets these choices, for THAT card's checklist.
    */
   const [priceAsk, setPriceAsk] = useState<PriceAsk | null>(null);
   /** The card's price landed: the note goes, and focus returns to the card unless the collector moved it. */
@@ -2222,6 +2290,7 @@ function RunWorkspace({
   const saving = useRef(new Set<string>());
 
   const fail = (e: unknown) => notify(writeErrorMessage(e));
+  const markSent = useTypedSince();
   const serials = useSerials(run._id, notify);
   const setPhotoAside = (image: IntakeImage, setAside: boolean) => {
     const label = labels.get(image.entryIndex) ?? image.originalName;
@@ -2260,19 +2329,14 @@ function RunWorkspace({
 
   /**
    * The one save door. `into`: a smart binder the card fits (a "Fits" tap),
-   * sent at the count Save would use and with no price typed here. NEO-974: the
-   * server files one copy in that binder, with no price, and any others in the
-   * run's home as Save would, so a box's common price can refuse the whole
-   * save. `bulk`: a bulk save of a wide box run, which says its common-price
-   * refusals once for them all (NEO-939).
+   * sent at the count Save would use. NEO-974: the server files one copy in
+   * that binder, with no price, and any others in the run's home as Save
+   * would, so it carries the card's own price as a Save does, and a box with
+   * no price for them refuses the whole save. `bulk`: a bulk save of a box
+   * run, which says its common-price refusals once for them all (NEO-939,
+   * NEO-975).
    */
-  const saveRow = (
-    row: IntakeMatchRow,
-    total?: number,
-    priceCents?: number,
-    into?: SuggestedBinder,
-    bulk?: BulkSave,
-  ): boolean => {
+  const saveRow = (row: IntakeMatchRow, total?: number, into?: SuggestedBinder, bulk?: BulkSave): boolean => {
     if (!canSave(row)) {
       notify(whyNotSave(row));
       return true;
@@ -2289,11 +2353,15 @@ function RunWorkspace({
     const cardId = row.cardId;
     // NEO-481: a price typed on the tile wins at the save (the server's own
     // order: this, then the row's kept price, then the run's Min price). It is
-    // the card's own price only: the common price is what lets it into a box.
+    // the card's own price only, and enough to get it into a box (NEO-975).
     const args: Parameters<typeof save>[0] = { runId: run._id, pairId: row.pairId, quantity };
     if (typedSerial !== undefined) args.serialNumber = typedSerial;
+    const own = priced ? ownPriceOf(row) : undefined;
+    // NEO-974: a Fits tap sends it too, for the copies left to the run's home;
+    // the server never puts a price on the binder's copy.
     if (into) args.homeId = into.id;
-    else if (priceCents !== undefined) args.details = { minPriceCents: priceCents };
+    if (own !== undefined) args.details = { minPriceCents: own };
+    const typedSince = markSent();
     const sent = save(args)
       .then(
         // NEO-925: a copy of the card was saved, so its Fits answer may have changed (the copies setting).
@@ -2301,9 +2369,20 @@ function RunWorkspace({
         () => {
           serials.drop(row.pairId);
           if (cardId) fits.forget(cardId);
+          // NEO-975: saved (at a price of its own, say), so its note has no card left to ask about.
+          setPriceAsk((now) => (now?.pairId === row.pairId ? null : now));
         },
         (e: unknown) => {
           if (isCommonPriceRefusal(e) && cardId) {
+            const checklist = row.checklistId ?? commonPriceRefusalVariant(e);
+            // NEO-975: the run's own set. Its choices are on the note already, so no second copy of them.
+            if (checklist !== undefined && checklist === run.variantId) {
+              if (bulk) return void bulk.own.push(row.pairId);
+              // Focus may have moved on since the press, so the line names its card.
+              notify(`${cardLabel(row.card)}: ${writeErrorMessage(e)}`);
+              onPriceBar(() => backToCard(row.pairId), typedSince);
+              return;
+            }
             if (bulk && row.checklistId) return void bulk.unpriced.push(row.checklistId);
             setPriceAsk((now) => now ?? { pairId: row.pairId, cardId, label: cardLabel(row.card), focus: true });
           }
@@ -2315,8 +2394,8 @@ function RunWorkspace({
     return true;
   };
   const actions: RowActions = {
-    save: (row, total, priceCents) => saveRow(row, total, priceCents),
-    fileIn: (row, binder) => saveRow(row, undefined, undefined, binder),
+    save: (row, total) => saveRow(row, total),
+    fileIn: (row, binder) => saveRow(row, undefined, binder),
     fitsOf: (row) => fits.fitsOf(row.cardId),
     fitsPending: (row) => fits.pendingOf(row.cardId),
     setCount: (row, total) => setCounts((c) => ({ ...c, [row.pairId]: total })),
@@ -2350,11 +2429,17 @@ function RunWorkspace({
       notify(typed.line);
       return null;
     }
-    if (typed.own !== row.minPriceCents) {
-      void setMatchPrice({ runId: run._id, pairId: row.pairId, priceCents: typed.own ?? null }).catch(fail);
+    if (typed.own !== ownPriceOf(row)) {
+      const key = keptKey(row);
+      const next = typed.own ?? null;
+      kept.current.set(key, next);
+      // Once the write lands the row has it (or the server's own reading of it).
+      void setMatchPrice({ runId: run._id, pairId: row.pairId, priceCents: next })
+        .then(() => {
+          if (kept.current.get(key) === next) kept.current.delete(key);
+        })
+        .catch(fail);
     }
-    const key = keptKey(row);
-    if (kept[key] !== (typed.own ?? null)) setKept((k) => ({ ...k, [key]: typed.own ?? null }));
     return typed;
   };
   /** Enter (or y) in a tile's price: keep it and save the card at it. True when it saved. */
@@ -2363,9 +2448,8 @@ function RunWorkspace({
       notify(whyNotSave(row));
       return false;
     }
-    const typed = keepPrice(row, text);
-    if (!typed) return false;
-    return actions.save(row, undefined, typed.own);
+    if (!keepPrice(row, text)) return false;
+    return actions.save(row);
   };
   const price: TilePrice | undefined = priced ? { prefill: prefillOf, keep: keepPrice, enter: savePriced } : undefined;
 
@@ -2388,11 +2472,18 @@ function RunWorkspace({
     setBulkAsk(unpriced.length > 0 ? { ...bulkAsk, checklists: unpriced } : null);
   }
   const saveAll = (rows: IntakeMatchRow[]) => {
-    const bulk: BulkSave | undefined = wide && priced ? { sent: [], unpriced: [] } : undefined;
-    rows.forEach((r) => saveRow(r, undefined, undefined, undefined, bulk));
+    const bulk: BulkSave | undefined = priced ? { sent: [], unpriced: [], own: [] } : undefined;
+    const typedSince = markSent();
+    rows.forEach((r) => saveRow(r, undefined, undefined, bulk));
     focusTile(review.find((r) => !rows.includes(r))?.pairId ?? null, true);
     if (!bulk) return;
     void Promise.all(bulk.sent).then(() => {
+      // NEO-975: the run's own set: said once, at the note that sets its price.
+      const [first] = bulk.own;
+      if (first) {
+        notify(unpricedCardsLine(bulk.own.length));
+        onPriceBar(() => backToCard(first), typedSince);
+      }
       if (bulk.unpriced.length === 0) return;
       setBulkAsk((now) => ({ checklists: [...new Set([...(now?.checklists ?? []), ...bulk.unpriced])], focus: true }));
     });
@@ -2486,6 +2577,12 @@ function RunWorkspace({
    * or null when it was the last.
    */
   const firstLeft = (id: Id<"placeholderPairs">) => review.find((r) => r.pairId !== id)?.pairId ?? null;
+  /** NEO-975: focus back on a refused card once its price is set; false when its tile has gone. */
+  const backToCard = (pairId: Id<"placeholderPairs">) => {
+    if (!document.querySelector(`[${TILE_ATTR}="${pairId}"]`)) return false;
+    focusTile(pairId, true);
+    return true;
+  };
   /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
   const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
   /**
@@ -3164,6 +3261,30 @@ const REVIEW_BUTTON = 'button[aria-label^="Review "]:not(:disabled)';
 /** Focus has nowhere to be: it fell to the page with something that unmounted. */
 const focusFell = () => !document.activeElement || document.activeElement === document.body;
 
+/** NEO-975 — whether the collector has typed in a field since a write was sent. */
+type TypedSince = (field: Element) => boolean;
+
+/**
+ * NEO-975 — call the returned function as a write is sent; its answer says which
+ * fields have been typed in since, so a late refusal never takes the keyboard
+ * from one.
+ */
+function useTypedSince(): () => TypedSince {
+  const strokes = useRef(0);
+  const typedAt = useRef(new WeakMap<EventTarget, number>());
+  useEffect(() => {
+    const mark = (e: Event) => {
+      if (e.target) typedAt.current.set(e.target, ++strokes.current);
+    };
+    document.addEventListener("input", mark, true);
+    return () => document.removeEventListener("input", mark, true);
+  }, []);
+  return () => {
+    const sent = strokes.current;
+    return (field) => (typedAt.current.get(field) ?? 0) > sent;
+  };
+}
+
 /** Input types a collector types into: focus in one is theirs, never taken by an arrival. */
 const TEXT_ENTRY_TYPES = new Set([
   "text", "number", "search", "date", "datetime-local", "month", "week", "time", "email", "url", "tel", "password",
@@ -3282,10 +3403,10 @@ function PhotoLine({ row }: { row: IntakeMatchRow }) {
 
 interface RowActions {
   /**
-   * `priceCents`: this card's own price (NEO-481), else the row's kept one, else the run's.
-   * False when the card waits for a price: focus went to its Price field, so the caller leaves it there.
+   * It carries the card's own price (NEO-481), else the run's Min price applies.
+   * The caller moves on when true.
    */
-  save: (row: IntakeMatchRow, total?: number, priceCents?: number) => boolean;
+  save: (row: IntakeMatchRow, total?: number) => boolean;
   /** NEO-925 — a "Fits" tap: one copy into a smart binder the card fits, any others into the run's home (NEO-974). */
   fileIn: (row: IntakeMatchRow, binder: SuggestedBinder) => boolean;
   /** NEO-925 — the smart binders the card fits; undefined while asked, or with nothing to ask. */
@@ -3341,17 +3462,24 @@ function CardPriceAsk({ ask, onFocused, onSet }: { ask: PriceAsk; onFocused: () 
   if (!card || priced) return null;
   return (
     <div ref={box}>
-      <ListingGateNote id={noteId} line={`Price tag first! ${ask.label} is in ${title}, which has no common price yet. Set one, then save it again.`}>
+      <ListingGateNote
+        id={noteId}
+        label={`Price tag first, ${ask.label}`}
+        line={`Price tag first! ${ask.label} is in ${title}, which has no common price yet. Set one, or price this card, then save it again.`}
+      >
         <CommonPrice variantId={card.variant.id} title={title} />
       </ListingGateNote>
     </div>
   );
 }
 
-/** NEO-939 — one bulk save of a wide box run: its writes, and the checklists refused for a common price. */
+/** NEO-939 — one bulk save of a box run: its writes, and what was refused for a common price. */
 interface BulkSave {
   sent: Promise<unknown>[];
+  /** The other checklists short of one: the note with "Prices needed". */
   unpriced: string[];
+  /** NEO-975 — the cards of the run's own set, offered at the run's note. */
+  own: Id<"placeholderPairs">[];
 }
 
 /**
@@ -4485,7 +4613,7 @@ function CardSearch({ row, run, actions, onDone }: { row: IntakeMatchRow; run: R
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
-        Find the card in {run.variantName ?? run.pickTitle ?? "this set"}
+        Find the card in {runSetName(run) ?? "this set"}
       </label>
       <Input
         bare

@@ -44,7 +44,7 @@ import {
   useCopiesOf,
   useCopyPhotos,
   useCopyTitleFacts,
-  useSharedTitleCopy,
+  useHeldCopy,
   useDefaultCondition,
   useListing,
   usePhotosOf,
@@ -243,6 +243,25 @@ function titleHeldCopy(
   if (named) return named;
   const mine = copies.filter((c) => c.homeKind === "box" && distinct(c)).reverse();
   return mine.find((c) => !c.listingLabel) ?? mine[0];
+}
+
+/**
+ * NEO-973 — the for-sale copy a missing photo or price is fixed on: the one the server held
+ * (`heldId`), while it is in a box and still lacks it; else a copy in a box that does, one
+ * listing with others first (a copy that lists by itself is named when it is held). With
+ * none lacking, the named one, else the first in a box. `copies` are oldest first.
+ */
+function lackingCopy(
+  copies: readonly Copy[],
+  lacks: (copy: Copy) => boolean,
+  distinct: (copy: Copy) => boolean,
+  heldId: CopyId | null,
+): Copy | undefined {
+  const boxed = copies.filter((c) => c.homeKind === "box");
+  const named = boxed.find((c) => c.id === heldId);
+  if (named && lacks(named)) return named;
+  const without = boxed.filter(lacks);
+  return without.find((c) => !distinct(c)) ?? without[0] ?? named ?? boxed[0];
 }
 
 export default function CardDetail({
@@ -478,17 +497,20 @@ export default function CardDetail({
    * draws with them).
    */
   const [heldEdit, setHeldEdit] = useState(() => (mode === "view" && !editCopyId ? heldFix(held, !!photosExt) : null));
-  // The copy the server held for a shared title; the form waits for the answer.
-  const heldTitleOn =
-    heldEdit === "title" && !card.own && held && held.platform !== "bsc" ? held.platform : null;
-  const heldCopyId = useSharedTitleCopy(heldTitleOn ? card.id : null, heldTitleOn ?? "ebay");
+  // The copy the server held (a title, a photo, a price); the form waits for the answer.
+  const heldOn = heldEdit && !card.own && held && held.platform !== "bsc" ? held.platform : null;
+  const heldCopyId = useHeldCopy(
+    heldOn ? card.id : null,
+    heldOn ?? "ebay",
+    heldEdit === "price" ? "noPrice" : heldEdit === "front" ? "noPhoto" : "sharedTitle",
+  );
   /** NEO-979 — the hold is a line with two copies on it: what the panel's line says instead. */
   const [heldStacked, setHeldStacked] = useState<string | undefined>(undefined);
-  if (heldEdit && copies !== undefined && !(heldTitleOn && heldCopyId === undefined)) {
+  if (heldEdit && copies !== undefined && !(heldOn && heldCopyId === undefined)) {
     setHeldEdit(null);
     // The server names a copy that needs words; with none, a stacked line needs splitting (its Quantity).
     const stacked =
-      heldTitleOn && heldCopyId === null
+      heldEdit === "title" && heldOn && heldCopyId === null
         ? copies.find((c) => c.homeKind === "box" && listsByItself(c) && c.quantity > 1)
         : undefined;
     if (stacked) setHeldStacked(stackedDetailOf({ oneOfOne: card.printRun === 1, serialNumber: stacked.serialNumber }));
@@ -496,7 +518,15 @@ export default function CardDetail({
       stacked ??
       (heldEdit === "title"
         ? titleHeldCopy(copies, listsByItself, heldCopyId ?? null)
-        : copies.find((c) => c.homeKind === "box"));
+        : heldOn
+          ? lackingCopy(
+              copies,
+              // eBay never lists a slab, so a slab is never the copy it waits on.
+              (c) => (heldOn !== "ebay" || !c.graded) && (heldEdit === "front" ? !c.hasPhotos : c.minPrice === undefined),
+              listsByItself,
+              heldCopyId ?? null,
+            )
+          : copies.find((c) => c.homeKind === "box"));
     if (forSale) {
       setEditing({ key: forSale.id, value: toForm(forSale), trade: forSale.upForTrade });
       setRefocus({ key: forSale.id, into: stacked ? "form" : heldEdit });
@@ -558,9 +588,11 @@ export default function CardDetail({
   /**
    * NEO-844 — a catalog card goes into a box only with the common price for its
    * variant (`COMMON_PRICE_NEEDED`): adding a copy to a box, raising a box copy's
-   * count, and Move or Sell out of a binder. While there is none the action is
-   * held and the choices sit right by it. Still loading holds nothing here (the
-   * server refuses); binders, lowering, plain edits and box to box are never held.
+   * count, and Move or Sell out of a binder. NEO-975: so does removing a boxed
+   * copy's own price, which would leave it with none. While there is none the
+   * action is held and the choices sit right by it. Still loading holds nothing
+   * here (the server refuses); binders, lowering, plain edits and box to box are
+   * never held.
    */
   const unpriced = !card.own && commonPrice === null;
   const holdTitle = `${setLabel(card.set)} ${variantLabel(card.variant)}`;
@@ -692,10 +724,20 @@ export default function CardDetail({
   /** This line's form is closing, and its failure with it. Another line's waits for its own form. */
   const clearFailedAddOn = (copy: Copy) => setFailedAdd((now) => (now?.copyId === copy.id ? null : now));
 
+  /** Why an edit of `copy` to `value` waits on the common price, if it does. */
+  const editHeld = (copy: Copy, value: FormValue): "raise" | "removal" | null => {
+    if (!unpriced || copy.homeKind !== "box") return null;
+    if (value.quantity > copy.quantity) return "raise";
+    return copy.minPrice !== undefined && value.minPrice === undefined ? "removal" : null;
+  };
+
   const save = (copy: Copy, value: FormValue, trade: boolean, key: string) => {
-    if (unpriced && copy.homeKind === "box" && value.quantity > copy.quantity) return heldPress(editHoldRef);
+    if (editHeld(copy, value)) return heldPress(editHoldRef);
     const patch: Partial<CopyDetails> = {
       ...fromForm(value, copy.homeKind === "box" || copy.minPrice !== undefined),
+      // NEO-975 (Jason: "yes"): blanking a boxed card's Price clears its own. The
+      // key goes even when blank, or the store keeps the price it already has.
+      ...(copy.homeKind === "box" ? { minPrice: value.minPrice } : {}),
       ...(capabilities.trade ? { upForTrade: trade } : {}),
     };
     void api
@@ -909,8 +951,9 @@ export default function CardDetail({
         arriveCopyId={arriveCopyId}
         onArrived={onArrived}
         editing={editing}
-        renderEditor={(copy, i, photos) =>
-          editing && (
+        renderEditor={(copy, i, photos) => {
+          const waits = editing && editHeld(copy, editing.value);
+          return editing && (
             <CopyDetailsForm
               card={card}
               value={editing.value}
@@ -938,15 +981,20 @@ export default function CardDetail({
               titleAddOn={titleAddOnFor(editing.value, copy.homeKind === "box", !!editing.titleShown, copy)}
               extra={
                 <>
-                  {unpriced && copy.homeKind === "box" && editing.value.quantity > copy.quantity && (
-                    <CommonPriceHold variantId={card.variant.id} title={holdTitle} holdRef={editHoldRef} />
+                  {waits && !card.own && (
+                    <CommonPriceHold
+                      variantId={card.variant.id}
+                      title={holdTitle}
+                      holdRef={editHoldRef}
+                      ask={waits === "removal" ? "Set one before you clear this card's price." : undefined}
+                    />
                   )}
                   {photos}
                 </>
               }
             />
-          )
-        }
+          );
+        }}
         onEdit={(copy, key) => {
           // The collector chose a line: a held copy still being asked for no longer opens over it.
           setHeldEdit(null);
@@ -1343,7 +1391,10 @@ export function CopyList({
     if (!landed) return;
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
-      const fell = !active || active === document.body || !document.contains(active);
+      // NEO-973: the take-down warning parks a lost keyboard on this list's
+      // heading before the move has answered. That counts as fallen too.
+      const fell =
+        !active || active === document.body || !document.contains(active) || active === headingRef.current;
       if (!fell) {
         setLanded(null);
         return;

@@ -65,7 +65,6 @@ import {
 } from "./listingOutbox";
 import { ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
-import { isDistinctCopy } from "./lib/distinctCopies";
 import { ebaySetupMissing } from "./lib/ebayListing";
 import { drainEbayOwnerImpl } from "./listingDrainEbay";
 import { drainMyslabsOwnerImpl } from "./listingDrainMyslabs";
@@ -79,6 +78,9 @@ import {
 import { resolvableSides, type ResolvableRow } from "./marketplaceResolvability";
 import { getObjectBytes, r2Config } from "./lib/r2";
 import { commonPriceCentsOf } from "./listingGate";
+import { MAX_LINES_PER_CARD } from "./collection";
+import { listingCopyOf } from "./lib/listingCopyRow";
+import { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL } from "./lib/bscSyncFacts";
 import {
   bscConditionsForEra,
   bscEraForYear,
@@ -87,7 +89,10 @@ import {
   type BscEra,
   type NbCondition,
 } from "./lib/bscConditions";
+import { checkBscPrice } from "./lib/bscMoney";
 import {
+  BSC_PUT_CHUNK_SIZE,
+  chunkRows,
   foldBscTargets,
   joinNarrowedSheets,
   photoKeyFor,
@@ -164,12 +169,8 @@ export const MAX_STORED_PROBLEMS = 200;
  * gives up on it: the flag is dropped and a listing problem says so.
  */
 export const MAX_PHOTO_REFRESH_ATTEMPTS = 5;
-/** The problem a refresh that gave up leaves on the Sync status tab. */
-export const PHOTO_REFRESH_GAVE_UP_DETAIL =
-  "NeonBinder couldn't send this card's new photo after several tries. Edit or replace the photo to try again.";
-/** The problem stored for a `duplicate_sheet_row`; `cardListedOn.ts` matches on it. */
-export const DUPLICATE_SHEET_ROW_DETAIL =
-  "BuySportsCards shows this card twice in one condition, so NeonBinder left it alone.";
+// The two stored details `bscListedOn` tells apart (`lib/bscSyncFacts`).
+export { DUPLICATE_SHEET_ROW_DETAIL, PHOTO_REFRESH_GAVE_UP_DETAIL };
 const MAX_DETAIL = 160;
 const MAX_ERROR = 300;
 
@@ -780,7 +781,7 @@ const storedProblemValidator = v.object({
   platformCardId: v.optional(v.string()),
   reason: listingProblemReasonValidator,
   detail: v.optional(v.string()),
-  /** NEO-979: the copy a `sharedTitle` hold is about. */
+  /** NEO-979: the copy a `sharedTitle`, `noPrice` or `noPhoto` (NEO-973) hold is about. */
   copyId: v.optional(v.id("collectionCopies")),
 });
 
@@ -1394,6 +1395,7 @@ const copyOutValidator = v.object({
   distinct: v.optional(v.literal(true)),
   /** NEO-979: a distinct copy of a card with a print run of 1. */
   oneOfOne: v.optional(v.literal(true)),
+  /** NEO-973: a distinct copy neither lends nor borrows a photo (`lib/listingPhotoLender`). */
   serialNumber: v.optional(v.string()),
   listingLabel: v.optional(v.string()),
   /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
@@ -1402,9 +1404,32 @@ const copyOutValidator = v.object({
 export type CopyOut = typeof copyOutValidator.type;
 
 /**
+ * The owner's stored lines as the folds read them (`lib/listingCopyRow`), each
+ * home and card read once. The card says whether a raw copy is its own item
+ * (NEO-979, its print run), so it is read only for a raw copy that lists, or
+ * one with photos that could lend them (NEO-973).
+ */
+function listingCopyReader(ctx: QueryCtx, ownerId: string) {
+  const listed = new Map<Id<"collectionContainers">, boolean>();
+  const printRuns = new Map<Id<"cardChecklist">, number | undefined>();
+  return async (row: Doc<"collectionCopies">, cardId: Id<"cardChecklist">): Promise<CopyOut> => {
+    let lists = listed.get(row.homeId);
+    if (lists === undefined) {
+      const home = await ctx.db.get(row.homeId);
+      lists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
+      listed.set(row.homeId, lists);
+    }
+    const asked = row.grading === undefined && (lists || row.hasPhotos === true);
+    if (asked && !printRuns.has(cardId)) printRuns.set(cardId, (await ctx.db.get(cardId))?.printRun);
+    return listingCopyOf(row, cardId, lists, asked ? printRuns.get(cardId) : undefined);
+  };
+}
+
+/**
  * One page of the owner's copies in the variant, with whether each one lists
  * (`homeIsBox`: its home is a LISTED box, `listingOutbox.listsOnMarketplaces`;
- * a binder copy and an in-person box copy both count 0 on the platform).
+ * a binder copy and an in-person box copy both count 0 on the platform, but
+ * may lend their photos, NEO-973 `lib/listingPhotoLender`).
  * Private-card copies carry no variant, so none reach here.
  */
 export const variantCopiesPage = internalQuery({
@@ -1422,51 +1447,46 @@ export const variantCopiesPage = internalQuery({
         q.eq("ownerId", args.ownerId).eq("setId", args.setId).eq("variantId", args.variantId),
       )
       .paginate({ numItems: COPY_PAGE_SIZE, cursor: args.cursor });
-    const listed = new Map<string, boolean>();
-    const homeLists = async (homeId: Id<"collectionContainers">): Promise<boolean> => {
-      const known = listed.get(homeId);
-      if (known !== undefined) return known;
-      const home = await ctx.db.get(homeId);
-      const lists = home !== null && home.ownerId === args.ownerId && listsOnMarketplaces(home);
-      listed.set(homeId, lists);
-      return lists;
-    };
-    const printRuns = new Map<string, number | undefined>();
-    const printRunOf = async (cardId: Id<"cardChecklist">): Promise<number | undefined> => {
-      if (!printRuns.has(cardId)) printRuns.set(cardId, (await ctx.db.get(cardId))?.printRun);
-      return printRuns.get(cardId);
-    };
+    const copyOf = listingCopyReader(ctx, args.ownerId);
     const copies: CopyOut[] = [];
     for (const row of page.page) {
       const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
       if (cardId === null) continue;
-      const homeIsBox = await homeLists(row.homeId);
-      const graded = row.grading !== undefined;
-      // The card is read only for a raw copy that lists.
-      const distinct =
-        homeIsBox &&
-        !graded &&
-        isDistinctCopy({ graded, serialNumber: row.serialNumber, printRun: await printRunOf(cardId) });
-      copies.push({
-        copyId: row._id,
-        homeId: row.homeId,
-        cardId,
-        homeIsBox,
-        ...(distinct ? { distinct: true as const } : {}),
-        ...(distinct && (await printRunOf(cardId)) === 1 ? { oneOfOne: true as const } : {}),
-        ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
-        ...(row.listingLabel !== undefined ? { listingLabel: row.listingLabel } : {}),
-        graded: row.grading !== undefined,
-        quantity: row.quantity,
-        ...(row.condition !== undefined ? { condition: row.condition } : {}),
-        ...(row.minPriceCents !== undefined ? { minPriceCents: row.minPriceCents } : {}),
-        ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
-        creationTime: row._creationTime,
-        hasPhotos: row.hasPhotos === true,
-        ...(row.grading !== undefined ? { grading: row.grading } : {}),
-      });
+      copies.push(await copyOf(row, cardId));
     }
     return { copies, cursor: page.continueCursor, isDone: page.isDone };
+  },
+});
+
+/**
+ * NEO-973 — some cards' stock in the variant as it is NOW, for the re-check a
+ * drain makes right before it takes a listing down: an Undo, or a photo or
+ * price added since the run planned, cancels that withdrawal. The same copies
+ * `variantCopiesPage` reads (this owner, set and variant), and the common
+ * price as it now stands.
+ */
+export const withdrawalRecheckInput = internalQuery({
+  args: {
+    ownerId: v.string(),
+    setId: v.union(v.id("selectorOptions"), v.null()),
+    variantId: v.id("selectorOptions"),
+    cardIds: v.array(v.id("cardChecklist")),
+  },
+  returns: v.object({ copies: v.array(copyOutValidator), commonPriceCents: v.union(v.number(), v.null()) }),
+  handler: async (ctx, args) => {
+    const copyOf = listingCopyReader(ctx, args.ownerId);
+    const copies: CopyOut[] = [];
+    for (const cardId of args.cardIds) {
+      const rows = await ctx.db
+        .query("collectionCopies")
+        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", args.ownerId).eq("cardId", cardId))
+        .take(MAX_LINES_PER_CARD);
+      for (const row of rows) {
+        if (row.setId !== args.setId || row.variantId !== args.variantId) continue;
+        copies.push(await copyOf(row, cardId));
+      }
+    }
+    return { copies, commonPriceCents: await commonPriceCentsOf(ctx, args.ownerId, args.variantId) };
   },
 });
 
@@ -1826,6 +1846,71 @@ export function settleRows(snapshot: readonly SnapshotRow[], variantId: Id<"sele
   };
 }
 
+/** A drain copy as BSC's fold reads it. */
+function bscCopyOf(c: CopyOut): ListingCopy {
+  return {
+    copyId: c.copyId,
+    homeId: c.homeId,
+    card: { kind: "catalog", id: c.cardId },
+    homeIsBox: c.homeIsBox,
+    graded: c.graded,
+    quantity: c.quantity,
+    ...(c.condition !== undefined ? { condition: c.condition } : {}),
+    ...(c.minPriceCents !== undefined ? { minPriceCents: c.minPriceCents } : {}),
+    ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
+    creationTime: c.creationTime,
+    hasPhotos: c.hasPhotos,
+    ...(c.serialNumber !== undefined ? { serialNumber: c.serialNumber } : {}),
+    ...(c.distinct ? { distinct: true } : {}),
+  };
+}
+
+/**
+ * NEO-973: the rows of a PUT chunk about to go to 0 that NB can list after all,
+ * read now (a price added since the run planned). Only a row the plan had a
+ * target for with no price is asked about: stock that went to 0 is sent as
+ * planned. A row left out is not sent; the change queued the card, so the next
+ * run sets it.
+ */
+async function bscZeroesCancelled(
+  ctx: DrainCtx,
+  args: {
+    ownerId: string;
+    setId: Id<"selectorOptions"> | null;
+    variantId: Id<"selectorOptions">;
+    era: BscEra;
+    cards: readonly NbVariantCard[];
+    puts: readonly PlannedBscPut[];
+    /** `photoKeyFor(ref, condition)` of the plan's targets with no price. */
+    unpriced: ReadonlySet<string>;
+  },
+): Promise<Set<PlannedBscPut>> {
+  const zeroes = args.puts.filter((p) => p.kind === "zero" && args.unpriced.has(photoKeyFor(p.bscCardId, p.condition)));
+  const refs = new Set(zeroes.map((p) => p.bscCardId));
+  const refOf = new Map<string, string>();
+  for (const card of args.cards) {
+    if (card.bscRef !== null && refs.has(card.bscRef)) refOf.set(card.cardId, card.bscRef);
+  }
+  if (refOf.size === 0) return new Set();
+  const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+    ownerId: args.ownerId,
+    setId: args.setId,
+    variantId: args.variantId,
+    cardIds: [...refOf.keys()] as Array<Id<"cardChecklist">>,
+  });
+  const { targets } = foldBscTargets({
+    copies: now.copies.map(bscCopyOf),
+    era: args.era,
+    commonPriceCents: now.commonPriceCents,
+  });
+  const listable = new Set(
+    targets
+      .filter((t) => checkBscPrice(t.priceCents).ok)
+      .map((t) => photoKeyFor(refOf.get(t.cardId) ?? "", t.bscCondition)),
+  );
+  return new Set(zeroes.filter((p) => listable.has(photoKeyFor(p.bscCardId, p.condition))));
+}
+
 /** One variant, start to finish. Never throws for a BSC failure. */
 async function syncVariant(
   ctx: DrainCtx,
@@ -1940,25 +2025,7 @@ async function syncVariant(
     }
   }
   const era: BscEra = input.era;
-  const fold = foldBscTargets({
-    copies: copies.map(
-      (c): ListingCopy => ({
-        copyId: c.copyId,
-        homeId: c.homeId,
-        card: { kind: "catalog", id: c.cardId },
-        homeIsBox: c.homeIsBox,
-        graded: c.graded,
-        quantity: c.quantity,
-        ...(c.condition !== undefined ? { condition: c.condition } : {}),
-        ...(c.minPriceCents !== undefined ? { minPriceCents: c.minPriceCents } : {}),
-        ...(c.acquiredOn !== undefined ? { acquiredOn: c.acquiredOn } : {}),
-        creationTime: c.creationTime,
-        hasPhotos: c.hasPhotos,
-      }),
-    ),
-    era,
-    commonPriceCents: input.commonPriceCents,
-  });
+  const fold = foldBscTargets({ copies: copies.map(bscCopyOf), era, commonPriceCents: input.commonPriceCents });
 
   // Which condition sheets to read (NEO-475, Jason 2026-11-09): the targets'
   // conditions plus every condition NB has pushed before (so a row NB once
@@ -2062,6 +2129,7 @@ async function syncVariant(
     cards,
     sheetRows: sheet.sheet.rows,
     refreshCardIds: rows.refreshCardIds,
+    boxedCopyIds: new Set(copies.filter((c) => c.homeIsBox).map((c) => c.copyId)),
     fetchPhoto: opts.fetchPhoto ?? defaultFetchPhoto,
     onStart: async () => {
       ledger.add([{ key: "photos", kind: "photos" }], "send");
@@ -2117,6 +2185,14 @@ async function syncVariant(
     ledger.add(confirms.steps);
     await ledger.start("send");
   }
+  // NEO-973: zeroes not sent after all, out of the rows the plan could not price.
+  const cancelled = new Set<PlannedBscPut>();
+  const refByCard = new Map(cards.map((c) => [c.cardId as string, c.bscRef]));
+  const unpriced = new Set<string>();
+  for (const t of fold.targets) {
+    const ref = refByCard.get(t.cardId);
+    if (ref && !checkBscPrice(t.priceCents).ok) unpriced.add(photoKeyFor(ref, t.bscCondition));
+  }
   if (plan.puts.length > 0) {
     if (sellerId === null) {
       return await fail(
@@ -2155,7 +2231,7 @@ async function syncVariant(
       }
     }
     let putFailure: BscSellerFailure | null = null;
-    for (const chunk of plan.chunks) {
+    for (const chunk of chunkRows(plan.puts, BSC_PUT_CHUNK_SIZE)) {
       // Stopped mid-variant: push nothing more ("what the platform lists
       // is left as it is"). The variant's record is closed rather than left
       // "running"; it keeps the conditions this run may already have pushed,
@@ -2171,7 +2247,20 @@ async function syncVariant(
         );
         return { kind: "off" };
       }
-      const put = await putBscListings(ctx, session, { sellerId, listings: chunk });
+      // NEO-973: read the cards again right before a row goes to 0.
+      const restocked = await bscZeroesCancelled(ctx, {
+        ownerId,
+        setId: input.setId,
+        variantId,
+        era,
+        cards,
+        puts: chunk,
+        unpriced,
+      });
+      for (const p of restocked) cancelled.add(p);
+      const listings = chunk.filter((p) => !restocked.has(p)).map((p) => p.row);
+      if (listings.length === 0) continue;
+      const put = await putBscListings(ctx, session, { sellerId, listings });
       if (!put.ok) {
         putFailure = put.failure;
         if (put.failure.kind === "signed_out") break;
@@ -2193,8 +2282,9 @@ async function syncVariant(
     if (!back.ok) return await fail(back.failure, problems);
     const after = new Map<string, number>();
     for (const row of back.sheet.rows) after.set(photoKeyFor(row.bscCardId, row.condition), row.quantity);
-    logPhotoConfirm(plan.puts, back.sheet.rows);
-    for (const put of plan.puts) {
+    const sent = plan.puts.filter((p) => !cancelled.has(p));
+    logPhotoConfirm(sent, back.sheet.rows);
+    for (const put of sent) {
       const shown = after.get(photoKeyFor(put.bscCardId, put.condition));
       if (shown === put.row.availableQuantity) {
         if (put.kind === "zero") zeroed += 1;
@@ -2370,7 +2460,8 @@ function logSheetRetry(
  * Uploads the photo copy's photos (the oldest copy in the row's group with
  * any, NEO-427) for rows that still show BSC's own image, and (NEO-481) for
  * rows whose card's photo changed (`refreshCardIds`), over a seller photo too.
- * Only for targets the planner did not refuse. Capped per variant; the rest
+ * NEO-973: a lender's photos (a photo copy outside `boxedCopyIds`) only ever
+ * fill BSC's own image. Only for targets the planner did not refuse. Capped per variant; the rest
  * go on a later run. A photo NB cannot fetch is skipped silently (the row
  * lists without it).
  *
@@ -2392,6 +2483,8 @@ async function uploadPhotos(
     sheetRows: readonly BscSheetRow[];
     /** NEO-481: cards whose outbox row carries `refreshPhotos`. */
     refreshCardIds?: ReadonlySet<string>;
+    /** NEO-973: the copies in a listed box; any other photo copy is a lender. */
+    boxedCopyIds: ReadonlySet<Id<"collectionCopies">>;
     fetchPhoto: (key: string, maxBytes: number) => Promise<ArrayBuffer | null>;
     /** NEO-415: awaited once, before the first upload, when any row wants a photo. */
     onStart?: () => Promise<void>;
@@ -2421,7 +2514,9 @@ async function uploadPhotos(
     const key = photoKeyFor(ref, t.bscCondition);
     const row = rowsByKey.get(key);
     if (!row) continue;
-    const refresh = args.refreshCardIds?.has(t.cardId) === true;
+    // NEO-973: the flag is per card, so another condition's boxed copy may have
+    // set it: a lender's photo still never replaces a seller photo.
+    const refresh = args.refreshCardIds?.has(t.cardId) === true && args.boxedCopyIds.has(t.photoCopyId);
     const front = refresh || rowNeedsSellerPhoto(row, "front");
     const back = refresh || rowNeedsSellerPhoto(row, "back");
     if (front || back) wanted.push({ key, cardId: t.cardId, copyId: t.photoCopyId, front, back, refresh });

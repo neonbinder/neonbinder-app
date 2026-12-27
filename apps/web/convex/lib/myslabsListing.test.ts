@@ -253,7 +253,7 @@ describe("the fold: one listing per (card, key)", () => {
     expect(f.belowMinimum).toBe(2);
     expect(f.ready.map((t) => t.cardId)).toEqual([card(3)]);
     expect(f.holds).toEqual([]);
-    // The held targets still come back: a live listing is left alone, never read as zero.
+    // The held targets still come back, marked held: the drain tells them from a count at zero.
     expect(f.targets.filter((t) => t.held === "belowMinimum")).toHaveLength(3);
   });
 
@@ -269,6 +269,52 @@ describe("the fold: one listing per (card, key)", () => {
     const second = copy({ hasPhotos: true, acquiredOn: "2021-01-01" });
     const some = fold([first, second]);
     expect(some.ready[0].photoCopyId).toBe(second.copyId);
+  });
+
+  // NEO-973: the lender supplies the photos and nothing else.
+  const boxedBare = () => copy({ hasPhotos: false, quantity: 2 });
+  const lender = (over: Partial<MyslabsListingCopy> = {}) =>
+    copy({ homeIsBox: false, hasPhotos: true, creationTime: 1, minPriceCents: 999_999, ...over });
+
+  test("boxed copies with no photo use a binder copy's, and nothing else of it", () => {
+    const boxed = boxedBare();
+    const binder = lender({ quantity: 7 });
+    const without = fold([boxed]);
+    const withLender = fold([boxed, binder]);
+    const { held: _held, ...bare } = without.targets[0];
+    expect(withLender.targets).toEqual([{ ...bare, photoCopyId: binder.copyId }]);
+    expect(withLender.ready).toEqual(withLender.targets);
+    expect(withLender.holds).toEqual([]);
+    expect(withLender.targets[0]).toMatchObject({ count: 2, priceCents: 2500 });
+  });
+
+  test("a lender needs the exact condition (the same letter isn't enough), raw, with a condition", () => {
+    const photoOf = (over: Partial<MyslabsListingCopy>) =>
+      fold([boxedBare(), lender(over)]).targets[0].photoCopyId;
+    expect(photoOf({})).not.toBeNull();
+    expect(photoOf({ condition: "Mint" })).toBeNull();
+    expect(photoOf({ condition: "Excellent" })).toBeNull();
+    expect(photoOf({ condition: undefined })).toBeNull();
+    expect(photoOf({ graded: true, grading: { grader: "PSA", grade: "9" } })).toBeNull();
+    expect(photoOf({ cardId: card(2) })).toBeNull();
+  });
+
+  test("two lenders: the oldest supplies them", () => {
+    const newer = lender({ creationTime: 9_000_000_000 });
+    const older = lender({ creationTime: 1_000 });
+    expect(fold([boxedBare(), newer, older]).targets[0].photoCopyId).toBe(older.copyId);
+  });
+
+  test("boxed Near Mint and boxed Mint share a letter, so a Mint lender serves it", () => {
+    const binder = lender({ condition: "Mint" });
+    const f = fold([boxedBare(), copy({ condition: "Mint", hasPhotos: false }), binder]);
+    expect(f.targets.map((t) => t.photoCopyId)).toEqual([binder.copyId]);
+  });
+
+  test("a slab never borrows a photo", () => {
+    const slab = copy({ graded: true, grading: { grader: "PSA", grade: "9" }, hasPhotos: false, condition: undefined });
+    const f = fold([slab, lender(), lender({ graded: true, grading: { grader: "PSA", grade: "9" }, condition: undefined })]);
+    expect(f.targets.map((t) => [t.photoCopyId, t.held])).toEqual([[null, "noPhoto"]]);
   });
 
   test("copies outside a listed box and zero quantities are not stock", () => {
@@ -499,6 +545,20 @@ describe("a distinct copy's own slab (NEO-979)", () => {
     expect(own.sku).toBe(sku(`R-A-${d.copyId}`));
     expect(own.copy).toEqual({ copyId: d.copyId, serialNumber: "1/1", listingLabel: "silver" });
     expect(targets.find((t) => !t.copy)).toMatchObject({ listingKey: "R-A", count: 3 });
+  });
+
+  test("NEO-973: each distinct copy held noPhoto is named; a shared group's hold names none", () => {
+    const a = copy({ distinct: true, hasPhotos: false });
+    const b = copy({ distinct: true, hasPhotos: false });
+    const p = copy({ hasPhotos: false });
+    expect(fold([a, b, p]).holds.map((h) => [h.reason, h.copyId])).toEqual(
+      expect.arrayContaining([
+        ["noPhoto", a.copyId],
+        ["noPhoto", b.copyId],
+        ["noPhoto", undefined],
+      ]),
+    );
+    expect(fold([a, b, p]).holds).toHaveLength(3);
   });
 
   test("two distinct copies of one card are two slabs with their own price", () => {

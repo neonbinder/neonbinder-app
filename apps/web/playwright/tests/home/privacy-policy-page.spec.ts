@@ -1,6 +1,6 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), what happens to photos shared as stock photos (NEO-976), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
+// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), what happens to photos shared as stock photos (NEO-976), where a copy's photos can go when it sells or is removed and the date the policy last changed (NEO-973), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -21,6 +21,8 @@ test(
     const h1 = page.getByRole("heading", { level: 1 });
     await expect(h1).toHaveText("Privacy Policy");
     await expect(h1).toHaveCount(1);
+    // NEO-973: the date moves with the text.
+    await expect(page.getByText("Last updated December 26, 2026", { exact: true })).toBeVisible();
     // NEO-764: the buyer's tracking link, in the shipping labels part of the policy.
     await expect(
       page.getByText(
@@ -64,6 +66,22 @@ test(
     );
     // The promise it replaced: matching no longer reads photos nobody agreed to share.
     await expect(page.getByText(/compared privately/)).toHaveCount(0);
+
+    // NEO-973: a copy's photos can be on the listing of another copy of the card.
+    await expect(
+      page.getByText(
+        "can go on your marketplace listings for that card, including when another copy of it in the same condition is the one for sale.",
+      ),
+    ).toBeVisible();
+    // NEO-973: a sold or removed copy's photos can go on another copy of the card, and what taking them off there leaves.
+    await expect(
+      page.getByText(
+        "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if there's no other photo NeonBinder can use for it.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("If that photo also moved to another copy, removing it there leaves the one kept with the sale."),
+    ).toBeVisible();
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });

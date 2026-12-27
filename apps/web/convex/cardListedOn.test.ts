@@ -510,7 +510,7 @@ describe("cardListedOn.sharedTitleCopy (NEO-979)", () => {
   type Problem = {
     cardId?: Id<"cardChecklist">;
     copyId?: Id<"collectionCopies">;
-    reason: "sharedTitle" | "noPrice";
+    reason: "sharedTitle" | "noPrice" | "noPhoto";
     detail?: string;
   };
   const record = (s: S, platform: "ebay" | "myslabs", problems: Problem[]) =>
@@ -540,6 +540,26 @@ describe("cardListedOn.sharedTitleCopy (NEO-979)", () => {
     ]);
     expect(await held(s, "ebay")).toBe(c);
     expect(await held(s, "myslabs")).toBeNull();
+  });
+
+  test("NEO-973: names the copy held for the reason asked, a photo or a price as well as a title", async () => {
+    const s = await setup();
+    const home = await box(s);
+    const [a, b, c] = [await copyIn(s, home), await copyIn(s, home), await copyIn(s, home)];
+    await record(s, "ebay", [
+      { cardId: s.fx.strawberry10, copyId: a, reason: "noPhoto" },
+      { cardId: s.fx.gooden1, reason: "noPhoto" },
+      { cardId: s.fx.gooden1, copyId: a, reason: "sharedTitle" },
+      { cardId: s.fx.gooden1, copyId: b, reason: "noPhoto" },
+      { cardId: s.fx.gooden1, copyId: c, reason: "noPrice" },
+    ]);
+    const asked = (reason?: "sharedTitle" | "noPhoto" | "noPrice") =>
+      s.me.query(api.cardListedOn.sharedTitleCopy, { cardId: s.fx.gooden1, platform: "ebay", ...(reason ? { reason } : {}) });
+    expect(await asked("noPhoto")).toBe(b);
+    expect(await asked("noPrice")).toBe(c);
+    expect(await asked("sharedTitle")).toBe(a);
+    // A client that asks no reason is asking for the title, as before.
+    expect(await asked()).toBe(a);
   });
 
   test("skips a line holding two copies, which needs splitting, not words", async () => {

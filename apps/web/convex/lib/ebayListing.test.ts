@@ -732,7 +732,7 @@ describe("price to shipping slot and floor (NEO-415)", () => {
     expect(targets.map((t) => t.photoCopyId).sort()).toEqual(["good", null].sort());
   });
 
-  test("a zero-quantity or binder copy with photos never supplies them", () => {
+  test("a boxed photo wins over an older binder copy; a zero-quantity copy never supplies one", () => {
     const { targets } = foldEbayTargets({
       copies: [
         copy({ copyId: "empty" as never, creationTime: 0, quantity: 0, hasPhotos: true }),
@@ -742,6 +742,57 @@ describe("price to shipping slot and floor (NEO-415)", () => {
       commonPriceCents: null,
     });
     expect(targets[0].photoCopyId).toBe("live");
+  });
+
+  // NEO-973: the lender supplies the photos and nothing else.
+  const boxedBare = () => copy({ copyId: "boxed" as never, quantity: 2, hasPhotos: false, minPriceCents: 500 });
+  const lender = (over: Partial<EbayListingCopy> = {}) =>
+    copy({ copyId: "binder" as never, homeIsBox: false, hasPhotos: true, creationTime: 1, minPriceCents: 9999, ...over });
+
+  test("boxed copies with no photo use a binder copy's, and nothing else of it", () => {
+    const without = foldEbayTargets({ copies: [boxedBare()], commonPriceCents: null });
+    const withLender = foldEbayTargets({ copies: [boxedBare(), lender({ quantity: 7 })], commonPriceCents: null });
+    expect(withLender.targets).toEqual([{ ...without.targets[0], photoCopyId: "binder" }]);
+    expect(withLender.holds).toEqual(without.holds);
+    expect(withLender.targets[0]).toMatchObject({ quantity: 2, priceCents: 500 });
+  });
+
+  test("a lender needs the exact condition; the same bucket isn't enough, nor is a slab, no condition or no whole copy", () => {
+    const photoOf = (over: Partial<EbayListingCopy>) =>
+      foldEbayTargets({ copies: [boxedBare(), lender(over)], commonPriceCents: null }).targets[0].photoCopyId;
+    expect(photoOf({})).toBe("binder");
+    expect(photoOf({ condition: "Mint" })).toBeNull();
+    expect(photoOf({ condition: "Excellent" })).toBeNull();
+    expect(photoOf({ graded: true })).toBeNull();
+    expect(photoOf({ condition: undefined })).toBeNull();
+    expect(photoOf({ quantity: 0 })).toBeNull();
+    expect(photoOf({ hasPhotos: false })).toBeNull();
+    expect(photoOf({ cardId: cardId(8) as never })).toBeNull();
+  });
+
+  test("boxed Near Mint and boxed Mint share a bucket, so a Mint lender serves it", () => {
+    const boxedMint = copy({ copyId: "boxedMint" as never, condition: "Mint", hasPhotos: false, minPriceCents: 500 });
+    const { targets } = foldEbayTargets({
+      copies: [boxedBare(), boxedMint, lender({ condition: "Mint" })],
+      commonPriceCents: null,
+    });
+    expect(targets.map((t) => t.photoCopyId)).toEqual(["binder"]);
+  });
+
+  test("two lenders: the oldest supplies them", () => {
+    const { targets } = foldEbayTargets({
+      copies: [
+        boxedBare(),
+        lender({ copyId: "newer" as never, creationTime: 9_000_000_000 }),
+        lender({ copyId: "older" as never, creationTime: 1_000 }),
+      ],
+      commonPriceCents: null,
+    });
+    expect(targets[0].photoCopyId).toBe("older");
+  });
+
+  test("a binder copy alone makes no target and no hold", () => {
+    expect(foldEbayTargets({ copies: [lender()], commonPriceCents: null })).toEqual({ targets: [], holds: [] });
   });
 
   test("two photo copies of one age day: the earlier created, then the lower id, supplies them", () => {

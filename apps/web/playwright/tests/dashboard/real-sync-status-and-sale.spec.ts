@@ -169,6 +169,9 @@ test(
     // (this account has no eBay sync record of its own for the set to hold eBay's back), so eBay's stands there.
     const ebaySet = sync.getByRole("article").filter({ has: page.getByRole("heading", { level: 3, name: / on eBay$/ }) });
     await expect(ebaySet.getByText(TEST_FAILURE)).toBeVisible();
+    // The seeded set by its heading: another spec on this account may have left a set of its own held back here.
+    const failedSet = await ebaySet.filter({ hasText: TEST_FAILURE }).getByRole("heading", { level: 3 }).innerText();
+    await expect(sync.getByRole("article").filter({ hasText: failedSet })).toHaveCount(1);
     // It stands at the top: above Out the Door, which the order put up.
     const outTheDoor = page.getByRole("region", { name: "Out the Door" });
     await expect(outTheDoor.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toBeVisible();
@@ -268,8 +271,8 @@ test(
     await expect(sync).toBeVisible();
     await expect(sync.getByText(/^\d+\+? cards? waiting for the next sync\.$/).first()).toBeVisible();
     await expect(outTheDoor.getByRole("heading", { level: 3, name: / order #TEST-[0-9A-F]+$/ })).toBeVisible();
-    await expect(sync.getByRole("article")).toHaveCount(0);
     await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
+    await expect(sync.getByRole("article").filter({ hasText: failedSet })).toHaveCount(0);
     await expect(sync.getByRole("link", { name: /No price yet\./ })).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, the sync status once a failed set has recovered" });
 

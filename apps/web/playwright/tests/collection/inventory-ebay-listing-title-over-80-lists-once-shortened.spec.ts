@@ -20,9 +20,9 @@
 // R7/R7a, waits, the fake seller and the fixture arithmetic: see
 // `ebay-over-80-title-fixture.ts`.
 import { test, expect } from "../../support/fixtures";
-import { installOver80Cleanup, runOver80Flow } from "./ebay-over-80-title-fixture";
+import { installHeldCardCleanup, runOver80Flow } from "./ebay-over-80-title-fixture";
 
-installOver80Cleanup();
+installHeldCardCleanup();
 
 test(
   "Inventory: an eBay card held back for a title over 80 characters lists on the next sync once the title is shortened in the set builder",

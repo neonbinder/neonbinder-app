@@ -15,7 +15,11 @@
  * by the order poll included) for the cards whose copy lived in a box before
  * or after the write, from `copyPhotos` when a copy in a LISTED box changes
  * its photos, and from `listingSync` when a collector starts listing,
- * presses Sync, or flips a box's listed setting. Two copy writers skip
+ * presses Sync, or flips a box's listed setting. NEO-973: a copy outside the
+ * listed boxes can lend its photos to a boxed copy of the same card
+ * (`lib/listingPhotoLender`), so `copyPhotos` and the copy writers also queue
+ * a card when such a lender changes and reaches a boxed copy with no photo
+ * (`copyPhotos.cardsALenderReaches`). Two copy writers skip
  * `applyCopyChanges` and call in here themselves: an operator's card move
  * (`setShapeMove`, through `enqueueMovedListingCards`) and the condition
  * backfill (`backfillCopyCondition`, through `queueOwnerCards`). It is cheap
@@ -40,6 +44,7 @@ import { internalMutation } from "./_generated/server";
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfigured, ebaySellerConflictsEnforced } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
+import { listingPlatformValidator } from "./schema";
 
 export type ListingPlatform = Doc<"marketplaceListingStates">["platform"];
 type StateRow = Doc<"marketplaceListingStates">;
@@ -216,7 +221,8 @@ export async function listingStateOf(
     .first();
 }
 
-async function statesOf(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<StateRow[]> {
+/** Every platform's state row the owner has: one indexed read. */
+export async function listingStatesOf(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<StateRow[]> {
   return await ctx.db
     .query("marketplaceListingStates")
     .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId))
@@ -249,7 +255,7 @@ export async function enqueueListingCards(
   },
 ): Promise<number> {
   if (args.cardIds.length === 0) return 0;
-  const wanted = (await statesOf(ctx, args.ownerId)).filter(
+  const wanted = (await listingStatesOf(ctx, args.ownerId)).filter(
     (s) => pushesCounts(s) && (!args.platforms || args.platforms.includes(s.platform)),
   );
   if (wanted.length === 0) return 0;
@@ -280,7 +286,7 @@ export async function enqueueListingCards(
  * backfill) ask this first, so an owner who lists nowhere costs exactly that.
  */
 export async function listsAnywhere(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
-  return (await statesOf(ctx, ownerId)).some(pushesCounts);
+  return (await listingStatesOf(ctx, ownerId)).some(pushesCounts);
 }
 
 /**
@@ -291,7 +297,7 @@ export async function listsAnywhere(ctx: Pick<QueryCtx, "db">, ownerId: string):
  * needs is asked of every owner, syncing or not.)
  */
 export async function listsAnywhereNow(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
-  return (await statesOf(ctx, ownerId)).some(pushesCountsNow);
+  return (await listingStatesOf(ctx, ownerId)).some(pushesCountsNow);
 }
 
 /** One card an operator moved, and the variant it (and the owner's copy) left. */
@@ -333,7 +339,7 @@ export async function enqueueMovedListingCards(
   },
 ): Promise<number> {
   if (args.moved.length === 0) return 0;
-  const states = (await statesOf(ctx, args.ownerId)).filter(pushesCounts);
+  const states = (await listingStatesOf(ctx, args.ownerId)).filter(pushesCounts);
   if (states.length === 0) return 0;
   const wakeCards = args.wakeCards ?? new Map<string, Id<"cardChecklist"> | null>();
   const now = Date.now();
@@ -416,7 +422,7 @@ export async function wakeVariantEverywhere(
   variantId: Id<"selectorOptions">,
 ): Promise<number> {
   let written = 0;
-  for (const state of await statesOf(ctx, ownerId)) {
+  for (const state of await listingStatesOf(ctx, ownerId)) {
     if (pushesCounts(state)) written += await wakeVariant(ctx, ownerId, state.platform, variantId);
   }
   return written;
@@ -425,10 +431,15 @@ export async function wakeVariantEverywhere(
 /**
  * Queue `cardIds` for `ownerId` (`enqueueListingCards`), from a copy writer
  * that does its own page and hands the listing work on rather than spend its
- * transaction on it (`backfillCopyCondition`). The caller bounds `cardIds`.
+ * transaction on it (`backfillCopyCondition`), or from an eBay or MySlabs run
+ * that left a card waiting with no row (`platforms`). The caller bounds `cardIds`.
  */
 export const queueOwnerCards = internalMutation({
-  args: { ownerId: v.string(), cardIds: v.array(v.string()) },
+  args: {
+    ownerId: v.string(),
+    cardIds: v.array(v.string()),
+    platforms: v.optional(v.array(listingPlatformValidator)),
+  },
   returns: v.object({ queued: v.number() }),
   handler: async (ctx, args) => ({ queued: await enqueueListingCards(ctx, args) }),
 });
@@ -500,7 +511,7 @@ export async function kickListingDrain(
 /** `kickListingDrain` for every platform the owner pushes counts to. */
 export async function kickOwnerDrains(ctx: MutationCtx, ownerId: string): Promise<DrainKick[]> {
   const out: DrainKick[] = [];
-  for (const state of await statesOf(ctx, ownerId)) out.push(await kickWithState(ctx, state, Date.now()));
+  for (const state of await listingStatesOf(ctx, ownerId)) out.push(await kickWithState(ctx, state, Date.now()));
   return out;
 }
 

@@ -95,13 +95,13 @@ import { newScanPageToken } from "./shipmentTracking";
 import type { ActionCtx } from "./_generated/server";
 import {
   applySaleLinesCore,
-  eraOfVariant,
   pollOwnerGuarded,
   projectEbayOrderForRecord,
   recordOrderCore,
   SALE_ITEMS_PER_APPLY,
   type ProjectedOrder,
 } from "./listingSales";
+import { eraOfVariant } from "./lib/eraOfVariant";
 import { ebayLineTitle, projectEbayOrder } from "./lib/ebayListing";
 import { getInventoryItem, openEbaySellerSession } from "./adapters/ebaySeller";
 import { TEST_OUTBOX_SEQ, TEST_SALE_ORDER_PREFIX, TEST_SYNC_MARK } from "./lib/testSeedMarks";

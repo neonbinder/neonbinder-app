@@ -18,5 +18,10 @@ distinct copy's own SKU (`NB3-<copyId>-EX`) embeds a copy id no screen shows.
 - The panel's preview counts to eBay's 80 on every marketplace. Compute title + add-on with tsx and pad the token to 12
   ([[compute-titles-with-tsx-before-a-title-spec-runs]]).
 - The hold (`sharedTitle`) is on the dashboard only; Inventory's Sync status stays "Synced, N listed".
-- Steps shared by both specs: `tests/collection/one-of-one-copies.ts`. Written without a run (2026-12-26): trust the
-  specs once they have been green.
+- Steps shared by both specs: `tests/collection/one-of-one-copies.ts`. Green on both projects 2026-12-26.
+- **Which of the two listings is still up** (NEO-973, one copy lost its photo): `ebayFake.item(number)` answering means
+  exactly one is live, and "Remove front" on the other copy still asking "Take this off eBay?" (then Cancel) means it is
+  that copy's, since the warning reads each copy's own link. An order for the downed SKU proves nothing: the fake takes it.
+- The dashboard's no-photo tile carries no copy id: the panel opens the FIRST boxed copy, so test it with the second held.
+- **Plant "borrows the photo" in the drain only**: in `foldEbayTargets`' distinct loop, borrow when `input.skus ===
+  undefined` (the take-down check passes its own SKU builders). Borrowing in both reds earlier, at the missing warning.

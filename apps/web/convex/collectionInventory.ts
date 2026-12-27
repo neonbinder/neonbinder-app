@@ -55,7 +55,9 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
-import { detachPhotos, reattachPhotos } from "./copyPhotos";
+import { detachPhotos, passedOnCardIds, reattachPhotos } from "./copyPhotos";
+import { takeDownArg } from "./lib/takeDownArg";
+import { refuseTakeDown, watchListings } from "./listingTakeDown";
 import { mapBounded } from "./lib/boundedConcurrency";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents } from "./usageEvents";
@@ -401,6 +403,7 @@ export const setBoxQuantity = mutation({
     boxId: v.id("collectionContainers"),
     quantity: v.number(),
     acquiredOn: v.optional(v.string()),
+    takeDown: takeDownArg,
   },
   returns: boxQuantityResultValidator,
   handler: async (ctx, args): Promise<QuantityResult> => {
@@ -421,6 +424,7 @@ export const setBoxQuantity = mutation({
       inverse: { cardId: args.cardId, boxId: box._id, steps },
     });
     if (args.quantity === before) return result([], before);
+    const watch = await watchListings(ctx, ownerId, [args.cardId], args.takeDown);
 
     const now = Date.now();
     const undo: Step[] = [];
@@ -477,6 +481,7 @@ export const setBoxQuantity = mutation({
       }
     }
     await applyCopyChanges(ctx, ownerId, changes);
+    await refuseTakeDown(watch);
     if (args.quantity > before) await cardAddedEvents(ctx, ownerId, changes, "box_quantity");
     // Undo the last write first.
     return result(undo.reverse(), args.quantity);
@@ -491,7 +496,7 @@ export const setBoxQuantity = mutation({
  * so its `inverse` redoes it.
  */
 export const undoBoxQuantity = mutation({
-  args: { inverse: boxQuantityInverseValidator },
+  args: { inverse: boxQuantityInverseValidator, takeDown: takeDownArg },
   returns: boxQuantityResultValidator,
   handler: async (ctx, args): Promise<QuantityResult> => {
     const ownerId = await requireSignedIn(ctx);
@@ -534,6 +539,14 @@ export const undoBoxQuantity = mutation({
         );
       }
     }
+    // A restore takes passed-on photos back, from whichever card holds them now.
+    const watch = await watchListings(ctx, ownerId, [cardId], args.takeDown, () =>
+      passedOnCardIds(
+        ctx,
+        ownerId,
+        steps.flatMap((step) => (step.op === "restore" ? (step.photoIds ?? []).slice(0, 2) : [])),
+      ),
+    );
     const before = plainIn(lines, box._id, defaultCondition).copies;
     const now = Date.now();
     const redo: Step[] = [];
@@ -594,6 +607,7 @@ export const undoBoxQuantity = mutation({
       }
     }
     await applyCopyChanges(ctx, ownerId, changes);
+    await refuseTakeDown(watch);
     const after = plainIn(lines, box._id, defaultCondition).copies;
     return { before, after, inverse: { cardId, boxId: box._id, steps: redo.reverse() } };
   },

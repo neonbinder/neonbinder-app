@@ -26,19 +26,19 @@
 //      card is off.
 //      Photo intake (NEO-452) says nothing until a set is picked (the zone is
 //      open and not aria-disabled); picking the set shows the note once, in the
-//      run bar, with the price choices right in it, and puts the keyboard on the
-//      first one. Photos dropped then wait in the browser, "waiting on a
-//      price", and nothing is uploaded (no run on the URL); Remove photos
-//      empties the tray. A Min price in Defaults unlocks nothing: a second drop
-//      still waits under it. Setting the common price in the note, with the
-//      photos still waiting, sends them on their own ("Sent 2 photos.", a run on
-//      the URL; Done closes it). New run drops the Min price and asks for no
-//      price again: the common price is the checklist's, so back on it the note
-//      is gone and the + is on. The spec makes the checklist unpriced itself
-//      (step 1), so it never leans on what another spec left. ("Done
-//      adding photos" also shows "See what's syncing", but that path needs a
-//      real upload through preprocess and Vision, so it is covered by unit tests
-//      only.)
+//      run bar, with the price choices right in it, and leaves the keyboard on
+//      the Set button: a missing price holds nothing there (NEO-975), for a
+//      collector who syncs too. Photos dropped then go up at once ("Sent 2
+//      photos.", a run on the URL) with no price of any kind, and the note stays
+//      up on the run. A Min price typed in Defaults is only these cards' own
+//      price, so the note stays under it; the common price typed in the note
+//      ("Other") takes the note away. Done closes the run. New run has no Min
+//      price and asks for no price again: the common price is the checklist's,
+//      so back on it the note is gone and the + is on. The spec makes the
+//      checklist unpriced itself (step 1), so it never leans on what another
+//      spec left. ("Done adding photos" also shows "See what's syncing", but
+//      that path needs a real upload through preprocess and Vision, so it is
+//      covered by unit tests only.)
 //   2c. NEO-432: a photo on a BINDER copy never queues a card. With listing on,
 //      they give a third card a copy in their Main binder (Collection), attach a
 //      front photo through the copy drawer, swap it to the back and remove it,
@@ -69,6 +69,18 @@
 //      later press (below): a poll that lands between the queue's read and the
 //      press sends the photo itself, and the press then sends nothing or is
 //      turned away.
+//   3b2. NEO-973, a borrowed photo: the second card's box copy has no photo, so
+//      its listing shows BuySportsCards' own image. They give the card a second
+//      copy in the Main binder (same condition, Excellent), and add a front photo
+//      to THAT copy. The photo queues the card, and the next Sync sends it: Admin
+//      reads "Upload photos, done" and "2 listed, 1 updated". That is the proof
+//      the photo went up: nothing else about either listing changed, a run that
+//      wants no photo has no such step, and a photo BSC did not take leaves
+//      nothing to update (the row would read "2 listed"). The fake shows no
+//      listing's photo back, so the file itself is not compared (the unit tests
+//      `listingDrain.test.ts` prove which copy's photo it is). The photo stays
+//      the binder copy's: the box copy still has none in the drawer.
+//      The binder copy goes in the tidy-up, once the box is empty.
 //   3c. NEO-555 (D12), a sale: a buyer orders one of the first card on
 //      BuySportsCards. The order is injected already SHIPPED (still a sale, so
 //      the box goes down, but never on the Pick List, which every later spec on
@@ -210,7 +222,8 @@
 // one. Its NB writes are the signed-in user's own rows
 // (the sign-in removed and saved again, a minted box, two box copies, a front
 // photo on one of them turned once in the viewer, one
-// binder copy with a photo that is removed again, the common price, and every
+// binder copy of a third card with a photo that is removed again, a binder copy of
+// the second card with a photo (3b2) that is removed again, the common price, and every
 // other box set to in-person, which is left that way). The
 // quantities end at 0 on BSC and the sign-in is saved again, on a pass by the
 // steps and the hook, on a failure by the hook on a second page (so the
@@ -310,8 +323,8 @@ const BINDER_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..
  */
 const LISTED_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "07-bowe-again-front.jpg");
 
-/** Two committed intake scans (a front and its back): dropped on Add cards to wait for a price. They are removed from the tray, never sent. */
-const HELD_PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) =>
+/** Two committed intake scans (a front and its back): dropped on Add cards, they start the run in 2b, which saves nothing. */
+const RUN_PHOTOS = ["01-mcfadden-front.jpg", "02-mcfadden-back.jpg"].map((n) =>
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", n),
 );
 
@@ -770,32 +783,33 @@ test(
     await expect(page.getByText(/^Price tag first!/)).toHaveCount(0);
     // Picking the set shows the note once, in the run bar, with the price choices in it.
     await pickIntakeSet(page, FUTURE_STARS);
-    const intakeLine = `Price tag first! ${TITLE} has no common price yet. Set one and your photos go up.`;
-    // The note is the zone's description (the sr-only copy in the status line is
-    // a second match for the text, so the note is read through what points at it).
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(intakeLine)));
-    // The set's checklist sits further down this page with the same price line of its
-    // own (NEO-750), and both set the one price. The note's is the first of the two.
-    const noteChoice = page.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true }).first();
-    const noteOther = page.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true }).first();
-    await expect(noteChoice).toBeFocused();
+    const intakeLine = `Price tag first! ${TITLE} has no common price yet. Set one, or price each card as you go.`;
+    // Read inside the note: an sr-only status line says the same words, and the set's
+    // checklist further down this page has the same price choices of its own (NEO-750).
+    const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
+    const noteLine = priceNote.getByText(intakeLine, { exact: true });
+    const noteChoice = priceNote.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true });
+    const noteOther = priceNote.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true });
+    await expect(noteLine).toBeVisible();
+    await expect(noteChoice).toBeVisible();
     await expect(noteOther).toBeVisible();
+    // NEO-975: a missing price holds nothing, so it takes no focus. The status line saying the
+    // words is the moment focus would have moved; the keyboard is still on the Set button.
+    await expect(said(intakeLine)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: `Set: ${TITLE}`, exact: true })).toBeFocused();
+    await expect(noteChoice).not.toBeFocused();
+    // Nor is it a reason the drop zone gives.
+    await expect(dropzone).not.toHaveAccessibleDescription(/Price tag first!/);
     await expectAccessible(page, { label: "Add cards, a set with no common price, the price choices in the note" });
-    // Photos dropped now wait for the price: a tray says so, and nothing goes up.
-    await dropzone.setInputFiles(HELD_PHOTOS);
-    const waitingTray = said("2 photos waiting on a price.");
-    await expect(waitingTray).toBeVisible();
-    // The zone's description holds the hint too, so the words are read inside it.
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(`${intakeLine} 2 photos waiting on a price.`)));
-    await expect(page.getByText("Sending your photos…")).toHaveCount(0);
-    await expect(page).not.toHaveURL(/[?&]run=/);
-    await expectAccessible(page, { label: "Add cards, photos waiting on a price" });
-    // Remove photos empties the tray, and the keyboard lands on the drop zone.
-    await page.getByRole("button", { name: "Remove photos", exact: true }).click();
-    await expect(waitingTray).toHaveCount(0);
-    await expect(dropzone).toBeFocused();
-    // A Min price is only these cards' own price: it unlocks nothing. Set first, then
-    // the same two photos dropped again still wait, under the same note.
+    // Photos dropped now, with no price of any kind, go up at once: no tray, a run on the URL.
+    await dropzone.setInputFiles(RUN_PHOTOS);
+    await expect(said("Sent 2 photos.")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]run=/);
+    written.runUrl = page.url();
+    await expect(said(/\bphotos? waiting\b/)).toHaveCount(0);
+    // The run still offers the common price.
+    await expect(noteLine).toBeVisible();
+    // A Min price is only these cards' own price: the note stays under it.
     const defaultsButton = page.getByRole("button", { name: /^Defaults: / });
     await defaultsButton.click();
     await expect(defaultsButton).toHaveAttribute("aria-expanded", "true");
@@ -804,29 +818,23 @@ test(
     await page.keyboard.press("Enter");
     // The button's name carries the Min price once it is in.
     await expect(defaultsButton).toHaveAccessibleName(new RegExp(`^Defaults: .+, ${escapeRegExp(PRICE_SHOWN)}$`));
-    await dropzone.setInputFiles(HELD_PHOTOS);
-    await expect(waitingTray).toBeVisible();
-    await expect(dropzone).toHaveAccessibleDescription(new RegExp(escapeRegExp(intakeLine)));
-    await expect(page).not.toHaveURL(/[?&]run=/);
-    // The central promise: the common price is set with the photos still waiting, and
-    // they go up on their own (no Start button): the tray empties, the status line
-    // says "Sent 2 photos." and the run is on the URL.
+    await expect(noteLine).toBeVisible();
+    await expectAccessible(page, { label: "Add cards, a run under way with no common price, its Min price set" });
+    // The common price typed in the note takes the note away; the run stays as it was.
     await noteOther.click();
-    const priceField = page.getByRole("textbox", { name: "Common price", exact: true });
+    const priceField = priceNote.getByRole("textbox", { name: "Common price", exact: true });
     await expect(priceField).toBeFocused();
     await priceField.fill(PRICE);
     written.priced = true;
     await page.keyboard.press("Enter");
     await expect(said(`Common price for ${TITLE} is ${PRICE_SHOWN}`)).toBeVisible();
-    await expect(said("Sent 2 photos.")).toBeVisible();
-    await expect(page).toHaveURL(/[?&]run=/);
-    written.runUrl = page.url();
-    await expect(waitingTray).toHaveCount(0);
+    await expect(priceNote).toHaveCount(0);
+    await expect(page).toHaveURL(written.runUrl);
     // Close the run so its batch slot frees (its photos keep being read; nothing is saved).
     await page.getByRole("button", { name: "Done adding photos" }).click();
     written.runUrl = undefined;
     await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
-    // New run: the Min price is blank again (the button's name carries none), the set
+    // New run: the Min price is blank (the button's name carries none), the set
     // stays, and no price is asked for: it is the checklist's, not the run's.
     await page.getByRole("button", { name: "New run", exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]run=/);
@@ -1140,6 +1148,80 @@ test(
       }
     });
 
+    // --- 3b2. NEO-973: B's box copy lists with the photo of B's binder copy ----------------
+    // Everything is at rest: B is up with BuySportsCards' own image, and nothing is queued.
+    await goViaShell(page, isMobile, "Collection");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Collection sections" }).getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    const lenderList = await drillToCollectorChecklist(page, FUTURE_STARS);
+    await lenderList.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
+    await lenderList.getByRole("button", { name: `Have ${b}`, exact: true, pressed: false }).click();
+    await expect(lenderList.getByRole("button", { name: `Have ${b}, Raw, Excellent`, exact: true, pressed: true })).toBeVisible();
+    // The hook takes it out again on a failure.
+    written.binderCard = b;
+    {
+      // Two lines (the box copy too), so nothing opens editing: the binder copy is picked by its home.
+      await lenderList.getByText(b.split(" ")[0], { exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
+      await drawer.getByRole("button", { name: `Edit ${b}, Raw, Excellent, in Main`, exact: true }).click();
+      const photos = drawer.getByRole("form", { name: "Edit Raw, Excellent, in Main", exact: true }).getByRole("region", { name: /^Photos of / });
+      await expect(photos.getByText("No front photo yet")).toBeAttached();
+      await photos.getByLabel("Front photo file", { exact: true }).setInputFiles(BINDER_PHOTO);
+      await expect(photos.getByRole("status")).toHaveText("Front photo saved.");
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+    // That photo, on a copy that is not for sale, queued B, and only B. Asserted hard, as 3b's queue is: a poll
+    // inside the few seconds from the photo to the press is a rare red (the ledger says "Nothing new to send").
+    await goViaShell(page, isMobile, "Inventory");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible();
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    const borrowQueued = tab
+      .queue(1)
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(`^${escapeRegExp(b.split(" ")[0])} .* in ${escapeRegExp(SET_LABEL)} on ${BSC}queued `) });
+    await expect(borrowQueued).toBeVisible();
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await drillToCollectorChecklist(page, FUTURE_STARS);
+    // Which run sent it does not matter (the press's, or, on a press turned away, the poll's): it is the set's last.
+    await pressSync(page, sync, TITLE);
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+    const borrowed = syncRun(page, SET_LABEL, BSC);
+    await followRunToRest(page, borrowed, queueSettled(page, SET_LABEL, BSC));
+    await expect(borrowed.listed(2)).toBeVisible();
+    await expect(borrowQueued).toHaveCount(0);
+    await tileReads(listedBefore + 2);
+    await onAdmin(page, collector, async (sent) => {
+      await expect(sent.last).toBeVisible();
+      await expect(sent.last.getByRole("listitem")).toHaveText([
+        /^Gathering data, done$/,
+        /^Upload photos, done$/,
+        new RegExp(`^${escapeRegExp(SEND)}, done$`),
+      ]);
+      // One row changed on BuySportsCards, and a photo is all that could have changed on it.
+      await expect(sent.row.getByText("2 listed, 1 updated", { exact: true })).toBeVisible();
+      await expect(sent.row.getByText(/held back/)).toHaveCount(0);
+    });
+    // Lent, not given: the photo is on the binder copy, and the box copy still has none of its own.
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await checklist.getByRole("button", { name: `Details for ${b}`, exact: true }).click();
+    {
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${escapeRegExp(SET_LABEL)} ${escapeRegExp(b)}`) });
+      const copies = drawer.getByRole("region", { name: `Your copies of ${b}`, exact: true });
+      await expect(copies.getByRole("heading", { name: "Your copies (2 lines)", exact: true })).toBeVisible();
+      await expect(copies.getByRole("img", { name: "Front of Raw, Excellent, in Main", exact: true })).toBeVisible();
+      await expect(copies.getByRole("img", { name: /^Front of / })).toHaveCount(1);
+      await drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(drawer).toBeHidden();
+    }
+    await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=sync/);
+
     // --- 3c. NEO-555 (D12): a buyer's order lowers the box and shows on Sales -------------
     // One of the first card, injected on the worker's fake seller (which lowers
     // its listing, as BuySportsCards does), then the sales poll run now; the
@@ -1271,7 +1353,18 @@ test(
     await expect(page.getByRole("heading", { level: 2, name: boxName, exact: true })).toBeVisible();
     await deleteOpenBox(page, boxName);
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRegExp(boxName)},`) })).toHaveCount(0);
+    // The delete has saved (My Boxes puts its own URL back when it does), so the next screen stays put.
+    await expect(said(`${boxName} is off the shelf.`)).toBeVisible();
     written.box = undefined;
+    // 3b2's binder copy, photo and all: B has no copy for sale any more, so nothing takes its photo.
+    await goViaShell(page, isMobile, "Collection");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Collection sections" }).getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await drillToCollectorChecklist(page, FUTURE_STARS);
+    await lenderList.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
+    await removeBinderLine(lenderList, b, await openBinderLine(lenderList, b));
+    written.binderCard = undefined;
 
     // --- 4. Stop listing: the sign-in goes and comes back not syncing
     // The BSC rows are already 0 (step 3). The hook does this on a failure.

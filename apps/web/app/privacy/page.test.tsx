@@ -111,6 +111,22 @@ describe("PrivacyPage", () => {
     choices.getByText("Turn sharing your card photos as stock photos on or off in your profile settings.");
   });
 
+  it("says a sold or removed copy's photos can go on another copy, and what removing one there leaves (NEO-973)", () => {
+    renderPrivacy();
+    const collect = within(screen.getByRole("region", { name: "What we collect" }));
+    const text = collect.getByText(/its photos can also go on another copy/).textContent!.replace(/\s+/g, " ");
+    expect(text).toContain(
+      "If you sell or remove a copy, its photos can also go on another copy of the same card in the same condition, if there's no other photo NeonBinder can use for it.",
+    );
+    expect(text).toContain(
+      "These photos, scanned or added yourself, can go on your marketplace listings for that card, including when another copy of it in the same condition is the one for sale.",
+    );
+    const sold = collect.getByText(/its photos stay with the sale/).textContent!.replace(/\s+/g, " ");
+    expect(sold).toContain(
+      "If that photo also moved to another copy, removing it there leaves the one kept with the sale.",
+    );
+  });
+
   it("covers eBay and lets the visitor jump to each section", () => {
     renderPrivacy();
     screen.getByRole("heading", { level: 2, name: "eBay" });

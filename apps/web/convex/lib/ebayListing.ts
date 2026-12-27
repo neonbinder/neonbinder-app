@@ -23,6 +23,7 @@ import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { keeperOfCardListing, stackedDetailOf } from "./distinctCopies";
 import { descriptionAsHtml } from "./listingDescriptionHtml";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
+import { canLendPhoto, pickPhotoCopy } from "./listingPhotoLender";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
 import { tagMeaningOf, type AttributeTagEntry } from "./attributeTags";
 import { parseCardThickness } from "../features/deriveCardFeatures";
@@ -135,6 +136,30 @@ export function buildEbaySku(cardId: Id<"cardChecklist"> | string, code: EbayCon
   return sku;
 }
 
+/** How the fold and the hand-out write SKUs. The drain's own check the id is Convex's. */
+export interface EbaySkuBuilders {
+  card: (cardId: Id<"cardChecklist"> | string, code: EbayConditionCode) => string;
+  shared: (cardId: Id<"cardChecklist"> | string, code: EbayConditionCode) => string;
+  copy: (copyId: Id<"collectionCopies"> | string, code: EbayConditionCode) => string;
+}
+
+const CHECKED_SKUS: EbaySkuBuilders = {
+  card: (cardId, code) => buildEbaySku(cardId, code),
+  shared: (cardId, code) => buildEbaySharedSku(cardId, code),
+  copy: (copyId, code) => buildEbayCopySku(copyId, code),
+};
+
+/**
+ * The same SKUs, never refused: for the take-down check (`lib/listingTakeDown`,
+ * NEO-973), which only matches them against NB's own link rows and must not
+ * fail a collector's write over an id's shape.
+ */
+export const UNCHECKED_EBAY_SKUS: EbaySkuBuilders = {
+  card: (cardId, code) => `${EBAY_SKU_PREFIX}-${cardId}-${code}`,
+  shared: (cardId, code) => `${EBAY_SHARED_SKU_PREFIX}-${cardId}-${code}`,
+  copy: (copyId, code) => ebayCopySkuOf(copyId, code),
+};
+
 /** The SKU a copy's own listing would have, unchecked: for looking its link row up. */
 export function ebayCopySkuOf(copyId: Id<"collectionCopies"> | string, code: EbayConditionCode): string {
   return `${EBAY_COPY_SKU_PREFIX}-${copyId}-${code}`;
@@ -211,7 +236,10 @@ export interface EbayTarget {
   quantity: number;
   /** Highest floor among the folded copies, raised to eBay's minimum; null = no floor at all. */
   priceCents: number | null;
-  /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
+  /**
+   * The oldest copy folded in that has photos: they are the listing's. With
+   * none, the oldest lender's (`listingPhotoLender`, NEO-973); else null.
+   */
   photoCopyId: Id<"collectionCopies"> | null;
   /** NEO-979: the one distinct copy this listing is for, and what its title adds. Absent on a shared listing. */
   copy?: { copyId: Id<"collectionCopies">; serialNumber?: string; listingLabel?: string };
@@ -222,6 +250,7 @@ export interface EbayTarget {
  * distinct copy of the card already lists under this very title. `noLeague` (NEO-569): the card has
  * no NB league while its sport has leagues to pick from (`ebayLeagueMissing`);
  * an admin sets it on the card, the collector can only report it.
+ * `noAutographType` (NEO-978): signed, and nobody has said on card or sticker.
  * `titleTooLong` (NEO-535): the title is over eBay's limit and is held, not cut.
  */
 export type EbayHoldReason =
@@ -233,16 +262,17 @@ export type EbayHoldReason =
   | "noLeague"
   | "rejected"
   | "titleTooLong"
+  | "noAutographType"
   | "sharedTitle";
 
 export interface EbayHold {
   cardId: Id<"cardChecklist">;
-  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  /** NEO-979: the distinct copy a `sharedTitle`, `noPrice` or `noPhoto` (NEO-973) hold is about; a shared listing's names none. */
   copyId?: Id<"collectionCopies">;
   reason: EbayHoldReason;
   /** NB-written; for `missingAspect` it names the field. */
   detail?: string;
-  /** The bucket held back, when one is known (a held listing keeps its live state). */
+  /** The bucket held back, when one is known. */
   conditionCode?: EbayConditionCode;
 }
 
@@ -252,16 +282,22 @@ export interface EbayHold {
  * bucket). Quantity is the sum; price is the highest floor
  * (`listingFloorCents`, the add gate's rule) raised to `EBAY_MIN_PRICE_CENTS`.
  * A group with no floor is held back `noPrice`, a copy with no condition
- * `noCondition`, a group where no copy has a photo `noPhoto` (eBay needs a
- * picture; NEO-427: any copy in the group can supply it). NEO-979: a distinct
- * copy (a 1/1, or one with a serial number) never groups: it is a target of its
- * own, quantity one, with its own price and photos only. Targets come back for held groups too (`held`), so the
- * drain can leave a live listing alone rather than read the hold as zero.
+ * `noCondition`, a group with no photo to show `noPhoto` (eBay needs a
+ * picture; NEO-427: any copy in the group can supply it; NEO-973: failing
+ * that, a raw copy of the card outside the listed boxes, in the exact
+ * condition of one of the group's boxed copies, lends its own). NEO-979: a
+ * distinct copy (a 1/1, or one with a serial number) never groups: it is a
+ * target of its own, quantity one, with its own price and photos only, so it
+ * never borrows. Targets come back for held groups too, with a null price or
+ * photo copy: the drain holds them and withdraws a live listing of one
+ * (NEO-973).
  */
 export function foldEbayTargets(input: {
   copies: readonly EbayListingCopy[];
   commonPriceCents: number | null | undefined;
+  skus?: EbaySkuBuilders;
 }): { targets: EbayTarget[]; holds: EbayHold[] } {
+  const skus = input.skus ?? CHECKED_SKUS;
   const holds: EbayHold[] = [];
   const holdKeys = new Set<string>();
   const hold = (h: EbayHold) => {
@@ -271,9 +307,18 @@ export function foldEbayTargets(input: {
     holds.push(h);
   };
   const groups = new Map<string, { cardId: Id<"cardChecklist">; code: EbayConditionCode; copies: EbayListingCopy[] }>();
+  // NEO-973: copies outside the listed boxes, by the same key: photos only.
+  const lenders = new Map<string, EbayListingCopy[]>();
   const distinct: Array<{ copy: EbayListingCopy; code: EbayConditionCode }> = [];
   for (const copy of input.copies) {
-    if (!copy.homeIsBox) continue;
+    if (!copy.homeIsBox) {
+      if (!canLendPhoto(copy)) continue;
+      const key = `${copy.cardId}|${ebayBucketOf(copy.condition)}`;
+      const lent = lenders.get(key);
+      if (lent) lent.push(copy);
+      else lenders.set(key, [copy]);
+      continue;
+    }
     if (!Number.isInteger(copy.quantity) || copy.quantity < 1) continue;
     if (copy.graded) {
       hold({ cardId: copy.cardId, reason: "graded" });
@@ -306,10 +351,10 @@ export function foldEbayTargets(input: {
     targets.push({
       cardId,
       conditionCode: code,
-      sku: buildEbaySku(cardId, code),
+      sku: skus.card(cardId, code),
       quantity,
       priceCents: floor === null ? null : Math.max(floor, EBAY_MIN_PRICE_CENTS),
-      photoCopyId: sorted.find((c) => c.hasPhotos)?.copyId ?? null,
+      photoCopyId: pickPhotoCopy(sorted, lenders.get(`${cardId}|${code}`)),
     });
   }
   distinct.sort((a, b) => compareCopiesOldestFirst(a.copy, b.copy));
@@ -322,7 +367,7 @@ export function foldEbayTargets(input: {
     targets.push({
       cardId: copy.cardId,
       conditionCode: code,
-      sku: buildEbayCopySku(copy.copyId, code),
+      sku: skus.copy(copy.copyId, code),
       quantity: 1,
       priceCents: floor === null ? null : Math.max(floor, EBAY_MIN_PRICE_CENTS),
       photoCopyId: copy.hasPhotos ? copy.copyId : null,
@@ -358,7 +403,9 @@ export function assignEbaySkus(input: {
   /** The photo keys of some distinct copies (as `images[].photoToken` names them). */
   photoKeysOf: (copyId: string) => readonly string[];
   copies: readonly EbayListingCopy[];
+  skus?: EbaySkuBuilders;
 }): void {
+  const skus = input.skus ?? CHECKED_SKUS;
   const byBucket = new Map<string, EbayTarget[]>();
   for (const t of input.targets) {
     const key = `${t.cardId}|${t.conditionCode}`;
@@ -367,7 +414,7 @@ export function assignEbaySkus(input: {
   const copyById = new Map(input.copies.map((c) => [c.copyId as string, c]));
   for (const bucket of byBucket.values()) {
     const { cardId, conditionCode } = bucket[0];
-    const cardSku = buildEbaySku(cardId, conditionCode);
+    const cardSku = skus.card(cardId, conditionCode);
     const link = input.linkOf(cardSku);
     if (link === null) continue;
     // A copy with a live listing of its own is never handed a second one.
@@ -383,11 +430,17 @@ export function assignEbaySkus(input: {
       pushedQuantity: link.pushed?.quantity,
       photoCopyId: link.photoCopyId,
       hasShared: shared !== undefined,
-      sharedHasPhotos: shared !== undefined && shared.photoCopyId !== null,
+      // A photo of their own, or (NEO-973) a listing that shows none of the distinct copies:
+      // one sent with a borrowed photo is the ordinary copies' still.
+      sharedHasPhotos:
+        shared !== undefined &&
+        shared.photoCopyId !== null &&
+        (copyById.get(shared.photoCopyId)?.homeIsBox !== false ||
+          (link.photoCopyId != null && !own.some((t) => t.copy?.copyId === link.photoCopyId))),
       distinct: own.filter((t) => !hasOwnLive(t)).flatMap((t) => copyById.get(t.copy!.copyId) ?? []),
       isPictured: (copyId) => input.photoKeysOf(copyId).some((k) => tokens.has(k)),
     });
-    if (shared && keeper.sharedMoves) shared.sku = buildEbaySharedSku(cardId, conditionCode);
+    if (shared && keeper.sharedMoves) shared.sku = skus.shared(cardId, conditionCode);
     // Its own live listing (one that followed it here by Change version) stays its listing.
     const heir = own.find((t) => t.copy?.copyId === keeper.copyId);
     if (heir && !hasOwnLive(heir)) heir.sku = cardSku;

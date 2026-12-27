@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import { TakeDownDeclined, TakeDownPartly } from "@/lib/marketplace/take-down";
 import { NOTHING_TO_UNDO, NOTICE_MS, STILL_SAVING, useFloatingClearance, useStatusLine } from "./statusLine";
 
 /**
@@ -856,5 +857,84 @@ describe("the line's spoken record", () => {
     act(() => result.current.notify("Saved."));
     rerender();
     expect(result.current.spoken).toBe(first);
+  });
+});
+
+describe("NEO-973 — a no at the take-down warning is nothing happening", () => {
+  const declined = () => Promise.reject(new TakeDownDeclined());
+
+  it("a write says nothing, gives no Undo, and the line's earlier Undo is still there", async () => {
+    const earlier = vi.fn();
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Saved #1.", earlier));
+    let answered: unknown = "unset";
+    await act(async () => {
+      answered = await result.current.run<{ undo: () => Promise<void> }>(declined, () => "Removed.");
+    });
+    expect(answered).toBeNull();
+    expect(result.current.notice).toMatchObject({ message: "Saved #1.", undo: earlier });
+    expect(result.current.notice?.kind).toBeUndefined();
+    act(() => result.current.undoLast());
+    expect(earlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings the line back when it timed out while the question was up", async () => {
+    const earlier = vi.fn();
+    const write = deferred<{ undo: () => Promise<void> }>();
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Saved #1.", earlier));
+    let p!: Promise<unknown>;
+    act(() => {
+      p = result.current.run(() => write.promise, () => "Removed.");
+    });
+    act(() => void vi.advanceTimersByTime(NOTICE_MS + 1));
+    expect(result.current.notice).toBeNull();
+    await act(async () => {
+      write.reject(new TakeDownDeclined());
+      await p;
+    });
+    expect(result.current.notice).toMatchObject({ message: "Saved #1.", undo: earlier });
+  });
+
+  it("leaves a later write's words alone, and nothing stays saving", async () => {
+    const write = deferred<{ undo: () => Promise<void> }>();
+    const newer = vi.fn();
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Saved #1.", vi.fn()));
+    let p!: Promise<unknown>;
+    act(() => {
+      p = result.current.run(() => write.promise, () => "Removed.");
+    });
+    await act(async () => {
+      await result.current.run(async () => ({ undo: newer }), () => "Newer.");
+    });
+    await act(async () => {
+      write.reject(new TakeDownDeclined());
+      await p;
+    });
+    expect(result.current.notice).toMatchObject({ message: "Newer.", undo: newer });
+  });
+
+  it("a declined Undo keeps the line and its Undo, to press again", async () => {
+    const undo = vi.fn().mockImplementationOnce(declined).mockResolvedValue(undefined);
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Removed.", undo));
+    await act(async () => result.current.undo());
+    expect(result.current.notice).toMatchObject({ message: "Removed.", undo, undoing: false });
+    await act(async () => result.current.undo());
+    expect(undo).toHaveBeenCalledTimes(2);
+    expect(result.current.notice?.message).toBe("Undone.");
+  });
+
+  it("an Undo stopped partway says how far it got, with an Undo of that", async () => {
+    const back = vi.fn(async () => {});
+    const undo = vi.fn(() => Promise.reject(new TakeDownPartly("Took back 200 of 251 cards. The rest are still in your collection.", back)));
+    const { result } = renderHook(() => useStatusLine());
+    act(() => result.current.notify("Lit up 251 cards.", undo));
+    await act(async () => result.current.undo());
+    expect(result.current.notice).toMatchObject({ message: "Took back 200 of 251 cards. The rest are still in your collection.", undo: back });
+    await act(async () => result.current.undo());
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(result.current.notice?.message).toBe("Undone.");
   });
 });

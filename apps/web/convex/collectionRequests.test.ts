@@ -564,6 +564,63 @@ describe("set requests", () => {
   });
 });
 
+describe("NEO-973: a big set approval stops short of the transaction's index range limit", () => {
+  const CARDS = 200;
+
+  test("every card photographed and reaching a photoless boxed copy: the rest stay private", async () => {
+    // `transactionLimits: true` enforces Convex's 4,096 index ranges per transaction.
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const fx = await seedCollectionCatalog(t);
+    const me = t.withIdentity(ME);
+    const admin = t.withIdentity(ADMIN);
+    const { requestId, privateSetId } = await me.mutation(api.collectionRequests.requestSet, {
+      sportId: fx.sportId, year: "1986", brand: "Topps", name: "Topps Traded", notes: "Checklist: tradingcarddb",
+    });
+    const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Dime box" })).containerId;
+    const binder = (await me.mutation(api.collectionContainers.create, { kind: "binder", name: "PC" })).containerId;
+    await t.run(async (ctx) => {
+      const base = (await ctx.db.insert("selectorOptions", {
+        level: "variantType", value: "Base", parentId: fx.set86Id, platformData: {}, children: [], lastUpdated: 1,
+      } as never)) as Id<"selectorOptions">;
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject, platform: "ebay", listingStartedAt: 1, lastUpdated: 0,
+      });
+      const line = { ownerId: ME.subject, quantity: 1, condition: "Near Mint" as const, addedAt: 1, lastUpdated: 1 };
+      for (let i = 1; i <= CARDS; i += 1) {
+        const cardNumber = `${i}T`;
+        const cardId = await insertTestCard(ctx, {
+          selectorOptionId: base, cardNumber, cardName: `Player ${i}`, platformData: {}, sortOrder: i, lastUpdated: 1,
+        });
+        const privateCardId = await ctx.db.insert("privateCards", {
+          ownerId: ME.subject, requestId, privateSetId, variantName: "Base", cardNumber, player: `Player ${i}`, lastUpdated: 1,
+        });
+        await ctx.db.insert("collectionCopies", { ...line, cardId: privateCardId, homeId: binder, hasPhotos: true });
+        await ctx.db.insert("collectionCopies", {
+          ...line, cardId, variantId: base, setId: fx.set86Id, homeId: box,
+        });
+      }
+    });
+
+    const { matched, left } = await admin.mutation(api.collectionRequests.approveSet, {
+      requestId, setId: fx.set86Id,
+    });
+    expect(matched + left).toBe(CARDS);
+    expect(matched).toBeGreaterThan(50);
+    expect(left).toBeGreaterThan(0);
+    const after = await t.run(async (ctx) => ({
+      privateCards: await ctx.db.query("privateCards").collect(),
+      copies: await ctx.db.query("collectionCopies").collect(),
+      queued: await ctx.db.query("listingOutbox").collect(),
+      set: await ctx.db.get(privateSetId),
+    }));
+    const stillPrivate = new Set<string>(after.privateCards.map((c) => c._id));
+    expect(stillPrivate.size).toBe(left);
+    expect(after.copies.filter((c) => stillPrivate.has(c.cardId) && c.homeId === binder)).toHaveLength(left);
+    expect(after.queued).toHaveLength(matched);
+    expect(after.set).not.toBeNull();
+  }, 30_000);
+});
+
 describe("filing a private card into a catalog card with copies in a box (NEO-844)", () => {
   /** A requested 1986 set the crew built with two 20T cards (Base and a Tiffany parallel), and a 11T. */
   async function setUp86() {
@@ -623,6 +680,22 @@ describe("filing a private card into a catalog card with copies in a box (NEO-84
     expect((await copies(s)).map((r) => [r.cardId, r.homeId])).toEqual([[built.b20, box]]);
   });
 
+  test("NEO-975: a boxed line's own price does not stand in for the common price when filing it", async () => {
+    const { s, canseco, built, box } = await setUp86();
+    await s.me.mutation(api.collection.addLineItem, {
+      cardId: canseco.privateCardId,
+      details: { quantity: 1, homeId: box, minPriceCents: 500 },
+    });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    await expect(
+      s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 }),
+    ).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
+    expect((await copies(s)).map((r) => [r.cardId, r.minPriceCents])).toEqual([[canseco.privateCardId, 500]]);
+  });
+
   test("a line only in a binder is never held", async () => {
     const { s, canseco, built, binder } = await setUp86();
     await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });
@@ -648,6 +721,36 @@ describe("filing a private card into a catalog card with copies in a box (NEO-84
       s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 }),
     ).rejects.toMatchObject({ data: { code: "COMMON_PRICE_NEEDED" } });
     expect((await copies(s)).map((r) => r.cardId)).toEqual([canseco.privateCardId, canseco.privateCardId]);
+  });
+
+  // NEO-973: photographed binder lines that arrive on a card may be the only photos its boxed copies have.
+  test.each([
+    ["has no photo", false, 1],
+    ["has its own photo", true, 0],
+  ] as const)("filing a photographed binder line queues the card when its boxed copy %s", async (_name, photos, queued) => {
+    const { s, canseco, built, box, binder, price } = await setUp86();
+    await price(built.baseId);
+    const boxed = await s.me.mutation(api.collection.addHave, { cardId: built.b20, homeId: box });
+    const lender = await s.me.mutation(api.collection.addHave, { cardId: canseco.privateCardId, homeId: binder });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(boxed.copyId, { condition: "Near Mint", ...(photos ? { hasPhotos: true as const } : {}) });
+      await ctx.db.patch(lender.copyId, { condition: "Near Mint", hasPhotos: true });
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: ME.subject,
+        platform: "ebay",
+        listingStartedAt: 1,
+        lastUpdated: 0,
+      });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    await s.admin.mutation(api.collectionRequests.approveSet, {
+      requestId: (await s.me.query(api.collectionRequests.mine, {}))[0]._id,
+      setId: s.fx.set86Id,
+    });
+    // 20T is on two checklists, so the approval leaves it for the collector to file.
+    await s.me.mutation(api.collectionRequests.fileAs, { privateCardId: canseco.privateCardId, cardId: built.b20 });
+    const rows = await s.t.run((ctx) => ctx.db.query("listingOutbox").collect());
+    expect(rows.map((r) => [r.cardId, r.refreshPhotos])).toEqual(queued ? [[built.b20, undefined]] : []);
   });
 
   test("the crew's approvals are not held by the collector's missing price", async () => {

@@ -43,9 +43,12 @@
  * in the structured log lines.
  *
  * Only what changed is sent (eBay limits revisions per listing per day). A
- * held-back card with a live listing is left as it is (the BSC rule): a hold
- * is "NB can't say", never "zero". Errors are per variant, a dead session or
- * a pause stops the whole drain.
+ * live listing whose card NB can no longer list at all (no price, no copy
+ * with a photo) is withdrawn like a count at zero, and lists again once that
+ * is fixed (NEO-973). Every other hold (a photo file NB cannot send, an
+ * aspect, the title, the league) leaves a live listing as it is: a hold is
+ * "NB can't say", never "zero". Errors are per variant, a dead session or a
+ * pause stops the whole drain.
  */
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -84,8 +87,6 @@ import {
   buildEbayAspects,
   centsToEbayValue,
   contentFingerprint,
-  ebayLeagueMissing,
-  ebayLeagueValue,
   ebayListingText,
   ebayPackageFor,
   foldEbayTargets,
@@ -127,13 +128,14 @@ import {
   type EbaySellerSession,
 } from "./adapters/ebaySeller";
 import { storedProblems } from "../lib/collection/sync-report";
+import { autographTypeMissing } from "./lib/autographRule";
 import { EBAY_SANDBOX_TEST_PICTURE_URL, ebayHasPictureUpload } from "./lib/ebayEnv";
 import { cardTraits } from "./lib/cardAttributes";
 import { parseCardThickness } from "./features/deriveCardFeatures";
 import { refusalDetail } from "./lib/refusalDetail";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { tagMapForTokens } from "./lib/attributeTags";
-import { isTeamlessSport } from "./lib/teamlessSport";
+import { ebayCardLeague, newEbayLeagueCache } from "./lib/ebayLeagueCheck";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 
@@ -484,6 +486,8 @@ const cardFactsValidator = v.object({
   }),
   /** NEO-569: no league on the card while its sport has some (`ebayLeagueMissing`): the drain holds it `noLeague`. */
   noLeague: v.optional(v.literal(true)),
+  /** NEO-978: AU with no known type (`autographTypeMissing`): the drain holds it `noAutographType`. */
+  noAutographType: v.optional(v.literal(true)),
 });
 type CardFacts = typeof cardFactsValidator.type;
 
@@ -531,8 +535,7 @@ export const ebayCardFacts = internalQuery({
     };
     const tagCache = newAttributeTagReadCache();
     const sports = new Map<string, Doc<"selectorOptions"> | null>();
-    const sportHasLeagues = new Map<string, boolean>();
-    const leagues = new Map<string, string | undefined>();
+    const leagueCache = newEbayLeagueCache();
     const out: CardFacts[] = [];
     for (const cardId of args.cardIds.slice(0, READ_CHUNK)) {
       const card = await ctx.db.get(cardId);
@@ -549,26 +552,7 @@ export const ebayCardFacts = internalQuery({
         const team = await ctx.db.get(id);
         if (team) teamNames.push(teamFullName(team));
       }
-      let league: string | undefined;
-      if (card.leagueId !== undefined) {
-        if (!leagues.has(card.leagueId)) leagues.set(card.leagueId, ebayLeagueValue(await ctx.db.get(card.leagueId)));
-        league = leagues.get(card.leagueId);
-      }
-      let noLeague = false;
-      if (league === undefined) {
-        if (!sportHasLeagues.has(card.sportId)) {
-          const first = await ctx.db
-            .query("leagues")
-            .withIndex("by_sport_id", (q) => q.eq("sportId", card.sportId))
-            .first();
-          sportHasLeagues.set(card.sportId, first !== null);
-        }
-        noLeague = ebayLeagueMissing({
-          league,
-          sportHasLeagues: sportHasLeagues.get(card.sportId) === true,
-          sportIsTeamless: isTeamlessSport(sports.get(card.sportId)),
-        });
-      }
+      const { league, noLeague } = await ebayCardLeague(ctx, card, sports.get(card.sportId), leagueCache);
       // NEO-743 — the card-tag vocabulary for a card with a chip the code does
       // not name: read once per call, through its one reader.
       const cardTags = tagMapForTokens(
@@ -607,6 +591,7 @@ export const ebayCardFacts = internalQuery({
             : {}),
         },
         ...(noLeague ? { noLeague: true as const } : {}),
+        ...(autographTypeMissing(card) ? { noAutographType: true as const } : {}),
       });
     }
     return out;
@@ -1146,6 +1131,11 @@ async function withdrawLiveForCards(
   return { kind: "done", failedCards: [...failedCards] };
 }
 
+/** NEO-973: whether NB can list the target at all: it has a price and a copy with a photo. */
+function ebayCanList(t: EbayTarget): boolean {
+  return t.priceCents !== null && t.photoCopyId !== null;
+}
+
 async function syncEbayVariant(
   ctx: DrainCtx,
   args: { ownerId: string; variantId: Id<"selectorOptions">; full: boolean; leaseToken: string },
@@ -1339,23 +1329,41 @@ async function syncEbayVariant(
   // Targets eBay can take, after the price and photo holds.
   const priced: EbayTarget[] = [];
   for (const t of fold.targets) {
-    if (t.priceCents === null) addHold({ cardId: t.cardId, reason: "noPrice", conditionCode: t.conditionCode });
-    else if (t.photoCopyId === null) addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode });
-    else priced.push(t);
+    if (ebayCanList(t)) priced.push(t);
+    else {
+      addHold({
+        cardId: t.cardId,
+        reason: t.priceCents === null ? "noPrice" : "noPhoto",
+        conditionCode: t.conditionCode,
+        // NEO-973: a distinct copy's hold names it, so the panel opens that copy.
+        copyId: t.copy?.copyId,
+      });
+    }
   }
-  const targetSkus = new Set(fold.targets.map((t) => t.sku));
-  const toWithdraw = await withoutMovedCopyListings(
+  // NEO-973: a live listing with no target left, or whose target NB can no
+  // longer list (no price, no copy with a photo), is withdrawn. A later hold
+  // (the photo itself unreadable, an aspect, the title, the league) keeps it.
+  // Targets carry the SKUs handed out above (NEO-979). A listing that followed
+  // its copy to another card is asked about only when this run has no target
+  // for it: one with a target is here, and comes down if it cannot list.
+  const targetOf = new Map(fold.targets.map((t) => [t.sku, t]));
+  const listableSkus = new Set(priced.map((t) => t.sku));
+  const unlisted = [...links.values()].filter((l) => l.status === "live" && !listableSkus.has(l.sku) && l.offerId);
+  const gone = await withoutMovedCopyListings(
     ctx,
     ownerId,
-    [...links.values()].filter((l) => l.status === "live" && !targetSkus.has(l.sku) && l.offerId),
+    unlisted.filter((l) => !targetOf.has(l.sku)),
   );
+  const goneSkus = new Set(gone.map((l) => l.sku));
+  const toWithdraw = unlisted.filter((l) => targetOf.has(l.sku) || goneSkus.has(l.sku));
+  const withdrawing = new Set(toWithdraw.map((l) => l.sku));
   // Live listings offering more than NB now holds, on a card with a copy that
   // lists by itself: their quantity comes down whatever else holds them back,
   // or that copy would be up twice. A card of ordinary copies only is left to
-  // the revision, as ever.
+  // the revision, as ever. One being withdrawn is not also reduced.
   const splitCards = new Set(fold.targets.flatMap((t) => (t.copy ? [t.cardId] : [])));
   const overstocked = fold.targets.filter((t) => {
-    if (!splitCards.has(t.cardId)) return false;
+    if (!splitCards.has(t.cardId) || withdrawing.has(t.sku)) return false;
     const link = links.get(t.sku);
     return link?.status === "live" && link.offerId !== null && link.pushed !== null && link.pushed.quantity > t.quantity;
   });
@@ -1440,8 +1448,9 @@ async function syncEbayVariant(
   await readPhotos(priced.map((t) => t.photoCopyId as Id<"collectionCopies">));
 
   // NEO-979: each distinct copy's own title, no two the same. A live listing
-  // that is held back this run is still up under its title.
-  const isLive = (t: EbayTarget) => links.get(t.sku)?.status === "live";
+  // that is held back this run is still up under its title; one coming down
+  // (NEO-973) frees it.
+  const isLive = (t: EbayTarget) => links.get(t.sku)?.status === "live" && !withdrawing.has(t.sku);
   const { titles, shared: sharedTitle } = copyListingTitles({
     targets: fold.targets.filter((t) => isLive(t) || priced.includes(t)),
     scope: fold.targets,
@@ -1459,11 +1468,17 @@ async function syncEbayVariant(
     }
     const f = facts.get(t.cardId);
     if (!f) continue; // the card left the catalog under the run
+    if (f.noAutographType) {
+      // NEO-978: signed, and nobody has said on card or sticker. NB never
+      // guesses; a live listing stays as it is until an admin answers.
+      addHold({ cardId: t.cardId, reason: "noAutographType", conditionCode: t.conditionCode });
+      continue;
+    }
     const photos = (photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? [])
       .filter((p) => p.imageBytes <= MAX_COPY_PHOTO_BYTES)
       .sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1));
     if (photos.length === 0) {
-      addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode });
+      addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode, copyId: t.copy?.copyId });
       continue;
     }
     if (f.noLeague && links.get(t.sku)?.status !== "live") {
@@ -1494,7 +1509,7 @@ async function syncEbayVariant(
       // NEO-535: never cut a title to fit (a cut would chop the print run).
       // The card is held back as NB's own hold, `titleTooLong`, never as an
       // eBay refusal; the web says why. It keeps any live listing as it is
-      // (it is still a target).
+      // (NB can still list the target: it has a price and a photo).
       console.log(
         JSON.stringify({
           msg: "ebay_title_over_limit",
@@ -1602,14 +1617,47 @@ async function syncEbayVariant(
     return await fail(r.failure);
   };
 
+  /**
+   * NEO-973: whether NB can list this listing after all: its card read again, its
+   * SKUs handed out as the next run would (the same links, with the copies
+   * claimed above). A photo or price added since the plan leaves it up.
+   */
+  const listableAgain = async (link: LinkOut, cardId: Id<"cardChecklist">): Promise<boolean> => {
+    const now = await ctx.runQuery(internal.listingDrain.withdrawalRecheckInput, {
+      ownerId,
+      setId: input.setId,
+      variantId,
+      cardIds: [cardId],
+    });
+    const again = foldEbayTargets({ copies: now.copies, commonPriceCents: now.commonPriceCents });
+    await readPhotos(again.targets.flatMap((t) => (t.copy && t.photoCopyId ? [t.photoCopyId] : [])));
+    const claimed = new Map(claims.map((c) => [c.linkId, c.copyId]));
+    assignEbaySkus({
+      targets: again.targets,
+      linkOf: (sku) => {
+        const found = links.get(sku);
+        return found ? { ...found, copyId: found.copyId ?? claimed.get(found.linkId) ?? null } : null;
+      },
+      photoKeysOf: (copyId) => (photosByCopy.get(copyId) ?? []).map((p) => p.key),
+      copies: now.copies,
+    });
+    return again.targets.some((t) => t.sku === link.sku && ebayCanList(t));
+  };
+
   let zeroed = 0;
   const withdrawn = new Set<string>();
-  /** Withdraws one listing. `end` stops the run; `refused`: eBay left it up. */
-  const withdraw = async (link: LinkOut): Promise<{ end: VariantResult } | { refused: boolean }> => {
+  /**
+   * Withdraws one listing. `end` stops the run; `stillUp`: eBay left it up, or
+   * NB found it can list it after all. A listing with no target (a count at 0)
+   * is withdrawn at once; one the plan had a target for is read again first.
+   */
+  const withdraw = async (link: LinkOut): Promise<{ end: VariantResult } | { stillUp: boolean }> => {
     if (!(await drainHeld())) {
       await finish({ kind: "error", error: STOPPED_ERROR }, false);
       return { end: { kind: "off" } };
     }
+    const target = targetOf.get(link.sku);
+    if (target && (await listableAgain(link, target.cardId))) return { stillUp: true };
     const r = await withdrawOffer(ctx, session, link.offerId as string);
     if (!r.ok && STOPPING.has(r.failure.kind)) return { end: (await stopOn(r)) as VariantResult };
     // 404: eBay no longer has the offer live (ended or sold out elsewhere).
@@ -1617,7 +1665,7 @@ async function syncEbayVariant(
       problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors) });
       // A gone card has no other way back to this listing: keep its row queued.
       if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-      return { refused: true };
+      return { stillUp: true };
     }
     zeroed += 1;
     withdrawn.add(link.sku);
@@ -1628,13 +1676,37 @@ async function syncEbayVariant(
       status: "ended",
       ...(link.pushed ? { pushed: { ...link.pushed, quantity: 0 } } : {}),
     });
-    return { refused: false };
+    return { stillUp: false };
   };
   // NEO-979: a card listing no copy owns, due to come down where a copy now
-  // lists by itself, comes down before anything is published: the two must
-  // never be up together.
+  // lists by itself, comes down before anything is published: the two must never
+  // be up together. So does a listing offering more than NB holds when what it
+  // offers can go up elsewhere (NEO-973): a claimed one whose copy eBay can
+  // still list, or whose pictures are a listing copy's (an Undo gives the line a
+  // new id), and, on a card with a copy that lists by itself, an unclaimed one
+  // or one offering more than one. Any other comes down last, so a refusal
+  // holds back nothing it doesn't offer.
   const distinctBuckets = new Set(fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${t.conditionCode}`] : [])));
-  const withdrawFirst = toWithdraw.filter((l) => l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`));
+  // What each copy folds into on its own: none when eBay cannot list it.
+  const aloneOf = new Map<string, EbayTarget>(
+    copies.flatMap((c) =>
+      foldEbayTargets({ copies: [c], commonPriceCents: input.commonPriceCents }).targets.map(
+        (t): [string, EbayTarget] => [c.copyId, t],
+      ),
+    ),
+  );
+  const sentKeys = new Set(
+    priced.flatMap((t) => (photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? []).map((p) => p.key)),
+  );
+  const withdrawFirst = toWithdraw.filter((l) => {
+    if (l.copyId === null && distinctBuckets.has(`${l.cardId}|${l.conditionCode}`)) return true;
+    const offered = l.pushed?.quantity ?? 0;
+    if (offered <= (targetOf.get(l.sku)?.quantity ?? 0)) return false;
+    if (l.copyId !== null && (aloneOf.has(l.copyId) || l.images.some((i) => sentKeys.has(i.photoToken)))) {
+      return true;
+    }
+    return splitCards.has(l.cardId) && (l.copyId === null || offered > 1);
+  });
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
 
   // 1. Pictures (only for listings whose item content is being sent). A
@@ -2019,22 +2091,59 @@ async function syncEbayVariant(
     }
     await flushLinks();
   }
+  /**
+   * NEO-973: whether a plan may offer what a stuck listing still does: its
+   * copy's own listing, the shared one that copy folds into now, or one
+   * showing its pictures (an Undo gives the line a new id).
+   */
+  const offersSameCopy = (link: LinkOut, plan: Plan): boolean => {
+    const alone = link.copyId === null ? undefined : aloneOf.get(link.copyId);
+    const { copy, cardId, conditionCode } = plan.target;
+    if (copy !== undefined && copy.copyId === link.copyId) return true;
+    if (copy === undefined && alone !== undefined && alone.copy === undefined) {
+      if (alone.cardId === cardId && alone.conditionCode === conditionCode) return true;
+    }
+    return plan.photos.some((p) => link.images.some((i) => i.photoToken === p.key));
+  };
+  /** Plans that may offer a copy a stuck listing still does: they wait. */
+  const waiting = new Set<Plan>();
+  /** The cards of those listings: read again next run, or the copy would be published unseen. */
+  const stuckCards = new Set<Id<"cardChecklist">>();
   for (const link of withdrawFirst) {
     failingStep = "withdraw";
     const r = await withdraw(link);
     if ("end" in r) return r.end;
-    if (r.refused) {
-      stillOver.add(link.cardId);
+    // Left up, refused or listable after all. A listing of no one copy, or
+    // offering several, holds the card's new listings. Any also holds what may
+    // offer its copy, on whatever card that is now (NEO-973).
+    if (r.stillUp) {
       keepQueued.add(link.cardId);
+      if (link.copyId === null || (link.pushed?.quantity ?? 0) > 1) stillOver.add(link.cardId);
+      const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
+      for (const plan of held) waiting.add(plan);
+      if (held.length > 0) stuckCards.add(link.cardId);
     }
     // Recorded at once: the steps after this one can end the run.
     await flushLinks();
   }
+  // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
+  // (a Sync press) is queued, so the next run publishes it.
+  const queuedCards = new Set(mineCards.values());
+  const unqueued = new Set<Id<"cardChecklist">>([...stuckCards].filter((id) => !queuedCards.has(id)));
   for (const plan of plans) {
-    if (plan.needsPublish && !plan.failed && stillOver.has(plan.target.cardId)) {
+    if (plan.needsPublish && !plan.failed && (stillOver.has(plan.target.cardId) || waiting.has(plan))) {
       plan.failed = true;
       keepQueued.add(plan.target.cardId);
+      if (!queuedCards.has(plan.target.cardId)) unqueued.add(plan.target.cardId);
     }
+  }
+  const toQueue = [...unqueued];
+  for (let i = 0; i < toQueue.length; i += READ_CHUNK) {
+    await ctx.runMutation(internal.listingOutbox.queueOwnerCards, {
+      ownerId,
+      cardIds: toQueue.slice(i, i + READ_CHUNK),
+      platforms: [platform],
+    });
   }
 
   /** A listing's link as this run leaves it: live with its listing id, or a draft. */
@@ -2114,7 +2223,8 @@ async function syncEbayVariant(
   // A listing that failed after its offer existed keeps its link, unchanged.
   await flushLinks();
 
-  // 7. Withdraw live listings whose count went to 0.
+  // 7. Withdraw live listings whose count went to 0, or whose card NB can no
+  //    longer list (NEO-973).
   await step("withdraw", withdrawLast.length > 0);
   for (const link of withdrawLast) {
     const r = await withdraw(link);

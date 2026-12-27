@@ -186,12 +186,30 @@ describe("report", () => {
   test(`keeps at most ${MAX_SYNC_REPORT_CARDS} cards, and heldBack counts them all`, async () => {
     const s = await setup();
     await record(s, {
-      problems: Array.from({ length: MAX_SYNC_REPORT_CARDS + 7 }, () => ({ cardId: s.fx.gooden1, reason: "noLink" as const })),
+      // NEO-973: different words each, so none is a repeat of another.
+      problems: Array.from({ length: MAX_SYNC_REPORT_CARDS + 7 }, (_, i) => ({
+        cardId: s.fx.gooden1,
+        reason: "noLink" as const,
+        detail: `Field ${i}`,
+      })),
     });
     await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
     const [row] = await allReports(s);
     expect(row.detail.cards).toHaveLength(MAX_SYNC_REPORT_CARDS);
     expect(row.detail.heldBack).toBe(MAX_SYNC_REPORT_CARDS + 7);
+  });
+
+  test("NEO-973: a card held twice for one reason is reported as one, as its set row counts it", async () => {
+    const s = await setup();
+    await record(s, {
+      problems: [
+        { cardId: s.fx.gooden1, reason: "noLink" },
+        { cardId: s.fx.gooden1, reason: "noLink" },
+      ],
+    });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const [row] = await allReports(s);
+    expect(row.detail).toEqual({ cards: [{ cardId: s.fx.gooden1, reason: "noLink" }], heldBack: 1 });
   });
 
   test("NEO-720: a sync that didn't finish is reportable, with NB's failure sentence; the cards may be none", async () => {

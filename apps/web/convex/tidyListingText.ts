@@ -8,10 +8,11 @@
  * reader, the generator and the retitle queue.
  */
 
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   captionWordsForStoredCard,
+  generatedTextForms,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -96,6 +97,44 @@ export async function rebuildListingText(
     if (description !== card.listingDescription) patch.listingDescription = description;
   }
   return { titleChanged };
+}
+
+/**
+ * NEO-978 — the title `patch` calls for, on a card whose stored title is still
+ * the builder's own (`generatedTextForms` of the card BEFORE the write). A title
+ * somebody typed is left exactly as it is, and so is one whose facts no longer
+ * all resolve. For a write no operator is looking at card by card (Update
+ * Cards, the autograph repair); the walk's `rebuildListingText` never asks.
+ *
+ * Adds the title and its cut facts to `patch`, nothing else: the caption stays
+ * as it is, and the description is `refreshedListingDescription`'s.
+ */
+export async function refreshGeneratedTitle(
+  ctx: { db: QueryCtx["db"] },
+  before: Card,
+  patch: Partial<Card>,
+  titles: StoredCardReadCache,
+): Promise<{ titleChanged: boolean; handTyped: boolean }> {
+  const was = await listingInputsForStoredCard(ctx, before, titles);
+  if (!generatedTextForms(was.inputs).titles.includes(before.listingTitle)) {
+    return { titleChanged: false, handTyped: true };
+  }
+  const next: Card = { ...before, ...patch } as Card;
+  const { inputs, unresolved } = await listingInputsForStoredCard(ctx, next, titles);
+  if (unresolved.players > 0 || unresolved.teams > 0 || unresolved.cameos > 0 || unresolved.parent) {
+    return { titleChanged: false, handTyped: false };
+  }
+  const built = assessListingTitle(inputs);
+  if (built.title === before.listingTitle) return { titleChanged: false, handTyped: false };
+  const cut = titleCutFields(inputs, built, built.title);
+  patch.listingTitle = built.title;
+  if (cut.listingTitleTruncated !== before.listingTitleTruncated) {
+    patch.listingTitleTruncated = cut.listingTitleTruncated;
+  }
+  if (!sameTitleCutReason(cut.listingTitleCutReason, before.listingTitleCutReason)) {
+    patch.listingTitleCutReason = cut.listingTitleCutReason;
+  }
+  return { titleChanged: true, handTyped: false };
 }
 
 /**

@@ -158,30 +158,35 @@ describe("the gate's lines", () => {
         ),
       },
     ).result.current;
-    expect(run).toMatchObject({ locked: true, needsPrice: true, needsCondition: false });
+    // NEO-975: a run says the price is missing, but is not held on it.
+    expect(run).toMatchObject({ locked: false, needsPrice: true, needsCondition: false });
     expect(intakeGateLine("Unsorted", "1988 Topps Base", run)).toBe(
-      "Price tag first! 1988 Topps Base has no common price yet. Set one and your photos go up.",
+      "Price tag first! 1988 Topps Base has no common price yet. Set one, or price each card as you go.",
     );
   });
 
-  it("intake: a price is asked for in the set's name, a condition alone is not", () => {
+  it("intake: a price is asked for in the set's name with both ways out, a condition alone is not", () => {
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: false })).toBe(
-      "Price tag first! 1988 Topps Base has no common price yet. Set one and your photos go up.",
+      "Price tag first! 1988 Topps Base has no common price yet. Set one, or price each card as you go.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: false, needsCondition: true })).toBe(
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults and your photos go up.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: true })).toBe(
-      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Set a price here and a condition in Defaults and your photos go up.",
+      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults and your photos go up. Set a common price here, or price each card as you go.",
     );
   });
 
   it("intake: a set with no known title is still named, and a run that stopped taking photos talks about saving", () => {
     expect(intakeGateLine("Show box", null, { needsPrice: true, needsCondition: false })).toBe(
-      "Price tag first! This set has no common price yet. Set one and your photos go up.",
+      "Price tag first! This set has no common price yet. Set one, or price each card as you go.",
     );
+    // NEO-975: the price line holds nothing, so it reads the same once photos stop.
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: false }, { collecting: false })).toBe(
-      "Price tag first! 1988 Topps Base has no common price yet. Set one before you save these cards.",
+      "Price tag first! 1988 Topps Base has no common price yet. Set one, or price each card as you go.",
+    );
+    expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: true }, { collecting: false })).toBe(
+      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults before you save these cards. Set a common price here, or price each card as you go.",
     );
     expect(intakeGateLine("Show box", null, { needsPrice: false, needsCondition: true }, { collecting: false })).toBe(
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults before you save these cards.",
@@ -249,8 +254,8 @@ describe("useIntakeRunLock (NEO-452)", () => {
     expect(intakeLock({ ...HELD, variantHasCards: true }, { variantId: null }).setHasNoCards).toBe(false);
   });
 
-  it("a listed box with no price asks for the price once it has a set, and is locked", () => {
-    expect(intakeLock(HELD)).toMatchObject({ loaded: true, ready: false, needsSet: false, needsPrice: true, locked: true, syncing: true });
+  it("NEO-975: a listed box with no price says so once it has a set, and is ready all the same", () => {
+    expect(intakeLock(HELD)).toMatchObject({ loaded: true, ready: true, needsSet: false, needsPrice: true, locked: false, syncing: true });
   });
 
   it("with no set it asks for the set, never the price, and is not locked on a price it can't look up", () => {
@@ -263,26 +268,26 @@ describe("useIntakeRunLock (NEO-452)", () => {
     });
   });
 
-  it("NEO-844: a price of its own (even $0) does not make it ready; the set's common price does", () => {
-    expect(intakeLock(HELD, { ownPriceCents: 0 })).toMatchObject({ ready: false, needsPrice: true, locked: true });
-    expect(intakeLock({ ...HELD, commonPriceCents: 25, variantHasCards: true })).toMatchObject({ ready: true, locked: false });
-    expect(intakeLock({ ...HELD, commonPriceCents: 0 })).toMatchObject({ ready: true, locked: false });
+  it("NEO-975: only the set's common price, $0 included, stops it saying the price is missing", () => {
+    expect(intakeLock(HELD, { ownPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: true, locked: false });
+    expect(intakeLock({ ...HELD, commonPriceCents: 25, variantHasCards: true })).toMatchObject({ ready: true, needsPrice: false });
+    expect(intakeLock({ ...HELD, commonPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: false });
   });
 
-  it("NEO-844: a box that does not list is held for the set's price too, whether or not the collector syncs", () => {
-    expect(intakeLock(BOX_NO_LISTING)).toMatchObject({ ready: false, needsPrice: true, locked: true, syncing: false });
-    expect(intakeLock({ ...BOX_NO_LISTING, syncing: true })).toMatchObject({ ready: false, needsPrice: true, locked: true });
-    expect(intakeLock({ ...BOX_NO_LISTING, commonPriceCents: 25 })).toMatchObject({ ready: true, locked: false });
+  it("NEO-975: a box that does not list says the price is missing too, syncing or not, and holds nothing", () => {
+    expect(intakeLock(BOX_NO_LISTING)).toMatchObject({ ready: true, needsPrice: true, locked: false, syncing: false });
+    expect(intakeLock({ ...BOX_NO_LISTING, syncing: true })).toMatchObject({ ready: true, needsPrice: true, locked: false });
+    expect(intakeLock({ ...BOX_NO_LISTING, commonPriceCents: 25 })).toMatchObject({ ready: true, needsPrice: false });
   });
 
-  it("a missing condition locks it; a graded run needs no condition, but still the price", () => {
+  it("a missing condition locks it, with or without a common price; a graded run needs no condition", () => {
     expect(intakeLock({ ...HELD, commonPriceCents: 25, variantHasCards: true }, { condition: undefined })).toMatchObject({
       ready: false,
       needsCondition: true,
       locked: true,
     });
-    expect(intakeLock(HELD, { graded: true, condition: undefined })).toMatchObject({ ready: false, needsPrice: true, needsCondition: false, locked: true });
-    expect(intakeLock({ ...HELD, commonPriceCents: 25 }, { graded: true, condition: undefined })).toMatchObject({ ready: true, locked: false });
+    expect(intakeLock(HELD, { condition: undefined })).toMatchObject({ ready: false, needsPrice: true, needsCondition: true, locked: true });
+    expect(intakeLock(HELD, { graded: true, condition: undefined })).toMatchObject({ ready: true, needsPrice: true, needsCondition: false, locked: false });
   });
 
   it("a binder is ready with a set, whether or not the collector syncs", () => {

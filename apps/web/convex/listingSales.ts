@@ -38,8 +38,11 @@
  *      A sold copy's photos are KEPT (Jason, 2026-11-01), unlike a manual
  *      delete: a sale that removes a line leaves its `collectionCopyPhotos`
  *      rows (and R2 objects) behind, pointing at a copy that is gone. Every
- *      reader goes through a live copy, so none shows them; the per-user test
- *      reset and the global drain clear them by owner / by table. A cleanup
+ *      reader goes through a live copy but the Pick List, which reads them by
+ *      the sold copy's id; the per-user test
+ *      reset and the global drain clear them by owner / by table. NEO-973: a
+ *      boxed copy of the card left with no photo gets a second row on the same
+ *      files (`copyPhotos.passPhotosOn`). A cleanup
  *      (or a use for them on the sold record, NEO-371) is expected later.
  *
  * eBay (NEO-415) polls the same way per owner with its own read
@@ -145,7 +148,8 @@ import { MYSLABS_PAGE_COUNT, myslabsGradeNumber, myslabsSkuOwnerPart, nbConditio
 import { recordUnreadableOrderDate } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
 import { savedSignInsPassDone } from "./listingSync";
-import { bscEraForYear, isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
+import { isBscRawCondition, nbConditionsFor, type BscEra } from "./lib/bscConditions";
+import { eraOfVariant } from "./lib/eraOfVariant";
 import {
   BSC_LISTED_BOUNDS,
   bscListedText,
@@ -979,27 +983,6 @@ export const recordOrder = internalMutation({
   handler: async (ctx, args) => await recordOrderCore(ctx, args),
 });
 
-/** The BSC era of a card, from NB's own year row above its variant. */
-export async function eraOfVariant(
-  ctx: Pick<QueryCtx, "db">,
-  variantId: Id<"selectorOptions">,
-  cache: Map<string, BscEra | null>,
-): Promise<BscEra | null> {
-  const hit = cache.get(variantId);
-  if (hit !== undefined) return hit;
-  let cursor = await ctx.db.get(variantId);
-  let era: BscEra | null = null;
-  for (let depth = 0; cursor && depth < 16; depth += 1) {
-    if (cursor.level === "year") {
-      era = bscEraForYear(cursor.value);
-      break;
-    }
-    cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
-  }
-  cache.set(variantId, era);
-  return era;
-}
-
 type SaleItemFrom = NonNullable<SaleItem["from"]>[number];
 
 /** Links of one card read to find which copies have a listing of their own. */
@@ -1044,6 +1027,8 @@ async function lowerCopies(
     if (d.by >= row.quantity) {
       // The sold copy's photos are kept on purpose (no `dropPhotos`, unlike
       // a manual delete): see the module comment. A cleanup comes later.
+      // NEO-973: `applyCopyChanges` also passes them on to a boxed copy left
+      // with none.
       await ctx.db.delete(row._id);
       await pocketEmptied(ctx, row.homeId, row.slot);
       changes.push(changeOf(row, counted(row), null));

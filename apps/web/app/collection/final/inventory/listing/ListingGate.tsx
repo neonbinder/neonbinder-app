@@ -61,7 +61,11 @@ export function useListingLock(input: {
 }
 
 export interface IntakeRunLock extends IntakeRunReadiness {
-  /** The listing hold: a price or a condition is missing. A missing set is `needsSet`. */
+  /**
+   * The listing hold: a condition is missing. A missing set is `needsSet`.
+   * NEO-975: a missing common price (`needsPrice`) holds nothing; the screen
+   * only offers it.
+   */
   locked: boolean;
   /** The collector is set up for syncing at all; false while loading. */
   syncing: boolean;
@@ -80,10 +84,11 @@ export interface IntakeRunLock extends IntakeRunReadiness {
  * A set with no cards is never ready, and asks for nothing else: a price wouldn't
  * get those photos anywhere, so the next move is another set.
  *
- * NEO-939: a wide pick (`wide`, above one checklist) has no one common price to
- * ask for, so it starts without one and each save holds the saved card's. A
- * condition is still asked for. As `createIntakeRun` does, a price of 0 stands
- * in for the price.
+ * NEO-975: no run waits on a common price. A single checklist with none says so
+ * (`needsPrice`) for the note that sets it. NEO-939: a wide pick (`wide`, above
+ * one checklist) has no one common price to offer, so it never says one is
+ * missing. A condition is still asked for. As `createIntakeRun` does, a price
+ * of 0 stands in for a wide pick's price.
  */
 export function useIntakeRunLock(input: {
   homeId: ContainerId | null;
@@ -131,7 +136,7 @@ export function useIntakeRunLock(input: {
   });
   return {
     ...readiness,
-    locked: readiness.needsPrice || readiness.needsCondition,
+    locked: readiness.needsCondition,
     syncing: gate.syncing,
     loaded: true,
     setHasNoCards: false,
@@ -202,10 +207,11 @@ export function ChecklistGateText({
 }
 
 /**
- * Why photo intake is held. While the run still takes photos they go up once
- * it's fixed; once it doesn't, the same price is still what its saves need.
- * The price is fixed right beside the note (the common price choices), the
- * condition in Defaults. A marketplace is named only for the condition, as in
+ * Photo intake's note. A missing condition holds it: while the run still takes
+ * photos they go up once it's fixed. NEO-975: a missing common price holds
+ * nothing, so its line gives both ways out, the common price (the choices right
+ * beside the note) or a price on each card. The condition is picked in
+ * Defaults. A marketplace is named only for the condition, as in
  * `checklistGateLine`.
  */
 export function intakeGateLine(
@@ -217,12 +223,19 @@ export function intakeGateLine(
   const then = collecting ? "and your photos go up." : "before you save these cards.";
   const set = setName ?? "This set";
   if (missing.needsPrice && !missing.needsCondition) {
-    return `${lead(missing)} ${set} has no common price yet. Set one ${then}`;
+    return `${lead(missing)} ${set} has no common price yet. Set one, or price each card as you go.`;
   }
   if (missing.needsPrice) {
-    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Set a price here and a condition in Defaults ${then}`;
+    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Pick a condition in Defaults ${then} Set a common price here, or price each card as you go.`;
   }
   return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
+}
+
+/** NEO-975 — the one line for a bulk save's cards with no price and no common price to fall back on. */
+export function unpricedCardsLine(count: number): string {
+  return count === 1
+    ? "1 card needs a price first. Set a common price, or price that card."
+    : `${count} cards need a price first. Set a common price, or price each one.`;
 }
 
 /** The id of the enclosing `ListingGateNote`'s words, or null outside one. */

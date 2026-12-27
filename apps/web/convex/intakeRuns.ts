@@ -25,10 +25,11 @@
  * drain runs (`kickListingIfRunSettled`). A run whose stream the idle sweep
  * closed, or that was left without Done, waits for the 15-minute cron.
  *
- * NEO-844: a run into a box starts with the picked set's common price, and
- * every save from it needs it (`listingGate.ts`); NEO-370: a collector set up
- * for syncing also needs a condition for a listed box. The run's price is the
- * saved copy's own floor, never a stand-in for the common price.
+ * NEO-844, NEO-975: every save into a box needs a price (`listingGate.ts`): the
+ * copy's own (the tile's, else the run's Min price), or the collector's common
+ * price for the card's set. A run starts without either, and no save writes the
+ * common price. NEO-370: a collector set up for syncing also needs a condition
+ * for a listed box, to start a run and on every save.
  *
  * NEO-427: a save puts the pair's scans on the saved line, server side and
  * after the save commits (`intakePhotos.attachIntakePhotos`), on a line of its
@@ -583,16 +584,14 @@ export const createIntakeRun = mutation({
 
     const pick = await resolveRunPick(ctx, args);
 
-    // NEO-844: a run into a box starts with the picked variant's common
-    // price (the run's own price does not stand in), and, when the collector
-    // syncs and the box lists, a condition, as every save from it will need
+    // NEO-975: a run starts without a common price, whatever it picked: there
+    // must be a card on screen to price, and each save holds the saved card's
+    // price (`addOne`). The price of 0 here stands in for that, so only the
+    // condition is asked for: when the collector syncs and the box lists
     // (`listingGate.ts`). A run into a binder is held to neither.
-    // NEO-939: a wide pick names no one checklist, so it starts without a
-    // common price and each save holds the saved card's (`addOne`). The price
-    // of 0 here stands in for that, so only the condition is asked for.
     const defaults = cleanDefaults(args.defaults);
     await new ListingGate(ctx, userId).require(home, {
-      ...(pick.variantId ? { variantId: pick.variantId } : { ownPriceCents: 0 }),
+      ownPriceCents: 0,
       graded: defaults?.grading !== undefined,
       condition: defaults?.condition ?? (await defaultConditionOf(ctx, userId)),
     });
@@ -626,6 +625,8 @@ const runSummaryValidator = v.object({
   homeKind: collectionContainerKindValidator,
   variantId: v.optional(v.id("selectorOptions")),
   variantName: v.optional(v.string()),
+  /** NEO-975 — the checklist's full title ("2024 Topps Chrome Base", `rowTitle`); `variantName` is its own name alone. */
+  variantTitle: v.optional(v.string()),
   variantPinned: v.optional(v.boolean()),
   /** NEO-939 — a wide run's pick; absent on a single-checklist run. */
   scope: v.optional(intakeScopeValidator),
@@ -638,11 +639,12 @@ const runSummaryValidator = v.object({
   lastActivityAt: v.number(),
 });
 
-async function summarize(ctx: QueryCtx, run: Doc<"intakeRuns">) {
+/** `reader` is shared across a list, so runs in one set read its rows once. */
+async function summarize(ctx: QueryCtx, reader: CatalogReader, run: Doc<"intakeRuns">) {
   const home = await ctx.db.get(run.homeId);
-  const variant = run.variantId ? await ctx.db.get(run.variantId) : null;
   if (!home) return null;
-  const reader = new CatalogReader(ctx);
+  const variant = run.variantId ? await reader.row(run.variantId) : null;
+  const variantTitle = run.variantId ? await rowTitle(reader, run.variantId) : undefined;
   const pickTitle = run.scope ? await scopeTitle(ctx, reader, run.scope) : undefined;
   return {
     ...(run.scope ? { scope: run.scope } : {}),
@@ -655,6 +657,7 @@ async function summarize(ctx: QueryCtx, run: Doc<"intakeRuns">) {
     homeKind: home.kind,
     variantId: run.variantId,
     variantName: variant?.value,
+    ...(variantTitle !== undefined ? { variantTitle } : {}),
     variantPinned: run.variantPinned,
     defaults: run.defaults,
     createdAt: run.createdAt,
@@ -670,7 +673,7 @@ export const getIntakeRun = query({
     const userId = await getCurrentUserId(ctx);
     if (!userId) return null;
     const run = await ownedRun(ctx, args.runId, userId);
-    return run ? await summarize(ctx, run) : null;
+    return run ? await summarize(ctx, new CatalogReader(ctx), run) : null;
   },
 });
 
@@ -686,9 +689,10 @@ export const listMyIntakeRuns = query({
       .withIndex("by_user_and_activity", (q) => q.eq("userId", userId))
       .order("desc")
       .take(MAX_RECENT_RUNS);
+    const reader = new CatalogReader(ctx);
     const out = [];
     for (const run of runs) {
-      const s = await summarize(ctx, run);
+      const s = await summarize(ctx, reader, run);
       if (s) out.push(s);
     }
     return out;
@@ -1419,24 +1423,27 @@ async function requireRunRow(
  * answered first ("second copy" saves; "same card" sets it aside), so a
  * jammed feeder never counts one card twice.
  *
- * NEO-844: into a box, a card whose set has no common price is refused with
- * `COMMON_PRICE_NEEDED` (`listingGate.ts`, through `addOne`), before anything is
- * written; the run's Min price or a tile's own price does not stand in. This
- * is the one save door: Yes, Enter, y, "Save this card" and "Save N matched"
- * all come here, one card per call.
+ * NEO-844, NEO-975: into a box, a copy goes in with a price of its own (the one
+ * passed, the tile's, or the run's Min price; zero is a price) or the common
+ * price for its set. With neither it is refused with `COMMON_PRICE_NEEDED`
+ * (`listingGate.ts`, through `addOne`), before anything is written. No save
+ * writes the common price. This is the one save door: Enter, y, "Save", "Save
+ * this card" and "Save N matched" all come here, one card per call.
  *
  * NEO-925 — `homeId` files the card in another of the caller's binders (a
  * "Fits" tap on a smart binder) instead of the run's home: never a box, the
  * Want List or Up for Trade. A binder holds no cards for sale, so no price
- * goes on the copy (no tile price, no run Min price) and the common-price
- * gate never applies. NEO-931: the same holds for the run's own binder: only a
- * save into a box carries a price, whatever the run's defaults or `details` say. The row remembers where the card went
+ * goes on that copy (no tile price, no run Min price) and the common-price
+ * gate never applies to it. NEO-931: the same holds for the run's own binder:
+ * only a save into a box carries a price, whatever the run's defaults or
+ * `details` say. The row remembers where the card went
  * (`savedHomeId`). The same `homeId` as the run's home is a plain save.
  *
  * NEO-974 — a "Fits" tap takes one copy only. With more than one to save, one
  * goes in that binder and the rest go in the run's home, as a plain save of
- * that many would put them (its own line, the run's defaults, the tile's and
- * the run's price and the common-price gate when it is a box). The binder's
+ * that many would put them (its own line, the run's defaults, and when it is a
+ * box NEO-975's rule above: the price passed, the tile's or the run's Min
+ * price, else the common price). The binder's
  * copy settings don't change this. Both happen or neither: a refused box part
  * throws, so nothing is written. `savedCopyId` is the binder's line and the
  * `savedRest` fields the run home's; the pair's scans go on both.
@@ -1548,13 +1555,15 @@ export const saveIntakeMatch = mutation({
         homeId,
       };
     };
-    // NEO-844: the run's price goes on the copy (NEO-378's `minPriceCents`),
-    // but it no longer stands in for the common price (it superseded NEO-481's
-    // allowance, which let a card in with a price of its own): `addOne` refuses
-    // a save into a box with no common price for the card's variant, and the
-    // throw undoes anything this save wrote before it (`listingGate.ts`).
+    // NEO-975: the copy's price (NEO-378's `minPriceCents`, the run's Min price
+    // included) gets it into a box by itself. With none, `addOne` refuses a save
+    // into a box with no common price for the card's variant, and the throw
+    // undoes anything this save wrote before it (`listingGate.ts`).
     const addLine = (homeId: Id<"collectionContainers">, copies: number) =>
-      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, { keepsOwnLine: true });
+      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, {
+        keepsOwnLine: true,
+        ownPriceStands: true,
+      });
     // NEO-974: a cert is one of a kind, and a split would hand it to two lines
     // that each pass on their own. The whole count is checked first, as one
     // line of it would be.

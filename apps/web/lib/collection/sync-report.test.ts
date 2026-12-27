@@ -18,6 +18,7 @@ import {
   isReportableSyncReason,
   isRetiredHold,
   liveHoldsOf,
+  oncePerCard,
   QUEUE_SET_LINE_FROM,
   reportableProblems,
   storedProblems,
@@ -29,7 +30,7 @@ const ALL_REASONS = listingProblemReasonValidator.members.map((m) => m.value);
 describe("isReportableSyncReason", () => {
   test("exactly the reasons only the admin team can fix", () => {
     expect(ALL_REASONS.filter(isReportableSyncReason).sort()).toEqual(
-      ["missingAspect", "noLeague", "noLink", "notOnSheet", "numberMismatch", "rejected", "sharedLink", "titleTooLong"].sort(),
+      ["missingAspect", "noAutographType", "noLeague", "noLink", "notOnSheet", "numberMismatch", "rejected", "sharedLink", "titleTooLong"].sort(),
     );
   });
 
@@ -97,12 +98,29 @@ describe("reportableProblems", () => {
       { cardId: "a", reason: "noPrice" },
       { reason: "noLink" },
       { cardId: "b", reason: "sharedLink", detail: "dropped" },
-      ...Array.from({ length: MAX_SYNC_REPORT_CARDS + 1 }, () => ({ cardId: "c", reason: "notOnSheet" })),
+      ...Array.from({ length: MAX_SYNC_REPORT_CARDS + 1 }, (_, i) => ({ cardId: `c${i}`, reason: "notOnSheet" })),
     ];
     const out = reportableProblems(problems);
     expect(out.heldBack).toBe(MAX_SYNC_REPORT_CARDS + 2);
     expect(out.cards).toHaveLength(MAX_SYNC_REPORT_CARDS);
     expect(out.cards[0]).toEqual({ cardId: "b", reason: "sharedLink" });
+  });
+
+  test("NEO-973: a card held twice for one reason in the same words is one held-back card", () => {
+    const out = reportableProblems([
+      { cardId: "a", reason: "noLink" },
+      { cardId: "a", reason: "noLink" },
+      { cardId: "a", reason: "rejected", detail: "Too blurry" },
+      { cardId: "a", reason: "rejected", detail: "Too small" },
+    ]);
+    expect(out).toEqual({
+      cards: [
+        { cardId: "a", reason: "noLink" },
+        { cardId: "a", reason: "rejected", detail: "Too blurry" },
+        { cardId: "a", reason: "rejected", detail: "Too small" },
+      ],
+      heldBack: 3,
+    });
   });
 
   test("NEO-569: a noLeague card is copied, with no detail", () => {
@@ -336,5 +354,28 @@ describe("priceTooHigh is retired on every platform (NEO-809)", () => {
 
   test("the BSC sentence for it no longer names a dollar cap", () => {
     expect(heldBackSentence({ reason: "priceTooHigh" }, "bsc")).toBe("Priced over the most BuySportsCards takes.");
+  });
+});
+
+describe("oncePerCard (NEO-973)", () => {
+  const held = (cardId: string | undefined, reason: string, detail?: string) => ({
+    ...(cardId === undefined ? {} : { cardId }),
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+  });
+
+  it("keeps one hold per card, reason and words, and takes the repeats off the total", () => {
+    const stored = [held("a", "noPhoto"), held("a", "noPhoto"), held("a", "noPrice"), held("b", "noPhoto"), held("a", "noPhoto")];
+    expect(oncePerCard(stored, 5)).toEqual({
+      problems: [held("a", "noPhoto"), held("a", "noPrice"), held("b", "noPhoto")],
+      total: 3,
+    });
+    // A list cut at the store cap keeps the rest of its total.
+    expect(oncePerCard(stored, 305).total).toBe(303);
+  });
+
+  it("keeps holds that say different things, and every hold that names no card", () => {
+    const stored = [held("a", "rejected", "Too blurry"), held("a", "rejected", "Too small"), held(undefined, "noLink"), held(undefined, "noLink")];
+    expect(oncePerCard(stored, 4)).toEqual({ problems: stored, total: 4 });
   });
 });

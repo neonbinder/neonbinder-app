@@ -86,6 +86,31 @@ describe("listingReadiness: a catalog card going into a box needs the common pri
     }
   });
 
+  test("NEO-975: with ownPriceStands (photo intake's save) the copy's own price is enough, zero included", () => {
+    for (const ownPriceCents of [0, 10, 500]) {
+      expect(listingReadiness({ ...box, ownPriceStands: true, ownPriceCents })).toEqual({
+        ready: true,
+        needsPrice: false,
+        needsCondition: false,
+      });
+    }
+  });
+
+  test("NEO-975: with ownPriceStands and no price of its own, the common price is still needed", () => {
+    for (const ownPriceCents of [undefined, null]) {
+      expect(listingReadiness({ ...box, ownPriceStands: true, ownPriceCents }).needsPrice).toBe(true);
+      expect(listingReadiness({ ...box, ownPriceStands: true, ownPriceCents, commonPriceCents: 25 }).ready).toBe(true);
+    }
+  });
+
+  test("NEO-975: a price of its own never answers for the condition", () => {
+    expect(listingReadiness({ ...box, applies: true, ownPriceStands: true, ownPriceCents: 50 })).toEqual({
+      ready: false,
+      needsPrice: false,
+      needsCondition: true,
+    });
+  });
+
   test("the common price is the price, and zero counts", () => {
     expect(listingReadiness({ ...box, commonPriceCents: 25 }).ready).toBe(true);
     expect(listingReadiness({ ...box, commonPriceCents: 0 }).ready).toBe(true);
@@ -191,24 +216,32 @@ describe("intakeRunReadiness (NEO-452)", () => {
     ];
     for (const input of cases) {
       const { hasVariant: _hasVariant, ...listing } = input;
-      expect(intakeRunReadiness(input)).toEqual({ ...listingReadiness(listing), needsSet: false });
+      const { needsPrice, needsCondition } = listingReadiness(listing);
+      expect(intakeRunReadiness(input)).toEqual({ ready: !needsCondition, needsSet: false, needsPrice, needsCondition });
     }
   });
 
-  test("a set with no price on a listed box needs a price, so the screen can warn once a set is picked", () => {
-    expect(intakeRunReadiness(base)).toEqual({ ready: false, needsSet: false, needsPrice: true, needsCondition: false });
+  test("NEO-975: a set with no price holds nothing, and says it is missing once a set is picked", () => {
+    expect(intakeRunReadiness(base)).toEqual({ ready: true, needsSet: false, needsPrice: true, needsCondition: false });
   });
 
   test("a zero price of its own is a price", () => {
     expect(intakeRunReadiness({ ...base, ownPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: false });
   });
 
-  test("NEO-844: into a box the common price is needed, syncing or not, and the run's own price does not stand in", () => {
+  test("NEO-844, NEO-975: into a box a missing common price is said, syncing or not, and holds no run", () => {
     const box = { ...base, applies: false, commonPriceRequired: true } as const;
-    expect(intakeRunReadiness(box)).toEqual({ ready: false, needsSet: false, needsPrice: true, needsCondition: false });
-    expect(intakeRunReadiness({ ...box, ownPriceCents: 150 })).toMatchObject({ ready: false, needsPrice: true });
+    expect(intakeRunReadiness(box)).toEqual({ ready: true, needsSet: false, needsPrice: true, needsCondition: false });
+    // The run's own price does not set the common price, so it stays said.
+    expect(intakeRunReadiness({ ...box, ownPriceCents: 150 })).toMatchObject({ ready: true, needsPrice: true });
     expect(intakeRunReadiness({ ...box, commonPriceCents: 0 })).toMatchObject({ ready: true, needsPrice: false });
     // No set yet: still the set first, never a price.
     expect(intakeRunReadiness({ ...box, hasVariant: false })).toMatchObject({ needsSet: true, needsPrice: false });
+  });
+
+  test("NEO-975: a condition still holds the run, with or without a common price", () => {
+    const box = { ...base, commonPriceRequired: true, condition: undefined } as const;
+    expect(intakeRunReadiness(box)).toEqual({ ready: false, needsSet: false, needsPrice: true, needsCondition: true });
+    expect(intakeRunReadiness({ ...box, commonPriceCents: 25 })).toMatchObject({ ready: false, needsCondition: true });
   });
 });

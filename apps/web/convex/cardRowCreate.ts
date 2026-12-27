@@ -50,6 +50,7 @@ import {
   bornCardPrintRun,
   stripCardTraitFeatures,
 } from "./features/deriveCardFeatures";
+import { autographChipMissing, isAutographFormat, withAutographChip } from "./lib/autographRule";
 import { generateSku } from "./sku";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
 import { syncCardTeamLinks } from "./cardTeamLinks";
@@ -407,6 +408,12 @@ export function buildCardRowForInsert(
     attributes: bornAttributes.length > 0 ? bornAttributes : card.attributes,
   };
   const mergedFeatures = stripCardTraitFeatures(mergeCardFeatures(born, set));
+  // NEO-978 — a card born with a known autograph type (its row's Autographed, a
+  // parallel's, its source card's) is signed: AU goes on with it, before the
+  // title below reads the chips.
+  if (autographChipMissing({ attributes: born.attributes, features: mergedFeatures })) {
+    born.attributes = withAutographChip(born.attributes, mergedFeatures.autographed);
+  }
   // NEO-345 — the leaf's autograph format is applied (and stripped from the
   // card) inside `mergeCardFeatures`, so the pre-save title preview and this
   // insert read one answer.
@@ -788,7 +795,10 @@ export async function insertCardRow(
  *      the parallel's own snapshot already speaks for the set level;
  *   3. except on PARALLEL facts, where the parallel's snapshot wins: the keys
  *      in `PARALLEL_FACT_KEYS`, and any key the parallel's snapshot sets to a
- *      different value than the insert's (an operator's parallel-level edit).
+ *      different value than the insert's (an operator's parallel-level edit);
+ *   4. NEO-978 — a source card's known autograph type (On Card, Sticker/Label)
+ *      is never replaced by "None" or left off: the copy is the same signed
+ *      card. A parallel that names a type of its own still wins.
  *
  * Pure, and NB data only: both snapshots and the card's features are NB rows.
  */
@@ -814,6 +824,10 @@ export function copyFeaturesForParallel(args: {
     if (value === insertSnapshot[key]) continue; // inherited, not a card fact
     if (parallelOwns(key)) continue;
     out[key] = value;
+  }
+  const sourceType = args.insertCardFeatures?.autographed;
+  if (isAutographFormat(sourceType) && !isAutographFormat(out.autographed)) {
+    out.autographed = sourceType;
   }
   return out;
 }

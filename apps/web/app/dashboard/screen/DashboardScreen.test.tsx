@@ -674,6 +674,26 @@ describe("the sync status (review round 4)", () => {
     expect(within(sync).queryByRole("link", { name: /more cards? on Sync status/ })).toBeNull();
   });
 
+  it("NEO-973: one card held for two reasons is two tiles with keys of their own, the second read on Show all too", async () => {
+    const errors = vi.spyOn(console, "error");
+    const data = getDashboard();
+    const base = data.syncStatus!.problems[0];
+    const card = base.cards[0].card;
+    const noPhoto = { card, code: "noPhoto" as const, reason: "eBay listings need a photo." };
+    const noPrice = { card, code: "noPrice" as const, reason: "No price yet." };
+    const noLeague = { cardId: String(card.id), title: card.title, code: "noLeague" as const, reason: "No league yet." };
+    const loadAll = vi.fn(async () => [noLeague]);
+    const set = { ...base, heldBack: 3, cards: [noPhoto, noPrice], loadAll };
+    draw({ ...data, syncStatus: { pending: [], problems: [set], more: false } });
+    const sync = screen.getByRole("region", { name: "Sync status" });
+    const article = () => within(sync).getByRole("article", { name: `${set.setLabel} on eBay` });
+    expect(within(article()).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(within(sync).getByRole("button", { name: `Show all 3 held back in ${set.setLabel} on eBay` }));
+    await waitFor(() => expect(within(article()).getAllByRole("listitem")).toHaveLength(3));
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes("same key"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("sets needing a look come before the cards waiting for the next sync", () => {
     draw(getDashboard());
     const sync = screen.getByRole("region", { name: "Sync status" });

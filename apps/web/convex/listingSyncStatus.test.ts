@@ -420,7 +420,7 @@ describe("syncStatus", () => {
           platform: "bsc",
           status: "idle",
           lastRunAt: i,
-          problems: Array.from({ length: 8 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+          problems: Array.from({ length: 8 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
           problemsTotal: 12,
           conditionsPushed: [],
           lastUpdated: 1,
@@ -595,7 +595,7 @@ describe("errors (NEO-759)", () => {
           status: "idle",
           lastRunAt: 100 - i,
           problems: [
-            ...Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+            ...Array.from({ length: 5 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
             { cardId: s.fx.strawberry2, reason: "rejected" as const },
           ],
           conditionsPushed: [],
@@ -624,7 +624,7 @@ describe("errors (NEO-759)", () => {
         platform: "bsc",
         status: "idle",
         lastRunAt: 1,
-        problems: Array.from({ length: 5 }, () => ({ cardId: s.fx.gooden1, reason: "rejected" as const })),
+        problems: Array.from({ length: 5 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "rejected" as const, detail: `refused ${n}` })),
         conditionsPushed: [],
         lastUpdated: 1,
       });
@@ -643,7 +643,12 @@ describe("syncSetProblems", () => {
     const s = await setup();
     await record(s, s.fx.baseId, {
       problems: [
-        ...Array.from({ length: 7 }, () => ({ cardId: s.fx.strawberry2, platformCardId: "bsc-secret", reason: "noPrice" as const })),
+        ...Array.from({ length: 7 }, (_, i) => ({
+          cardId: s.fx.strawberry2,
+          platformCardId: "bsc-secret",
+          reason: "missingAspect" as const,
+          detail: `Field ${i}`,
+        })),
         { reason: "sharedLink" as const, detail: "Two cards" },
       ],
       problemsTotal: 9,
@@ -651,10 +656,79 @@ describe("syncSetProblems", () => {
     const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "bsc" });
     expect(got.problemsTotal).toBe(9);
     expect(got.problems).toHaveLength(8);
-    expect(got.problems[0]).toEqual({ cardId: s.fx.strawberry2, cardNo: "2", cardLabel: "Darryl Strawberry", reason: "noPrice" });
+    expect(got.problems[0]).toEqual({
+      cardId: s.fx.strawberry2,
+      cardNo: "2",
+      cardLabel: "Darryl Strawberry",
+      reason: "missingAspect",
+      detail: "Field 0",
+    });
     expect(got.problems[7]).toEqual({ reason: "sharedLink", detail: "Two cards" });
     expect(JSON.stringify(got)).not.toContain("bsc-secret");
   });
+
+  test("NEO-973: a card held twice for one reason in the same words is listed and counted once", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "ebay",
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPhoto" as const },
+        { cardId: s.fx.strawberry2, reason: "noPhoto" as const },
+        { cardId: s.fx.strawberry2, reason: "noPrice" as const },
+      ],
+      problemsTotal: 3,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "ebay" });
+    expect(got.problems.map((p) => p.reason)).toEqual(["noPhoto", "noPrice"]);
+    expect(got.problemsTotal).toBe(2);
+  });
+
+  test("NEO-973: the set row counts a card held twice once, as Show all does", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    const s = await setup();
+    const twice = <R extends "rejected" | "mayBeListed">(reason: R) => [
+      { cardId: s.fx.strawberry2, reason },
+      { cardId: s.fx.strawberry2, reason },
+    ];
+    await record(s, s.fx.baseId, {
+      platform: "myslabs",
+      problems: [...twice("rejected"), ...twice("mayBeListed")],
+      problemsTotal: 4,
+    });
+    const status = await s.me.query(api.listingSync.syncStatus, {});
+    const set = status.platforms.find((p) => p.platform === "myslabs")!.sets[0];
+    const all = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "myslabs" });
+    expect(set.problemsTotal).toBe(all.problemsTotal);
+    expect(set.problems.map((p) => p.reason)).toEqual(all.problems.map((p) => p.reason));
+    expect(set.errors.map((p) => p.reason)).toEqual(["rejected"]);
+    expect(set.errorsTotal).toBe(1);
+    expect(set.held.map((p) => p.reason)).toEqual(["mayBeListed"]);
+    expect(set.heldBack).toBe(1);
+  });
+
+  test.each(["in the catalog", "deleted from it"] as const)(
+    "NEO-973: a card held twice, %s, is counted once on the set row and in every Show all",
+    async (where) => {
+      const s = await setup();
+      await record(s, s.fx.baseId, {
+        problems: [
+          { cardId: s.fx.strawberry2, reason: "noLink" as const },
+          { cardId: s.fx.strawberry2, reason: "noLink" as const },
+        ],
+        problemsTotal: 2,
+      });
+      if (where === "deleted from it") await s.t.run((ctx) => ctx.db.delete(s.fx.strawberry2));
+      const args = { variantId: s.fx.baseId, platform: "bsc" as const };
+      const set = (await bsc(s)).sets[0];
+      const mine = await s.me.query(api.listingSync.syncSetProblems, args);
+      const admins = await s.admin.query(api.listingSync.adminSyncSetProblems, { ownerId: ME.subject, ...args });
+      expect(set.problemsTotal).toBe(1);
+      expect(mine.problemsTotal).toBe(1);
+      expect(admins.problemsTotal).toBe(1);
+      expect(mine.problems).toEqual(set.problems);
+      expect(admins.problems).toEqual(set.problems);
+    },
+  );
 
   test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {
     const s = await setup();
@@ -831,7 +905,7 @@ describe("admin Sync status", () => {
           platform: "bsc",
           status: "idle",
           lastRunAt: i,
-          problems: Array.from({ length: 4 }, () => ({ cardId: s.fx.gooden1, reason: "noPrice" as const })),
+          problems: Array.from({ length: 4 }, (_, n) => ({ cardId: s.fx.gooden1, reason: "noPrice" as const, detail: `hold ${n}` })),
           conditionsPushed: [],
           lastUpdated: 1,
         });

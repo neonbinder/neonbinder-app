@@ -383,6 +383,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   the fake until the pass's reset, and a spec that connects ends disconnected
   through the product. MySlabs reports no shipped state, so a paid
   sale stays on the account (pull its Pick List line).
+- `support/myslabs-credentials.ts` (NEO-973): Profile -> Credentials -> MySlabs for the
+  listing specs: `myslabsCredentials(page)` (the panel's controls), `saveMyslabsSettings`
+  (no take-down warning expected), `disconnectMyslabs`, and the words the panel says.
 - `support/credentials.ts` eBay half: `expectEbayHookedUp`, `saveEbayConnection` (the
   seed hop), `removeEbayConnection`, `EBAY_TEST_MODE_LINE`, and
   `connectEbayAndFinishSetup` (NEO-555: the main seller connected with listing on and

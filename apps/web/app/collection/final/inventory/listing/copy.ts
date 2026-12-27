@@ -185,6 +185,8 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     // whose fix it is, like the other crew reasons, and never sends the
     // collector to a set builder they can't open.
     titleTooLong: `Its title is ${titleCapWords(platform)}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+    // NEO-978: NB's own hold on a signed card with no type; the crew's fix, like the title.
+    noAutographType: "We don't know yet if this is an on-card auto or a sticker auto, so it's held back. Once we set it on our end, it goes up on the next sync.",
     // NEO-979: NB's own hold on a copy that would list under another copy's title.
     sharedTitle: "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.",
     // NEO-749: NB's own hold on a graded copy whose grading company the platform doesn't take.
@@ -214,6 +216,7 @@ export function problemCopyReadOnly(platform: ListingPlatform): Record<ListingPr
     noLeague: `No league on this card yet, and ${name} listings need one. Pick it in the card's panel.`,
     setupIncomplete: `The collector's ${name} setup isn't finished.`,
     titleTooLong: `Its title is ${titleCapWords(platform)}, so it's held back until it's shortened in the set builder.`,
+    noAutographType: "No autograph type on this card yet, so it's held back. Pick on card or sticker in the card's panel.",
     mayBeListed: `We may have already listed this card on ${name}, but never heard back, so it's held back.`,
     sharedTitle: "Another copy of this card already lists under this title, so this one is held back.",
   };

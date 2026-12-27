@@ -35,7 +35,14 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
-import { QUEUE_SET_LINE_FROM, isReportableSyncReason, isTabHeldSyncReason, liveHoldsOf, tabHeldBackOf } from "../lib/collection/sync-report";
+import {
+  QUEUE_SET_LINE_FROM,
+  isReportableSyncReason,
+  isTabHeldSyncReason,
+  liveHoldsOf,
+  oncePerCard,
+  tabHeldBackOf,
+} from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1260,9 +1267,14 @@ async function platformStatus(
   // NEO-803: a record stored by an older run may hold a retired hold; the row and its header read
   // the live ones, the same as "Show all" (`setProblemsOf`).
   const liveOf = new Map<Id<"marketplaceListingSyncs">, ReturnType<typeof liveHoldsOf<Doc<"marketplaceListingSyncs">["problems"][number]>>>();
-  for (const r of records) liveOf.set(r._id, liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length));
+  // NEO-973: one per held-back card, as "Show all" (`setProblemsOf`) lists them.
   for (const r of records) {
-    const reportable = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const live = liveHoldsOf(platform, r.problems, r.problemsTotal ?? r.problems.length);
+    liveOf.set(r._id, oncePerCard(live.problems, live.total));
+  }
+  for (const r of records) {
+    const kept = r.problems.filter((p) => isReportableSyncReason(p.reason));
+    const reportable = oncePerCard(kept, kept.length).problems;
     const errors: SyncProblem[] = [];
     for (const p of reportable.slice(0, caps.errorsPerSet)) {
       const shown = await publicProblem(labels, p, budget);
@@ -1404,8 +1416,11 @@ async function setProblemsOf(
   const problems: SyncProblem[] = [];
   // NEO-803: a MySlabs `noPrice` stored by an older run is not listed, nor counted.
   const live = liveHoldsOf(platform, record.problems, record.problemsTotal ?? record.problems.length);
-  for (const p of live.problems.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
-  return { problems, problemsTotal: live.total };
+  // NEO-973: one per held-back card, as the set row and `dashboard.syncAlerts` count them. On the
+  // stored problems: `publicProblem` leaves a card deleted from the catalog with no id to tell it by.
+  const once = oncePerCard(live.problems, live.total);
+  for (const p of once.problems.slice(0, MAX_STORED_PROBLEMS)) problems.push(await publicProblem(labels, p, budget));
+  return { problems, problemsTotal: once.total };
 }
 
 const setProblemsValidator = v.object({ problems: v.array(syncProblemValidator), problemsTotal: v.number() });
