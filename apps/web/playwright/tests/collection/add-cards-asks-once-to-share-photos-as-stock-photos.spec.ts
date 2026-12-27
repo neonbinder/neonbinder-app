@@ -1,5 +1,5 @@
-// NEO-976 (R1): the first card a collector saves from a scan asks, once, whether their card
-// photos may become stock photos; "Yes, share them" makes the saved scans the cards' stock
+// NEO-976 (R1): the first card a collector saves from a scan asks whether their card photos may
+// become stock photos. A click outside answers nothing, so it asks again; "Yes, share them" makes the saved scans the cards' stock
 // photos, and Settings turns sharing off again.
 //
 // The account is put back to "never asked" first (/testing/clear-stock-photo-consent): the
@@ -14,8 +14,8 @@
 // leaves those photos up.
 //
 // Not here: approving and rejecting them, and Change version
-// (admin/admin-shared-photos-review-and-change-version); "No thanks", Escape and a click
-// outside, which each record a no (ScanStockPhotoAsk.test.tsx); that a "no" makes no stock
+// (admin/admin-shared-photos-review-and-change-version); "No thanks", which records a no,
+// and Escape, which answers nothing (ScanStockPhotoAsk.test.tsx); that a "no" makes no stock
 // photo (convex/stockPhotoOffers.test.ts).
 //
 // NO MODEL IS CALLED for the card check: its reads are recorded (support/wide-pick.ts).
@@ -108,14 +108,21 @@ test(
       await expect(ask).toContainText("Once a photo is up, it stays up, even if you sell the card or turn this off.");
       await expect(ask.getByRole("button", { name: "No thanks", exact: true })).toBeVisible();
       await expectAccessible(page, { within: ask, label: "Add cards, the question about sharing card photos" });
-      await ask.getByRole("button", { name: "Yes, share them", exact: true }).click();
-      sharing = true;
+
+      // --- A click outside answers nothing: gone for now, and asked again when the run is opened anew ----
+      await page.mouse.click(5, 5);
       await expect(ask).toHaveCount(0);
       await expect(saved).toHaveAccessibleName("Saved, 1");
       // The keyboard is back on the next card.
       await expect(tile(label(ben)).getByRole("textbox", { name: "Count", exact: true })).toBeFocused();
+      await page.reload();
+      await expect(ask).toBeVisible({ timeout: LAUNCH_GATE });
+      await ask.getByRole("button", { name: "Yes, share them", exact: true }).click();
+      sharing = true;
+      await expect(ask).toHaveCount(0);
+      await expect(saved).toHaveAccessibleName("Saved, 1");
 
-      // --- Asked once: the second save says nothing ---------------------------------------------------
+      // --- Answered: the second save says nothing ---------------------------------------------------
       await tile(label(ben)).getByRole("button", { name: `Save ${label(ben)}`, exact: true }).click();
       copiesLeft.add(ben);
       await expect(saved).toHaveAccessibleName("Saved, 2");

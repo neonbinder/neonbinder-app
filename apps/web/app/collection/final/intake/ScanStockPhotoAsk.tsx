@@ -11,6 +11,12 @@ import { QTY_ATTR } from "./ui";
 export const ASK_LOOK_MS = 250;
 
 /**
+ * Runs whose question was closed without an answer, so coming back to one from
+ * another tab doesn't ask again. Only while this page is loaded: nothing saved.
+ */
+const dismissedRuns = new Set<Id<"intakeRuns">>();
+
+/**
  * Whether the question has to wait (any key pressed also starts the quiet wait
  * again): a dialog is up (the card drawer, the photo
  * viewer, a confirm), or the collector is typing. A save parks focus in the
@@ -25,11 +31,12 @@ function busy(typedIn: Element | null): boolean {
 }
 
 /**
- * NEO-976: the one-time question after a run's first save, whether the
+ * NEO-976: the question after a run's first save, whether the
  * collector's card photos may become stock photos. The server says when to ask
  * (`stockPhotoConsent.askForRun`); the save is already done and nothing waits
- * on the answer. "Yes" offers the run's saved cards too. "No thanks", Escape
- * and a click outside all record no.
+ * on the answer. "Yes" offers the run's saved cards too. Escape and a
+ * click outside answer nothing (Jason, 2026-12-27): the question goes for this
+ * run and comes back on a later one, until a button answers it.
  *
  * Focus opens on the title, so an Enter meant for the next card answers
  * nothing, and goes back to where it was on close (`Overlay`).
@@ -45,7 +52,7 @@ export default function ScanStockPhotoAsk({
   const ask = useQuery(api.stockPhotoConsent.askForRun, { runId });
   const save = useMutation(api.stockPhotoConsent.set);
   const [open, setOpen] = useState(false);
-  const [answered, setAnswered] = useState(false);
+  const [done, setDone] = useState(() => dismissedRuns.has(runId));
   const headingId = useId();
   const bodyId = useId();
 
@@ -66,7 +73,7 @@ export default function ScanStockPhotoAsk({
     };
   }, []);
 
-  const due = ask === true && !answered;
+  const due = ask === true && !done;
   // Two looks, so a closing drawer has handed focus back before this takes it.
   useEffect(() => {
     if (!due || open) return;
@@ -77,7 +84,7 @@ export default function ScanStockPhotoAsk({
       clearBefore = clear;
     };
     let timer = setInterval(look, ASK_LOOK_MS);
-    // Tabbing or arrowing on: the question must not land under the next key, where Escape answers no.
+    // Tabbing or arrowing on: the question must not land under the next key.
     const restart = () => {
       clearInterval(timer);
       clearBefore = false;
@@ -93,12 +100,17 @@ export default function ScanStockPhotoAsk({
   if (!due || !open) return null;
 
   const answer = (allowed: boolean) => {
-    setAnswered(true);
+    setDone(true);
     void save(allowed ? { allowed, runId } : { allowed }).catch(onError);
   };
 
+  const dismiss = () => {
+    dismissedRuns.add(runId);
+    setDone(true);
+  };
+
   return (
-    <Overlay labelledBy={headingId} onClose={() => answer(false)} variant="modal">
+    <Overlay labelledBy={headingId} onClose={dismiss} variant="modal">
       {/* gap, not space-y: `m-0` on the heading and lines would cancel its margins. */}
       <div className="flex flex-col gap-4">
         <h2

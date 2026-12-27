@@ -1,7 +1,7 @@
 /**
  * NEO-976 — whether a collector lets NB turn their card photos into stock
- * photos (`userProfiles.stockPhotoConsent`): asked once, then remembered.
- * Absent means never asked.
+ * photos (`userProfiles.stockPhotoConsent`): asked until answered, then
+ * remembered. Absent means never answered.
  *
  * - `get`, `set`: the signed-in collector's own answer (the settings switch and
  *   the Add Cards question).
@@ -177,8 +177,8 @@ export const askForRun = query({
 });
 
 /**
- * Save the signed-in collector's answer. Closing the question without an
- * answer is `allowed: false`. With `runId`, a first answer of "yes" also offers
+ * Save the signed-in collector's answer (closing the question without one
+ * saves nothing). With `runId`, a first answer of "yes" also offers
  * the run's already saved cards, in the background; a side whose scan lands later offers
  * itself (`intakeRuns.recordIntakePhotoSide`).
  */

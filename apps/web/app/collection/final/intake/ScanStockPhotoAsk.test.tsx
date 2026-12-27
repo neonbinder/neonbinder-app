@@ -1,5 +1,5 @@
 /**
- * NEO-976 — the one-time sharing question: when it opens, what waits for, what
+ * NEO-976 — the sharing question: when it opens, what waits for, what
  * each way out records, and where focus goes.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -26,7 +26,9 @@ vi.mock("convex/react", () => ({
   useMutation: () => server.save,
 }));
 
-const RUN = "run1" as Id<"intakeRuns">;
+// A fresh run per test: a run closed without an answer stays quiet for the rest of the page's life.
+let runs = 0;
+let RUN = "run0" as Id<"intakeRuns">;
 const TITLE = "Share your card photos with the hobby?";
 const onError = vi.fn();
 
@@ -45,11 +47,14 @@ function Page({ drawer = false }: { drawer?: boolean }) {
 /** Long enough for two clear looks. */
 const wait = () => act(async () => void vi.advanceTimersByTime(ASK_LOOK_MS * 3));
 const question = () => screen.queryByRole("dialog", { name: TITLE });
+/** The dimmed page behind the question. */
+const clickOutside = () => fireEvent.click(question()!.previousElementSibling!);
 const field = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name, hidden: true });
 const saveButton = () => screen.getByRole("button", { name: "Save", hidden: true });
 
 beforeEach(() => {
   vi.useFakeTimers();
+  RUN = `run${++runs}` as Id<"intakeRuns">;
   server.ask = true;
   server.asked = [];
   server.save.mockReset().mockResolvedValue(null);
@@ -96,15 +101,37 @@ describe("the sharing question", () => {
     expect(question()).toBeNull();
   });
 
-  it.each([
-    ["No thanks", () => fireEvent.click(screen.getByRole("button", { name: "No thanks" }))],
-    ["Escape", () => fireEvent.keyDown(screen.getByRole("heading", { name: TITLE }), { key: "Escape" })],
-  ])("records no on %s", async (_, close) => {
+  it("records no on No thanks", async () => {
     render(<Page />);
     await wait();
-    act(() => void close());
+    fireEvent.click(screen.getByRole("button", { name: "No thanks" }));
     expect(server.save).toHaveBeenCalledWith({ allowed: false });
     expect(question()).toBeNull();
+  });
+
+  it.each([
+    ["Escape", () => fireEvent.keyDown(screen.getByRole("heading", { name: TITLE }), { key: "Escape" })],
+    ["a click outside", () => clickOutside()],
+  ])("answers nothing on %s: gone for this run, asked again on the next", async (_, close) => {
+    const first = render(<Page />);
+    saveButton().focus();
+    await wait();
+    act(() => void close());
+    expect(question()).toBeNull();
+    expect(document.activeElement).toBe(saveButton());
+    await wait();
+    expect(question()).toBeNull();
+    // Away to another tab and back, the same run.
+    first.unmount();
+    const again = render(<Page />);
+    await wait();
+    expect(question()).toBeNull();
+    again.unmount();
+    RUN = `${RUN}-next` as Id<"intakeRuns">;
+    render(<Page />);
+    await wait();
+    expect(question()).toBeTruthy();
+    expect(server.save).not.toHaveBeenCalled();
   });
 
   it("hands a failed answer to the screen", async () => {

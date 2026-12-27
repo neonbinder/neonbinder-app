@@ -1494,7 +1494,7 @@ function AddCardsScreen({
             onCancel={() => cancelSetChoice()}
           />
         )}
-        {/* NEO-976: asked once, after a save, whether the card photos may be stock photos. */}
+        {/* NEO-976: asked after a save, until answered, whether the card photos may be stock photos. */}
         {run && <ScanStockPhotoAsk key={run._id} runId={run._id} onError={(e) => notify(writeErrorMessage(e))} />}
         {runParam && (!runId || run === null) && (
           <p className="m-0 rounded-md border border-rule p-3 text-sm text-ink-2">
