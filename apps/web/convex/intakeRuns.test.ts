@@ -3984,12 +3984,12 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     });
 
   test.each([
-    ["kept", "keep", false, 1],
-    // The one-checklist matcher answered it again, so the wide check no longer stands behind it.
-    ["matched again", "again", false, 2],
+    ["kept", "keep", false, true],
+    // The one-checklist matcher answered it again.
+    ["matched again", "again", false, false],
     // New photos take the check's notes with them, so its card goes too: the matcher answers.
-    ["kept, then its photo edited", "keep", true, 2],
-  ] as const)("a wide Matched pair %s on narrowing earns its reference tier", async (_name, mode, edited, tier) => {
+    ["kept, then its photo edited", "keep", true, false],
+  ] as const)("a wide Matched pair %s on narrowing saves its card, and its scan is no reference", async (_name, mode, edited, keeps) => {
     const w = await world(scans);
     const runId = await startWide(w);
     // Not the card the one-checklist matcher gives scan 0, so the two answers read apart.
@@ -4004,7 +4004,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       await editPhoto(w, 0);
       await drainScheduled(w.t);
     }
-    const card = tier === 1 ? w.fx.gooden1 : w.fx.strawberry2;
+    const card = keeps ? w.fx.gooden1 : w.fx.strawberry2;
     expect((await rowOf(w, 0)).cardId).toBe(card);
     const { copyId } = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
       runId,
@@ -4023,8 +4023,12 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     });
     await w.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
 
-    const refs = await w.t.run(async (ctx) => await ctx.db.query("matchReferences").collect());
-    expect(refs.map((r) => ({ cardId: r.cardId, tier: r.tier }))).toEqual([{ cardId: card, tier }]);
+    // NEO-976: a private scan is never a reference.
+    const refs = await w.t.run(async (ctx) => [
+      ...(await ctx.db.query("matchReferences").collect()),
+      ...(await ctx.db.query("stockReferences").collect()),
+    ]);
+    expect(refs).toEqual([]);
   });
 
   /** The pair's read comes back: one checklist's check ends there. */

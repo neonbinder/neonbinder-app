@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 25, 2026").getAttribute("datetime")).toBe("2026-12-25");
+    expect(screen.getByText("December 26, 2026").getAttribute("datetime")).toBe("2026-12-26");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -63,17 +63,52 @@ describe("PrivacyPage", () => {
     ).toBeTruthy();
   });
 
-  it("says a saved front is compared privately, admins can stop it, removing or selling ends it, and Claude does the check (NEO-939)", () => {
+  it("says card photos are used for others only when shared, and what sharing does (NEO-976)", () => {
     renderPrivacy();
     const collect = within(screen.getByRole("region", { name: "What we collect" }));
-    const text = collect.getByText(/may be compared privately with other collectors. scans/).textContent!.replace(/\s+/g, " ");
-    expect(text).toContain("The front photo of a card you save, whether it came from a scan or you added it yourself,");
-    expect(text).toContain("to work out which version a card is. Comparing it never shows it to another collector.");
-    expect(text).toContain("NeonBinder admins can view these scans and photos and stop them being used this way.");
-    expect(text).toContain("Removing the card or selling it ends that use.");
-    expect(text).toContain("checks its version with Anthropic's Claude.");
-    // Stock photos from scans are a later release: nothing is promised here.
-    expect(screen.queryByText(/stock (photo|image)/i)).toBeNull();
+    collect.getByRole("heading", { level: 3, name: "Photos you share as stock photos" });
+    const text = collect
+      .getByRole("heading", { level: 3, name: "Photos you share as stock photos" })
+      .parentElement!.textContent!.replace(/\s+/g, " ");
+    expect(text).toContain("only if you choose to share them. Sharing is off unless you say yes");
+    expect(text).toContain('The one exception is a photo you send us for a card, as "Requests to our crew" explains.');
+    expect(text).toContain("both from your scans and the ones you add by hand.");
+    expect(text).toContain("the stock photo everyone sees for that card");
+    expect(text).toContain("used to work out which version a scanned card is.");
+    expect(text).toContain("Any serial number on your card can be seen in it. Graded cards are not used.");
+    expect(text).toContain("admins can take any of them down or stop them being used for matching.");
+    expect(text).toContain("Sharing covers card photos you add from then on, plus the run you're in when you say yes.");
+    expect(text).toContain(
+      "If you move a copy to another version while sharing is on, its scans can be used for the new card, even older ones.",
+    );
+    // Reading a card's version happens to every scan, so it is said with the card photos, not here.
+    expect(text).not.toContain("Anthropic");
+    const cardPhotos = collect
+      .getByRole("heading", { level: 3, name: "Card photos" })
+      .parentElement!.textContent!.replace(/\s+/g, " ");
+    expect(cardPhotos).toContain("To check a card's version, our image service reads it with Anthropic's Claude.");
+    expect(text).toContain("copies still waiting for an admin are deleted.");
+    expect(text).toContain("stay, even if you turn sharing off, remove your own photo or sell the card.");
+    // The private comparing of every saved front is gone.
+    expect(screen.queryByText(/compared privately/)).toBeNull();
+    expect(screen.queryByText(/ends that use/)).toBeNull();
+  });
+
+  it("says a photo sent with a card request or suggested for a card may become its stock photo (NEO-976)", () => {
+    renderPrivacy();
+    const text = screen
+      .getByRole("heading", { level: 3, name: "Requests to our crew" })
+      .parentElement!.textContent!.replace(/\s+/g, " ");
+    expect(text).toContain(
+      "one you send with a card request, or suggest for a card, may also become that card's stock photo. Then everyone can see it, and it helps match other collectors' cards.",
+    );
+  });
+
+  it("says shared stock photos are kept, and where to turn sharing off (NEO-976)", () => {
+    renderPrivacy();
+    screen.getByText(/Stock photos made from photos you shared are separate copies and stay\./);
+    const choices = within(screen.getByRole("region", { name: "Your choices" }));
+    choices.getByText("Turn sharing your card photos as stock photos on or off in your profile settings.");
   });
 
   it("says a sold or removed copy's photos can go on another copy, and what removing one there leaves (NEO-973)", () => {

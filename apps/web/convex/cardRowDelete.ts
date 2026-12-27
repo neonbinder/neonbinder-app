@@ -22,7 +22,8 @@
  *      R2 files (deleted in the background). Up to `CARD_ROWS_CAP` go in the
  *      caller's transaction; any past that are dropped by a scheduled
  *      continuation (`catalogPhotos.sweepPhotosOfDeletedCard`);
- *   8. the row itself;
+ *   8. the row itself, and (NEO-976) its stock reference (`stockReferences`)
+ *      when it had stock photos;
  *   9. its row's card counts go down, and the subtree counts of every row
  *      above it (`CardCountLedger`; the caller flushes).
  *
@@ -50,6 +51,7 @@ import { deleteCardPlayerLinks } from "./cardPlayerLinks";
 import { deleteCardTeamLinks } from "./cardTeamLinks";
 import { deleteCardSecondaryPlayerLinks } from "./cardSecondaryPlayers";
 import { dropCardCatalogPhotos } from "./lib/catalogPhotoRows";
+import { syncStockReference } from "./stockReferences";
 import type { CardCountLedger } from "./cardCounts";
 import { collectedCardRefusal, type CollectorCount } from "../lib/collection/collectors";
 
@@ -278,6 +280,9 @@ export async function removeCardRow(
   }
   // 8. the card
   await ctx.db.delete(card._id);
+  //    and (NEO-976) its reference photo's row. Only a card that had stock
+  //    photos can have one, so the rest pay nothing.
+  if (catalogPhotos.ids.length > 0) await syncStockReference(ctx, card._id);
   // 9. its row's count, and (NEO-358) its row's chain remembered while the
   //    row still exists, so the subtree counts above it still move if the
   //    caller ends the emptied row before it flushes.

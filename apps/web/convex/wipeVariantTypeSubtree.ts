@@ -251,6 +251,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-939 a collector's front scan used as an example of its version. Untouched: a card with a copy already refuses the wipe (collectionCopies), and a reference goes with its copy, so a wiped card has none that a reader would use",
   },
+  stockReferences: {
+    fields: ["cardId", "checklistId"],
+    handling:
+      "NEO-976 derived pointer to a card's live front stock photo, used as an example of its version. Never refuses the wipe: a reader uses a row only while its card and photo stand, so one naming a wiped card is never used",
+  },
   matchReferenceStops: {
     fields: ["checklistId"],
     handling:
@@ -367,9 +372,9 @@ export const SUBTREE_REFERENCE_GRAPH = {
       "NEO-681 one build job per Base / insert / parallel leaf. Untouched: every read re-verifies leafId, so a job on a wiped leaf builds nothing, and it is purged with its run. setId is set-level",
   },
   catalogCardPhotos: {
-    fields: ["cardId", "replacesPhotoId"],
+    fields: ["cardId", "replacesPhotoId", "checklistId"],
     handling:
-      "NEO-381 a catalog card's stock photos: deleted with their card in removeCardRow, any status, their R2 files deleted in the background. Never refuses the armed run; the dry run counts a card with a live one under cardsWithImages. replacesPhotoId names another row of the same card",
+      "NEO-381 a catalog card's stock photos: deleted with their card in removeCardRow, any status, their R2 files deleted in the background. Never refuses the armed run; the dry run counts a card with a live one under cardsWithImages. replacesPhotoId names another row of the same card, and checklistId (NEO-976) is that card's own row",
   },
   tidyLookups: {
     fields: ["leafId", "sportId"],

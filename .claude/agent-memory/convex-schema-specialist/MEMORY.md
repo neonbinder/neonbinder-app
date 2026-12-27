@@ -61,3 +61,4 @@
 - [Absent can't mean legacy and cleared](absent-cannot-mean-legacy-and-cleared.md) — clear-on-refusal + legacy fallback = identity switch; add a tombstone literal
 - [Dedupe a scheduled pump by its id](dedupe-a-scheduled-pump-by-its-id.md) — store the _scheduled_functions id (state + scheduledTime), not a time; action driver lease needs a gen
 - [Superset union for a table-local state](superset-union-for-a-table-local-state.md) — driver-only state: spread .members into a new union; never widen the shared adapter contract
+- [Reject marker on the source row](reject-marker-on-the-source-row.md) — "never offer again" = optional literal on the source photo, not a kept tombstone; carry it through edits

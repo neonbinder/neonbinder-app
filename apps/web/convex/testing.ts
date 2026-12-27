@@ -54,7 +54,9 @@ import { buildMyslabsSku, myslabsConditionOf, myslabsListingKey, myslabsSkuOwner
 import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
-import { dropUserSuggestions } from "./lib/catalogPhotoRows";
+import { deleteCatalogPhotoRows, dropUserSuggestions, type CatalogPhotoRow } from "./lib/catalogPhotoRows";
+import { SHARED_PHOTO_SOURCES } from "./schema";
+import { syncStockReference } from "./stockReferences";
 import {
   BOX_ROWS,
   addOne,
@@ -394,6 +396,35 @@ export const resetMyTestStateCopiesBatch = internalMutation({
 });
 
 /**
+ * NEO-976 — every stock photo made from `userId`'s shared photos, live ones and
+ * an admin's edits of them included, with their files; each card's matching
+ * reference follows. A catalog card outlives the account's reset, so without
+ * this one run's photo would block the next run's offer (the first live photo
+ * wins).
+ */
+async function dropSharedStockPhotos(ctx: MutationCtx, userId: string): Promise<void> {
+  const rows = new Map<Id<"catalogCardPhotos">, CatalogPhotoRow>();
+  for (const source of SHARED_PHOTO_SOURCES) {
+    const shared = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_added_by_source", (q) => q.eq("addedBy", userId).eq("source", source))
+      .collect();
+    for (const row of shared) rows.set(row._id, row);
+  }
+  // An admin's edit of one is the admin's row, and is found by the copy it is of.
+  for (const copyId of new Set([...rows.values()].map((row) => row.copyId))) {
+    if (!copyId) continue;
+    const ofCopy = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_copy", (q) => q.eq("copyId", copyId))
+      .collect();
+    for (const row of ofCopy) rows.set(row._id, row);
+  }
+  await deleteCatalogPhotoRows(ctx, [...rows.values()]);
+  for (const cardId of new Set([...rows.values()].map((row) => row.cardId))) await syncStockReference(ctx, cardId);
+}
+
+/**
  * The rows half of {@link resetMyTestState}: deletes `userId`'s own per-user
  * rows. Internal; `userId` comes only from the public action's verified Clerk
  * subject. Re-checks the testing flag, as every write helper here does.
@@ -421,6 +452,11 @@ export const resetMyTestStateRows = internalMutation({
     for (const row of userProfiles) {
       await ctx.db.delete(row._id);
     }
+    // NEO-976: a reset account has answered "no" to sharing photos, so the
+    // question never opens in an unrelated spec. The two specs about it clear
+    // the answer with `clearMyTestStockPhotoConsent`.
+    await ctx.db.insert("userProfiles", { userId, stockPhotoConsent: { allowed: false, at: Date.now() } });
+    await dropSharedStockPhotos(ctx, userId);
 
     const prizePool = await ctx.db
       .query("prizePool")
@@ -2573,6 +2609,29 @@ export const seedMyTestBoxLines = mutation({
       });
     }
     return { written: args.cardIds.length };
+  },
+});
+
+/**
+ * NEO-976 — put the CALLER back to "never asked" about sharing photos, for the
+ * specs that drive the question (the per-account reset answers it "no").
+ * Fails closed in production; touches only the caller's own profile.
+ */
+export const clearMyTestStockPhotoConsent = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) throw new Error("Not authenticated");
+    const profile = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .first();
+    if (profile) await ctx.db.patch(profile._id, { stockPhotoConsent: undefined });
+    return null;
   },
 });
 

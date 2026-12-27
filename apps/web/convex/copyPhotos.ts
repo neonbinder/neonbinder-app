@@ -76,13 +76,12 @@ import { enqueueListingCards, listsAnywhere, listsOnMarketplaces } from "./listi
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
-import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
+import { CARD_ROWS_CAP, liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
+import { sharesPhotos } from "./stockPhotoConsent";
 import { lenderReachesListing, pickPhotoHeir, type LenderCopy } from "./lib/listingPhotoLender";
 import { isDistinctCopy } from "./lib/distinctCopies";
 import { compareCopiesOldestFirst, type AgedCopy } from "./lib/listingCopyOrder";
 import { hasListingCondition } from "./lib/listingReadiness";
-// NEO-939 — a copy's front photo may be a reference scan; every change to it keeps the reference in step.
-import { endMatchReference, syncMatchReference } from "./matchReferences";
 
 type PhotoRow = Doc<"collectionCopyPhotos">;
 type CopyRow = Doc<"collectionCopies">;
@@ -377,7 +376,6 @@ async function deletePhotoRows(ctx: MutationCtx, rows: readonly PhotoRow[]): Pro
 export async function dropPhotos(ctx: MutationCtx, row: Pick<CopyRow, "_id" | "hasPhotos">): Promise<void> {
   if (!row.hasPhotos) return;
   await deletePhotoRows(ctx, await livePhotosOf(ctx, row._id));
-  await endMatchReference(ctx, row._id);
 }
 
 /**
@@ -393,7 +391,6 @@ export async function detachPhotos(
   if (photos.length === 0) return undefined;
   const now = Date.now();
   for (const photo of photos) await ctx.db.patch(photo._id, { status: "detached", since: now });
-  await endMatchReference(ctx, row._id);
   return photos.map((photo) => photo._id);
 }
 
@@ -415,6 +412,8 @@ export async function reattachPhotos(
   copyId: Id<"collectionCopies">,
 ): Promise<boolean> {
   const seen = new Set<Side>();
+  /** The removed line's ids, as the reattached photos named it. */
+  const from = new Set<Id<"collectionCopies">>();
   const tokens: string[] = [];
   const now = Date.now();
   for (const id of photoIds.slice(0, 2)) {
@@ -423,12 +422,20 @@ export async function reattachPhotos(
     if (photo.status === "live") refuse(COLLECTION_ERRORS.invalid, PHOTOS_ALREADY_BACK);
     if (photo.status !== "detached" || seen.has(photo.side)) continue;
     seen.add(photo.side);
+    from.add(photo.copyId);
     tokens.push(photo.token);
     await ctx.db.patch(photo._id, { copyId, status: "live", since: now });
   }
   if (seen.size > 0) {
     await ctx.db.patch(copyId, { hasPhotos: true });
-    await syncMatchReference(ctx, copyId);
+    // NEO-976: stock photos made from the removed line are of this one now.
+    for (const oldId of from) {
+      const stock = await ctx.db
+        .query("catalogCardPhotos")
+        .withIndex("by_copy", (q) => q.eq("copyId", oldId))
+        .take(CARD_ROWS_CAP);
+      for (const row of stock) await ctx.db.patch(row._id, { copyId });
+    }
     await takeBackPassedOn(ctx, ownerId, tokens, copyId);
   }
   return seen.size > 0;
@@ -527,7 +534,7 @@ export async function passPhotosOn(
       if (photos.length === 0) continue;
       const now = Date.now();
       for (const photo of photos) {
-        // No `scan`: it is not this copy's own scan, so it is no match reference.
+        // No `scan`: it is not this copy's own scan, so it is never offered as one (NEO-976).
         await ctx.db.insert("collectionCopyPhotos", {
           ownerId,
           copyId: heir,
@@ -539,10 +546,11 @@ export async function passPhotosOn(
           status: "live",
           since: now,
           source: "passedOn",
+          // An admin's "no" as a stock photo goes with the picture.
+          ...(photo.stockRejected ? { stockRejected: true as const } : {}),
         });
       }
       await ctx.db.patch(heir, { hasPhotos: true });
-      await syncMatchReference(ctx, heir);
       took.push(cardId);
       break;
     }
@@ -608,7 +616,6 @@ async function takeBackPassedOn(
     if (back.length === 0) continue;
     await deletePhotoRows(ctx, back);
     if ((await livePhotosOf(ctx, copyId)).length === 0) await ctx.db.patch(copyId, { hasPhotos: undefined });
-    await syncMatchReference(ctx, copyId);
     cardIds.push(holder.cardId);
   }
   await enqueueListingCards(ctx, { ownerId, cardIds });
@@ -811,12 +818,20 @@ export const commitUpload = internalMutation({
     for (const row of old) await ctx.db.patch(row._id, { status: "replaced", since: now });
     await ctx.db.patch(photo._id, { status: "live", since: now });
     if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
-    if (photo.side === "front") await syncMatchReference(ctx, copy._id);
     // NEO-415: a card-level listing shows the copy's photos, so a photo
     // change queues the card on every listing platform, but only when the
     // photo can reach a listing (NEO-432 and NEO-973, `queueIfHomeLists`).
     // Intake's "Done adding photos" lands here too.
     await queueIfHomeLists(ctx, args.ownerId, copy);
+    // NEO-976: a photo added by hand is offered as a stock photo, to wait for an
+    // admin. Scheduled, so the upload never fails because of the offer. A scan
+    // is offered once its pair records the side (`recordIntakePhotoSide`).
+    if (photo.source === undefined && (await sharesPhotos(ctx, args.ownerId))) {
+      await ctx.scheduler.runAfter(0, internal.stockPhotoOffers.offerPhotos, {
+        photos: [{ photoId: photo._id, source: "handPhoto", goesLive: false }],
+        offeredAt: Date.now(),
+      });
+    }
     return null;
   },
 });
@@ -880,7 +895,6 @@ export const remove = mutation({
       await ctx.db.patch(row._id, { hasPhotos: undefined });
     }
     if (gone.length > 0) {
-      await syncMatchReference(ctx, row._id);
       await queueIfHomeLists(ctx, ownerId, row);
     }
     await refuseTakeDown(watch);
@@ -903,7 +917,6 @@ export const swap = mutation({
       await ctx.db.patch(photo._id, { side: photo.side === "front" ? "back" : "front" });
     }
     if (photos.length > 0) {
-      await syncMatchReference(ctx, row._id);
       await queueIfHomeLists(ctx, ownerId, row);
     }
     return null;
@@ -919,7 +932,8 @@ export const swap = mutation({
 // background by the render, and made live by `commitEditedPhoto`, which
 // retires the row it was made from to `replaced`: the hour the sweep gives a
 // replaced row is Undo's window (`undoEditedPhoto`). `scan` is carried onto
-// every edit row.
+// every edit row, and (NEO-976) a landed edit takes `stockRejected` from the
+// photo it replaces.
 // ───────────────────────────────────────────────────────────────────────────
 
 /** Pending edit rows of one line, oldest first (bounded: a few per side at most). */
@@ -1083,19 +1097,44 @@ export async function commitEditedPhoto(
     imageBytes: args.imageBytes,
     thumbBytes: args.thumbBytes,
     pendingEdit: undefined,
+    // NEO-976: rejected, or a rejection undone, as of now.
+    stockRejected: live.stockRejected,
   });
+  await repointStockPhotos(ctx, copy._id, live._id, photo._id);
   if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
-  if (live.side === "front") await syncMatchReference(ctx, copy._id);
   // Listings follow the new file, and only now that it exists.
   await queueIfHomeLists(ctx, args.ownerId, copy);
   return { ok: true, previousPhotoId: live._id };
 }
 
 /**
+ * NEO-976 — stock photos made from `from` name `to` instead: the row an edit
+ * replaced is swept within the hour, and one still waiting for an admin would
+ * look as if its photo were gone. One still rendering is left: its commit sees
+ * the change and starts again from the new picture.
+ */
+async function repointStockPhotos(
+  ctx: MutationCtx,
+  copyId: Id<"collectionCopies">,
+  from: Id<"collectionCopyPhotos">,
+  to: Id<"collectionCopyPhotos">,
+): Promise<void> {
+  const made = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_copy", (q) => q.eq("copyId", copyId))
+    .take(CARD_ROWS_CAP);
+  for (const row of made) {
+    if (row.copyPhotoId === from && row.status !== "pending") await ctx.db.patch(row._id, { copyPhotoId: to });
+  }
+}
+
+/**
  * The Undo of an edit, inside the hour its replaced row lives: the edit row
  * goes back to `replaced` and the row it replaced (`replacesPhotoId`) comes
  * back live, on the side the edit sits now. The edit row's pointer is cleared
- * with it, so an undone edit can't be undone again (no toggling forever).
+ * with it, so an undone edit can't be undone again (no toggling forever). It
+ * keeps `undoneToPhotoId` instead, which only a queued stock photo offer
+ * follows (`catalogPhotos.currentCopyPhoto`).
  * Refused once anything else changed that side, or the replaced row is gone.
  */
 export async function undoEditedPhoto(
@@ -1114,9 +1153,20 @@ export async function undoEditedPhoto(
     return nothing();
   }
   const now = Date.now();
-  await ctx.db.patch(edited._id, { status: "replaced", since: now, replacesPhotoId: undefined });
-  await ctx.db.patch(previous._id, { status: "live", side: edited.side, since: now });
-  if (edited.side === "front") await syncMatchReference(ctx, copy._id);
+  await ctx.db.patch(edited._id, {
+    status: "replaced",
+    since: now,
+    replacesPhotoId: undefined,
+    undoneToPhotoId: previous._id,
+  });
+  await ctx.db.patch(previous._id, {
+    status: "live",
+    side: edited.side,
+    since: now,
+    // NEO-976: rejected, or a rejection undone, since the edit.
+    stockRejected: edited.stockRejected,
+  });
+  await repointStockPhotos(ctx, copy._id, edited._id, previous._id);
   await queueIfHomeLists(ctx, args.ownerId, copy);
   return null;
 }

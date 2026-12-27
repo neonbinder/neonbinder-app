@@ -133,7 +133,7 @@ test(
     await expect(page).toHaveURL(/\/admin\/card-requests$/);
     await expect(waitingChip).toBeChecked();
     // Settled: Waiting's own list, or its empty line, before the row's absence says anything.
-    await expect(queue.getByRole("list").or(queue.getByText("Nothing waiting. Nice.", { exact: true }))).toBeVisible();
+    await expect(queue.getByRole("list").or(queue.getByText("No open requests. Nice.", { exact: true }))).toBeVisible();
     await expect(queued).toHaveCount(0);
     await expect(resolvedSwitch).toHaveCount(0);
     // Back: Card requests again, Resolved still on.

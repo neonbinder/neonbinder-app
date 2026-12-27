@@ -1,6 +1,6 @@
 // NEO-939 (R1): Add cards on a whole sport: a card two of its sets hold is the
 // collector's to place, changing the pick asks about the matches not saved yet, and
-// the saved card's scan is one an admin can see and stop NB using.
+// an admin can stop NB matching a checklist's cards and start it again.
 //
 // The run starts on the sport ("Use <sport>"). Two cards:
 //   #1 is on set A only: Matched.
@@ -14,8 +14,10 @@
 // in set B, so it is not found there (and is set aside at the end), while #5 keeps the
 // card the collector picked.
 // Each move is said aloud ("Cards are matched in <title>.") once the run has it.
-// #5 is saved, and the Set Builder's "See matching scans" on set B's Base then shows
-// its front, says why NB trusts it, and stops and restarts the checklist's scans.
+// #5 is saved with sharing off (as the reset leaves the account), so its scan is matched
+// against by nobody (NEO-976): the Set Builder's "See stock photos" on set B's Base lists
+// none. That page's switch stops matching on the checklist and starts it again. A shared
+// scan showing there is collection/add-cards-asks-once-to-share-photos-as-stock-photos.
 //
 // Cancel and Escape in that question belong to add-cards-set-change-asks-about-matches;
 // the question looks the same on a wide pick.
@@ -28,7 +30,7 @@
 // R7/R7a: writes only its OWN per-attempt sport (`wts<ATTEMPT_TOKEN>`,
 // SET-REGISTRY.md) with two hand-made sets, no marketplace id anywhere, one intake run
 // into Main (closed with "Done adding photos") and one copy in Main (removed through
-// the drawer, which also takes its scan off the checklist). The stop is taken back.
+// the drawer). The stop is taken back.
 // Its players are minted and linked (the card check finds a card through its player).
 // Self-cleaning on any path (the finally).
 //
@@ -46,13 +48,14 @@ import {
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
+import { stockPhotosPage } from "../../support/stock-photos";
 import { addPlayerCard, intakeLanes, pickUseButton, recordScans, setPickButton } from "../../support/wide-pick";
 
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
 const PIPELINE = 480_000;
 
 test(
-  "Add cards on a whole sport: a card two sets hold is settled in its drawer, changing the pick keeps the matches or matches them again, and the saved scan shows on the checklist's Reference Scans (NEO-939)",
+  "Add cards on a whole sport: a card two sets hold is settled in its drawer, changing the pick keeps the matches or matches them again, and a scan nobody shared is no stock photo (NEO-939, NEO-976)",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -256,7 +259,7 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       const savedTile = saved.getByRole("listitem").filter({ hasText: label(lou) });
-      // The scan counts for the checklist once its photos are on the copy.
+      // A scan is offered as a stock photo as it lands on the copy, or not at all.
       await expect(savedTile.getByText("Photos are in!", { exact: true })).toBeVisible();
       // #1 is set aside, so no unfinished run is left on the dashboard for the next spec.
       await lost.getByRole("button", { name: /^Review Unmatched photo 1\b/ }).click();
@@ -268,36 +271,32 @@ test(
       doneClicked = true;
       await expect(runClosedNote).toBeVisible();
 
-      // --- The admin's Reference Scans for set B's Base: one scan, and why it is trusted ------------------
+      // --- The admin's Stock Photos for set B's Base: a scan nobody shared is not one ----------------------
       await drillToCustom(page, { ...inSport, set: setB });
       await selectOrCreate(page, "Variant Types", "Base", { via: "list" });
-      await page.getByRole("link", { name: "See matching scans", exact: true }).click();
+      await page.getByRole("link", { name: "See stock photos", exact: true }).click();
       await expect(page).toHaveURL(/\/catalog\/reference-scans\?checklist=/);
-      await expect(page.getByRole("heading", { level: 3, name: `${titleB} Base`, exact: true })).toBeVisible();
-      const using = said("NB is using 1 scan to match cards.");
-      await expect(using).toBeVisible();
-      const scans = page.getByRole("list", { name: "Front scans", exact: true }).getByRole("listitem");
-      await expect(scans).toHaveCount(1);
-      await expect(scans.getByRole("link", { name: `Scan 1, ${label(lou)} (opens in a new tab)`, exact: true })).toBeVisible();
-      await expect(scans.getByText("A collector picked this version", { exact: true })).toBeVisible();
-      await expectAccessible(page, { label: "Reference Scans: a checklist with one scan" });
+      const stock = stockPhotosPage(page);
+      await expect(stock.heading(`${titleB} Base`)).toBeVisible();
+      await expect(stock.none).toBeVisible();
+      await expect(stock.fronts).toHaveCount(0);
+      await expectAccessible(page, { label: "Stock Photos: a checklist with none" });
 
       // --- Stopped, kept across a refresh, and started again ------------------------------------------------
-      await page.getByRole("button", { name: "Stop using scans", exact: true }).click();
-      const start = page.getByRole("button", { name: "Start using scans again", exact: true });
+      await page.getByRole("button", { name: "Stop matching with stock photos", exact: true }).click();
+      const start = page.getByRole("button", { name: "Start matching with stock photos again", exact: true });
       await expect(start).toBeVisible();
-      const stopped = said(/^Stopped .+\. NB isn't using any scans from this checklist\.$/);
+      const stopped = said(/^Stopped .+\. NB isn't matching with any stock photos from this checklist\.$/);
       await expect(stopped).toBeVisible();
       await page.reload();
       await expect(stopped).toBeVisible({ timeout: LAUNCH_GATE });
-      await expectAccessible(page, { label: "Reference Scans: a checklist whose scans are stopped" });
+      await expectAccessible(page, { label: "Stock Photos: matching stopped on a checklist" });
       await start.click();
-      await expect(page.getByRole("button", { name: "Stop using scans", exact: true })).toBeVisible();
-      await expect(using).toBeVisible();
-      await expect(scans).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Stop matching with stock photos", exact: true })).toBeVisible();
+      await expect(stock.none).toBeVisible();
       // Back is the Set Builder, on the checklist it was opened from.
       await page.goBack();
-      await expect(page.getByRole("link", { name: "See matching scans", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "See stock photos", exact: true })).toBeVisible();
 
       // --- Clean up the copy (R7) ---------------------------------------------------------------------------
       await removeCopy();

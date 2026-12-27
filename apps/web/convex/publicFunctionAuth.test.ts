@@ -4679,6 +4679,8 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
     ["requests.crewCounts", (t) => t.query(api.requests.crewCounts, {})],
     // NEO-916: the admin nav's open-request count.
     ["requests.crewOpenCounts", (t) => t.query(api.requests.crewOpenCounts, {})],
+    // NEO-976: the admin nav's photos-to-review count.
+    ["catalogPhotos.reviewCount", (t) => t.query(api.catalogPhotos.reviewCount, {})],
     ["requests.crewMarkRead", (t) => t.mutation(api.requests.crewMarkRead, { id: NOT_AN_ID })],
     ["requests.crewReply", (t) => t.mutation(api.requests.crewReply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
     [
@@ -5698,7 +5700,36 @@ describe("NEO-381: catalog stock photos", () => {
     ["photoEditRows.ts", "commitCatalogEdit", "internalMutation"],
     ["photoEditRows.ts", "failCatalogEdit", "internalMutation"],
     ["photoEdits.ts", "renderCatalogPhoto", "internalAction"],
+    // NEO-976: the shared-photo renders and the background review pass.
+    ["photoEdits.ts", "renderSharedPhoto", "internalAction"],
+    ["catalogPhotos.ts", "beginSharedRender", "internalMutation"],
+    ["catalogPhotos.ts", "continueChecklistReview", "internalMutation"],
+    // NEO-976: the operator's load of one owner's photos, run from the CLI.
+    ["stockPhotoLoadActions.ts", "loadOwnerStockPhotos", "internalAction"],
+    ["stockPhotoLoadActions.ts", "verifyOwnerStockLoad", "internalAction"],
+    ["stockPhotoLoad.ts", "loadConsent", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadPhotosPage", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadHeldCopies", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadSalesPage", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadPairs", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadCards", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadFrontTiers", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadStockRowsPage", "internalQuery"],
+    ["stockPhotoLoad.ts", "loadDropReason", "internalQuery"],
+    // NEO-976: the operator's consent setter and account deletion.
+    ["stockPhotoConsent.ts", "setForOwner", "internalMutation"],
+    ["stockPhotoConsent.ts", "forgetSharer", "internalMutation"],
     // The public entry points.
+    ["catalogPhotos.ts", "reviewCount", "query"],
+    ["catalogPhotos.ts", "reviewChecklists", "query"],
+    ["catalogPhotos.ts", "reviewChecklist", "query"],
+    ["catalogPhotos.ts", "reviewPhotos", "query"],
+    ["catalogPhotos.ts", "approvePhotos", "mutation"],
+    ["catalogPhotos.ts", "rejectPhotos", "mutation"],
+    ["catalogPhotos.ts", "undoRejectPhotos", "mutation"],
+    ["catalogPhotos.ts", "approveChecklist", "mutation"],
+    ["catalogPhotos.ts", "rejectChecklist", "mutation"],
+    ["catalogPhotos.ts", "undoRejectChecklist", "mutation"],
     ["catalogPhotos.ts", "startUpload", "action"],
     ["catalogPhotos.ts", "finishUpload", "action"],
     ["catalogPhotos.ts", "remove", "mutation"],
@@ -5730,10 +5761,14 @@ describe("NEO-381: catalog stock photos", () => {
 
   const src = readFileSync(join(__dirname, "catalogPhotos.ts"), "utf8");
   const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
-  const ADMIN_FNS = ["startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline"];
+  const ADMIN_FNS = [
+    "startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline",
+    "reviewChecklists", "reviewChecklist", "reviewPhotos", "approvePhotos", "rejectPhotos", "undoRejectPhotos",
+    "approveChecklist", "rejectChecklist", "undoRejectChecklist", "reviewCount",
+  ];
   const COLLECTOR_FNS = ["submit", "withdraw", "mySuggestion", "suggestion"];
 
-  test("catalogPhotos' public surface is exactly the ten admin calls and the four collector calls", () => {
+  test("catalogPhotos' public surface is exactly the twenty admin calls and the four collector calls", () => {
     expect(publicFns.sort()).toEqual([...ADMIN_FNS, ...COLLECTOR_FNS].sort());
   });
 
@@ -6748,19 +6783,21 @@ describe("NEO-939: reference scans are the admins' to see and stop; the rest is 
     await call(t.withIdentity(ADMIN), id);
   });
 
-  // The hooks' tails, the byte readers and the backfill take ids or storage keys: never a client's.
+  // The writer's tails, the byte readers and the operator walks take ids or storage keys: never a client's.
   test.each([
-    ["matchReferences.ts", "followMatchReferenceMoves", "internalMutation"],
-    ["matchReferences.ts", "queueMatchReferenceBorders", "internalMutation"],
-    ["matchReferences.ts", "borderTarget", "internalQuery"],
-    ["matchReferences.ts", "saveBorder", "internalMutation"],
-    ["matchReferences.ts", "backfillMatchReferencesPage", "internalMutation"],
-    ["matchReferences.ts", "verifyMatchReferencesPage", "internalQuery"],
-    ["matchReferences.ts", "verifyMatchReferences", "internalAction"],
+    ["stockReferences.ts", "queueStockReferenceBorders", "internalMutation"],
+    ["stockReferences.ts", "followStockPhotoMoves", "internalMutation"],
+    ["stockReferences.ts", "stockBorderTarget", "internalQuery"],
+    ["stockReferences.ts", "saveStockBorder", "internalMutation"],
+    ["matchReferences.ts", "backfillStockReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "drainMatchReferencesPage", "internalMutation"],
+    ["matchReferences.ts", "verifyStockReferencesPage", "internalQuery"],
+    ["matchReferences.ts", "verifyStockReferences", "internalAction"],
     ["matchReferenceReads.ts", "referencesForCheck", "internalQuery"],
     ["matchReferenceReads.ts", "baseBorders", "internalQuery"],
-    ["matchReferenceActions.ts", "computeMatchReferenceBorders", "internalAction"],
-    ["matchReferenceActions.ts", "backfillMatchReferences", "internalAction"],
+    ["matchReferenceActions.ts", "computeStockReferenceBorders", "internalAction"],
+    ["matchReferenceActions.ts", "backfillStockReferences", "internalAction"],
+    ["matchReferenceActions.ts", "drainMatchReferences", "internalAction"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");
     expect(src).toContain(`export const ${fn} = ${kind}({`);
@@ -6889,5 +6926,49 @@ describe("NEO-939: the card find index and the test recordings", () => {
         t.withIdentity(SIGNED_IN).action(api.testing.storeMyTestIntakeRecording, { recording }),
       ).rejects.toThrow(/not enabled on this deployment/);
     });
+  });
+});
+
+/**
+ * NEO-976 — sharing photos. Reads answer only the caller (signed out: null and
+ * false), the write needs a signed-in caller, the operator's setter is
+ * internal, and the testing helper is closed off a testing deployment.
+ */
+describe("NEO-976: the sharing choice is the signed-in collector's own", () => {
+  test("signed out reads nothing and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const runId = await t.run(async (ctx) => {
+      const homeId = await ctx.db.insert("collectionContainers", { ownerId: "user", kind: "box", name: "Box", lastUpdated: 0 });
+      return await ctx.db.insert("intakeRuns", { userId: "user", jobId: "j", homeId, createdAt: 0, lastActivityAt: 0 });
+    });
+    expect(await t.query(api.stockPhotoConsent.get, {})).toBeNull();
+    expect(await t.query(api.stockPhotoConsent.askForRun, { runId })).toBe(false);
+    await expect(t.mutation(api.stockPhotoConsent.set, { allowed: true })).rejects.toThrow(/Not authenticated/);
+    expect(await t.run((ctx) => ctx.db.query("userProfiles").collect())).toEqual([]);
+  });
+
+  test("the operator's setter and the offers are internal", () => {
+    const consent = readFileSync(join(__dirname, "stockPhotoConsent.ts"), "utf8");
+    expect(consent).toContain("export const setForOwner = internalMutation({");
+    expect(consent).toContain("export const continueDropShares = internalMutation({");
+    const offers = readFileSync(join(__dirname, "stockPhotoOffers.ts"), "utf8");
+    expect(offers).not.toMatch(/export const \w+ = (query|mutation|action)\(/);
+  });
+
+  test("testing.clearMyTestStockPhotoConsent: testing deployments only, signed in", async () => {
+    const saved = process.env.TESTING_RESET_SECRET;
+    try {
+      delete process.env.TESTING_RESET_SECRET;
+      const prod = convexTest(schema, modules);
+      await expect(
+        prod.withIdentity(SIGNED_IN).mutation(api.testing.clearMyTestStockPhotoConsent, {}),
+      ).rejects.toThrow(/not enabled/);
+      process.env.TESTING_RESET_SECRET = "x";
+      const dev = convexTest(schema, modules);
+      await expect(dev.mutation(api.testing.clearMyTestStockPhotoConsent, {})).rejects.toThrow(/Not authenticated/);
+    } finally {
+      if (saved === undefined) delete process.env.TESTING_RESET_SECRET;
+      else process.env.TESTING_RESET_SECRET = saved;
+    }
   });
 });

@@ -20,6 +20,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // satisfy imports.
 const openCounts = vi.hoisted(() => ({
   answer: undefined as { open: number; more: boolean } | undefined,
+  // NEO-976: the shared photos to review.
+  review: undefined as { count: number; more: boolean } | undefined,
   asked: [] as string[],
 }));
 
@@ -29,6 +31,7 @@ vi.mock("convex/react", async () => {
   // NEO-916: the one query the Admin layout itself reads, the open-request count behind the pink bubble.
   useQuery: (ref: never) => {
     openCounts.asked.push(getFunctionName(ref));
+    if (getFunctionName(ref) === "catalogPhotos:reviewCount") return openCounts.review;
     return getFunctionName(ref) === "requests:crewOpenCounts" ? openCounts.answer : undefined;
   },
   useMutation: () => vi.fn(),
@@ -59,7 +62,7 @@ const CATALOG_TOOLS = [
   // NEO-856.
   ["Caption Words", "/catalog/caption-words"],
   // NEO-939.
-  ["Scans", "/catalog/reference-scans"],
+  ["Photos", "/catalog/reference-scans"],
 ];
 
 const ADMIN_TOOLS = [
@@ -103,6 +106,7 @@ const links = (nav: HTMLElement) =>
 
 beforeEach(() => {
   openCounts.answer = undefined;
+  openCounts.review = undefined;
   openCounts.asked = [];
 });
 
@@ -152,6 +156,7 @@ describe.each(SECTIONS)("the $title section", ({ root, title, nav: navName, tool
 
 describe("the pink count on Collector Requests (NEO-916)", () => {
   const requestsLink = () => screen.getByRole("link", { name: "Collector Requests" });
+  const described = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent;
 
   it("shows nothing while the count loads and at zero", () => {
     renderAt("/admin/sync-status");
@@ -159,6 +164,7 @@ describe("the pink count on Collector Requests (NEO-916)", () => {
     expect(requestsLink().hasAttribute("aria-describedby")).toBe(false);
     cleanup();
     openCounts.answer = { open: 0, more: false };
+    openCounts.review = { count: 0, more: false };
     renderAt("/admin/sync-status");
     expect(requestsLink().querySelector(".tab-count")).toBeNull();
   });
@@ -172,11 +178,25 @@ describe("the pink count on Collector Requests (NEO-916)", () => {
     const link = requestsLink();
     const badge = link.querySelector(".tab-count");
     expect(badge?.classList.contains("tab-count-pink")).toBe(true);
-    expect(badge?.textContent).toBe(`${text} open`);
+    expect(badge?.firstChild?.textContent).toBe(text);
     expect(badge?.getAttribute("aria-hidden")).toBe("true");
     // The name is the label alone; the count is the description.
     expect(screen.getByRole("link", { name: "Collector Requests" })).toBe(link);
-    expect(link.getAttribute("aria-describedby")).toBe(badge?.id);
+    expect(described(link)).toBe(`${text} open`);
+  });
+
+  it.each([
+    ["both", { open: 3, more: false }, { count: 12, more: false }, "15", "3 open, 12 to review"],
+    ["photos alone", { open: 0, more: false }, { count: 12, more: false }, "12", "12 to review"],
+    ["photos, the requests still loading", undefined, { count: 5, more: false }, "5", "5 to review"],
+    ["past the cap together", { open: 60, more: false }, { count: 60, more: false }, "99+", "60 open, 60 to review"],
+  ])("adds the shared photos to review: %s (NEO-976)", (_name, answer, review, pill, said) => {
+    openCounts.answer = answer;
+    openCounts.review = review;
+    renderAt("/admin/sync-status");
+    const link = requestsLink();
+    expect(link.querySelector(".tab-count")?.firstChild?.textContent).toBe(pill);
+    expect(described(link)).toBe(said);
   });
 
   it("sits on the tab whether it is the current page or not, and on no other tab", () => {
@@ -192,6 +212,7 @@ describe("the pink count on Collector Requests (NEO-916)", () => {
     renderAt("/catalog/players");
     expect(document.querySelector(".tab-count")).toBeNull();
     expect(openCounts.asked).not.toContain("requests:crewOpenCounts");
+    expect(openCounts.asked).not.toContain("catalogPhotos:reviewCount");
   });
 });
 
@@ -224,6 +245,6 @@ describe("the hubs", () => {
     // NEO-856.
     expect(screen.getByText(/abbreviations and droppable words/i)).toBeTruthy();
     // NEO-939.
-    expect(screen.getByText(/card scans NB matches a checklist against/i)).toBeTruthy();
+    expect(screen.getByText(/stock photos NB matches a checklist against/i)).toBeTruthy();
   });
 });

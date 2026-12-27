@@ -68,6 +68,10 @@ export const MAX_FILE_NAME = 200;
  * `user_`), so no signed-in caller ever matches it.
  */
 export const DELETED_UPLOADER = "deleted-user";
+
+/** A Clerk user id, as the rows hold it: `user_` then the rest. */
+export const CLERK_USER_ID = /^user_/;
+
 /** One `forgetUploader` run: at most this many headers and this many links. */
 export const FORGET_UPLOADER_PER_RUN = 200;
 

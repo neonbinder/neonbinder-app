@@ -148,7 +148,7 @@ function MenuRow({ item, counts }: { item: NavItem; counts: NavCounts | undefine
     >
       <item.icon className="w-5 h-5 shrink-0" aria-hidden="true" />
       <span className="text-sm font-medium">{item.label}</span>
-      {badge.text && <NavCountBadge id={badge.id} text={badge.text} />}
+      {badge.text && <NavCountBadge id={badge.id} text={badge.text} description={badge.description} />}
     </NavLink>
   );
 }

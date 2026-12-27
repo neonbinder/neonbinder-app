@@ -11,24 +11,65 @@ import {
   UserIcon,
   WrenchScrewdriverIcon,
 } from "@heroicons/react/24/outline";
+import { UNREAD_BADGE_CAP } from "@/lib/requests/limits";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
 
 /** The counts a nav item can show. */
 export type NavBadgeKey = "requests" | "crew";
 
+/** NEO-976 — shared photos to review; `more` is set past the cap ("99+"). */
+export interface ReviewCount {
+  count: number;
+  more: boolean;
+}
+
 /** One unread count; `more` is set past the engine's cap ("99+"). */
 export interface NavCount {
   unread: number;
   more: boolean;
+  /** NEO-976 — the shared photos to review, added to the number of the crew's counts. */
+  review?: ReviewCount;
 }
 
 export type NavCounts = Partial<Record<NavBadgeKey, NavCount>>;
 
-/** What a badge reads, or null when there is nothing to show. */
+/**
+ * NEO-976 — one of the crew's counts with the photos to review beside it.
+ * Either may still be loading without hiding the other; undefined while both are.
+ */
+export function withReview(
+  count: { unread: number; more: boolean } | undefined,
+  review: ReviewCount | undefined,
+): NavCount | undefined {
+  if (!count && !review) return undefined;
+  return { unread: count?.unread ?? 0, more: count?.more ?? false, ...(review ? { review } : {}) };
+}
+
+/** What a badge reads, its counts added up, or null when there is nothing to show. */
 export function navCountText(count: NavCount | undefined): string | null {
   if (!count) return null;
-  if (count.more) return "99+";
-  return count.unread > 0 ? String(count.unread) : null;
+  const total = count.unread + (count.review?.count ?? 0);
+  if (count.more || count.review?.more || total > UNREAD_BADGE_CAP) return `${UNREAD_BADGE_CAP}+`;
+  return total > 0 ? String(total) : null;
+}
+
+/**
+ * What a badge's number counts, as the description of its link or chip:
+ * "3 unread", "12 to review", or "3 unread, 12 to review". `word` names the
+ * first count ("unread" by default; Collector Requests counts "open", NEO-916).
+ */
+export function navCountDescription(count: NavCount | undefined, word: "unread" | "open" = "unread"): string {
+  if (!count) return "";
+  const part = (n: number, more: boolean, what: string) => {
+    if (more) return `${UNREAD_BADGE_CAP}+ ${what}`;
+    return n > 0 ? `${n} ${what}` : null;
+  };
+  return [
+    part(count.unread, count.more, word),
+    part(count.review?.count ?? 0, count.review?.more ?? false, "to review"),
+  ]
+    .filter((p) => p !== null)
+    .join(", ");
 }
 
 /** Whether any count is above zero (the menu toggle's dot). */
@@ -36,39 +77,50 @@ export function hasUnread(counts: NavCounts | undefined): boolean {
   return !!counts && Object.values(counts).some((c) => navCountText(c) !== null);
 }
 
+/** What the menu toggle's dot stands for: "Unread messages", "Photos to review", or both. */
+export function dotDescription(counts: NavCounts | undefined): string {
+  const all = Object.values(counts ?? {});
+  const messages = all.some((c) => c.more || c.unread > 0);
+  const photos = all.some((c) => c.review && (c.review.more || c.review.count > 0));
+  if (messages && photos) return "Unread messages, photos to review";
+  return photos ? "Photos to review" : "Unread messages";
+}
+
 /**
- * NEO-720 — the count beside a tab's (or menu row's) label. Text, not a bare
- * number: the link's own name stays "Requests" (the badge is hidden from it)
- * and `aria-describedby` on the link reads "3 unread" as its description. The
- * caller passes the `id` it points at. `word` is what the number counts
- * ("unread" by default; the admin nav's Collector Requests counts "open", NEO-916)
- * and `tone="pink"` fills it neon pink with its own ink (the one count that
- * asks an admin to act), in place of the tab's hue.
+ * NEO-720 — the count beside a tab's (or menu row's, or chip's) label. The pill
+ * is hidden from the name, so a link stays "Requests"; the caller points its
+ * `aria-describedby` at `id`, which reads `description` ("3 unread"): what the
+ * number counts, not the bare number (NEO-976: it may add two counts up).
+ * `tone="pink"` fills it neon pink with its own ink (a count that asks an admin
+ * to act), in place of the tab's hue.
  */
 export function NavCountBadge({
   id,
   text,
-  word = "unread",
+  description,
   tone,
 }: {
   id: string;
   text: string;
-  word?: "unread" | "open";
+  description: string;
   tone?: "pink";
 }) {
   return (
-    <span id={id} aria-hidden="true" className={tone === "pink" ? "tab-count tab-count-pink" : "tab-count"}>
+    <span aria-hidden="true" className={tone === "pink" ? "tab-count tab-count-pink" : "tab-count"}>
       {text}
-      <span className="sr-only"> {word}</span>
+      <span id={id} className="sr-only">
+        {description}
+      </span>
     </span>
   );
 }
 
-/** A nav item's badge text and the id the link describes itself by; both null with no count. */
+/** A nav item's badge text, its description and the id the link describes itself by; `text` is null with no count. */
 export function useNavBadge(item: NavItem, counts: NavCounts | undefined) {
   const id = useId();
-  const text = item.badge ? navCountText(counts?.[item.badge]) : null;
-  return { id, text };
+  const count = item.badge ? counts?.[item.badge] : undefined;
+  const text = navCountText(count);
+  return { id, text, description: navCountDescription(count) };
 }
 
 export interface NavItem {
@@ -84,7 +136,8 @@ export interface NavItem {
   requiresAdmin?: boolean;
   /**
    * Which unread count this tab carries, read from the `counts` the shell
-   * passes (NEO-720): `requests` is the collector's own, `crew` the crew's.
+   * passes (NEO-720): `requests` is the collector's own, `crew` the crew's
+   * (with the shared photos to review, NEO-976).
    * Left out, the tab has no badge.
    */
   badge?: NavBadgeKey;
@@ -267,7 +320,7 @@ function Tab({
       <span className="text-base font-medium">
         {item.label}
       </span>
-      {badge.text && <NavCountBadge id={badge.id} text={badge.text} />}
+      {badge.text && <NavCountBadge id={badge.id} text={badge.text} description={badge.description} />}
     </NavLink>
   );
 }

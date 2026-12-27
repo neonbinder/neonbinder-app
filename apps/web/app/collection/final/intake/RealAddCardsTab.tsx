@@ -141,6 +141,7 @@ import WidePickChecklist from "./WidePickChecklist";
 import { CheckActions, DrawerVersions, GroupQuestion, Prompt } from "./wideChecks";
 import AddCardsChecklist from "./AddCardsChecklist";
 import SetChangeDialog from "./SetChangeDialog";
+import ScanStockPhotoAsk from "./ScanStockPhotoAsk";
 import { ScannerJoin, SPEECH_AFTER_FOCUS_MS, startRefusal } from "./ScannerJoin";
 import {
   beginSend,
@@ -1493,6 +1494,8 @@ function AddCardsScreen({
             onCancel={() => cancelSetChoice()}
           />
         )}
+        {/* NEO-976: asked after a save, until answered, whether the card photos may be stock photos. */}
+        {run && <ScanStockPhotoAsk key={run._id} runId={run._id} onError={(e) => notify(writeErrorMessage(e))} />}
         {runParam && (!runId || run === null) && (
           <p className="m-0 rounded-md border border-rule p-3 text-sm text-ink-2">
             That run isn&apos;t yours or is gone.{" "}

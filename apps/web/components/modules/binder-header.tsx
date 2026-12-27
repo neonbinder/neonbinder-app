@@ -7,7 +7,7 @@ import { BrandMark } from "@/components/primitives/BrandMark";
 import { useStickyHeaderHeight } from "@/src/hooks/useStickyHeaderHeight";
 import NeonButton from "./NeonButton";
 import { MOBILE_NAV_ID } from "./mobile-nav";
-import { hasUnread, type NavCounts } from "./binder-tabs";
+import { dotDescription, hasUnread, type NavCounts } from "./binder-tabs";
 
 interface BinderHeaderProps {
   isMobileMenuOpen: boolean;
@@ -137,7 +137,7 @@ export default function BinderHeader({
               aria-hidden="true"
               className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-pick-amber-ink ring-2 ring-surface"
             >
-              <span className="sr-only">Unread messages</span>
+              <span className="sr-only">{dotDescription(counts)}</span>
             </span>
           )}
         </button>

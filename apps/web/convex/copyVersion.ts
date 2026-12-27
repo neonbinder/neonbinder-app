@@ -24,8 +24,9 @@
  *  - a line's photos change cards with it, so both cards are also queued as any
  *    photo change is (`queueIfHomeLists`: a photo refresh for a line in a
  *    listed box, none for a line that only lends its photos);
- *  - NEO-939: the copy's reference scan leaves the old version for the new one,
- *    at the collector tier (`matchReferences.syncMatchReference`).
+ *  - NEO-976: a stock photo made from the copy showed the wrong version, so it
+ *    comes off the old card and is offered for the new one, to wait for an
+ *    admin (`moveStockPhotosForVersionChange`).
  */
 
 import { v } from "convex/values";
@@ -52,10 +53,9 @@ import {
   requireCommonPriceForBoxed,
 } from "./collectionRequests";
 import { queueIfHomeLists } from "./copyPhotos";
+import { moveStockPhotosForVersionChange } from "./stockPhotoOffers";
 import { takeDownArg } from "./lib/takeDownArg";
 import { refuseTakeDown, watchListings } from "./listingTakeDown";
-import { syncMatchReference } from "./matchReferences";
-import { MATCH_REFERENCE_TIER } from "./schema";
 import { copyVersionChangedEvent } from "./usageEvents";
 import { MAX_SEARCH_SCAN, searchChecklistCards } from "./intakeRuns";
 import {
@@ -304,8 +304,6 @@ export const changeVersion = mutation({
     });
     // Folded away: its pocket is free again.
     if (twinId) await pocketEmptied(ctx, row.homeId, row.slot);
-    // NEO-939: before `applyCopyChanges`, which keeps the tier this sets.
-    if (row.hasPhotos) await syncMatchReference(ctx, row._id, { tier: MATCH_REFERENCE_TIER.collector });
     await applyCopyChanges(ctx, ownerId, changes);
     // Photos left one card and arrived on the other. A line with photos never
     // folds, so `row`'s home is the line's home.
@@ -314,6 +312,7 @@ export const changeVersion = mutation({
         await queueIfHomeLists(ctx, ownerId, { ...row, cardId });
       }
     }
+    await moveStockPhotosForVersionChange(ctx, { ownerId, copyId: row._id });
     await copyVersionChangedEvent(ctx, ownerId);
     await refuseTakeDown(watch, [
       { from: row._id, cardId: args.cardId, to: twinId ?? row._id },

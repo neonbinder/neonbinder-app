@@ -23,7 +23,14 @@ vi.mock("@clerk/clerk-react", () => ({
   }),
 }));
 
-import BinderTabs, { NAV_ITEMS, NavCountBadge, navCountText, type NavCounts } from "./binder-tabs";
+import BinderTabs, {
+  NAV_ITEMS,
+  NavCountBadge,
+  navCountDescription,
+  navCountText,
+  withReview,
+  type NavCounts,
+} from "./binder-tabs";
 
 /** What a control's aria-describedby points at, as text. */
 function described(el: HTMLElement): string | undefined {
@@ -223,18 +230,54 @@ describe("BinderTabs", () => {
       expect(described(screen.getByRole("link", { name: "Requests" }))).toBe("2 unread");
     });
 
-    it("NavCountBadge says unread by default, and \"open\" in pink when asked (NEO-916)", () => {
+    it("NavCountBadge shows the number, pink when asked, and is described by what it counts", () => {
       const { container } = render(
         <>
-          <NavCountBadge id="a" text="3" />
-          <NavCountBadge id="b" text="99+" word="open" tone="pink" />
+          <NavCountBadge id="a" text="3" description="3 unread" />
+          <NavCountBadge id="b" text="99+" description="99+ open" tone="pink" />
         </>,
       );
       const [plain, pink] = Array.from(container.querySelectorAll(".tab-count"));
-      expect(plain.textContent).toBe("3 unread");
+      expect(plain.firstChild?.textContent).toBe("3");
+      expect(plain.getAttribute("aria-hidden")).toBe("true");
+      expect(document.getElementById("a")?.textContent).toBe("3 unread");
       expect(plain.classList.contains("tab-count-pink")).toBe(false);
-      expect(pink.textContent).toBe("99+ open");
+      expect(pink.firstChild?.textContent).toBe("99+");
+      expect(document.getElementById("b")?.textContent).toBe("99+ open");
       expect(pink.classList.contains("tab-count-pink")).toBe(true);
+    });
+
+    it("adds the photos to review to the crew's count, and says each (NEO-976)", () => {
+      renderTabs({ crew: { unread: 3, more: false, review: { count: 12, more: false } } });
+      const admin = screen.getByRole("link", { name: "Admin" });
+      expect(admin.querySelector(".tab-count")?.firstChild?.textContent).toBe("15");
+      expect(described(admin)).toBe("3 unread, 12 to review");
+    });
+
+    it("counts the photos to review alone (NEO-976)", () => {
+      renderTabs({ crew: { unread: 0, more: false, review: { count: 12, more: false } } });
+      const admin = screen.getByRole("link", { name: "Admin" });
+      expect(admin.querySelector(".tab-count")?.firstChild?.textContent).toBe("12");
+      expect(described(admin)).toBe("12 to review");
+    });
+
+    it.each([
+      // [unread, more, review, review more, pill, description]
+      [50, false, 49, false, "99", "50 unread, 49 to review"],
+      [50, false, 50, false, "99+", "50 unread, 50 to review"],
+      [99, true, 0, false, "99+", "99+ unread"],
+      [2, false, 99, true, "99+", "2 unread, 99+ to review"],
+    ])("sums %i (more %s) and %i (more %s) as %s (NEO-976)", (unread, more, reviewed, reviewMore, pill, said) => {
+      const count = { unread, more, review: { count: reviewed, more: reviewMore } };
+      expect(navCountText(count)).toBe(pill);
+      expect(navCountDescription(count)).toBe(said);
+    });
+
+    it("shows one of the crew's counts while the other still loads (NEO-976)", () => {
+      expect(withReview(undefined, undefined)).toBeUndefined();
+      expect(navCountDescription(withReview({ unread: 4, more: false }, undefined))).toBe("4 unread");
+      expect(navCountDescription(withReview(undefined, { count: 6, more: false }))).toBe("6 to review");
+      expect(navCountText(withReview({ unread: 0, more: false }, { count: 0, more: false }))).toBeNull();
     });
 
     it("reads nothing for no count", () => {

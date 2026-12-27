@@ -1,6 +1,6 @@
 /**
- * NEO-939 — /catalog/reference-scans: one checklist's reference scans and the
- * switch that stops NB using them.
+ * NEO-939 — /catalog/reference-scans: one checklist's stock photos (NEO-976)
+ * and the switch that stops NB matching with them.
  *
  * The paged read is a fake that behaves as the real one does from where the page
  * stands: pages arrive one at a time when the test delivers them, and a page can
@@ -100,7 +100,8 @@ const SUMMARY = {
   },
   total: 2,
   truncated: false,
-  byTier: { printed: 1, collector: 1, singleChecklist: 0, keptMatched: 0 },
+  reviewed: 1,
+  unreviewed: 1,
   stoppedAt: null as number | null,
 };
 
@@ -108,7 +109,7 @@ function scan(n: number, over: Record<string, unknown> = {}) {
   return {
     referenceId: `ref${n}`,
     card: { cardNumber: String(n), cardName: "", players: [{ _id: `p${n}`, name: `Player ${n}` }] },
-    tier: 1,
+    reviewed: true,
     hasBorder: false,
     referencedAt: 1,
     imageUrl: `https://photos.invalid/${n}.jpg`,
@@ -143,7 +144,7 @@ const deliver = () =>
     server.delivered += 1;
     server.listeners.forEach((l) => l());
   });
-const scanLinks = () => within(screen.getByRole("list", { name: "Front scans" })).getAllByRole("link");
+const scanLinks = () => within(screen.getByRole("list", { name: "Front stock photos" })).getAllByRole("link");
 const stateLine = () => screen.getByRole("status").textContent;
 
 describe("who may see it", () => {
@@ -158,9 +159,9 @@ describe("who may see it", () => {
 describe("with no checklist", () => {
   it("says so and leads to the Set Builder, asking the server nothing", async () => {
     const view = open("/catalog/reference-scans");
-    expect(screen.getByRole("heading", { level: 2, name: "Reference Scans" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Stock Photos" })).toBeTruthy();
     expect(
-      screen.getByText("No checklist picked. Open one in the Set Builder and press See matching scans."),
+      screen.getByText("No checklist picked. Open one in the Set Builder and press See stock photos."),
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Find a checklist" }).getAttribute("href")).toBe("/catalog/set-builder");
     expect(server.queried).toEqual([]);
@@ -172,16 +173,16 @@ describe("loading, not found and error", () => {
   it("says it is loading until the summary answers", () => {
     server.summary = undefined;
     open();
-    expect(screen.getByRole("status").textContent).toBe("Loading scans…");
+    expect(screen.getByRole("status").textContent).toBe("Loading stock photos…");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says it is loading the grid until the first page answers, with the stop switch already there", () => {
     server.delivered = 0;
     open();
-    expect(screen.getByText("Loading scans…")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop using scans" })).toBeTruthy();
-    expect(screen.queryByRole("list", { name: "Front scans" })).toBeNull();
+    expect(screen.getByText("Loading stock photos…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop matching with stock photos" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Front stock photos" })).toBeNull();
   });
 
   it.each([
@@ -199,7 +200,7 @@ describe("loading, not found and error", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     server.throws = true;
     open();
-    expect(screen.getByRole("alert").textContent).toBe("Couldn't load these scans.");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't load these stock photos.");
     server.throws = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.queryByRole("alert")?.textContent).toBe("");
@@ -209,23 +210,22 @@ describe("loading, not found and error", () => {
 });
 
 describe("the scans", () => {
-  it("names the checklist, counts what NB is using and shows each front with why it is trusted", async () => {
-    server.pages = [[scan(1, { tier: 4 }), scan(2, { tier: 3 }), scan(3, { tier: 2 }), scan(4)]];
-    server.summary = { ...SUMMARY, total: 4 };
+  it("names the checklist, counts what NB is using and says whether each front is reviewed", async () => {
+    server.pages = [[scan(1), scan(2, { reviewed: false })]];
+    server.summary = { ...SUMMARY, total: 2 };
     const view = open();
     expect(screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Gold Refractor" })).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
-    expect(stateLine()).toBe("NB is using 4 scans to match cards.");
-    for (const words of [
-      "Version read off the card",
-      "A collector picked this version",
-      "Scanned with this version already picked",
-      "NB matched it and the collector kept it",
-    ]) {
-      expect(screen.getByText(words)).toBeTruthy();
-    }
+    expect(stateLine()).toBe("NB is using 2 stock photos to match cards.");
+    const items = within(screen.getByRole("list", { name: "Front stock photos" })).getAllByRole("listitem");
+    expect(within(items[0]).getByText("Reviewed")).toBeTruthy();
+    // The unreviewed one leads to its checklist on the shared photo review.
+    const review = within(items[1]).getByRole("link", { name: "Not reviewed yet, open review: stock photo 2, #2 Player 2" });
+    expect(review.textContent).toBe("Not reviewed yet");
+    expect(review.getAttribute("href")).toBe(`/admin/card-requests?kind=photos&open=${SUMMARY.checklistId}`);
+    expect(within(items[0]).queryByRole("link", { name: /^Not reviewed/ })).toBeNull();
     expect(screen.getByText("#1 Player 1")).toBeTruthy();
-    const link = screen.getByRole("link", { name: "Scan 1, #1 Player 1 (opens in a new tab)" });
+    const link = screen.getByRole("link", { name: "Stock photo 1, #1 Player 1 (opens in a new tab)" });
     expect(link.getAttribute("href")).toBe("https://photos.invalid/1.jpg");
     expect(link.querySelector("img")?.getAttribute("src")).toBe("https://photos.invalid/1-thumb.jpg");
     // A long grid: each thumbnail is fetched only as it nears the screen.
@@ -246,9 +246,9 @@ describe("the scans", () => {
     ];
     open();
     expect(scanLinks().map((l) => l.textContent + (l.querySelector("img")?.getAttribute("alt") ?? ""))).toEqual([
-      " (opens in a new tab)Scan 1, #13 Elly, Sliding variation",
-      " (opens in a new tab)Scan 2, #13 Elly, Sliding variation",
-      " (opens in a new tab)Scan 3, #7 Dolphins Leaders",
+      " (opens in a new tab)Stock photo 1, #13 Elly, Sliding variation",
+      " (opens in a new tab)Stock photo 2, #13 Elly, Sliding variation",
+      " (opens in a new tab)Stock photo 3, #7 Dolphins Leaders",
     ]);
   });
 
@@ -256,22 +256,22 @@ describe("the scans", () => {
     server.pages = [[scan(1)]];
     server.summary = { ...SUMMARY, total: 1 };
     open();
-    expect(stateLine()).toBe("NB is using 1 scan to match cards.");
+    expect(stateLine()).toBe("NB is using 1 stock photo to match cards.");
   });
 
   it("counts the list itself once every page is in, not the rows the server has since let go of", () => {
     server.summary = { ...SUMMARY, total: 5 };
     open();
-    expect(stateLine()).toBe("NB is using 2 scans to match cards.");
+    expect(stateLine()).toBe("NB is using 2 stock photos to match cards.");
   });
 
   it("says when there are none, with the stop switch still there", async () => {
     server.pages = [[]];
     server.summary = { ...SUMMARY, total: 0 };
     const view = open();
-    expect(stateLine()).toBe("NB isn't using any scans from this checklist yet.");
-    expect(screen.queryByRole("list", { name: "Front scans" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Stop using scans" })).toBeTruthy();
+    expect(stateLine()).toBe("NB isn't matching with any stock photos from this checklist yet.");
+    expect(screen.queryByRole("list", { name: "Front stock photos" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop matching with stock photos" })).toBeTruthy();
     await expectAccessibleInBothModes(view.container, { label: "reference scans, empty" });
   });
 });
@@ -288,8 +288,8 @@ describe("pages that come back short", () => {
     await deliver();
     expect(server.loadMoreCalls).toEqual([PAGE_SIZE, PAGE_SIZE, PAGE_SIZE]);
     expect(scanLinks()).toHaveLength(PAGE_SIZE);
-    expect(screen.getByRole("button", { name: "Show more scans" })).toBeTruthy();
-    expect(stateLine()).toBe("NB is using more than 500 scans to match cards.");
+    expect(screen.getByRole("button", { name: "Show more stock photos" })).toBeTruthy();
+    expect(stateLine()).toBe("NB is using more than 500 stock photos to match cards.");
   });
 
   it("stops asking when there is no more", async () => {
@@ -307,16 +307,16 @@ describe("pages that come back short", () => {
     server.summary = { ...SUMMARY, total: PAGE_SIZE + 1 };
     open();
     expect(server.loadMoreCalls).toEqual([]);
-    const more = screen.getByRole("button", { name: "Show more scans" });
+    const more = screen.getByRole("button", { name: "Show more stock photos" });
     more.focus();
     fireEvent.click(more);
     expect(server.loadMoreCalls).toEqual([PAGE_SIZE]);
     expect(screen.getByRole("button", { name: "Loading more…" })).toBe(document.activeElement);
     await deliver();
     expect(scanLinks()).toHaveLength(PAGE_SIZE + 1);
-    expect(screen.queryByRole("button", { name: "Show more scans" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Front scans" }));
-    expect(document.activeElement?.contains(screen.getByRole("list", { name: "Front scans" }))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Show more stock photos" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Front stock photos" }));
+    expect(document.activeElement?.contains(screen.getByRole("list", { name: "Front stock photos" }))).toBe(true);
   });
 
   it("says how many arrived once they are in, and nothing before a press", async () => {
@@ -327,32 +327,32 @@ describe("pages that come back short", () => {
     const view = open();
     // Only the state line until there is something to announce.
     expect(screen.getAllByRole("status")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
-    const said = () => within(screen.getByRole("group", { name: "Front scans" })).getByRole("status").textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Show more stock photos" }));
+    const said = () => within(screen.getByRole("group", { name: "Front stock photos" })).getByRole("status").textContent;
     expect(said()).toBe("");
     await deliver();
-    expect(said()).toBe(`${PAGE_SIZE} more scans added.`);
+    expect(said()).toBe(`${PAGE_SIZE} more stock photos added.`);
     await expectAccessibleInBothModes(view.container, { label: "reference scans, more added" });
-    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show more stock photos" }));
     await deliver();
     await deliver();
-    expect(said()).toBe("1 more scan added.");
+    expect(said()).toBe("1 more stock photo added.");
   });
 
   it("says there are no more when a press brings none", async () => {
     server.pages = [Array.from({ length: PAGE_SIZE }, (_, i) => scan(i + 1)), []];
     server.summary = { ...SUMMARY, total: PAGE_SIZE };
     open();
-    fireEvent.click(screen.getByRole("button", { name: "Show more scans" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show more stock photos" }));
     await deliver();
-    expect(within(screen.getByRole("group", { name: "Front scans" })).getByRole("status").textContent).toBe(
-      "No more scans.",
+    expect(within(screen.getByRole("group", { name: "Front stock photos" })).getByRole("status").textContent).toBe(
+      "No more stock photos.",
     );
   });
 
   it("keeps the list out of session recordings", () => {
     open();
-    expect(screen.getByRole("list", { name: "Front scans" }).classList.contains("ph-no-capture")).toBe(true);
+    expect(screen.getByRole("list", { name: "Front stock photos" }).classList.contains("ph-no-capture")).toBe(true);
   });
 });
 
@@ -361,7 +361,7 @@ describe("stopping and starting again", () => {
     let finish!: () => void;
     server.stop.mockReturnValue(new Promise<null>((resolve) => (finish = () => resolve(null))));
     open();
-    const button = screen.getByRole("button", { name: "Stop using scans" });
+    const button = screen.getByRole("button", { name: "Stop matching with stock photos" });
     fireEvent.click(button);
     fireEvent.click(button);
     expect(server.stop).toHaveBeenCalledTimes(1);
@@ -376,19 +376,19 @@ describe("stopping and starting again", () => {
     server.summary = { ...SUMMARY, stoppedAt: new Date(2026, 11, 23, 12).getTime() };
     const view = open();
     const date = new Date(2026, 11, 23, 12).toLocaleDateString([], { dateStyle: "medium" });
-    expect(stateLine()).toBe(`Stopped ${date}. NB isn't using any scans from this checklist.`);
+    expect(stateLine()).toBe(`Stopped ${date}. NB isn't matching with any stock photos from this checklist.`);
     expect(scanLinks()).toHaveLength(2);
     await expectAccessibleInBothModes(view.container, { label: "reference scans, stopped" });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Start using scans again" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start matching with stock photos again" }));
     });
     expect(server.resume).toHaveBeenCalledWith({ checklistId: "variant1" });
     expect(server.stop).not.toHaveBeenCalled();
   });
 
   it.each([
-    [null, "Stop using scans", "stop" as const, "Couldn't stop these scans."],
-    [1, "Start using scans again", "resume" as const, "Couldn't start these scans again."],
+    [null, "Stop matching with stock photos", "stop" as const, "Couldn't stop matching with these photos."],
+    [1, "Start matching with stock photos again", "resume" as const, "Couldn't start matching with these photos again."],
   ])("says why it failed (stoppedAt %s) and can be pressed again", async (stoppedAt, name, which, failed) => {
     server.summary = { ...SUMMARY, stoppedAt };
     server[which].mockRejectedValueOnce({ data: "That checklist isn't in the catalog any more." });

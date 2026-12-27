@@ -1219,6 +1219,27 @@ export const matchReferenceTierValidator = v.union(
   v.literal(MATCH_REFERENCE_TIER.printed),
 );
 /**
+ * NEO-976 — which stock photo of a version is compared against first; higher
+ * is tried first. Numbers, so `stockReferences.by_checklist` sorts by them.
+ * Between the two ends, a photo no admin has reviewed keeps the tier its scan
+ * earned (`catalogCardPhotos.evidence`).
+ */
+export const STOCK_REFERENCE_RANK = {
+  /** Not reviewed, and nothing says how its version was decided: tried last. */
+  unsure: 0,
+  ...MATCH_REFERENCE_TIER,
+  /** An admin approved it or added it. */
+  reviewed: 5,
+} as const;
+export const stockReferenceRankValidator = v.union(
+  v.literal(STOCK_REFERENCE_RANK.unsure),
+  v.literal(STOCK_REFERENCE_RANK.keptMatched),
+  v.literal(STOCK_REFERENCE_RANK.singleChecklist),
+  v.literal(STOCK_REFERENCE_RANK.collector),
+  v.literal(STOCK_REFERENCE_RANK.printed),
+  v.literal(STOCK_REFERENCE_RANK.reviewed),
+);
+/**
  * NEO-358 — one collector's whole collection in three numbers, kept on their
  * Main binder (see `collectionContainers.tally`): physical copies (quantities
  * summed), line items, and distinct cards. NEO-364: binder homes only, never
@@ -1711,14 +1732,24 @@ export const catalogPhotoStatusValidator = v.union(
  *   edit        an admin's turn/crop of the side's live stock photo
  *   suggestion  a collector's copy photo, re-rendered (a `photo` request)
  *   cardRequest a "Request a card" photo the approving admin chose to use
- * Each has its own hourly cap (`by_added_by_source`).
+ * NEO-976 — copies of photos whose owner agreed to share them:
+ *   scan        a saved Add Cards scan
+ *   handPhoto   a photo they added to a copy by hand
+ *   ownerLoad   the one-time load of an owner's earlier photos. Its own
+ *               value, so the load never counts against the daily sharing cap
+ * Each source is counted for its caps through `by_added_by_source`.
  */
 export const catalogPhotoSourceValidator = v.union(
   v.literal("upload"),
   v.literal("edit"),
   v.literal("suggestion"),
   v.literal("cardRequest"),
+  v.literal("scan"),
+  v.literal("handPhoto"),
+  v.literal("ownerLoad"),
 );
+/** NEO-976 — the `catalogCardPhotos` sources made from a photo its owner shared. */
+export const SHARED_PHOTO_SOURCES = ["scan", "handPhoto", "ownerLoad"] as const;
 
 /**
  * NEO-381 — a collector's suggested stock photo for a catalog card. The
@@ -2662,6 +2693,12 @@ export default defineSchema({
      * stamp.
      */
     dashboardStampsFrom: v.optional(v.number()),
+    /**
+     * NEO-976 — whether NB may turn this collector's card photos into stock
+     * photos, and when they last answered. Absent: never asked. Top level, not
+     * under `preferences`, which `updateUserProfile` replaces whole.
+     */
+    stockPhotoConsent: v.optional(v.object({ allowed: v.boolean(), at: v.number() })),
   })
     .index("by_user", ["userId"])
     // NEO-415: eBay's Marketplace Account Deletion notice names the seller by
@@ -5436,6 +5473,34 @@ export default defineSchema({
     .index("by_owner", ["ownerId"]),
 
   /**
+   * ── NEO-976: stock photos that show what a version looks like ─────────────
+   *
+   * One row per card with a live front stock photo: the version check may
+   * compare a scan against it as an example of `checklistId`. Replaces
+   * `matchReferences` (private scans), which stays until its rows are drained.
+   *
+   * DERIVED, never authored: rebuilt from the card and its live front in
+   * `catalogCardPhotos` by its one writer, `stockReferences.syncStockReference`,
+   * and if they disagree the card and the photo win. A reader uses a row only
+   * while the card is still on `checklistId` and `photoId` is its live front.
+   */
+  stockReferences: defineTable({
+    checklistId: v.id("selectorOptions"),
+    cardId: v.id("cardChecklist"),
+    photoId: v.id("catalogCardPhotos"),
+    rank: stockReferenceRankValidator,
+    // The photo's 12 border numbers, as on `intakePairChecks`. Base only, and
+    // only for a photo that may give them (`stockReferences.givesBorder`);
+    // absent until measured.
+    border: v.optional(v.array(v.number())),
+  })
+    // A version's best example (eq checklist, order desc: highest rank first,
+    // then newest) and the Base row's border numbers.
+    .index("by_checklist", ["checklistId", "rank"])
+    // The one row of a card: the writer.
+    .index("by_card", ["cardId"]),
+
+  /**
    * NEO-939 — the checklists an admin has stopped NB using reference scans of.
    * A row means stopped; turning it back on deletes the row. The references
    * themselves stay, unread. `stoppedBy` is the admin's Clerk id.
@@ -6322,6 +6387,15 @@ export default defineSchema({
     // NEO-481 — on a landed edit row: the photo it replaced, while Undo can
     // still put that one back. Undo clears it, so an edit is undone once.
     replacesPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — on an edit row an Undo took back: the photo that came back, so
+    // a stock photo offer naming the edit can follow it. Nothing else reads it.
+    undoneToPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — an admin rejected this photo as a stock photo, so it is never
+    // offered again. A fact about this image, on its own row: it survives the
+    // rejected stock photo's sweep and an Undo that gives the photo a new
+    // copy, and goes when the photo does. A landed edit takes it from the photo
+    // it replaces. Server-only.
+    stockRejected: v.optional(v.literal(true)),
   })
     .index("by_copy_and_status", ["copyId", "status"])
     // The per-account test reset.
@@ -6350,7 +6424,8 @@ export default defineSchema({
    *   - `pending`: files not landed yet (an admin upload, an edit or a render
    *     in flight). Swept with its objects after an hour.
    *   - `submitted`: a suggestion rendered and waiting for the crew's review
-   *     (`requestId`). Served only to its submitter and admins.
+   *     (`requestId`), or a shared photo waiting for one (NEO-976, no
+   *     request). Served only to its submitter and admins.
    *   - `live`: the card's stock photo for `side`.
    *   - `replaced`: was live; kept an hour for Undo, then swept.
    *   - `failed`: a suggestion or card-request render that failed; swept.
@@ -6358,6 +6433,15 @@ export default defineSchema({
    * `addedBy` is the Clerk id of whoever added the row (the admin, or the
    * suggesting collector). Server-only: never projected to a collector.
    * All reads and writes go through `convex/catalogPhotos.ts`.
+   *
+   * NEO-976 — a photo its owner agreed to share (`SHARED_PHOTO_SOURCES`) is
+   * copied here too. Until an admin approves it, it carries `needsReview`, and
+   * `status` says which of two states it is in:
+   *   - `live`: shown and compared against already, below the reviewed ones;
+   *   - `submitted`: waiting, shown to nobody but admins. It has no request,
+   *     so the hourly sweep must not take it for an orphaned suggestion.
+   * Approval clears `needsReview`. A rejected row leaves like any other, and
+   * the photo it came from remembers (`collectionCopyPhotos.stockRejected`).
    */
   catalogCardPhotos: defineTable({
     cardId: v.id("cardChecklist"),
@@ -6386,6 +6470,35 @@ export default defineSchema({
     // On a `pending` cardRequest row only: the private card's upload the
     // render reads. The commit, the failure and the sweep delete it.
     fromStorageId: v.optional(v.id("_storage")),
+    // NEO-976 — on a shared photo, and carried onto an admin's edit of it: the
+    // copy it is of, and the exact photo it was made from (the one a rejection
+    // marks). Either may be gone: a copy sells, a photo is replaced. An Undo
+    // that puts the copy back under a new id re-points `copyId`.
+    copyId: v.optional(v.id("collectionCopies")),
+    copyPhotoId: v.optional(v.id("collectionCopyPhotos")),
+    // NEO-976 — beside those two: the Clerk id of the collector whose photo it
+    // is (on an admin's edit, `addedBy` is the admin). Server-only. All three
+    // go when the collector's account does (`stockPhotoConsent.forgetSharer`).
+    sharedBy: v.optional(v.string()),
+    // NEO-976 — what the photo says about its version, worked out once when it
+    // is made from the copy photo (`stockPhotoEvidence.ts`). All three describe
+    // the image, so they stay through a swap, a removal and its Undo; an
+    // admin's edit carries the first two, and its picture has no numbers yet.
+    //   fromScan    it came off an Add Cards scan (or an edit of one): only
+    //               such a photo gives a Base its border numbers
+    //   evidence    the tier its intake pair earned; absent: none
+    //   scanBorder  the 12 border numbers that pair's check measured on it
+    fromScan: v.optional(v.literal(true)),
+    evidence: v.optional(matchReferenceTierValidator),
+    scanBorder: v.optional(v.array(v.number())),
+    // NEO-976 — no admin has reviewed this shared photo. Set when the row is
+    // made and cleared by approval, never by leaving `live`, so an Undo cannot
+    // bring it back as reviewed. A list keeps only `live` and `submitted` rows.
+    needsReview: v.optional(v.literal(true)),
+    // NEO-976 — the card's checklist, while `needsReview` is set: the review
+    // list's group. The card wins if they disagree; `setShapeMove.moveCards`
+    // re-points it.
+    checklistId: v.optional(v.id("selectorOptions")),
   })
     // Live by card (eq card + "live", at most 2); the card's open
     // suggestions (eq card + "submitted"/"pending"); deleteCard and the
@@ -6399,7 +6512,20 @@ export default defineSchema({
     .index("by_request", ["requestId"])
     // Each source's hourly cap (eq user + source, range _creationTime); the
     // per-user test reset (prefix user).
-    .index("by_added_by_source", ["addedBy", "source"]),
+    .index("by_added_by_source", ["addedBy", "source"])
+    // NEO-976 — sharing turned off: that collector's waiting and unfinished
+    // shared photos (eq user + source + "submitted"/"pending").
+    .index("by_added_by_source_and_status", ["addedBy", "source", "status"])
+    // NEO-976 — every stock photo made from one copy: its version changed, or
+    // an Undo gave it a new id.
+    .index("by_copy", ["copyId"])
+    // NEO-976 — account deletion: `forgetSharer` pages the deleted user's.
+    .index("by_shared_by", ["sharedBy"])
+    // NEO-976 — the admins' review list, both states: how many photos it shows
+    // (eq true + "live", then "submitted"), and one checklist's, or checklist
+    // by checklist.
+    .index("by_needs_review_and_status", ["needsReview", "status"])
+    .index("by_needs_review_and_checklist", ["needsReview", "checklistId"]),
 
   /**
    * ── NEO-370: a card whose for-sale count changed, per platform ───────────

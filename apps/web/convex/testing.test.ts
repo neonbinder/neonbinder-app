@@ -294,7 +294,8 @@ describe("resetMyTestState", () => {
     });
     expect(await countRows(t, USER_A)).toEqual({
       publicProfiles: 0,
-      userProfiles: 0,
+      // NEO-976: the reset answers "no" to sharing photos, on a fresh row.
+      userProfiles: 1,
       prizePool: 0,
       collectionCopies: 0,
       collectionContainers: 0,
@@ -317,7 +318,8 @@ describe("resetMyTestState", () => {
 
     expect(await countRows(t, USER_A)).toEqual({
       publicProfiles: 0,
-      userProfiles: 0,
+      // NEO-976: the reset answers "no" to sharing photos, on a fresh row.
+      userProfiles: 1,
       prizePool: 0,
       collectionCopies: 0,
       collectionContainers: 0,

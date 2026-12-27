@@ -117,6 +117,14 @@ describe("MobileNav count badges (NEO-720)", () => {
     expect(screen.getByRole("link", { name: "Inventory" }).getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("adds the photos to review to the Admin row's count and says each (NEO-976)", () => {
+    role = "admin";
+    openWith({ crew: { unread: 3, more: false, review: { count: 12, more: false } } });
+    const admin = screen.getByRole("link", { name: "Admin" });
+    expect(admin.querySelector(".tab-count")?.firstChild?.textContent).toBe("15");
+    expect(described(admin)).toBe("3 unread, 12 to review");
+  });
+
   it("lists Catalog right above Admin for an admin, in lime, with no count (NEO-944)", () => {
     role = "admin";
     openWith({ requests: { unread: 0, more: false }, crew: { unread: 3, more: false } });

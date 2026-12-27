@@ -4,14 +4,15 @@ import { Outlet, useLocation } from "react-router";
 import { api } from "@/convex/_generated/api";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
 import BinderHeader from "@/components/modules/binder-header";
-import BinderTabs, { type NavCounts, type NavItem } from "@/components/modules/binder-tabs";
+import BinderTabs, { withReview, type NavCounts, type NavItem } from "@/components/modules/binder-tabs";
 import MobileNav from "@/components/modules/mobile-nav";
 import { isPickListPage } from "@/src/hooks/usePickDensity";
 import { isSetUpPage } from "@/components/SetUp/steps";
 
 /**
  * NEO-720 — the unread counts the tabs, the menu rows and the toggle's dot
- * show: the collector's own (Requests) and, for an admin, the crew's (Admin).
+ * show: the collector's own (Requests) and, for an admin, the crew's (Admin):
+ * unread messages, and the shared photos to review (NEO-976).
  * Subscribed for a signed-in shell only: the dashboard demo passes its own tabs
  * and has no one to count for, so it reads nothing.
  */
@@ -20,11 +21,13 @@ function useNavCounts(enabled: boolean): NavCounts {
   const { isAdmin, isLoaded } = useIsAdmin();
   const live = enabled && isAuthenticated;
   const requests = useQuery(api.requests.counts, live ? {} : "skip");
-  const crew = useQuery(api.requests.crewCounts, live && isLoaded && isAdmin ? {} : "skip");
-  return useMemo(
-    () => ({ ...(requests ? { requests } : {}), ...(crew ? { crew } : {}) }),
-    [requests, crew],
-  );
+  const admin = live && isLoaded && isAdmin;
+  const unread = useQuery(api.requests.crewCounts, admin ? {} : "skip");
+  const review = useQuery(api.catalogPhotos.reviewCount, admin ? {} : "skip");
+  return useMemo(() => {
+    const crew = withReview(unread, review);
+    return { ...(requests ? { requests } : {}), ...(crew ? { crew } : {}) };
+  }, [requests, unread, review]);
 }
 
 /**

@@ -84,5 +84,6 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Moving client logic to convex/lib needs its import closure](reference_moving_client_logic_to_convex_lib_needs_its_import_closure.md) — convex never imports components; move pure deps, export-star stubs, explicit-path commits
 - [Hand-built convex mock needs a stable useConvex client](reference_hand_built_convex_mock_needs_a_stable_useconvex_client.md) — return one client object, or effects keyed on it refire every render
 - [A line shown on blur eats the click](reference_line_shown_on_blur_eats_the_click.md) — apply judge-on-leave results after pointerup; share edit state between tile and drawer
+- [Add Cards parks focus in the Count](reference_add_cards_parks_focus_in_the_count.md) — a 'wait while typing' check ignores an untouched Count; settle before a modal, focus its title
 - [Portalled warning over a drawer](reference_portalled_warning_over_a_drawer_must_stop_its_events.md) — stop events in the portal wrapper; blur-commits ignore it
 - [Host focus fallback beats a later focus effect](reference_host_focus_fallback_beats_a_later_focus_effect.md) — a dialog host parks on a heading first; count that as fallen

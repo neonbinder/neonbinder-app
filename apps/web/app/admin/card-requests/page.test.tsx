@@ -142,6 +142,39 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+describe("the photos-to-review count on the Shared photos chip (NEO-976)", () => {
+  const radio = (name: string) => within(chips()).getByRole("radio", { name });
+  const pills = () => chips().querySelectorAll(".tab-count");
+
+  it("shows nothing while the count loads and at zero", () => {
+    show(["/admin/card-requests"]);
+    expect(pills()).toHaveLength(0);
+    expect(radio("Shared photos").hasAttribute("aria-describedby")).toBe(false);
+    cleanup();
+    answers.set("catalogPhotos:reviewCount", { count: 0, more: false });
+    show(["/admin/card-requests"]);
+    expect(pills()).toHaveLength(0);
+  });
+
+  it.each([
+    [{ count: 12, more: false }, "12", "12 to review"],
+    [{ count: 99, more: true }, "99+", "99+ to review"],
+  ])("shows %j as a pink %s on that chip only, with the name unchanged", (answer, text, said) => {
+    answers.set("catalogPhotos:reviewCount", answer);
+    show(["/admin/card-requests"]);
+    const chip = radio("Shared photos");
+    expect(pills()).toHaveLength(1);
+    const pill = chip.querySelector(".tab-count")!;
+    expect(pill.classList.contains("tab-count-pink")).toBe(true);
+    expect(pill.getAttribute("aria-hidden")).toBe("true");
+    expect(pill.firstChild?.textContent).toBe(text);
+    expect(document.getElementById(chip.getAttribute("aria-describedby")!)?.textContent).toBe(said);
+    for (const other of ["Waiting", "Card requests", "Sync reports"]) {
+      expect(radio(other).hasAttribute("aria-describedby")).toBe(false);
+    }
+  });
+});
+
 describe("Collector Requests in the URL", () => {
   it("is titled Collector Requests", () => {
     show(["/admin/card-requests"]);
@@ -170,10 +203,11 @@ describe("Collector Requests in the URL", () => {
   it("the chips are one radio group: one Tab stop, and the arrow keys move and pick", () => {
     show(["/admin/card-requests"]);
     const radios = within(chips()).getAllByRole("radio");
-    expect(radios.map((r) => r.textContent)).toEqual(["Waiting", "Card requests", "Sync reports"]);
-    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+    expect(radios.map((r) => r.textContent)).toEqual(["Waiting", "Card requests", "Sync reports", "Shared photos"]);
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1]);
     radios[0].focus();
-    fireEvent.keyDown(radios[0], { key: "End" });
+    fireEvent.keyDown(radios[0], { key: "ArrowRight" });
+    fireEvent.keyDown(within(chips()).getByRole("radio", { name: "Card requests" }), { key: "ArrowRight" });
     expect(url()).toBe("/admin/card-requests?kind=sync");
     expect(document.activeElement).toBe(within(chips()).getByRole("radio", { name: "Sync reports", checked: true }));
   });
@@ -463,7 +497,7 @@ describe("the lists", () => {
   it("each empty list says so in one line", () => {
     answers.set("requests:queue", queueOf([]));
     show(["/admin/card-requests"]);
-    expect(screen.getByText("Nothing waiting. Nice.")).toBeTruthy();
+    expect(screen.getByText("No open requests. Nice.")).toBeTruthy();
     cleanup();
     show(["/admin/card-requests?kind=catalog"]);
     expect(screen.getByText("No card requests waiting. Nice.")).toBeTruthy();

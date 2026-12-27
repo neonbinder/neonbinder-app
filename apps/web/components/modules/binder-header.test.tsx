@@ -12,7 +12,7 @@
  * what this file controls; whether Clerk then draws it is Clerk's contract.
  */
 
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
@@ -102,6 +102,17 @@ describe("BinderHeader menu toggle dot (NEO-720)", () => {
   it("shows it for the crew's count alone", () => {
     renderHeader({ crew: { unread: 1, more: false } });
     expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Unread messages");
+  });
+
+  it("shows it for photos to review alone, and not at zero (NEO-976)", () => {
+    renderHeader({ crew: { unread: 0, more: false, review: { count: 0, more: false } } });
+    expect(screen.getByRole("button", { name: "Open menu" }).getAttribute("aria-describedby")).toBeNull();
+    cleanup();
+    renderHeader({ crew: { unread: 0, more: false, review: { count: 2, more: false } } });
+    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Photos to review");
+    cleanup();
+    renderHeader({ requests: { unread: 1, more: false }, crew: { unread: 0, more: false, review: { count: 2, more: false } } });
+    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Unread messages, photos to review");
   });
 
   it("is gone while the menu is open: the rows carry the counts", () => {

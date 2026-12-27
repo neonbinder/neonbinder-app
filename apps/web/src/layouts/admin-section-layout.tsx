@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useQuery } from "convex/react";
 import { NavLink, Outlet } from "react-router";
 import { api } from "@/convex/_generated/api";
-import { NavCountBadge, navCountText } from "@/components/modules/binder-tabs";
+import { NavCountBadge, navCountDescription, navCountText, withReview } from "@/components/modules/binder-tabs";
 
 /**
  * The shells for the two admin tool sections: /catalog, the tools that build
@@ -60,13 +60,13 @@ export const CATALOG_SECTIONS = [
   // NEO-856. The words sticker captions are shortened with; vocabulary about
   // cards like Tags, so it sits right beside it.
   { label: "Caption Words", path: "/catalog/caption-words" },
-  // NEO-939. The card scans NB matches a checklist against; a view over one
-  // checklist rather than a vocabulary, so it comes last. One short word: nine
-  // tabs have to fit one line.
-  { label: "Scans", path: "/catalog/reference-scans" },
+  // NEO-939. The stock photos (NEO-976) NB matches a checklist against; a view
+  // over one checklist rather than a vocabulary, so it comes last. One short
+  // word: nine tabs have to fit one line.
+  { label: "Photos", path: "/catalog/reference-scans" },
 ];
 
-/** The tab that carries the open-request count. */
+/** The tab that carries the count of open requests and photos to review. */
 const REQUESTS_PATH = "/admin/card-requests";
 
 export const ADMIN_SECTIONS = [
@@ -95,18 +95,22 @@ const CATALOG_LIT = "border-neon-lime-text text-neon-lime-text";
 interface ToolCount {
   path: string;
   text: string | null;
+  /** What the number counts: "3 open, 12 to review". */
+  description: string;
 }
 
 export default function AdminSectionLayout() {
-  // NEO-916: the open requests, every kind, as a pink count on the Collector Requests tab.
+  // NEO-916: the open requests, every kind, as a pink count on the Collector Requests tab,
+  // with the shared photos to review added to it (NEO-976).
   const open = useQuery(api.requests.crewOpenCounts, {});
-  const openText = navCountText(open ? { unread: open.open, more: open.more } : undefined);
+  const review = useQuery(api.catalogPhotos.reviewCount, {});
+  const count = withReview(open ? { unread: open.open, more: open.more } : undefined, review);
   return (
     <SectionShell
       title="Admin"
       tools={ADMIN_SECTIONS}
       lit={ADMIN_LIT}
-      count={{ path: REQUESTS_PATH, text: openText }}
+      count={{ path: REQUESTS_PATH, text: navCountText(count), description: navCountDescription(count, "open") }}
       gap="gap-x-4 sm:gap-x-6"
     />
   );
@@ -148,7 +152,7 @@ function SectionShell({
         <ul className={`flex flex-wrap ${gap} gap-y-2`}>
           {tools.map((tool) => (
             <li key={tool.path}>
-              <SectionLink tool={tool} lit={lit} count={tool.path === count?.path ? count.text : null} />
+              <SectionLink tool={tool} lit={lit} count={tool.path === count?.path ? count : undefined} />
             </li>
           ))}
         </ul>
@@ -160,19 +164,20 @@ function SectionShell({
 }
 
 /** One sub-nav link; a count reads as its description ("3 open"), so the link's name stays its label. */
-function SectionLink({ tool, lit, count }: { tool: ToolLink; lit: string; count: string | null }) {
+function SectionLink({ tool, lit, count }: { tool: ToolLink; lit: string; count: ToolCount | undefined }) {
   const badgeId = useId();
+  const text = count?.text ?? null;
   return (
     <NavLink
       to={tool.path}
-      aria-describedby={count ? badgeId : undefined}
+      aria-describedby={text ? badgeId : undefined}
       className={({ isActive }) =>
         "flex items-center gap-3 px-1 py-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-outline rounded-sm " +
         (isActive ? lit : "border-transparent text-ink-3 hover:text-foreground hover:border-control")
       }
     >
       {tool.label}
-      {count && <NavCountBadge id={badgeId} text={count} word="open" tone="pink" />}
+      {count && text && <NavCountBadge id={badgeId} text={text} description={count.description} tone="pink" />}
     </NavLink>
   );
 }

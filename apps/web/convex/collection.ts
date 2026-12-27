@@ -104,7 +104,6 @@ import {
   type DepartedPhotoCopy,
   type PhotoLender,
 } from "./copyPhotos";
-import { referenceEnded, syncMatchReference } from "./matchReferences";
 import {
   collectionCopyConditionValidator,
   collectionCopyGradingValidator,
@@ -1054,15 +1053,6 @@ export async function applyCopyChanges(
     if (entry.setId) setCards.push({ setId: entry.setId, cards: delta });
   }
   await moveTally(ctx, ownerId, { copies, lines, cards });
-  // NEO-939 — a photographed line that left a card (removed, sold away, filed
-  // onto another card) takes its reference scan with it. A move between homes
-  // or a quantity change (both sides) changes no reference, and a removal by
-  // hand has ended its own already (`detachPhotos`, `dropPhotos`).
-  const left = new Set<Id<"collectionCopies">>();
-  for (const change of changes) {
-    if (change.photographedCopyId && (!change.before || !change.after)) left.add(change.photographedCopyId);
-  }
-  for (const copyId of left) if (!referenceEnded(ctx, copyId)) await syncMatchReference(ctx, copyId);
   await moveCounts(ctx, ownerId, changes);
   // NEO-815: a box's section rows (the big-box desk's per-row, per-variant counts).
   await moveSections(ctx, ownerId, changes);
@@ -1392,7 +1382,7 @@ export type CountChange = {
   setId?: Id<"selectorOptions">;
   before: Counted | null;
   after: Counted | null;
-  /** NEO-939 — the line, when it has photos: its reference scan may need to follow. */
+  /** The line, when it has photos (NEO-973: one that leaves may pass them on). */
   photographedCopyId?: Id<"collectionCopies">;
   /** NEO-973 — that line's `lendingCondition`, when it has one: boxed copies may show its photos. */
   photographedCondition?: PhotoLender["condition"];

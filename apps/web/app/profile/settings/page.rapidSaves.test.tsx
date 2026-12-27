@@ -26,6 +26,8 @@ vi.mock("convex/react", () => ({
 vi.mock("./DefaultConditionSection", () => ({ default: () => null }));
 // The Price stickers section (NEO-831) has its own test.
 vi.mock("./MinimumPrintPriceSection", () => ({ default: () => null }));
+// The Stock photos section (NEO-976) has its own test.
+vi.mock("./StockPhotoSection", () => ({ default: () => null }));
 
 import SettingsPanel from "./page";
 

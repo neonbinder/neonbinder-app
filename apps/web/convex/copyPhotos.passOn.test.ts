@@ -182,6 +182,25 @@ async function listingPhotoCopy(s: S): Promise<CopyId | null | undefined> {
 }
 
 describe("a sale takes the photographed line (NEO-973)", () => {
+  test("a photo an admin rejected as a stock photo stays rejected on the copy that takes it (NEO-976)", async () => {
+    const s = await setup();
+    const sold = await add(s, { day: "2026-01-01" });
+    const left = await add(s, { day: "2026-02-01" });
+    await photograph(s, sold, "front");
+    await photograph(s, sold, "back");
+    await s.t.run(async (ctx) => {
+      const front = (await ctx.db.query("collectionCopyPhotos").collect()).find((r) => r.copyId === sold && r.side === "front");
+      await ctx.db.patch(front!._id, { stockRejected: true });
+    });
+
+    await sell(s);
+
+    const taken = await s.t.run(async (ctx) =>
+      (await ctx.db.query("collectionCopyPhotos").collect()).filter((r) => r.copyId === left && r.status === "live"),
+    );
+    expect(taken.map((r) => [r.side, r.stockRejected]).sort()).toEqual([["back", undefined], ["front", true]]);
+  });
+
   test("the boxed copy left shows the photos, the listing picks it, the Pick List keeps the sold copy's", async () => {
     const s = await setup();
     const sold = await add(s, { day: "2026-01-01" });
@@ -283,6 +302,47 @@ describe("a sale takes the photographed line (NEO-973)", () => {
     await photograph(s, stack);
     await sell(s);
     expect(await liveOf(s, other)).toEqual([]);
+  });
+});
+
+describe("a stock photo rejected after its picture was passed on (NEO-976)", () => {
+  /** The card's live stock photo, made from this copy photo. */
+  const stockFrom = (s: S, photoId: Id<"collectionCopyPhotos">, copyId: CopyId) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.insert("catalogCardPhotos", {
+        cardId: s.cardId, side: "front", token: "c".repeat(32), contentType: "image/jpeg", imageBytes: 1, thumbBytes: 1,
+        status: "live", since: Date.now(), source: "scan", addedBy: OWNER, sharedBy: OWNER, copyId, copyPhotoId: photoId, needsReview: true,
+      });
+    });
+  const marks = async (s: S) => (await rows(s)).map((r) => [r.copyId, r.stockRejected]);
+  const admin = (s: S) => s.t.withIdentity({ subject: "admin_pass_on_001", role: "admin" });
+
+  test("the copy that took the picture is marked too, and the Undo clears both", async () => {
+    const s = await setup();
+    const donor = await add(s, {});
+    const heir = await add(s, {});
+    const { photoId } = await photograph(s, donor);
+    await stockFrom(s, photoId, donor);
+    await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+
+    const gone = await admin(s).mutation(api.catalogPhotos.remove, { cardId: s.cardId, side: "front" });
+    expect(await marks(s)).toEqual([[donor, true], [heir, true]]);
+    await admin(s).mutation(api.catalogPhotos.undoRemove, { photoId: gone!.photoId });
+    expect(await marks(s)).toEqual([[donor, undefined], [heir, undefined]]);
+  });
+
+  test("rejected from the copy that took it, it stays rejected when the removal is undone", async () => {
+    const s = await setup();
+    const donor = await add(s, {});
+    const heir = await add(s, {});
+    await photograph(s, donor);
+    const { removed } = await s.me.mutation(api.collection.removeCopy, { copyId: donor });
+    const taken = (await rows(s)).find((r) => r.copyId === heir)!;
+    await stockFrom(s, taken._id, heir);
+    await admin(s).mutation(api.catalogPhotos.remove, { cardId: s.cardId, side: "front" });
+
+    const { copyId } = await s.me.mutation(api.collection.restoreCopy, removed);
+    expect(await marks(s)).toEqual([[copyId, true]]);
   });
 });
 
