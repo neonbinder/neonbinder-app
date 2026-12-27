@@ -1,5 +1,5 @@
 // NEO-982 (R1): when MySlabs refuses to take a slab down, the seller is told on the dashboard and on the
-// card that it could sell twice, and "I fixed it on MySlabs" clears both for good.
+// card that it can still sell there, and "I took it down on MySlabs" clears both for good.
 //
 // The flow, on the stand-in MySlabs (`myslabsFake`: one fake seller per test user):
 //   0. Profile -> Credentials -> MySlabs: wired to the stand-in, not connected. Not wired FAILS loudly; paused
@@ -10,11 +10,12 @@
 //   2. MySlabs is made to refuse take-downs (`myslabsRefusal` on DELETE, its recorded 400; a DELETE names no
 //      card, so the rule carries no card id), the copy is removed from the card's panel, and the set synced:
 //      its line reads "1 listed, 1 error" and the slab is still for sale.
-//   3. The dashboard's Needs a Look: "Still up on MySlabs: <title>. We couldn't take it down, so it could sell
-//      twice.", its title a link to the card's panel over the dashboard. The set is not on the dashboard's Sync
+//   3. The dashboard's Needs a Look: "Still up on MySlabs: <title>. We couldn't take it down, so it can still
+//      sell there.", its title and "Open the card to fix it" both links to the card's panel over the
+//      dashboard. The set is not on the dashboard's Sync
 //      status as well: one listing, one place. The panel says the same above "Your copies", with MySlabs' own
-//      reason and "Open on MySlabs" to the slab. The slab is ended on MySlabs' side, as the seller would there,
-//      and "I fixed it on MySlabs" pressed: the done line takes the keyboard and stays, and Back finds the
+//      reason, "Take it down on MySlabs, then tell us here." and "Open on MySlabs" to the slab. The slab is ended on MySlabs' side, as the seller would there,
+//      and "I took it down on MySlabs" pressed: the done line takes the keyboard and stays, and Back finds the
 //      dashboard without the item (and without the section, when that was all it had).
 //   4. Sync again with MySlabs STILL refusing take-downs: "Synced, 0 listed". A listing NB still thought was
 //      up would be sent a take-down here and be flagged again. Then the refusal is dropped and the set synced

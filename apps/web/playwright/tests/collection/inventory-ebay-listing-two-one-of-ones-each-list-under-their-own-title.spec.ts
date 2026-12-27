@@ -2,7 +2,7 @@
 // title and at its own price, once the collector gives one of them a Title add-on; until then one copy
 // lists and the other is held back. NEO-973: a copy that loses its only photo comes down alone, after a
 // warning, and never borrows the other's. NEO-982: when eBay refuses to take that listing down, the seller
-// is told on the dashboard and on the card, and says when it is fixed. A sale takes exactly the copy that sold.
+// is told on the dashboard and on the card, and says when it is down. A sale takes exactly the copy that sold.
 //
 // The flow, as the user lives it, on the stand-in eBay (NEO-555: the worker's own fake seller):
 //   0. Profile -> Credentials -> eBay: wired to the stand-in, not connected. A deployment with no eBay
@@ -23,8 +23,8 @@
 //      condition and the same box, has one. The keyboard is on Cancel, and Cancel changes nothing: the photo
 //      stays, and asking again gets the same warning. "Yes, take it down", and (NEO-982) eBay refuses the
 //      take-down with a 400: the set reads "2 listed, 1 error" (both are still up), and the dashboard's Needs
-//      a Look says the card is still up on eBay and could sell twice. Its link opens the card's panel on the
-//      same words, eBay's own reason, "Open on eBay" to the listing, and "I fixed it on eBay", which clears
+//      a Look says the card is still up on eBay and can still sell there. Its links open the card's panel on the
+//      same words, eBay's own reason, "Open on eBay" to the listing, and "I took it down on eBay", which clears
 //      the panel and the dashboard. The next Sync, with eBay still refusing, sends no take-down for it: "1
 //      listed", no error, nothing stuck. (The fake has no way to end a listing by hand, so on the fake the
 //      offer stays live; NB takes the seller's word, and going up again reuses it.) NB then holds
@@ -64,7 +64,6 @@
 // Baseball > 2024 > Topps, no marketplace ids. George Brett and Major League Baseball are only linked; the
 // team `T<token>` is minted. Its eBay writes land on the worker's own fake seller; both orders are already
 // shipped (FULFILLED), so they never sit on the account's Pick List. The set, card and team stand.
-import { editCardButton } from "../../support/cards";
 import {
   type CollectorSet,
   type SyncRun,
@@ -94,6 +93,7 @@ import { expectDashboardLoaded } from "../../support/dashboard";
 import { EBAY_PATH, ebayFault } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, escapeRe } from "../../support/set-builder";
+import { addCardEbayCanList } from "./ebay-listable-card";
 import {
   ADD_ON,
   type CopyInput,
@@ -221,44 +221,8 @@ test(
     const openSetBuilder = () =>
       drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: MANUFACTURER, set, variantType: "Insert", variant: INSERT });
     await openSetBuilder();
-    await page.getByRole("button", { name: "Open add card form" }).click();
-    const cardName = page.getByRole("textbox", { name: "Card name", exact: true });
-    await expect(cardName).toBeVisible();
-    await page.getByRole("textbox", { name: "Card number", exact: true }).fill(NUM);
-    // The team, made in the New team dialog, playing in the catalogue's Major League Baseball (linked, never made).
-    await page.getByRole("button", { name: "Add team" }).click();
-    const teamSearch = page.getByRole("textbox", { name: "Search teams" });
-    await teamSearch.fill(team);
-    await teamSearch.press("Enter");
-    const newTeam = page.getByRole("dialog", { name: `New team: ${team}` });
-    await expect(newTeam.getByRole("textbox", { name: "New team name" })).toHaveValue(team);
-    const teamLeague = newTeam.getByRole("combobox", { name: "League" });
-    await teamLeague.fill(MLB);
-    await newTeam.getByRole("option", { name: new RegExp(`^${MLB}`) }).click();
-    await expect(teamLeague).toHaveValue(MLB);
-    await newTeam.getByRole("button", { name: `Create team ${team}` }).click();
-    await expect(page.getByRole("button", { name: `Remove team ${team}` })).toBeVisible();
-    // Focusing another field closes the team search, and later the player popover (it covers Submit).
-    await cardName.click();
-    await expect(teamSearch).toBeHidden();
-    await page.getByRole("button", { name: "Add a player to the new card" }).click();
-    const findPlayer = page.getByRole("textbox", { name: "Find a player for the new card" });
-    await findPlayer.fill(PLAYER);
-    await page.getByRole("option", { name: `Add ${PLAYER}`, exact: true }).click();
-    await expect(page.getByRole("button", { name: `Remove player ${PLAYER}` })).toBeVisible();
-    await cardName.click();
-    await expect(findPlayer).toBeHidden();
-    await page.getByRole("button", { name: "Submit new card" }).click();
-    await expect(cardName).toBeHidden();
-
     // Its title is the one the arithmetic above counts on, and it has a league: nothing else can hold a copy.
-    await editCardButton(page, NUM).click();
-    const cardDrawer = page.getByRole("dialog", { name: /^Card #/ });
-    const storedTitle = cardDrawer.getByRole("textbox", { name: "Card title", exact: true });
-    await expect(storedTitle).toHaveValue(SHARED_TITLE);
-    await expect(cardDrawer.getByRole("combobox", { name: "Card league" }), "the card takes its league from its team").toHaveValue(MLB);
-    await page.getByRole("button", { name: "Done editing card" }).click();
-    await expect(storedTitle).toBeHidden();
+    expect(await addCardEbayCanList(page, { number: NUM, player: PLAYER, team, league: MLB })).toBe(SHARED_TITLE);
 
     // --- 2. A box, eBay connected, the first copy, and its listing --------------------------------------
     await page.goto("/inventory?tab=boxes");

@@ -49,6 +49,8 @@ export const EBAY_PATH = {
   publish: "ebay/api/sell/inventory/v1/offer/:offerId/publish",
   /** Taking a listing down, one offer at a time: POST (NEO-982). */
   withdraw: "ebay/api/sell/inventory/v1/offer/:offerId/withdraw",
+  /** A live listing's price and quantity, and nothing else: POST, bulk (NEO-982). */
+  priceQuantity: "ebay/api/sell/inventory/v1/bulk_update_price_quantity",
   /** One offer, by its id: PUT updates it (the drain's offer replace). DELETE is the same template; name it in `method`. */
   offer: "ebay/api/sell/inventory/v1/offer/:offerId",
   /** Every seller call under the Sell APIs (a prefix rule). */
@@ -62,6 +64,7 @@ const METHOD_OF: Readonly<Record<string, Method>> = {
   [EBAY_PATH.bulkItems]: "POST",
   [EBAY_PATH.publish]: "POST",
   [EBAY_PATH.withdraw]: "POST",
+  [EBAY_PATH.priceQuantity]: "POST",
   [EBAY_PATH.offer]: "PUT",
 };
 
