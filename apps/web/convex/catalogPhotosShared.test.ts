@@ -482,6 +482,7 @@ describe("the review list is admin-only", () => {
     const before = await rows(s);
     const calls = (c: typeof s.me) => [
       () => c.query(api.catalogPhotos.reviewChecklists, {}),
+      () => c.query(api.catalogPhotos.reviewChecklist, { checklistId }),
       () => c.query(api.catalogPhotos.reviewPhotos, { checklistId, paginationOpts: { numItems: 10, cursor: null } }),
       () => c.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] }),
       () => c.mutation(api.catalogPhotos.rejectPhotos, { photoIds: [front] }),
@@ -497,6 +498,24 @@ describe("the review list is admin-only", () => {
 });
 
 describe("reading the review list", () => {
+  test("one checklist by id has its title, sport and counts, and 0 once nothing is left", async () => {
+    const s = await setup();
+    const checklistId = await baseChecklist(s);
+    const id = await insertShared(s, { status: "live" });
+    const one = () => s.admin.query(api.catalogPhotos.reviewChecklist, { checklistId });
+    expect(await one()).toMatchObject({
+      checklistId,
+      liveCount: 1,
+      waitingCount: 0,
+      more: false,
+      set: { name: "Topps Chrome", sport: { name: "Baseball" } },
+      variant: { name: "Base" },
+    });
+    await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [id] });
+    expect(await one()).toMatchObject({ liveCount: 0, waitingCount: 0, set: { name: "Topps Chrome" } });
+    expect(await s.admin.query(api.catalogPhotos.reviewChecklist, { checklistId: "nope" })).toBeNull();
+  });
+
   test("counts live and waiting per checklist, leaving out rows with nothing to review", async () => {
     const s = await setup();
     await insertShared(s, { status: "live" });
@@ -875,6 +894,70 @@ describe("a whole checklist", () => {
     const after = await rows(s);
     expect(after.filter((r) => r.status === "live")).toHaveLength(total - 1);
     expect(after.filter((r) => r.status === "replaced").map((r) => r._id)).toEqual([ids[0]]);
+  });
+
+  /** The passes still queued, as their arguments. */
+  const queued = async (s: S) =>
+    (await scheduled(s))
+      .filter((f) => f.name.includes("continueChecklistReview"))
+      .map((f) => f.args[0] as { action: string; checklistId: Id<"selectorOptions">; at: number; cursor: string | null });
+  const step = (s: S, args: Awaited<ReturnType<typeof queued>>[number]) =>
+    s.t.mutation(internal.catalogPhotos.continueChecklistReview, args);
+  const liveUnreviewed = async (s: S) => (await rows(s)).filter((r) => r.status === "live" && r.needsReview).length;
+
+  async function rejectThenUndo(s: S) {
+    const checklistId = await baseChecklist(s);
+    const out = await s.admin.mutation(api.catalogPhotos.rejectChecklist, { checklistId });
+    expect(out.more).toBe(true);
+    const [rejecting] = await queued(s);
+    await s.admin.mutation(api.catalogPhotos.undoRejectChecklist, { checklistId, rejectedAt: out.rejectedAt });
+    const undoing = (await queued(s)).find((a) => a.action === "undoReject")!;
+    return { checklistId, out, rejecting, undoing };
+  }
+
+  test.each([["the rejection runs first"], ["the Undo runs first"]])(
+    "an Undo pressed while the rejection is still going puts every photo back, and it stops (%s)",
+    async (order) => {
+      const s = await setup();
+      await many(s, "live");
+      const { rejecting, undoing } = await rejectThenUndo(s);
+      const [first, second] = order === "the rejection runs first" ? [rejecting, undoing] : [undoing, rejecting];
+      await step(s, first);
+      await step(s, second);
+      await drainChecklistPass(s);
+      expect(await liveUnreviewed(s)).toBe(total);
+      // The rejection never queued another batch once undone.
+      expect((await queued(s)).filter((a) => a.action === "reject")).toHaveLength(1);
+    },
+  );
+
+  test("an Undo between two batches of a rejection puts back both", async () => {
+    const s = await setup();
+    await many(s, "live");
+    const checklistId = await baseChecklist(s);
+    const out = await s.admin.mutation(api.catalogPhotos.rejectChecklist, { checklistId });
+    await step(s, (await queued(s))[0]);
+    expect((await rows(s)).filter((r) => r.status === "replaced")).toHaveLength(REVIEW_CHECKLIST_BATCH * 2);
+    await s.admin.mutation(api.catalogPhotos.undoRejectChecklist, { checklistId, rejectedAt: out.rejectedAt });
+    await drainChecklistPass(s, 1);
+    expect(await liveUnreviewed(s)).toBe(total);
+    expect((await queued(s)).filter((a) => a.action === "reject")).toHaveLength(2);
+  });
+
+  test("with the first photo's side taken, the Undo still keeps the rejection off the rest", async () => {
+    const s = await setup();
+    const ids = await many(s, "live");
+    const checklistId = await baseChecklist(s);
+    const out = await s.admin.mutation(api.catalogPhotos.rejectChecklist, { checklistId });
+    await upload(s, (await rowOf(s, ids[0]))!.cardId, "front");
+    const undone = await s.admin.mutation(api.catalogPhotos.undoRejectChecklist, {
+      checklistId,
+      rejectedAt: out.rejectedAt,
+    });
+    expect(undone).toMatchObject({ restored: REVIEW_CHECKLIST_BATCH - 1, sideTaken: 1 });
+    await drainChecklistPass(s);
+    expect(await liveUnreviewed(s)).toBe(total - 1);
+    expect((await rowOf(s, ids[0]))?.status).toBe("replaced");
   });
 
   test("an Undo past the hour is refused", async () => {

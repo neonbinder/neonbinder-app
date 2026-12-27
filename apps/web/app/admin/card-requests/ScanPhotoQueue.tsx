@@ -11,6 +11,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { MAX_REVIEW_PHOTOS_PER_CALL } from "@/convex/lib/photoReview";
 
 /**
  * NEO-976 — `/admin/card-requests?kind=photos`: the photos collectors shared as
@@ -34,8 +35,6 @@ type ListPage = FunctionReturnType<typeof api.catalogPhotos.reviewChecklists>;
 type ChecklistRow = ListPage["checklists"][number];
 type Photo = FunctionReturnType<typeof api.catalogPhotos.reviewPhotos>["page"][number];
 
-/** Photo ids one approve, reject or Undo call takes (`MAX_REVIEW_PHOTOS_PER_CALL` in `convex/catalogPhotos`). */
-export const REVIEW_BATCH = 50;
 /** Photos asked for at a time. */
 export const PHOTO_PAGE = 24;
 
@@ -46,7 +45,9 @@ const BACKGROUND = "The rest are finishing in the background.";
 
 function batches<T>(items: readonly T[]): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < items.length; i += REVIEW_BATCH) out.push(items.slice(i, i + REVIEW_BATCH));
+  for (let i = 0; i < items.length; i += MAX_REVIEW_PHOTOS_PER_CALL) {
+    out.push(items.slice(i, i + MAX_REVIEW_PHOTOS_PER_CALL));
+  }
   return out;
 }
 
@@ -149,6 +150,32 @@ function useChecklists() {
     reload();
   };
   return { listing, failed, loading, reload, more };
+}
+
+/**
+ * The open checklist's line: the list's, or read by id when the list does not
+ * hold it (a direct link, or one just emptied), again after each `listing`.
+ */
+function useOpenChecklist(checklistId: string | null, listing: Listing | undefined): ChecklistRow | undefined {
+  const convex = useConvex();
+  const [read, setRead] = useState<ChecklistRow | null>(null);
+  const listed = listing?.rows.find((row) => row.checklistId === checklistId);
+  const wanted = listing && !listed ? checklistId : null;
+  useEffect(() => {
+    if (!wanted) return;
+    let stale = false;
+    void convex.query(api.catalogPhotos.reviewChecklist, { checklistId: wanted }).then(
+      (row) => {
+        if (!stale) setRead(row);
+      },
+      // The photos still show; only the heading's sport and counts are missing.
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [convex, wanted, listing]);
+  return listed ?? (read && read.checklistId === checklistId ? read : undefined);
 }
 
 export default function ScanPhotoQueue({
@@ -306,6 +333,7 @@ export default function ScanPhotoQueue({
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  const openRow = useOpenChecklist(openId, listing);
   const rows = listing?.rows ?? [];
   return (
     <>
@@ -373,7 +401,7 @@ export default function ScanPhotoQueue({
             <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
               <ChecklistPhotos
                 checklistId={openId as Id<"selectorOptions">}
-                row={rows.find((row) => row.checklistId === openId)}
+                row={openRow}
                 busy={busy}
                 onApprove={approvePhotos}
                 onReject={rejectPhotos}
@@ -448,7 +476,7 @@ function ChecklistPhotos({
   onBack,
 }: {
   checklistId: Id<"selectorOptions">;
-  /** This checklist's line in the list, when the list holds it. */
+  /** This checklist's line (title, sport and counts), once known. */
   row: ChecklistRow | undefined;
   /** The decision being saved, if any: its button says so, and every other waits. */
   busy: string | null;

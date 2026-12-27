@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useEffect, useState } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_REVIEW_PHOTOS_PER_CALL } from "@/convex/lib/photoReview";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
 const server = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const server = vi.hoisted(() => ({
   loadMore: vi.fn(),
   reads: [] as unknown[],
   read: vi.fn(),
+  one: vi.fn(),
   mutations: new Map<string, ReturnType<typeof vi.fn>>(),
   queue: [] as unknown[],
 }));
@@ -28,7 +30,8 @@ const server = vi.hoisted(() => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   const convex = {
-    query: (_: unknown, args: unknown) => {
+    query: (ref: never, args: unknown) => {
+      if (getFunctionName(ref) === "catalogPhotos:reviewChecklist") return server.one(args);
       server.reads.push(args);
       return server.read(args);
     },
@@ -54,7 +57,7 @@ vi.mock("convex/react", async () => {
 });
 
 import AdminCollectorRequestsPage from "./page";
-import { PHOTO_PAGE, REVIEW_BATCH } from "./ScanPhotoQueue";
+import { PHOTO_PAGE } from "./ScanPhotoQueue";
 
 const set = {
   _id: "set1",
@@ -129,6 +132,7 @@ beforeEach(() => {
   });
   server.loadMore.mockReset();
   server.read.mockReset().mockResolvedValue({ checklists: [ROW], next: null });
+  server.one.mockReset().mockResolvedValue({ ...ROW, liveCount: 0, waitingCount: 0 });
   server.mutations.clear();
   set_("approvePhotos", takes((ids) => ({ approved: ids.length, dropped: 0, skipped: 0 })));
   set_("rejectPhotos", takes((ids) => ({ rejected: ids, skipped: 0 })));
@@ -294,14 +298,14 @@ describe("a checklist's photos", () => {
   });
 
   it("sends a selection over 50 in batches, and says what was dropped and skipped", async () => {
-    const many = REVIEW_BATCH + 2;
+    const many = MAX_REVIEW_PHOTOS_PER_CALL + 2;
     server.photos = Array.from({ length: many }, (_, i) => photo(`x${i}`, i + 1, "front"));
     set_("approvePhotos", takes((ids) => ({ approved: ids.length - 1, dropped: 1, skipped: 0 })));
     await show();
     expect(button("Approve selected").getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(box("Select all shown"));
     await press(`Approve selected (${many})`);
-    expect(mutation("approvePhotos").mock.calls.map(([a]) => a.photoIds.length)).toEqual([REVIEW_BATCH, 2]);
+    expect(mutation("approvePhotos").mock.calls.map(([a]) => a.photoIds.length)).toEqual([MAX_REVIEW_PHOTOS_PER_CALL, 2]);
     await said(`Approved ${many - 2} photos. 2 not added: that side already has a photo.`);
   });
 
@@ -369,6 +373,26 @@ describe("a checklist's photos", () => {
     expect(screen.queryByRole("button", { name: "Approve all" })).toBeNull();
     await press("Back to the list");
     expect(url()).toBe("/admin/card-requests?kind=photos");
+  });
+
+  it("reads an open checklist the list does not hold by its id, for its title, sport and counts", async () => {
+    server.read.mockResolvedValue({ checklists: [], next: null });
+    server.one.mockResolvedValue({ ...ROW, checklistId: "v9", liveCount: 4, waitingCount: 2 });
+    server.photos = [];
+    await show("/admin/card-requests?kind=photos&open=v9");
+    expect(server.one).toHaveBeenCalledWith({ checklistId: "v9" });
+    expect(screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Gold Refractor" })).toBeTruthy();
+    expect(screen.getByText("Baseball, 4 live, 2 waiting")).toBeTruthy();
+  });
+
+  it("shows an emptied checklist's sport and counts, and never reads one the list holds", async () => {
+    await show();
+    expect(server.one).not.toHaveBeenCalled();
+    server.read.mockResolvedValue({ checklists: [], next: null });
+    await press("Approve all");
+    await change([]);
+    await waitFor(() => expect(screen.getByText("Baseball, 0 live, 0 waiting")).toBeTruthy());
+    expect(server.one).toHaveBeenCalledWith({ checklistId: "v1" });
   });
 
   it("keeps reading until a page's worth is in, then more on the button", async () => {

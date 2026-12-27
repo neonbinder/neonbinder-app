@@ -85,6 +85,7 @@ import {
   liveCatalogPhotosOf,
 } from "./lib/catalogPhotoRows";
 import { imageDimensions, longEdgeOf } from "./lib/imageDimensions";
+import { MAX_REVIEW_PHOTOS_PER_CALL } from "./lib/photoReview";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { getObjectBytes, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import {
@@ -115,8 +116,7 @@ export const MAX_CATALOG_FOR_CARDS = 100;
 const SWEEP_BATCH = 100;
 /** A decision note's length. */
 const MAX_DECISION_NOTE = 500;
-/** NEO-976 — photo ids one approve, reject or Undo call may name. */
-export const MAX_REVIEW_PHOTOS_PER_CALL = 50;
+export { MAX_REVIEW_PHOTOS_PER_CALL };
 /** NEO-976 — rows one transaction of a whole-checklist pass walks. */
 export const REVIEW_CHECKLIST_BATCH = 50;
 /** NEO-976 — checklists one page of the review list holds. */
@@ -924,37 +924,58 @@ function isSharedSource(source: Row["source"]): source is SharedPhotoSource {
   return (SHARED_PHOTO_SOURCES as readonly string[]).includes(source);
 }
 
+/** Why a shared copy photo may not become a card's stock photo. */
+export type SharedPhotoRefusal =
+  | "photoGone"
+  | "rejected"
+  | "cardGone"
+  | "copyMoved"
+  | "graded"
+  | "copyGone"
+  | "noConsent"
+  | "sideTaken";
+
+/** Whether this owner said yes to sharing (`stockPhotoConsent`). */
+export async function ownerSharesPhotos(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
+  const profile = await ctx.db
+    .query("userProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", ownerId))
+    .first();
+  return profile?.stockPhotoConsent?.allowed === true;
+}
+
 /**
  * The copy photo and card a shared render is for, while the photo may still
- * become the card's stock photo; else null. Asked when the render starts and
- * again when it commits. Null when:
+ * become the card's stock photo; else why not. Asked when the render starts and
+ * again when it commits. Refused when:
  *   - the copy photo is gone, no longer the copy's live one, or rejected;
  *   - the card is gone, or the copy is on another card or graded;
  *   - the copy is gone (`ownerLoad` excepted: it also loads sold copies);
  *   - the owner's consent is not yes;
  *   - the side already has a live stock photo (the first one wins).
  */
-async function offerableSharedPhoto(
+export async function offerableSharedPhoto(
   ctx: Pick<QueryCtx, "db">,
   args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; source: SharedPhotoSource },
-): Promise<{ photo: Doc<"collectionCopyPhotos">; card: Doc<"cardChecklist"> } | null> {
+): Promise<
+  | { refused: SharedPhotoRefusal }
+  | { refused: null; photo: Doc<"collectionCopyPhotos">; card: Doc<"cardChecklist"> }
+> {
   const photo = args.copyPhotoId ? await ctx.db.get(args.copyPhotoId) : null;
-  if (!photo || photo.status !== "live" || photo.stockRejected) return null;
+  if (!photo || photo.status !== "live") return { refused: "photoGone" };
+  if (photo.stockRejected) return { refused: "rejected" };
   const card = await ctx.db.get(args.cardId);
-  if (!card) return null;
+  if (!card) return { refused: "cardGone" };
   const copy = await ctx.db.get(photo.copyId);
   if (copy) {
-    if (copy.cardId !== card._id || copy.grading !== undefined) return null;
+    if (copy.cardId !== card._id) return { refused: "copyMoved" };
+    if (copy.grading !== undefined) return { refused: "graded" };
   } else if (args.source !== "ownerLoad") {
-    return null;
+    return { refused: "copyGone" };
   }
-  const profile = await ctx.db
-    .query("userProfiles")
-    .withIndex("by_user", (q) => q.eq("userId", photo.ownerId))
-    .first();
-  if (profile?.stockPhotoConsent?.allowed !== true) return null;
-  if ((await liveCatalogPhotosOf(ctx, card._id)).some((r) => r.side === photo.side)) return null;
-  return { photo, card };
+  if (!(await ownerSharesPhotos(ctx, photo.ownerId))) return { refused: "noConsent" };
+  if ((await liveCatalogPhotosOf(ctx, card._id)).some((r) => r.side === photo.side)) return { refused: "sideTaken" };
+  return { refused: null, photo, card };
 }
 
 /**
@@ -1003,7 +1024,7 @@ export const beginSharedRender = internalMutation({
   ),
   handler: async (ctx, args) => {
     const offer = await offerableSharedPhoto(ctx, args);
-    if (!offer) return null;
+    if (offer.refused !== null) return null;
     const { photo, card } = offer;
     const token = newToken();
     const photoId = await ctx.db.insert("catalogCardPhotos", {
@@ -1036,7 +1057,7 @@ async function commitSharedRender(
   goesLive: boolean,
 ): Promise<boolean> {
   const offer = await offerableSharedPhoto(ctx, { copyPhotoId: row.copyPhotoId, cardId: row.cardId, source });
-  if (!offer) {
+  if (offer.refused !== null) {
     await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
     return false;
   }
@@ -1480,6 +1501,30 @@ function reviewStateOf(row: Row): ReviewState | null {
   return row.status === "submitted" && row.requestId === undefined ? "waiting" : null;
 }
 
+const reviewChecklistValidator = v.object({
+  checklistId: v.id("selectorOptions"),
+  set: v.union(setRefValidator, v.null()),
+  variant: v.union(variantRefValidator, v.null()),
+  liveCount: v.number(),
+  waitingCount: v.number(),
+  more: v.boolean(),
+});
+
+/** One checklist's counts to review; `read` is the rows it took. */
+async function reviewCountsOf(ctx: Pick<QueryCtx, "db">, checklistId: Id<"selectorOptions">) {
+  const rows = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_needs_review_and_checklist", (q) => q.eq("needsReview", true).eq("checklistId", checklistId))
+    .take(REVIEW_COUNT_CAP + 1);
+  const states = rows.slice(0, REVIEW_COUNT_CAP).map(reviewStateOf);
+  return {
+    liveCount: states.filter((s) => s === "live").length,
+    waitingCount: states.filter((s) => s === "waiting").length,
+    more: rows.length > REVIEW_COUNT_CAP,
+    read: rows.length,
+  };
+}
+
 /**
  * The checklists with photos to review, a page at a time: each one's set and
  * variant, how many are live but not reviewed and how many are waiting.
@@ -1493,16 +1538,7 @@ function reviewStateOf(row: Row): ReviewState | null {
 export const reviewChecklists = query({
   args: { after: v.optional(v.id("selectorOptions")) },
   returns: v.object({
-    checklists: v.array(
-      v.object({
-        checklistId: v.id("selectorOptions"),
-        set: v.union(setRefValidator, v.null()),
-        variant: v.union(variantRefValidator, v.null()),
-        liveCount: v.number(),
-        waitingCount: v.number(),
-        more: v.boolean(),
-      }),
-    ),
+    checklists: v.array(reviewChecklistValidator),
     next: v.union(v.id("selectorOptions"), v.null()),
   }),
   handler: async (ctx, args) => {
@@ -1527,16 +1563,10 @@ export const reviewChecklists = query({
         .first();
       const checklistId = first?.checklistId;
       if (!checklistId) break;
-      const rows = await ctx.db
-        .query("catalogCardPhotos")
-        .withIndex("by_needs_review_and_checklist", (q) => q.eq("needsReview", true).eq("checklistId", checklistId))
-        .take(REVIEW_COUNT_CAP + 1);
-      read += rows.length;
+      const counts = await reviewCountsOf(ctx, checklistId);
+      const { liveCount, waitingCount, more } = counts;
+      read += counts.read;
       last = checklistId;
-      const states = rows.slice(0, REVIEW_COUNT_CAP).map(reviewStateOf);
-      const liveCount = states.filter((s) => s === "live").length;
-      const waitingCount = states.filter((s) => s === "waiting").length;
-      const more = rows.length > REVIEW_COUNT_CAP;
       if (liveCount === 0 && waitingCount === 0 && !more) continue;
       checklists.push({
         checklistId,
@@ -1548,6 +1578,31 @@ export const reviewChecklists = query({
       });
     }
     return { checklists, next };
+  },
+});
+
+/**
+ * One checklist's line of the review list, by id: for a direct link to one the
+ * list has not paged to, or one with nothing left (counts of 0). Null for an id
+ * that is not a catalog row's. Read on demand, as `reviewChecklists` is.
+ */
+export const reviewChecklist = query({
+  args: { checklistId: v.string() },
+  returns: v.union(reviewChecklistValidator, v.null()),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const checklistId = ctx.db.normalizeId("selectorOptions", args.checklistId);
+    if (!checklistId || !(await ctx.db.get(checklistId))) return null;
+    const reader = new CatalogReader(ctx);
+    const { liveCount, waitingCount, more } = await reviewCountsOf(ctx, checklistId);
+    return {
+      checklistId,
+      set: await reader.setRef(checklistId),
+      variant: await reader.variantRef(checklistId),
+      liveCount,
+      waitingCount,
+      more,
+    };
   },
 });
 
@@ -1772,28 +1827,51 @@ type ChecklistAction = Infer<typeof checklistActionValidator>;
  * has rows left. `at` is when the admin asked: approve and reject take only
  * the photos that were there to see (`since` no later than it) and a
  * rejection stamps it, so `undoReject` puts back exactly that pass's rows.
+ *
+ * An Undo may run while the rejection is still going. `undoReject` walks the
+ * whole checklist: a row the rejection took is put back, and one it has not
+ * reached is stamped just past `at`, out of its reach. The rejection also stops
+ * itself: `anchor` is the first row it took, and once that row no longer
+ * carries `at` it has been undone.
  */
 async function checklistPass(
   ctx: MutationCtx,
-  args: { checklistId: Id<"selectorOptions">; action: ChecklistAction; at: number; cursor: string | null },
+  args: {
+    checklistId: Id<"selectorOptions">;
+    action: ChecklistAction;
+    at: number;
+    cursor: string | null;
+    anchor?: Id<"catalogCardPhotos">;
+  },
 ): Promise<{ counts: Record<"approved" | "dropped" | "rejected" | "restored" | "sideTaken", number>; more: boolean }> {
+  const counts = { approved: 0, dropped: 0, rejected: 0, restored: 0, sideTaken: 0 };
+  let anchor = args.anchor;
+  if (args.action === "reject" && anchor) {
+    const first = await ctx.db.get(anchor);
+    // A row that is gone (its card deleted) says nothing either way.
+    if (first && first.since !== args.at) return { counts, more: false };
+  }
   const result = await ctx.db
     .query("catalogCardPhotos")
     .withIndex("by_needs_review_and_checklist", (q) => q.eq("needsReview", true).eq("checklistId", args.checklistId))
     .paginate({ cursor: args.cursor, numItems: REVIEW_CHECKLIST_BATCH });
-  const counts = { approved: 0, dropped: 0, rejected: 0, restored: 0, sideTaken: 0 };
   const now = Date.now();
   for (const row of result.page) {
     if (args.action === "undoReject") {
-      if (row.since !== args.at) continue;
-      const out = await restoreRejected(ctx, row, now);
-      if (out !== "expired") counts[out] += 1;
+      if (row.since <= args.at && reviewStateOf(row)) {
+        await ctx.db.patch(row._id, { since: args.at + 1 });
+      } else if (row.since === args.at) {
+        // Past `at` even inside the same millisecond, so the rejection never retakes it.
+        const out = await restoreRejected(ctx, row, Math.max(now, args.at + 1));
+        if (out !== "expired") counts[out] += 1;
+      }
     } else if (row.since <= args.at) {
       if (args.action === "approve") {
         const out = await approveShared(ctx, row, now);
         if (out !== "skipped") counts[out] += 1;
       } else if (await rejectShared(ctx, row, args.at)) {
         counts.rejected += 1;
+        anchor ??= row._id;
       }
     }
   }
@@ -1801,6 +1879,7 @@ async function checklistPass(
     await ctx.scheduler.runAfter(0, internal.catalogPhotos.continueChecklistReview, {
       ...args,
       cursor: result.continueCursor,
+      ...(anchor ? { anchor } : {}),
     });
   }
   return { counts, more: !result.isDone };
@@ -1813,6 +1892,7 @@ export const continueChecklistReview = internalMutation({
     action: checklistActionValidator,
     at: v.number(),
     cursor: v.union(v.string(), v.null()),
+    anchor: v.optional(v.id("catalogCardPhotos")),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
