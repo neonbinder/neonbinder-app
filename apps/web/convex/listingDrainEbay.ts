@@ -1327,7 +1327,13 @@ async function syncEbayVariant(
   for (const t of fold.targets) {
     if (ebayCanList(t)) priced.push(t);
     else {
-      addHold({ cardId: t.cardId, reason: t.priceCents === null ? "noPrice" : "noPhoto", conditionCode: t.conditionCode });
+      addHold({
+        cardId: t.cardId,
+        reason: t.priceCents === null ? "noPrice" : "noPhoto",
+        conditionCode: t.conditionCode,
+        // NEO-973: a distinct copy's hold names it, so the panel opens that copy.
+        copyId: t.copy?.copyId,
+      });
     }
   }
   // NEO-973: a live listing with no target left, or whose target NB can no
@@ -1462,7 +1468,7 @@ async function syncEbayVariant(
       .filter((p) => p.imageBytes <= MAX_COPY_PHOTO_BYTES)
       .sort((a, b) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1));
     if (photos.length === 0) {
-      addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode });
+      addHold({ cardId: t.cardId, reason: "noPhoto", conditionCode: t.conditionCode, copyId: t.copy?.copyId });
       continue;
     }
     if (f.noLeague && links.get(t.sku)?.status !== "live") {

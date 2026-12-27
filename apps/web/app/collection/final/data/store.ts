@@ -622,6 +622,9 @@ export interface BinderMemoryExtension {
   remember(scope: Scope): void;
 }
 
+/** A held-back reason the server names one copy for (`cardListedOn.sharedTitleCopy`). */
+export type HeldCopyReason = "sharedTitle" | "noPhoto" | "noPrice";
+
 /**
  * NEO-370 — listing the collector's box copies on a marketplace (capability
  * `marketplaceListing`): the Convex store's only. The demo never touches a
@@ -717,12 +720,13 @@ export interface ListingExtension {
    */
   useCopyTitleFacts?(cardId: CardId | null): CardTitleFacts | null | undefined;
   /**
-   * NEO-979 — the copy the last sync held back from `platform` for a shared
-   * title, as the server named it (`null`: it named none). `null` for the card
-   * skips the read; `undefined` while loading. Call it every render, like a
-   * hook. Optional: without it the card panel picks the copy itself.
+   * NEO-979 — the copy the last sync held back from `platform` for `reason` (a
+   * shared title, or NEO-973 a missing photo or price), as the server named it
+   * (`null`: it named none). `null` for the card skips the read; `undefined`
+   * while loading. Call it every render, like a hook. Optional: without it the
+   * card panel picks the copy itself.
    */
-  useSharedTitleCopy?(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined;
+  useHeldCopy?(cardId: CardId | null, platform: "ebay" | "myslabs", reason: HeldCopyReason): CopyId | null | undefined;
   /**
    * NEO-831 — save the dealer's own caption for a card (blank goes back to the
    * card's own). Rejects with the server's words (over 20 characters, no
@@ -879,15 +883,16 @@ export function useCopyTitleFacts(cardId: CardId | null): CardTitleFacts | null 
   return (ext?.useCopyTitleFacts ?? noTitleFacts)(cardId);
 }
 
-const noSharedTitleCopy = (): null => null;
+const noHeldCopy = (): null => null;
 
-/** NEO-979 — `ListingExtension.useSharedTitleCopy`, `null` in a store without it. Call it every render, like a hook. */
-export function useSharedTitleCopy(
+/** NEO-979 — `ListingExtension.useHeldCopy`, `null` in a store without it. Call it every render, like a hook. */
+export function useHeldCopy(
   cardId: CardId | null,
   platform: "ebay" | "myslabs",
+  reason: HeldCopyReason,
 ): CopyId | null | undefined {
   const ext = useListing();
-  return (ext?.useSharedTitleCopy ?? noSharedTitleCopy)(cardId, platform);
+  return (ext?.useHeldCopy ?? noHeldCopy)(cardId, platform, reason);
 }
 
 const noStickerCaption = (): undefined => undefined;

@@ -35,7 +35,14 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
-import { QUEUE_SET_LINE_FROM, isReportableSyncReason, isTabHeldSyncReason, liveHoldsOf, tabHeldBackOf } from "../lib/collection/sync-report";
+import {
+  QUEUE_SET_LINE_FROM,
+  isReportableSyncReason,
+  isTabHeldSyncReason,
+  liveHoldsOf,
+  oncePerCard,
+  tabHeldBackOf,
+} from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
@@ -1430,7 +1437,10 @@ export const syncSetProblems = query({
   returns: setProblemsValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    return await setProblemsOf(ctx, ownerId, args.variantId, args.platform);
+    const { problems, problemsTotal } = await setProblemsOf(ctx, ownerId, args.variantId, args.platform);
+    // NEO-973: one line per held-back card, as `dashboard.syncAlerts` counts them.
+    const once = oncePerCard(problems, problemsTotal);
+    return { problems: once.problems, problemsTotal: once.total };
   },
 });
 

@@ -266,8 +266,8 @@ export async function openHeldCopy(
 
 /**
  * NEO-973: the dashboard's tile for a copy eBay holds for a photo, opened: the panel with the reason, the
- * Edit form on `held` and the keyboard on "Add front". The panel opens the card's first copy in a box, so
- * with the FIRST copy held this says nothing of whether the tile knows which of two copies it is for.
+ * Edit form on `held` and the keyboard on "Add front". The sync names the copy it held, so pass the SECOND
+ * copy: a panel that opened the card's first copy in a box would show a copy that already has its photo.
  * Contract: EXIT that form is open over the dashboard.
  */
 export async function openCopyHeldForPhoto(page: Page, panel: CardPanel, held: CopyInput, set: string): Promise<void> {

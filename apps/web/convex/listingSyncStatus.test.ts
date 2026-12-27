@@ -643,7 +643,12 @@ describe("syncSetProblems", () => {
     const s = await setup();
     await record(s, s.fx.baseId, {
       problems: [
-        ...Array.from({ length: 7 }, () => ({ cardId: s.fx.strawberry2, platformCardId: "bsc-secret", reason: "noPrice" as const })),
+        ...Array.from({ length: 7 }, (_, i) => ({
+          cardId: s.fx.strawberry2,
+          platformCardId: "bsc-secret",
+          reason: "missingAspect" as const,
+          detail: `Field ${i}`,
+        })),
         { reason: "sharedLink" as const, detail: "Two cards" },
       ],
       problemsTotal: 9,
@@ -651,9 +656,31 @@ describe("syncSetProblems", () => {
     const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "bsc" });
     expect(got.problemsTotal).toBe(9);
     expect(got.problems).toHaveLength(8);
-    expect(got.problems[0]).toEqual({ cardId: s.fx.strawberry2, cardNo: "2", cardLabel: "Darryl Strawberry", reason: "noPrice" });
+    expect(got.problems[0]).toEqual({
+      cardId: s.fx.strawberry2,
+      cardNo: "2",
+      cardLabel: "Darryl Strawberry",
+      reason: "missingAspect",
+      detail: "Field 0",
+    });
     expect(got.problems[7]).toEqual({ reason: "sharedLink", detail: "Two cards" });
     expect(JSON.stringify(got)).not.toContain("bsc-secret");
+  });
+
+  test("NEO-973: a card held twice for one reason in the same words is listed and counted once", async () => {
+    const s = await setup();
+    await record(s, s.fx.baseId, {
+      platform: "ebay",
+      problems: [
+        { cardId: s.fx.strawberry2, reason: "noPhoto" as const },
+        { cardId: s.fx.strawberry2, reason: "noPhoto" as const },
+        { cardId: s.fx.strawberry2, reason: "noPrice" as const },
+      ],
+      problemsTotal: 3,
+    });
+    const got = await s.me.query(api.listingSync.syncSetProblems, { variantId: s.fx.baseId, platform: "ebay" });
+    expect(got.problems.map((p) => p.reason)).toEqual(["noPhoto", "noPrice"]);
+    expect(got.problemsTotal).toBe(2);
   });
 
   test("NEO-803: a MySlabs noPrice stored by an older run is neither listed nor counted", async () => {

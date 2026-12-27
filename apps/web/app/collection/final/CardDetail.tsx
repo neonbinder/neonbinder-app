@@ -44,7 +44,7 @@ import {
   useCopiesOf,
   useCopyPhotos,
   useCopyTitleFacts,
-  useSharedTitleCopy,
+  useHeldCopy,
   useDefaultCondition,
   useListing,
   usePhotosOf,
@@ -243,6 +243,25 @@ function titleHeldCopy(
   if (named) return named;
   const mine = copies.filter((c) => c.homeKind === "box" && distinct(c)).reverse();
   return mine.find((c) => !c.listingLabel) ?? mine[0];
+}
+
+/**
+ * NEO-973 — the for-sale copy a missing photo or price is fixed on: the one the server held
+ * (`heldId`), while it is in a box and still lacks it; else a copy in a box that does, one
+ * listing with others first (a copy that lists by itself is named when it is held). With
+ * none lacking, the named one, else the first in a box. `copies` are oldest first.
+ */
+function lackingCopy(
+  copies: readonly Copy[],
+  lacks: (copy: Copy) => boolean,
+  distinct: (copy: Copy) => boolean,
+  heldId: CopyId | null,
+): Copy | undefined {
+  const boxed = copies.filter((c) => c.homeKind === "box");
+  const named = boxed.find((c) => c.id === heldId);
+  if (named && lacks(named)) return named;
+  const without = boxed.filter(lacks);
+  return without.find((c) => !distinct(c)) ?? without[0] ?? named ?? boxed[0];
 }
 
 export default function CardDetail({
@@ -478,17 +497,20 @@ export default function CardDetail({
    * draws with them).
    */
   const [heldEdit, setHeldEdit] = useState(() => (mode === "view" && !editCopyId ? heldFix(held, !!photosExt) : null));
-  // The copy the server held for a shared title; the form waits for the answer.
-  const heldTitleOn =
-    heldEdit === "title" && !card.own && held && held.platform !== "bsc" ? held.platform : null;
-  const heldCopyId = useSharedTitleCopy(heldTitleOn ? card.id : null, heldTitleOn ?? "ebay");
+  // The copy the server held (a title, a photo, a price); the form waits for the answer.
+  const heldOn = heldEdit && !card.own && held && held.platform !== "bsc" ? held.platform : null;
+  const heldCopyId = useHeldCopy(
+    heldOn ? card.id : null,
+    heldOn ?? "ebay",
+    heldEdit === "price" ? "noPrice" : heldEdit === "front" ? "noPhoto" : "sharedTitle",
+  );
   /** NEO-979 — the hold is a line with two copies on it: what the panel's line says instead. */
   const [heldStacked, setHeldStacked] = useState<string | undefined>(undefined);
-  if (heldEdit && copies !== undefined && !(heldTitleOn && heldCopyId === undefined)) {
+  if (heldEdit && copies !== undefined && !(heldOn && heldCopyId === undefined)) {
     setHeldEdit(null);
     // The server names a copy that needs words; with none, a stacked line needs splitting (its Quantity).
     const stacked =
-      heldTitleOn && heldCopyId === null
+      heldEdit === "title" && heldOn && heldCopyId === null
         ? copies.find((c) => c.homeKind === "box" && listsByItself(c) && c.quantity > 1)
         : undefined;
     if (stacked) setHeldStacked(stackedDetailOf({ oneOfOne: card.printRun === 1, serialNumber: stacked.serialNumber }));
@@ -496,7 +518,15 @@ export default function CardDetail({
       stacked ??
       (heldEdit === "title"
         ? titleHeldCopy(copies, listsByItself, heldCopyId ?? null)
-        : copies.find((c) => c.homeKind === "box"));
+        : heldOn
+          ? lackingCopy(
+              copies,
+              // eBay never lists a slab, so a slab is never the copy it waits on.
+              (c) => (heldOn !== "ebay" || !c.graded) && (heldEdit === "front" ? !c.hasPhotos : c.minPrice === undefined),
+              listsByItself,
+              heldCopyId ?? null,
+            )
+          : copies.find((c) => c.homeKind === "box"));
     if (forSale) {
       setEditing({ key: forSale.id, value: toForm(forSale), trade: forSale.upForTrade });
       setRefocus({ key: forSale.id, into: stacked ? "form" : heldEdit });

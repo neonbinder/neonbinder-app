@@ -145,6 +145,27 @@ export function liveHoldsOf<P extends { reason: string }>(
   return { problems: kept, total: truncated ? kept.length : Math.max(0, total - (problems.length - kept.length)) };
 }
 
+/**
+ * NEO-973 — a record can hold one card twice for one reason in the same words
+ * (two copies of a 1/1 with no photo, two conditions with no price). That is one
+ * held-back card: one line, and one in the count. A problem naming no card is
+ * kept as it is. `total` loses the repeats seen among the kept problems.
+ */
+export function oncePerCard<P extends { cardId?: string; reason: string; detail?: string }>(
+  problems: readonly P[],
+  total: number,
+): { problems: P[]; total: number } {
+  const seen = new Set<string>();
+  const once = problems.filter((p) => {
+    if (p.cardId === undefined) return true;
+    const key = JSON.stringify([p.cardId, p.reason, p.detail ?? ""]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { problems: once, total: total - (problems.length - once.length) };
+}
+
 /** How many of a record's kept problems the Sync status tab counts as held back (`isTabHeldSyncReason`). */
 export function tabHeldBackOf(problems: ReadonlyArray<{ reason: string }>): number {
   return problems.filter((p) => isTabHeldSyncReason(p.reason)).length;

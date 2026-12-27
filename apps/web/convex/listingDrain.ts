@@ -781,7 +781,7 @@ const storedProblemValidator = v.object({
   platformCardId: v.optional(v.string()),
   reason: listingProblemReasonValidator,
   detail: v.optional(v.string()),
-  /** NEO-979: the copy a `sharedTitle` hold is about. */
+  /** NEO-979: the copy a `sharedTitle`, `noPrice` or `noPhoto` (NEO-973) hold is about. */
   copyId: v.optional(v.id("collectionCopies")),
 });
 

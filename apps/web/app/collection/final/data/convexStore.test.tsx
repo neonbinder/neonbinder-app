@@ -853,13 +853,13 @@ describe("NEO-979: a copy's title add-on between the view and the server", () =>
     const ext = renderHook(() => useCollectionStore().listing!, { wrapper }).result.current;
     queried.length = 0;
     const read = renderHook(
-      ({ id }: { id: string | null }) => [ext.useCopyTitleFacts!(id), ext.useSharedTitleCopy!(id, "myslabs")],
+      ({ id }: { id: string | null }) => [ext.useCopyTitleFacts!(id), ext.useHeldCopy!(id, "myslabs", "noPhoto")],
       { initialProps: { id: "card1" as string | null }, wrapper },
     );
     expect(read.result.current).toEqual([{ listingTitle: "T" }, "copy9"]);
     expect(queried.filter((q) => q.name.startsWith("cardListedOn:"))).toEqual([
       { name: "cardListedOn:titleFacts", args: { cardId: "card1" } },
-      { name: "cardListedOn:sharedTitleCopy", args: { cardId: "card1", platform: "myslabs" } },
+      { name: "cardListedOn:sharedTitleCopy", args: { cardId: "card1", platform: "myslabs", reason: "noPhoto" } },
     ]);
     read.rerender({ id: null });
     expect(read.result.current).toEqual([undefined, undefined]);

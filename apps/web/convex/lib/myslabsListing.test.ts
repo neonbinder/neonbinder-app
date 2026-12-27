@@ -547,6 +547,20 @@ describe("a distinct copy's own slab (NEO-979)", () => {
     expect(targets.find((t) => !t.copy)).toMatchObject({ listingKey: "R-A", count: 3 });
   });
 
+  test("NEO-973: each distinct copy held noPhoto is named; a shared group's hold names none", () => {
+    const a = copy({ distinct: true, hasPhotos: false });
+    const b = copy({ distinct: true, hasPhotos: false });
+    const p = copy({ hasPhotos: false });
+    expect(fold([a, b, p]).holds.map((h) => [h.reason, h.copyId])).toEqual(
+      expect.arrayContaining([
+        ["noPhoto", a.copyId],
+        ["noPhoto", b.copyId],
+        ["noPhoto", undefined],
+      ]),
+    );
+    expect(fold([a, b, p]).holds).toHaveLength(3);
+  });
+
   test("two distinct copies of one card are two slabs with their own price", () => {
     const a = copy({ distinct: true, minPriceCents: 3000 });
     const b = copy({ distinct: true, minPriceCents: 4000 });

@@ -265,7 +265,7 @@ export type EbayHoldReason =
 
 export interface EbayHold {
   cardId: Id<"cardChecklist">;
-  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  /** NEO-979: the distinct copy a `sharedTitle`, `noPrice` or `noPhoto` (NEO-973) hold is about; a shared listing's names none. */
   copyId?: Id<"collectionCopies">;
   reason: EbayHoldReason;
   /** NB-written; for `missingAspect` it names the field. */

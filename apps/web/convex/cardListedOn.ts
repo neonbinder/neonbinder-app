@@ -195,12 +195,17 @@ export const titleFacts = query({
 });
 
 /**
- * NEO-979 — the copy the last sync held as `sharedTitle` on this card, so the
- * panel opens that copy's form. From the caller's own sync record; null when
- * it names none.
+ * NEO-979 — the copy the last sync held on this card for `reason`, so the panel
+ * opens that copy's form: a shared title (the default), or (NEO-973) a missing
+ * photo or price. From the caller's own sync record; null when it names none,
+ * as for a listing that stands for several copies.
  */
 export const sharedTitleCopy = query({
-  args: { cardId: v.id("cardChecklist"), platform: v.union(v.literal("ebay"), v.literal("myslabs")) },
+  args: {
+    cardId: v.id("cardChecklist"),
+    platform: v.union(v.literal("ebay"), v.literal("myslabs")),
+    reason: v.optional(v.union(v.literal("sharedTitle"), v.literal("noPhoto"), v.literal("noPrice"))),
+  },
   returns: v.union(v.id("collectionCopies"), v.null()),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -212,10 +217,10 @@ export const sharedTitleCopy = query({
         q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", args.platform),
       )
       .unique();
+    const reason = args.reason ?? "sharedTitle";
     // A stacked pair (its `detail`) needs splitting, not words: not the copy to open.
     const held = record?.problems.find(
-      (p) =>
-        p.reason === "sharedTitle" && p.cardId === args.cardId && p.copyId !== undefined && !stackedCopiesOf(p.detail),
+      (p) => p.reason === reason && p.cardId === args.cardId && p.copyId !== undefined && !stackedCopiesOf(p.detail),
     );
     return held?.copyId ?? null;
   },

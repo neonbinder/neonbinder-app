@@ -325,7 +325,7 @@ export interface MyslabsHold {
   detail?: string;
   /** The key held back, when one is known. */
   listingKey?: string;
-  /** NEO-979: the distinct copy a `sharedTitle` hold is about. */
+  /** NEO-979: the distinct copy a `sharedTitle` or (NEO-973) `noPhoto` hold is about. */
   copyId?: Id<"collectionCopies">;
 }
 
@@ -446,7 +446,7 @@ export function foldMyslabsTargets(input: {
       belowCards.add(cardId);
     } else if (photoCopyId === null) {
       t.held = "noPhoto";
-      hold({ cardId, reason: "noPhoto", listingKey });
+      hold({ cardId, reason: "noPhoto", listingKey, copyId: t.copy?.copyId });
     }
     // Identical 1/1s folded onto one line: one lists, and the rest are said, not dropped. Said only
     // of a slab that would otherwise go up (NEO-762: NB's own decisions not to list are never per card).

@@ -114,6 +114,7 @@ import {
   type SharingExtension,
   type BinderMemoryExtension,
   type ListingExtension,
+  type HeldCopyReason,
   type ChangeVersionExtension,
   type CopyVersions,
   type VersionSearch,
@@ -3540,11 +3541,11 @@ function useCopyTitleFactsQuery(cardId: CardId | null): CardTitleFacts | null | 
   return useQuery(api.cardListedOn.titleFacts, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
-/** NEO-979 — the copy a shared title was held on (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
-function useSharedTitleCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs"): CopyId | null | undefined {
+/** NEO-979 — the copy a card was held on for one reason (`cardListedOn.sharedTitleCopy`): one card and one sync record. */
+function useHeldCopyQuery(cardId: CardId | null, platform: "ebay" | "myslabs", reason: HeldCopyReason): CopyId | null | undefined {
   return useQuery(
     api.cardListedOn.sharedTitleCopy,
-    cardId ? { cardId: cardId as Id<"cardChecklist">, platform } : "skip",
+    cardId ? { cardId: cardId as Id<"cardChecklist">, platform, reason } : "skip",
   ) as CopyId | null | undefined;
 }
 
@@ -3664,7 +3665,7 @@ function useConvexListing(): ListingExtension {
       useCardListedOn: useCardListedOnQuery,
       useStickerCaption: useStickerCaptionQuery,
       useCopyTitleFacts: useCopyTitleFactsQuery,
-      useSharedTitleCopy: useSharedTitleCopyQuery,
+      useHeldCopy: useHeldCopyQuery,
       setStickerCaption: async (cardId, caption) => {
         try {
           await setCaption({ cardId: cardId as Id<"cardChecklist">, caption });

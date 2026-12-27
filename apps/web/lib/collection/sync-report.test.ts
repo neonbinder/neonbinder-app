@@ -18,6 +18,7 @@ import {
   isReportableSyncReason,
   isRetiredHold,
   liveHoldsOf,
+  oncePerCard,
   QUEUE_SET_LINE_FROM,
   reportableProblems,
   storedProblems,
@@ -336,5 +337,28 @@ describe("priceTooHigh is retired on every platform (NEO-809)", () => {
 
   test("the BSC sentence for it no longer names a dollar cap", () => {
     expect(heldBackSentence({ reason: "priceTooHigh" }, "bsc")).toBe("Priced over the most BuySportsCards takes.");
+  });
+});
+
+describe("oncePerCard (NEO-973)", () => {
+  const held = (cardId: string | undefined, reason: string, detail?: string) => ({
+    ...(cardId === undefined ? {} : { cardId }),
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+  });
+
+  it("keeps one hold per card, reason and words, and takes the repeats off the total", () => {
+    const stored = [held("a", "noPhoto"), held("a", "noPhoto"), held("a", "noPrice"), held("b", "noPhoto"), held("a", "noPhoto")];
+    expect(oncePerCard(stored, 5)).toEqual({
+      problems: [held("a", "noPhoto"), held("a", "noPrice"), held("b", "noPhoto")],
+      total: 3,
+    });
+    // A list cut at the store cap keeps the rest of its total.
+    expect(oncePerCard(stored, 305).total).toBe(303);
+  });
+
+  it("keeps holds that say different things, and every hold that names no card", () => {
+    const stored = [held("a", "rejected", "Too blurry"), held("a", "rejected", "Too small"), held(undefined, "noLink"), held(undefined, "noLink")];
+    expect(oncePerCard(stored, 4)).toEqual({ problems: stored, total: 4 });
   });
 });

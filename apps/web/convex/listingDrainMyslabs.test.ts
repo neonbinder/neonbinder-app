@@ -539,6 +539,8 @@ describe("MySlabs drain: the first list", () => {
     await drain(s);
     expect(myslabs.callsTo("POST")).toEqual([]);
     expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+    // NEO-973: a shared slab's hold names no copy.
+    expect((await record(s, v.variantId))?.problems[0]).not.toHaveProperty("copyId");
   });
 
   test("a price under the owner's minimum is not listed and only counted", async () => {
@@ -1954,6 +1956,32 @@ describe("MySlabs drain: distinct copies list on their own (NEO-979)", () => {
 
     expect(myslabs.callsTo("PUT")).toHaveLength(1);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ photoCopyId: newer.copyId });
+  });
+
+  test("NEO-973: a 1/1 with no photo of its own is held noPhoto, naming its copy", async () => {
+    const { s, v, card } = await cardWith(1);
+    await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }));
+    const bare = await add(s, card, nm(s, { listingLabel: "gold" }));
+
+    await sync(s, v, card);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "noPhoto", cardId: card, copyId: bare.copyId }),
+    ]);
+  });
+
+  test("NEO-973: a 1/1 marked as pictured with no picture to send is held noPhoto, naming its copy", async () => {
+    const { s, v, card } = await cardWith(1);
+    const ghost = await add(s, card, nm(s));
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(ghost.copyId as Id<"collectionCopies">, { hasPhotos: true });
+    });
+
+    await sync(s, v, card);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "noPhoto", cardId: card, copyId: ghost.copyId }),
+    ]);
   });
 
   test("identical 1/1s on one line are reported only when the slab would go up", async () => {

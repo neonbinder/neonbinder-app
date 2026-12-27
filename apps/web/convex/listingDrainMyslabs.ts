@@ -951,7 +951,7 @@ async function syncMyslabsVariant(
     if (!f) continue; // the card left the catalog under the run
     const { tokens, urls } = photoPlan(photosByCopy.get(t.photoCopyId as Id<"collectionCopies">) ?? []);
     if (urls.length === 0) {
-      addHold({ cardId: t.cardId, reason: "noPhoto", listingKey: t.listingKey });
+      addHold({ cardId: t.cardId, reason: "noPhoto", listingKey: t.listingKey, copyId: t.copy?.copyId });
       continue;
     }
     const year = myslabsYearOf(f.facts.season);

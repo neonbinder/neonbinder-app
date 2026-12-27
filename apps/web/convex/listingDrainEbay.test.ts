@@ -1313,6 +1313,8 @@ describe("eBay drain: held-back cards", () => {
     expect((await record(s, v.variantId))?.problems).toEqual([
       expect.objectContaining({ cardId: card, reason: "noPhoto" }),
     ]);
+    // NEO-973: a shared listing's hold names no copy.
+    expect((await record(s, v.variantId))?.problems[0]).not.toHaveProperty("copyId");
     expect(ebay.items.has(`NB2-${card}-NM`)).toBe(false);
     expect(photoFetches).toEqual(["copy-photos/tgood/image.jpg"]);
   });
@@ -3477,7 +3479,54 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
     await sync(s, v, card);
 
     expect(ebay.items.has(`NB3-${bare.copyId}-NM`)).toBe(false);
-    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+    // NEO-973: the server names the held copy, so the panel opens it and not the pictured one.
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "noPhoto", cardId: card, copyId: bare.copyId }),
+    ]);
+  });
+
+  test("NEO-973: two 1/1 copies with no photo are two holds, each naming its own copy", async () => {
+    const { s, v, card } = await cardWith(1);
+    const a = await add(s, card, nm(s, { listingLabel: "silver" }));
+    const b = await add(s, card, nm(s, { listingLabel: "gold" }));
+
+    await sync(s, v, card);
+
+    const problems = (await record(s, v.variantId))?.problems ?? [];
+    expect(problems.map((p) => [p.reason, p.copyId])).toEqual([
+      ["noPhoto", a.copyId],
+      ["noPhoto", b.copyId],
+    ]);
+  });
+
+  test("NEO-973: a 1/1 with no price is held noPrice, naming its copy", async () => {
+    const { s, v, card } = await cardWith(1);
+    await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    const bare = await addWithPhoto(s, card, nm(s, { listingLabel: "gold" }), "tokB");
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(bare.copyId as Id<"collectionCopies">, { minPriceCents: undefined });
+    });
+
+    await sync(s, v, card);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "noPrice", cardId: card, copyId: bare.copyId }),
+    ]);
+  });
+
+  test("NEO-973: a 1/1 whose photo cannot be sent is held noPhoto, naming its copy", async () => {
+    const { s, v, card } = await cardWith(1);
+    const big = await addWithPhoto(s, card, nm(s, { listingLabel: "silver" }), "tokA");
+    await s.t.run(async (ctx) => {
+      const photo = (await ctx.db.query("collectionCopyPhotos").collect())[0];
+      await ctx.db.patch(photo._id, { imageBytes: 10 * 1024 * 1024 });
+    });
+
+    await sync(s, v, card);
+
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      expect.objectContaining({ reason: "noPhoto", cardId: card, copyId: big.copyId }),
+    ]);
   });
 
   test("two copies with the same title: the older lists, the other is held sharedTitle until it has words of its own", async () => {
