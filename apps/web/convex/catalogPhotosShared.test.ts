@@ -574,6 +574,49 @@ describe("reading the review list", () => {
     });
   });
 
+  test("puts checklists with waiting photos first", async () => {
+    const s = await setup();
+    const base = await baseChecklist(s);
+    const parentId = await s.t.run(async (ctx) => (await ctx.db.get(base))!.parentId!);
+    const [liveOnly, waiting] = await s.t.run(async (ctx) => {
+      const ids = [];
+      for (const value of ["Insert A", "Insert B"]) {
+        ids.push(
+          await ctx.db.insert("selectorOptions", {
+            level: "variantType",
+            value,
+            platformData: {},
+            children: [],
+            parentId,
+            lastUpdated: 1,
+          }),
+        );
+      }
+      return ids;
+    });
+    // Ids go in the order made, so today's order alone would put the live-only one first.
+    await insertShared(s, { checklistId: liveOnly, status: "live" });
+    await insertShared(s, { checklistId: waiting });
+    const list = await s.admin.query(api.catalogPhotos.reviewChecklists, {});
+    expect(list.checklists.map((c) => c.checklistId)).toEqual([waiting, liveOnly]);
+  });
+
+  test("says a waiting photo's side is taken, and that it was added by hand", async () => {
+    const s = await setup();
+    await insertShared(s, { status: "live" });
+    await insertShared(s, { source: "handPhoto" });
+    await insertShared(s, { side: "back" });
+    const out = await s.admin.query(api.catalogPhotos.reviewPhotos, {
+      checklistId: await baseChecklist(s),
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(out.page.map((p) => [p.state, p.side, p.sideTaken, p.byHand])).toEqual([
+      ["live", "front", false, false],
+      ["waiting", "front", true, true],
+      ["waiting", "back", false, false],
+    ]);
+  });
+
   test("pages by checklist", async () => {
     const s = await setup();
     const total = REVIEW_CHECKLISTS_PAGE + 2;
@@ -747,6 +790,29 @@ describe("approve", () => {
       skipped: 0,
     });
     expect(await rowOf(s, w.front)).toBeNull();
+    expect(synced()).toEqual([]);
+  });
+
+  test("a waiting photo from before sharing was turned off and on again is dropped", async () => {
+    const s = await setup();
+    const { front } = await sharedPair(s, false);
+    // Off, then on: written straight in, as if the drop had not reached the row.
+    await consent(s, false);
+    await consent(s, true);
+    const made = (await rowOf(s, front))!._creationTime;
+    await s.t.run(async (ctx) => {
+      const profile = await ctx.db
+        .query("userProfiles")
+        .withIndex("by_user", (q) => q.eq("userId", ME.subject))
+        .first();
+      await ctx.db.patch(profile!._id, { stockPhotoConsent: { allowed: true, at: Math.ceil(made) + 1 } });
+    });
+    expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front] })).toEqual({
+      approved: 0,
+      dropped: 1,
+      skipped: 0,
+    });
+    expect(await rowOf(s, front)).toBeNull();
     expect(synced()).toEqual([]);
   });
 

@@ -105,7 +105,7 @@ test(
       // On the title, so an Enter meant for the next card answers nothing.
       await expect(ask.getByRole("heading", { level: 2, name: "Share your card photos with the hobby?" })).toBeFocused();
       await expect(ask).toContainText("can become the stock photo everyone sees for that card");
-      await expect(ask).toContainText("Say yes and NeonBinder's copy stays, even if you sell the card or turn this off later.");
+      await expect(ask).toContainText("Once a photo is up, it stays up, even if you sell the card or turn this off.");
       await expect(ask.getByRole("button", { name: "No thanks", exact: true })).toBeVisible();
       await expectAccessible(page, { within: ask, label: "Add cards, the question about sharing card photos" });
       await ask.getByRole("button", { name: "Yes, share them", exact: true }).click();
@@ -148,6 +148,15 @@ test(
       );
       expect(size.h, "a card's front, upright").toBeGreaterThan(size.w);
       await expectAccessible(page, { label: "Stock Photos: two shared scans, not reviewed yet" });
+
+      // "Not reviewed yet" leads to this checklist on the shared photo review, and Back returns.
+      await stock.front(label(abe)).getByRole("link", { name: /^Not reviewed yet: / }).click();
+      await expect(page).toHaveURL(/\/admin\/card-requests\?kind=photos&open=/);
+      await expect(
+        page.getByRole("group", { name: "Photo review", exact: true }).getByRole("heading", { level: 3, name: `${setTitle} Base`, exact: true }),
+      ).toBeVisible({ timeout: LAUNCH_GATE });
+      await page.goBack();
+      await expect(stock.using(2)).toBeVisible({ timeout: LAUNCH_GATE });
 
       // --- Matching with them is stopped, kept across a reload, and started again --------------------------
       await stock.stop.click();

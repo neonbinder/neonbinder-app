@@ -464,7 +464,7 @@ describe("the lists", () => {
   it("each empty list says so in one line", () => {
     answers.set("requests:queue", queueOf([]));
     show(["/admin/card-requests"]);
-    expect(screen.getByText("Nothing waiting. Nice.")).toBeTruthy();
+    expect(screen.getByText("No open requests. Nice.")).toBeTruthy();
     cleanup();
     show(["/admin/card-requests?kind=catalog"]);
     expect(screen.getByText("No card requests waiting. Nice.")).toBeTruthy();

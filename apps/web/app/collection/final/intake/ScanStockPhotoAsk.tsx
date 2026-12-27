@@ -111,12 +111,12 @@ export default function ScanStockPhotoAsk({
         </h2>
         <div id={bodyId} className="flex flex-col gap-2 text-sm text-ink-2 text-pretty">
           <p className="m-0">
-            Your card photos, even ones you add by hand, can become the stock photo everyone sees for that card
-            and help NeonBinder match cards.
+            Your card photos, serial numbers and all, can become the stock photo everyone sees for that card and
+            help NeonBinder match cards. That goes for ones you add by hand too.
           </p>
           <p className="m-0">
-            Say yes and NeonBinder&apos;s copy stays, even if you sell the card or turn this off later. You can
-            change this anytime in Settings.
+            Once a photo is up, it stays up, even if you sell the card or turn this off. Change your answer anytime
+            in Settings.
           </p>
         </div>
         <div className="flex flex-wrap justify-end gap-3">

@@ -11,7 +11,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { MAX_REVIEW_PHOTOS_PER_CALL } from "@/convex/lib/photoReview";
+import { MAX_REVIEW_PHOTOS_PER_CALL, waitingFirst } from "@/convex/lib/photoReview";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 
 /**
@@ -21,16 +21,21 @@ import { isEditableTarget } from "@/lib/dom/is-editable-target";
  * shown to nobody until it is approved. Nothing here says whose photo is whose.
  *
  * Two panes, as the rest of Collector Requests: the checklists with something
- * to review, and the open one's photos (`&open=<checklist id>`, which the page
+ * to review (those with waiting photos first), and the open one's photos (`&open=<checklist id>`, which the page
  * pushes, so Back returns to the list). A card's front and back from one copy
  * sit together (`pairKey`); every photo, a selection, or a whole checklist can
  * be decided. Rejecting offers Undo on the app's status line (and Ctrl/⌘+Z),
  * which sits ahead of the photos in the tab order; rejecting a whole checklist
  * asks first.
  *
+ * One save at a time: a photo's Approve or Reject pressed during one waits its
+ * turn. A finished checklist leads on to the next one.
+ *
  * The checklist list counts many rows, so it is read on demand and again after
- * each action, never subscribed to. The open checklist's photos are a live
- * paged query, so a decided photo leaves it by itself.
+ * each action, never subscribed to; while a whole-checklist pass finishes in
+ * the background, its line is looked at until the counts stop moving. The open
+ * checklist's photos are a live paged query, so a decided photo leaves it by
+ * itself.
  */
 
 type ListPage = FunctionReturnType<typeof api.catalogPhotos.reviewChecklists>;
@@ -39,6 +44,21 @@ type Photo = FunctionReturnType<typeof api.catalogPhotos.reviewPhotos>["page"][n
 
 /** Photos asked for at a time. */
 export const PHOTO_PAGE = 24;
+
+/** Between looks at a checklist whose pass is finishing in the background, and the most looks taken. */
+export const SETTLE_MS = 2000;
+const SETTLE_LOOKS = 30;
+
+/** A decision being saved, or waiting its turn: what it is, and the photos it takes. */
+interface Saving {
+  key: string;
+  /** Null: every photo of `checklistId`. */
+  ids: readonly string[] | null;
+  checklistId?: string;
+}
+
+/** A single photo's decision, which waits its turn; any other starts only when nothing is saving. */
+const isOnePhoto = (key: string) => key.startsWith("approve:") || key.startsWith("reject:");
 
 const STATE_WORD = { live: "Live now", waiting: "Waiting" } as const;
 const SIDE_WORD = { front: "Front", back: "Back" } as const;
@@ -103,6 +123,43 @@ function titleOf(refs: Pick<ChecklistRow, "set" | "variant">): string {
 interface Listing {
   rows: ChecklistRow[];
   next: ListPage["next"];
+}
+
+/**
+ * After a whole-checklist pass that is finishing in the background: look at
+ * that checklist until two looks agree (or nothing is left), then `reload`.
+ */
+function useSettle(reload: () => void) {
+  const convex = useConvex();
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    const waiting = timers.current;
+    return () => {
+      gone.current = true;
+      waiting.forEach(clearTimeout);
+    };
+  }, []);
+
+  const settle = (checklistId: Id<"selectorOptions">, before = "", looks = 1) => {
+    if (gone.current) return;
+    clearTimeout(timers.current.get(checklistId));
+    timers.current.set(
+      checklistId,
+      setTimeout(() => {
+        void convex.query(api.catalogPhotos.reviewChecklist, { checklistId }).then((row) => {
+          if (gone.current) return;
+          const now = row ? countWords(row) : "";
+          // `more` is a capped count, which can read the same while rows still go.
+          const still = !row || (!row.more && (now === before || row.liveCount + row.waitingCount === 0));
+          if (still || looks >= SETTLE_LOOKS) reload();
+          else settle(checklistId, now, looks + 1);
+        }, reload);
+      }, SETTLE_MS),
+    );
+  };
+  return settle;
 }
 
 /**
@@ -223,44 +280,51 @@ export default function ScanPhotoQueue({
   const rejectChecklist = useMutation(api.catalogPhotos.rejectChecklist);
   const undoRejectChecklist = useMutation(api.catalogPhotos.undoRejectChecklist);
 
-  // One decision at a time. The ref refuses a second press in the same tick; the state draws it.
-  const running = useRef(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const start = (key: string) => {
-    if (running.current) return false;
-    running.current = true;
-    setBusy(key);
-    return true;
-  };
-  const finish = () => {
-    running.current = false;
-    setBusy(null);
-    reload();
+  const settle = useSettle(reload);
+  // One save at a time, in the order asked. The refs answer a second press in
+  // the same tick; the state draws it.
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  const held = useRef(new Set<Saving>());
+  const [saving, setSaving] = useState<readonly Saving[]>([]);
+  /** Null when refused: that photo is already in hand, or a bulk press found something saving. */
+  const send = <T,>(entry: Saving, job: () => Promise<T>): Promise<T> | null => {
+    const one = isOnePhoto(entry.key);
+    if (one ? [...held.current].some((other) => other.ids?.includes(entry.ids![0])) : held.current.size > 0) return null;
+    held.current.add(entry);
+    setSaving((list) => [...list, entry]);
+    const run = turn.current.then(job).finally(() => {
+      held.current.delete(entry);
+      setSaving((list) => list.filter((other) => other !== entry));
+      reload();
+    });
+    turn.current = run.catch(() => {});
+    return run;
   };
 
   const approvePhotos = async (ids: Id<"catalogCardPhotos">[], key: string): Promise<boolean> => {
-    if (ids.length === 0 || !start(key)) return false;
-    const ticket = line.beginWrite();
-    const tally = { approved: 0, dropped: 0, skipped: 0 };
-    let sent = 0;
-    try {
-      for (const photoIds of batches(ids)) {
-        const out = await approve({ photoIds });
-        sent += photoIds.length;
-        tally.approved += out.approved;
-        tally.dropped += out.dropped;
-        tally.skipped += out.skipped;
+    if (ids.length === 0) return false;
+    const sending = send({ key, ids }, async () => {
+      const ticket = line.beginWrite();
+      const tally = { approved: 0, dropped: 0, skipped: 0 };
+      let sent = 0;
+      try {
+        for (const photoIds of batches(ids)) {
+          const out = await approve({ photoIds });
+          sent += photoIds.length;
+          tally.approved += out.approved;
+          tally.dropped += out.dropped;
+          tally.skipped += out.skipped;
+        }
+        ticket.done(approvedWords(tally));
+        return true;
+      } catch (error) {
+        const why = `Couldn't approve. ${writeErrorMessage(error)}`;
+        if (sent > 0) ticket.done(`${approvedWords(tally)} ${why}`);
+        else ticket.refused(why);
+        return false;
       }
-      ticket.done(approvedWords(tally));
-      return true;
-    } catch (error) {
-      const why = `Couldn't approve. ${writeErrorMessage(error)}`;
-      if (sent > 0) ticket.done(`${approvedWords(tally)} ${why}`);
-      else ticket.refused(why);
-      return false;
-    } finally {
-      finish();
-    }
+    });
+    return (await sending) ?? false;
   };
 
   const putBack = async (ids: Id<"catalogCardPhotos">[]) => {
@@ -279,70 +343,74 @@ export default function ScanPhotoQueue({
   };
 
   const rejectPhotos = async (ids: Id<"catalogCardPhotos">[], key: string): Promise<boolean> => {
-    if (ids.length === 0 || !start(key)) return false;
-    const ticket = line.beginWrite();
-    const rejected: Id<"catalogCardPhotos">[] = [];
-    let skipped = 0;
-    const done = (words: string) =>
-      ticket.done(words, rejected.length > 0 ? () => putBack(rejected) : undefined);
-    try {
-      for (const photoIds of batches(ids)) {
-        const out = await reject({ photoIds });
-        rejected.push(...out.rejected);
-        skipped += out.skipped;
+    if (ids.length === 0) return false;
+    const sending = send({ key, ids }, async () => {
+      const ticket = line.beginWrite();
+      const rejected: Id<"catalogCardPhotos">[] = [];
+      let skipped = 0;
+      const done = (words: string) =>
+        ticket.done(words, rejected.length > 0 ? () => putBack(rejected) : undefined);
+      try {
+        for (const photoIds of batches(ids)) {
+          const out = await reject({ photoIds });
+          rejected.push(...out.rejected);
+          skipped += out.skipped;
+        }
+        done(rejectedWords({ rejected: rejected.length, skipped }));
+        return true;
+      } catch (error) {
+        const why = `Couldn't reject. ${writeErrorMessage(error)}`;
+        if (rejected.length > 0) done(`${rejectedWords({ rejected: rejected.length, skipped })} ${why}`);
+        else ticket.refused(why);
+        return false;
       }
-      done(rejectedWords({ rejected: rejected.length, skipped }));
-      return true;
-    } catch (error) {
-      const why = `Couldn't reject. ${writeErrorMessage(error)}`;
-      if (rejected.length > 0) done(`${rejectedWords({ rejected: rejected.length, skipped })} ${why}`);
-      else ticket.refused(why);
-      return false;
-    } finally {
-      finish();
-    }
+    });
+    return (await sending) ?? false;
   };
 
   const approveAll = async (checklistId: Id<"selectorOptions">): Promise<boolean> => {
-    if (!start("approve-all")) return false;
-    const ticket = line.beginWrite();
-    try {
-      const out = await approveChecklist({ checklistId });
-      ticket.done(approvedWords({ ...out, skipped: 0 }));
-      return true;
-    } catch (error) {
-      ticket.refused(`Couldn't approve. ${writeErrorMessage(error)}`);
-      return false;
-    } finally {
-      finish();
-    }
+    const sending = send({ key: "approve-all", ids: null, checklistId }, async () => {
+      const ticket = line.beginWrite();
+      try {
+        const out = await approveChecklist({ checklistId });
+        ticket.done(approvedWords({ ...out, skipped: 0 }));
+        if (out.more) settle(checklistId);
+        return true;
+      } catch (error) {
+        ticket.refused(`Couldn't approve. ${writeErrorMessage(error)}`);
+        return false;
+      }
+    });
+    return (await sending) ?? false;
   };
 
   /** Null once rejected; else why not, for the confirm dialog to say. */
   const rejectAll = async (checklistId: Id<"selectorOptions">): Promise<string | null> => {
-    if (!start("reject-all")) return "Still saving.";
-    const ticket = line.beginWrite();
-    try {
-      const out = await rejectChecklist({ checklistId });
-      const undo = async () => {
-        try {
-          const back = await undoRejectChecklist({ checklistId, rejectedAt: out.rejectedAt });
-          line.notify(restoredWords({ ...back, expired: 0 }));
-        } finally {
-          reload();
-        }
-      };
-      ticket.done(
-        rejectedWords({ rejected: out.rejected, skipped: 0, more: out.more }),
-        out.rejected > 0 || out.more ? undo : undefined,
-      );
-      return null;
-    } catch (error) {
-      ticket.refusedElsewhere();
-      return `Couldn't reject. ${writeErrorMessage(error)}`;
-    } finally {
-      finish();
-    }
+    const sending = send({ key: "reject-all", ids: null, checklistId }, async () => {
+      const ticket = line.beginWrite();
+      try {
+        const out = await rejectChecklist({ checklistId });
+        const undo = async () => {
+          try {
+            const back = await undoRejectChecklist({ checklistId, rejectedAt: out.rejectedAt });
+            line.notify(restoredWords({ ...back, expired: 0 }));
+            if (back.more) settle(checklistId);
+          } finally {
+            reload();
+          }
+        };
+        ticket.done(
+          rejectedWords({ rejected: out.rejected, skipped: 0, more: out.more }),
+          out.rejected > 0 || out.more ? undo : undefined,
+        );
+        if (out.more) settle(checklistId);
+        return null;
+      } catch (error) {
+        ticket.refusedElsewhere();
+        return `Couldn't reject. ${writeErrorMessage(error)}`;
+      }
+    });
+    return sending ?? "Still saving.";
   };
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -358,7 +426,20 @@ export default function ScanPhotoQueue({
   }, []);
 
   const openRow = useOpenChecklist(openId, listing);
-  const rows = listing?.rows ?? [];
+  // Every page read so far, not only each page by itself.
+  const rows = waitingFirst(listing?.rows ?? []);
+
+  // The checklists above the open one when it was opened: "Next checklist" is
+  // the first after it that isn't one of those. It may have moved, or gone.
+  const [above, setAbove] = useState<{ of: string; ids: string[] } | null>(null);
+  if (openId && listing && above?.of !== openId) {
+    const at = rows.findIndex((row) => row.checklistId === openId);
+    setAbove({ of: openId, ids: rows.slice(0, Math.max(at, 0)).map((row) => row.checklistId) });
+  } else if (!openId && above) setAbove(null);
+  const nextId =
+    above && above.of === openId
+      ? rows.find((row) => row.checklistId !== openId && !above.ids.includes(row.checklistId))?.checklistId
+      : undefined;
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -436,12 +517,13 @@ export default function ScanPhotoQueue({
               <ChecklistPhotos
                 checklistId={openId as Id<"selectorOptions">}
                 row={openRow}
-                busy={busy}
+                saving={saving}
                 onApprove={approvePhotos}
                 onReject={rejectPhotos}
                 onApproveAll={approveAll}
                 onRejectAll={rejectAll}
                 onEmptied={() => reload()}
+                onNext={nextId ? () => onOpen(nextId) : undefined}
                 onBack={onBack}
               />
             </Sentry.ErrorBoundary>
@@ -496,27 +578,83 @@ function copyWords(pairs: readonly Photo[][]): Map<string, string> {
   );
 }
 
+/**
+ * The question before a whole checklist is rejected. Its numbers are read as it
+ * opens, so it never says the list's older ones.
+ */
+function RejectAllConfirm({
+  checklistId,
+  title,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  checklistId: Id<"selectorOptions">;
+  title: string | null;
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const convex = useConvex();
+  const [counts, setCounts] = useState<ChecklistRow | null>(null);
+  useEffect(() => {
+    let stale = false;
+    void convex.query(api.catalogPhotos.reviewChecklist, { checklistId }).then(
+      (row) => {
+        if (!stale) setCounts(row);
+      },
+      // The question still stands, without numbers.
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [convex, checklistId]);
+  return (
+    <ConfirmDialog
+      title="Reject every photo in this checklist?"
+      description={[
+        "Live photos come down and waiting ones never go up.",
+        title && `${title}${counts ? `: ${countWords(counts)}` : ""}.`,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      confirmLabel="Yes, reject all"
+      busyLabel="Rejecting…"
+      busy={busy}
+      error={error}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 function ChecklistPhotos({
   checklistId,
   row,
-  busy,
+  saving,
   onApprove,
   onReject,
   onApproveAll,
   onRejectAll,
   onEmptied,
+  onNext,
   onBack,
 }: {
   checklistId: Id<"selectorOptions">;
   /** This checklist's line (title, sport and counts), once known. */
   row: ChecklistRow | undefined;
-  /** The decision being saved, if any: its button says so, and every other waits. */
-  busy: string | null;
+  /** The decisions being saved or waiting their turn, the one saving first. */
+  saving: readonly Saving[];
   onApprove: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
   onReject: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>;
   onApproveAll: (checklistId: Id<"selectorOptions">) => Promise<boolean>;
   onRejectAll: (checklistId: Id<"selectorOptions">) => Promise<string | null>;
   onEmptied: () => void;
+  /** Opens the checklist after this one; absent when there is none. */
+  onNext: (() => void) | undefined;
   onBack: () => void;
 }) {
   const { results, status, loadMore } = usePaginatedQuery(
@@ -566,7 +704,7 @@ function ChecklistPhotos({
   // behind it), else the next photo's box.
   const region = useRef<HTMLDivElement>(null);
   const boxes = useRef(new Map<string, HTMLInputElement>());
-  const owed = useRef<{ ids: Set<string>; at: number; toSelectAll: boolean } | null>(null);
+  const owed = useRef<{ ids: Set<string>; after: string[]; toSelectAll: boolean } | null>(null);
   useEffect(() => {
     const due = owed.current;
     if (!due || ordered.some((p) => due.ids.has(p.photoId))) return;
@@ -575,11 +713,18 @@ function ChecklistPhotos({
     const active = document.activeElement;
     // Gone off to something else meanwhile: leave the keyboard there.
     if (active && active !== document.body && active.isConnected && !region.current?.contains(active)) return;
-    const next = ordered[Math.min(due.at, ordered.length - 1)];
+    const next = ordered.find((p) => due.after.includes(p.photoId)) ?? ordered[ordered.length - 1];
     if (!next) heading.current?.focus();
     else if (due.toSelectAll) selectAll.current?.focus();
     else boxes.current.get(next.photoId)?.focus();
   });
+
+  const off = saving.length > 0;
+  const busy = saving[0]?.key ?? null;
+  const queued = new Set(saving.map((entry) => entry.key));
+  /** This photo is being decided, or is about to be. */
+  const inHand = (id: string) =>
+    saving.some((entry) => (entry.ids ? entry.ids.includes(id) : entry.checklistId === checklistId));
 
   const decide = async (
     decision: (ids: Id<"catalogCardPhotos">[], key: string) => Promise<boolean>,
@@ -587,10 +732,13 @@ function ChecklistPhotos({
     key: string,
     toSelectAll: boolean,
   ) => {
-    if (busy || ids.length === 0) return;
-    owed.current = { ids: new Set(ids), at: ordered.findIndex((p) => p.photoId === ids[0]), toSelectAll };
+    if (ids.length === 0 || (isOnePhoto(key) ? inHand(ids[0]) : off)) return;
+    const at = ordered.findIndex((p) => p.photoId === ids[0]);
+    const due = { ids: new Set<string>(ids), after: ordered.slice(at + 1).map((p) => p.photoId), toSelectAll };
+    owed.current = due;
     if (!(await decision(ids, key))) {
-      owed.current = null;
+      // A later press owns the keyboard now.
+      if (owed.current === due) owed.current = null;
       return;
     }
     // Decided photos leave the selection, so one that Undo brings back comes back unselected.
@@ -617,7 +765,15 @@ function ChecklistPhotos({
   }, []);
 
   const stateId = useId();
-  const off = busy !== null;
+
+  // Every page in: the photos are the count. Else the list's, which may be capped.
+  const listed = row ? row.liveCount + row.waitingCount : 0;
+  const total = exhausted
+    ? String(ordered.length)
+    : row
+      ? `${Math.max(listed, ordered.length)}${row.more ? "+" : ""}`
+      : null;
+  const inAll = total && total !== "0" ? ` (${total})` : "";
 
   return (
     <div ref={region} tabIndex={-1} role="group" aria-label="Photo review" className="space-y-4 rounded-md focus-outline">
@@ -647,7 +803,7 @@ function ChecklistPhotos({
                 })
               }
             >
-              {busy === "approve-all" ? "Approving…" : "Approve all"}
+              {busy === "approve-all" ? "Approving…" : `Approve all${inAll}`}
             </NeonButton>
             <NeonButton
               type="button"
@@ -661,23 +817,16 @@ function ChecklistPhotos({
                 setAsking(true);
               }}
             >
-              Reject all
+              {`Reject all${inAll}`}
             </NeonButton>
           </div>
         )}
       </div>
 
       {asking && (
-        <ConfirmDialog
-          title="Reject every photo in this checklist?"
-          description={[
-            "Live photos come down and waiting ones never go up.",
-            title && `${title}${row ? `: ${countWords(row)}` : ""}.`,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          confirmLabel="Yes, reject all"
-          busyLabel="Rejecting…"
+        <RejectAllConfirm
+          checklistId={checklistId}
+          title={title}
           busy={busy === "reject-all"}
           error={refusal}
           onCancel={() => setAsking(false)}
@@ -694,9 +843,16 @@ function ChecklistPhotos({
       {empty ? (
         <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-rule-strong p-4">
           <p className="text-sm text-ink-2">Nothing left to review here. Nice.</p>
-          <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={onBack}>
-            Back to the list
-          </NeonButton>
+          <div className="flex flex-wrap gap-2">
+            {onNext && (
+              <NeonButton type="button" variant="primary" className="max-sm:min-h-11" onClick={onNext}>
+                Next checklist
+              </NeonButton>
+            )}
+            <NeonButton type="button" variant="secondary" outline className="max-sm:min-h-11" onClick={onBack}>
+              Back to the list
+            </NeonButton>
+          </div>
         </div>
       ) : ordered.length === 0 ? (
         <p role="status" className="text-sm text-ink-3">
@@ -768,7 +924,11 @@ function ChecklistPhotos({
                       const wide = (photo.width ?? 0) > (photo.height ?? 0);
                       const approveKey = `approve:${photo.photoId}`;
                       const rejectKey = `reject:${photo.photoId}`;
+                      const approving = queued.has(approveKey);
+                      const rejecting = queued.has(rejectKey);
+                      const locked = inHand(photo.photoId);
                       const describedBy = `${stateId}-${photo.photoId}`;
+                      const takenBy = `${describedBy}-taken`;
                       return (
                         <li key={photo.photoId} className={`flex min-w-0 flex-col gap-2 ${wide ? "col-span-2" : ""}`}>
                           <a
@@ -795,7 +955,7 @@ function ChecklistPhotos({
                                 return () => void boxes.current.delete(photo.photoId);
                               }}
                               aria-label={`Select ${name}`}
-                              aria-describedby={describedBy}
+                              aria-describedby={photo.sideTaken ? `${describedBy} ${takenBy}` : describedBy}
                               checked={chosen}
                               onChange={() => {
                                 const next = new Set(picked);
@@ -814,31 +974,39 @@ function ChecklistPhotos({
                                   : "border-dashed border-neon-yellow-text text-neon-yellow-text"
                               }`}
                             >
-                              {STATE_WORD[photo.state]}
+                              {photo.byHand ? "Waiting, added by hand" : STATE_WORD[photo.state]}
                             </span>
                           </div>
+                          {photo.sideTaken && (
+                            <p
+                              id={takenBy}
+                              className="self-start rounded-md border border-notice-warn-rule bg-notice-warn-bg px-2 py-0.5 text-xs text-notice-warn-ink"
+                            >
+                              {SIDE_WORD[photo.side]} already has a photo
+                            </p>
+                          )}
                           <div className="flex flex-wrap gap-2">
                             <NeonButton
                               type="button"
                               variant="primary"
                               outline
                               className="max-sm:min-h-11"
-                              aria-label={`${busy === approveKey ? "Approving…" : "Approve"} ${name}`}
-                              aria-disabled={off || undefined}
+                              aria-label={`${approving ? "Approving…" : "Approve"} ${name}`}
+                              aria-disabled={locked || undefined}
                               onClick={() => void decide(onApprove, [photo.photoId], approveKey, false)}
                             >
-                              {busy === approveKey ? "Approving…" : "Approve"}
+                              {approving ? "Approving…" : "Approve"}
                             </NeonButton>
                             <NeonButton
                               type="button"
                               variant="negative"
                               outline
                               className="max-sm:min-h-11"
-                              aria-label={`${busy === rejectKey ? "Rejecting…" : "Reject"} ${name}`}
-                              aria-disabled={off || undefined}
+                              aria-label={`${rejecting ? "Rejecting…" : "Reject"} ${name}`}
+                              aria-disabled={locked || undefined}
                               onClick={() => void decide(onReject, [photo.photoId], rejectKey, true)}
                             >
-                              {busy === rejectKey ? "Rejecting…" : "Reject"}
+                              {rejecting ? "Rejecting…" : "Reject"}
                             </NeonButton>
                           </div>
                         </li>

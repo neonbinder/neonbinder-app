@@ -219,7 +219,11 @@ describe("the scans", () => {
     expect(stateLine()).toBe("NB is using 2 stock photos to match cards.");
     const items = within(screen.getByRole("list", { name: "Front stock photos" })).getAllByRole("listitem");
     expect(within(items[0]).getByText("Reviewed")).toBeTruthy();
-    expect(within(items[1]).getByText("Not reviewed yet")).toBeTruthy();
+    // The unreviewed one leads to its checklist on the shared photo review.
+    const review = within(items[1]).getByRole("link", { name: "Not reviewed yet: stock photo 2, #2 Player 2" });
+    expect(review.textContent).toBe("Not reviewed yet");
+    expect(review.getAttribute("href")).toBe(`/admin/card-requests?kind=photos&open=${SUMMARY.checklistId}`);
+    expect(within(items[0]).queryByRole("link", { name: /^Not reviewed/ })).toBeNull();
     expect(screen.getByText("#1 Player 1")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Stock photo 1, #1 Player 1 (opens in a new tab)" });
     expect(link.getAttribute("href")).toBe("https://photos.invalid/1.jpg");

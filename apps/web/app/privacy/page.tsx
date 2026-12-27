@@ -212,8 +212,9 @@ export default function PrivacyPage() {
                 Card scans you upload to identify cards or make placeholders go to a private Google Cloud
                 Storage bucket, along with the cropped and resized images we make from them, and all of it
                 is deleted automatically after two days. To figure out which card is which, our image
-                service reads them with Google Cloud Vision and Anthropic&apos;s Claude. If you turn or crop
-                a scan by hand before you save its card, the new crop is read again the same way.
+                service reads them with Google Cloud Vision and Anthropic&apos;s Claude. To check a card&apos;s
+                version, our image service reads it with Anthropic&apos;s Claude. If you turn or crop a scan
+                by hand before you save its card, the new crop is read again the same way.
               </P>
               <P>
                 When you save a scanned card, a full-size image and a thumbnail made from the scans of its
@@ -242,9 +243,13 @@ export default function PrivacyPage() {
                 number on your card can be seen in it. Graded cards are not used.
               </P>
               <P>
+                Sharing covers card photos you add from then on, plus the run you&apos;re in when you say
+                yes. If you move a copy to another version while sharing is on, its scans can be used for the
+                new card, even older ones.
+              </P>
+              <P>
                 Not every photo gets used. Some go live right away, others wait for a NeonBinder admin
-                first, and admins can take any of them down or stop them being used for matching. To check a
-                card&apos;s version, our image service reads it with Anthropic&apos;s Claude.
+                first, and admins can take any of them down or stop them being used for matching.
               </P>
               <P>
                 You can turn sharing off in your profile settings whenever you like. No new copies are

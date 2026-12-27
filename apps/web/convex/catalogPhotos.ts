@@ -89,7 +89,7 @@ import {
   liveCatalogPhotosOf,
 } from "./lib/catalogPhotoRows";
 import { imageDimensions, longEdgeOf } from "./lib/imageDimensions";
-import { MAX_REVIEW_PHOTOS_PER_CALL } from "./lib/photoReview";
+import { MAX_REVIEW_PHOTOS_PER_CALL, waitingFirst } from "./lib/photoReview";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
 import { getObjectBytes, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import {
@@ -1678,8 +1678,10 @@ async function reviewCountsOf(ctx: Pick<QueryCtx, "db">, checklistId: Id<"select
 /**
  * The checklists with photos to review, a page at a time: each one's set and
  * variant, how many are live but not reviewed and how many are waiting.
- * `more` says a checklist has more rows than were counted. Ordered by
- * checklist id; pass `next` back as `after` for the next page.
+ * `more` says a checklist has more rows than were counted. Pages go by
+ * checklist id (pass `next` back as `after`); within a page, those with
+ * waiting photos come first (`waitingFirst`, which a screen holding several
+ * pages applies to all of them).
  *
  * Counting reads every row it counts (up to a few thousand a page), so a
  * screen reads this once on demand (`useConvex().query`) and again after it
@@ -1727,7 +1729,7 @@ export const reviewChecklists = query({
         more,
       });
     }
-    return { checklists, next };
+    return { checklists: waitingFirst(checklists), next };
   },
 });
 
@@ -1763,6 +1765,10 @@ const reviewPhotoValidator = v.object({
   pairKey: v.string(),
   side: photoSideValidator,
   state: reviewStateValidator,
+  /** A waiting photo whose card already has a live photo on this side. */
+  sideTaken: v.boolean(),
+  /** A waiting photo its collector added by hand. */
+  byHand: v.boolean(),
   card: catalogCardWithPathValidator,
   imageUrl: v.string(),
   thumbUrl: v.string(),
@@ -1805,6 +1811,16 @@ export const reviewPhotos = query({
       });
     const reader = new CatalogReader(ctx);
     const page: Array<Infer<typeof reviewPhotoValidator>> = [];
+    // Each card's live sides, read once: at most two rows a card.
+    const liveSides = new Map<Id<"cardChecklist">, Set<Side>>();
+    const sidesOf = async (cardId: Id<"cardChecklist">) => {
+      let sides = liveSides.get(cardId);
+      if (!sides) {
+        sides = new Set((await liveCatalogPhotosOf(ctx, cardId)).map((r) => r.side));
+        liveSides.set(cardId, sides);
+      }
+      return sides;
+    };
     for (const row of result.page) {
       const state = reviewStateOf(row);
       if (!state) continue;
@@ -1816,6 +1832,8 @@ export const reviewPhotos = query({
         pairKey: await pairKeyOf(ctx, row),
         side: row.side,
         state,
+        sideTaken: state === "waiting" && (await sidesOf(row.cardId)).has(row.side),
+        byHand: state === "waiting" && row.source === "handPhoto",
         card: await reader.cardWithPath(card),
         ...catalogPhotoUrlsOf(row),
         ...(row.width !== undefined ? { width: row.width } : {}),
@@ -1871,7 +1889,8 @@ async function rejectedSourcesOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<A
 /**
  * Approve one photo: a live one is marked reviewed; a waiting one goes live, or
  * is dropped if its side has a photo by now or it may not be used any more
- * (`standingSharedPhoto`; its copy may have sold).
+ * (`standingSharedPhoto`; its copy may have sold). One made before sharing was
+ * turned off stays dead once it is turned on again (`offeredAt`).
  */
 async function approveShared(ctx: MutationCtx, row: Row, now: number): Promise<"approved" | "dropped" | "skipped"> {
   const state = reviewStateOf(row);
@@ -1886,6 +1905,7 @@ async function approveShared(ctx: MutationCtx, row: Row, now: number): Promise<"
     copyPhotoId: row.copyPhotoId,
     cardId: row.cardId,
     soldToo: true,
+    offeredAt: row._creationTime,
   });
   // The side the collector's photo is on now: they may have swapped front and back since.
   const side = offer.refused === null ? offer.photo.side : row.side;

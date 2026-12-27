@@ -77,7 +77,16 @@ describe("PrivacyPage", () => {
     expect(text).toContain("used to work out which version a scanned card is.");
     expect(text).toContain("Any serial number on your card can be seen in it. Graded cards are not used.");
     expect(text).toContain("admins can take any of them down or stop them being used for matching.");
-    expect(text).toContain("it with Anthropic's Claude.");
+    expect(text).toContain("Sharing covers card photos you add from then on, plus the run you're in when you say yes.");
+    expect(text).toContain(
+      "If you move a copy to another version while sharing is on, its scans can be used for the new card, even older ones.",
+    );
+    // Reading a card's version happens to every scan, so it is said with the card photos, not here.
+    expect(text).not.toContain("Anthropic");
+    const cardPhotos = collect
+      .getByRole("heading", { level: 3, name: "Card photos" })
+      .parentElement!.textContent!.replace(/\s+/g, " ");
+    expect(cardPhotos).toContain("To check a card's version, our image service reads it with Anthropic's Claude.");
     expect(text).toContain("copies still waiting for an admin are deleted.");
     expect(text).toContain("stay, even if you turn sharing off, remove your own photo or sell the card.");
     // The private comparing of every saved front is gone.

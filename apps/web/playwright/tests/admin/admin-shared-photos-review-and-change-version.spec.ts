@@ -237,7 +237,7 @@ test(
       await page.goto(`/admin/card-requests?kind=photos&open=${baseId}`);
       await expect(review.getByRole("heading", { level: 3, name: baseName, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(photo("front", cal).box).toBeVisible({ timeout: STOCK_PHOTO_LANDS });
-      await expect(photo("front", cal).box).toHaveAccessibleDescription("Waiting");
+      await expect(photo("front", cal).box).toHaveAccessibleDescription("Waiting, added by hand");
       await expect(boxes).toHaveCount(4);
       await page.goto(`/catalog/reference-scans?checklist=${baseId}`);
       await expect(stock.using(2)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -262,6 +262,7 @@ test(
       await expect(said("Approved 3 photos.")).toBeVisible();
       await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
       await expect(boxes).toHaveCount(0);
+      // "Next checklist" shows only when the list holds one below, which another run's rows decide.
       await expectAccessible(page, { label: "Collector Requests, Shared photos: a checklist with nothing left" });
       await review.getByRole("button", { name: "Back to the list", exact: true }).click();
       await expect(review).toHaveCount(0);
@@ -305,7 +306,7 @@ test(
       await expectAccessible(page, { within: review, label: "Collector Requests, Shared photos: a moved copy's photos waiting" });
 
       // --- The whole checklist rejected, after a confirm, and put back --------------------------------------------------
-      await review.getByRole("button", { name: "Reject all", exact: true }).click();
+      await review.getByRole("button", { name: "Reject all (2)", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: "Reject every photo in this checklist?", exact: true });
       await expect(confirm).toContainText("Live photos come down and waiting ones never go up.");
       await expect(confirm).toContainText(goldName);
@@ -325,7 +326,7 @@ test(
       }
 
       // --- Approved together: up on Gold --------------------------------------------------------------------------------
-      await review.getByRole("button", { name: "Approve all", exact: true }).click();
+      await review.getByRole("button", { name: "Approve all (2)", exact: true }).click();
       await expect(said("Approved 2 photos.")).toBeVisible();
       await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
       await page.goto(`/catalog/reference-scans?checklist=${goldId}`);

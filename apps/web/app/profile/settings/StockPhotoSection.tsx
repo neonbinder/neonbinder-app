@@ -7,7 +7,7 @@ import { Switch } from "@/components/primitives/Switch";
  * Settings → Stock photos — NEO-976. Whether the collector's card photos may
  * become stock photos (`userProfiles.stockPhotoConsent`): the same answer the
  * Add Cards question records, changed here any time. Never answered shows as
- * off. That photos already used stay is said only as it is turned off.
+ * off. That photos already used stay is said only as it is flipped.
  *
  * A flip shows at once (an optimistic update on `stockPhotoConsent.get`) and is
  * then saved; a failed save is rolled back by Convex itself and an alert says
@@ -15,7 +15,8 @@ import { Switch } from "@/components/primitives/Switch";
  */
 
 export const STOCK_PHOTO_SHARE_LABEL = "Share my card photos as stock photos";
-export const STOCK_PHOTO_ON_SAVED = "Saved.";
+export const STOCK_PHOTO_ON_SAVED =
+  "Saved. New card photos can become stock photos everyone sees. Once one's up, it stays up, even if you turn this off.";
 export const STOCK_PHOTO_OFF_SAVED = "Saved. Photos already used as stock photos stay.";
 export const STOCK_PHOTO_NOT_SAVED = "That didn't save, so your old choice is back. Give it another try.";
 

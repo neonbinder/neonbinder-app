@@ -165,12 +165,12 @@ const INTRO: Record<View, string> = {
   waiting: "Every open request from collectors. New messages first, then the oldest.",
   cards: "Cards, sets and photos collectors asked us to add.",
   sync: "Sets collectors reported as held back or failing to sync. Closing one closes every report on that set.",
-  photos: "Photos collectors shared as stock photos, for your approval.",
+  photos: "Card photos collectors shared. Live ones are already up; waiting ones need your OK.",
 };
 
 /** What an empty request list says (the shared photos say their own). */
 const EMPTY: Record<Exclude<View, "photos">, string> = {
-  waiting: "Nothing waiting. Nice.",
+  waiting: "No open requests. Nice.",
   cards: "No card requests waiting. Nice.",
   sync: "No sync reports open. Smooth sailing.",
 };

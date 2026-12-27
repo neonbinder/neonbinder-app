@@ -57,7 +57,7 @@ vi.mock("convex/react", async () => {
 });
 
 import AdminCollectorRequestsPage from "./page";
-import { PHOTO_PAGE } from "./ScanPhotoQueue";
+import { PHOTO_PAGE, SETTLE_MS } from "./ScanPhotoQueue";
 
 const set = {
   _id: "set1",
@@ -367,14 +367,22 @@ describe("a checklist's photos", () => {
   it("asks before rejecting a whole checklist, and Undo puts that pass back", async () => {
     set_("rejectChecklist", vi.fn(async () => ({ rejected: 3, more: true, rejectedAt: 111 })));
     await show();
-    await press("Reject all");
+    // The list's counts are from when the page was read: the question reads its own.
+    let answer!: (row: unknown) => void;
+    server.one.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await press("Reject all (3)");
     const dialog = screen.getByRole("dialog", { name: "Reject every photo in this checklist?" });
-    expect(dialog.textContent).toContain("2024 Topps Chrome Gold Refractor: 2 live, 1 waiting.");
+    expect(dialog.textContent).toContain("never go up. 2024 Topps Chrome Gold Refractor.");
+    expect(dialog.textContent).not.toContain("waiting.");
+    expect(document.activeElement).toBe(button("Cancel"));
+    await act(async () => answer({ ...ROW, liveCount: 4, waitingCount: 7 }));
+    expect(server.one).toHaveBeenCalledWith({ checklistId: "v1" });
+    expect(dialog.textContent).toContain("2024 Topps Chrome Gold Refractor: 4 live, 7 waiting.");
     await press("Cancel");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(mutation("rejectChecklist")).not.toHaveBeenCalled();
 
-    await press("Reject all");
+    await press("Reject all (3)");
     await press("Yes, reject all");
     expect(mutation("rejectChecklist")).toHaveBeenCalledWith({ checklistId: "v1" });
     await said("Rejected 3 photos. The rest are finishing in the background.");
@@ -387,15 +395,15 @@ describe("a checklist's photos", () => {
   it("keeps the dialog open and says why when the whole reject fails", async () => {
     set_("rejectChecklist", vi.fn(async () => Promise.reject(new Error("Nope."))));
     await show();
-    await press("Reject all");
+    await press("Reject all (3)");
     await press("Yes, reject all");
     expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("Couldn't reject. Nope.");
   });
 
   it("approves a whole checklist without asking", async () => {
     await show();
-    button("Approve all").focus();
-    await press("Approve all");
+    button("Approve all (3)").focus();
+    await press("Approve all (3)");
     expect(mutation("approveChecklist")).toHaveBeenCalledWith({ checklistId: "v1" });
     await said("Approved 3 photos.");
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
@@ -415,7 +423,7 @@ describe("a checklist's photos", () => {
     await change([]);
     expect(screen.getByText("Nothing left to review here. Nice.")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Gold Refractor" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Approve all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Approve all/ })).toBeNull();
     await press("Back to the list");
     expect(url()).toBe("/admin/card-requests?kind=photos");
   });
@@ -434,7 +442,7 @@ describe("a checklist's photos", () => {
     await show();
     expect(server.one).not.toHaveBeenCalled();
     server.read.mockResolvedValue({ checklists: [], next: null });
-    await press("Approve all");
+    await press("Approve all (3)");
     await change([]);
     await waitFor(() => expect(screen.getByText("Baseball, 0 live, 0 waiting")).toBeTruthy());
     expect(server.one).toHaveBeenCalledWith({ checklistId: "v1" });
@@ -452,5 +460,128 @@ describe("a checklist's photos", () => {
     expect(server.loadMore).not.toHaveBeenCalled();
     await press("Show more photos");
     expect(server.loadMore).toHaveBeenCalledWith(PHOTO_PAGE);
+  });
+
+  it("names how many photos a whole-checklist button takes, with a + when the count is capped", async () => {
+    server.read.mockResolvedValue({ checklists: [{ ...ROW, liveCount: 600, waitingCount: 400, more: true }], next: null });
+    server.status = "CanLoadMore";
+    await show();
+    expect(button("Approve all (1000+)")).toBeTruthy();
+    expect(button("Reject all (1000+)")).toBeTruthy();
+    // Every page in: the photos on screen are the count.
+    await change([photo("a", 13, "front")]);
+    expect(button("Approve all (1)")).toBeTruthy();
+  });
+
+  it("tags a waiting photo whose side is taken, and one added by hand", async () => {
+    server.photos = [
+      photo("a", 13, "front", { state: "waiting", sideTaken: true, byHand: true }),
+      photo("c", 13, "back", { state: "waiting", sideTaken: true, byHand: false }),
+    ];
+    const view = await show();
+    const describedBy = (name: string) =>
+      box(name)
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)!.textContent)
+        .join(" ");
+    expect(describedBy("Select front of #13 Player 13")).toBe("Waiting, added by hand Front already has a photo");
+    expect(describedBy("Select back of #13 Player 13")).toBe("Waiting Back already has a photo");
+    await expectAccessibleInBothModes(view.container, { label: "shared photos, waiting with a side taken" });
+  });
+
+  it("queues another photo's decision made during a save, and runs them in order", async () => {
+    const answers: (() => void)[] = [];
+    const slow = <T,>(answer: (ids: string[]) => T) => {
+      const now = takes(answer);
+      return vi.fn(
+        (args: { photoIds: string[] }) =>
+          new Promise<T>((resolve) => answers.push(() => void now(args).then(resolve))),
+      );
+    };
+    set_("approvePhotos", slow((ids) => ({ approved: ids.length, dropped: 0, skipped: 0 })));
+    set_("rejectPhotos", slow((ids) => ({ rejected: ids, skipped: 0 })));
+    await show();
+
+    await press("Approve front of #13 Player 13");
+    // The photo being saved takes no second decision; bulk actions wait.
+    await press("Reject front of #13 Player 13");
+    expect(button("Approve all (3)").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Reject front of #27 Player 27").getAttribute("aria-disabled")).toBeNull();
+    await press("Reject front of #27 Player 27");
+    expect(button("Rejecting… front of #27 Player 27").getAttribute("aria-disabled")).toBe("true");
+    await press("Approve back of #13 Player 13");
+    expect(mutation("rejectPhotos")).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        answers.shift()!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(mutation("approvePhotos").mock.calls.map(([a]) => a.photoIds)).toEqual([["a"], ["c"]]);
+    expect(mutation("rejectPhotos").mock.calls.map(([a]) => a.photoIds)).toEqual([["b"]]);
+    expect(mutation("rejectPhotos").mock.invocationCallOrder[0]).toBeLessThan(
+      mutation("approvePhotos").mock.invocationCallOrder[1],
+    );
+    expect(screen.getByText("Nothing left to review here. Nice.")).toBeTruthy();
+  });
+
+  it.each(["Approve all (3)", "Reject all (3)"])(
+    "rereads the counts once %s has finished in the background",
+    async (name) => {
+      set_("approveChecklist", vi.fn(async () => ({ approved: 3, dropped: 0, more: true })));
+      set_("rejectChecklist", vi.fn(async () => ({ rejected: 3, more: true, rejectedAt: 111 })));
+      await show();
+      const rejecting = name.startsWith("Reject");
+      if (rejecting) await press(name);
+      // Faked before the pass is asked for, so the looks are timed by this clock.
+      vi.useFakeTimers();
+      try {
+        await act(async () => void fireEvent.click(button(rejecting ? "Yes, reject all" : name)));
+        server.one.mockClear();
+        server.one.mockResolvedValueOnce({ ...ROW, liveCount: 1, waitingCount: 1 });
+        server.one.mockResolvedValue({ ...ROW, liveCount: 1, waitingCount: 0 });
+        server.read.mockResolvedValue({ checklists: [{ ...ROW, liveCount: 1, waitingCount: 0 }], next: null });
+        const reads = server.reads.length;
+        // 1/1, then 1/0, then 1/0 again: the counts have stopped.
+        for (let i = 0; i < 3; i++) await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+        expect(server.one).toHaveBeenCalledTimes(3);
+        expect(server.reads.length).toBe(reads + 1);
+        expect(list().textContent).toContain("1 live, 0 waiting");
+        await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS * 3));
+        expect(server.one).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("leads on to the next checklist once one is finished, waiting ones listed first", async () => {
+    const second = { ...ROW, checklistId: "v2", waitingCount: 0 };
+    const third = { ...ROW, checklistId: "v3" };
+    server.read.mockResolvedValue({ checklists: [second, ROW, third], next: null });
+    await show("/admin/card-requests?kind=photos&open=v1");
+    const counts = () => within(list()).getAllByRole("button").map((b) => b.textContent);
+    expect(counts()[2]).toContain("2 live, 0 waiting");
+
+    server.read.mockResolvedValue({ checklists: [second, third], next: null });
+    await change([]);
+    // v1 was first of the waiting ones: v3 is next, ahead of the live-only v2.
+    const next = await screen.findByRole("button", { name: "Next checklist" });
+    expect(next.compareDocumentPosition(button("Back to the list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await press("Next checklist");
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
+  });
+
+  it("has no Next checklist after the last one", async () => {
+    const above = { ...ROW, checklistId: "v0" };
+    server.read.mockResolvedValue({ checklists: [above, ROW], next: null });
+    await show("/admin/card-requests?kind=photos&open=v1");
+    server.read.mockResolvedValue({ checklists: [above], next: null });
+    await change([]);
+    expect(button("Back to the list")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Next checklist" })).toBeNull();
   });
 });

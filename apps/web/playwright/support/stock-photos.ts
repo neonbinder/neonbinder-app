@@ -44,7 +44,11 @@ export async function setSharing(page: Page, on: boolean): Promise<void> {
   // A flip to the stored answer is no flip: nothing is saved or said.
   if ((await toggle.isChecked()) !== on) {
     await words.click();
-    await expect(said).toHaveText(on ? "Saved." : "Saved. Photos already used as stock photos stay.");
+    await expect(said).toHaveText(
+      on
+        ? "Saved. New card photos can become stock photos everyone sees. Once one's up, it stays up, even if you turn this off."
+        : "Saved. Photos already used as stock photos stay.",
+    );
   }
   await expect(toggle).toBeChecked({ checked: on });
 }

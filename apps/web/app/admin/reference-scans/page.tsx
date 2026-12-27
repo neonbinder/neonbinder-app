@@ -14,7 +14,8 @@ import { cardName, checklistTitle } from "./checklistWords";
  * /catalog/reference-scans?checklist=<id> — NEO-939. The front photos NB matches
  * one checklist's cards against, and the switch that stops NB matching with
  * them. NEO-976: they are stock photos, each saying whether an admin has
- * reviewed it, and the screen calls them that (the address keeps its name).
+ * reviewed it (one that isn't links to its checklist on the shared photo
+ * review), and the screen calls them that (the address keeps its name).
  * The functions behind it are requireAdmin server-side. Nothing here says whose
  * photo is whose.
  *
@@ -223,7 +224,18 @@ function Scans({ summary }: { summary: Summary }) {
                   photo={{ imageUrl: scan.imageUrl, thumbUrl: scan.thumbUrl }}
                 />
                 <p className="max-w-full text-sm font-medium text-ink wrap-anywhere">{cardName(scan.card)}</p>
-                <p className="max-w-full text-xs text-ink-3">{scan.reviewed ? "Reviewed" : "Not reviewed yet"}</p>
+                {scan.reviewed ? (
+                  <p className="max-w-full text-xs text-ink-3">Reviewed</p>
+                ) : (
+                  <Link
+                    to={`/admin/card-requests?kind=photos&open=${checklistId}`}
+                    // Every unreviewed photo has one, so each says which photo it is.
+                    aria-label={`Not reviewed yet: stock photo ${i + 1}, ${cardName(scan.card)}`}
+                    className="inline-flex min-h-11 max-w-full items-center rounded-sm text-xs text-neon-blue-text underline underline-offset-2 focus-outline"
+                  >
+                    Not reviewed yet
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

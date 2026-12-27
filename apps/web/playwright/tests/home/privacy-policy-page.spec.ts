@@ -54,6 +54,9 @@ test(
     const sharedCopies = page.getByText("When you share, NeonBinder makes its own copies of your card photos,");
     await expect(sharedCopies).toContainText("A copy can become the stock photo everyone sees for that card");
     await expect(sharedCopies).toContainText("Graded cards are not used.");
+    await expect(
+      page.getByText("Sharing covers card photos you add from then on, plus the run you're in when you say yes."),
+    ).toBeVisible();
     const sharingOff = page.getByText("You can turn sharing off in your profile settings whenever you like.");
     await expect(sharingOff).toContainText("copies still waiting for an admin are deleted");
     await expect(sharingOff).toContainText(
