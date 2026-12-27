@@ -173,22 +173,34 @@ describe("resolvedCardPatch: Autographed resolves as a new card does (mergeCardF
     ).toEqual({ features: { autographed: "On Card" } });
   });
 
-  test("a card without AU takes the row's value; the format says nothing for it", () => {
-    expect(
-      resolvedCardPatch(
-        { features: { autographed: "On Card" } },
-        source({ features: { autographed: "None" }, autographFormat: "On Card" }),
-      ),
-    ).toEqual({ features: { autographed: "None" } });
+  test("an unsigned card takes the row's None; the format never signs it", () => {
+    const src = source({ features: { autographed: "None" }, autographFormat: "On Card" });
+    expect(resolvedCardPatch({ attributes: ["RC"] }, src)).toEqual({ features: { autographed: "None" } });
+    expect(resolvedCardPatch({ attributes: ["RC"], features: { autographed: "None" } }, src)).toBeNull();
   });
 
-  test("a row that holds \"None\" and no format replaces the card's own value", () => {
+  test("NEO-978: a row's None never replaces a known type", () => {
     expect(
       resolvedCardPatch(
         { attributes: ["AU"], features: { autographed: "Sticker/Label" } },
         source({ features: { autographed: "None" } }),
       ),
-    ).toEqual({ features: { autographed: "None" } });
+    ).toBeNull();
+  });
+
+  test("NEO-978: a row's known type puts AU on, beside the chips already there", () => {
+    expect(
+      resolvedCardPatch(
+        { attributes: ["RC"], features: { autographed: "None" } },
+        source({ features: { autographed: "Sticker/Label" } }),
+      ),
+    ).toEqual({ features: { autographed: "Sticker/Label" }, attributes: ["RC", "AU"] });
+  });
+
+  test("NEO-978: a known type with no AU gets it, whatever the row says", () => {
+    const card = { features: { autographed: "On Card" } };
+    expect(resolvedCardPatch(card, source())).toEqual({ attributes: ["AU"] });
+    expect(resolvedCardPatch(card, source({ features: { autographed: "None" } }))).toEqual({ attributes: ["AU"] });
   });
 
   test("a row with nothing to say and no format leaves the card alone", () => {

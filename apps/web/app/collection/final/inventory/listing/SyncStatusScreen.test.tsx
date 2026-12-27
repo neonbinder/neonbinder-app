@@ -257,7 +257,7 @@ describe("what never shows", () => {
 
   it("counts as errors only the reasons the crew alone can fix", () => {
     const problems = (reasons: SyncProblem["reason"][]) => reasons.map((reason) => ({ reason }));
-    const reportable = ["noLink", "sharedLink", "numberMismatch", "notOnSheet", "rejected", "missingAspect", "noLeague", "titleTooLong"] as const;
+    const reportable = ["noLink", "sharedLink", "numberMismatch", "notOnSheet", "rejected", "missingAspect", "noLeague", "titleTooLong", "noAutographType"] as const;
     const mine = ["noPrice", "noCondition", "noPhoto", "priceTooHigh", "graded", "setupIncomplete", "graderNotTaken"] as const;
     expect(errorsOf({ problems: problems([...reportable, ...mine]) }).map((p) => p.reason)).toEqual([...reportable]);
   });
