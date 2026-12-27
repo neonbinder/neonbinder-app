@@ -6,7 +6,8 @@
  * at once, or waiting (`stockPhotoLoad.waitsForReview`), and on the admins'
  * review list either way. `RENDERS_AT_ONCE` run together.
  * A side that has a live stock photo is never touched, so a second run writes
- * nothing and a stopped one is run again.
+ * nothing and a stopped one is run again. A `resume` goes on only the run that
+ * returned it: the same owner and excluded copies, and armed or dry alike.
  *
  * A dry run unless armed. Refused unless the owner's consent is yes.
  *
@@ -18,7 +19,7 @@
  *   # Armed: set the flag, run, then remove it
  *   npx convex env set ALLOW_STOCK_PHOTO_LOAD 1
  *   npx convex run stockPhotoLoadActions:loadOwnerStockPhotos '{"ownerId":"<id>","excludeCopyIds":[...],"confirm":"LOAD"}'
- *   #    while `complete` is false, again with "resume": <the last answer's `resume`>
+ *   #    while `complete` is false, the same again with "resume": <the last answer's `resume`>
  *   npx convex env remove ALLOW_STOCK_PHOTO_LOAD
  *
  *   # Verify (reads only)
@@ -262,6 +263,26 @@ async function walkCards(
 const pageOf = (pageSize: number | undefined) =>
   pageSize === undefined ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.floor(pageSize));
 
+/** The arguments a `resume` carries, so it goes on only the run that returned it. */
+const resumeOfFields = { ownerId: v.string(), excludeCopyIds: v.array(v.id("collectionCopies")) };
+type ResumeOf = { ownerId: string; excludeCopyIds: Array<Id<"collectionCopies">>; armed?: boolean };
+
+/** Excluded copies as a set: their order and repeats say nothing. */
+const excludedList = (ids: ReadonlyArray<Id<"collectionCopies">> | undefined) => [...new Set(ids ?? [])].sort();
+
+/** Why `resume` may not go on this call, or null when it is the same run's. */
+function otherRunResume(resume: ResumeOf, call: ResumeOf): string | null {
+  const differs = [
+    ...(resume.ownerId === call.ownerId ? [] : ["ownerId"]),
+    ...(excludedList(resume.excludeCopyIds).join() === excludedList(call.excludeCopyIds).join()
+      ? []
+      : ["excludeCopyIds"]),
+    ...(resume.armed === call.armed ? [] : ["confirm (armed or dry run)"]),
+  ];
+  if (differs.length === 0) return null;
+  return `resume is from a different run: ${differs.join(", ")} changed. Pass what the call that returned it passed, or leave resume out to start again.`;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // The load
 // ───────────────────────────────────────────────────────────────────────────
@@ -281,7 +302,12 @@ const loadRunValidator = v.object({
 });
 type LoadRun = Infer<typeof loadRunValidator>;
 
-const loadResumeValidator = v.object({ after: v.union(walkedToValidator, v.null()), run: loadRunValidator });
+const loadResumeValidator = v.object({
+  ...resumeOfFields,
+  armed: v.boolean(),
+  after: v.union(walkedToValidator, v.null()),
+  run: loadRunValidator,
+});
 type LoadResume = Infer<typeof loadResumeValidator>;
 
 const loadResultValidator = v.object({
@@ -342,6 +368,9 @@ export const loadOwnerStockPhotos = internalAction({
     if (intendsToWrite && !flag) {
       return refuse(`set ${LOAD_ENV_FLAG}=1 on this deployment, re-run, and remove it afterwards.`);
     }
+    const runOf = { ownerId: args.ownerId, excludeCopyIds: excludedList(args.excludeCopyIds), armed };
+    const otherRun = args.resume ? otherRunResume(args.resume, runOf) : null;
+    if (otherRun) return refuse(otherRun);
     const consented: boolean = await ctx.runQuery(internal.stockPhotoLoad.loadConsent, { ownerId: args.ownerId });
     if (!consented) return refuse("this owner has not said yes to sharing their photos.");
     const config = r2Config();
@@ -395,7 +424,7 @@ export const loadOwnerStockPhotos = internalAction({
       },
     );
     run.cards += walked.walked;
-    const resume: LoadResume = { after: walked.after, run };
+    const resume: LoadResume = { ...runOf, after: walked.after, run };
     // One audit line: counts and flags only.
     console.log(
       JSON.stringify({
@@ -434,6 +463,7 @@ export const loadOwnerStockPhotos = internalAction({
 // ───────────────────────────────────────────────────────────────────────────
 
 const verifyResumeValidator = v.object({
+  ...resumeOfFields,
   after: v.union(walkedToValidator, v.null()),
   missingSides: v.number(),
   tooSmall: v.number(),
@@ -494,6 +524,9 @@ export const verifyOwnerStockLoad = internalAction({
   returns: verifyLoadResultValidator,
   handler: async (ctx, args): Promise<VerifyLoadResult> => {
     const startedAt = Date.now();
+    const runOf = { ownerId: args.ownerId, excludeCopyIds: excludedList(args.excludeCopyIds) };
+    const otherRun = args.resume ? otherRunResume(args.resume, runOf) : null;
+    if (otherRun) throw new Error(`Refused: ${otherRun}`);
     const config = r2Config();
     if (!config) throw new Error("Photo storage is not set up on this deployment.");
     const excluded = new Set(args.excludeCopyIds ?? []);
@@ -513,7 +546,7 @@ export const verifyOwnerStockLoad = internalAction({
     const plan = await planFor(ctx, args.ownerId, photos, copies, excluded);
 
     const state = structuredClone(
-      args.resume ?? { after: null, missingSides: 0, tooSmall: 0, unreadable: 0, samples: [] as LoadSample[] },
+      args.resume ?? { ...runOf, after: null, missingSides: 0, tooSmall: 0, unreadable: 0, samples: [] as LoadSample[] },
     );
     const samples: LoadSample[] = [];
     let excludedWithStock = 0;

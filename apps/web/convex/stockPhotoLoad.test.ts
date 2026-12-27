@@ -626,6 +626,65 @@ describe("running it again", () => {
     expect(s.log.renders).toBe(3);
   });
 
+  /** Three cards, one walked, and the answer to resume from. */
+  async function stoppedAfterOne(run: typeof load, excludeCopyIds: (copies: Copy[]) => Copy[]) {
+    const s = await setup();
+    const copies: Copy[] = [];
+    for (const cardId of [s.fx.gooden1, s.fx.strawberry2, s.fx.gold1]) {
+      copies.push((await photographed(s, cardId, ["front"])).copyId);
+    }
+    // Two more, never to be loaded.
+    for (const cardId of [s.fx.gooden1Sliding, s.fx.gooden1Sliding]) {
+      copies.push((await photographed(s, cardId, ["front"])).copyId);
+    }
+    const excluded = excludeCopyIds(copies);
+    const out = await run(s, { pageSize: 1, excludeCopyIds: excluded });
+    expect(out).toMatchObject({ complete: false, run: { cards: 1 } });
+    return { s, excluded, out };
+  }
+  const lastTwo = (copies: Copy[]) => copies.slice(3);
+
+  test("resume without one of its exclusions, or for another owner, is refused and writes nothing", async () => {
+    const { s, excluded, out } = await stoppedAfterOne(load, lastTwo);
+    const before = await stockRows(s);
+    const { renders, writes } = s.log;
+    for (const [args, changed] of [
+      [{ excludeCopyIds: [excluded[0]] }, "excludeCopyIds"],
+      [{}, "excludeCopyIds"],
+      [{ excludeCopyIds: excluded, ownerId: "someone_else" }, "ownerId"],
+    ] as const) {
+      const again = await load(s, { ...args, resume: out.resume } as LoadArgs);
+      expect(again).toMatchObject({ armed: false, complete: false, resume: out.resume });
+      expect(again.message).toContain(`Refused: resume is from a different run: ${changed} changed.`);
+      expect(again.message).toContain("Nothing was written.");
+    }
+    expect(await stockRows(s)).toEqual(before);
+    expect(s.log).toMatchObject({ renders, writes });
+  });
+
+  test("a dry run's resume in an armed run is refused, and an armed one's in a dry run", async () => {
+    const dry = await stoppedAfterOne(dryRun, lastTwo);
+    const armed = await load(dry.s, { excludeCopyIds: dry.excluded, resume: dry.out.resume });
+    expect(armed.message).toContain("Refused: resume is from a different run: confirm (armed or dry run) changed.");
+    expect(await stockRows(dry.s)).toEqual([]);
+    expect(dry.s.log).toMatchObject({ renders: 0, writes: 0 });
+
+    const live = await stoppedAfterOne(load, lastTwo);
+    vi.stubEnv(LOAD_ENV_FLAG, "");
+    const walked = await dryRun(live.s, { excludeCopyIds: live.excluded, resume: live.out.resume });
+    expect(walked.message).toContain("confirm (armed or dry run) changed");
+  });
+
+  test("the same exclusions in another order resume, to the end", async () => {
+    const stopped = await stoppedAfterOne(load, lastTwo);
+    const { s } = stopped;
+    let { out } = stopped;
+    const reordered = [...stopped.excluded].reverse();
+    while (!out.complete) out = await load(s, { pageSize: 1, excludeCopyIds: reordered, resume: out.resume });
+    expect(out.run).toMatchObject({ cards: 3, loaded: 3 });
+    expect(await stockRows(s)).toHaveLength(3);
+  });
+
   test("a dropped render says why, and a refused one is failed", async () => {
     const s = await setup();
     await photographed(s, s.fx.gooden1, ["front"]);
@@ -680,6 +739,33 @@ describe("verify", () => {
         { kind: "wrongCard", id: s.fx.gooden1 },
       ]),
     );
+  });
+});
+
+describe("resuming the verify walk", () => {
+  test("goes on with the same arguments, and is refused with others", async () => {
+    const s = await setup();
+    const excluded: Copy[] = [];
+    for (const cardId of [s.fx.gooden1, s.fx.strawberry2]) {
+      await photographed(s, cardId, ["front"]);
+    }
+    for (const cardId of [s.fx.gold1, s.fx.gold1]) {
+      excluded.push((await photographed(s, cardId, ["front"])).copyId);
+    }
+    const walk = (excludeCopyIds: Copy[], resume?: unknown, ownerId = OWNER) =>
+      s.t.action(internal.stockPhotoLoadActions.verifyOwnerStockLoad, {
+        ownerId,
+        excludeCopyIds,
+        pageSize: 1,
+        ...(resume ? { resume } : {}),
+      } as never);
+
+    const first = await walk(excluded);
+    expect(first).toMatchObject({ complete: false, counts: { missingSides: 1 } });
+    await expect(walk([excluded[0]], first.resume)).rejects.toThrow("excludeCopyIds changed");
+    await expect(walk(excluded, first.resume, "someone_else")).rejects.toThrow("ownerId changed");
+    const last = await walk([...excluded].reverse(), first.resume);
+    expect(last).toMatchObject({ complete: true, counts: { missingSides: 2 } });
   });
 });
 
