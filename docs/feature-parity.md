@@ -150,7 +150,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 
 ## H. Admin: entities and operations
 
-Two admin-only tabs (NEO-944): **Catalog** (`/catalog`) holds Sets to Build, the Set Builder and Set Up wizard, Players, Teams, Franchises, Leagues, Tags, Caption Words and Scans; **Admin** (`/admin`) holds Collector requests, Sync status and Pipeline runs. The old `/admin/<tool>` URLs of the Catalog tools forward to `/catalog/<tool>` on the web.
+Two admin-only tabs (NEO-944): **Catalog** (`/catalog`) holds Sets to Build, the Set Builder and Set Up wizard, Players, Teams, Franchises, Leagues, Tags, Caption Words and Photos; **Admin** (`/admin`) holds Collector requests, Sync status and Pipeline runs. The old `/admin/<tool>` URLs of the Catalog tools forward to `/catalog/<tool>` on the web.
 
 | Feature | What | Route(s) | Convex modules | Device | Client logic | Web | Mac | Win |
 |---|---|---|---|---|---|---|---|---|
@@ -163,7 +163,7 @@ Two admin-only tabs (NEO-944): **Catalog** (`/catalog`) holds Sets to Build, the
 | Matching stock photos | The stock photo fronts NB matches one checklist's cards against, each marked Reviewed or Not reviewed yet, and Stop matching with stock photos / Start matching with stock photos again; reached from See stock photos on the Set Builder's card list. No owner is shown | `/catalog/reference-scans?checklist=` | `matchReferences` | — | — | shipped | — | — |
 | Pipeline runs | Every user's photo pipeline runs; abort | `/admin/pipeline-runs` | `placeholderPipeline` | — | — | shipped | — | — |
 | Collector requests | Every open collector request in one list (Waiting), the card, set and photo requests (Card requests) and the sync reports, the last two with a Resolved switch (off) that lists their decided requests beneath; crew replies, approves, declines or closes; a pink count of open requests on the admin tab (`requests.crewOpenCounts`) | `/admin/card-requests`, crew desk | `collectionRequests`, `requests`, `crewDesk` | — | — | shipped | — | — |
-| Shared photo review | The photos collectors shared as stock photos, by checklist with live and waiting counts; a card's front and back together, each Live now or Waiting; approve or reject one photo, a selection, or a whole checklist (Reject all asks first), with Undo after a rejection; what was not added or already dealt with is said. No owner is shown | `/admin/card-requests?kind=photos`, `&open=<checklist>` | `catalogPhotos` (`reviewChecklists`, `reviewPhotos`, `approvePhotos`, `rejectPhotos`, `undoRejectPhotos`, `approveChecklist`, `rejectChecklist`, `undoRejectChecklist`) | — | — | shipped | — | — |
+| Shared photo review | The photos collectors shared as stock photos, by checklist with live and waiting counts; a card's front and back together, each Live now or Waiting; approve or reject one photo, a selection, or a whole checklist (Reject all asks first), with Undo after a rejection; what was not added or already dealt with is said. No owner is shown | `/admin/card-requests?kind=photos`, `&open=<checklist>` | `catalogPhotos` (`reviewChecklists`, `reviewChecklist`, `reviewPhotos`, `approvePhotos`, `rejectPhotos`, `undoRejectPhotos`, `approveChecklist`, `rejectChecklist`, `undoRejectChecklist`) | KEY | — | shipped | — | — |
 | Sync status (all users) | Read-only view of every collector's sync | `/admin/sync-status` | `listingSync`, `adminUsers` | — | — | shipped | — | — |
 
 ## I. Public pages (web-only: native apps link to them)
