@@ -89,7 +89,7 @@ describe("Needs a Look, stuck listings", () => {
   });
 
   it("over says what NeonBinder has to sell, never eBay's count", () => {
-    render(<DashboardScreen data={withStuck([{ ...onCard, kind: "over", offered: 2, wanted: 1 }])} />, { wrapper });
+    render(<DashboardScreen data={withStuck([{ ...onCard, kind: "over", wanted: 1 }])} />, { wrapper });
     expect(rows()[0].textContent).toBe(
       `Too many on eBay: ${someCard.title}. NeonBinder has 1 to sell there, and we couldn't lower the listing, so it could oversell.${OPEN}`,
     );
@@ -106,15 +106,6 @@ describe("Needs a Look, stuck listings", () => {
     );
     expect(within(row).getByRole("button", { name: BUTTON })).toBeTruthy();
     expect(within(row).queryByRole("link", { name: new RegExp(OPEN) })).toBeNull();
-  });
-
-  it("a gone card over its count is one to take down", async () => {
-    render(<DashboardScreen data={withStuck([{ ...gone, kind: "over", offered: 2, wanted: 1 }])} />, { wrapper });
-    expect(screen.getByText(GONE)).toBeTruthy();
-    expect(screen.getByText("End the listing on eBay, then tell us here.")).toBeTruthy();
-    expect(screen.queryByText(/Change the quantity/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
-    await screen.findByText(DONE);
   });
 
   it("with no listing id a gone card's link goes to the site", () => {

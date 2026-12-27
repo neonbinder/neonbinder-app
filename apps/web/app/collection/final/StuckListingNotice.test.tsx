@@ -29,7 +29,7 @@ function listing(over: Partial<StuckListing> = {}): StuckListing {
 const UP = `Still up on eBay: ${TITLE}. We couldn't take it down, so it can still sell there.`;
 const DONE = "Got it. NeonBinder has it down on eBay. The next Sync double-checks your copies.";
 const BUTTON = "I took it down on eBay";
-const OVER = { kind: "over", offered: 3, wanted: 1 } as const;
+const OVER = { kind: "over", wanted: 1 } as const;
 const SORTED = "This one's sorted.";
 
 function draw(listings: readonly StuckListing[] | undefined, markFixed: MarkStuckFixed) {
@@ -75,11 +75,10 @@ describe("what a stuck listing says", () => {
     await screen.findByText("Got it. NeonBinder has eBay at 1.");
   });
 
-  it("a card that's gone is taken down, not lowered: NeonBinder holds none of it", async () => {
-    draw([listing({ ...OVER, cardId: null, title: null })], ok());
+  it("a card that's gone: taken down, and no next Sync to double-check it", async () => {
+    draw([listing({ cardId: null, title: null })], ok());
     expect(says("Still up on eBay: a card that's no longer in NeonBinder.")).not.toBeNull();
     expect(says("End the listing on eBay, then tell us here.")).not.toBeNull();
-    expect(screen.queryByText(/Change the quantity/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: BUTTON }));
     await screen.findByText("Got it. NeonBinder has it down on eBay.");
   });

@@ -4046,6 +4046,27 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       expect(published()).toEqual([other]);
     });
 
+    test.each([
+      ["down", "UNPUBLISHED", true],
+      ["still active", "ACTIVE", false],
+    ] as const)("refused and read back as %s: whether the other copy goes up in the same run", async (_name, read, up) => {
+      const { s, v, card, sku, other } = await overOffered();
+      const offer = ebay.offerFor(sku)!;
+      if (read === "UNPUBLISHED") {
+        // eBay already ended it: its read shows the offer unpublished, with no listing.
+        offer.status = "UNPUBLISHED";
+        delete offer.listingId;
+      } else offer.listingStatus = read;
+      ebay.withdrawRefused = true;
+
+      await sync(s, v, card);
+
+      expect(withdraws()).toHaveLength(1);
+      expect(published()).toEqual(up ? [other] : [sku]);
+      expect((await copyLink(s, sku))?.status).toBe(up ? "ended" : "live");
+      expect((await copyLink(s, sku))?.stuck?.kind).toBe(up ? undefined : "up");
+    });
+
     test("a run that stops between saying whose it is and withdrawing it does the same", async () => {
       const { s, v, card, a, sku, other } = await overOffered();
       await queue(s, [{ cardId: card, variantId: v.variantId, seq: 99 }]);
@@ -5485,6 +5506,33 @@ describe("eBay drain: flagging a listing that may sell twice (NEO-982)", () => {
     expect(await link()).toMatchObject({ status: "live", stuck: { kind: "up" } });
     expect(await problems()).toEqual([expect.objectContaining({ stillUp: true })]);
     expect(offerReads()).toHaveLength(1);
+  });
+
+  // One listing: with no later call to meet the dead session, only the read back can stop the run.
+  test.each([
+    ["a variant's take-down", false],
+    ["a gone variant's take-down", true],
+  ])("%s refused and its read back answered 401: flagged, and the run stops signed out", async (_name, gone) => {
+    const { s, v, link, setQuantity } = await listed();
+    await setQuantity(0);
+    if (gone) await s.t.run((ctx) => ctx.db.delete(v.variantId));
+    ebay.withdrawRefused = true;
+    ebay.offerReadStatus = 401; // still 401 after the token refresh: eBay signed NeonBinder out
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId, seq: 9 }]);
+
+    const report = await drain(s);
+
+    expect(report.stoppedFor).toBe("signedOut");
+    expect(await link()).toMatchObject({ status: "live", stuck: { kind: "up" } });
+    expect(await outbox(s)).toHaveLength(1);
+    // A gone variant's record says it is gone, as when the take-down itself is signed out.
+    const after = await record(s, v.variantId);
+    expect(after?.lastError).toBe(
+      gone
+        ? "This variant is gone from NeonBinder."
+        : "eBay signed NeonBinder out. Connect eBay again in Profile → Credentials → eBay.",
+    );
+    if (!gone) expect(after?.problems).toEqual([expect.objectContaining({ stillUp: true })]);
   });
 
   test("a refused take-down whose read times out is flagged", async () => {

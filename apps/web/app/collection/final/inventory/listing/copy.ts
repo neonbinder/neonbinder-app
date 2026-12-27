@@ -350,12 +350,11 @@ type StuckFacts = Pick<StuckListing, "platform" | "kind" | "cardId" | "wanted">;
 
 /**
  * How many a listing offering too many should be at; null when the listing is
- * one that should be down. NB holds none of a card that's gone, so that one is
- * always to be taken down. eBay's own count is never said: NB only knows what it
+ * one that should be down. eBay's own count is never said: NB only knows what it
  * last sent, which a sale since has changed.
  */
-function overCount(item: Pick<StuckFacts, "kind" | "cardId" | "wanted">): { wanted: number } | null {
-  return item.kind === "over" && item.cardId !== null && item.wanted !== undefined ? { wanted: item.wanted } : null;
+function overCount(item: Pick<StuckFacts, "kind" | "wanted">): { wanted: number } | null {
+  return item.kind === "over" && item.wanted !== undefined ? { wanted: item.wanted } : null;
 }
 
 /**

@@ -159,7 +159,6 @@ describe("mine and forCard", () => {
         kind: "over",
         cardId: s.cardId,
         title: "2021 Topps #1",
-        offered: 3,
         wanted: 1,
         reason: "Nope.",
         url: "https://www.ebay.com/itm/110123456789",
@@ -224,6 +223,26 @@ describe("mine and forCard", () => {
     expect((await s.me.query(api.stuckListings.mine, {})).items).toEqual([
       expect.objectContaining({ linkId: id, cardId: null, title: null }),
     ]);
+  });
+
+  test("an over listing of a card that's gone reads as one to take down, with no count", async () => {
+    const s = await setup();
+    const id = await ebayLink(s, { stuck: { kind: "over", at: 10, quantity: 1, reason: "Nope." } });
+    await s.t.run((ctx) => ctx.db.delete(s.cardId));
+    const expected = [
+      {
+        platform: "ebay",
+        linkId: id,
+        kind: "up",
+        cardId: null,
+        title: null,
+        reason: "Nope.",
+        url: "https://www.ebay.com/itm/110123456789",
+        urlIsListing: true,
+      },
+    ];
+    expect((await s.me.query(api.stuckListings.mine, {})).items).toEqual(expected);
+    expect(await s.me.query(api.stuckListings.forCard, { cardId: s.cardId })).toEqual(expected);
   });
 
   test("the link follows the deployment's eBay; an id eBay did not mint goes to the site", async () => {

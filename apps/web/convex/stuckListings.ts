@@ -34,14 +34,15 @@ const stuckKindValidator = v.union(v.literal("up"), v.literal("over"));
 export const stuckListingValidator = v.object({
   platform: stuckPlatformValidator,
   linkId: v.string(),
-  /** `up`: the marketplace would not take it down. `over`: it offers more than NB holds. */
+  /**
+   * `up`: the marketplace would not take it down, or would not lower one whose
+   * card is gone from NB. `over`: it offers more than NB holds.
+   */
   kind: stuckKindValidator,
   /** null: the card is no longer in NB's catalog. */
   cardId: v.union(v.id("cardChecklist"), v.null()),
   /** The card's `listingTitle`; null with the card gone. */
   title: v.union(v.string(), v.null()),
-  /** `over` only: how many NB last sent it (not the marketplace's count: a sale since has lowered that). */
-  offered: v.optional(v.number()),
   /** `over` only: how many NB asked for. */
   wanted: v.optional(v.number()),
   /** The marketplace's own sanitised line, when it gave one. */
@@ -98,16 +99,15 @@ async function stuckListingsOf(ctx: QueryCtx, rows: StuckRow[]): Promise<StuckLi
       card = await ctx.db.get(row.cardId);
       cards.set(row.cardId, card);
     }
-    // Only an eBay link offers a count (a slab is one).
-    const offered = platform === "ebay" ? row.pushed?.quantity : undefined;
+    // NB holds none of a card that's gone, so its listing is one to take down (`markFixed` too).
+    const kind = card ? stuck.kind : "up";
     items.push({
       platform,
       linkId: row._id,
-      kind: stuck.kind,
+      kind,
       cardId: card ? card._id : null,
       title: card?.listingTitle ?? null,
-      ...(stuck.kind === "over" && offered !== undefined ? { offered } : {}),
-      ...(stuck.kind === "over" && stuck.quantity !== undefined ? { wanted: stuck.quantity } : {}),
+      ...(kind === "over" && stuck.quantity !== undefined ? { wanted: stuck.quantity } : {}),
       ...(stuck.reason !== undefined ? { reason: stuck.reason } : {}),
       ...urlOf(entry, ebayWebBase),
     });

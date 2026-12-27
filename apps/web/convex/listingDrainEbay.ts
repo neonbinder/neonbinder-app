@@ -1091,17 +1091,19 @@ export async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[
  * called still up. eBay's contract lists 400 as well as 404 for `withdrawOffer`,
  * so a listing eBay already ended (the last copy sold) can come back as a
  * refusal. Only a read that shows it down counts (`isSkuListingDown`); the error
- * id decides nothing, and a read that fails leaves the refusal standing.
+ * id decides nothing, and a read that fails leaves the refusal standing. `stop`:
+ * that failure also ends the run (signed out, paused), as it would anywhere.
  */
 async function downDespiteRefusal(
   ctx: DrainCtx,
   session: EbaySellerSession,
   sku: string,
   failure: EbayFailure,
-): Promise<boolean> {
-  if (!isStandingRefusal(refusedStatusOf(failure))) return false;
+): Promise<{ down: boolean; stop: EbayFailure | null }> {
+  if (!isStandingRefusal(refusedStatusOf(failure))) return { down: false, stop: null };
   const read = await isSkuListingDown(ctx, session, sku);
-  return read.ok && read.value;
+  if (read.ok) return { down: read.value, stop: null };
+  return { down: false, stop: STOPPING.has(read.failure.kind) ? read.failure : null };
 }
 
 /**
@@ -1149,6 +1151,12 @@ async function withdrawLiveForCards(
     }
     writes.length = 0;
   };
+  /** Ends the run: what is recorded so far is written, and every card still live has failed. */
+  const stopAt = async (failure: EbayFailure) => {
+    await flush();
+    for (const l of live) if (l.status === "live") failedCards.add(l.cardId);
+    return { kind: "stop" as const, failure, failedCards: [...failedCards] };
+  };
   for (const link of live) {
     const held = await ctx.runQuery(internal.listingDrain.drainHeld, {
       ownerId: args.ownerId,
@@ -1160,17 +1168,17 @@ async function withdrawLiveForCards(
       return { kind: "off", failedCards: [...failedCards] };
     }
     const r = await withdrawOffer(ctx, run.session, link.offerId as string);
-    if (!r.ok && STOPPING.has(r.failure.kind)) {
-      await flush();
-      for (const l of live) if (l.status === "live") failedCards.add(l.cardId);
-      return { kind: "stop", failure: r.failure, failedCards: [...failedCards] };
-    }
-    if (!r.ok && r.failure.httpStatus !== 404 && !(await downDespiteRefusal(ctx, run.session, link.sku, r.failure))) {
-      failedCards.add(link.cardId);
-      if (isStandingRefusal(refusedStatusOf(r.failure))) {
-        stuck.push({ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) });
+    if (!r.ok && STOPPING.has(r.failure.kind)) return await stopAt(r.failure);
+    if (!r.ok && r.failure.httpStatus !== 404) {
+      const back = await downDespiteRefusal(ctx, run.session, link.sku, r.failure);
+      if (!back.down) {
+        failedCards.add(link.cardId);
+        if (isStandingRefusal(refusedStatusOf(r.failure))) {
+          stuck.push({ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) });
+        }
+        if (back.stop) return await stopAt(back.stop);
+        continue;
       }
-      continue;
     }
     link.status = "ended";
     writes.push({
@@ -1781,20 +1789,25 @@ async function syncEbayVariant(
     if (!r.ok && STOPPING.has(r.failure.kind)) return { end: (await stopOn(r)) as VariantResult };
     // 404: eBay no longer has the offer live (ended or sold out elsewhere). It
     // can say the same as a refusal, so a refusal is read back first.
-    if (!r.ok && r.failure.httpStatus !== 404 && !(await downDespiteRefusal(ctx, session, link.sku, r.failure))) {
-      const problem: StoredProblem = {
-        cardId: link.cardId,
-        reason: "rejected",
-        detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors),
-      };
-      problems.push(problem);
-      if (isStandingRefusal(refusedStatusOf(r.failure))) {
-        problem.stillUp = true;
-        await recordStuck(ctx, ownerId, [{ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) }]);
+    if (!r.ok && r.failure.httpStatus !== 404) {
+      const back = await downDespiteRefusal(ctx, session, link.sku, r.failure);
+      if (!back.down) {
+        const problem: StoredProblem = {
+          cardId: link.cardId,
+          reason: "rejected",
+          detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors),
+        };
+        problems.push(problem);
+        if (isStandingRefusal(refusedStatusOf(r.failure))) {
+          problem.stillUp = true;
+          await recordStuck(ctx, ownerId, [{ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) }]);
+        }
+        // A gone card has no other way back to this listing: keep its row queued.
+        if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
+        // The read back can find the run signed out: flagged as above, then the run stops.
+        if (back.stop) return { end: (await stopOn({ ok: false, failure: back.stop })) as VariantResult };
+        return { stillUp: true };
       }
-      // A gone card has no other way back to this listing: keep its row queued.
-      if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
-      return { stillUp: true };
     }
     zeroed += 1;
     withdrawn.add(link.sku);

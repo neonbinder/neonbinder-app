@@ -653,6 +653,7 @@ describe("request shapes and headers", () => {
     ["out of stock", [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingStatus: "OUT_OF_STOCK" } }], false],
     ["published with no listing", [{ offerId: "O1", sku: "S", status: "PUBLISHED" }], false],
     ["no status at all", [{ offerId: "O1", sku: "S" }], false],
+    ["unpublished but its listing ACTIVE", [{ offerId: "O1", sku: "S", status: "UNPUBLISHED", listing: { listingStatus: "ACTIVE" } }], false],
     ["another SKU's offer", [{ offerId: "O1", sku: "OTHER", status: "UNPUBLISHED" }], false],
     ["not an offer", ["UNPUBLISHED"], false],
     [
@@ -668,6 +669,20 @@ describe("request shapes and headers", () => {
     expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: down });
     expect(seen[0].url.searchParams.get("sku")).toBe("S");
     expect(seen[0].url.searchParams.get("format")).toBe("FIXED_PRICE");
+  });
+
+  test("isSkuListingDown: a total above the offers named is not down", async () => {
+    answers.push(json({ total: 2, offers: [{ offerId: "O1", sku: "S", status: "UNPUBLISHED" }] }));
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: false });
+  });
+
+  test("isSkuListingDown: a 401 the refresh cannot fix is signed out, not down", async () => {
+    answers.push(json({}, 401));
+    const runAction = vi.fn().mockResolvedValueOnce({ refreshed: false });
+    expect(await isSkuListingDown({ runAction } as never, session(), "S")).toMatchObject({
+      ok: false,
+      failure: { kind: "signed_out" },
+    });
   });
 
   test("isSkuListingDown: a 404 is no offer; a body with no list, or a failed read, is no answer", async () => {

@@ -1250,9 +1250,12 @@ const ENDED_LISTING_STATUSES: ReadonlySet<string> = new Set(["ENDED", "EBAY_ENDE
 /**
  * NEO-982: whether eBay positively shows nothing up for a SKU. True only when
  * it has no offer (404, or an empty list), or every offer it names for the SKU
- * is `UNPUBLISHED` or has an ended listing. Anything else is false: an active
- * listing, one out of stock or inactive (still a listing), a published offer
- * with no listing status, or an answer this cannot read.
+ * has an ended listing, or is `UNPUBLISHED` with no listing status. Anything
+ * else is false: an active listing, one out of stock or inactive (still a
+ * listing), a listing status that is not an ended one on any offer, a published
+ * offer with no listing status, a `total` above the offers this answer names,
+ * or an answer this cannot read. (The contract returns no `listing` for an
+ * unpublished offer, so one with a status is not taken as down.)
  *
  * eBay's Inventory API contract
  * (https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json):
@@ -1275,10 +1278,12 @@ export async function isSkuListingDown(
     logFailure("getOffers", r.value.status, { reason: "body_without_offers" });
     return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable, { httpStatus: r.value.status }) };
   }
+  // A `total` above what came back: there are offers this answer does not show.
+  if (typeof body.total === "number" && body.total > body.offers.length) return { ok: true, value: false };
   const down = body.offers.every((o) => {
     if (!isRecord(o) || o.sku !== sku) return false;
-    if (o.status === "UNPUBLISHED") return true;
     const status = isRecord(o.listing) ? o.listing.listingStatus : undefined;
+    if (status === undefined) return o.status === "UNPUBLISHED";
     return typeof status === "string" && ENDED_LISTING_STATUSES.has(status);
   });
   return { ok: true, value: down };

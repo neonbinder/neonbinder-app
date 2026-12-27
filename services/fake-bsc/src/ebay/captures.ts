@@ -137,7 +137,8 @@ const CAPTURE_OPTIONAL: Record<string, readonly OptionalRule[]> = {
   [endpointName("listReturnPolicies")]: [{ path: "returnPolicies[].categoryTypes[].default" }],
   // `listing` exists only once an offer has been published; the capture's offer was not. NB reads
   // `listing.listingId` and `status`, so once `listing` is there `listingId` is required and type-checked.
-  // `listingStatus` and `soldQuantity` are not read by NB and may vary.
+  // `listingStatus` and `soldQuantity` may be absent. NB reads `listingStatus` after a refused take-down
+  // (an absent one on a published offer is not taken as ended); it does not read `soldQuantity`.
   [endpointName("getOffers")]: [
     { path: "offers[].listing", parentOnly: true },
     { path: "offers[].listing.listingStatus" },
