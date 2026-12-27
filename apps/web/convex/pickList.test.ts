@@ -7,7 +7,7 @@
 
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
@@ -557,5 +557,45 @@ describe("NEO-590: titleSports", () => {
     await expect(w.me.query(api.pickList.titleSports, { titles: Array.from({ length: 21 }, (_, i) => `t${i}`) })).rejects.toThrow(/at most 20/);
     await expect(w.t.query(api.pickList.titleSports, { titles: [] })).rejects.toThrow(/Not authenticated/);
     await expect(w.me.query(api.pickList.titleSports, { titles: Array.from({ length: 20 }, (_, i) => `t${i}`) })).resolves.toHaveLength(20);
+  });
+});
+
+describe("NEO-979: a copy's title add-on, from the sale to the pick row", () => {
+  test("the apply snapshots it on the sale's from[], and the list says it after the copy is gone", async () => {
+    const { t, fx, ids, me } = await setup();
+    await t.run(async (ctx) => {
+      await ctx.db.patch(ids.copy, { listingLabel: "FOX silver dress" });
+      await ctx.db.insert("marketplaceListingStates", { ownerId: ME.subject, platform: "bsc", listingStartedAt: 1, lastUpdated: 0 });
+    });
+    const recorded = await t.mutation(internal.listingSales.recordOrder, {
+      ownerId: ME.subject,
+      platform: "bsc",
+      order: {
+        orderId: "o-979",
+        orderNo: "NO-979",
+        orderDate: 1000,
+        status: "READY_TO_SHIP",
+        totals: {},
+        items: [
+          {
+            platformCardId: "bsc-ref-1",
+            condition: "near_mint",
+            quantity: 1,
+            priceCents: 100,
+            sellerSku: buildListingSku({ cardId: fx.gooden1, bscCondition: "near_mint", boxId: ids.box }),
+            graded: false,
+          },
+        ],
+      },
+    });
+    await t.mutation(internal.listingSales.applySaleItems, { ownerId: ME.subject, saleId: recorded.saleId!, indexes: recorded.toApply });
+
+    expect(await t.run((ctx) => ctx.db.get(ids.copy))).toBeNull();
+    const stored = await t.run((ctx) => ctx.db.get(recorded.saleId!));
+    expect(stored?.items[0].from?.map((f) => f.listingLabel)).toEqual(["FOX silver dress"]);
+    const open = await me.query(api.pickList.open, {});
+    expect(open.lines[0].from).toEqual([
+      { copyId: ids.copy, boxId: ids.box, slot: 2, quantity: 1, condition: "Near Mint", listingLabel: "FOX silver dress" },
+    ]);
   });
 });

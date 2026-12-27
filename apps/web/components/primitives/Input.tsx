@@ -211,7 +211,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     // Emitted only when there IS an error: `aria-invalid="false"` is the ARIA
     // default, so spelling it out on every input in the app would be pure
     // markup noise with no behavioural difference.
-    const ariaInvalid = !bare && error ? true : props["aria-invalid"];
+    // A caller's own `aria-invalid` wins: a line shown with `error` styling can
+    // be a note about a value that is fine to save (NEO-979).
+    const ariaInvalid = props["aria-invalid"] ?? (!bare && error ? true : undefined);
 
     const inputClasses = [
       fieldClass(fieldKey),

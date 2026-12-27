@@ -683,3 +683,15 @@ describe("NEO-370 — sheet rows are bounded and narrowed as they are read", () 
     expect(fromNarrowed.counts).toMatchObject({ sheetRows: 2, unreadableRows: 1 });
   });
 });
+
+describe("BuySportsCards still counts 1/1 copies as a quantity (NEO-979)", () => {
+  test("two copies of one 1/1, marked distinct by the drain, are one row of two", () => {
+    const marked = (over: Partial<ListingCopy>) => ({ ...copy(over), distinct: true }) as ListingCopy;
+    const { targets } = foldBscTargets({
+      copies: [marked({}), marked({})],
+      era: "modern",
+      commonPriceCents: 40,
+    });
+    expect(targets.map((t) => t.quantity)).toEqual([2]);
+  });
+});

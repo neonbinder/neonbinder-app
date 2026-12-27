@@ -187,6 +187,15 @@ describe("mergeLines", () => {
     expect(rows).toHaveLength(8);
   });
 
+  it("keeps two copies with different title add-ons apart, and finds one by its words (NEO-979)", () => {
+    const rows = mergeLines([line(skenes, { label: "FOX backdrop" }), line(skenes, { label: "GQ backdrop" })]);
+    expect(rows.map((r) => [r.label, r.quantity])).toEqual([
+      ["FOX backdrop", 1],
+      ["GQ backdrop", 1],
+    ]);
+    expect(filterRows(rows, { text: "gq" }).map((r) => r.label)).toEqual(["GQ backdrop"]);
+  });
+
   it("keeps a new sale apart from the ones the pull began with", () => {
     expect(mergeLines([line(skenes), line(skenes, { isNew: true })])).toHaveLength(2);
   });

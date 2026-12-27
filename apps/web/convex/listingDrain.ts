@@ -65,6 +65,7 @@ import {
 } from "./listingOutbox";
 import { ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
+import { isDistinctCopy } from "./lib/distinctCopies";
 import { ebaySetupMissing } from "./lib/ebayListing";
 import { drainEbayOwnerImpl } from "./listingDrainEbay";
 import { drainMyslabsOwnerImpl } from "./listingDrainMyslabs";
@@ -779,6 +780,8 @@ const storedProblemValidator = v.object({
   platformCardId: v.optional(v.string()),
   reason: listingProblemReasonValidator,
   detail: v.optional(v.string()),
+  /** NEO-979: the copy a `sharedTitle` hold is about. */
+  copyId: v.optional(v.id("collectionCopies")),
 });
 
 const finishOutcomeValidator = v.union(
@@ -1387,6 +1390,12 @@ const copyOutValidator = v.object({
   acquiredOn: v.optional(v.string()),
   creationTime: v.number(),
   hasPhotos: v.boolean(),
+  /** NEO-979: its own item (`distinctCopies.isDistinctCopy`), never a unit of the card's stock. */
+  distinct: v.optional(v.literal(true)),
+  /** NEO-979: a distinct copy of a card with a print run of 1. */
+  oneOfOne: v.optional(v.literal(true)),
+  serialNumber: v.optional(v.string()),
+  listingLabel: v.optional(v.string()),
   /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
   grading: v.optional(collectionCopyGradingValidator),
 });
@@ -1422,15 +1431,31 @@ export const variantCopiesPage = internalQuery({
       listed.set(homeId, lists);
       return lists;
     };
+    const printRuns = new Map<string, number | undefined>();
+    const printRunOf = async (cardId: Id<"cardChecklist">): Promise<number | undefined> => {
+      if (!printRuns.has(cardId)) printRuns.set(cardId, (await ctx.db.get(cardId))?.printRun);
+      return printRuns.get(cardId);
+    };
     const copies: CopyOut[] = [];
     for (const row of page.page) {
       const cardId = ctx.db.normalizeId("cardChecklist", row.cardId);
       if (cardId === null) continue;
+      const homeIsBox = await homeLists(row.homeId);
+      const graded = row.grading !== undefined;
+      // The card is read only for a raw copy that lists.
+      const distinct =
+        homeIsBox &&
+        !graded &&
+        isDistinctCopy({ graded, serialNumber: row.serialNumber, printRun: await printRunOf(cardId) });
       copies.push({
         copyId: row._id,
         homeId: row.homeId,
         cardId,
-        homeIsBox: await homeLists(row.homeId),
+        homeIsBox,
+        ...(distinct ? { distinct: true as const } : {}),
+        ...(distinct && (await printRunOf(cardId)) === 1 ? { oneOfOne: true as const } : {}),
+        ...(row.serialNumber !== undefined ? { serialNumber: row.serialNumber } : {}),
+        ...(row.listingLabel !== undefined ? { listingLabel: row.listingLabel } : {}),
         graded: row.grading !== undefined,
         quantity: row.quantity,
         ...(row.condition !== undefined ? { condition: row.condition } : {}),

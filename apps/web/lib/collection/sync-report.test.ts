@@ -139,6 +139,31 @@ describe("heldBackSentence (NEO-720)", () => {
   });
 });
 
+describe("NEO-979: a copy held for a shared title", () => {
+  test.each(["ebay", "myslabs"] as const)("says what to do to the copy, the same on the dashboard and in a thread (%s)", (platform) => {
+    const said = "Another copy of this card already lists under this title. Add a few words to this copy and it goes up.";
+    expect(heldBackSentence({ reason: "sharedTitle" }, platform)).toBe(said);
+    expect(heldBackSentence({ reason: "sharedTitle" }, platform, "thread")).toBe(said);
+  });
+
+  test.each([
+    ["stackedOneOfOne", "a 1/1"],
+    ["stackedNumbered", "a numbered card"],
+  ])("a line holding two copies says to split it, the same on the dashboard, a thread and the tab (%s)", (detail, what) => {
+    const said = `This line holds more than one copy of ${what}. Set it to 1 and add the other as its own copy.`;
+    for (const platform of ["ebay", "myslabs"] as const) {
+      expect(heldBackSentence({ reason: "sharedTitle", detail }, platform)).toBe(said);
+      expect(heldBackSentence({ reason: "sharedTitle", detail }, platform, "thread")).toBe(said);
+      expect(problemSentence({ reason: "sharedTitle", detail }, false, platform, "dashboard")).toBe(said);
+    }
+  });
+
+  test("is the collector's own fix: never reportable to the crew", () => {
+    expect(isReportableSyncReason("sharedTitle")).toBe(false);
+    expect(isInformationalSyncReason("sharedTitle")).toBe(false);
+  });
+});
+
 describe("a card MySlabs may already have (NEO-774)", () => {
   test("is the collector's to settle: not reportable, not informational, said in the dashboard's words", () => {
     expect(isReportableSyncReason("mayBeListed")).toBe(false);
@@ -220,7 +245,16 @@ describe("heldBackOf: the one held-back count (the dashboard's Sync status and t
 });
 
 describe("NB decisions never show on the Sync status tab (NEO-774)", () => {
-  const nbDecisions = ["noPrice", "priceTooHigh", "noCondition", "noPhoto", "setupIncomplete", "graded", "graderNotTaken"];
+  const nbDecisions = [
+    "noPrice",
+    "priceTooHigh",
+    "noCondition",
+    "noPhoto",
+    "setupIncomplete",
+    "sharedTitle",
+    "graded",
+    "graderNotTaken",
+  ];
 
   test("an NB decision is not shown as held back, and neither is a reportable error", () => {
     for (const reason of nbDecisions) {

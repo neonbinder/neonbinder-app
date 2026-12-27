@@ -44,7 +44,8 @@ type Reason =
   | "noPhoto"
   | "setupIncomplete"
   | "noLeague"
-  | "titleTooLong";
+  | "titleTooLong"
+  | "sharedTitle";
 
 async function setup() {
   const t = convexTest(schema, modules);
