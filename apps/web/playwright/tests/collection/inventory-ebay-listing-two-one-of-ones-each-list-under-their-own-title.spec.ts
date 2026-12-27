@@ -1,6 +1,7 @@
 // NEO-979 (R1): two raw copies of a print-run-1 card list on eBay as two listings, each under its own
 // title and at its own price, once the collector gives one of them a Title add-on; until then one copy
-// lists and the other is held back. A sale takes exactly the copy that sold.
+// lists and the other is held back. NEO-973: a copy that loses its only photo comes down alone, after a
+// warning, and never borrows the other's. A sale takes exactly the copy that sold.
 //
 // The flow, as the user lives it, on the stand-in eBay (NEO-555: the worker's own fake seller):
 //   0. Profile -> Credentials -> eBay: wired to the stand-in, not connected. A deployment with no eBay
@@ -16,6 +17,14 @@
 //   4. The dashboard's tile opens the SECOND copy's Edit form on its Title add-on. "Use FOX dress" (from
 //      that copy's note) fills it, the "already has this title" error goes and the title fits. Saved
 //      with an Acquired date OLDER than the first copy's; Back closes the panel. Sync: "2 listed".
+//   4b. NEO-973, both listings live. "Remove front" on the first copy's only photo asks "Take this off
+//      eBay?": eBay needs a photo and this leaves none, though the other copy of the same card, in the same
+//      condition and the same box, has one. The keyboard is on Cancel, and Cancel changes nothing: the photo
+//      stays, and asking again gets the same warning. "Yes, take it down", Sync: "1 listed", and eBay has
+//      exactly one live listing of the card. It is the second copy's: removing ITS photo still asks (Cancel),
+//      which it does only for a copy whose own listing is up. The first copy waits for a photo of its own
+//      (it has not borrowed the second's): the dashboard's tile opens it on "Add front". The photo goes back
+//      on there, Sync reads "2 listed", and step 5 meets both listings as step 4 left them.
 //   5. A buyer buys the FIRST copy's listing, at the first copy's own $11. That copy leaves; the second
 //      stays, with its words, note and price, and its listing is still the card's one live listing. An
 //      "oldest copy" rule would have taken the back-dated second copy instead.
@@ -36,7 +45,8 @@
 // copy listing under the first's title (no hold, no tile), the hold shown as an error on Sync status, the
 // tile opening the wrong copy, a phrase both notes hold offered, a tap that does not fill the field, an
 // add-on that does not free the copy, a sale taking the other copy or ending its listing, a listing sent at
-// the other copy's price or at the $1 common price.
+// the other copy's price or at the $1 common price; a last photo removed with no warning, or saved on Cancel;
+// a copy with no photo kept up on its twin's; the wrong listing taken down, or both.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -66,6 +76,7 @@ import {
   setCommonPrice,
   syncRun,
   syncStatusTab,
+  takeDownWarning,
   walkForCleanup,
 } from "../../support/collection";
 import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
@@ -75,6 +86,7 @@ import { drillToCustom, escapeRe } from "../../support/set-builder";
 import {
   ADD_ON,
   type CopyInput,
+  LAST_PHOTO_WARNING,
   NOTE_A,
   NOTE_B,
   PHOTO_A,
@@ -82,8 +94,11 @@ import {
   addSecondCopy,
   boxFirstCopy,
   cardPanel,
+  editPicturedCopy,
   onlyCard,
+  openCopyHeldForPhoto,
   openHeldCopy,
+  photoBox,
   saveAddOnAndGoBack,
   setPrintRunOfOne,
   sharedTitleOnDashboard,
@@ -134,7 +149,7 @@ test.afterEach(async ({ context }) => {
 });
 
 test(
-  "Inventory: two copies of a 1/1 list on eBay as two listings once one has a Title add-on, and a sale takes the copy that sold",
+  "Inventory: two copies of a 1/1 list on eBay as two listings once one has a Title add-on, one that loses its only photo comes down alone, and a sale takes the copy that sold",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, ebayFake }) => {
     written.connected = false;
@@ -329,6 +344,66 @@ test(
     await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
     const onDashboard = sharedTitleOnDashboard(page, set, EBAY);
     await expect(onDashboard.tile).toHaveCount(0);
+
+    // --- 4b. NEO-973: the first copy's only photo goes, so its listing comes down, and only its -----------
+    checklist = await openChecklist();
+    const openCard = () => checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
+    const warning = takeDownWarning(page, EBAY);
+    const photos = photoBox(panel.editForm);
+    await openCard();
+    await editPicturedCopy(panel, "Raw, Excellent", COPY_A);
+    await photos.removeFront.click();
+    await expect(warning.dialog).toBeVisible();
+    await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
+    // The keyboard starts on the button that changes nothing.
+    await expect(warning.cancel).toBeFocused();
+    await expectAccessible(page, { within: warning.dialog, label: "Card panel, removing the only photo of one listed copy of a 1/1" });
+    await warning.cancel.click();
+    await expect(warning.dialog).toBeHidden();
+    /** Nothing was saved. The status line first: it says "Removing the front photo…" while a write is out. */
+    const photoStays = async () => {
+      await expect(photos.said).toHaveText("");
+      await expect(photos.removeFront).toBeVisible();
+      await expect(photos.front).toBeVisible();
+      await expect(photos.noFront).toHaveCount(0);
+    };
+    await photoStays();
+    // Asked again, it warns again (so its listing is still up), and this time the photo goes.
+    await photos.removeFront.click();
+    await expect(warning.dialog).toBeVisible();
+    await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
+    await warning.yes.click();
+    await expect(warning.dialog).toBeHidden();
+    await expect(photos.said).toHaveText("Front photo removed.");
+    await expect(photos.noFront).toBeAttached();
+    await expect(photos.front).toHaveCount(0);
+    await panel.close();
+
+    const onlyB = await pressSyncAndFollow(checklist);
+    await expect(onlyB.listed(1)).toBeVisible();
+    // Exactly one live listing of the card on eBay (the read refuses none, or two)...
+    expect((await ebayFake.item(NUM)).packageType, "one copy's listing is still up on eBay").not.toBeNull();
+    // ...and it is the second copy's: removing its photo asks first, as only a listed copy's does.
+    checklist = await openChecklist();
+    await openCard();
+    await editPicturedCopy(panel, `Raw, Excellent, ${ADD_ON}`, COPY_B);
+    await photos.removeFront.click();
+    await expect(warning.dialog).toBeVisible();
+    await expect(warning.dialog).toHaveAccessibleDescription(LAST_PHOTO_WARNING);
+    await warning.cancel.click();
+    await expect(warning.dialog).toBeHidden();
+    await photoStays();
+    await panel.close();
+
+    // The first copy waits for a photo of its own; put back from the dashboard's tile, it goes up again.
+    await openCopyHeldForPhoto(page, panel, COPY_A, set);
+    await expectAccessible(page, { within: panel.drawer, label: "Dashboard card panel, a copy of a 1/1 held back from eBay for a photo" });
+    await photos.file.setInputFiles(COPY_A.photo);
+    await expect(photos.said).toHaveText("Front photo saved.");
+    await expect(photos.front).toBeVisible();
+    checklist = await openChecklist();
+    const bothAgain = await pressSyncAndFollow(checklist);
+    await expect(bothAgain.listed(2)).toBeVisible();
 
     // --- 5. A buyer buys the first copy's listing: that copy leaves, the other stays listed ----------------
     /** The order on the Sales tab: one of this card, at the listing's own price, with no note after it (none oversold or refused). */
