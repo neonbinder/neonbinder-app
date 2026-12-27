@@ -125,7 +125,8 @@ export const get = query({
 
 /**
  * Whether this run should ask now: the collector has never answered, and the
- * run has saved a card that lacks a live stock photo on a side.
+ * run has saved a card that could be offered: not graded, not private, and
+ * missing a live stock photo on a side.
  */
 export const askForRun = query({
   args: { runId: v.id("intakeRuns") },
@@ -139,10 +140,17 @@ export const askForRun = query({
     const seen = new Set<Id<"cardChecklist">>();
     // Read a row at a time: the first card found answers it.
     for await (const row of ctx.db.query("intakeMatches").withIndex("by_run", (q) => q.eq("runId", run._id))) {
-      if (!row.savedCopyId || !row.cardId || seen.has(row.cardId)) continue;
-      seen.add(row.cardId);
-      // One live photo per side at most.
-      if ((await liveCatalogPhotosOf(ctx, row.cardId)).length < 2) return true;
+      // Both lines of a split save (NEO-974), on the card each is on now.
+      for (const copyId of [row.savedCopyId, row.savedRestCopyId]) {
+        const copy = copyId ? await ctx.db.get(copyId) : null;
+        if (!copy || copy.ownerId !== userId || copy.grading !== undefined) continue;
+        // A private card's id isn't a catalog card's.
+        const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+        if (!cardId || seen.has(cardId)) continue;
+        seen.add(cardId);
+        // One live photo per side at most.
+        if ((await ctx.db.get(cardId)) && (await liveCatalogPhotosOf(ctx, cardId)).length < 2) return true;
+      }
     }
     return false;
   },

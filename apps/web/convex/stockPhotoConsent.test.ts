@@ -88,6 +88,53 @@ describe("whether to ask now", () => {
     expect(await ask(w, runId)).toBe(false);
   });
 
+  test("no when the only saved cards are graded, private or gone", async () => {
+    const w = await sharingWorld();
+    const runId = await startRun(w);
+    const slab = { grading: { grader: "PSA" as const, grade: "10" } };
+    await savedPair(w, runId, w.fx.gooden1, slab);
+    expect(await ask(w, runId)).toBe(false);
+    const gone = await savedPair(w, runId, w.fx.gooden1);
+    await w.t.run((ctx) => ctx.db.delete(gone.copyId));
+    expect(await ask(w, runId)).toBe(false);
+    // A private card's copy: its id is not a catalog card's.
+    const unlisted = await savedPair(w, runId, w.fx.gooden1);
+    await w.t.run(async (ctx) => {
+      const requestId = await ctx.db.insert("requests", {
+        ownerId: ME.subject,
+        kind: "card",
+        state: "open",
+        label: "Unlisted #1",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: {},
+        lastUpdated: 0,
+      });
+      const privateId = await ctx.db.insert("privateCards", {
+        ownerId: ME.subject,
+        requestId,
+        cardNumber: "1",
+        player: "Someone",
+        lastUpdated: 0,
+      });
+      await ctx.db.patch(unlisted.copyId, { cardId: privateId });
+    });
+    expect(await ask(w, runId)).toBe(false);
+    await savedPair(w, runId, w.fx.gooden1);
+    expect(await ask(w, runId)).toBe(true);
+  });
+
+  test("yes for the ungraded line of a split save", async () => {
+    const w = await sharingWorld();
+    const runId = await startRun(w);
+    await savedPair(w, runId, w.fx.gooden1, { split: true, grading: { grader: "PSA", grade: "9" } });
+    expect(await ask(w, runId)).toBe(true);
+  });
+
   test("never once answered", async () => {
     const w = await sharingWorld();
     const runId = await startRun(w);

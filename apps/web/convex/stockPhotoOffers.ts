@@ -15,6 +15,10 @@
  * Offers are scheduled, never made in the save's or the upload's own
  * transaction, so nothing a collector does waits on one or fails because of one.
  *
+ * A queued offer follows its photo through a turn or crop
+ * (`catalogPhotos.currentCopyPhoto`), and a hand photo's follows its copy to
+ * another card (`catalogPhotos.beginSharedRender`).
+ *
  * Skipped before anything is queued: no consent, a photo rejected before, a
  * graded copy, a private card, a side that has a live stock photo, a photo
  * already waiting, and anything past `MAX_STOCK_PHOTO_OFFERS_PER_DAY`.
@@ -25,7 +29,13 @@ import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import { offerSharedPhoto, sharedPhotoSourceValidator, type SharedPhotoSource } from "./catalogPhotos";
+import {
+  alreadyOffered,
+  currentCopyPhoto,
+  offerSharedPhoto,
+  sharedPhotoSourceValidator,
+  type SharedPhotoSource,
+} from "./catalogPhotos";
 import { CARD_ROWS_CAP, deleteCatalogPhotoRows, liveCatalogPhotosOf } from "./lib/catalogPhotoRows";
 import { photoSideValidator } from "./schema";
 import { sharesPhotos } from "./stockPhotoConsent";
@@ -65,8 +75,9 @@ async function offerCopyPhoto(
   source: SharedPhotoSource,
   goesLive: boolean,
 ): Promise<"offered" | "skipped" | "capped"> {
-  const photo = await ctx.db.get(photoId);
-  if (!photo || photo.status !== "live" || photo.stockRejected) return "skipped";
+  // Turned or cropped since it was named: the edit is the photo now.
+  const photo = await currentCopyPhoto(ctx, photoId);
+  if (!photo || photo.stockRejected) return "skipped";
   const copy = await ctx.db.get(photo.copyId);
   if (!copy || copy.ownerId !== photo.ownerId || copy.grading !== undefined) return "skipped";
   // A private card has no catalog card to carry a stock photo.
@@ -74,14 +85,8 @@ async function offerCopyPhoto(
   if (!cardId || !(await ctx.db.get(cardId))) return "skipped";
   if (!(await sharesPhotos(ctx, photo.ownerId))) return "skipped";
   if ((await liveCatalogPhotosOf(ctx, cardId)).some((row) => row.side === photo.side)) return "skipped";
-  const made = await ctx.db
-    .query("catalogCardPhotos")
-    .withIndex("by_copy", (q) => q.eq("copyId", copy._id))
-    .take(CARD_ROWS_CAP);
   // Already waiting (or being made): offering it again would make a second row.
-  if (made.some((row) => row.copyPhotoId === photo._id && (row.status === "pending" || row.status === "submitted"))) {
-    return "skipped";
-  }
+  if (await alreadyOffered(ctx, photo)) return "skipped";
   const { ok } = await limiter.limit(ctx, OFFER_LIMIT, {
     key: photo.ownerId,
     config: { kind: "fixed window", period: DAY, start: 0, rate: MAX_STOCK_PHOTO_OFFERS_PER_DAY },
@@ -169,7 +174,8 @@ export const offerScanSides = internalMutation({
  * card's reference follows. A rejection of its photos is lifted: a wrong
  * version is the main reason to reject one. Then, with consent, its scans and
  * the sides that had been made into stock photos are offered for the new card,
- * to wait for an admin.
+ * to wait for an admin. A hand photo whose offer is still queued has no row
+ * yet, so it isn't among them: its own offer follows the copy there.
  */
 export async function moveStockPhotosForVersionChange(
   ctx: MutationCtx,

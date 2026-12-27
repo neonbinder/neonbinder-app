@@ -76,6 +76,7 @@ import {
   CATALOG_PHOTO_HOLD_MS,
   CATALOG_PHOTO_LONG_EDGE,
   CATALOG_PHOTO_MIN_LONG_EDGE,
+  CARD_ROWS_CAP,
   type CatalogPhotoRow,
   type CatalogPhotoSide,
   catalogPhotoObjectKey,
@@ -944,11 +945,57 @@ export async function ownerSharesPhotos(ctx: Pick<QueryCtx, "db">, ownerId: stri
   return profile?.stockPhotoConsent?.allowed === true;
 }
 
+/** Landed edits one offer is followed through, at most. */
+const MAX_FOLLOWED_EDITS = 20;
+
+/**
+ * The photo an offer of `photoId` is for now: itself while live, else the
+ * copy's live photo that is that one turned or cropped (each edit points at the
+ * row it replaced, `replacesPhotoId`). Null when it is gone, or another upload
+ * took its place. An edit still rendering has replaced nothing yet.
+ */
+export async function currentCopyPhoto(
+  ctx: Pick<QueryCtx, "db">,
+  photoId: Id<"collectionCopyPhotos">,
+): Promise<Doc<"collectionCopyPhotos"> | null> {
+  const offered = await ctx.db.get(photoId);
+  if (!offered) return null;
+  if (offered.status === "live") return offered;
+  if (offered.status !== "replaced") return null;
+  const live = await ctx.db
+    .query("collectionCopyPhotos")
+    .withIndex("by_copy_and_status", (q) => q.eq("copyId", offered.copyId).eq("status", "live"))
+    .take(2);
+  // Both sides: a front/back swap before the edit moved the picture.
+  for (const photo of live) {
+    let before = photo.replacesPhotoId;
+    for (let step = 0; before && step < MAX_FOLLOWED_EDITS; step++) {
+      if (before === offered._id) return photo;
+      before = (await ctx.db.get(before))?.replacesPhotoId;
+    }
+  }
+  return null;
+}
+
+/** Whether a stock photo made from this copy photo is waiting, or being made. */
+export async function alreadyOffered(
+  ctx: Pick<QueryCtx, "db">,
+  photo: Pick<Doc<"collectionCopyPhotos">, "_id" | "copyId">,
+): Promise<boolean> {
+  const made = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_copy", (q) => q.eq("copyId", photo.copyId))
+    .take(CARD_ROWS_CAP);
+  return made.some((row) => row.copyPhotoId === photo._id && (row.status === "pending" || row.status === "submitted"));
+}
+
 /**
  * The copy photo and card a shared render is for, while the photo may still
  * become the card's stock photo; else why not. Asked when the render starts and
- * again when it commits. Refused when:
- *   - the copy photo is gone, no longer the copy's live one, or rejected;
+ * again when it commits. A photo turned or cropped since the offer stands for
+ * it (`currentCopyPhoto`), so the returned `photo` may be a newer row than
+ * `copyPhotoId`. Refused when:
+ *   - the copy photo is gone, replaced by another upload, or rejected;
  *   - the card is gone, or the copy is on another card or graded;
  *   - the copy is gone (`ownerLoad` excepted: it also loads sold copies);
  *   - the owner's consent is not yes;
@@ -958,17 +1005,19 @@ export async function offerableSharedPhoto(
   ctx: Pick<QueryCtx, "db">,
   args: { copyPhotoId: Id<"collectionCopyPhotos"> | undefined; cardId: Id<"cardChecklist">; source: SharedPhotoSource },
 ): Promise<
-  | { refused: SharedPhotoRefusal }
+  | { refused: Exclude<SharedPhotoRefusal, "copyMoved"> }
+  /** `movedTo`: the card the copy is on now. */
+  | { refused: "copyMoved"; movedTo: string }
   | { refused: null; photo: Doc<"collectionCopyPhotos">; card: Doc<"cardChecklist"> }
 > {
-  const photo = args.copyPhotoId ? await ctx.db.get(args.copyPhotoId) : null;
-  if (!photo || photo.status !== "live") return { refused: "photoGone" };
+  const photo = args.copyPhotoId ? await currentCopyPhoto(ctx, args.copyPhotoId) : null;
+  if (!photo) return { refused: "photoGone" };
   if (photo.stockRejected) return { refused: "rejected" };
   const card = await ctx.db.get(args.cardId);
   if (!card) return { refused: "cardGone" };
   const copy = await ctx.db.get(photo.copyId);
   if (copy) {
-    if (copy.cardId !== card._id) return { refused: "copyMoved" };
+    if (copy.cardId !== card._id) return { refused: "copyMoved", movedTo: copy.cardId };
     if (copy.grading !== undefined) return { refused: "graded" };
   } else if (args.source !== "ownerLoad") {
     return { refused: "copyGone" };
@@ -1023,9 +1072,17 @@ export const beginSharedRender = internalMutation({
     }),
   ),
   handler: async (ctx, args) => {
-    const offer = await offerableSharedPhoto(ctx, args);
+    let offer = await offerableSharedPhoto(ctx, args);
+    // Change version moved the copy while its hand photo was queued: the offer
+    // goes with it, and still waits. (Its scans are offered again by the move.)
+    if (offer.refused === "copyMoved" && args.source === "handPhoto") {
+      const movedTo = ctx.db.normalizeId("cardChecklist", offer.movedTo);
+      if (movedTo) offer = await offerableSharedPhoto(ctx, { ...args, cardId: movedTo });
+    }
     if (offer.refused !== null) return null;
     const { photo, card } = offer;
+    // Two offers can end up naming one photo (an edit, a move): one row.
+    if (await alreadyOffered(ctx, photo)) return null;
     const token = newToken();
     const photoId = await ctx.db.insert("catalogCardPhotos", {
       cardId: card._id,
@@ -1059,6 +1116,13 @@ async function commitSharedRender(
   const offer = await offerableSharedPhoto(ctx, { copyPhotoId: row.copyPhotoId, cardId: row.cardId, source });
   if (offer.refused !== null) {
     await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
+    return false;
+  }
+  // Turned or cropped while this rendered: these files show the old picture,
+  // so they go and the new one takes its place in the queue.
+  if (offer.photo._id !== row.copyPhotoId) {
+    await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
+    await offerSharedPhoto(ctx, { copyPhotoId: offer.photo._id, cardId: row.cardId, source, goesLive });
     return false;
   }
   const now = Date.now();

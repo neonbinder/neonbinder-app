@@ -9,6 +9,7 @@ import { RateLimiter, DAY } from "@convex-dev/rate-limiter";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { commitEditedPhoto, reserveEditPhoto } from "./copyPhotos";
 import {
   MAX_STOCK_PHOTO_OFFERS_PER_DAY,
   SCAN_SIDES_PER_BATCH,
@@ -29,6 +30,7 @@ import {
   startRun,
   stockRow,
   stockRows,
+  type Offer,
   type World,
 } from "./stockPhotoSharing.test-helpers";
 
@@ -398,5 +400,175 @@ describe("Change version", () => {
     await run(w);
     expect(vi.mocked(stockPhotoPool.enqueueAction)).toHaveBeenCalled();
     expect((await w.t.run((ctx) => ctx.db.get(w.copyId)))?.cardId).toBe(w.fx.gold1);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// What happens to the photo, or the copy, while its offer is queued
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A turn of one side's live photo, saved but not yet rendered. */
+const startTurn = (w: World, copyId: Id<"collectionCopies">, side: "front" | "back" = "front") =>
+  w.t.run(async (ctx) => {
+    const live = await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "live"))
+      .collect();
+    const { token } = live.find((p) => p.side === side)!;
+    const { photoId } = await reserveEditPhoto(ctx, {
+      ownerId: ME.subject,
+      copyId,
+      side,
+      expectToken: token,
+      pendingEdit: { turns: 1, crop: null, version: 0, requestedAt: Date.now(), status: "rendering" },
+    });
+    return { photoId, expectToken: token };
+  });
+
+/** Its render landing: the turned photo takes the old one's place. */
+const landTurn = (w: World, turn: Awaited<ReturnType<typeof startTurn>>) =>
+  w.t.run(async (ctx) => {
+    const result = await commitEditedPhoto(ctx, {
+      ownerId: ME.subject,
+      ...turn,
+      contentType: "image/jpeg",
+      imageBytes: 300_000,
+      thumbBytes: 20_000,
+    });
+    expect(result.ok).toBe(true);
+    return turn.photoId;
+  });
+
+const turnNow = async (w: World, copyId: Id<"collectionCopies">, side: "front" | "back" = "front") =>
+  landTurn(w, await startTurn(w, copyId, side));
+
+/** The pool starting one queued render, and that render finishing. */
+const begin = (w: World, { goesLive: _goesLive, ...offer }: Offer) =>
+  w.t.mutation(internal.catalogPhotos.beginSharedRender, offer);
+const finish = (w: World, started: { photoId: Id<"catalogCardPhotos"> }, goesLive: boolean) =>
+  w.t.mutation(internal.catalogPhotos.commitRender, {
+    photoId: started.photoId,
+    contentType: "image/jpeg",
+    imageBytes: 120_000,
+    thumbBytes: 18_000,
+    width: 750,
+    height: 1000,
+    goesLive,
+  });
+
+const photoOf = (w: World, id: Id<"collectionCopyPhotos">) => w.t.run((ctx) => ctx.db.get(id));
+
+/** A Matched pair's front scan, landed and queued. */
+async function queuedScan() {
+  const w = await world();
+  const pair = await savedPair(w, w.runId, w.fx.gooden1);
+  const front = await landScan(w, pair.matchId, pair.copyId, "front");
+  await run(w);
+  expect(offers()).toHaveLength(1);
+  return { ...w, copyId: pair.copyId, front, offer: offers()[0] };
+}
+
+describe("a photo turned or cropped after it was offered", () => {
+  test("while queued: the render takes the edited photo", async () => {
+    const w = await queuedScan();
+    await turnNow(w, w.copyId);
+    // Twice over, and swapped to the other side in between: still that picture.
+    await w.me.mutation(api.copyPhotos.swap, { copyId: w.copyId });
+    const edited = await turnNow(w, w.copyId, "back");
+    const started = (await begin(w, w.offer))!;
+    expect(started.from.token).toBe((await photoOf(w, edited))?.token);
+    expect(await finish(w, started, true)).toBe(true);
+    expect(await stockRows(w)).toMatchObject([{ copyPhotoId: edited, side: "back", status: "live" }]);
+  });
+
+  test("while rendering: the old picture is thrown away and the edit queued in its place", async () => {
+    const w = await queuedScan();
+    const turn = await startTurn(w, w.copyId);
+    const started = (await begin(w, w.offer))!;
+    const edited = await landTurn(w, turn);
+    expect(await finish(w, started, true)).toBe(false);
+    expect(await stockRows(w)).toEqual([]);
+    expect(offers()[1]).toEqual({ ...w.offer, copyPhotoId: edited });
+    expect(await finish(w, (await begin(w, offers()[1]))!, true)).toBe(true);
+    expect(await stockRows(w)).toMatchObject([{ copyPhotoId: edited, status: "live" }]);
+  });
+
+  test("an edit still rendering when the offer commits: the photo as it stands is used", async () => {
+    const w = await queuedScan();
+    await startTurn(w, w.copyId);
+    expect(await finish(w, (await begin(w, w.offer))!, true)).toBe(true);
+    expect(await stockRows(w)).toMatchObject([{ copyPhotoId: w.front, status: "live" }]);
+  });
+
+  test("before the offer is made: the edit is offered", async () => {
+    const w = await sharingWorld();
+    const copyId = await copyOf(w, w.fx.gooden1);
+    const front = await landPhoto(w, copyId, "front");
+    await consent(w, true);
+    const edited = await turnNow(w, copyId);
+    await w.t.mutation(internal.stockPhotoOffers.offerPhotos, {
+      photos: [{ photoId: front, source: "handPhoto", goesLive: false }],
+    });
+    expect(offers()).toMatchObject([{ copyPhotoId: edited }]);
+  });
+
+  test("offered twice over (old id and new) makes one row", async () => {
+    const w = await queuedScan();
+    const edited = await turnNow(w, w.copyId);
+    expect(await begin(w, w.offer)).not.toBeNull();
+    expect(await begin(w, { ...w.offer, copyPhotoId: edited })).toBeNull();
+    expect(await stockRows(w)).toHaveLength(1);
+  });
+
+  test("replaced by another upload, turned or not: the old offer is dropped", async () => {
+    const w = await queuedScan();
+    await landPhoto(w, w.copyId, "front");
+    expect(await begin(w, w.offer)).toBeNull();
+    await turnNow(w, w.copyId);
+    expect(await begin(w, w.offer)).toBeNull();
+    expect(await stockRows(w)).toEqual([]);
+  });
+});
+
+describe("Change version while an offer is queued", () => {
+  /** A hand photo, uploaded and queued. */
+  async function queuedHand() {
+    const w = await world();
+    const copyId = await copyOf(w, w.fx.gooden1);
+    const front = await landPhoto(w, copyId, "front");
+    await run(w);
+    return { ...w, copyId, front, offer: offers()[0] };
+  }
+
+  test("a hand photo is offered on the new card, to wait", async () => {
+    const w = await queuedHand();
+    await changeVersion(w, w.copyId, w.fx.gold1);
+    await run(w);
+    const started = (await begin(w, w.offer))!;
+    expect(await finish(w, started, w.offer.goesLive)).toBe(true);
+    expect(await stockRows(w)).toMatchObject([
+      { cardId: w.fx.gold1, copyPhotoId: w.front, status: "submitted", needsReview: true, source: "handPhoto" },
+    ]);
+  });
+
+  test("offered by the move as well: still one row", async () => {
+    const w = await queuedHand();
+    // An earlier share of that side, so the move offers it too.
+    await stockRow(w, { copyId: w.copyId, copyPhotoId: w.front, status: "replaced", source: "handPhoto" });
+    await changeVersion(w, w.copyId, w.fx.gold1);
+    await run(w);
+    expect(offers()).toHaveLength(2);
+    expect(await begin(w, offers()[0])).not.toBeNull();
+    expect(await begin(w, offers()[1])).toBeNull();
+    expect(await stockRows(w)).toHaveLength(1);
+  });
+
+  test("a scan's old offer is left to the move's own", async () => {
+    const w = await queuedScan();
+    await changeVersion(w, w.copyId, w.fx.gold1);
+    await run(w);
+    expect(await begin(w, w.offer)).toBeNull();
+    expect(await begin(w, offers()[1])).not.toBeNull();
+    expect(await stockRows(w)).toMatchObject([{ cardId: w.fx.gold1 }]);
   });
 });
