@@ -1824,16 +1824,19 @@ async function approveShared(ctx: MutationCtx, row: Row, now: number): Promise<"
     await syncStockReference(ctx, row.cardId);
     return "approved";
   }
-  const { refused } = await standingSharedPhoto(ctx, {
+  const offer = await standingSharedPhoto(ctx, {
     copyPhotoId: row.copyPhotoId,
     cardId: row.cardId,
     soldToo: true,
   });
-  if (refused !== null || (await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
+  // The side the collector's photo is on now: they may have swapped front and back since.
+  const side = offer.refused === null ? offer.photo.side : row.side;
+  if (offer.refused !== null || (await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === side)) {
     await deleteCatalogPhotoRows(ctx, [row]);
     return "dropped";
   }
-  await goLive(ctx, row, now, reviewed);
+  if (side !== row.side) await ctx.db.patch(row._id, { side });
+  await goLive(ctx, { ...row, side }, now, reviewed);
   return "approved";
 }
 

@@ -349,7 +349,7 @@ describe("a checklist's photos", () => {
     fireEvent.click(box("Select all shown"));
     await press(`Approve selected (${many})`);
     expect(mutation("approvePhotos").mock.calls.map(([a]) => a.photoIds.length)).toEqual([MAX_REVIEW_PHOTOS_PER_CALL, 2]);
-    await said(`Approved ${many - 2} photos. 2 not added: that side already has a photo.`);
+    await said(`Approved ${many - 2} photos. 2 not added: the side already has a photo, or this one can't be used any more.`);
   });
 
   it("rejects only the photos picked, and Undo puts back exactly those", async () => {

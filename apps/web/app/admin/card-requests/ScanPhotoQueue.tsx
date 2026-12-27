@@ -63,7 +63,7 @@ function approvedWords({ approved, dropped, skipped, more }: Record<"approved" |
   return (
     say(
       approved > 0 && `Approved ${photos(approved)}.`,
-      dropped > 0 && `${dropped} not added: that side already has a photo.`,
+      dropped > 0 && `${dropped} not added: the side already has a photo, or this one can't be used any more.`,
       skipped > 0 && `${skipped} already dealt with.`,
       more === true && BACKGROUND,
     ) || "Nothing left to approve."

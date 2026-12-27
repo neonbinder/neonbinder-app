@@ -760,6 +760,17 @@ describe("approve", () => {
     expect(await rowOf(s, front)).toMatchObject({ status: "live" });
   });
 
+  test("one whose sides the collector has swapped since goes live on the side it is on now", async () => {
+    const s = await setup();
+    const { front, back, copyId } = await sharedPair(s, false);
+    await s.me.mutation(api.copyPhotos.swap, { copyId });
+    expect(await s.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds: [front, back] })).toMatchObject({
+      approved: 2,
+    });
+    expect(await rowOf(s, front)).toMatchObject({ status: "live", side: "back" });
+    expect(await rowOf(s, back)).toMatchObject({ status: "live", side: "front" });
+  });
+
   test("one the collector has turned since still stands, after the old picture is swept and after an Undo", async () => {
     const s = await setup();
     const { front, copyId, photos } = await sharedPair(s, false);
