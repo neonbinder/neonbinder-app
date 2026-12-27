@@ -2625,7 +2625,7 @@ describe("leaving a run (NEO-452)", () => {
   });
 });
 
-describe("RealAddCardsTab asks once about stock photos (NEO-976)", () => {
+describe("RealAddCardsTab asks until answered about stock photos (NEO-976)", () => {
   afterEach(() => {
     mocks.data.askSharing = false;
   });

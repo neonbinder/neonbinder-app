@@ -188,7 +188,13 @@ test(
       await expect(
         page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Collector Requests", exact: true }),
       ).toHaveAccessibleDescription(toReview);
-      await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(toReview));
+      if (isMobile) {
+        await expect(page.getByRole("button", { name: "Open menu", exact: true })).toHaveAccessibleDescription(/photos to review$/i);
+      }
+      await onNavLink(page, isMobile, "Admin", async (link, around) => {
+        await expect(link).toHaveAccessibleDescription(toReview);
+        if (isMobile) await expectAccessible(page, { within: around, label: "Menu, Admin with photos to review (phone)" });
+      });
       await expect(page.getByText("Pick a checklist to review its photos.", { exact: true })).toBeVisible();
       await expectAccessible(page, { label: "Collector Requests, Shared photos: the checklists to review" });
       await ours.click();

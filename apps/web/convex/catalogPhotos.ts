@@ -1889,10 +1889,14 @@ async function splitPartnersOf(
   return [pair.savedCopyId, pair.savedRestCopyId].filter((id) => id !== copyId);
 }
 
+/** Rows one picture's token is read for, when a rejection marks them. */
+const SAME_PICTURE_CAP = 200;
+
 /**
  * The collector's photos a rejection or removal of this stock photo marks (and
  * its Undo clears): the one it was made from, the copy's current photo on that side,
- * and a split save's other line's.
+ * a split save's other line's, and the same picture on any other of the
+ * collector's copies (NEO-973 `passPhotosOn` shares its token).
  */
 async function rejectedSourcesOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<Array<Id<"collectionCopyPhotos">>> {
   const ids = new Set<Id<"collectionCopyPhotos">>();
@@ -1909,6 +1913,16 @@ async function rejectedSourcesOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<A
         .take(2);
       for (const photo of live) if (photo.side === side) ids.add(photo._id);
     }
+  }
+  for (const id of [...ids]) {
+    const photo = await ctx.db.get(id);
+    if (!photo) continue;
+    // One row per copy that ever held the picture: a handful.
+    const same = await ctx.db
+      .query("collectionCopyPhotos")
+      .withIndex("by_token", (q) => q.eq("token", photo.token))
+      .take(SAME_PICTURE_CAP);
+    for (const other of same) if (other.ownerId === photo.ownerId) ids.add(other._id);
   }
   return [...ids];
 }

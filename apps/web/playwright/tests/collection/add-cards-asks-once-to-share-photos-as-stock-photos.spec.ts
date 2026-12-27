@@ -41,7 +41,7 @@ const PIPELINE = 480_000;
 const LINE = "Raw, Excellent";
 
 test(
-  "Add cards asks once to share card photos: a yes makes the saved scans stock photos, and Settings turns sharing off (NEO-976)",
+  "Add cards asks until answered to share card photos: a yes makes the saved scans stock photos, and Settings turns sharing off (NEO-976)",
   { tag: ["@smoke", "@collection"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
