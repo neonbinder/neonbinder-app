@@ -1,6 +1,6 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), the comparing of saved scans (NEO-939), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
+// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), what happens to photos shared as stock photos (NEO-976), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -42,13 +42,25 @@ test(
     await expect(page.getByText("the video is never sent to us or stored.")).toBeVisible();
     await expect(page.getByText("We never ask for or keep a buyer's name or contact details.")).toBeVisible();
 
-    // NEO-939: a saved card's front photo is compared with other collectors' scans, never shown to them.
-    const comparedScans = page.getByText(
-      "The front photo of a card you save, whether it came from a scan or you added it yourself, may be compared privately with other collectors' scans to work out which version a card is.",
+    // NEO-976: card photos are used for others only once shared, and what then becomes of them.
+    await expect(
+      page.getByRole("heading", { level: 3, name: "Photos you share as stock photos", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Your card photos become stock photos, or help match other collectors' cards, only if you choose to share them. Sharing is off unless you say yes, either when NeonBinder asks or in your profile settings.",
+      ),
+    ).toBeVisible();
+    const sharedCopies = page.getByText("When you share, NeonBinder makes its own copies of your card photos,");
+    await expect(sharedCopies).toContainText("A copy can become the stock photo everyone sees for that card");
+    await expect(sharedCopies).toContainText("Graded cards are not used.");
+    const sharingOff = page.getByText("You can turn sharing off in your profile settings whenever you like.");
+    await expect(sharingOff).toContainText("copies still waiting for an admin are deleted");
+    await expect(sharingOff).toContainText(
+      "Stock photos already made from your photos stay, even if you turn sharing off, remove your own photo or sell the card.",
     );
-    await expect(comparedScans).toBeVisible();
-    await expect(comparedScans).toContainText("Comparing it never shows it to another collector.");
-    await expect(comparedScans).toContainText("Removing the card or selling it ends that use.");
+    // The promise it replaced: matching no longer reads photos nobody agreed to share.
+    await expect(page.getByText(/compared privately/)).toHaveCount(0);
 
     // The eBay section, and the in-page nav reaching it.
     const ebay = page.getByRole("region", { name: "eBay", exact: true });

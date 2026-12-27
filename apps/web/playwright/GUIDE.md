@@ -486,6 +486,12 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   run's lanes, tiles and status line. A pair with no recording is read and compared by
   the real models, which costs money and answers as it likes: `scanPaths` is for
   `add-cards-wide-pick-live-card-check` only, the one spec that owns those calls.
+- `support/stock-photos.ts` (NEO-976): `setSharing(page, on)` flips Settings' "Share my
+  card photos as stock photos" (leave it off: the reset records "no", so the question in
+  Add cards opens for no spec; `/testing/clear-stock-photo-consent?redirect=<path>` puts
+  the account back to never asked), `openStockPhotos` and `stockPhotosPage` for one
+  checklist's Stock Photos, and `STOCK_PHOTO_LANDS`, the ceiling for a shared photo's
+  background render (the same render and sign-off as `EDIT_LANDS`).
 - `support/change-version.ts`: the card drawer's Change version dialog (NEO-946):
   `changeVersionDialog`, `changeVersionButton`, `versionDrawer`, `shelfCard`, and
   `makeTwoVersionSet` (a per-attempt set with one card in Base and in a parallel, since

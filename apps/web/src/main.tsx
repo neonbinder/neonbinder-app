@@ -93,6 +93,7 @@ const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-lin
 const TestSeedBasketballSuggestion = lazy(() => import("@/app/testing/seed-basketball-suggestion/page"));
 const TestSeedHockeySuggestion = lazy(() => import("@/app/testing/seed-hockey-suggestion/page"));
 const TestStoreIntakeRecording = lazy(() => import("@/app/testing/store-intake-recording/page"));
+const TestClearStockPhotoConsent = lazy(() => import("@/app/testing/clear-stock-photo-consent/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -295,6 +296,11 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/seed-hockey-suggestion" element={<Deferred><TestSeedHockeySuggestion /></Deferred>} />
           {/* NEO-939: stores one scanned pair's recorded model answers and prints the file prefix to upload it under. */}
           <Route path="/testing/store-intake-recording" element={<Deferred><TestStoreIntakeRecording /></Deferred>} />
+          {/* NEO-976: forgets the caller's answer to the stock photo question, for the spec that drives it. */}
+          <Route
+            path="/testing/clear-stock-photo-consent"
+            element={<Deferred><TestClearStockPhotoConsent /></Deferred>}
+          />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 

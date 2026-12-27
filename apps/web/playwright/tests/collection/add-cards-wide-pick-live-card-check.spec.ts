@@ -1,6 +1,6 @@
 // NEO-939 (R1): Add cards picked at a SET, with the card check live: real models read a
 // real scan and compare it with the set's versions, helped by a scan the collector saved
-// a moment earlier, and the card waits in Needs you as itself, with a verdict.
+// and shared a moment earlier, and the card waits in Needs you as itself, with a verdict.
 //
 // THE ONE SPEC WHERE THE CARD CHECK IS NOT RECORDED. The other add-cards-wide-pick-*
 // specs store each model's answer (support/wide-pick.ts) and own the bands, the bulk saves
@@ -8,8 +8,9 @@
 // version a model names or how sure it is: a model may answer either way, and both are right
 // as far as this spec goes. What always holds is asserted.
 //
-//   1. #160 is on Base only. One read, no comparison: Matched. Saved, its front becomes the
-//      set's first Reference Scan.
+//   1. #160 is on Base only. One read, no comparison: Matched. Saved with sharing
+//      on (Settings), its front becomes the set's first stock photo, which is all NB compares
+//      a card with (NEO-976).
 //   2. #315 is on Base and on two parallels. One read, then a comparison by the first model
 //      with #160's scan beside it, then by the stronger one when the first is not sure.
 //
@@ -32,17 +33,19 @@
 // R7/R7a: writes only its OWN per-attempt sport (`wls<ATTEMPT_TOKEN>`, SET-REGISTRY.md) with
 // one hand-made set and no marketplace id anywhere; its two players carry the real names the
 // photos print, inside that sport. One intake run (closed with "Done adding photos") and one
-// copy in Main (removed through the drawer). Self-cleaning on any path (the finally).
+// copy in Main (removed through the drawer). The account ends not sharing, as the reset leaves
+// it. Self-cleaning on any path (the finally).
 //
 // R5: the upload, the reads and the live card check are the placeholder pipeline's exception
 // (PIPELINE): the check is more model calls on the same service. Measured 2026-12-23 on a
 // warm dev service: a read 1.4 to 5.8 s, the first model 4.3 to 7.2 s, the stronger one 5.7 s,
 // 12 to 15 s for a whole check, and 20 to 28 s from the drop to the verdict. Every collector
-// action runs at 7 s.
+// action runs at 7 s, and the stock photo turning up is a background render (STOCK_PHOTO_LANDS).
 import { escapeRe } from "../../support/cards";
 import { confirmRemoved, drillToCollectorChecklist, intakeDropzone, type CollectorSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
+import { openStockPhotos, setSharing, STOCK_PHOTO_LANDS, stockPhotosPage } from "../../support/stock-photos";
 import { addPlayerCard, drillSetPanelToSet, intakeLanes, pickUseButton, scanPaths } from "../../support/wide-pick";
 
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
@@ -71,6 +74,7 @@ test(
     let doneClicked = false;
     let runUrl = "";
     let copyLeft = false;
+    let sharing = false;
     let bodyPassed = false;
 
     /** Remove the one copy, through its drawer in the collection's Checklists. */
@@ -101,7 +105,9 @@ test(
       await addPlayerCard(page, bowe, "onFile");
       await addPlayerCard(page, mcfadden, "new");
 
-      // --- The run starts on the whole set -------------------------------------------------------
+      // --- The run starts on the whole set, sharing on ---------------------------------------------
+      sharing = true;
+      await setSharing(page, true);
       await page.goto("/collection?tab=add");
       await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible({ timeout: LAUNCH_GATE });
       await page.getByRole("combobox", { name: "Put them in this binder" }).selectOption({ label: "Main" });
@@ -124,15 +130,14 @@ test(
       await first.getByRole("button", { name: `Save ${label(mcfadden)}`, exact: true }).click();
       copyLeft = true;
       await expect(saved).toHaveAccessibleName("Saved, 1");
-      // The scan counts for the checklist once its photos are on the copy.
+      // The scan is offered as a stock photo once it is on the copy.
       await expect(saved.getByRole("listitem").filter({ hasText: label(mcfadden) }).getByText("Photos are in!", { exact: true })).toBeVisible();
 
       // --- Its front is what the comparison will have beside it ---------------------------------------
-      await drillToCustom(page, where);
-      await selectOrCreate(page, "Variant Types", "Base", { via: "list" });
-      await page.getByRole("link", { name: "See matching scans", exact: true }).click();
-      await expect(said("NB is using 1 scan to match cards.")).toBeVisible();
-      await expect(page.getByRole("link", { name: `Scan 1, ${label(mcfadden)} (opens in a new tab)`, exact: true })).toBeVisible();
+      await openStockPhotos(page, where, { title: `${setTitle} Base` });
+      const stock = stockPhotosPage(page);
+      await expect(stock.front(label(mcfadden))).toHaveCount(1, { timeout: STOCK_PHOTO_LANDS });
+      await expect(stock.using(1)).toBeVisible();
 
       // --- #315: read, found on two versions, compared ---------------------------------------------------
       await page.goto(runUrl);
@@ -189,6 +194,8 @@ test(
 
       // --- Clean up the copy (R7) ---------------------------------------------------------------------------
       await removeCopy();
+      await setSharing(page, false);
+      sharing = false;
       bodyPassed = true;
     } finally {
       // Self-cleaning on any path (R7). One step failing never skips the rest; a failure is
@@ -201,6 +208,7 @@ test(
           left.push(e);
         }
       };
+      if (sharing) await tidy(() => setSharing(page, false));
       if (!doneClicked && runUrl) {
         await tidy(async () => {
           await page.goto(runUrl);

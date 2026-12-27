@@ -39,7 +39,7 @@ const CATALOG_TOOLS = [
   "Leagues",
   "Tags",
   "Caption Words",
-  "Scans",
+  "Photos",
 ];
 const ADMIN_TOOLS = ["Collector Requests", "Sync Status", "Pipeline Runs", "Build sets with AI"];
 /** Window heights either side of the tabs' own steps: a small laptop, the suite's own, the shortest. */
@@ -132,16 +132,16 @@ test(
     // spec drives, the section tabs, is checked.
     await expectAccessible(page, { within: catalogStrip, label: "Catalog sections on Team Management" });
 
-    // The sub-tabs switch tools without bouncing through the hub. Scans (NEO-939) opens on
-    // no checklist and leads to the Set Builder; one with scans is read by
-    // collection/add-cards-wide-pick-sport-run-tie-switch-and-scans.
-    await catalogStrip.getByRole("link", { name: "Scans", exact: true }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "Reference Scans", exact: true })).toBeVisible();
+    // The sub-tabs switch tools without bouncing through the hub. Photos (NEO-939, NEO-976)
+    // opens on no checklist and leads to the Set Builder; one with stock photos is read by
+    // collection/add-cards-asks-once-to-share-photos-as-stock-photos.
+    await catalogStrip.getByRole("link", { name: "Photos", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Stock Photos", exact: true })).toBeVisible();
     await expect(
-      page.getByText("No checklist picked. Open one in the Set Builder and press See matching scans.", { exact: true }),
+      page.getByText("No checklist picked. Open one in the Set Builder and press See stock photos.", { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Find a checklist", exact: true })).toBeVisible();
-    await expectAccessible(page, { label: "Reference Scans with no checklist picked" });
+    await expectAccessible(page, { label: "Stock Photos with no checklist picked" });
     await catalogStrip.getByRole("link", { name: "Set Builder", exact: true }).click();
     await expect(page.getByText(/Build set parameters using marketplace APIs/)).toBeVisible();
     await expect(catalogStrip.getByRole("link", { name: "Set Builder", exact: true })).toHaveAttribute(
@@ -152,7 +152,7 @@ test(
 
     // Back steps through the tools to the hub.
     await page.goBack();
-    await expect(page.getByRole("heading", { level: 2, name: "Reference Scans", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Stock Photos", exact: true })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
     await page.goBack();
