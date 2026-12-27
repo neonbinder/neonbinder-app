@@ -616,6 +616,7 @@ export const markEbayLinksEnded = internalMutation({
       const row = rows[0];
       await ctx.db.patch(row._id, {
         status: "ended",
+        stuck: undefined,
         ...(row.pushed ? { pushed: { ...row.pushed, quantity: 0 } } : {}),
         lastUpdated: now,
       });

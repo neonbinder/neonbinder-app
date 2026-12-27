@@ -409,6 +409,22 @@ describe("MySlabs sale: paid", () => {
     expect((await outbox(s)).map((r) => r.cardId)).toEqual([cardId]);
   });
 
+  test("NEO-982: a slab that sells loses its stuck flag", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    const link = (await linkRow(s, cardId, "R-A"))!;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(link._id, { stuck: { kind: "up", at: 1 } });
+    });
+    myslabs.paid(slabId, Date.now() + 1000);
+
+    await check(s, slabId);
+
+    const row = await linkRow(s, cardId, "R-A");
+    expect(row?.status).toBe("sold");
+    expect(row?.stuck).toBeUndefined();
+  });
+
   test("twice delivered (the check twice, then the poll): the copy is lowered exactly once", async () => {
     const s = own(await setup());
     const { cardId, slabId } = await liveRaw(s);

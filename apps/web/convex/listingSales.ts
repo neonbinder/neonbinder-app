@@ -1461,6 +1461,8 @@ async function applyMyslabsLine(
     const previous = [link.slabId as string, ...(link.previousSlabIds ?? []).filter((id) => id !== link.slabId)];
     await ctx.db.patch(link._id, {
       status: "sold",
+      // NEO-982: the sale path owns the slab now, so it is not stuck.
+      stuck: undefined,
       slabId: undefined,
       previousSlabIds: previous.slice(0, MYSLABS_PREVIOUS_SLAB_IDS),
       lastUpdated: now,
@@ -2174,9 +2176,10 @@ export const recordMyslabsSlab = internalMutation({
     // The link follows the slab it holds (never another slab of the same SKU).
     if (link !== null && link.slabId === slab.id) {
       if (slab.state === "pending" && link.status === "live") {
-        await ctx.db.patch(link._id, { status: "pending", lastUpdated: now });
+        // NEO-982: a buyer has it, so a refused take-down is no longer stuck.
+        await ctx.db.patch(link._id, { status: "pending", stuck: undefined, lastUpdated: now });
       } else if (slab.state === "forSale" && link.status === "pending") {
-        await ctx.db.patch(link._id, { status: "live", lastUpdated: now });
+        await ctx.db.patch(link._id, { status: "live", stuck: undefined, lastUpdated: now });
         await enqueueListingCards(ctx, { ownerId, cardIds: [link.cardId], platforms: ["myslabs"] });
         await kickListingDrain(ctx, ownerId, "myslabs");
       }

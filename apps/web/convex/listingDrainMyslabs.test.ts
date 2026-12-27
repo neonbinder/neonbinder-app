@@ -808,7 +808,7 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     myslabs.fail("DELETE /slabs/{id}", 400, { detail: "slab cannot be removed", title: ["bad"] });
     await drain(s);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "slab cannot be removed." }]);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: "slab cannot be removed.", stillUp: true }]);
     expect(JSON.stringify(rec)).not.toContain("bad");
   });
 
@@ -820,7 +820,7 @@ describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
     myslabs.fail("DELETE /slabs/{id}", 400, {});
     await drain(s);
     const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.withdraw }]);
+    expect(rec?.problems).toEqual([{ cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.withdraw, stillUp: true }]);
   });
 });
 
@@ -2711,5 +2711,243 @@ describe("MySlabs drain: a card slab a copy took over comes down, or stays, unde
 
     expect(writes().filter((c) => c.method === "DELETE")).toEqual([]);
     expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId });
+  });
+});
+
+// ── NEO-982: a slab MySlabs would not take down holds back the new post ───────
+
+describe("MySlabs drain: nothing is posted beside a slab of the same copy (NEO-982)", () => {
+  const nm = (s: S, over: Record<string, unknown> = {}) => ({ homeId: s.box, condition: "Near Mint", minPriceCents: 2500, ...over });
+  const sent = () => myslabs.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
+  const posted = () => myslabs.callsTo("POST").map((c) => c.json?.external_id);
+
+  async function oneCardOf(printRun?: number) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    if (printRun !== undefined) {
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(card, { printRun } as never);
+      });
+    }
+    const sync = async () => {
+      await queue(s, [{ cardId: card, variantId: v.variantId }]);
+      await drain(s);
+    };
+    return { s, v, card, sync };
+  }
+  const refuseNextDelete = () => {
+    myslabs.calls = [];
+    myslabs.fail("DELETE /slabs/{id}", 400);
+  };
+
+  test.each([
+    ["that records whose photo it shows", false],
+    ["from before it recorded one", true],
+  ])("case 4: a graded slab %s, its copy since raw, comes down before the raw post", async (_name, forget) => {
+    const { s, card, sync } = await oneCardOf();
+    const x = await addWithPhoto(s, card, nm(s, { condition: undefined, grading: { grader: "PSA", grade: "10" } }));
+    await sync();
+    const link = (await linkFor(s, card, "G-PSA-10"))!;
+    expect(link.copyId).toBeUndefined();
+    expect(link.photoCopyId).toBe(x.copyId);
+    const old = link.slabId as string;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(x.copyId as Id<"collectionCopies">, { grading: undefined, condition: "Near Mint" });
+      if (forget) await ctx.db.patch(link._id, { photoCopyId: undefined });
+    });
+    refuseNextDelete();
+
+    await sync();
+
+    expect(sent()).toContain(`DELETE /slabs/${old}`);
+    expect(posted()).toEqual([]);
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([card]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${old}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, "R-A")]);
+  });
+
+  /** A listed 1/50 whose copy is replaced by a new line (an Undo gives it a new id) showing `token`. */
+  async function replacedCopy(token: (old: string) => string) {
+    const { s, v, card, sync } = await oneCardOf(50);
+    const x = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }));
+    await sync();
+    const link = (await links(s)).find((l) => l.copyId === x.copyId)!;
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(x.copyId as Id<"collectionCopies">);
+      for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.delete(p._id);
+    });
+    const y = await addWithPhoto(s, card, nm(s, { serialNumber: "1/50" }), token(x.token));
+    return { s, v, card, sync, link, y };
+  }
+
+  test.each([
+    ["that records its photos", false],
+    ["from before it recorded them", true],
+  ])("case 5: a slab %s, its copy gone, comes down before a post showing the same photos", async (_name, forget) => {
+    const { s, card, sync, link, y } = await replacedCopy((old) => old);
+    if (forget) {
+      await s.t.run(async (ctx) => {
+        await ctx.db.patch(link._id, { photoTokens: undefined } as never);
+      });
+    }
+    refuseNextDelete();
+
+    await sync();
+
+    expect(sent()).toContain(`DELETE /slabs/${link.slabId}`);
+    expect(posted()).toEqual([]);
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([card]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${link.slabId}`, "POST /slabs"]);
+    expect(posted()).toEqual([skuOf(card, `R-A-${y.copyId}`)]);
+  });
+});
+
+describe("MySlabs drain: flagging a slab that may sell twice (NEO-982)", () => {
+  const withdrawn = async (s: S, card: Id<"cardChecklist">, variantId: Id<"selectorOptions">, copyId: string) => {
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [{ cardId: card, variantId }]);
+  };
+  /** One card listed once from a Near Mint copy, the copy then gone so the slab must come down. */
+  async function listedThenGone() {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const link = async () => (await linkFor(s, card, "R-A"))!;
+    const slabId = (await link()).slabId as string;
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    const sync = async () => {
+      await queue(s, [{ cardId: card, variantId: v.variantId }]);
+      await drain(s);
+    };
+    const problems = async () => (await record(s, v.variantId))?.problems ?? [];
+    return { s, v, card, slabId, link, sync, problems };
+  }
+
+  test("a take-down refused 400 is flagged up with MySlabs' line, and unflagged when it lands", async () => {
+    const { link, sync, problems } = await listedThenGone();
+    myslabs.fail("DELETE /slabs/{id}", 400, { detail: "slab cannot be removed" });
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live", stuck: { kind: "up", reason: "slab cannot be removed." } });
+    expect(await problems()).toEqual([expect.objectContaining({ stillUp: true })]);
+    const at = (await link()).stuck?.at;
+
+    myslabs.fail("DELETE /slabs/{id}", 400, { detail: "slab cannot be removed" });
+    await sync();
+    expect((await link()).stuck?.at).toBe(at);
+
+    await sync();
+    expect(await link()).toMatchObject({ status: "ended" });
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test.each([401, 429, 500, 503])("a take-down answered %i flags nothing", async (status) => {
+    const { link, sync } = await listedThenGone();
+    myslabs.fail("DELETE /slabs/{id}", status);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a 403 stays pending and is not flagged; a 404 is already down", async () => {
+    for (const [status, then] of [[403, "pending"], [404, "ended"]] as const) {
+      const { link, sync, problems } = await listedThenGone();
+      myslabs.fail("DELETE /slabs/{id}", status);
+
+      await sync();
+
+      expect(await link()).toMatchObject({ status: then });
+      expect((await link()).stuck).toBeUndefined();
+      expect((await problems()).filter((p) => p.stillUp)).toEqual([]);
+    }
+  });
+
+  test("a take-down that never reaches MySlabs flags nothing", async () => {
+    const { link, sync } = await listedThenGone();
+    myslabs.failNetwork("DELETE /slabs/{id}");
+
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live" });
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a gone variant's slab that will not come down is flagged", async () => {
+    const { s, v, link, sync } = await listedThenGone();
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(v.variantId);
+    });
+    myslabs.fail("DELETE /slabs/{id}", 400);
+
+    await sync();
+
+    expect((await link()).stuck?.kind).toBe("up");
+  });
+
+  test("case 5 with new photos holds nothing back (flag only): the new copy posts and the old slab is flagged", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    const details = { homeId: s.box, condition: "Near Mint", minPriceCents: 2500, serialNumber: "1/50" };
+    const x = await addWithPhoto(s, card, details);
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(x.copyId as Id<"collectionCopies">);
+    });
+    const y = await addWithPhoto(s, card, details);
+    myslabs.fail("DELETE /slabs/{id}", 400);
+
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+
+    const all = await links(s);
+    expect(all.find((l) => l.copyId === y.copyId)?.status).toBe("live");
+    expect(all.find((l) => l.copyId === x.copyId)?.stuck?.kind).toBe("up");
+  });
+
+  test("the flag goes with no send once NB wants the slab again", async () => {
+    const { s, card, link, sync } = await listedThenGone();
+    myslabs.fail("DELETE /slabs/{id}", 400);
+    await sync();
+    expect((await link()).stuck?.kind).toBe("up");
+
+    await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+    expect(await link()).toMatchObject({ status: "live" });
+  });
+
+  test("after I fixed it, a full sync neither flags it again nor posts it, and its slab id stays", async () => {
+    const { s, v, slabId, link, sync, problems } = await listedThenGone();
+    myslabs.fail("DELETE /slabs/{id}", 400);
+    await sync();
+
+    expect(await s.me.mutation(api.stuckListings.markFixed, { platform: "myslabs", linkId: (await link())._id })).toEqual({ ok: true });
+    expect(await link()).toMatchObject({ status: "ended", slabId });
+    expect(await problems()).toEqual([]);
+
+    myslabs.calls = [];
+    await sync();
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect((await link()).stuck).toBeUndefined();
   });
 });

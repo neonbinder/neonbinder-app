@@ -59,6 +59,8 @@ import { copyPhotoObjectKey, copyPhotoTokenOf, MAX_COPY_PHOTO_BYTES } from "./co
 import { commonPriceCentsOf } from "./listingGate";
 import { parallelsNameThemselvesApplies, titleChainFacts } from "./listingShortName";
 import { teamFullName } from "../lib/teams/team-name";
+import { isStandingRefusal, refusedStatusOf } from "./lib/listingStuck";
+import type { StuckSet } from "./stuckListings";
 import {
   DRAIN_BUDGET_MS,
   EBAY_SETUP_INCOMPLETE_ERROR,
@@ -303,6 +305,8 @@ const linkOutValidator = v.object({
     v.null(),
   ),
   images: v.array(v.object({ url: v.string(), photoToken: v.string(), expiresAt: v.optional(v.number()) })),
+  /** NEO-982: flagged as stuck (`stuckListings`). */
+  stuck: v.boolean(),
 });
 type LinkOut = typeof linkOutValidator.type;
 
@@ -319,6 +323,7 @@ function linkOutOf(row: Doc<"marketplaceListingLinks">): LinkOut {
     photoCopyId: row.photoCopyId ?? null,
     pushed: row.pushed ?? null,
     images: row.images ?? [],
+    stuck: row.stuck !== undefined,
   };
 }
 
@@ -737,7 +742,13 @@ export const recordEbayLinks = internalMutation({
         lastUpdated: now,
       };
       if (existing) {
-        await ctx.db.patch(existing._id, link.offerId === undefined ? fields : { ...fields, offerId: link.offerId ?? undefined });
+        // NEO-982: a push or a take-down that landed ends the "stuck" mark.
+        const landed = link.status === "ended" || link.pushed !== undefined;
+        await ctx.db.patch(existing._id, {
+          ...fields,
+          ...(link.offerId === undefined ? {} : { offerId: link.offerId ?? undefined }),
+          ...(landed ? { stuck: undefined } : {}),
+        });
       } else if (leaseHeld || (link.offerId !== undefined && link.offerId !== null)) {
         await ctx.db.insert("marketplaceListingLinks", {
           ownerId: args.ownerId,
@@ -1056,6 +1067,17 @@ interface Plan {
   failed: boolean;
 }
 
+/** NEO-982: eBay's own sanitised line for a flagged listing; nothing when it gave none (never NB's sentence). */
+function stuckReasonOf(errors: readonly EbayErrorDetail[] | undefined): { reason?: string } {
+  const reason = refusalDetail(ebayRefusalLine(errors), MAX_DETAIL);
+  return reason === null ? {} : { reason };
+}
+
+async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
+  if (set.length === 0 && clear.length === 0) return;
+  await ctx.runMutation(internal.stuckListings.record, { ownerId, platform: "ebay", set, clear });
+}
+
 /**
  * Withdraws the owner's live eBay listings for some cards (a gone variant's
  * queued cards) and records each one ended. Best effort per listing; a 404
@@ -1088,7 +1110,9 @@ async function withdrawLiveForCards(
     return { kind: "stop", failure: run.sessionFailure as EbayFailure, failedCards: [...failedCards] };
   }
   const writes: LinkWrite[] = [];
+  const stuck: StuckSet[] = [];
   const flush = async () => {
+    await recordStuck(ctx, args.ownerId, stuck.splice(0));
     for (let i = 0; i < writes.length; i += 100) {
       await ctx.runMutation(internal.listingDrainEbay.recordEbayLinks, {
         ownerId: args.ownerId,
@@ -1116,6 +1140,9 @@ async function withdrawLiveForCards(
     }
     if (!r.ok && r.failure.httpStatus !== 404) {
       failedCards.add(link.cardId);
+      if (isStandingRefusal(refusedStatusOf(r.failure))) {
+        stuck.push({ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) });
+      }
       continue;
     }
     link.status = "ended";
@@ -1368,6 +1395,17 @@ async function syncEbayVariant(
     return link?.status === "live" && link.offerId !== null && link.pushed !== null && link.pushed.quantity > t.quantity;
   });
 
+  // NEO-982: NB wants the listing again and it offers no more than NB holds: not stuck any more.
+  await recordStuck(
+    ctx,
+    ownerId,
+    [],
+    priced.flatMap((t) => {
+      const link = links.get(t.sku);
+      return link?.status === "live" && link.stuck && (link.pushed?.quantity ?? 0) <= t.quantity ? [link.linkId] : [];
+    }),
+  );
+
   if (priced.length === 0 && toWithdraw.length === 0 && overstocked.length === 0) {
     const listed = [...links.values()].filter((l) => l.status === "live").length;
     await finish(
@@ -1459,6 +1497,42 @@ async function syncEbayVariant(
     max: EBAY_TITLE_MAX,
   });
 
+  /**
+   * What a plan has to send: for a listing already on eBay only what changed
+   * (sets its steps; false when that is nothing), else item, offer and publish.
+   */
+  const sendOnlyChanged = (plan: Plan): boolean => {
+    const { link, target: t } = plan;
+    // Not live (new, draft, or ended and stock is back): item, offer and publish.
+    if (link?.status !== "live" || link.offerId === null || link.listingId === null) return true;
+    const pushed = link.pushed;
+    const policiesSame =
+      pushed !== null &&
+      pushed.fulfillmentPolicyId === plan.fulfillmentPolicyId &&
+      pushed.paymentPolicyId === settings.paymentPolicyId &&
+      pushed.returnPolicyId === settings.returnPolicyId &&
+      pushed.bestOffer === settings.bestOffer;
+    const contentSame = pushed !== null && pushed.contentHash === plan.contentHash;
+    const qtyChanged = pushed === null || pushed.quantity !== t.quantity;
+    const priceChanged = pushed === null || pushed.priceCents !== t.priceCents;
+    // Nothing changed. A listing that followed its copy to this card is written once more.
+    if (policiesSame && contentSame && !qtyChanged && !priceChanged && link.cardId === t.cardId) return false;
+    // Already on eBay: send only what changed.
+    plan.needsPublish = false;
+    if (contentSame && policiesSame) {
+      // Price and/or quantity only: the cheap update.
+      plan.needsItem = false;
+      plan.needsOffer = null;
+      plan.needsPriceQty = true;
+    } else {
+      // The item carries content and quantity; the offer policies, price and quantity.
+      plan.needsItem = !contentSame || qtyChanged;
+      plan.needsOffer = !policiesSame || priceChanged || qtyChanged ? "replace" : null;
+      plan.needsPriceQty = false;
+    }
+    return true;
+  };
+
   // Plan each listing.
   const plans: Plan[] = [];
   for (const t of priced) {
@@ -1539,18 +1613,6 @@ async function syncEbayVariant(
       package: pkg,
     });
     const link = links.get(t.sku) ?? null;
-    const pushed = link?.pushed ?? null;
-    const policiesSame =
-      pushed !== null &&
-      pushed.fulfillmentPolicyId === fulfillmentPolicyId &&
-      pushed.paymentPolicyId === settings.paymentPolicyId &&
-      pushed.returnPolicyId === settings.returnPolicyId &&
-      pushed.bestOffer === settings.bestOffer;
-    const contentSame = pushed !== null && pushed.contentHash === contentHash;
-    const qtyPriceSame = pushed !== null && pushed.quantity === t.quantity && pushed.priceCents === priceCents;
-    const live = link?.status === "live" && link.offerId !== null && link.listingId !== null;
-    // Nothing changed. A listing that followed its copy to this card is written once more.
-    if (live && policiesSame && contentSame && qtyPriceSame && link.cardId === t.cardId) continue;
     const plan: Plan = {
       target: t,
       link,
@@ -1573,30 +1635,29 @@ async function syncEbayVariant(
       recreated: false,
       failed: false,
     };
-    if (live) {
-      // Already on eBay: send only what changed.
-      plan.needsPublish = false;
-      const qtyChanged = pushed === null || pushed.quantity !== t.quantity;
-      const priceChanged = pushed === null || pushed.priceCents !== priceCents;
-      if (contentSame && policiesSame) {
-        // Price and/or quantity only: the cheap update.
-        plan.needsItem = false;
-        plan.needsOffer = null;
-        plan.needsPriceQty = true;
-      } else {
-        // The item carries content and quantity; the offer policies, price and quantity.
-        plan.needsItem = !contentSame || qtyChanged;
-        plan.needsOffer = !policiesSame || priceChanged || qtyChanged ? "replace" : null;
-      }
-    }
-    // Not live (new, draft, or ended and stock is back): item, offer and publish.
-    plans.push(plan);
+    if (sendOnlyChanged(plan)) plans.push(plan);
   }
 
   const drainHeld = async (): Promise<boolean> =>
     await ctx.runQuery(internal.listingDrain.drainHeld, { ownerId, platform, leaseToken });
   const linkWrites: LinkWrite[] = [];
+  /** NEO-982: flags to write before the next link writes (a write that lands takes one off again). */
+  let stuckSets: StuckSet[] = [];
+  /** NEO-982: the refusal lines marked `stillUp`, by SKU, so a reduction that lands unmarks them. */
+  const stillUpProblems = new Map<string, StoredProblem[]>();
+  /** A refusal that left a live listing offering more than NB holds: flags it and marks its line. */
+  const flagOver = (
+    problem: StoredProblem,
+    link: LinkOut,
+    quantity: number,
+    errors: readonly EbayErrorDetail[] | undefined,
+  ): void => {
+    problem.stillUp = true;
+    stuckSets.push({ linkId: link.linkId, kind: "over", quantity, ...stuckReasonOf(errors) });
+    stillUpProblems.set(link.sku, [...(stillUpProblems.get(link.sku) ?? []), problem]);
+  };
   const flushLinks = async () => {
+    await recordStuck(ctx, ownerId, stuckSets.splice(0));
     for (let i = 0; i < linkWrites.length; i += 100) {
       await ctx.runMutation(internal.listingDrainEbay.recordEbayLinks, {
         ownerId,
@@ -1606,10 +1667,26 @@ async function syncEbayVariant(
     }
     linkWrites.length = 0;
   };
-  const reject = (plan: Plan, step: EbayStep, errorIds: readonly number[], errors?: readonly EbayErrorDetail[]) => {
+  const reject = (
+    plan: Plan,
+    step: EbayStep,
+    errorIds: readonly number[],
+    errors?: readonly EbayErrorDetail[],
+    /** NEO-982: eBay's status for this refusal, where the listing may be a live one being lowered. */
+    refusedStatus?: number,
+  ) => {
     plan.failed = true;
     const policyId = step === "publish" ? plan.fulfillmentPolicyId : undefined;
-    problems.push({ cardId: plan.target.cardId, reason: "rejected", detail: rejectedDetail(step, errorIds, errors, policyId) });
+    const problem: StoredProblem = {
+      cardId: plan.target.cardId,
+      reason: "rejected",
+      detail: rejectedDetail(step, errorIds, errors, policyId),
+    };
+    problems.push(problem);
+    const { link, target } = plan;
+    if (link?.status === "live" && link.pushed !== null && link.pushed.quantity > target.quantity && isStandingRefusal(refusedStatus)) {
+      flagOver(problem, link, target.quantity, errors);
+    }
   };
   const stopOn = async (r: EbayResult<unknown>): Promise<VariantResult | null> => {
     if (r.ok) return null;
@@ -1662,7 +1739,16 @@ async function syncEbayVariant(
     if (!r.ok && STOPPING.has(r.failure.kind)) return { end: (await stopOn(r)) as VariantResult };
     // 404: eBay no longer has the offer live (ended or sold out elsewhere).
     if (!r.ok && r.failure.httpStatus !== 404) {
-      problems.push({ cardId: link.cardId, reason: "rejected", detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors) });
+      const problem: StoredProblem = {
+        cardId: link.cardId,
+        reason: "rejected",
+        detail: rejectedDetail("withdraw", r.failure.errorIds ?? [], r.failure.errors),
+      };
+      problems.push(problem);
+      if (isStandingRefusal(refusedStatusOf(r.failure))) {
+        problem.stillUp = true;
+        await recordStuck(ctx, ownerId, [{ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure.errors) }]);
+      }
       // A gone card has no other way back to this listing: keep its row queued.
       if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
       return { stillUp: true };
@@ -1708,6 +1794,71 @@ async function syncEbayVariant(
     return splitCards.has(l.cardId) && (l.copyId === null || offered > 1);
   });
   const withdrawLast = toWithdraw.filter((l) => !withdrawFirst.includes(l));
+
+  /**
+   * NEO-973: whether a plan may offer what a stuck listing still does: its
+   * copy's own listing, the shared one that copy folds into now, or one
+   * showing its pictures (an Undo gives the line a new id).
+   */
+  const offersSameCopy = (link: LinkOut, plan: Plan): boolean => {
+    const alone = link.copyId === null ? undefined : aloneOf.get(link.copyId);
+    const { copy, cardId, conditionCode } = plan.target;
+    if (copy !== undefined && copy.copyId === link.copyId) return true;
+    if (copy === undefined && alone !== undefined && alone.copy === undefined) {
+      if (alone.cardId === cardId && alone.conditionCode === conditionCode) return true;
+    }
+    return plan.photos.some((p) => link.images.some((i) => i.photoToken === p.key));
+  };
+  /** Plans that may offer a copy a stuck listing still does: they wait. */
+  const waiting = new Set<Plan>();
+  /** The cards of those listings: read again next run, or the copy would be published unseen. */
+  const stuckCards = new Set<Id<"cardChecklist">>();
+  /** Cards still offering more than NB holds: their new copy listings wait. */
+  const stillOver = new Set<string>();
+  /** Takes one of the listings that must come down first; one left up holds back what may offer its copy. */
+  const takeDownFirst = async (link: LinkOut): Promise<{ end: VariantResult } | { stillUp: boolean }> => {
+    failingStep = "withdraw";
+    const r = await withdraw(link);
+    if ("end" in r) return r;
+    // Left up, refused or listable after all. A listing of no one copy, or
+    // offering several, holds the card's new listings. Any also holds what may
+    // offer its copy, on whatever card that is now (NEO-973).
+    if (r.stillUp) {
+      keepQueued.add(link.cardId);
+      if (link.copyId === null || (link.pushed?.quantity ?? 0) > 1) stillOver.add(link.cardId);
+      const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
+      for (const plan of held) waiting.add(plan);
+      if (held.length > 0) stuckCards.add(link.cardId);
+    }
+    // Recorded at once: the steps after this one can end the run.
+    await flushLinks();
+    return r;
+  };
+
+  // NEO-982: a live listing about to go up in quantity may take in a copy that
+  // is still up by itself. That listing comes down before anything is sent.
+  const raising = plans.filter(
+    (p) => !p.needsPublish && p.link !== null && p.link.pushed !== null && p.target.quantity > p.link.pushed.quantity,
+  );
+  const takenEarly = new Set(withdrawFirst.filter((l) => raising.some((p) => offersSameCopy(l, p))));
+  /** How many of a raising plan's copies eBay still offers elsewhere. */
+  const offeredElsewhere = new Map<Plan, number>();
+  for (const link of takenEarly) {
+    const r = await takeDownFirst(link);
+    if ("end" in r) return r.end;
+    if (!r.stillUp) continue;
+    for (const plan of raising.filter((p) => offersSameCopy(link, p))) {
+      offeredElsewhere.set(plan, (offeredElsewhere.get(plan) ?? 0) + (link.pushed?.quantity ?? 0));
+    }
+  }
+  // Still up: the raise leaves those copies out, and waits for the next run.
+  for (const [plan, offered] of offeredElsewhere) {
+    const was = plan.link?.pushed?.quantity ?? 0;
+    plan.target = { ...plan.target, quantity: Math.max(was, plan.target.quantity - offered) };
+    keepQueued.add(plan.target.cardId);
+    stuckCards.add(plan.target.cardId);
+    if (!sendOnlyChanged(plan)) plans.splice(plans.indexOf(plan), 1);
+  }
 
   // 1. Pictures (only for listings whose item content is being sent). A
   //    picture NB already uploaded for the same photo is reused while the
@@ -1818,7 +1969,7 @@ async function syncEbayVariant(
     }
     if (refused !== null) {
       // eBay said no to this card's picture: the card shows eBay's reason, else NB's sentence.
-      reject(plan, "photos", refused.errorIds ?? [], refused.errors);
+      reject(plan, "photos", refused.errorIds ?? [], refused.errors, refusedStatusOf(refused));
       continue;
     }
     if (!complete) {
@@ -1851,7 +2002,7 @@ async function syncEbayVariant(
     const bySku = new Map(r.value.map((e) => [e.sku, e]));
     for (const plan of chunk) {
       const e = bySku.get(plan.target.sku);
-      if (!e || e.statusCode < 200 || e.statusCode >= 300) reject(plan, "items", e?.errorIds ?? [], e?.errors);
+      if (!e || e.statusCode < 200 || e.statusCode >= 300) reject(plan, "items", e?.errorIds ?? [], e?.errors, e?.statusCode);
     }
   }
 
@@ -1939,7 +2090,7 @@ async function syncEbayVariant(
       (plan.link === null || plan.link.status === "draft") &&
       (r.failure.errorIds ?? []).some((id) => DRAFT_OFFER_STUCK_ERROR_IDS.has(id));
     if (!stuckDraft) {
-      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors);
+      reject(plan, "offers", r.failure.errorIds ?? [], r.failure.errors, refusedStatusOf(r.failure));
       continue;
     }
 
@@ -2039,15 +2190,13 @@ async function syncEbayVariant(
     if (!r.ok) continue;
     for (const plan of chunk) {
       const e = r.value.find((x) => x.offerId === plan.offerId || x.sku === plan.target.sku);
-      if (!e || e.statusCode < 200 || e.statusCode >= 300) reject(plan, "offers", e?.errorIds ?? [], e?.errors);
+      if (!e || e.statusCode < 200 || e.statusCode >= 300) reject(plan, "offers", e?.errorIds ?? [], e?.errors, e?.statusCode);
     }
   }
 
   // A live listing that was held back, or whose revision did not go through,
   // still comes down to the count NB holds, at the price it already has.
   const reductions = overstocked.filter((t) => !plans.some((p) => p.target === t && !p.failed && p.offerId));
-  /** Cards still offering more than NB holds: their new copy listings wait. */
-  const stillOver = new Set<string>();
   let reduced = 0;
   for (let i = 0; i < reductions.length; i += EBAY_BULK_LIMIT) {
     if (!(await drainHeld())) {
@@ -2070,6 +2219,12 @@ async function syncEbayVariant(
         price: { value: centsToEbayValue(pushed.priceCents), currency: "USD" as const },
       })),
     );
+    // NEO-982: the whole call refused leaves every one of them offering too many.
+    if (!r.ok && isStandingRefusal(refusedStatusOf(r.failure))) {
+      for (const { t, link } of chunk) {
+        stuckSets.push({ linkId: link.linkId, kind: "over", quantity: t.quantity, ...stuckReasonOf(r.failure.errors) });
+      }
+    }
     const stop = await stopOn(r);
     if (stop) return stop;
     if (!r.ok) continue;
@@ -2077,10 +2232,19 @@ async function syncEbayVariant(
       const e = r.value.find((x) => x.offerId === link.offerId || x.sku === t.sku);
       if (!e || e.statusCode < 200 || e.statusCode >= 300) {
         stillOver.add(t.cardId);
-        problems.push({ cardId: t.cardId, reason: "rejected", detail: rejectedDetail("offers", e?.errorIds ?? [], e?.errors) });
+        const problem: StoredProblem = {
+          cardId: t.cardId,
+          reason: "rejected",
+          detail: rejectedDetail("offers", e?.errorIds ?? [], e?.errors),
+        };
+        problems.push(problem);
+        if (isStandingRefusal(e?.statusCode)) flagOver(problem, link, t.quantity, e?.errors);
         continue;
       }
       reduced += 1;
+      // It came down after all: any mark a refused revision made this run goes.
+      stuckSets = stuckSets.filter((s) => s.linkId !== link.linkId);
+      for (const problem of stillUpProblems.get(t.sku) ?? []) delete problem.stillUp;
       linkWrites.push({
         cardId: t.cardId,
         conditionCode: t.conditionCode,
@@ -2091,40 +2255,10 @@ async function syncEbayVariant(
     }
     await flushLinks();
   }
-  /**
-   * NEO-973: whether a plan may offer what a stuck listing still does: its
-   * copy's own listing, the shared one that copy folds into now, or one
-   * showing its pictures (an Undo gives the line a new id).
-   */
-  const offersSameCopy = (link: LinkOut, plan: Plan): boolean => {
-    const alone = link.copyId === null ? undefined : aloneOf.get(link.copyId);
-    const { copy, cardId, conditionCode } = plan.target;
-    if (copy !== undefined && copy.copyId === link.copyId) return true;
-    if (copy === undefined && alone !== undefined && alone.copy === undefined) {
-      if (alone.cardId === cardId && alone.conditionCode === conditionCode) return true;
-    }
-    return plan.photos.some((p) => link.images.some((i) => i.photoToken === p.key));
-  };
-  /** Plans that may offer a copy a stuck listing still does: they wait. */
-  const waiting = new Set<Plan>();
-  /** The cards of those listings: read again next run, or the copy would be published unseen. */
-  const stuckCards = new Set<Id<"cardChecklist">>();
   for (const link of withdrawFirst) {
-    failingStep = "withdraw";
-    const r = await withdraw(link);
+    if (takenEarly.has(link)) continue;
+    const r = await takeDownFirst(link);
     if ("end" in r) return r.end;
-    // Left up, refused or listable after all. A listing of no one copy, or
-    // offering several, holds the card's new listings. Any also holds what may
-    // offer its copy, on whatever card that is now (NEO-973).
-    if (r.stillUp) {
-      keepQueued.add(link.cardId);
-      if (link.copyId === null || (link.pushed?.quantity ?? 0) > 1) stillOver.add(link.cardId);
-      const held = plans.filter((p) => p.needsPublish && !p.failed && offersSameCopy(link, p));
-      for (const plan of held) waiting.add(plan);
-      if (held.length > 0) stuckCards.add(link.cardId);
-    }
-    // Recorded at once: the steps after this one can end the run.
-    await flushLinks();
   }
   // NEO-979: `keepQueued` holds only a row that is there. A card waiting with none
   // (a Sync press) is queued, so the next run publishes it.

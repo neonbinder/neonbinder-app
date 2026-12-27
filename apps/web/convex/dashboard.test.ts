@@ -2477,6 +2477,7 @@ describe("syncAlerts", () => {
         copyId?: Id<"collectionCopies">;
         reason: "noPrice" | "noPhoto" | "noLink" | "rejected" | "noCondition";
         detail?: string;
+        stillUp?: true;
       }>;
       problemsTotal?: number;
       ownerId?: string;
@@ -2615,6 +2616,39 @@ describe("syncAlerts", () => {
       ["bsc", s.fx.baseId, 2, ["noPrice", "noPrice"]],
       ["myslabs", s.fx.goldId, 1, ["noCondition"]],
     ]);
+  });
+
+  test("NEO-982: a stuck listing's line is left to the stuck listings: not counted or named; the set's other holds stay", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "ebay",
+      variantId: s.fx.baseId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [{ cardId: s.fx.gooden1, reason: "rejected", detail: "no", stillUp: true }],
+      problemsTotal: 1,
+    });
+    await record(s, {
+      platform: "ebay",
+      variantId: s.fx.goldId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [
+        { cardId: s.fx.gold1, reason: "rejected", detail: "no", stillUp: true },
+        { cardId: s.fx.gold1, reason: "noCondition" },
+      ],
+      problemsTotal: 2,
+    });
+    const out = await s.me.query(api.dashboard.syncAlerts, {});
+    expect(out.sets.map((x) => [x.variantId, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([
+      [s.fx.goldId, 1, ["noCondition"]],
+    ]);
+    // Inventory's Sync status still has both lines.
+    const status = await s.me.query(api.listingSync.syncStatus, {});
+    const ebay = status.platforms.find((p) => p.platform === "ebay")!;
+    expect(ebay.sets.flatMap((x) => x.errors).length + ebay.sets.flatMap((x) => x.held ?? []).length).toBeGreaterThan(0);
   });
 
   test("NEO-809: a BSC record holding only priceTooHigh is not alerted", async () => {

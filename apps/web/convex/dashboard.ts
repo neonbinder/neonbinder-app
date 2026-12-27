@@ -1472,13 +1472,17 @@ export const syncAlerts = query({
       if (records.length > SYNC_RECORD_SCAN) more = true;
       for (const record of records.slice(0, SYNC_RECORD_SCAN)) {
         const outcome = syncOutcome(record, now);
+        // NEO-982: a listing that may sell twice is a stuck listing of its own
+        // (`stuckListings.mine`), so it is not counted here too.
+        const kept = record.problems.filter((p) => p.stillUp !== true);
+        const total = Math.max(0, outcome.heldBack - (record.problems.length - kept.length));
         // NEO-759: a purely informational hold is not counted, so a set holding
         // only those no longer appears.
         // NEO-803: a MySlabs `noPrice` stored by an older run is not counted either.
-        const live = liveHoldsOf(record.platform, record.problems, outcome.heldBack);
+        const live = liveHoldsOf(record.platform, kept, total);
         const once = oncePerCard(live.problems, live.total);
         const heldBack = heldBackOf(once.total, once.problems);
-        const error = outcome.failed || record.problems.some((p) => isReportableSyncReason(p.reason));
+        const error = outcome.failed || kept.some((p) => isReportableSyncReason(p.reason));
         if (outcome.failed || heldBack > 0) found.push({ record, failed: outcome.failed, heldBack, problems: once.problems, error });
       }
     }

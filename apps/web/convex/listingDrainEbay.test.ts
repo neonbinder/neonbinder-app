@@ -4482,6 +4482,33 @@ describe("eBay drain: distinct copies list on their own (NEO-979)", () => {
       );
     });
 
+    test("NEO-982: the reduction landing leaves nothing flagged over the refused revision", async () => {
+      const { s, v, card, sku } = await handover();
+      ebay.rejectItemSkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      expect((await copyLink(s, sku))?.stuck).toBeUndefined();
+      expect(((await record(s, v.variantId))?.problems ?? []).filter((p) => p.stillUp)).toEqual([]);
+    });
+
+    test("NEO-982: on a split card a refused reduction is flagged over, then unflagged when it lands", async () => {
+      const { s, v, card, sku } = await handover();
+      ebay.rejectItemSkus = new Set([sku]);
+      ebay.rejectQuantitySkus = new Set([sku]);
+
+      await sync(s, v, card);
+
+      expect((await copyLink(s, sku))?.stuck).toMatchObject({ kind: "over", quantity: 1 });
+      expect((await record(s, v.variantId))?.problems.filter((p) => p.stillUp).length).toBeGreaterThan(0);
+
+      ebay.rejectItemSkus = new Set();
+      ebay.rejectQuantitySkus = new Set();
+      await sync(s, v, card);
+
+      expect((await copyLink(s, sku))?.stuck).toBeUndefined();
+    });
+
     test("a held listing is brought down too, at its own price", async () => {
       const { s, v, card, sku, other } = await handover({
         title: `2021 Topps ${"Long ".repeat(9)}#1`,
@@ -5125,5 +5152,320 @@ describe("eBay drain: distinct copies, borrowed photos and take-down together", 
 
     await sync(s, v, card);
     expect(published()).toEqual([`NB3-${second}-NM`]);
+  });
+});
+
+// ── NEO-982: a listing eBay would not take down holds back the raise ──────────
+
+describe("eBay drain: a shared listing is not raised past a copy still up by itself (NEO-982)", () => {
+  /** One card /50: ordinary Near Mint copies in one listing, and one numbered copy in its own. */
+  async function oneOfEach() {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    await listOnEbay(s);
+    const nm = { homeId: s.box, condition: "Near Mint", minPriceCents: 500 };
+    const plain = await addWithPhoto(s, card, nm, "tokPlain");
+    const serial = await addWithPhoto(s, card, { ...nm, serialNumber: "1/50" }, "tokSerial");
+    let seq = 1;
+    const sync = async () => {
+      seq += 1;
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+      await drain(s);
+    };
+    await sync();
+    return { s, v, card, sync, plain, sku: `NB2-${card}-NM`, own: `NB3-${serial.copyId}-NM`, serial };
+  }
+  const quantityOf = (sku: string) => ebay.offerFor(sku)?.body.availableQuantity;
+  const published = () =>
+    [...ebay.offers.values()].filter((o) => o.status === "PUBLISHED").map((o) => o.sku).sort();
+  /** The numbered copy loses its number, so it now belongs in the shared listing. */
+  const clearSerial = (s: S, copyId: string) =>
+    s.t.run(async (ctx) => {
+      await ctx.db.patch(copyId as Id<"collectionCopies">, { serialNumber: undefined });
+    });
+
+  test("case 1: refused, the shared listing keeps its quantity and the card stays queued; then both land", async () => {
+    const { s, card, sync, sku, own, serial } = await oneOfEach();
+    expect(published()).toEqual([sku, own].sort());
+    await clearSerial(s, serial.copyId);
+    ebay.withdrawRefused = true;
+    ebay.calls = [];
+
+    await sync();
+
+    expect(quantityOf(sku)).toBe(1);
+    expect(ebay.to("/sell/inventory/v1/bulk_update_price_quantity")).toEqual([]);
+    expect(published()).toEqual([sku, own].sort());
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([card]);
+
+    ebay.withdrawRefused = false;
+    await sync();
+
+    expect(published()).toEqual([sku]);
+    expect(quantityOf(sku)).toBe(2);
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("case 1: copies added meanwhile still go up, less the one eBay still offers by itself", async () => {
+    const { s, card, sync, sku, serial, plain } = await oneOfEach();
+    await clearSerial(s, serial.copyId);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(plain.copyId as Id<"collectionCopies">, { quantity: 3 });
+    });
+    ebay.withdrawRefused = true;
+
+    await sync();
+
+    expect(quantityOf(sku)).toBe(3);
+    expect((await links(s)).find((l) => l.sku === sku)?.pushed?.quantity).toBe(3);
+    expect((await outbox(s)).map((r) => r.cardId)).toEqual([card]);
+
+    ebay.withdrawRefused = false;
+    await sync();
+
+    expect(quantityOf(sku)).toBe(4);
+  });
+});
+
+describe("eBay drain: flagging a listing that may sell twice (NEO-982)", () => {
+  const WITHDRAW = "/withdraw";
+  const PRICE_QTY = "/sell/inventory/v1/bulk_update_price_quantity";
+
+  /** One card listed from `quantity` ordinary Near Mint copies (one line). */
+  async function listed(quantity = 1) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await listOnEbay(s);
+    const copy = await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500, quantity }, "tokA");
+    let seq = 1;
+    const sync = async () => {
+      seq += 1;
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+      await drain(s);
+    };
+    await sync();
+    const sku = `NB2-${card}-NM`;
+    const link = async () => (await links(s)).find((l) => l.sku === sku)!;
+    const setQuantity = (n: number) =>
+      s.t.run(async (ctx) => {
+        await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { quantity: n });
+      });
+    const problems = async () => (await record(s, v.variantId))?.problems ?? [];
+    return { s, v, card, copy, sync, sku, link, setQuantity, problems };
+  }
+  const realFetch = () => vi.stubGlobal("fetch", ebay.fetch);
+
+  test.each([400, 403])("a take-down refused with a %i is flagged up, with eBay's line, and unflagged when it lands", async (status) => {
+    const { sync, link, setQuantity, problems, s } = await listed();
+    await setQuantity(0);
+    failPath(WITHDRAW, status);
+
+    await sync();
+
+    const first = await link();
+    expect(first).toMatchObject({ status: "live", stuck: { kind: "up", reason: "RAW-EBAY-TEXT." } });
+    expect(await problems()).toEqual([expect.objectContaining({ reason: "rejected", stillUp: true })]);
+
+    // A repeat keeps the first refusal's time and is not a push.
+    vi.setSystemTime(Date.now() + 60_000);
+    await sync();
+    expect((await link()).stuck?.at).toBe(first.stuck?.at);
+    expect((await link()).lastPushedAt).toBe(first.lastPushedAt);
+
+    vi.stubGlobal("fetch", ebay.fetch);
+    await sync();
+    expect(await link()).toMatchObject({ status: "ended" });
+    expect((await link()).stuck).toBeUndefined();
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test.each([401, 404, 429, 500, 503])("a take-down answered %i flags nothing", async (status) => {
+    const { sync, link, setQuantity, problems } = await listed();
+    await setQuantity(0);
+    failPath(WITHDRAW, status);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+    expect((await problems()).filter((p) => p.stillUp)).toEqual([]);
+  });
+
+  test("a take-down that times out flags nothing", async () => {
+    const { sync, link, setQuantity } = await listed();
+    await setQuantity(0);
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(url)).pathname.endsWith(WITHDRAW)) throw new DOMException("slow", "TimeoutError");
+      return ebay.fetch(url, init);
+    }) as typeof fetch);
+
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live" });
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a refused quantity drop on an ordinary card is flagged over, and unflagged when it lands", async () => {
+    const { sync, sku, link, setQuantity, problems } = await listed(2);
+    await setQuantity(1);
+    ebay.rejectQuantitySkus = new Set([sku]);
+
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live", pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+    expect(await problems()).toEqual([expect.objectContaining({ reason: "rejected", stillUp: true })]);
+
+    ebay.rejectQuantitySkus = new Set();
+    await sync();
+    expect((await link()).pushed?.quantity).toBe(1);
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a quantity entry answered 500, or left out of the answer, flags nothing", async () => {
+    for (const entry of [(sku: string) => [{ sku, statusCode: 500 }], () => []]) {
+      const { sync, sku, link, setQuantity } = await listed(2);
+      await setQuantity(1);
+      vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+        if (new URL(String(url)).pathname === PRICE_QTY) return Response.json({ responses: entry(sku) });
+        return ebay.fetch(url, init);
+      }) as typeof fetch);
+
+      await sync();
+
+      expect((await link()).stuck).toBeUndefined();
+      realFetch();
+    }
+  });
+
+  test("a refused item on a live listing being lowered is flagged over", async () => {
+    const { s, card, sync, sku, link, setQuantity, problems } = await listed(2);
+    await setQuantity(1);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { listingTitle: "2021 Topps #1 new" } as never);
+    });
+    ebay.rejectItemSkus = new Set([sku]);
+
+    await sync();
+
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+    expect(await problems()).toEqual([expect.objectContaining({ reason: "rejected", stillUp: true })]);
+  });
+
+  test("a refused item on a listing not being lowered is not flagged", async () => {
+    const { s, card, sync, sku, link, problems } = await listed(2);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { listingTitle: "2021 Topps #1 new" } as never);
+    });
+    ebay.rejectItemSkus = new Set([sku]);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+    expect((await problems()).filter((p) => p.stillUp)).toEqual([]);
+  });
+
+  test("the flag goes with no send once NB holds what eBay offers again", async () => {
+    const { sync, sku, link, setQuantity } = await listed(2);
+    await setQuantity(1);
+    ebay.rejectQuantitySkus = new Set([sku]);
+    await sync();
+    expect((await link()).stuck?.kind).toBe("over");
+
+    await setQuantity(2);
+    ebay.calls = [];
+    await sync();
+
+    expect(ebay.writes()).toEqual([]);
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a card gone from the catalog whose take-down is refused is flagged", async () => {
+    const { s, card, copy, sync, link } = await listed();
+    // A card a collector holds a copy of cannot be deleted, so the copy goes first.
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copy.copyId as Id<"collectionCopies">);
+      await ctx.db.delete(card);
+    });
+    failPath(WITHDRAW, 400);
+
+    await sync();
+
+    expect((await link()).stuck?.kind).toBe("up");
+  });
+
+  test("a gone variant's listing that will not come down is flagged", async () => {
+    const { s, v, sync, link } = await listed();
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(v.variantId);
+    });
+    failPath(WITHDRAW, 400);
+
+    await sync();
+
+    expect((await link()).stuck?.kind).toBe("up");
+  });
+
+  test("after I fixed it (taken down), a full sync neither flags it again nor relists it", async () => {
+    const { s, v, sync, link, setQuantity, problems } = await listed();
+    await setQuantity(0);
+    failPath(WITHDRAW, 400);
+    await sync();
+
+    expect(await s.me.mutation(api.stuckListings.markFixed, { platform: "ebay", linkId: (await link())._id })).toEqual({ ok: true });
+    expect(await link()).toMatchObject({ status: "ended", pushed: { quantity: 0 } });
+    expect(await problems()).toEqual([]);
+    expect((await record(s, v.variantId))?.counts?.skipped).toBe(0);
+
+    realFetch();
+    ebay.calls = [];
+    await sync();
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect(ebay.writes()).toEqual([]);
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("after I fixed it (lowered), a full sync sends nothing", async () => {
+    const { s, v, sync, sku, link, setQuantity } = await listed(2);
+    await setQuantity(1);
+    ebay.rejectQuantitySkus = new Set([sku]);
+    await sync();
+
+    expect(await s.me.mutation(api.stuckListings.markFixed, { platform: "ebay", linkId: (await link())._id })).toEqual({ ok: true });
+    expect(await link()).toMatchObject({ status: "live", pushed: { quantity: 1 } });
+    expect(await outbox(s)).toHaveLength(1);
+
+    ebay.calls = [];
+    await sync();
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect(ebay.writes()).toEqual([]);
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a take-down refused at zero holds back nothing else: a new numbered copy still lists (flag only)", async () => {
+    const { s, card, sync, sku, link } = await listed();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    const numbered = await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500, serialNumber: "1/50" }, "tokS");
+    await sync();
+    const own = `NB3-${numbered.copyId}-NM`;
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(numbered.copyId as Id<"collectionCopies">);
+    });
+    const next = await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500, serialNumber: "2/50" }, "tokT");
+    failPath(WITHDRAW, 400);
+
+    await sync();
+
+    expect((await links(s)).find((l) => l.sku === own)?.stuck?.kind).toBe("up");
+    expect((await links(s)).find((l) => l.sku === `NB3-${next.copyId}-NM`)?.status).toBe("live");
+    expect((await link()).sku).toBe(sku);
+    expect((await link()).stuck).toBeUndefined();
   });
 });
