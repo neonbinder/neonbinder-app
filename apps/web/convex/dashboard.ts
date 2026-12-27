@@ -67,6 +67,7 @@ import { LISTING_PLATFORMS } from "./listingOutbox";
 import { ownerPhotoUrlsByCopyId, photoUrlsValidator } from "./copyPhotos";
 import { MAX_PICK_FROM } from "./lib/pickLines";
 import { ListingLabels, brandedSetLabel } from "./lib/listingLabels";
+import { withoutStillUp } from "./lib/syncProblemDrop";
 import { heldBackOf, isInformationalSyncReason, isReportableSyncReason, liveHoldsOf, oncePerCard, storedProblems } from "../lib/collection/sync-report";
 import { listingPlatformValidator, listingProblemReasonValidator, saleItemListedValidator, salePlatformValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
@@ -1474,8 +1475,7 @@ export const syncAlerts = query({
         const outcome = syncOutcome(record, now);
         // NEO-982: a listing that may sell twice is a stuck listing of its own
         // (`stuckListings.mine`), so it is not counted here too.
-        const kept = record.problems.filter((p) => p.stillUp !== true);
-        const total = Math.max(0, outcome.heldBack - (record.problems.length - kept.length));
+        const { problems: kept, total } = withoutStillUp(record.problems, outcome.heldBack);
         // NEO-759: a purely informational hold is not counted, so a set holding
         // only those no longer appears.
         // NEO-803: a MySlabs `noPrice` stored by an older run is not counted either.

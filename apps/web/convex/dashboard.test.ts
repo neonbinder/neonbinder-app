@@ -2645,10 +2645,45 @@ describe("syncAlerts", () => {
     expect(out.sets.map((x) => [x.variantId, x.heldBack, x.cards.map((c) => c.reason)])).toEqual([
       [s.fx.goldId, 1, ["noCondition"]],
     ]);
-    // Inventory's Sync status still has both lines.
+    // Inventory's Sync status still has both refused lines.
     const status = await s.me.query(api.listingSync.syncStatus, {});
     const ebay = status.platforms.find((p) => p.platform === "ebay")!;
-    expect(ebay.sets.flatMap((x) => x.errors).length + ebay.sets.flatMap((x) => x.held ?? []).length).toBeGreaterThan(0);
+    const rejected = ebay.sets
+      .flatMap((x) => x.problems.filter((p) => p.reason === "rejected").map((p) => [x.variantId, p.cardId, p.detail]))
+      .sort();
+    expect(rejected).toEqual(
+      [
+        [s.fx.baseId, s.fx.gooden1, "no"],
+        [s.fx.goldId, s.fx.gold1, "no"],
+      ].sort(),
+    );
+  });
+
+  test("NEO-982: a set's full held list keeps the stuck lines unless asked to leave them out", async () => {
+    const s = await setup();
+    await record(s, {
+      platform: "ebay",
+      variantId: s.fx.goldId,
+      status: "idle",
+      lastRunAt: NOW,
+      lastSuccessAt: NOW,
+      problems: [
+        { cardId: s.fx.gold1, reason: "rejected", detail: "no", stillUp: true },
+        { cardId: s.fx.gooden1, reason: "noCondition" },
+      ],
+      problemsTotal: 2,
+    });
+    const read = async (omitStillUp?: boolean) => {
+      const out = await s.me.query(api.listingSync.syncSetProblems, {
+        variantId: s.fx.goldId,
+        platform: "ebay",
+        ...(omitStillUp === undefined ? {} : { omitStillUp }),
+      });
+      return [out.problemsTotal, out.problems.map((p) => p.reason).sort()];
+    };
+    expect(await read()).toEqual([2, ["noCondition", "rejected"]]);
+    expect(await read(false)).toEqual([2, ["noCondition", "rejected"]]);
+    expect(await read(true)).toEqual([1, ["noCondition"]]);
   });
 
   test("NEO-809: a BSC record holding only priceTooHigh is not alerted", async () => {

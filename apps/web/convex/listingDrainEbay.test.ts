@@ -22,7 +22,14 @@ import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
 import { EBAY_SETUP_INCOMPLETE_ERROR } from "./listingDrain";
 import { MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
-import { EBAY_CARD_REJECTED, EBAY_OBSERVED_REFUSALS, EBAY_PUBLISH_CONCURRENCY, EBAY_STEP_SAYS, inPool } from "./listingDrainEbay";
+import {
+  EBAY_CARD_REJECTED,
+  EBAY_OBSERVED_REFUSALS,
+  EBAY_PUBLISH_CONCURRENCY,
+  EBAY_STEP_SAYS,
+  inPool,
+  recordStuck,
+} from "./listingDrainEbay";
 import { EBAY_SANDBOX_TEST_PICTURE_URL } from "./lib/ebayEnv";
 import { EBAY_MAILER_PACKAGE } from "./lib/ebayListing";
 import { EBAY_PUBLISH_RETRY_PAUSE_MS } from "./adapters/ebaySeller";
@@ -5467,5 +5474,235 @@ describe("eBay drain: flagging a listing that may sell twice (NEO-982)", () => {
     expect((await links(s)).find((l) => l.sku === `NB3-${next.copyId}-NM`)?.status).toBe("live");
     expect((await link()).sku).toBe(sku);
     expect((await link()).stuck).toBeUndefined();
+  });
+});
+
+describe("eBay drain: a whole bulk call refused, a held raise, a moved copy (NEO-982)", () => {
+  const ITEMS = "/bulk_create_or_replace_inventory_item";
+  const PRICE_QTY = "/bulk_update_price_quantity";
+  const TITLE = "2021 Topps #1 new";
+
+  /** One card listed from two ordinary Near Mint copies on one line. */
+  async function listedTwo() {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await listOnEbay(s);
+    const copy = await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 500, quantity: 2 }, "tokA");
+    let seq = 1;
+    const sync = async () => {
+      seq += 1;
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+      await drain(s);
+    };
+    await sync();
+    const link = async () => (await links(s)).find((l) => l.sku === `NB2-${card}-NM`)!;
+    const lower = () =>
+      s.t.run(async (ctx) => {
+        await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { quantity: 1 });
+      });
+    const retitle = () =>
+      s.t.run(async (ctx) => {
+        await ctx.db.patch(card, { listingTitle: TITLE } as never);
+      });
+    const stillUp = async () => ((await record(s, v.variantId))?.problems ?? []).filter((p) => p.stillUp);
+    return { s, v, card, sync, link, lower, retitle, stillUp };
+  }
+
+  test.each([
+    ["item", ITEMS, true],
+    ["price and quantity", PRICE_QTY, false],
+  ])("the whole bulk %s call refused 400 with no responses flags the listing being lowered over", async (_name, path, retitled) => {
+    const { sync, link, lower, retitle } = await listedTwo();
+    await lower();
+    if (retitled) await retitle();
+    failPath(path, 400);
+
+    await sync();
+
+    expect(await link()).toMatchObject({ status: "live", pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+  });
+
+  test.each([
+    ["item", ITEMS, true],
+    ["price and quantity", PRICE_QTY, false],
+  ])("the whole bulk %s call answered 500 flags nothing", async (_name, path, retitled) => {
+    const { sync, link, lower, retitle } = await listedTwo();
+    await lower();
+    if (retitled) await retitle();
+    failPath(path, 500);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("the whole item call refused flags nothing on a listing not being lowered", async () => {
+    const { sync, link, retitle } = await listedTwo();
+    await retitle();
+    failPath(ITEMS, 400);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  /** A card /50 with two ordinary copies in one listing and a numbered one in its own, then too long a title and one ordinary copy fewer. */
+  async function heldSplit() {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    await listOnEbay(s);
+    const nm = { homeId: s.box, condition: "Near Mint", minPriceCents: 500 };
+    const plain = await addWithPhoto(s, card, { ...nm, quantity: 2 }, "tokPlain");
+    await addWithPhoto(s, card, { ...nm, serialNumber: "1/50" }, "tokSerial");
+    let seq = 1;
+    const sync = async () => {
+      seq += 1;
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+      await drain(s);
+    };
+    await sync();
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { listingTitle: `2021 Topps ${"Long ".repeat(15)}#1` } as never);
+      await ctx.db.patch(plain.copyId as Id<"collectionCopies">, { quantity: 1 });
+    });
+    ebay.calls = [];
+    const link = async () => (await links(s)).find((l) => l.sku === `NB2-${card}-NM`)!;
+    return { sync, link };
+  }
+
+  test("the reduction of a held listing refused as a whole call flags it over", async () => {
+    const { sync, link } = await heldSplit();
+    failPath(PRICE_QTY, 400);
+
+    await sync();
+
+    expect(ebay.to("/sell/inventory/v1/bulk_create_or_replace_inventory_item")).toEqual([]);
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+  });
+
+  test("the reduction of a held listing answered 500 flags nothing", async () => {
+    const { sync, link } = await heldSplit();
+    failPath(PRICE_QTY, 500);
+
+    await sync();
+
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a refused offer replace on a listing being lowered flags it over", async () => {
+    const { sync, link, lower, retitle, stillUp } = await listedTwo();
+    await lower();
+    await retitle();
+    ebay.updateRefusal = 25001;
+
+    await sync();
+
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+    expect(await stillUp()).toEqual([expect.objectContaining({ reason: "rejected" })]);
+  });
+
+  test("case 2: one copy of two moved to another card, the reduction refused: flagged over, and the new card is listed", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+    const [a, b] = v.cardIds;
+    await listOnEbay(s);
+    const nm = { homeId: s.box, condition: "Near Mint", minPriceCents: 500 };
+    await addWithPhoto(s, a, nm, "tokOne");
+    const moving = await addWithPhoto(s, a, { ...nm, notes: "the other" }, "tokTwo");
+    await queue(s, [{ cardId: a, variantId: v.variantId }]);
+    await drain(s);
+    expect(ebay.offerFor(`NB2-${a}-NM`)?.body.availableQuantity).toBe(2);
+    await addedWithPrice(s.t, OWNER, [b], () =>
+      s.me.mutation(api.copyVersion.changeVersion, { copyId: moving.copyId as Id<"collectionCopies">, cardId: b }),
+    );
+    ebay.rejectQuantitySkus = new Set([`NB2-${a}-NM`]);
+
+    await queue(s, [
+      { cardId: a, variantId: v.variantId, seq: 2 },
+      { cardId: b, variantId: v.variantId, seq: 2 },
+    ]);
+    await drain(s);
+
+    expect(await linkOf(s, a, "NM")).toMatchObject({ status: "live", stuck: { kind: "over", quantity: 1 } });
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ cardId: a, stillUp: true })]);
+    expect(await linkOf(s, b, "NM")).toMatchObject({ status: "live" });
+    expect(ebay.offerFor(`NB2-${b}-NM`)?.status).toBe("PUBLISHED");
+  });
+
+  test("a raise held on a Sync press with no queued row queues the stuck listing's card, so the next run holds it too", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+    const [a, b] = v.cardIds;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(a, { printRun: 50 } as never);
+    });
+    await listOnEbay(s);
+    const nm = { homeId: s.box, condition: "Near Mint", minPriceCents: 500 };
+    const serial = await addWithPhoto(s, a, { ...nm, serialNumber: "1/50" }, "tokSerial");
+    await addWithPhoto(s, b, nm, "tokPlain");
+    await queue(s, [
+      { cardId: a, variantId: v.variantId },
+      { cardId: b, variantId: v.variantId },
+    ]);
+    await drain(s);
+    const own = `NB3-${serial.copyId}-NM`;
+    const shared = `NB2-${b}-NM`;
+    const quantity = () => ebay.offerFor(shared)?.body.availableQuantity;
+    expect(ebay.offerFor(own)?.status).toBe("PUBLISHED");
+    await addedWithPrice(s.t, OWNER, [b], () =>
+      s.me.mutation(api.copyVersion.changeVersion, { copyId: serial.copyId as Id<"collectionCopies">, cardId: b }),
+    );
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(serial.copyId as Id<"collectionCopies">, { serialNumber: undefined });
+      for (const row of await ctx.db.query("listingOutbox").collect()) await ctx.db.delete(row._id);
+    });
+    ebay.withdrawRefused = true;
+
+    await drain(s, { fullVariantIds: [v.variantId] });
+
+    expect(quantity()).toBe(1);
+    expect((await outbox(s)).map((r) => r.cardId).sort()).toEqual([a, b].sort());
+
+    // Still refused: the next run loads the old card's listing and holds again.
+    await drain(s);
+    expect(quantity()).toBe(1);
+    expect(ebay.offerFor(own)?.status).toBe("PUBLISHED");
+
+    ebay.withdrawRefused = false;
+    await drain(s);
+    expect(ebay.offerFor(own)?.status).toBe("UNPUBLISHED");
+    expect(quantity()).toBe(2);
+    expect(await outbox(s)).toEqual([]);
+  });
+
+  test("flags are written 100 links a call", async () => {
+    const calls: Array<{ set: Array<{ linkId: string }>; clear: string[] }> = [];
+    const ctx = {
+      runMutation: async (_ref: unknown, args: { set: Array<{ linkId: string }>; clear: string[] }) => {
+        calls.push(args);
+        return null;
+      },
+    } as unknown as DrainCtx;
+    const set = Array.from({ length: 250 }, (_, i) => ({ linkId: `s${i}`, kind: "up" as const }));
+    const clear = Array.from({ length: 120 }, (_, i) => `c${i}`);
+
+    await recordStuck(ctx, OWNER, set, clear);
+
+    expect(calls.map((c) => [c.set.length, c.clear.length])).toEqual([
+      [100, 100],
+      [100, 20],
+      [50, 0],
+    ]);
+    expect(calls.flatMap((c) => c.set)).toEqual(set);
+    expect(calls.flatMap((c) => c.clear)).toEqual(clear);
+
+    calls.length = 0;
+    await recordStuck(ctx, OWNER, []);
+    expect(calls).toEqual([]);
   });
 });

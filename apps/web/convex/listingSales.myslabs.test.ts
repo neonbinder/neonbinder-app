@@ -425,6 +425,28 @@ describe("MySlabs sale: paid", () => {
     expect(row?.stuck).toBeUndefined();
   });
 
+  test("NEO-982: after I fixed it, a late paid sale on that slab still routes: sold, and the copy drops once", async () => {
+    const s = own(await setup());
+    const { cardId, slabId } = await liveRaw(s);
+    await addRaw(s, cardId, "Near Mint");
+    await clearOutbox(s);
+    const link = (await linkRow(s, cardId, "R-A"))!;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(link._id, { stuck: { kind: "up", at: 1 } });
+    });
+    expect(await s.me.mutation(api.stuckListings.markFixed, { platform: "myslabs", linkId: link._id })).toEqual({ ok: true });
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "ended", slabId: String(slabId) });
+    myslabs.paid(slabId, Date.now() + 1000);
+
+    await check(s, slabId);
+    await check(s, slabId);
+    await poll(s);
+
+    expect(await totalQty(s, cardId)).toBe(1);
+    expect(await sales(s)).toHaveLength(1);
+    expect(await linkRow(s, cardId, "R-A")).toMatchObject({ status: "sold", previousSlabIds: [String(slabId)] });
+  });
+
   test("twice delivered (the check twice, then the poll): the copy is lowered exactly once", async () => {
     const s = own(await setup());
     const { cardId, slabId } = await liveRaw(s);

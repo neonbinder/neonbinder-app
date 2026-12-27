@@ -15,7 +15,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
-import { MYSLABS_CARD_REJECTED, MYSLABS_STEP_SAYS } from "./listingDrainMyslabs";
+import { MYSLABS_CARD_REJECTED, MYSLABS_STEP_SAYS, recordStuck } from "./listingDrainMyslabs";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { myslabsSkuOwnerPart } from "./lib/myslabsListing";
 import { addedWithPrice } from "../lib/testing/common-prices";
@@ -2949,5 +2949,136 @@ describe("MySlabs drain: flagging a slab that may sell twice (NEO-982)", () => {
 
     expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
     expect((await link()).stuck).toBeUndefined();
+  });
+});
+
+describe("MySlabs drain: a moved copy, the photos a slab shows, and the flag writes (NEO-982)", () => {
+  const sent = () => myslabs.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`);
+
+  test("case 6: a copy moved to another variant, the take-down refused: the new card posts, the old slab is flagged", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const old = (await linkFor(s, card, "R-A"))!.slabId as string;
+    const to = await s.t.run(async (ctx) => {
+      const variantId = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Parallel",
+        parentId: v.setId,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        lastUpdated: NOW,
+      } as never);
+      const toCard = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: variantId,
+        cardNumber: "1",
+        cardName: "Player 1",
+        listingTitle: "2021 Topps #1 Gold",
+        features: { season: "2021" },
+        sportId: v.sportId,
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: NOW,
+      } as never);
+      return { variantId, card: toCard };
+    });
+    await addedWithPrice(s.t, OWNER, [to.card], () =>
+      s.me.mutation(api.copyVersion.changeVersion, { copyId: copy.copyId as Id<"collectionCopies">, cardId: to.card }),
+    );
+    myslabs.calls = [];
+    myslabs.fail("DELETE /slabs/{id}", 400);
+
+    await queue(s, [
+      { cardId: card, variantId: v.variantId },
+      { cardId: to.card, variantId: to.variantId },
+    ]);
+    await drain(s);
+
+    expect(sent()).toContain(`DELETE /slabs/${old}`);
+    expect(await linkFor(s, to.card, "R-A")).toMatchObject({ status: "live" });
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live", slabId: old, stuck: { kind: "up" } });
+  });
+
+  test("case 5: the photos alone name the slab: a restored copy at a new price and title still waits for it", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    const sync = async () => {
+      await queue(s, [{ cardId: card, variantId: v.variantId }]);
+      await drain(s);
+    };
+    const details = { homeId: s.box, condition: "Near Mint", minPriceCents: 2500, serialNumber: "1/50" };
+    const x = await addWithPhoto(s, card, details);
+    await sync();
+    const first = (await links(s))[0];
+    expect(first.photoTokens).toEqual([x.token]);
+
+    // Retaken: the slab is PUT, and the link records the new photo.
+    const retaken = nextToken();
+    await s.t.run(async (ctx) => {
+      for (const p of await ctx.db.query("collectionCopyPhotos").collect()) await ctx.db.patch(p._id, { token: retaken });
+    });
+    myslabs.calls = [];
+    await sync();
+    expect(sent()).toEqual([`PUT /slabs/${first.slabId}`]);
+    expect((await links(s))[0].photoTokens).toEqual([retaken]);
+
+    const { removed } = await s.me.mutation(api.collection.removeCopy, {
+      copyId: x.copyId as Id<"collectionCopies">,
+      takeDown: ["myslabs"],
+    });
+    const back = await addedWithPrice(s.t, OWNER, [card], () =>
+      s.me.mutation(api.collection.restoreCopy, {
+        cardId: removed.cardId,
+        details: { ...removed.details, minPriceCents: 3100 },
+        photoIds: removed.photoIds,
+        takeDown: ["myslabs"],
+      }),
+    );
+    expect(back.copyId).not.toBe(x.copyId);
+    // The price is not part of the content fingerprint, so the title moves too:
+    // only the recorded photo token now ties the post to the old slab.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { listingTitle: "2021 Topps #1 retitled" } as never);
+    });
+    myslabs.calls = [];
+    myslabs.fail("DELETE /slabs/{id}", 400);
+
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${first.slabId}`]);
+
+    myslabs.calls = [];
+    await sync();
+
+    expect(sent()).toEqual([`DELETE /slabs/${first.slabId}`, "POST /slabs"]);
+  });
+
+  test("flags are written 100 links a call", async () => {
+    const sizes: number[][] = [];
+    const ctx = {
+      runMutation: async (_ref: unknown, args: { set: unknown[]; clear: unknown[] }) => {
+        sizes.push([args.set.length, args.clear.length]);
+        return null;
+      },
+    } as unknown as DrainCtx;
+
+    await recordStuck(
+      ctx,
+      OWNER,
+      Array.from({ length: 101 }, (_, i) => ({ linkId: `s${i}`, kind: "up" as const })),
+      Array.from({ length: 205 }, (_, i) => `c${i}`),
+    );
+
+    expect(sizes).toEqual([
+      [100, 100],
+      [1, 100],
+      [0, 5],
+    ]);
   });
 });

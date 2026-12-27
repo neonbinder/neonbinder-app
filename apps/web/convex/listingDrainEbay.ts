@@ -1073,9 +1073,16 @@ function stuckReasonOf(errors: readonly EbayErrorDetail[] | undefined): { reason
   return reason === null ? {} : { reason };
 }
 
-async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
-  if (set.length === 0 && clear.length === 0) return;
-  await ctx.runMutation(internal.stuckListings.record, { ownerId, platform: "ebay", set, clear });
+/** NEO-982: writes and takes off `stuck`, 100 links a call. */
+export async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
+  for (let i = 0; i < Math.max(set.length, clear.length); i += 100) {
+    await ctx.runMutation(internal.stuckListings.record, {
+      ownerId,
+      platform: "ebay",
+      set: set.slice(i, i + 100),
+      clear: clear.slice(i, i + 100),
+    });
+  }
 }
 
 /**
@@ -1656,6 +1663,18 @@ async function syncEbayVariant(
     stuckSets.push({ linkId: link.linkId, kind: "over", quantity, ...stuckReasonOf(errors) });
     stillUpProblems.set(link.sku, [...(stillUpProblems.get(link.sku) ?? []), problem]);
   };
+  /** Whether a link is a live listing offering more than the count NB is sending. */
+  const offersMore = (link: LinkOut | null, quantity: number): link is LinkOut =>
+    link?.status === "live" && link.pushed !== null && link.pushed.quantity > quantity;
+  /** NEO-982: a whole bulk call refused leaves every listing NB was lowering with it offering too many. */
+  const flagRefusedCall = (r: EbayResult<unknown>, sent: ReadonlyArray<{ link: LinkOut | null; quantity: number }>): void => {
+    if (r.ok || !isStandingRefusal(refusedStatusOf(r.failure))) return;
+    for (const { link, quantity } of sent) {
+      if (offersMore(link, quantity)) {
+        stuckSets.push({ linkId: link.linkId, kind: "over", quantity, ...stuckReasonOf(r.failure.errors) });
+      }
+    }
+  };
   const flushLinks = async () => {
     await recordStuck(ctx, ownerId, stuckSets.splice(0));
     for (let i = 0; i < linkWrites.length; i += 100) {
@@ -1684,9 +1703,7 @@ async function syncEbayVariant(
     };
     problems.push(problem);
     const { link, target } = plan;
-    if (link?.status === "live" && link.pushed !== null && link.pushed.quantity > target.quantity && isStandingRefusal(refusedStatus)) {
-      flagOver(problem, link, target.quantity, errors);
-    }
+    if (offersMore(link, target.quantity) && isStandingRefusal(refusedStatus)) flagOver(problem, link, target.quantity, errors);
   };
   const stopOn = async (r: EbayResult<unknown>): Promise<VariantResult | null> => {
     if (r.ok) return null;
@@ -1847,6 +1864,8 @@ async function syncEbayVariant(
     const r = await takeDownFirst(link);
     if ("end" in r) return r.end;
     if (!r.stillUp) continue;
+    // Its card is read again too, as for a held publish: without it the next run would raise in full.
+    stuckCards.add(link.cardId);
     for (const plan of raising.filter((p) => offersSameCopy(link, p))) {
       offeredElsewhere.set(plan, (offeredElsewhere.get(plan) ?? 0) + (link.pushed?.quantity ?? 0));
     }
@@ -1996,6 +2015,7 @@ async function syncEbayVariant(
     }
     const chunk = itemPlans.slice(i, i + EBAY_BULK_LIMIT);
     const r = await bulkCreateOrReplaceInventoryItems(ctx, session, chunk.map(inventoryItemBody));
+    flagRefusedCall(r, chunk.map((p) => ({ link: p.link, quantity: p.target.quantity })));
     const stop = await stopOn(r);
     if (stop) return stop;
     if (!r.ok) continue;
@@ -2185,6 +2205,7 @@ async function syncEbayVariant(
         price: { value: centsToEbayValue(p.target.priceCents as number), currency: "USD" as const },
       })),
     );
+    flagRefusedCall(r, chunk.map((p) => ({ link: p.link, quantity: p.target.quantity })));
     const stop = await stopOn(r);
     if (stop) return stop;
     if (!r.ok) continue;
@@ -2219,12 +2240,7 @@ async function syncEbayVariant(
         price: { value: centsToEbayValue(pushed.priceCents), currency: "USD" as const },
       })),
     );
-    // NEO-982: the whole call refused leaves every one of them offering too many.
-    if (!r.ok && isStandingRefusal(refusedStatusOf(r.failure))) {
-      for (const { t, link } of chunk) {
-        stuckSets.push({ linkId: link.linkId, kind: "over", quantity: t.quantity, ...stuckReasonOf(r.failure.errors) });
-      }
-    }
+    flagRefusedCall(r, chunk.map(({ t, link }) => ({ link, quantity: t.quantity })));
     const stop = await stopOn(r);
     if (stop) return stop;
     if (!r.ok) continue;

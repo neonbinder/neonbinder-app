@@ -68,11 +68,16 @@ function urlOf({ platform, row }: StuckRow, ebayWebBase: string): string {
   return row.slabId !== undefined ? `${MYSLABS_WEB}/slab/view/${encodeURIComponent(row.slabId)}/` : MYSLABS_WEB;
 }
 
-/** Stuck rows as the screens read them, oldest first refusal first. */
-async function stuckListingsOf(ctx: QueryCtx, rows: StuckRow[]): Promise<StuckListing[]> {
-  const sorted = [...rows].sort(
+/** Oldest first refusal first. */
+function oldestFirst(rows: StuckRow[]): StuckRow[] {
+  return [...rows].sort(
     (a, b) => (a.row.stuck?.at ?? 0) - (b.row.stuck?.at ?? 0) || a.row._creationTime - b.row._creationTime,
   );
+}
+
+/** Stuck rows as the screens read them, oldest first refusal first. Reads each row's card. */
+async function stuckListingsOf(ctx: QueryCtx, rows: StuckRow[]): Promise<StuckListing[]> {
+  const sorted = oldestFirst(rows);
   const ebayWebBase = sorted.some((r) => r.platform === "ebay")
     ? (ebayConfig()?.webBase ?? EBAY_WEB_FALLBACK)
     : EBAY_WEB_FALLBACK;
@@ -129,8 +134,9 @@ export const mine = query({
       ...ebay.map((row): StuckRow => ({ platform: "ebay", row })),
       ...myslabs.map((row): StuckRow => ({ platform: "myslabs", row })),
     ];
-    const items = await stuckListingsOf(ctx, rows);
-    return { items: items.slice(0, STUCK_LISTINGS_SHOWN), more: items.length > STUCK_LISTINGS_SHOWN };
+    // Cut before the cards are read: only the shown rows cost a read.
+    const items = await stuckListingsOf(ctx, oldestFirst(rows).slice(0, STUCK_LISTINGS_SHOWN));
+    return { items, more: rows.length > STUCK_LISTINGS_SHOWN };
   },
 });
 

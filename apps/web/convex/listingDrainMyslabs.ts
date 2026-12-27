@@ -694,9 +694,16 @@ function stuckReasonOf(failure: MyslabsFailure): { reason?: string } {
   return reason === null ? {} : { reason };
 }
 
-async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
-  if (set.length === 0 && clear.length === 0) return;
-  await ctx.runMutation(internal.stuckListings.record, { ownerId, platform: "myslabs", set, clear });
+/** NEO-982: writes and takes off `stuck`, 100 links a call. */
+export async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
+  for (let i = 0; i < Math.max(set.length, clear.length); i += 100) {
+    await ctx.runMutation(internal.stuckListings.record, {
+      ownerId,
+      platform: "myslabs",
+      set: set.slice(i, i + 100),
+      clear: clear.slice(i, i + 100),
+    });
+  }
 }
 
 /**

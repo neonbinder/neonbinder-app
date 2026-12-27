@@ -2,7 +2,7 @@
  * Dropping some of one card's problems from a variant's sync record and
  * recounting it. One home for NEO-774's `mayBeListed` hold (`lib/myslabsHold`)
  * and NEO-982's "I fixed it" (`stuckListings.markFixed`), so the two cannot
- * count differently.
+ * count differently. Also NEO-982's read without the `stillUp` lines.
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -32,4 +32,17 @@ export async function dropCardProblems(
       : {}),
     lastUpdated: now,
   });
+}
+
+/**
+ * NEO-982 — a record's problems without the `stillUp` lines, and its total less
+ * them: each of those listings is shown as a stuck listing of its own
+ * (`stuckListings.mine`), so the dashboard does not list it here too.
+ */
+export function withoutStillUp(
+  problems: readonly SyncProblemRow[],
+  total: number,
+): { problems: SyncProblemRow[]; total: number } {
+  const kept = problems.filter((p) => p.stillUp !== true);
+  return { problems: kept, total: Math.max(0, total - (problems.length - kept.length)) };
 }

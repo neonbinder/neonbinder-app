@@ -35,6 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
+import { withoutStillUp } from "./lib/syncProblemDrop";
 import {
   QUEUE_SET_LINE_FROM,
   isReportableSyncReason,
@@ -1408,6 +1409,8 @@ async function setProblemsOf(
   ownerId: string,
   variantId: Id<"selectorOptions">,
   platform: ListingPlatform,
+  /** NEO-982: leave out the `stillUp` lines (`withoutStillUp`). */
+  omitStillUp = false,
 ): Promise<{ problems: SyncProblem[]; problemsTotal: number }> {
   const record = await recordOf(ctx, ownerId, variantId, platform);
   if (!record) return { problems: [], problemsTotal: 0 };
@@ -1415,7 +1418,9 @@ async function setProblemsOf(
   const budget = { left: MAX_STORED_PROBLEMS };
   const problems: SyncProblem[] = [];
   // NEO-803: a MySlabs `noPrice` stored by an older run is not listed, nor counted.
-  const live = liveHoldsOf(platform, record.problems, record.problemsTotal ?? record.problems.length);
+  const total = record.problemsTotal ?? record.problems.length;
+  const kept = omitStillUp ? withoutStillUp(record.problems, total) : { problems: record.problems, total };
+  const live = liveHoldsOf(platform, kept.problems, kept.total);
   // NEO-973: one per held-back card, as the set row and `dashboard.syncAlerts` count them. On the
   // stored problems: `publicProblem` leaves a card deleted from the catalog with no id to tell it by.
   const once = oncePerCard(live.problems, live.total);
@@ -1439,13 +1444,17 @@ export const syncStatus = query({
   },
 });
 
-/** One of the caller's sets, every held-back card (read when its row is expanded). */
+/**
+ * One of the caller's sets, every held-back card (read when its row is expanded).
+ * `omitStillUp` (NEO-982): the dashboard shows those listings on their own, as
+ * `dashboard.syncAlerts` counts them. Inventory's Sync status keeps them.
+ */
 export const syncSetProblems = query({
-  args: { variantId: v.id("selectorOptions"), platform: listingPlatformValidator },
+  args: { variantId: v.id("selectorOptions"), platform: listingPlatformValidator, omitStillUp: v.optional(v.boolean()) },
   returns: setProblemsValidator,
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    return await setProblemsOf(ctx, ownerId, args.variantId, args.platform);
+    return await setProblemsOf(ctx, ownerId, args.variantId, args.platform, args.omitStillUp);
   },
 });
 

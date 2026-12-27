@@ -10,6 +10,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { buildMyslabsSku, myslabsSkuOwnerPart } from "./lib/myslabsListing";
 import schema from "./schema";
+import { mine } from "./stuckListings";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -178,6 +179,40 @@ describe("mine and forCard", () => {
     expect(out.more).toBe(true);
     expect(out.items).toHaveLength(20);
     expect(out.items.slice(0, 4).map((i) => i.platform)).toEqual(["ebay", "myslabs", "ebay", "myslabs"]);
+  });
+
+  test("only the twenty shown cost a card read", async () => {
+    const s = await setup();
+    for (let i = 0; i < 25; i++) {
+      const cardId = await s.t.run(async (ctx) => {
+        const { _id, _creationTime, ...card } = (await ctx.db.get(s.cardId))!;
+        return await ctx.db.insert("cardChecklist", card);
+      });
+      await ebayLink({ ...s, cardId }, { stuck: { kind: "up", at: 100 + i } });
+    }
+    const read: string[] = [];
+    const handler = (mine as unknown as { _handler: (ctx: unknown, args: object) => Promise<{ items: unknown[]; more: boolean }> })
+      ._handler;
+
+    const out = await s.me.run(async (ctx) => {
+      const db = new Proxy(ctx.db, {
+        get(target, prop) {
+          if (prop === "get") {
+            return async (id: Id<"cardChecklist">) => {
+              read.push(id);
+              return await target.get(id);
+            };
+          }
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return await handler({ ...ctx, db }, {});
+    });
+
+    expect(out).toMatchObject({ more: true });
+    expect(out.items).toHaveLength(20);
+    expect(read).toHaveLength(20);
   });
 
   test("a card gone from the catalog stays listed, with no card and no title", async () => {
