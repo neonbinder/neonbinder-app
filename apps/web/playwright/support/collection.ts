@@ -141,6 +141,22 @@ export function intakeDropzone(page: Page): Locator {
   return page.getByLabel("Drag your card photos here, or browse your files");
 }
 
+/** What Add cards says when the server starts no run for the photos dropped (`startRefusal` in the app). */
+const RUN_REFUSED = /^(You've started a lot of runs just now|You've got too many runs going|Couldn't start a run)\b/;
+
+/**
+ * The photos dropped on Add cards are up: "Sent 4 photos.". A run the server refused to
+ * start (an account that started too many in the last while, most often) holds the photos
+ * and never says it, so that fails at once, by the page's own words, not at `timeout`.
+ */
+export async function expectPhotosSent(page: Page, photos: number, { timeout }: { timeout?: number } = {}): Promise<void> {
+  const sent = page.getByRole("status").filter({ hasText: `Sent ${photos} ${photos === 1 ? "photo" : "photos"}.` });
+  const refused = page.getByRole("status").filter({ hasText: RUN_REFUSED });
+  await expect(sent.or(refused)).toBeVisible({ timeout });
+  if (await refused.isVisible()) throw new Error(`Add cards started no run: "${(await refused.innerText()).trim()}"`);
+  await expect(sent).toBeVisible();
+}
+
 /**
  * On Add cards (NEO-452): pick a set's variant as the run's set through the
  * "Set: ..." button and its cascade; the panel folds back into the button

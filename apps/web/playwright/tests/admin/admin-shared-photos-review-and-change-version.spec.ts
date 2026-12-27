@@ -1,5 +1,6 @@
 // NEO-976 (R1): an admin reviews the photos collectors shared as stock photos, on Collector
-// Requests' Shared photos: one photo at a time, with Undo for a reject, and several at once.
+// Requests' Shared photos: one photo at a time, several at once, or a whole checklist, with
+// Undo for a reject.
 // When the collector then files the copy under another version, its photo comes off the old
 // card and waits for the admin on the new one.
 //
@@ -8,12 +9,16 @@
 //      already ("Live now") and reviewing one only confirms it or takes it down.
 //   #3 (Base and Gold, less sure): Likely Base, so its photos are "Waiting", shown nowhere.
 // #1's front is approved; #1's back is rejected and put back by Undo; #3's two are rejected
-// together; the three left are approved together. #2's copy is then moved to Gold: its approved
-// photo leaves Base's Stock Photos, waits on Gold, and "Approve all" puts it up there.
+// together. The collector then adds a front to #3 by hand, on a side with no stock photo: it
+// waits, and is on no card. Turning sharing off takes it out of the review and leaves the live
+// ones, which are approved together. #2's copy is then moved to Gold: its approved photo leaves
+// Base's Stock Photos and waits on Gold, where "Reject all" and its Undo leave it waiting, and
+// "Approve all" puts it up.
 //
 // Not here: the question that starts sharing and the "Not reviewed yet" mark
 // (collection/add-cards-asks-once-to-share-photos-as-stock-photos), so sharing is turned on in
-// Settings; "Reject all" and its confirm (ScanPhotoQueue.test.tsx).
+// Settings. It is turned on a second time for the move: only a sharing collector's moved copy
+// is offered on its new card.
 //
 // NO MODEL IS CALLED for the card check: its answers are recorded (support/wide-pick.ts).
 //
@@ -25,8 +30,10 @@
 //
 // R5: the upload and the reads are the placeholder pipeline's exception (PIPELINE); a stock
 // photo turning up is a background render (STOCK_PHOTO_LANDS); every action runs at 7 s.
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { changeVersionButton, changeVersionDialog, removeLine, shelfCard, versionDrawer, type VersionCard } from "../../support/change-version";
-import { intakeDropzone } from "../../support/collection";
+import { expectPhotosSent, intakeDropzone } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 import { openStockPhotos, setSharing, STOCK_PHOTO_LANDS, stockPhotosPage } from "../../support/stock-photos";
@@ -36,9 +43,11 @@ import { addPlayerCard, drillSetPanelToSet, intakeLanes, pickUseButton, recordSc
 const PIPELINE = 480_000;
 const LINE = "Raw, Excellent";
 const GOLD = "Gold";
+/** The photo added by hand: a real scan, since a stock photo needs 500 px on its long side (`photoFile` has 70). */
+const HAND_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "07-bowe-again-front.jpg");
 
 test(
-  "Admin reviews shared card photos: approve, reject and Undo one, decide several at once, and Change version sends a photo to wait on the new card (NEO-976)",
+  "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, and Change version sends a photo to wait on the new card (NEO-976)",
   { tag: ["@admin"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -85,6 +94,9 @@ test(
       reject: review.getByRole("button", { name: `Reject ${side} of ${label(card)}`, exact: true }),
     });
     const boxes = review.getByRole("checkbox", { name: /^Select (front|back) of / });
+    const selected = review.getByRole("group", { name: "Selected photos", exact: true });
+    const selectAll = selected.getByRole("checkbox", { name: "Select all shown", exact: true });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
 
     try {
       // --- A set of our own: #1 on Base, #2 and #3 on Base and Gold ---------------------------------
@@ -120,7 +132,7 @@ test(
       await drillSetPanelToSet(page, where);
       await pickUseButton(page, setTitle).click();
       await intakeDropzone(page).setInputFiles(photos);
-      await expect(said("Sent 6 photos.")).toBeVisible({ timeout: PIPELINE });
+      await expectPhotosSent(page, 6, { timeout: PIPELINE });
       await expect(page).toHaveURL(/[?&]run=/);
       runUrl = page.url();
       await expect(runLine).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
@@ -192,15 +204,19 @@ test(
       await photo("back", abe).reject.click();
       await expect(said("Rejected 1 photo.")).toBeVisible();
       await expect(photo("back", abe).box).toHaveCount(0);
+      // By keyboard: focus is on "Select all shown", and Undo is a few steps back, ahead of the
+      // photos (past Reject all, Approve all and Dismiss message). On it, the notice stays up.
+      await expect(selectAll).toBeFocused();
+      for (let back = 0; back < 4; back++) await page.keyboard.press("Shift+Tab");
+      await expect(undo).toBeFocused();
       await expectAccessible(page, { label: "Collector Requests, Shared photos: a photo rejected, Undo offered" });
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await undo.press("Enter");
       await expect(said("Put back 1 photo.")).toBeVisible();
       await expect(photo("back", abe).box).toBeVisible();
       await expect(photo("back", abe).box).toHaveAccessibleDescription("Live now");
       await expect(boxes).toHaveCount(5);
 
       // --- Two rejected together ----------------------------------------------------------------------------
-      const selected = review.getByRole("group", { name: "Selected photos", exact: true });
       await expect(selected.getByRole("button", { name: "Reject selected", exact: true })).toBeDisabled();
       await photo("front", cal).box.check();
       await photo("back", cal).box.check();
@@ -210,8 +226,38 @@ test(
       await expect(boxes).toHaveCount(3);
       await expect(photo("front", cal).box).toHaveCount(0);
 
+      // --- The collector adds a front to #3 by hand: it waits, and is on no card ---------------------------------
+      await page.goto("/collection");
+      await shelfCard(page, shelved(cal)).click({ timeout: LAUNCH_GATE });
+      const calDrawer = versionDrawer(page, shelved(cal));
+      await calDrawer.getByRole("button", { name: `Edit ${label(cal)}, ${LINE}`, exact: true }).click();
+      const calPhotos = calDrawer.getByRole("form", { name: `Edit ${LINE}`, exact: true }).getByRole("region", { name: /^Photos of / });
+      await calPhotos.getByLabel("Front photo file", { exact: true }).setInputFiles(HAND_PHOTO);
+      await expect(calPhotos.getByRole("status")).toHaveText("Front photo saved.");
+      await page.goto(`/admin/card-requests?kind=photos&open=${baseId}`);
+      await expect(review.getByRole("heading", { level: 3, name: baseName, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(photo("front", cal).box).toBeVisible({ timeout: STOCK_PHOTO_LANDS });
+      await expect(photo("front", cal).box).toHaveAccessibleDescription("Waiting");
+      await expect(boxes).toHaveCount(4);
+      await page.goto(`/catalog/reference-scans?checklist=${baseId}`);
+      await expect(stock.using(2)).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(stock.fronts).toHaveCount(2);
+      await expect(stock.front(label(cal))).toHaveCount(0);
+
+      // --- Sharing turned off: the waiting one leaves the review, the live ones stay -------------------------------
+      await setSharing(page, false);
+      sharing = false;
+      await page.goto("/admin/card-requests?kind=photos");
+      await expect(ours).toContainText("3 live, 0 waiting", { timeout: LAUNCH_GATE });
+      await ours.click();
+      await expect(boxes).toHaveCount(3);
+      await expect(photo("front", cal).box).toHaveCount(0);
+      for (const box of [photo("back", abe).box, photo("front", ben).box, photo("back", ben).box]) {
+        await expect(box).toHaveAccessibleDescription("Live now");
+      }
+
       // --- Everything left approved together ------------------------------------------------------------------
-      await selected.getByRole("checkbox", { name: "Select all shown", exact: true }).check();
+      await selectAll.check();
       await selected.getByRole("button", { name: "Approve selected (3)", exact: true }).click();
       await expect(said("Approved 3 photos.")).toBeVisible();
       await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
@@ -228,7 +274,9 @@ test(
       for (const card of [abe, ben]) await expect(stock.front(label(card)).getByText("Reviewed", { exact: true })).toBeVisible();
       await expect(stock.fronts).toHaveCount(2);
 
-      // --- The collector files #2 under Gold ------------------------------------------------------------------
+      // --- The collector shares again, and files #2 under Gold --------------------------------------------------
+      sharing = true;
+      await setSharing(page, true);
       await page.goto("/collection");
       await shelfCard(page, shelved(ben)).click({ timeout: LAUNCH_GATE });
       await changeVersionButton(versionDrawer(page, shelved(ben)), label(ben), LINE).click();
@@ -255,6 +303,28 @@ test(
       }
       await expect(boxes).toHaveCount(2);
       await expectAccessible(page, { within: review, label: "Collector Requests, Shared photos: a moved copy's photos waiting" });
+
+      // --- The whole checklist rejected, after a confirm, and put back --------------------------------------------------
+      await review.getByRole("button", { name: "Reject all", exact: true }).click();
+      const confirm = page.getByRole("dialog", { name: "Reject every photo in this checklist?", exact: true });
+      await expect(confirm).toContainText("Live photos come down and waiting ones never go up.");
+      await expect(confirm).toContainText(goldName);
+      // Focus opens on Cancel, so an Enter rejects nothing.
+      await expect(confirm.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+      await expectAccessible(page, { within: confirm, label: "Collector Requests, Shared photos: the Reject all confirm" });
+      await confirm.getByRole("button", { name: "Yes, reject all", exact: true }).click();
+      await expect(said("Rejected 2 photos.")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+      await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
+      await expect(boxes).toHaveCount(0);
+      await undo.click();
+      await expect(said("Put back 2 photos.")).toBeVisible();
+      await expect(boxes).toHaveCount(2);
+      for (const side of ["front", "back"] as const) {
+        await expect(photo(side, ben).box).toHaveAccessibleDescription("Waiting");
+      }
+
+      // --- Approved together: up on Gold --------------------------------------------------------------------------------
       await review.getByRole("button", { name: "Approve all", exact: true }).click();
       await expect(said("Approved 2 photos.")).toBeVisible();
       await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();

@@ -58,6 +58,12 @@ export function stockPhotosPage(page: Page) {
     using: (n: number): Locator =>
       page.getByRole("status").filter({ hasText: `NB is using ${n} ${n === 1 ? "stock photo" : "stock photos"} to match cards.` }),
     none: page.getByRole("status").filter({ hasText: "NB isn't matching with any stock photos from this checklist yet." }),
+    /** "Stopped Dec 26, 2026. NB isn't matching with any stock photos from this checklist." */
+    stopped: page
+      .getByRole("status")
+      .filter({ hasText: /^Stopped .+\. NB isn't matching with any stock photos from this checklist\.$/ }),
+    stop: page.getByRole("button", { name: "Stop matching with stock photos", exact: true }),
+    startAgain: page.getByRole("button", { name: "Start matching with stock photos again", exact: true }),
     fronts,
     /** The photo of one card ("#1 Abe Example"). */
     front: (card: string): Locator => fronts.filter({ has: page.getByText(card, { exact: true }) }),

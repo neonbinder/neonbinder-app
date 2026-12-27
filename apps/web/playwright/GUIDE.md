@@ -492,6 +492,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   the account back to never asked), `openStockPhotos` and `stockPhotosPage` for one
   checklist's Stock Photos, and `STOCK_PHOTO_LANDS`, the ceiling for a shared photo's
   background render (the same render and sign-off as `EDIT_LANDS`).
+- `support/collection.ts`: `expectPhotosSent(page, n, { timeout })` waits for Add cards'
+  "Sent n photos." and fails at once, with the page's words, when the server started no
+  run ("You've started a lot of runs just now..."). New intake specs use it.
 - `support/change-version.ts`: the card drawer's Change version dialog (NEO-946):
   `changeVersionDialog`, `changeVersionButton`, `versionDrawer`, `shelfCard`, and
   `makeTwoVersionSet` (a per-attempt set with one card in Base and in a parallel, since

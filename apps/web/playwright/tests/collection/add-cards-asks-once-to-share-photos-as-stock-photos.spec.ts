@@ -9,7 +9,9 @@
 //   #1 is saved BEFORE the answer: the yes offers it.
 //   #2 is saved after it: it is offered as its photos land, and the question stays away.
 // Both fronts turn up on the checklist's Stock Photos page as "Not reviewed yet", in use for
-// matching at once. Turning sharing off stands after a reload and leaves those photos up.
+// matching at once. An admin stops matching with them, which stands after a reload with the
+// photos still listed, and starts it again. Turning sharing off stands after a reload too, and
+// leaves those photos up.
 //
 // Not here: approving and rejecting them, and Change version
 // (admin/admin-shared-photos-review-and-change-version); "No thanks", Escape and a click
@@ -27,7 +29,7 @@
 // R5: the upload and the reads are the placeholder pipeline's exception (PIPELINE); a stock
 // photo turning up is a background render (STOCK_PHOTO_LANDS); every collector action runs at 7 s.
 import { removeLine, shelfCard, versionDrawer, type VersionCard } from "../../support/change-version";
-import { intakeDropzone } from "../../support/collection";
+import { expectPhotosSent, intakeDropzone } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { servedPhotoSize } from "../../support/photo-viewer";
 import { drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
@@ -88,7 +90,7 @@ test(
       await drillSetPanelToSet(page, where);
       await pickUseButton(page, setTitle).click();
       await intakeDropzone(page).setInputFiles(photos);
-      await expect(page.getByRole("status").filter({ hasText: "Sent 4 photos." })).toBeVisible({ timeout: PIPELINE });
+      await expectPhotosSent(page, 4, { timeout: PIPELINE });
       await expect(page).toHaveURL(/[?&]run=/);
       runUrl = page.url();
       await expect(runLine).toHaveText("Everything is read. 2 waiting for you, 0 saved.", { timeout: PIPELINE });
@@ -146,6 +148,22 @@ test(
       );
       expect(size.h, "a card's front, upright").toBeGreaterThan(size.w);
       await expectAccessible(page, { label: "Stock Photos: two shared scans, not reviewed yet" });
+
+      // --- Matching with them is stopped, kept across a reload, and started again --------------------------
+      await stock.stop.click();
+      await expect(stock.stopped).toBeVisible();
+      await expect(stock.startAgain).toBeVisible();
+      await page.reload();
+      await expect(stock.stopped).toBeVisible({ timeout: LAUNCH_GATE });
+      // The photos themselves stay on the page; only the matching stops.
+      await expect(stock.fronts).toHaveCount(2);
+      await expect(stock.using(2)).toHaveCount(0);
+      await expectAccessible(page, { label: "Stock Photos: matching stopped on a checklist with two" });
+      await stock.startAgain.click();
+      await expect(stock.using(2)).toBeVisible();
+      await expect(stock.stop).toBeVisible();
+      await expect(stock.stopped).toHaveCount(0);
+      for (const card of [abe, ben]) await expect(stock.front(label(card))).toHaveCount(1);
 
       // --- Settings: sharing is on, turned off, and off it stays --------------------------------------------
       await page.goto("/profile/settings");
