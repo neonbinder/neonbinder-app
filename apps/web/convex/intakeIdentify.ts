@@ -33,7 +33,7 @@ import { getCurrentUserId } from "./auth";
 import { takeIntakeChecks } from "./intakeCheckLimits";
 import { intakeCheckPool } from "./intakeCheckPool";
 import { isWideCheck, loadIntakeCheck, pairCheckOf } from "./intakeIdentifyReads";
-import { INTAKE_MAX_CANDIDATES, intakeRepeatChanges, intakeSavedPairOwns } from "./lib/intakeMatch";
+import { INTAKE_MAX_CANDIDATES } from "./lib/intakeMatch";
 import { resolveIntakeThresholds } from "./lib/intakeThresholds";
 import { parseSerial } from "./lib/intakeVerdict";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
@@ -143,63 +143,6 @@ async function clearCheckWork(
   });
 }
 
-// ───────────────────────────────────────────────────────────────────────────
-// Repeat flags
-//
-// A check writes one row at a time, so it flags repeats itself, in the same
-// transaction, and queues no sync of the whole run.
-// ───────────────────────────────────────────────────────────────────────────
-
-/**
- * Write the flags `rows` of `run` should carry. A "second copy" answer was
- * about the old repeat.
- */
-export async function writeRepeatFlags(ctx: MutationCtx, rows: ReadonlyArray<Row>, run: Run | null): Promise<void> {
-  const savedOwns = !!run && intakeSavedPairOwns(run);
-  for (const { row, repeatOfPairId, keepAnswer } of intakeRepeatChanges(rows, savedOwns)) {
-    await ctx.db.patch(row._id, { repeatOfPairId, ...(keepAnswer ? {} : { repeatIsSecondCopy: undefined }) });
-  }
-}
-
-/**
- * Flag the repeats of these cards, as the sync would: it reads only the rows
- * that name each one, and like the sync leaves out a row whose pair is gone.
- */
-export async function reflagCardRepeats(
-  ctx: MutationCtx,
-  runId: Id<"intakeRuns">,
-  cardIds: Iterable<Id<"cardChecklist"> | undefined>,
-): Promise<void> {
-  const run = await ctx.db.get(runId);
-  for (const cardId of new Set(cardIds)) {
-    if (!cardId) continue;
-    const rows = await ctx.db
-      .query("intakeMatches")
-      .withIndex("by_run_and_card", (q) => q.eq("runId", runId).eq("cardId", cardId))
-      .collect();
-    const paired: Row[] = [];
-    for (const row of rows) if (await ctx.db.get(row.pairId)) paired.push(row);
-    await writeRepeatFlags(ctx, paired, run);
-  }
-}
-
-/**
- * One row's card went from `before.cardId` to `cardId` (undefined: none). Call
- * after the write, with the row as it was.
- */
-export async function reflagRepeats(
-  ctx: MutationCtx,
-  before: Row,
-  cardId: Id<"cardChecklist"> | undefined,
-): Promise<void> {
-  if (before.cardId === cardId) return;
-  // With no card it repeats nothing.
-  if (!cardId && before.repeatOfPairId && (await ctx.db.get(before.pairId))) {
-    await ctx.db.patch(before._id, { repeatOfPairId: undefined, repeatIsSecondCopy: undefined });
-  }
-  await reflagCardRepeats(ctx, before.runId, [before.cardId, cardId]);
-}
-
 /** A check that will not finish. A wide pair becomes Check this. */
 async function stopCheck(ctx: MutationCtx, row: Row, wide: boolean, outcome: "failed" | "capped") {
   await ctx.db.patch(row._id, {
@@ -215,7 +158,6 @@ async function stopCheck(ctx: MutationCtx, row: Row, wide: boolean, outcome: "fa
         }
       : {}),
   });
-  if (wide && !row.byUser) await reflagRepeats(ctx, row, undefined);
 }
 
 /** Stop a pending check as failed, and say so once. */
@@ -331,7 +273,6 @@ export async function queueIntakeChecks(
 async function requeue(ctx: MutationCtx, run: Run, row: Row): Promise<IntakeCheckRequest> {
   const clears = row.versionBand !== undefined && !row.byUser;
   await ctx.db.patch(row._id, { ...WITHDRAWN, ...(clears ? noCard(row) : {}) });
-  if (clears) await reflagRepeats(ctx, row, undefined);
   const result = await queueIntakeChecks(ctx, run, [row.pairId]);
   if (result.queued) return "queued";
   if (result.settled) return "settled";
@@ -605,7 +546,7 @@ export const commitVerdict = internalMutation({
       ...legacy,
       candidates: card ? [card] : held.slice(0, INTAKE_MAX_CANDIDATES),
       variations: variations.map((c) => c._id),
-      // A different card asks the repeat question again and drops the price.
+      // A different card drops "Different Cards" and the price, both about the old one.
       ...(row.cardId !== card ? { repeatIsSecondCopy: undefined, minPriceCents: undefined } : {}),
     });
 
@@ -618,9 +559,6 @@ export const commitVerdict = internalMutation({
     };
     if (stored) await ctx.db.patch(stored._id, notes);
     else await ctx.db.insert("intakePairChecks", { matchId: row._id, ...notes });
-
-    // A second pair of one card is flagged a repeat before anything can save it.
-    await reflagRepeats(ctx, row, card);
 
     const scope = row.scope ?? run.scope;
     const pickLevel: IntakePickLevel =

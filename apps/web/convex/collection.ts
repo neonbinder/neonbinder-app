@@ -1649,6 +1649,10 @@ async function moveCounts(
  * NEO-975: `ownPriceStands` is photo intake's save only (`saveIntakeMatch`):
  * the copy's own price gets it into a box with no common price.
  *
+ * NEO-1073: `raises` folds the add into that line of the card, for photo
+ * intake's save of a card its run already saved. The caller has matched it
+ * (`foldsInto`, leaving out photos and pocket), so it keeps its own pocket.
+ *
  * NEO-464: every add files cards into a home (Main included: it is a binder),
  * so the line it lands on takes `filedAt`, whether the add folds or starts a
  * line (Jason, 2026-11-10: "adding cards to a binder in any way is filed").
@@ -1663,7 +1667,11 @@ export async function addOne(
   raw: DetailsArg,
   defaultCondition: Condition,
   gate: ListingGate = new ListingGate(ctx, ownerId),
-  { keepsOwnLine = false, ownPriceStands = false }: { keepsOwnLine?: boolean; ownPriceStands?: boolean } = {},
+  {
+    keepsOwnLine = false,
+    ownPriceStands = false,
+    raises,
+  }: { keepsOwnLine?: boolean; ownPriceStands?: boolean; raises?: Id<"collectionCopies"> } = {},
 ): Promise<{
   result: typeof addResultValidator.type;
   change: CountChange;
@@ -1681,7 +1689,7 @@ export async function addOne(
   const catalogId = ctx.db.normalizeId("cardChecklist", cardId);
   const ownLine =
     keepsOwnLine || (cleaned.grading === undefined && catalogId !== null && (await ctx.db.get(catalogId))?.printRun === 1);
-  if (cleaned.slot === undefined && keepsPockets(home)) {
+  if (cleaned.slot === undefined && raises === undefined && keepsPockets(home)) {
     cleaned.slot = ownLine
       ? await firstOpenPocket(ctx, ownerId, home._id)
       : await arrivingPocket(ctx, ownerId, home, lines, { ...cleaned, homeId: home._id });
@@ -1692,7 +1700,13 @@ export async function addOne(
   const added = sideOfContainer(home) === "collection" ? { addedAt: now } : { listedAt: now };
   // A box line folded into drops any `addedAt` an older rule left on it (never a pull).
   const foldAdded = sideOfContainer(home) === "collection" ? added : { ...added, addedAt: undefined };
-  const into = ownLine ? undefined : await foldTargetOf(ctx, lines, (row) => foldsInto(foldShape(row), next));
+  let into: CopyRow | undefined;
+  if (raises !== undefined) {
+    into = lines.find((row) => row._id === raises);
+    if (!into) refuse(COLLECTION_ERRORS.notFound, "That card isn't in your collection anymore.");
+  } else if (!ownLine) {
+    into = await foldTargetOf(ctx, lines, (row) => foldsInto(foldShape(row), next));
+  }
   if (into) {
     const quantity = into.quantity + next.quantity;
     if (quantity > MAX_COPY_QUANTITY) {

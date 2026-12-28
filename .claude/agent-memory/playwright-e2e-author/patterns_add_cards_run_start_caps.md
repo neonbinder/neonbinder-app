@@ -114,3 +114,10 @@ been idle for its limit.
 **A run opened with no set picked names itself by the full set title** (`variantTitle`,
 NEO-975), the same words the picker uses. It falls back to the bare variant name only when no
 title can be built, so a locator built from `pickIntakeSet`'s title holds after a reload.
+
+**Red plants (NEO-1073):** a spec that does not close its run on a red (add-cards-from-photos-real-scans) leaves
+an active batch per planted red; two of them and every later drop is refused ("You've got too many runs going").
+Plant it last, or re-seed after. Wait on a drop with `expectPhotosSent`, which fails at once on a refusal.
+
+**Focus after a drop of several cards:** pairs match in any order, the first tile drawn takes focus, and a card
+matched later can be drawn above it. Assert with `expectArrivalFocus([...counts])`, never `Count.first()`.

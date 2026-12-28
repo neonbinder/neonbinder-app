@@ -21,6 +21,9 @@ import { demoVariantId } from "../store";
  * collector already owns comes from the demo store (`hadOf`), so a scan of a
  * card already in the binder bumps that line.
  *
+ * NEO-1073 — the waiting scans of one card are one tile whose count is what was
+ * had plus its scans (`viewOf`), until "Different Cards" splits them.
+ *
  * Nothing saves on its own: a card saves only when the user confirms it,
  * enters a quantity, or saves the batch.
  */
@@ -104,8 +107,18 @@ export interface Item {
   qty: number;
   details: Partial<Details>;
   homeId: string;
-  /** Another item in this run that looks like the same physical card. */
-  rescanOf: string | null;
+  /** "Different Cards" was pressed: this scan joins no other's tile and raises no line. */
+  split: boolean;
+  /** The order it came to wait for you (or took its card): the first of a card leads its tile. */
+  answered: number | null;
+  /** A count typed and not yet saved (its price is still being filled in). */
+  typed: number | null;
+  /** The scans its tile showed when a count was first typed there: it takes no others. */
+  kept: string[] | null;
+  /** On a saved card: the price it saved at, and when. */
+  filed?: { priceCents: number | null; at: number };
+  /** On a waiting tile only (`viewOf`): the scans it shows, its own first. */
+  scans?: Item[];
   /** What was read off the scan, shown while matching. */
   read: { player: string | null; number: string | null };
   /** Set found from the photo when no set was picked. */
@@ -130,6 +143,19 @@ interface State {
   paused: boolean;
   setPinned: boolean;
   log: string[];
+  /** Counts up: the order scans were answered and cards saved. */
+  seq: number;
+}
+
+/** One waiting tile's save: the scans it showed and the numbers it showed them with. */
+export interface Save {
+  id: string;
+  scanIds: string[];
+  had: number;
+  qty: number;
+  priceCents: number | null;
+  /** The saved card whose line this one raises; null starts its own. */
+  raises: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -168,7 +194,6 @@ interface Beat {
   failed?: boolean;
   backLate?: number; // the back arrives this many ms later
   mispairWith?: Card;
-  rescanOf?: number; // marks a re-scan of a card already in this run
   completes?: number; // the late back for the waiting front at this script index
   rotation?: number;
   likelyBase?: boolean; // NEO-939: a wide pick only reads this one as likely Base
@@ -252,7 +277,7 @@ function beats(): Beat[] {
       pickedAs: null,
       reason: "Nothing in 2024 Topps Chrome comes close. It may be from another set.",
     },
-    { truth: ohtani, at: 13500, rescanOf: 0 },
+    { truth: ohtani, at: 13500 }, // the first card again
     { truth: base("7"), at: 14400, likelyBase: true },
     { truth: base("24"), at: 15300, likelyBase: true },
     { truth: base("20"), at: 16200 },
@@ -307,9 +332,11 @@ type Action =
   | { type: "tick"; now: number; elapsed: number; speed: number; script: Beat[]; setChosen: boolean; home: string; hadOf: HadOf }
   | { type: "more"; now: number; speed: number; home: string; hadOf: HadOf }
   | { type: "pause"; paused: boolean }
-  | { type: "confirm"; id: string }
-  | { type: "qty"; id: string; qty: number; hold?: boolean }
-  | { type: "saveAll"; band: "matched" | "likelyBase"; wide: boolean }
+  | { type: "save"; saves: Save[] }
+  | { type: "holdQty"; id: string; qty: number }
+  | { type: "keep"; id: string; scanIds: string[] }
+  | { type: "release"; id: string }
+  | { type: "split"; scanIds: string[] }
   | { type: "pick"; id: string; cardId: CardId; hadOf: HadOf }
   | { type: "suggestion"; id: string; accept: boolean; hadOf: HadOf }
   | { type: "rotate"; id: string; side: Side }
@@ -322,7 +349,6 @@ type Action =
   | { type: "retry"; id: string; now: number; speed: number; hadOf: HadOf }
   | { type: "details"; id: string; patch: Partial<Details> }
   | { type: "home"; id: string; homeId: string; hadOf: HadOf }
-  | { type: "rescan"; id: string; second: boolean }
   | { type: "pinSet" }
   | { type: "notInSet"; id: string };
 
@@ -361,9 +387,9 @@ function lineFor(cardId: CardId | null, homeId: string, hadOf: HadOf) {
   return { had, qty: had + 1 };
 }
 
-/** Re-count the line after the card or its home changed. */
+/** Re-count the line after the card or its home changed; a typed count goes. */
 function relined(item: Item, hadOf: HadOf): Item {
-  return { ...item, ...lineFor(item.match.cardId, item.homeId, hadOf) };
+  return { ...item, ...lineFor(item.match.cardId, item.homeId, hadOf), typed: null, kept: null };
 }
 
 function itemFromBeat(
@@ -400,7 +426,10 @@ function itemFromBeat(
     qty,
     details: beat.grading || beat.serial ? { grading: beat.grading ?? null, serial: beat.serial ?? "" } : {},
     homeId: home,
-    rescanOf: null,
+    split: false,
+    answered: null,
+    typed: null,
+    kept: null,
     read: beat.read ?? readOf(backCard ?? null),
     setGuess: setChosen ? null : card?.setId === SET_ID ? SET_LABEL : card ? "2000 Topps" : null,
     likelyBase: !!beat.likelyBase,
@@ -419,22 +448,121 @@ function advance(item: Item, now: number, speed: number, seed: number): Item {
   return next;
 }
 
+/** A scan that took another card: its split goes, and it joins the end of that card's line. */
+function moved(before: Item, after: Item, next: () => number): Item {
+  if (before.match.cardId === after.match.cardId) return after;
+  return { ...after, split: false, answered: before.answered === null ? null : next() };
+}
+
 /**
  * A waiting card that can't be saved as it stands: no card picked, a failed
- * read, an unanswered rescan, or a suggestion that says the pick is wrong.
+ * read, or a suggestion that says the pick is wrong.
  * Selecting one opens its drawer (Jason, 2026-10-28).
  */
 export function needsDrawer(item: Item): boolean {
-  return item.stage === "review" && (!item.match.cardId || item.front.failed || !!item.rescanOf || !!item.match.suggestion);
+  return item.stage === "review" && (!item.match.cardId || item.front.failed || !!item.match.suggestion);
 }
 
 export function bandOf(item: Item, wide = false): Band {
   if (item.match.byUser) return "matched";
   // NEO-379: the same thresholds the real matcher bands on.
   const band = intakeBandFor(item.match.cardId, item.match.confidence);
-  if (band === "matched" && (item.match.suggestion || item.rescanOf)) return "check";
+  if (band === "matched" && item.match.suggestion) return "check";
   if (wide && band === "matched" && item.likelyBase) return "likelyBase";
   return band;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tiles                                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A scan that may share a tile: it has a card, it read, and it is not one copy
+ * by nature (a serial number, or a raw 1/1).
+ */
+function joins(item: Item): boolean {
+  const cardId = item.match.cardId;
+  if (!cardId || item.front.failed || item.details.serial) return false;
+  return !!item.details.grading || getCard(cardId).printRun !== 1;
+}
+
+/**
+ * The waiting scans as tiles, each led by its earliest answered scan. An
+ * unsplit scan joins the first open tile of its card; a tile whose count has
+ * been typed keeps the scans it had and takes no more.
+ */
+function groupsOf(items: Item[]): Item[][] {
+  const waiting = items.filter((i) => i.stage === "review").sort((a, b) => (a.answered ?? 0) - (b.answered ?? 0));
+  const taken = new Set<string>();
+  const groups: Item[][] = [];
+  const take = (group: Item[]) => {
+    group.forEach((i) => taken.add(i.id));
+    groups.push(group);
+  };
+  for (const lead of waiting) {
+    if (!lead.kept || !joins(lead) || taken.has(lead.id)) continue;
+    const rest = waiting.filter(
+      (i) => i !== lead && lead.kept!.includes(i.id) && i.match.cardId === lead.match.cardId && joins(i) && !taken.has(i.id),
+    );
+    take([lead, ...rest]);
+  }
+  const open = new Map<CardId, Item[]>();
+  for (const item of waiting) {
+    if (taken.has(item.id)) continue;
+    const cardId = joins(item) ? item.match.cardId : null;
+    const first = cardId ? open.get(cardId) : undefined;
+    if (first && !item.split) {
+      first.push(item);
+      taken.add(item.id);
+      continue;
+    }
+    const group = [item];
+    take(group);
+    if (cardId && !first) open.set(cardId, group);
+  }
+  return groups;
+}
+
+/** Every scan of the tile holding `id`. */
+function tileIds(items: Item[], id: string): Set<string> {
+  const group = groupsOf(items).find((g) => g.some((i) => i.id === id));
+  return new Set(group ? group.map((i) => i.id) : [id]);
+}
+
+const SURETY: Record<Band, number> = { none: 0, check: 1, likelyBase: 2, matched: 3 };
+
+/** A tile: its lead, showing its least sure scan's match and the count of them all. */
+function tileOf(scans: Item[], hadOf: HadOf, wide: boolean): Item {
+  const [lead] = scans;
+  const [least] = [...scans].sort(
+    (a, b) => SURETY[bandOf(a, wide)] - SURETY[bandOf(b, wide)] || a.match.confidence - b.match.confidence,
+  );
+  const had = lead.match.cardId ? hadOf(lead.match.cardId, lead.homeId) : 0;
+  const priced = scans.find((i) => i.details.priceCents != null);
+  return {
+    ...lead,
+    match: least.match,
+    likelyBase: least.likelyBase,
+    had,
+    qty: lead.typed ?? had + scans.length,
+    details: priced ? { ...lead.details, priceCents: priced.details.priceCents } : lead.details,
+    scans,
+  };
+}
+
+/** The run as the screen draws it: the waiting scans as their tiles, every other card as it is. */
+export function viewOf(items: Item[], hadOf: HadOf, wide = false): Item[] {
+  const byLead = new Map(groupsOf(items).map((g) => [g[0].id, g]));
+  return items.flatMap((item) => {
+    if (item.stage !== "review") return [item];
+    const scans = byLead.get(item.id);
+    return scans ? [tileOf(scans, hadOf, wide)] : [];
+  });
+}
+
+/** Whether a bulk button for `band` takes this tile: every scan in it is in that band. */
+export function inBand(tile: Item, band: Band, wide: boolean): boolean {
+  return tile.stage === "review" && (tile.scans ?? [tile]).every((i) => bandOf(i, wide) === band);
 }
 
 function reducer(state: State, action: Action): State {
@@ -451,10 +579,6 @@ function reducer(state: State, action: Action): State {
       while (cursor < action.script.length && action.script[cursor].at <= action.elapsed) {
         const beat = action.script[cursor];
         const item = itemFromBeat(beat, cursor, action.now, action.speed, action.setChosen || state.setPinned, action.home, action.hadOf);
-        if (beat.rescanOf !== undefined) {
-          const first = items.find((i) => i.truth === beat.truth?.id && !i.rescanOf);
-          if (first) item.rescanOf = first.id;
-        }
         if (beat.backLate) {
           // The front lands alone and waits in the loose pile for its back.
           loose = [...loose, { id: `wait-${cursor}`, side: item.front, as: "front", read: readOf(beat.truth), truth: item.truth }];
@@ -472,8 +596,12 @@ function reducer(state: State, action: Action): State {
         items = [...items, item];
         cursor++;
       }
-      items = items.map((i, n) => advance(i, action.now, action.speed, n));
-      return { ...state, items, loose, cursor, log };
+      let seq = state.seq;
+      items = items.map((i, n) => {
+        const next = advance(i, action.now, action.speed, n);
+        return next.stage === "review" && next.answered === null ? { ...next, answered: ++seq } : next;
+      });
+      return { ...state, items, loose, cursor, log, seq };
     }
     case "more": {
       const start = state.items.length;
@@ -484,41 +612,61 @@ function reducer(state: State, action: Action): State {
     }
     case "pause":
       return { ...state, paused: action.paused };
-    case "confirm":
-      return patch(action.id, (i) =>
-        i.stage === "review" && i.match.cardId ? { ...i, stage: "saved", match: { ...i.match, byUser: true } } : i,
-      );
-    case "qty":
-      // Entering a quantity is a save (Jason, 2026-10-27), unless it is held
-      // while the card's price is filled in.
-      return patch(action.id, (i) =>
-        i.match.cardId && !action.hold ? { ...i, qty: Math.max(0, action.qty), stage: i.stage === "review" ? "saved" : i.stage } : { ...i, qty: Math.max(0, action.qty) },
-      );
-    case "saveAll":
+    case "save": {
+      let { items, seq } = state;
+      for (const save of action.saves) {
+        const lead = items.find((i) => i.id === save.id && i.stage === "review");
+        if (!lead) continue;
+        const raised = items.some((i) => i.id === save.raises && i.stage === "saved") ? save.raises : null;
+        const filed = { priceCents: save.priceCents, at: ++seq };
+        const gone = new Set(save.scanIds);
+        if (raised) gone.add(lead.id);
+        else gone.delete(lead.id);
+        items = items
+          .filter((i) => !gone.has(i.id))
+          .map((i) => {
+            if (i.id === raised) return { ...i, qty: save.qty, filed };
+            if (i.id !== lead.id) return i;
+            return { ...i, stage: "saved", had: save.had, qty: save.qty, filed, match: { ...i.match, byUser: true } };
+          });
+      }
+      return { ...state, items, seq };
+    }
+    case "holdQty":
+      return patch(action.id, (i) => ({ ...i, typed: Math.max(0, action.qty) }));
+    case "keep":
+      return patch(action.id, (i) => ({ ...i, kept: action.scanIds }));
+    case "release":
+      return patch(action.id, (i) => (i.typed === null ? { ...i, kept: null } : i));
+    case "split":
       return {
         ...state,
-        items: state.items.map((i) => (i.stage === "review" && bandOf(i, action.wide) === action.band ? { ...i, stage: "saved" } : i)),
+        items: state.items.map((i) => (action.scanIds.includes(i.id) ? { ...i, split: true, typed: null, kept: null } : i)),
       };
-    case "pick":
-      return patch(action.id, (i) =>
-        relined(
-          { ...i, match: { ...i.match, cardId: action.cardId, confidence: 100, byUser: true, suggestion: null, reason: null } },
-          action.hadOf,
-        ),
-      );
-    case "suggestion":
-      return patch(action.id, (i) =>
-        relined(
-          {
-            ...i,
-            match:
-              action.accept && i.match.suggestion
-                ? { ...i.match, cardId: i.match.suggestion, suggestion: null, byUser: true, confidence: 100, reason: null }
-                : { ...i.match, suggestion: null, reason: null },
-          },
-          action.hadOf,
-        ),
-      );
+    case "pick": {
+      const ids = tileIds(state.items, action.id);
+      let seq = state.seq;
+      const items = state.items.map((i) => {
+        if (!ids.has(i.id)) return i;
+        const match = { ...i.match, cardId: action.cardId, confidence: 100, byUser: true, suggestion: null, reason: null };
+        return moved(i, relined({ ...i, match }, action.hadOf), () => ++seq);
+      });
+      return { ...state, items, seq };
+    }
+    case "suggestion": {
+      const ids = tileIds(state.items, action.id);
+      const suggestion = viewOf(state.items, action.hadOf).find((i) => ids.has(i.id))?.match.suggestion ?? null;
+      let seq = state.seq;
+      const items = state.items.map((i) => {
+        if (!ids.has(i.id)) return i;
+        const match =
+          action.accept && suggestion
+            ? { ...i.match, cardId: suggestion, suggestion: null, byUser: true, confidence: 100, reason: null }
+            : { ...i.match, suggestion: null, reason: null };
+        return moved(i, relined({ ...i, match }, action.hadOf), () => ++seq);
+      });
+      return { ...state, items, seq };
+    }
     case "rotate":
       return patch(action.id, (i) =>
         action.side === "front"
@@ -532,6 +680,8 @@ function reducer(state: State, action: Action): State {
         ...i,
         [action.side]: { ...(action.side === "front" ? i.front : i.back!), recropping: true },
         stage: i.stage === "saved" ? "saved" : "reading",
+        // It comes back behind the tile drawn meanwhile, which keeps its lead.
+        answered: i.stage === "saved" ? i.answered : null,
         nextAt: action.now + duration("reading", 7, action.speed),
       }));
     case "swap":
@@ -578,12 +728,13 @@ function reducer(state: State, action: Action): State {
       };
     }
     case "drop": {
-      const item = state.items.find((i) => i.id === action.id);
-      if (!item) return state;
+      const ids = tileIds(state.items, action.id);
+      const gone = state.items.filter((i) => ids.has(i.id));
+      if (!gone.length) return state;
       return {
         ...state,
-        items: state.items.filter((i) => i.id !== action.id),
-        log: [...state.log, `Set aside ${item.front.file}`],
+        items: state.items.filter((i) => !ids.has(i.id)),
+        log: [...state.log, ...gone.map((i) => `Set aside ${i.front.file}`)],
       };
     }
     case "retry":
@@ -593,6 +744,7 @@ function reducer(state: State, action: Action): State {
             ...i,
             front: { ...i.front, failed: false },
             stage: "reading",
+            answered: null,
             nextAt: action.now + duration("reading", 5, action.speed),
             match: { ...i.match, cardId: i.truth, confidence: 92, reason: null },
           },
@@ -601,12 +753,13 @@ function reducer(state: State, action: Action): State {
       );
     case "details":
       return patch(action.id, (i) => ({ ...i, details: { ...i.details, ...action.patch } }));
-    case "home":
-      return patch(action.id, (i) => relined({ ...i, homeId: action.homeId }, action.hadOf));
-    case "rescan":
-      return action.second
-        ? patch(action.id, (i) => ({ ...i, rescanOf: null }))
-        : { ...state, items: state.items.filter((i) => i.id !== action.id), log: [...state.log, "Dropped a re-scan"] };
+    case "home": {
+      const ids = tileIds(state.items, action.id);
+      return {
+        ...state,
+        items: state.items.map((i) => (ids.has(i.id) ? relined({ ...i, homeId: action.homeId }, action.hadOf) : i)),
+      };
+    }
     case "pinSet":
       return {
         ...state,
@@ -617,12 +770,21 @@ function reducer(state: State, action: Action): State {
             : i,
         ),
       };
-    case "notInSet":
-      return patch(action.id, (i) => ({
-        ...i,
-        match: { ...i.match, reason: "Filed as a card request. It stays private until the crew adds it.", byUser: true, cardId: null },
-        stage: "saved",
-      }));
+    case "notInSet": {
+      const ids = tileIds(state.items, action.id);
+      return {
+        ...state,
+        items: state.items.map((i) =>
+          ids.has(i.id)
+            ? {
+                ...i,
+                match: { ...i.match, reason: "Filed as a card request. It stays private until the crew adds it.", byUser: true, cardId: null },
+                stage: "saved",
+              }
+            : i,
+        ),
+      };
+    }
   }
 }
 
@@ -661,6 +823,7 @@ export function useIntakeSim({ setChosen, wide = false, homeId, hadOf, speed: re
     paused: false,
     setPinned: false,
     log: [],
+    seq: 0,
   });
   const started = useRef<number | null>(null);
   const homeRef = useRef(homeId);
@@ -682,11 +845,11 @@ export function useIntakeSim({ setChosen, wide = false, homeId, hadOf, speed: re
 
   const now = () => Date.now();
   const actions = {
-    confirm: useCallback((id: string) => dispatch({ type: "confirm", id }), []),
-    setQty: useCallback((id: string, qty: number) => dispatch({ type: "qty", id, qty }), []),
-    holdQty: useCallback((id: string, qty: number) => dispatch({ type: "qty", id, qty, hold: true }), []),
-    saveAllConfident: useCallback(() => dispatch({ type: "saveAll", band: "matched", wide }), [wide]),
-    saveLikelyBase: useCallback(() => dispatch({ type: "saveAll", band: "likelyBase", wide }), [wide]),
+    save: useCallback((saves: Save[]) => dispatch({ type: "save", saves }), []),
+    holdQty: useCallback((id: string, qty: number) => dispatch({ type: "holdQty", id, qty }), []),
+    keepScans: useCallback((id: string, scanIds: string[]) => dispatch({ type: "keep", id, scanIds }), []),
+    releaseScans: useCallback((id: string) => dispatch({ type: "release", id }), []),
+    differentCards: useCallback((scanIds: string[]) => dispatch({ type: "split", scanIds }), []),
     pick: useCallback((id: string, cardId: CardId) => dispatch({ type: "pick", id, cardId, hadOf: had }), [had]),
     suggestion: useCallback((id: string, accept: boolean) => dispatch({ type: "suggestion", id, accept, hadOf: had }), [had]),
     rotate: useCallback((id: string, side: Side) => dispatch({ type: "rotate", id, side }), []),
@@ -703,36 +866,45 @@ export function useIntakeSim({ setChosen, wide = false, homeId, hadOf, speed: re
     retry: useCallback((id: string) => dispatch({ type: "retry", id, now: now(), speed, hadOf: had }), [speed, had]),
     setDetails: useCallback((id: string, patch: Partial<Details>) => dispatch({ type: "details", id, patch }), []),
     moveHome: useCallback((id: string, homeId: string) => dispatch({ type: "home", id, homeId, hadOf: had }), [had]),
-    resolveRescan: useCallback((id: string, second: boolean) => dispatch({ type: "rescan", id, second }), []),
     pinSet: useCallback(() => dispatch({ type: "pinSet" }), []),
     notInSet: useCallback((id: string) => dispatch({ type: "notInSet", id }), []),
     addMore: useCallback(() => dispatch({ type: "more", now: now(), speed, home: homeRef.current, hadOf: had }), [speed, had]),
     pause: useCallback((paused: boolean) => dispatch({ type: "pause", paused }), []),
   };
 
-  const counts = useMemo(() => {
-    const by = Object.fromEntries(STAGES.map((s) => [s, 0])) as Record<Stage, number>;
-    for (const i of state.items) by[i.stage]++;
-    const review = state.items.filter((i) => i.stage === "review");
-    return {
-      by,
-      total: state.items.length + state.loose.length,
-      loose: state.loose.length,
-      matched: review.filter((i) => bandOf(i, wide) === "matched").length,
-      likelyBase: review.filter((i) => bandOf(i, wide) === "likelyBase").length,
-      check: review.filter((i) => bandOf(i, wide) === "check").length,
-      none: review.filter((i) => bandOf(i, wide) === "none").length,
-      savedCopies: state.items.filter((i) => i.stage === "saved").reduce((n, i) => n + Math.max(0, i.qty - i.had), 0),
-      newLines: state.items.filter((i) => i.stage === "saved" && i.had === 0).length,
-      working: by.uploading + by.reading + by.pairing + by.matching,
-      arriving: state.cursor < script.length,
-    };
-  }, [state.items, state.loose.length, state.cursor, script.length, wide]);
+  // The tiles read the store's counts as they are drawn, so an earlier save shows at once.
+  const items = viewOf(state.items, hadOf, wide);
+  const by = Object.fromEntries(STAGES.map((s) => [s, 0])) as Record<Stage, number>;
+  for (const i of items) by[i.stage]++;
+  const review = items.filter((i) => i.stage === "review");
+  const counts = {
+    by,
+    total: items.length + state.loose.length,
+    loose: state.loose.length,
+    matched: review.filter((i) => inBand(i, "matched", wide)).length,
+    likelyBase: review.filter((i) => inBand(i, "likelyBase", wide)).length,
+    check: review.filter((i) => bandOf(i, wide) === "check").length,
+    none: review.filter((i) => bandOf(i, wide) === "none").length,
+    savedCopies: items.filter((i) => i.stage === "saved").reduce((n, i) => n + Math.max(0, i.qty - i.had), 0),
+    newLines: items.filter((i) => i.stage === "saved" && i.had === 0).length,
+    working: by.uploading + by.reading + by.pairing + by.matching,
+    arriving: state.cursor < script.length,
+  };
 
-  return { ...state, wide, counts, actions };
+  return { ...state, items, wide, counts, actions };
 }
 
-export type IntakeSim = ReturnType<typeof useIntakeSim>;
+type BaseSim = ReturnType<typeof useIntakeSim>;
+
+/** The sim with the tab's own saves: they write to the demo store, so they live with it. */
+export type IntakeSim = Omit<BaseSim, "actions"> & {
+  actions: BaseSim["actions"] & {
+    confirm: (id: string) => void;
+    setQty: (id: string, qty: number) => void;
+    saveAllConfident: () => void;
+    saveLikelyBase: () => void;
+  };
+};
 
 /** Every card in the fixture set, for the manual pick. */
 export function cardsForPicking(): Card[] {

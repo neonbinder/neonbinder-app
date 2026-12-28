@@ -399,3 +399,283 @@ describe("the demo's wide pick (NEO-939)", () => {
     });
   }, 30_000);
 });
+
+/**
+ * NEO-1073 — a card scanned twice is one tile whose count is what was had plus
+ * the scans, until "Different Cards". The script's first card (#1 Ohtani)
+ * answers by 10.5s and comes through again at 13.5s.
+ */
+describe("the demo's repeat scans (NEO-1073)", () => {
+  const OHTANI = /^Open front of #1 Ohtani/;
+  const QTY = /^(Qty|Had \d+ →)$/;
+
+  const review = () => within(screen.getByRole("region", { name: /^Needs you, / }));
+  const saved = () => within(screen.getByRole("region", { name: /^Saved, / }));
+  const tiles = () => review().queryAllByRole("button", { name: OHTANI }).map((b) => b.closest("li")!);
+  /** Each tile once, however many scans it shows. */
+  const ohtani = () => Array.from(new Set(tiles()));
+  const savedOhtani = () => saved().queryAllByRole("button", { name: OHTANI });
+  const qty = (tile: HTMLElement) => within(tile).getByRole("textbox", { name: QTY }) as HTMLInputElement;
+  const later = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  const press = async (element: HTMLElement) => {
+    await act(async () => void fireEvent.click(element));
+    await later(100);
+  };
+  const enter = async (field: HTMLElement) => {
+    await act(async () => void fireEvent.keyDown(field, { key: "Enter" }));
+    await later(100);
+  };
+  /** The tab at `ms` into the script: 10.5s has one Ohtani scan, 45s has both. */
+  const at = async (ms: number, run: () => Promise<void>, side: "inventory" | "collection" = "collection") => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab(side);
+      await ready();
+      await later(ms);
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("shows both scans on one tile, counted and named, with no question to answer", async () => {
+    await at(45_000, async () => {
+      const [tile, ...rest] = ohtani();
+      expect(rest).toHaveLength(0);
+      for (const n of [1, 2])
+        for (const side of ["front", "back"])
+          expect(within(tile).getByRole("button", { name: `Open ${side} of #1 Ohtani, scan ${n} of 2` })).toBeTruthy();
+      const count = qty(tile);
+      const had = Number(/Had (\d+)/.exec(tile.textContent!)?.[1] ?? 0);
+      expect(count.value).toBe(String(had + 2));
+      expect(within(tile).getByRole("button", { name: "Different Cards" })).toBeTruthy();
+      expect(screen.queryByText(/second copy/i)).toBeNull();
+      // Nothing about the repeat opens a drawer: focus goes to the count.
+      await act(async () => count.focus());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(count);
+      await enter(count);
+      expect(ohtani()).toHaveLength(0);
+      expect(savedOhtani()).toHaveLength(1);
+      expect(saved().getByRole("button", { name: new RegExp(`qty ${had + 2}$`) })).toBeTruthy();
+    });
+  }, 30_000);
+
+  it("raises the line the run already saved: Had N → N+1, one saved tile", async () => {
+    await at(10_500, async () => {
+      const first = qty(ohtani()[0]);
+      const line = Number(first.value);
+      await enter(first);
+      expect(savedOhtani()).toHaveLength(1);
+      await later(35_000);
+      const [tile] = ohtani();
+      expect(within(tile).getByRole("textbox", { name: `Had ${line} →` })).toBeTruthy();
+      expect(qty(tile).value).toBe(String(line + 1));
+      expect(within(tile).getByRole("button", { name: "Different Cards" })).toBeTruthy();
+      await enter(qty(tile));
+      expect(savedOhtani()).toHaveLength(1);
+      expect(savedOhtani()[0].closest("li")!.textContent).toContain(`qty ${line + 1}`);
+    });
+  }, 30_000);
+
+  it("Different Cards after a save gives the second scan a line of its own", async () => {
+    await at(10_500, async () => {
+      await enter(qty(ohtani()[0]));
+      await later(35_000);
+      const [tile] = ohtani();
+      await press(within(tile).getByRole("button", { name: "Different Cards" }));
+      expect(document.activeElement).toBe(qty(tile));
+      expect(within(tile).queryByRole("button", { name: "Different Cards" })).toBeNull();
+      await enter(qty(tile));
+      expect(savedOhtani()).toHaveLength(2);
+    });
+  }, 30_000);
+
+  it("Different Cards splits the scans and puts focus on the count", async () => {
+    await at(45_000, async () => {
+      const [tile] = ohtani();
+      await press(within(tile).getByRole("button", { name: "Different Cards" }));
+      const split = ohtani();
+      expect(split).toHaveLength(2);
+      expect(split[0]).toBe(tile);
+      expect(document.activeElement).toBe(qty(tile));
+      expect(screen.queryByRole("button", { name: "Different Cards" })).toBeNull();
+      // One scan each: the only numbering left says which tile.
+      split.forEach((one, at) =>
+        expect(within(one).getByRole("button", { name: `Open front of #1 Ohtani, card ${at + 1} of 2` })).toBeTruthy(),
+      );
+      split.forEach((one, at) => expect(within(one).getByText(`Card ${at + 1} of 2`).getAttribute("aria-hidden")).toBe("true"));
+      // Side by side, and Enter on the first goes to the one beside it, which stays first.
+      const lane = () => Array.from(screen.getByRole("region", { name: /^Needs you/ }).querySelectorAll("[data-intake-qty]"));
+      expect(lane().slice(0, 2)).toEqual(split.map(qty));
+      const second = qty(split[1]);
+      await enter(qty(split[0]));
+      expect(document.activeElement).toBe(second);
+      expect(lane()[0]).toBe(second);
+    });
+  }, 30_000);
+
+  it("a scan arriving on a focused, untouched count selects the new number and says it", async () => {
+    await at(10_500, async () => {
+      const count = qty(ohtani()[0]);
+      const before = Number(count.value);
+      await act(async () => count.focus());
+      await later(35_000);
+      expect(document.activeElement).toBe(count);
+      expect(count.value).toBe(String(before + 1));
+      expect([count.selectionStart, count.selectionEnd]).toEqual([0, count.value.length]);
+      expect(screen.getByText(`Count is now ${before + 1}.`).getAttribute("aria-live")).toBe("polite");
+    });
+  }, 30_000);
+
+  it("a scan arriving while the count is typed leaves it, takes its own tile, and raises the line later", async () => {
+    await at(10_500, async () => {
+      const count = qty(ohtani()[0]);
+      await act(async () => count.focus());
+      await act(async () => void fireEvent.change(count, { target: { value: "7" } }));
+      await later(35_000);
+      expect(document.activeElement).toBe(count);
+      expect(count.value).toBe("7");
+      const [typed, newcomer] = [count.closest("li")!, ohtani().find((t) => !t.contains(count))!];
+      expect(ohtani()).toHaveLength(2);
+      expect(within(typed).queryByRole("button", { name: /scan 2 of/ })).toBeNull();
+      await enter(count);
+      expect(savedOhtani()[0].closest("li")!.textContent).toContain("qty 7");
+      expect(within(newcomer).getByRole("textbox", { name: "Had 7 →" })).toBeTruthy();
+      await enter(qty(newcomer));
+      expect(savedOhtani()).toHaveLength(1);
+      expect(savedOhtani()[0].closest("li")!.textContent).toContain("qty 8");
+    });
+  }, 30_000);
+
+  it("starts a box repeat at the saved line's price, and a different one starts a new line", async () => {
+    await at(
+      10_500,
+      async () => {
+        const price = (tile: HTMLElement) => within(tile).getByRole("textbox", { name: /^Price, / }) as HTMLInputElement;
+        await act(async () => void fireEvent.change(price(ohtani()[0]), { target: { value: "3" } }));
+        await enter(price(ohtani()[0]));
+        await later(35_000);
+        const [tile] = ohtani();
+        expect(price(tile).value).toBe("3.00");
+        expect(within(tile).getByRole("button", { name: "Different Cards" })).toBeTruthy();
+        await act(async () => void fireEvent.change(price(tile), { target: { value: "4" } }));
+        await act(async () => void fireEvent.blur(price(tile)));
+        expect(within(tile).queryByRole("button", { name: "Different Cards" })).toBeNull();
+        await enter(price(tile));
+        expect(savedOhtani()).toHaveLength(2);
+      },
+      "inventory",
+    );
+  }, 30_000);
+
+  it("Different Cards saves nothing, even with a count typed", async () => {
+    await at(45_000, async () => {
+      const [tile] = ohtani();
+      const count = qty(tile);
+      const before = count.value;
+      await act(async () => count.focus());
+      await act(async () => void fireEvent.change(count, { target: { value: "9" } }));
+      const button = within(tile).getByRole("button", { name: "Different Cards" });
+      // Tabbed to: the field blurs, and keeps the number without saving.
+      await act(async () => button.focus());
+      expect(count.value).toBe("9");
+      expect(savedOhtani()).toHaveLength(0);
+      await press(button);
+      expect(ohtani()).toHaveLength(2);
+      expect(savedOhtani()).toHaveLength(0);
+      expect(Number(count.value)).toBe(Number(before) - 1);
+      expect(document.activeElement).toBe(count);
+    });
+  }, 30_000);
+
+  it("a pick that merges two tiles takes the drawer and then focus to the merged one", async () => {
+    await at(45_000, async () => {
+      const judge = review().getByRole("button", { name: /^Open front of #2 Judge/ }).closest("li")!;
+      await press(within(judge).getByRole("button", { name: "Review" }));
+      const dialog = () => within(screen.getByRole("dialog"));
+      await press(dialog().getByRole("button", { name: "Wrong card? Find it" }));
+      await act(async () => void fireEvent.change(dialog().getByRole("combobox", { name: /^Find the card in/ }), { target: { value: "1" } }));
+      await press(dialog().getAllByRole("option").find((o) => o.textContent!.endsWith("#1 Ohtani"))!);
+      expect(dialog().getByRole("button", { name: "Open front of #1 Ohtani, scan 3 of 3" })).toBeTruthy();
+      await press(dialog().getByRole("button", { name: "Close" }));
+      await later(100);
+      expect(ohtani()).toHaveLength(1);
+      expect(document.activeElement).toBe(qty(ohtani()[0]));
+    });
+  }, 30_000);
+
+  it("swap and unpair open the drawer, where each scan has its own tools; a serial typed there splits it off", async () => {
+    await at(45_000, async () => {
+      const [tile] = ohtani();
+      await act(async () => qty(tile).focus());
+      await act(async () => void fireEvent.keyDown(qty(tile), { key: "s" }));
+      const dialog = within(screen.getByRole("dialog"));
+      for (const n of [1, 2]) {
+        const tools = within(dialog.getByRole("group", { name: `Fix scan ${n} of 2` }));
+        expect(tools.getByRole("button", { name: `Swap sides, scan ${n} of 2` })).toBeTruthy();
+        expect(tools.getByRole("button", { name: `Unpair, scan ${n} of 2` })).toBeTruthy();
+        expect(tools.queryByRole("button", { name: /Reject card/ })).toBeNull();
+      }
+      expect(dialog.getByRole("group", { name: "Fix this card" })).toBeTruthy();
+      expect(dialog.getByRole("button", { name: "Different Cards" })).toBeTruthy();
+      await act(async () => void fireEvent.change(dialog.getByRole("textbox", { name: "Serial #" }), { target: { value: "3/50" } }));
+      expect(dialog.getByRole("group", { name: "Fix this scan" })).toBeTruthy();
+      expect(dialog.queryByRole("button", { name: "Different Cards" })).toBeNull();
+      expect(ohtani()).toHaveLength(2);
+    });
+  }, 30_000);
+
+  const description = (el: HTMLElement) =>
+    el
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)!.textContent)
+      .join(" ");
+
+  it("tiles of one card each say which, on their controls and what describes them", async () => {
+    await at(45_000, async () => {
+      await press(within(ohtani()[0]).getByRole("button", { name: "Different Cards" }));
+      const [one, two, ...rest] = ohtani();
+      expect(rest).toHaveLength(0);
+      [one, two].forEach((tile, at) => {
+        const of = `#1 Ohtani, card ${at + 1} of 2`;
+        expect(within(tile).getByRole("button", { name: `Open front of ${of}` })).toBeTruthy();
+        expect(within(tile).getByRole("button", { name: `Open back of ${of}` })).toBeTruthy();
+        expect(within(tile).getByRole("textbox", { name: `Price, ${of}` })).toBeTruthy();
+        expect(description(qty(tile))).toContain(of);
+      });
+    }, "inventory");
+  }, 30_000);
+
+  it("Different Cards is described by the card's title, on the tile and in the drawer", async () => {
+    await at(45_000, async () => {
+      const [tile] = ohtani();
+      const split = within(tile).getByRole("button", { name: "Different Cards" });
+      expect(description(split)).toBe("#1 Ohtani");
+      expect(split.className).toContain("max-sm:min-h-11");
+      // Front and back wrap, as on the signed-in screen.
+      const front = within(tile).getByRole("button", { name: "Open front of #1 Ohtani, scan 1 of 2" });
+      expect(front.parentElement!.className).toContain("flex-wrap");
+      await press(within(tile).getByRole("button", { name: "Review" }));
+      const inside = within(screen.getByRole("dialog")).getByRole("button", { name: "Different Cards" });
+      expect(description(inside)).toBe("#1 Ohtani");
+      expect(inside.className).toContain("max-sm:min-h-11");
+    });
+  }, 30_000);
+
+  it.each(["Unpair, scan 1 of 2", "Reject front"])("%s in the drawer puts focus on its title", async (name) => {
+    await at(45_000, async () => {
+      await press(within(ohtani()[0]).getByRole("button", { name: "Review" }));
+      const dialog = screen.getByRole("dialog");
+      const tools = within(within(dialog).getByRole("group", { name: "Fix scan 1 of 2" }));
+      const button = tools.getByRole("button", { name: new RegExp(`^${name}`) });
+      await act(async () => button.focus());
+      await press(button);
+      expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading", { level: 2 }));
+    });
+  }, 30_000);
+});
