@@ -330,11 +330,13 @@ async function planTitle(
         .filter((assessment) => assessment.title === card.listingTitle)
     : [];
   if (matching.length === 0) return says ? wordRemovedPlan(card) : null;
-  if (built.title === card.listingTitle) return { kind: "flagOnly", after: built.title, patch: { ...cut } };
   // The stored title was cut and its flag is off: the operator cleared it (`titleReviewed`).
   const cleared =
     card.listingTitleTruncated !== true &&
     matching.some((assessment) => generatedTitleTruncatedFlag(assessment) === true);
+  if (built.title === card.listingTitle) {
+    return cleared ? null : { kind: "flagOnly", after: built.title, patch: { ...cut } };
+  }
   const kind: Kind = !says
     ? "rebuiltNoWord"
     : card.listingTitle === assessListingTitle(preNeo1075Inputs(inputs)).title
@@ -834,7 +836,7 @@ export const applyApproved = internalAction({
       message:
         failure !== null
           ? `Stopped on an error after the first ${processed} of ${args.rows.length} rows: ${failure}. ` +
-            `The totals count those rows only. Send the same rows again, fewer at a time.`
+            `The totals count those rows only. Send the same rows again, fewer than 25 at a time.`
           : base,
     };
   },

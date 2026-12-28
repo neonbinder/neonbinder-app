@@ -36,9 +36,13 @@ Sync press.
 ## Before you start
 
 - Run the dry run right after the merge.
-- Until the live rows are approved, hold tag edits and set-name edits on sets
-  that have live NNO cards. Those edits rebuild generated titles with today's
+- Until the live rows are approved, hold these on sets that have live NNO cards:
+  tag edits, set-name edits, Tidy Up saves, an admin's agent answering set
+  questions, and Update Cards. Each can rebuild a generated title with today's
   rule, so a live listing would change with no approved row.
+- Arm the pass for cards that are not live only when no eBay sync is running and
+  nothing is queued. A listing going up at that moment has no link yet, so its
+  card reads as not live.
 
 ## Arming
 
@@ -114,7 +118,7 @@ Each card is planned again and written only when it still comes to the same
 card has now and what it would get now: look at them and approve again.
 `alreadyDone` counts rows a previous call wrote.
 
-If a call errors, send the same rows again, fewer at a time (make the `100` in
+If a call errors, send the same rows again, fewer than 25 at a time (make the `100` in
 the `jq` smaller). A call that failed part way reports the totals for the rows
 it got through; sending those again counts them as `alreadyDone`.
 
