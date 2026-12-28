@@ -6,6 +6,7 @@ import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "../../../../convex/lib/teamLine";
 import { teamOptionLabels } from "../../../../lib/teams/team-era";
+import { useStaleWhileLoading } from "../../../../src/hooks/useStaleWhileLoading";
 import NeonButton from "../../../modules/NeonButton";
 import { useFieldToast } from "../../CardDetailFields";
 import EntityLinkSearch from "../../EntityLinkSearch";
@@ -450,6 +451,8 @@ export default function TeamTile({
   );
 }
 
+const NONE: never[] = [];
+
 /**
  * NEO-991 — how the tile writes a team's name: the league is added only where
  * another team the tile writes has the same name. Rows and leagues are read
@@ -464,8 +467,11 @@ function useTileTeamLabels(
   for (const name of names.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
   const shared = [...names].filter(([, name]) => (counts.get(name) ?? 0) > 1);
   const ids = shared.map(([id]) => id as Id<"teams">).sort();
-  const rows = useQuery(api.teams.getManyByIds, ids.length > 0 ? { ids } : "skip");
-  const leagues = useQuery(api.leagues.list, sportId && ids.length > 0 ? { sportId } : "skip");
+  const rowsLive = useQuery(api.teams.getManyByIds, ids.length > 0 ? { ids } : "skip");
+  const leaguesLive = useQuery(api.leagues.list, sportId && ids.length > 0 ? { sportId } : "skip");
+  // Held over a reload, or two names would read the same while it runs.
+  const rows = useStaleWhileLoading(ids.length > 0 ? rowsLive : NONE, sportId ?? "");
+  const leagues = useStaleWhileLoading(sportId && ids.length > 0 ? leaguesLive : NONE, sportId ?? "");
 
   const leagueById = new Map(
     (leagues ?? []).map((l) => [l._id as string, l.abbreviation ?? l.name] as const),

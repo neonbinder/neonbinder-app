@@ -21,6 +21,7 @@ import {
   CARD_PLAYER_TEAM_MAX_PLAYERS_PER_CARD,
   narrowTeamRowsByCardPlayers,
   resolveCardTeamName,
+  TEAM_ERA_SCAN_LIMIT,
 } from "./teamRow";
 
 const modules = (import.meta as unknown as {
@@ -756,6 +757,32 @@ describe("NEO-991: the set's league picks between same-name clubs", () => {
       expect((await ask(t, w, [[player]])).answer).toMatchObject({ teamId: w.men, via: "players" });
     },
   );
+
+  test("a read that came back full does not let the league decide", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t);
+    const add = (count: number) =>
+      t.run(async (ctx) => {
+        for (let i = 0; i < count; i++) {
+          await ctx.db.insert("teams", {
+            name: "Arsenal",
+            nameNormalized: normalizeTeamName("Arsenal"),
+            sportId: w.sportId,
+            lastUpdated: 1,
+          });
+        }
+      });
+
+    // One short of the window: every team was read, so the league decides.
+    await add(TEAM_ERA_SCAN_LIMIT - 3);
+    expect((await ask(t, w)).answer).toMatchObject({ teamId: w.women, via: "league" });
+
+    // A full window may have cut off a second team in the set's league.
+    await add(1);
+    const full = await ask(t, w);
+    expect(full.answer).toBeNull();
+    expect(full.ambiguous).toBe(true);
+  });
 
   test("a row with no league is never the set's league: beside the set's club it loses", async () => {
     const t = convexTest(schema, modules);

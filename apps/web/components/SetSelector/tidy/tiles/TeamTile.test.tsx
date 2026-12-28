@@ -1496,6 +1496,46 @@ describe("TeamTile", () => {
         expect(screen.getByText("Swapped Arsenal · PL for Arsenal · Women's Super League.")).toBeTruthy();
       });
 
+      it("keeps the two names apart while the teams and leagues load again (NEO-991)", () => {
+        queryResults["teams.getManyByIds"] = [
+          { _id: "team-men", leagueId: "league-men" },
+          { _id: "team-women", leagueId: "league-women" },
+        ];
+        queryResults["leagues.list"] = [
+          { _id: "league-men", name: "Premier League", abbreviation: "PL" },
+          { _id: "league-women", name: "Women's Super League" },
+        ];
+        const tree = () => (
+          <WalkMemoryProvider value={memory}>
+            <AnsweredProvider value={() => {}}>
+              <TeamTile
+                row={card({ teamOnCardIds: ["team-men", "team-women"] })}
+                context={context({
+                  teams: [
+                    { teamId: "team-men", name: "Arsenal", onCard: true, candidate: false },
+                    { teamId: "team-women", name: "Arsenal", onCard: true, candidate: false },
+                  ],
+                })}
+                attention={{ level: "check", items: [] }}
+                leafId={"leaf-1" as never}
+                sportId={SPORT as never}
+                leafCards={[]}
+                setName="Set"
+              />
+            </AnsweredProvider>
+          </WalkMemoryProvider>
+        );
+        const view = render(tree());
+        const names = ["Edit Arsenal · PL", "Edit Arsenal · Women's Super League"];
+        for (const name of names) expect(screen.getByRole("button", { name })).toBeTruthy();
+
+        delete queryResults["teams.getManyByIds"];
+        delete queryResults["leagues.list"];
+        view.rerender(tree());
+
+        for (const name of names) expect(screen.getByRole("button", { name })).toBeTruthy();
+      });
+
       it("asks for no league while the names already differ (NEO-991)", () => {
         render2026();
         expect(queryArgs["teams.getManyByIds"]).toBeUndefined();

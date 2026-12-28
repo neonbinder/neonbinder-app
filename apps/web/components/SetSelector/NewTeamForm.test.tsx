@@ -1715,7 +1715,7 @@ describe("NewTeamForm — a same-name team in another league", () => {
     currentEras = [arsenal];
     renderForm({ initial: { ...EMPTY, name: "Arsenal", leagueId: lid("l-women") } });
 
-    expect(hint()).toBe("Arsenal is already a team in EPL. This one is in a different league.");
+    expect(hint()).toBe("Arsenal is already a team in EPL.");
   });
 
   it("keeps the era hint with the same league, or none, picked", () => {

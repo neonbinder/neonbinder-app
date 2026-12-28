@@ -1862,15 +1862,25 @@ export const saveTeamFields = mutation({
       args.yearsActive !== undefined &&
       (nextYears?.from !== existing.yearsActive?.from ||
         nextYears?.to !== existing.yearsActive?.to);
+    // NEO-991 — a league sent must exist and be this sport's before it decides
+    // which teams this row may share a name with.
+    if (args.leagueId) {
+      await resolveOperatorLeagueId(ctx, {
+        sportId: existing.sportId,
+        leagueId: args.leagueId,
+      });
+    }
     // NEO-991 — the league this save leaves the row in: two teams of one name
     // may share it only while their leagues differ.
     const nextLeagueId =
       args.leagueId !== undefined
         ? (args.leagueId ?? undefined)
         : existing.leagueId;
-    // A league move (clearing included) changes which teams this row's name and
-    // aliases may be shared with, so both alias checks below run again.
     const leagueChanged = nextLeagueId !== existing.leagueId;
+    // Moving out of a league (clearing included) changes which teams this row's
+    // name and aliases may be shared with, so both alias checks below run again.
+    // A FIRST league only loosens that, so it re-runs neither.
+    const leagueMoved = leagueChanged && existing.leagueId !== undefined;
     const identitySent =
       args.name !== undefined ||
       args.location !== undefined ||
@@ -1982,14 +1992,14 @@ export const saveTeamFields = mutation({
       // alias. NEO-602: only a holder whose years OVERLAP this row's new ones
       // refuses. Checked when the KEY changes, or when the YEARS do (widening
       // an era back over a holder is the same collision as renaming onto it),
-      // or the LEAGUE does (NEO-991: moving into the holder's league). A
+      // or the team leaves its LEAGUE (NEO-991: moving into the holder's). A
       // re-save of a row's own name, or an accent-only fix, must not start
       // refusing because of a pair written before this rule existed — that
       // would be the lock-out S1 prevents.
       if (
         fields.nameNormalized !== existing.nameNormalized ||
         yearsChanged ||
-        leagueChanged
+        leagueMoved
       ) {
         await assertNameNotAnotherTeamsAlias(ctx, {
           sportId: existing.sportId,
@@ -2094,7 +2104,7 @@ export const saveTeamFields = mutation({
      * the full name the aliases will sit beside once this patch lands.
      * (`players.savePlayerFields` makes the same move for the same reason.)
      */
-    if (args.aliases !== undefined || yearsChanged || leagueChanged) {
+    if (args.aliases !== undefined || yearsChanged || leagueMoved) {
       const aliases =
         args.aliases !== undefined
           ? normalizeTeamAliasList(
@@ -2103,19 +2113,19 @@ export const saveTeamFields = mutation({
             )
           : (existing.aliases ?? []);
       /*
-       * NEO-602 (D2) — check only what this save ADDS, unless the years or the
-       * league moved.
+       * NEO-602 (D2) — check only what this save ADDS, unless the years moved
+       * or the team left a league.
        * A list saved with an old overlapping alias in it (written before the
        * rule was era-aware, or by the loader) must not turn every unrelated
        * edit into a refusal about a pair the operator did not touch. A years
        * edit re-checks the whole list: the era is half of what decides
        * whether an alias clashes, and narrowing it is the remedy, widening
-       * it can create the clash. A league move (NEO-991) is the same.
+       * it can create the clash. Leaving a league (NEO-991) is the same.
        */
       const alreadyThere = new Set(
         (existing.aliases ?? []).map((alias) => normalizeTeamName(alias)),
       );
-      const toCheck = yearsChanged || leagueChanged
+      const toCheck = yearsChanged || leagueMoved
         ? aliases
         : aliases.filter((alias) => !alreadyThere.has(normalizeTeamName(alias)));
       // S1: an alias that is another team's own name while the two teams'

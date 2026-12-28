@@ -249,3 +249,112 @@ describe("teams.saveTeamFields: a league move re-checks the aliases", () => {
     expect(await leagueOf(w, femeni)).toBe(w.men);
   });
 });
+
+describe("teams.saveTeamFields: the league it is sent", () => {
+  test("another sport's league is refused and nothing changes", async () => {
+    const w = await world();
+    const id = await w.team({ name: "Chelsea", leagueId: w.men });
+
+    await expect(
+      w.asAdmin.mutation(api.teams.saveTeamFields, { id, leagueId: w.elsewhere }),
+    ).rejects.toThrow("Major League Baseball is a league in another sport.");
+    expect((await w.t.run((ctx) => ctx.db.get(id)))?.leagueId).toBe(w.men);
+  });
+
+  test("a league that no longer exists is refused", async () => {
+    const w = await world();
+    const id = await w.team({ name: "Chelsea", leagueId: w.men });
+    await w.t.run((ctx) => ctx.db.delete(w.women));
+
+    await expect(
+      w.asAdmin.mutation(api.teams.saveTeamFields, { id, leagueId: w.women }),
+    ).rejects.toThrow("That league no longer exists.");
+    expect((await w.t.run((ctx) => ctx.db.get(id)))?.leagueId).toBe(w.men);
+  });
+});
+
+describe("teams.saveTeamFields: a team's first league re-checks no alias", () => {
+  /** A pair written around the refusals, as rows older than the rule would be. */
+  const unleaguedPair = async (w: Awaited<ReturnType<typeof world>>) =>
+    w.t.run(async (ctx) => {
+      const row = async (name: string, aliases: string[] = []) => {
+        const teamId = await ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId: w.sportId,
+          ...(aliases.length > 0 ? { aliases } : {}),
+          lastUpdated: 0,
+        });
+        for (const alias of aliases) {
+          await ctx.db.insert("teamAliases", {
+            teamId,
+            sportId: w.sportId,
+            aliasNormalized: normalizeTeamName(alias),
+          });
+        }
+        return teamId;
+      };
+      return {
+        club: await row("FC Barcelona", ["Femeni"]),
+        femeni: await row("Femeni", ["FC Barcelona"]),
+      };
+    });
+  const leagueOf = (w: Awaited<ReturnType<typeof world>>, id: Id<"teams">) =>
+    w.t.run(async (ctx) => (await ctx.db.get(id))?.leagueId);
+
+  test("saves though its alias is another team's name", async () => {
+    const w = await world();
+    const { femeni } = await unleaguedPair(w);
+    // "Femeni" holds "FC Barcelona"; take away the reverse pair so only the
+    // forward check could refuse.
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("teamAliases").collect()) {
+        if (row.teamId !== femeni) await ctx.db.delete(row._id);
+      }
+    });
+
+    for (const extra of [{}, { aliases: ["FC Barcelona"] }]) {
+      await w.t.run((ctx) => ctx.db.patch(femeni, { leagueId: undefined }));
+      await w.asAdmin.mutation(api.teams.saveTeamFields, {
+        id: femeni,
+        leagueId: w.men,
+        ...extra,
+      });
+      await drainScheduled(w.t);
+      expect(await leagueOf(w, femeni)).toBe(w.men);
+    }
+  });
+
+  test("saves though its name is another team's alias", async () => {
+    const w = await world();
+    const { femeni } = await unleaguedPair(w);
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(femeni, { aliases: undefined });
+      for (const row of await ctx.db.query("teamAliases").collect()) {
+        if (row.teamId === femeni) await ctx.db.delete(row._id);
+      }
+    });
+
+    await w.asAdmin.mutation(api.teams.saveTeamFields, { id: femeni, leagueId: w.men });
+    await drainScheduled(w.t);
+
+    expect(await leagueOf(w, femeni)).toBe(w.men);
+  });
+
+  test("is still refused a first league beside a same-name team in it", async () => {
+    const w = await world();
+    await w.team({ name: "Arsenal", leagueId: w.men });
+    const unleagued = await w.t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Arsenal",
+        nameNormalized: normalizeTeamName("Arsenal"),
+        sportId: w.sportId,
+        lastUpdated: 0,
+      }),
+    );
+
+    await expect(
+      w.asAdmin.mutation(api.teams.saveTeamFields, { id: unleagued, leagueId: w.men }),
+    ).rejects.toThrow("NAME_TAKEN:");
+  });
+});

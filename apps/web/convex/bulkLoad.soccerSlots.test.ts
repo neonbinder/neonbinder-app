@@ -635,6 +635,61 @@ describe("a women's club beside a men's club of the same name", () => {
     expect((await team(t, onFile))?.aliases).toBeUndefined();
   });
 
+  /**
+   * The row on file is in the MEN's league and keeps it; the incoming row names
+   * the women's. The men's club owns the short name inside that one league.
+   */
+  describe("an adopt onto a row that keeps another league", () => {
+    const onFileInMen = async (parts: { espnId?: string } = {}) => {
+      const w = await withMen();
+      const onFile = await seedTeam(w.t, w.sportId, {
+        location: "Northgate",
+        name: "Ellery Ladies",
+        leagueId: w.menLeague,
+        ...parts,
+      });
+      return { ...w, onFile };
+    };
+    const incoming: TeamIn = { ...women, location: "Northgate", name: "Ellery Ladies" };
+
+    test.each([
+      ["id", { espnId: "9400021" }],
+      ["name", {}],
+    ] as const)("found by its %s, leaves the short name to that league's club", async (_by, parts) => {
+      const { t, onFile, menClub } = await onFileInMen(parts);
+      const before = await everything(t);
+
+      const out = await teams(t, [incoming]);
+
+      expect(out.results[0]).toMatchObject({
+        status: "ambiguous",
+        id: null,
+        aliasOwnedBy: [{ alias: "Ellery", id: menClub }],
+      });
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+      expect(await everything(t)).toEqual(before);
+    });
+
+    test("chosen by a decision, skips the short name", async () => {
+      const { t, onFile, menClub } = await onFileInMen();
+
+      const out = await teams(t, [{ ...incoming, decision: { adopt: onFile } }]);
+
+      expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+      expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Ellery", id: menClub }]);
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+    });
+
+    test("chosen by a decision, leaves the incoming name to that league's club", async () => {
+      const { t, onFile, menClub } = await onFileInMen();
+
+      const out = await teams(t, [adoptOnto(onFile)]);
+
+      expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Port Ellery", id: menClub }]);
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+    });
+  });
+
   test("a row without a source id keeps the old alias refusal", async () => {
     const { t, sportId, womenLeague, menClub } = await withMen();
     const onFile = await seedTeam(t, sportId, { location: "Northgate", name: "Ellery Ladies", leagueId: womenLeague });

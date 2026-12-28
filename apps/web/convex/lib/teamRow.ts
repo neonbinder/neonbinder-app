@@ -356,13 +356,17 @@ export async function teamChoiceLabels(
  */
 export type SetLeagueLoader = () => Promise<ReadonlySet<string>>;
 
-/** NEO-991 — `pickTeamInLeague`, loading the set's leagues only when it can matter. */
+/**
+ * NEO-991 — `pickTeamInLeague`, loading the set's leagues only when it can
+ * matter. A full read may have cut a team off, so the league never decides it.
+ */
 async function pickBySetLeague(
   candidates: readonly Doc<"teams">[],
   setYear: number | undefined,
   loadLeagueIds: SetLeagueLoader | undefined,
 ): Promise<Doc<"teams"> | null> {
-  if (!loadLeagueIds || teamsActiveInYear(candidates, setYear).length < 2) return null;
+  if (!loadLeagueIds || candidates.length >= TEAM_ERA_SCAN_LIMIT) return null;
+  if (teamsActiveInYear(candidates, setYear).length < 2) return null;
   return pickTeamInLeague(candidates, setYear, await loadLeagueIds());
 }
 

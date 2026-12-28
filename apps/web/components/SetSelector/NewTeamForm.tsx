@@ -918,7 +918,7 @@ export default function NewTeamForm({
            "mistake". `neon-yellow` would claim to know; gray states. */
         <p id={sameNameHintId} className="text-xs text-ink-3">
           {otherLeagues !== null ? (
-            `${draftFullName(draft)} is already a team in ${otherLeagues}. This one is in a different league.`
+            `${draftFullName(draft)} is already a team in ${otherLeagues}.`
           ) : (
             <>
               {draftFullName(draft)} already exists for{" "}

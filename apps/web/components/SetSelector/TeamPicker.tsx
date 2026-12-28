@@ -252,6 +252,7 @@ export default function TeamPicker({
 }) {
   const noTeamOn = noTeam?.value === true;
   const chipIdBase = useId();
+  const alreadyHereId = useId();
   /**
    * NEO-617 — the team last picked while `onPicked` moved focus away. Its name
    * is read at render, once `getManyByIds` has it, so a team just created in
@@ -533,31 +534,57 @@ export default function TeamPicker({
     return filtered;
   }, [candidates, query, value, showingHeld]);
 
-  /**
-   * NEO-991 — one label per row on offer: name and years, and the league only
-   * on rows that would otherwise read the same (a men's and a women's club of
-   * one name).
-   */
   const leagueNameById = useMemo(
     () => new Map((shownRanked ?? []).map((r) => [r.team._id, r.leagueName] as const)),
     [shownRanked],
   );
-  const optionLabels = useMemo(() => {
-    return teamOptionLabels(
-      matches.map((m) => ({
-        name: teamFullName(m),
-        yearsActive: m.yearsActive,
-        league: leagueNameById.get(m._id),
-      })),
-    ).map((label, i) => ({
-      label,
-      // The part added past "name · years", shown on the row too.
-      league:
-        label === teamOptionLabel(teamFullName(matches[i]), matches[i].yearsActive)
-          ? undefined
-          : leagueNameById.get(matches[i]._id),
+  /**
+   * NEO-991 — a chosen team's league, kept for when a later answer leaves the
+   * team out. Adjusted during render, as `heldRanked` is above.
+   */
+  const [chosenLeagues, setChosenLeagues] = useState<ReadonlyMap<Id<"teams">, string>>(
+    () => new Map(),
+  );
+  const unkept = (shownRanked ?? []).flatMap(({ team, leagueName }) =>
+    leagueName && value.includes(team._id) && chosenLeagues.get(team._id) !== leagueName
+      ? [[team._id, leagueName] as const]
+      : [],
+  );
+  if (unkept.length > 0) setChosenLeagues(new Map([...chosenLeagues, ...unkept]));
+
+  /**
+   * NEO-991 — one label per team on screen, the chosen ones and the rows on
+   * offer together: name and years, and the league only where two would
+   * otherwise read the same (a men's and a women's club of one name). So a
+   * chosen "Arsenal" and the other one on offer both say which they are.
+   */
+  const { optionLabels, chipLabelById } = useMemo(() => {
+    const chosen = (selectedRows ?? []).filter((row) => value.includes(row._id));
+    const teams = [...chosen, ...matches].map((team) => ({
+      id: team._id,
+      name: teamFullName(team),
+      yearsActive: team.yearsActive,
+      league: leagueNameById.get(team._id) ?? chosenLeagues.get(team._id),
     }));
-  }, [matches, leagueNameById]);
+    const all = teamOptionLabels(teams).map((label, i) => ({
+      id: teams[i].id,
+      name: teams[i].name,
+      label,
+      // The part added past "name · years", shown on the row and chip too.
+      league:
+        label === teamOptionLabel(teams[i].name, teams[i].yearsActive)
+          ? undefined
+          : teams[i].league,
+    }));
+    return {
+      optionLabels: all.slice(chosen.length),
+      chipLabelById: new Map(
+        all
+          .slice(0, chosen.length)
+          .map((t) => [t.id as string, t.league ? `${t.name} · ${t.league}` : t.name] as const),
+      ),
+    };
+  }, [selectedRows, value, matches, leagueNameById, chosenLeagues]);
 
   // An exact match already exists — no "create" offer, it'd just be a
   // confusing duplicate-name affordance.
@@ -635,6 +662,8 @@ export default function TeamPicker({
   const addChip = (id: Id<"teams">) => {
     if (disabled) return;
     if (value.includes(id)) return;
+    const league = leagueNameById.get(id);
+    if (league) setChosenLeagues((kept) => new Map(kept).set(id, league));
     // NEO-556: a team picked over No Team REPLACES it. The list is only the
     // new team (No Team carries none), and that non-empty list is the one
     // signal the caller needs — see `TeamPickerNoTeam`.
@@ -761,8 +790,8 @@ export default function TeamPicker({
           key={id}
           className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded-full bg-chip text-xs"
         >
-          <span id={chipTextId(id)} className="min-w-0 wrap-anywhere" aria-label={`Team: ${labelById.get(id as unknown as string) ?? "Loading…"}`}>
-            {labelById.get(id as unknown as string) ?? "Loading…"}
+          <span id={chipTextId(id)} className="min-w-0 wrap-anywhere" aria-label={`Team: ${chipLabelById.get(id as unknown as string) ?? "Loading…"}`}>
+            {chipLabelById.get(id as unknown as string) ?? "Loading…"}
           </span>
           {guestSportById.has(id as unknown as string) && (
             <SportTagById
@@ -773,7 +802,7 @@ export default function TeamPicker({
             type="button"
             disabled={disabled}
             onClick={() => removeChip(id)}
-            aria-label={`Remove team ${labelById.get(id as unknown as string) ?? id}`}
+            aria-label={`Remove team ${chipLabelById.get(id as unknown as string) ?? id}`}
             // NEO-356: on the chip's grey, pink TEXT is 3:1 in dark and ink-3 is
             // 3.9:1 (tokens.ts TEXT_NEVER_ON). Quiet ink-2 at rest; under the
             // pointer or focus the × takes a pink FILL with black ink (6:1 in
@@ -959,7 +988,7 @@ export default function TeamPicker({
                  * NEO-991 adds the league when the years cannot tell them apart.
                  */
                 const { label: optionLabel, league: toldApartBy } = optionLabels[idx];
-                const rowLeague = m.league || toldApartBy;
+                const rowLeague = toldApartBy || m.league;
                 return (
                   <button
                     key={m._id}
@@ -1033,6 +1062,7 @@ export default function TeamPicker({
                   highlightIdx === matches.length ? "true" : undefined
                 }
                 aria-label={`New team ${query.trim()}`}
+                aria-describedby={sameNameTeams.length > 0 ? alreadyHereId : undefined}
                 onClick={openNewTeam}
                 onMouseEnter={() => setHighlightIdx(matches.length)}
                 className={`w-full text-left px-2 py-1 text-sm rounded border-t border-rule-strong mt-1 pt-2 ${
@@ -1053,6 +1083,7 @@ export default function TeamPicker({
                     in the dialog. Offer here, insist there. */}
                 {sameNameTeams.length > 0 && (
                   <span
+                    id={alreadyHereId}
                     className={`mt-0.5 block text-[10px] ${secondaryTone(
                       highlightIdx === matches.length,
                     )}`}

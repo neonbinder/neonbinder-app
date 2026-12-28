@@ -6,6 +6,7 @@ import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
 import { buildTeamLine, teamPrefillInputs, type PlayerEvidence } from "../../../../convex/lib/teamPrefill";
 import { teamOptionLabels } from "../../../../lib/teams/team-era";
 import { teamFullName } from "../../../../lib/teams/team-name";
+import { useStaleWhileLoading } from "../../../../src/hooks/useStaleWhileLoading";
 import NeonButton from "../../../modules/NeonButton";
 import EntityLinkSearch from "../../EntityLinkSearch";
 import { useAnswered } from "../answered";
@@ -18,6 +19,8 @@ import { useSettleTeamNames } from "./use-settle-team-names";
 import type { TidyWrite } from "./tidy-write";
 
 type ContextPlayer = NonNullable<TidyCardContext>["players"][number];
+
+const NONE: never[] = [];
 
 type TeamChip = {
   teamId: Id<"teams">;
@@ -160,9 +163,15 @@ export default function TeamFillChips({
     () => new Set<string>(marketplaceChips.map((c) => c.teamId as string)),
     [marketplaceChips],
   );
-  const optionRows = useQuery(
+  const optionRowsLive = useQuery(
     api.teams.getManyByIds,
     optionIds.length > 0 ? { ids: [...optionIds].sort() } : "skip",
+  );
+  // NEO-991 — this and the leagues are held over a reload, or two chips of one
+  // name would read the same while it runs.
+  const optionRows = useStaleWhileLoading(
+    optionIds.length > 0 ? optionRowsLive : NONE,
+    sportId ?? "",
   );
   const playerNameById = useMemo(
     () => new Map(players.map((p) => [p.playerId as string, p.name] as const)),
@@ -185,7 +194,8 @@ export default function TeamFillChips({
   }, [line.options, optionRows, marketplaceIds, playerNameById]);
   // NEO-991 — leagues are asked for only when two chips share a name.
   const sharedName = new Set(careerTeams.map((c) => c.name)).size < careerTeams.length;
-  const leagues = useQuery(api.leagues.list, sportId && sharedName ? { sportId } : "skip");
+  const leaguesLive = useQuery(api.leagues.list, sportId && sharedName ? { sportId } : "skip");
+  const leagues = useStaleWhileLoading(sportId && sharedName ? leaguesLive : NONE, sportId ?? "");
   const careerChips = useMemo<TeamChip[]>(() => {
     const leagueById = new Map(
       (leagues ?? []).map((l) => [l._id as string, l.abbreviation ?? l.name] as const),

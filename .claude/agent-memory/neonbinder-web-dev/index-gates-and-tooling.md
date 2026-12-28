@@ -44,3 +44,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Time a save without touching the spec](reference_time_a_save_without_touching_the_spec.md) — scratch reporter + convex logs; step titles are generic, match the click by server log
 - [Screenshot with mocked convex](reference_screenshot_a_screen_with_mocked_convex.md) — no deployment: vite harness in scratchpad aliasing convex/react; both themes, desktop + phone
 - [zsh array syntax trips the removal check](reference_zsh_array_syntax_trips_the_removal_check.md) — a denied gate call that deletes nothing; use git diff --name-only --relative | xargs
+- [Prove a test fails first in a scratch copy](reference_prove_a_test_fails_first_in_a_scratch_copy.md) — rsync apps/web, symlink node_modules, overlay HEAD sources; never revert in a shared worktree
