@@ -41,6 +41,8 @@ import {
 import { getFunctionName } from "convex/server";
 import type { ActionCtx } from "./_generated/server";
 import {
+  callAutoCropFast,
+  callAutoCropHeavy,
   callDeriveCopyPhotos,
   callExtract,
   callProcessEntryFast,
@@ -1172,5 +1174,89 @@ describe("callDeriveCopyPhotos (NEO-427)", () => {
   ])("refuses %s", async (_label, body) => {
     stubFetch(async () => okResponse(body));
     await expect(callDeriveCopyPhotos(stubCtx(), ARGS)).rejects.toThrow(/derive-copy-photos/);
+  });
+});
+
+describe("auto crop (NEO-988)", () => {
+  const photo = { image: new Uint8Array([0xff, 0xd8, 0xff, 1]), contentType: "image/jpeg" as const };
+  const b64 = (text: string) => Buffer.from(text).toString("base64");
+  const answer = (body: Record<string, unknown>) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+
+  beforeEach(() => {
+    vi.stubEnv("NEONBINDER_PREPROCESS_URL", "http://localhost:8081");
+    vi.stubEnv("NEONBINDER_PREPROCESS_FAST_URL", "http://localhost:8082");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  test("FAST gets the photo as multipart with no baseline; a decline hands its baseline back as JSON", async () => {
+    const seen: Array<{ url: string; image: number; baseline: unknown }> = [];
+    const baseline = { rotation_degrees: 90, confidence: 0.8, text_count: 12 };
+    stubFetch(async (url, init) => {
+      const form = init!.body as FormData;
+      seen.push({ url: String(url), image: (form.get("image") as Blob).size, baseline: form.get("baseline") });
+      return answer({ needs_escalation: true, baseline, outcome: null, image: null, thumb: null });
+    });
+    await expect(callAutoCropFast(stubCtx(), photo)).resolves.toEqual({
+      needsEscalation: true,
+      baseline: JSON.stringify(baseline),
+    });
+    expect(seen).toEqual([{ url: "http://localhost:8082/auto-crop", image: 4, baseline: null }]);
+  });
+
+  test("HEAVY gets the baseline field; a cropped answer is decoded", async () => {
+    const seen: Array<{ url: string; baseline: unknown }> = [];
+    stubFetch(async (url, init) => {
+      seen.push({ url: String(url), baseline: (init!.body as FormData).get("baseline") });
+      return answer({
+        needs_escalation: false,
+        baseline: null,
+        outcome: "cropped",
+        content_type: "image/jpeg",
+        image: { data_b64: b64("full") },
+        thumb: { data_b64: b64("small") },
+      });
+    });
+    const result = await callAutoCropHeavy(stubCtx(), { ...photo, baseline: '{"confidence":1}' });
+    expect(seen).toEqual([{ url: "http://localhost:8081/auto-crop", baseline: '{"confidence":1}' }]);
+    expect(result).toMatchObject({ needsEscalation: false, outcome: "cropped", contentType: "image/jpeg" });
+    if (result.needsEscalation || result.outcome !== "cropped") throw new Error("not cropped");
+    expect(Buffer.from(result.image).toString()).toBe("full");
+    expect(Buffer.from(result.thumb).toString()).toBe("small");
+  });
+
+  test.each(["already_cropped", "not_found"])("%s comes through as the outcome", async (outcome) => {
+    stubFetch(async () => answer({ needs_escalation: false, baseline: null, outcome, image: null, thumb: null }));
+    await expect(callAutoCropFast(stubCtx(), photo)).resolves.toEqual({ needsEscalation: false, outcome });
+  });
+
+  test("each service's call keeps its /process-entry budget", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    stubFetch(async () => answer({ needs_escalation: false, outcome: "not_found" }));
+    await callAutoCropFast(stubCtx(), photo);
+    await callAutoCropHeavy(stubCtx(), photo);
+    expect(timeoutSpy.mock.calls.map(([ms]) => ms)).toEqual([60_000, 400_000]);
+    timeoutSpy.mockRestore();
+  });
+
+  test("a 200 out of shape is a retryable error", async () => {
+    stubFetch(async () => answer({ needs_escalation: false, outcome: "sideways" }));
+    const err = await callAutoCropFast(stubCtx(), photo).catch((e: unknown) => e);
+    expect(isNonRetryableError(err)).toBe(false);
+    expect((err as Error).message).toMatch(/unknown outcome/);
+  });
+
+  test.each([
+    [422, "INVALID_BASELINE", true],
+    [413, "IMAGE_TOO_LARGE", true],
+    [502, "UPSTREAM_FAILED", false],
+  ])("HTTP %i %s: terminal %s", async (status, code, terminal) => {
+    stubFetch(async () => errorResponse(status, { error_code: code, detail: "x" }));
+    const err = await callAutoCropHeavy(stubCtx(), photo).catch((e: unknown) => e);
+    expect(isNonRetryableError(err)).toBe(terminal);
+    expect(parsePreprocessErrorCode((err as Error).message)).toBe(code);
   });
 });

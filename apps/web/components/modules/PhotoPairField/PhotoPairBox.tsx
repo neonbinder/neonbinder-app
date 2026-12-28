@@ -68,6 +68,12 @@ export interface PhotoPairUndo {
   onUndo: () => void;
 }
 
+/** A failed edit's line in the status line; an Auto crop's (NEO-988) says its own reason. */
+function failedWords(side: PhotoPairSide, pending: PendingPhotoEdit): string {
+  if (pending.auto) return `${SIDE_WORD[side]}: ${pending.error ?? "Not cropped."}`;
+  return `The ${side} edit didn\u2019t save. Open the ${side} photo to try again.`;
+}
+
 /**
  * The box itself: what it shows and what can be done, with no opinion on when
  * a photo saves. `LivePhotoPairField` and the held field supply that.
@@ -358,11 +364,14 @@ export default function PhotoPairBox({
       )}
       <p id={statusId} className="mt-2 text-xs text-ink-3" role="status">
         {status}
-        {PHOTO_SIDES.filter((side) => photos?.[side]?.pending?.status === "failed").map((side) => (
-          <span key={side} className="block text-notice-warn-ink">
-            The {side} edit didn&rsquo;t save. Open the {side} photo to try again.
-          </span>
-        ))}
+        {PHOTO_SIDES.map((side) => {
+          const pending = photos?.[side]?.pending;
+          return pending?.status === "failed" ? (
+            <span key={side} className="block text-notice-warn-ink">
+              {failedWords(side, pending)}
+            </span>
+          ) : null;
+        })}
       </p>
       {/* Outside the status line, so the line says only what happened; the Undo is the way back. */}
       {undo && (

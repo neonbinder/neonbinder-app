@@ -46,6 +46,18 @@ export function putWords(sides: readonly PhotoPairSide[]): { doing: string; done
 /** Runs one write in the box: says `doing`, then `done`, or the error. */
 export type PhotoPairRun = (doing: string, done: string, work: () => Promise<void>) => void;
 
+/** A write that can be taken back, as the box's Undo holds it. */
+export interface PhotoPairUndoable {
+  /** The side whose Add / Replace takes the keyboard as the Undo button goes. */
+  side: PhotoPairSide;
+  /** Puts back both sides' photos (an Auto crop's Undo, NEO-988): the words say both. */
+  both?: boolean;
+  undo: PhotoPairUndoFn;
+}
+
+/** Says what a background job did, once it lands (NEO-988: Auto crop), with its Undo. */
+export type PhotoPairTell = (status: string, undo: PhotoPairUndoable | null) => void;
+
 export default function LivePhotoPairField({
   boxId,
   line,
@@ -80,12 +92,16 @@ export default function LivePhotoPairField({
   previewKeyOf?: (side: PhotoPairSide) => string;
   className?: string;
   /** The host's own buttons after Swap, sharing the box's busy state, status line and alert. */
-  extra?: (box: { busy: boolean; run: PhotoPairRun }) => ReactNode;
+  extra?: (box: { busy: boolean; run: PhotoPairRun; tell: PhotoPairTell }) => ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(initialError ?? null);
-  const [undo, setUndo] = useState<{ side: PhotoPairSide; undo: PhotoPairUndoFn } | null>(null);
+  const [undo, setUndo] = useState<PhotoPairUndoable | null>(null);
+  const tell: PhotoPairTell = (words, undoable) => {
+    setStatus(words);
+    setUndo(undoable);
+  };
 
   /** `done` may be read after the work, when what happened decides the words. */
   const run = async (doing: string, done: string | (() => string), work: () => Promise<void>, after?: () => void) => {
@@ -131,12 +147,17 @@ export default function LivePhotoPairField({
       onOpen={onOpen}
       previewKeyOf={previewKeyOf}
       className={className}
-      extra={extra?.({ busy, run: (doing, done, work) => void run(doing, done, work) })}
+      extra={extra?.({ busy, run: (doing, done, work) => void run(doing, done, work), tell })}
       undo={
         undo
           ? {
               side: undo.side,
-              onUndo: () => void run(`Putting the ${undo.side} photo back…`, `${SIDE_WORD[undo.side]} photo is back.`, undo.undo),
+              onUndo: () =>
+                void run(
+                  `Putting the ${undo.both ? "front and back photos" : `${undo.side} photo`} back…`,
+                  undo.both ? "Front and back photos are back." : `${SIDE_WORD[undo.side]} photo is back.`,
+                  undo.undo,
+                ),
             }
           : null
       }

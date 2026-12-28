@@ -499,6 +499,22 @@ describe("pending, failure and Undo", () => {
     expect(dismissFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("a failed auto crop says why and only dismisses: no Try again (NEO-988)", async () => {
+    const dismissFailure = vi.fn(async () => undefined);
+    const front = side({
+      pending: { status: "failed", edit: { turns: 0, crop: null }, error: "This photo is already cropped.", auto: true },
+      dismissFailure,
+    });
+    const { dialog } = open({ label: "a card", front });
+    expect(within(dialog).getByText("This photo is already cropped.")).toBeTruthy();
+    await waitFor(() => expect(front.load).toHaveBeenCalled());
+    // The tools are in: an editable photo, where a hand edit's failure would offer Try again.
+    await within(dialog).findByRole("button", { name: "Crop by hand" });
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Keep the old photo" })));
+    expect(dismissFailure).toHaveBeenCalledTimes(1);
+  });
+
   it("a save whose render then fails: Saved. goes, the failure is the only word, and Undo goes; a retry that lands says so", async () => {
     const save = vi.fn(async () => undefined);
     const undo = vi.fn(async () => undefined);

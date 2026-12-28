@@ -7,7 +7,8 @@
  * The save is asynchronous. Save photo hands the edit over and is accepted at
  * once; the picture shows the edit straight away from the source the tools
  * drew on (`./previewStore.ts`), with "Touching it up…" until the new file
- * lands. A render that fails leaves the old photo live and offers Try again.
+ * lands. A render that fails leaves the old photo live and offers Try again
+ * (a failed Auto crop, NEO-988, only dismisses).
  *
  * A dialog, so it stays out of the URL: Escape closes it (and only it, never
  * the card drawer under it) and focus goes back to the photo that opened it
@@ -443,7 +444,8 @@ export default function CardPhotoViewer({
           editsLeft={editable?.editsLeft}
           pending={pending}
           busy={busy}
-          onTryAgain={editable && current?.save ? tryAgain : undefined}
+          // NEO-988: saving a failed Auto crop's edit again would change nothing; it only dismisses.
+          onTryAgain={editable && current?.save && !pending?.auto ? tryAgain : undefined}
           onKeepOld={current?.dismissFailure ? keepOld : undefined}
           parkRef={parkOnHeading}
         />

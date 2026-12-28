@@ -17,13 +17,15 @@ import {
   MAX_COPY_PHOTO_EDITS_PER_HOUR,
   MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT,
   MAX_PHOTO_EDIT_RENDERS_PER_HOUR,
+  PHOTO_AUTO_CROP_STALE_MS,
   PHOTO_EDIT_RENDER_STALE_MS,
   PHOTO_EDIT_TICKET_WINDOW_MS,
   PLACEHOLDER_MAX_IMAGE_EDITS,
 } from "./lib/photoEdit";
 import { PHOTO_EDIT_COPY } from "./photoEditRows";
+import { heavyPreprocessPool } from "./placeholderHeavyPool";
 import schema from "./schema";
-import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 
 const modules = (import.meta as unknown as {
@@ -90,6 +92,25 @@ let r2Gets: string[];
 let warmups: number;
 let signedExpiries: number[];
 let onScanRender: (body: ScanRender) => Response;
+/** NEO-988 — each `/auto-crop` call: which service, the photo's size, and any `baseline` field. */
+let autoCrops: Array<{ service: "fast" | "heavy"; imageBytes: number; baseline: string | null }>;
+let onAutoCrop: (service: "fast" | "heavy") => Response;
+
+const BASELINE = { rotation_degrees: 90, confidence: 0.8, text_count: 12 };
+const autoCropped = () =>
+  json(200, {
+    needs_escalation: false,
+    baseline: null,
+    outcome: "cropped",
+    source: "stored",
+    content_type: "image/jpeg",
+    image: { width: 1600, height: 1200, size_bytes: 12, data_b64: jpeg("auto-image").toString("base64") },
+    thumb: { width: 360, height: 270, size_bytes: 12, data_b64: jpeg("auto-thumb").toString("base64") },
+  });
+const autoAnswer = (outcome: "already_cropped" | "not_found") =>
+  json(200, { needs_escalation: false, baseline: null, outcome, source: null, content_type: null, image: null, thumb: null });
+const autoEscalate = () =>
+  json(200, { needs_escalation: true, baseline: BASELINE, outcome: null, source: null, content_type: null, image: null, thumb: null });
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -124,6 +145,8 @@ beforeEach(() => {
   r2Gets = [];
   warmups = 0;
   signedExpiries = [];
+  autoCrops = [];
+  onAutoCrop = autoCropped;
   onScanRender = renderOk({
     players: ["Dwight Gooden"],
     team: "Mets",
@@ -149,6 +172,17 @@ beforeEach(() => {
     if (url.pathname === "/warmup") {
       warmups += 1;
       return json(200, { status: "warm" });
+    }
+    if (url.pathname === "/auto-crop") {
+      const form = await request.formData();
+      const baseline = form.get("baseline");
+      const service = url.port === "8082" ? "fast" : "heavy";
+      autoCrops.push({
+        service,
+        imageBytes: (form.get("image") as Blob).size,
+        baseline: baseline === null ? null : String(baseline),
+      });
+      return onAutoCrop(service);
     }
     if (url.pathname === "/render-edit") {
       if ((request.headers.get("content-type") ?? "").startsWith("multipart/form-data")) {
@@ -182,7 +216,11 @@ beforeEach(() => {
 
 let harnesses: Array<ReturnType<typeof convexTest>> = [];
 afterEach(async () => {
-  for (const t of harnesses) await drainScheduled(t);
+  for (const t of harnesses) {
+    await drainScheduled(t);
+    // NEO-988: an auto crop's deadline is scheduled minutes out; nothing drains it.
+    await cancelScheduled(t);
+  }
   harnesses = [];
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -1327,5 +1365,362 @@ describe("NEO-381 renderCatalogPhoto: a failed render leaves no files behind", (
     const r = await catalogRender(null);
     await r.run();
     expect(r.sizes).toEqual(["catalog"]);
+  });
+});
+
+describe("NEO-988: auto crop", () => {
+  const BACK_TOKEN = "d".repeat(32);
+
+  // Two services, so a call says which one it went to.
+  beforeEach(() => {
+    vi.stubEnv("NEONBINDER_PREPROCESS_FAST_URL", "http://localhost:8082");
+  });
+
+  async function autoWorld(sides: Array<"front" | "back"> = ["front"]) {
+    const w = await copyWorld();
+    await w.t.run(async (ctx) => {
+      if (!sides.includes("front")) await ctx.db.delete(w.photoId);
+      if (sides.includes("back")) {
+        await ctx.db.insert("collectionCopyPhotos", {
+          ownerId: OWNER,
+          copyId: w.copyId,
+          side: "back",
+          token: BACK_TOKEN,
+          contentType: "image/jpeg",
+          imageBytes: 100,
+          thumbBytes: 10,
+          status: "live",
+          since: 1,
+        });
+      }
+    });
+    const press = () => w.me.action(api.photoEdits.autoCropCopyPhotos, { copyId: w.copyId });
+    const read = async () => (await w.me.query(api.copyPhotos.photosOf, { copyIds: [w.copyId] }))[0];
+    const tickets = () => w.t.run((ctx) => ctx.db.query("photoEditTickets").collect());
+    /** Make the in-flight edit and its ticket look `ms` old. */
+    const age = (ms: number) =>
+      w.t.run(async (ctx) => {
+        for (const row of await ctx.db.query("collectionCopyPhotos").collect()) {
+          if (!row.pendingEdit) continue;
+          await ctx.db.patch(row._id, { pendingEdit: { ...row.pendingEdit, requestedAt: Date.now() - ms } });
+        }
+        for (const ticket of await ctx.db.query("photoEditTickets").collect()) {
+          await ctx.db.patch(ticket._id, { createdAt: Date.now() - ms });
+        }
+      });
+    return { ...w, press, read, tickets, age };
+  }
+
+  /** The heavy pool's component isn't registered here: catch the enqueue and run it by hand. */
+  function catchHeavy() {
+    const queued: Array<{ args: Record<string, unknown>; context: Record<string, unknown> }> = [];
+    vi.spyOn(heavyPreprocessPool, "enqueueAction").mockImplementation((async (
+      _ctx: unknown,
+      _fn: unknown,
+      args: Record<string, unknown>,
+      options: { context: Record<string, unknown> },
+    ) => {
+      queued.push({ args, context: options.context });
+      return "work-1";
+    }) as never);
+    return queued;
+  }
+  const runHeavy = (t: ReturnType<typeof convexTest>, args: Record<string, unknown>) =>
+    t.action(internal.photoEdits.autoCropCopyHeavy, args as never);
+  const heavyDone = (t: ReturnType<typeof convexTest>, context: Record<string, unknown>, kind: "success" | "failed") =>
+    t.mutation(internal.photoEditRows.onHeavyAutoCropComplete, {
+      workId: "work-1",
+      context,
+      result: kind === "success" ? { kind, returnValue: null } : { kind, error: "preprocess HTTP 503" },
+    } as never);
+
+  test("both sides: returns at once, crops each from the stored photo and lands like a hand edit, with Undo", async () => {
+    const w = await autoWorld(["front", "back"]);
+    const { edits } = await w.press();
+    expect(edits.map((e) => e.side)).toEqual(["front", "back"]);
+    const during = await w.read();
+    expect(during.edits?.map((e) => [e.side, e.status, e.auto, e.turns, e.crop])).toEqual([
+      ["front", "rendering", true, 0, null],
+      ["back", "rendering", true, 0, null],
+    ]);
+    await drainScheduled(w.t);
+
+    expect(autoCrops.map((c) => [c.service, c.baseline])).toEqual([
+      ["fast", null],
+      ["fast", null],
+    ]);
+    expect([...r2Gets].sort()).toEqual([`copy-photos/${w.token}/image.jpg`, `copy-photos/${BACK_TOKEN}/image.jpg`]);
+    expect(scanRenders).toEqual([]);
+    expect(puts).toHaveLength(4);
+    const rows = await w.rows();
+    for (const edit of edits) {
+      expect(rows.find((r) => r._id === edit.photoId)).toMatchObject({ status: "live", source: "edit", side: edit.side });
+    }
+    expect(rows.filter((r) => r.status === "replaced")).toHaveLength(2);
+    expect((await w.read()).edits).toBeUndefined();
+    expect((await w.tickets()).map((t) => [t.auto, t.settledAt !== undefined])).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+
+    await w.me.action(api.photoEdits.undoCopyPhotoEdit, { copyId: w.copyId, photoId: edits[1].photoId });
+    expect((await w.rows()).find((r) => r.token === BACK_TOKEN)?.status).toBe("live");
+  });
+
+  test("one side: only the side with a photo", async () => {
+    const w = await autoWorld(["back"]);
+    const { edits } = await w.press();
+    expect(edits.map((e) => e.side)).toEqual(["back"]);
+    await drainScheduled(w.t);
+    expect(autoCrops).toHaveLength(1);
+    expect((await w.rows()).find((r) => r._id === edits[0].photoId)?.status).toBe("live");
+  });
+
+  test("a photo from a scan is cropped from the stored image, never the scan's original", async () => {
+    const w = await copyWorld({ scan: true });
+    await w.me.action(api.photoEdits.autoCropCopyPhotos, { copyId: w.copyId });
+    await drainScheduled(w.t);
+    expect(r2Gets).toEqual([`copy-photos/${w.token}/image.jpg`]);
+    expect(scanRenders).toEqual([]);
+    expect((await w.image())?.edits).toBeUndefined();
+  });
+
+  test("another collector's copy, a copy with no photo, and a side still rendering are refused, writing nothing", async () => {
+    const w = await autoWorld(["front", "back"]);
+    await expect(w.them.action(api.photoEdits.autoCropCopyPhotos, { copyId: w.copyId })).rejects.toThrow(
+      /isn't in your collection/,
+    );
+    expect(await w.tickets()).toEqual([]);
+    expect(await w.rows()).toHaveLength(2);
+
+    // The back is mid hand edit: neither side starts.
+    await w.me.action(api.photoEdits.saveCopyPhotoEdit, {
+      copyId: w.copyId,
+      side: "back",
+      edit: { turns: 1, crop: null },
+      expectToken: BACK_TOKEN,
+      mode: "stored",
+    });
+    await expect(w.press()).rejects.toThrow(/still being made/);
+    expect(await w.tickets()).toHaveLength(1);
+    expect(await w.rows()).toHaveLength(3);
+
+    const empty = await autoWorld([]);
+    await expect(empty.press()).rejects.toThrow(/no photo on this copy/);
+  });
+
+  test("the in-flight limit refuses both sides together", async () => {
+    const w = await autoWorld(["front", "back"]);
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: OWNER, createdAt: Date.now() });
+      }
+    });
+    await expect(w.press()).rejects.toThrow(PHOTO_EDIT_COPY.tooManyInFlight);
+    expect(await w.rows()).toHaveLength(2);
+    expect(await w.tickets()).toHaveLength(MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1);
+  });
+
+  test.each([
+    ["already_cropped", PHOTO_EDIT_COPY.alreadyCropped],
+    ["not_found", PHOTO_EDIT_COPY.edgesNotFound],
+  ] as const)("%s fails the row in words and leaves the photo alone; pressing again retries", async (outcome, words) => {
+    onAutoCrop = () => autoAnswer(outcome);
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    expect(puts).toEqual([]);
+    expect((await w.read()).edits).toMatchObject([{ side: "front", status: "failed", auto: true, error: words }]);
+    expect((await w.read()).front?.imageUrl).toMatch(w.token);
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
+
+    onAutoCrop = autoCropped;
+    await w.press();
+    await drainScheduled(w.t);
+    // The old note is gone for good, not just hidden behind the newer edit.
+    expect((await w.read()).edits).toBeUndefined();
+  });
+
+  test("a hand edit after a failed auto crop supersedes its note", async () => {
+    onAutoCrop = () => autoAnswer("not_found");
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    await w.me.action(api.photoEdits.saveCopyPhotoEdit, {
+      copyId: w.copyId,
+      side: "front",
+      edit: { turns: 1, crop: null },
+      expectToken: w.token,
+      mode: "stored",
+    });
+    await drainScheduled(w.t);
+    expect((await w.read()).edits).toBeUndefined();
+  });
+
+  test.each([
+    ["a photo it can't read", 422, "IMAGE_UNDECODABLE", PHOTO_EDIT_COPY.autoCropUnusable],
+    // 409: a failure that is not the photo's fault, and one the caller doesn't repeat.
+    ["an upstream failure", 409, "SOMETHING", PHOTO_EDIT_COPY.autoCropFailed],
+  ])("%s settles the ticket and the row", async (_what, status, code, words) => {
+    onAutoCrop = () => json(status, { error_code: code, detail: "x" });
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    expect((await w.read()).edits).toMatchObject([{ status: "failed", error: words }]);
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
+  });
+
+  test("a declined card goes to the heavy pool with its baseline, and lands from there", async () => {
+    const queued = catchHeavy();
+    onAutoCrop = (service) => (service === "fast" ? autoEscalate() : autoCropped());
+    const w = await autoWorld();
+    const { edits } = await w.press();
+    await drainScheduled(w.t);
+    expect(queued).toHaveLength(1);
+    expect(queued[0].args).toMatchObject({ photoId: edits[0].photoId, baseline: JSON.stringify(BASELINE) });
+    expect((await w.read()).edits).toMatchObject([{ status: "rendering", auto: true }]);
+
+    await runHeavy(w.t, queued[0].args);
+    await heavyDone(w.t, queued[0].context, "success");
+    expect(autoCrops.map((c) => [c.service, c.baseline])).toEqual([
+      ["fast", null],
+      ["heavy", JSON.stringify(BASELINE)],
+    ]);
+    expect((await w.rows()).find((r) => r._id === edits[0].photoId)?.status).toBe("live");
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
+  });
+
+  test("a transient heavy failure is left to the pool; its last one settles the ticket and the row", async () => {
+    const queued = catchHeavy();
+    onAutoCrop = (service) => (service === "fast" ? autoEscalate() : json(502, { error_code: "UPSTREAM", detail: "x" }));
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    await expect(runHeavy(w.t, queued[0].args)).rejects.toThrow(/502/);
+    expect((await w.read()).edits).toMatchObject([{ status: "rendering" }]);
+    await heavyDone(w.t, queued[0].context, "failed");
+    expect((await w.read()).edits).toMatchObject([{ status: "failed", error: PHOTO_EDIT_COPY.autoCropFailed }]);
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
+  });
+
+  test("a heavy refusal of the photo is final at once", async () => {
+    const queued = catchHeavy();
+    onAutoCrop = (service) =>
+      service === "fast" ? autoEscalate() : json(422, { error_code: "PHOTO_TOO_LARGE", detail: "x" });
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    await runHeavy(w.t, queued[0].args);
+    expect((await w.read()).edits).toMatchObject([{ status: "failed", error: PHOTO_EDIT_COPY.autoCropUnusable }]);
+  });
+
+  test("an auto edit stays in flight past the hand edit's window, until its own", async () => {
+    catchHeavy();
+    onAutoCrop = () => autoEscalate();
+    const w = await autoWorld();
+    await w.press();
+    await drainScheduled(w.t);
+    const hand = () =>
+      w.me.action(api.photoEdits.saveCopyPhotoEdit, {
+        copyId: w.copyId,
+        side: "front",
+        edit: { turns: 1, crop: null },
+        expectToken: w.token,
+        mode: "stored",
+      });
+
+    await w.age(PHOTO_EDIT_RENDER_STALE_MS + 1000);
+    await expect(hand()).rejects.toThrow(/still being made/);
+    await expect(w.press()).rejects.toThrow(/still being made/);
+    const source = await w.me.action(api.photoEdits.photoEditSource, { ref: copyRef(w.copyId) });
+    expect(source.reason).toBe(PHOTO_EDIT_COPY.stillRendering);
+    // Its ticket is still one of those in flight.
+    const other = await w.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: OWNER, createdAt: Date.now() });
+      }
+      const copyId = await ctx.db.insert("collectionCopies", {
+        ownerId: OWNER,
+        cardId: w.fx.gooden1,
+        variantId: w.fx.baseId,
+        setId: w.fx.setId,
+        homeId: w.homeId,
+        quantity: 1,
+        hasPhotos: true,
+        lastUpdated: 0,
+      });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId,
+        side: "front",
+        token: "e".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 1,
+      });
+      return copyId;
+    });
+    await expect(w.me.action(api.photoEdits.autoCropCopyPhotos, { copyId: other })).rejects.toThrow(
+      PHOTO_EDIT_COPY.tooManyInFlight,
+    );
+
+    await w.age(PHOTO_AUTO_CROP_STALE_MS + 1000);
+    await expect(hand()).resolves.toHaveProperty("photoId");
+  });
+
+  test("the deadline fails a lost job, frees the button, and a late crop is dropped", async () => {
+    const queued = catchHeavy();
+    onAutoCrop = (service) => (service === "fast" ? autoEscalate() : autoCropped());
+    const w = await autoWorld();
+    const { edits } = await w.press();
+    await drainScheduled(w.t);
+    const scheduled = await w.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    const deadline = scheduled.find((f) => f.name.includes("expireAutoCrop"))!;
+    expect(deadline.scheduledTime - deadline._creationTime).toBeGreaterThan(PHOTO_AUTO_CROP_STALE_MS - 5000);
+
+    const ticketId = queued[0].args.ticketId as Id<"photoEditTickets">;
+    await w.t.mutation(internal.photoEditRows.expireAutoCrop, { photoId: edits[0].photoId, ticketId });
+    expect((await w.read()).edits).toMatchObject([{ status: "failed", error: PHOTO_EDIT_COPY.autoCropFailed }]);
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
+
+    // A retry the pool still holds calls nothing and writes nothing.
+    await runHeavy(w.t, queued[0].args);
+    expect(autoCrops).toHaveLength(1);
+    expect(puts).toEqual([]);
+    expect((await w.rows()).find((r) => r._id === w.photoId)?.status).toBe("live");
+    onAutoCrop = autoCropped;
+    await expect(w.press()).resolves.toHaveProperty("edits");
+  });
+
+  test("a photo replaced mid-crop keeps the new one; the crop of the old one says so", async () => {
+    const queued = catchHeavy();
+    onAutoCrop = (service) => (service === "fast" ? autoEscalate() : autoCropped());
+    const w = await autoWorld();
+    const { edits } = await w.press();
+    await drainScheduled(w.t);
+    const fresh = await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.photoId, { status: "replaced", since: Date.now() });
+      return await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: w.copyId,
+        side: "front",
+        token: "f".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: Date.now(),
+      });
+    });
+    await runHeavy(w.t, queued[0].args);
+    const rows = await w.rows();
+    expect(rows.find((r) => r._id === fresh)?.status).toBe("live");
+    expect(rows.find((r) => r._id === edits[0].photoId)).toMatchObject({
+      status: "pending",
+      pendingEdit: { status: "failed", error: expect.stringContaining("This photo changed") },
+    });
+    expect((await w.tickets())[0].settledAt).toBeGreaterThan(0);
   });
 });

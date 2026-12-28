@@ -16,6 +16,8 @@
  *                          processed output (FAST; NEO-427)
  *   POST /read-card-pair, /check-version, /border-values → card
  *                          identification (FAST; NEO-939, `lib/intakeModels.ts`)
+ *   POST /auto-crop      → find the card's edges in one stored photo, sent as
+ *                          bytes (FAST first, HEAVY on escalation; NEO-988)
  *   POST /warmup         → force an instance resident (FAST fired directly on
  *                          start; HEAVY enqueued on the heavy pool, to the
  *                          instance limit, on start and on the first escalation)
@@ -1002,6 +1004,82 @@ export async function callRenderEditBytes(
     thumb: decodeBase64(wire.thumb?.data_b64, "thumb", "/render-edit"),
     contentType,
   };
+}
+
+// ─── NEO-988 — auto crop of one stored photo ────────────────────────────────
+
+type AutoCropWire = {
+  needs_escalation?: unknown;
+  baseline?: unknown;
+  outcome?: unknown;
+  content_type?: unknown;
+  image?: { data_b64?: unknown } | null;
+  thumb?: { data_b64?: unknown } | null;
+};
+
+export type AutoCropAnswer =
+  /** FAST declined; `baseline` is what it measured, as JSON, for HEAVY. */
+  | { needsEscalation: true; baseline?: string }
+  | { needsEscalation: false; outcome: "already_cropped" | "not_found" }
+  | ({ needsEscalation: false; outcome: "cropped" } & DerivedCopyPhotos);
+
+type AutoCropInput = {
+  image: Uint8Array<ArrayBuffer>;
+  contentType: "image/jpeg" | "image/webp";
+  /** HEAVY only: the FAST answer's `baseline`, as JSON. */
+  baseline?: string;
+};
+
+/**
+ * `/auto-crop`: one photo up as multipart, the box found by the service. A
+ * cropped answer carries the 1600/360 sizes. Writes nothing on the service.
+ * Errors are thrown as every call here throws them; a 200 out of shape is
+ * thrown plain.
+ */
+async function callAutoCrop(
+  ctx: ActionCtx,
+  service: PreprocessService,
+  operation: string,
+  timeoutMs: number,
+  args: AutoCropInput,
+): Promise<AutoCropAnswer> {
+  const form = new FormData();
+  form.append("image", new Blob([args.image], { type: args.contentType }), "photo");
+  if (args.baseline !== undefined) form.append("baseline", args.baseline);
+  const wire = await preprocessPost<AutoCropWire>(ctx, service, "/auto-crop", form, operation, timeoutMs);
+  if (wire.needs_escalation === true) {
+    const baseline = wire.baseline;
+    return {
+      needsEscalation: true,
+      ...(baseline && typeof baseline === "object" && !Array.isArray(baseline)
+        ? { baseline: JSON.stringify(baseline) }
+        : {}),
+    };
+  }
+  if (wire.outcome === "already_cropped" || wire.outcome === "not_found") {
+    return { needsEscalation: false, outcome: wire.outcome };
+  }
+  if (wire.outcome !== "cropped") throw new Error("preprocess returned an unknown outcome from /auto-crop");
+  if (wire.content_type !== "image/jpeg" && wire.content_type !== "image/webp") {
+    throw new Error("preprocess returned an unknown content type from /auto-crop");
+  }
+  return {
+    needsEscalation: false,
+    outcome: "cropped",
+    image: decodeBase64(wire.image?.data_b64, "image", "/auto-crop"),
+    thumb: decodeBase64(wire.thumb?.data_b64, "thumb", "/auto-crop"),
+    contentType: wire.content_type,
+  };
+}
+
+/** The FAST service's try, on `/process-entry`'s FAST budget. */
+export async function callAutoCropFast(ctx: ActionCtx, args: AutoCropInput): Promise<AutoCropAnswer> {
+  return callAutoCrop(ctx, FAST_SERVICE(), "preprocessAutoCropFast", PREPROCESS_FAST_TIMEOUT_MS, args);
+}
+
+/** The HEAVY service's, for a card FAST declined: on `/process-entry`'s HEAVY budget. */
+export async function callAutoCropHeavy(ctx: ActionCtx, args: AutoCropInput): Promise<AutoCropAnswer> {
+  return callAutoCrop(ctx, HEAVY_SERVICE(), "preprocessAutoCropHeavy", PREPROCESS_HEAVY_TIMEOUT_MS, args);
 }
 
 /**

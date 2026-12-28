@@ -33,11 +33,14 @@ import type { Id } from "./_generated/dataModel";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import {
+  callAutoCropFast,
+  callAutoCropHeavy,
   callRenderEdit,
   callRenderEditBytes,
   callWarmupFast,
   ENTRY_NOT_FOUND_CODE,
   parsePreprocessErrorCode,
+  type AutoCropAnswer,
   type RenderEditClassify,
 } from "./adapters/preprocess";
 import { getGCSClient, objectExists, readObjectWithin } from "./adapters/gcs";
@@ -45,10 +48,10 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { CATALOG_PHOTO_COPY, catalogSizeProblem, sharedPhotoSourceValidator } from "./catalogPhotos";
 import { COLLECTION_ERRORS, refuse } from "./collection";
 import { copyPhotoObjectKey, copyPhotoReadUrl, MAX_COPY_PHOTO_BYTES, MAX_COPY_THUMB_BYTES } from "./copyPhotos";
-import { PHOTO_EDIT_COPY } from "./photoEditRows";
+import { autoCropArgs, PHOTO_EDIT_COPY } from "./photoEditRows";
 import { catalogPhotoObjectKey, catalogPhotoReadUrl } from "./lib/catalogPhotoRows";
 import { imageDimensions } from "./lib/imageDimensions";
-import { PHOTO_EDIT_RENDER_STALE_MS, type PhotoEdit, type PhotoEditCrop } from "./lib/photoEdit";
+import { PHOTO_EDIT_RENDER_STALE_MS, renderStaleMs, type PhotoEdit, type PhotoEditCrop } from "./lib/photoEdit";
 import {
   CLERK_USER_ID_RE,
   PLACEHOLDER_JOB_ID_RE,
@@ -289,7 +292,7 @@ async function sourceOf(
   });
   if (!facts) return { mode: "viewOnly", reason: "There's no photo on this side yet." };
   const pending = facts.pendingEdit ? { pending: facts.pendingEdit } : {};
-  if (facts.pendingEdit?.status === "rendering" && now - facts.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS) {
+  if (facts.pendingEdit?.status === "rendering" && now - facts.pendingEdit.requestedAt < renderStaleMs(facts.pendingEdit)) {
     return { mode: "viewOnly", reason: PHOTO_EDIT_COPY.stillRendering, ...pending };
   }
   // Inside the scan's two days the copy edits from the scan's original; a
@@ -344,6 +347,26 @@ export const saveCopyPhotoEdit = action({
   handler: async (ctx, args): Promise<{ photoId: Id<"collectionCopyPhotos"> }> => {
     const userId = await requireSignedIn(ctx);
     return await ctx.runMutation(internal.photoEditRows.reserveCopyEdit, { userId, ...args });
+  },
+});
+
+/**
+ * NEO-988 — Auto crop every side of a saved copy that has a photo. Returns at
+ * once with each side's edit row id (which `undoCopyPhotoEdit` takes once it
+ * has landed); the crop runs in the background from the stored photo, and
+ * reads back through `copyPhotos.photosOf` (`edits`, marked `auto`).
+ */
+export const autoCropCopyPhotos = action({
+  args: { copyId: v.id("collectionCopies") },
+  returns: v.object({
+    edits: v.array(v.object({ side: sideValidator, photoId: v.id("collectionCopyPhotos") })),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ edits: Array<{ side: "front" | "back"; photoId: Id<"collectionCopyPhotos"> }> }> => {
+    const userId = await requireSignedIn(ctx);
+    return await ctx.runMutation(internal.photoEditRows.reserveAutoCrop, { userId, copyId: args.copyId });
   },
 });
 
@@ -628,6 +651,135 @@ export const renderCopyEdit = internalAction({
     } catch (err) {
       console.warn(`[renderCopyEdit] ${args.photoId}: ${messageOf(err)}`);
       await fail(failureWords(err, PHOTO_EDIT_COPY.agedOutMidSave));
+    }
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-988: Auto crop (the rows are in `photoEditRows.ts`)
+// ───────────────────────────────────────────────────────────────────────────
+
+type AutoCropJob = {
+  ownerId: string;
+  photoId: Id<"collectionCopyPhotos">;
+  token: string;
+  expectToken: string;
+  liveContentType: "image/jpeg" | "image/webp";
+  ticketId: Id<"photoEditTickets">;
+  baseline?: string;
+};
+
+/** An auto crop failure, in the collector's words. */
+function autoCropFailureWords(err: unknown): string {
+  return UNUSABLE_CODES.has(parsePreprocessErrorCode(messageOf(err)))
+    ? PHOTO_EDIT_COPY.autoCropUnusable
+    : PHOTO_EDIT_COPY.autoCropFailed;
+}
+
+async function failAutoCrop(ctx: ActionCtx, job: AutoCropJob, error: string): Promise<void> {
+  await ctx.runMutation(internal.photoEditRows.failCopyEdit, {
+    photoId: job.photoId,
+    error,
+    ticketId: job.ticketId,
+  });
+}
+
+/** A final answer: fail the row with why, or put both files in R2 and commit like a hand edit. */
+async function landAutoCrop(
+  ctx: ActionCtx,
+  config: R2Config,
+  job: AutoCropJob,
+  answer: Exclude<AutoCropAnswer, { needsEscalation: true }>,
+): Promise<void> {
+  if (answer.outcome !== "cropped") {
+    const why = answer.outcome === "already_cropped" ? PHOTO_EDIT_COPY.alreadyCropped : PHOTO_EDIT_COPY.edgesNotFound;
+    await failAutoCrop(ctx, job, why);
+    return;
+  }
+  // Told it failed (its deadline passed) or swept meanwhile: a late crop is dropped.
+  if (!(await ctx.runQuery(internal.photoEditRows.autoCropWanted, { photoId: job.photoId }))) return;
+  const sent = await Promise.allSettled(
+    (["image", "thumb"] as const).map((size) =>
+      putObject(config, copyPhotoObjectKey(job.token, size, answer.contentType), answer[size], answer.contentType, R2_PUT_TIMEOUT_MS),
+    ),
+  );
+  for (const put of sent) if (put.status === "rejected") throw put.reason;
+  await ctx.runMutation(internal.photoEditRows.commitCopyEdit, {
+    ownerId: job.ownerId,
+    photoId: job.photoId,
+    expectToken: job.expectToken,
+    contentType: answer.contentType,
+    imageBytes: answer.image.byteLength,
+    thumbBytes: answer.thumb.byteLength,
+    ticketId: job.ticketId,
+  });
+}
+
+/**
+ * The FAST half (scheduled by `reserveAutoCrop`), from the stored photo, never
+ * the scan's original. A declined card goes to the heavy pool. Never throws: a
+ * failure is written onto the edit row.
+ */
+export const autoCropCopyFast = internalAction({
+  args: autoCropArgs,
+  returns: v.null(),
+  handler: async (ctx, job): Promise<null> => {
+    const config = r2Config();
+    if (!config) {
+      await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
+      return null;
+    }
+    try {
+      const stored = await readStoredPhoto(config, job.expectToken, job.liveContentType);
+      const answer = await withRetry(() =>
+        callAutoCropFast(ctx, { image: stored, contentType: job.liveContentType }),
+      );
+      if (answer.needsEscalation) {
+        await ctx.runMutation(internal.photoEditRows.enqueueHeavyAutoCrop, {
+          ...job,
+          ...(answer.baseline ? { baseline: answer.baseline } : {}),
+        });
+        return null;
+      }
+      await landAutoCrop(ctx, config, job, answer);
+    } catch (err) {
+      console.warn(`[autoCropCopyFast] ${job.photoId}: ${messageOf(err)}`);
+      await failAutoCrop(ctx, job, autoCropFailureWords(err));
+    }
+    return null;
+  },
+});
+
+/**
+ * The HEAVY half, run by the heavy pool. A transient failure throws, for the
+ * pool's retries (`onHeavyAutoCropComplete` records the last one); anything
+ * that can't change is written onto the row here.
+ */
+export const autoCropCopyHeavy = internalAction({
+  args: autoCropArgs,
+  returns: v.null(),
+  handler: async (ctx, job): Promise<null> => {
+    // A retry past the deadline, or of a row since gone, calls nothing.
+    if (!(await ctx.runQuery(internal.photoEditRows.autoCropWanted, { photoId: job.photoId }))) return null;
+    const config = r2Config();
+    if (!config) {
+      await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
+      return null;
+    }
+    try {
+      const stored = await readStoredPhoto(config, job.expectToken, job.liveContentType);
+      const answer = await callAutoCropHeavy(ctx, {
+        image: stored,
+        contentType: job.liveContentType,
+        ...(job.baseline ? { baseline: job.baseline } : {}),
+      });
+      if (answer.needsEscalation) throw new Error("preprocess heavy auto crop declined");
+      await landAutoCrop(ctx, config, job, answer);
+    } catch (err) {
+      console.warn(`[autoCropCopyHeavy] ${job.photoId}: ${messageOf(err)}`);
+      if (!isNonRetryableError(err)) throw err;
+      await failAutoCrop(ctx, job, autoCropFailureWords(err));
     }
     return null;
   },

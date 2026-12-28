@@ -75,7 +75,7 @@ import { refuseTakeDown, watchListings } from "./listingTakeDown";
 import { enqueueListingCards, listsAnywhere, listsOnMarketplaces } from "./listingOutbox";
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
-import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
+import { MAX_COPY_PHOTO_EDITS_PER_HOUR, renderStaleMs } from "./lib/photoEdit";
 import { CARD_ROWS_CAP, liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { sharesPhotos } from "./stockPhotoConsent";
 import { lenderReachesListing, pickPhotoHeir, type LenderCopy } from "./lib/listingPhotoLender";
@@ -142,6 +142,8 @@ export const copyPhotoEditStateValidator = v.object({
   turns: v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3)),
   crop: v.union(v.null(), photoEditCropValidator),
   requestedAt: v.number(),
+  /** NEO-988 — an Auto crop: a failed one has no Try again, only dismiss. */
+  auto: v.optional(v.boolean()),
 });
 
 /** A line's photos as its owner reads them. A side with no photo is absent. */
@@ -936,19 +938,21 @@ export const swap = mutation({
 // photo it replaces.
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Pending edit rows of one line, oldest first (bounded: a few per side at most). */
+/** Pending edit rows of one line, oldest first; the newest 20 pending rows are read. */
 async function pendingEditRowsOf(ctx: Pick<QueryCtx, "db">, copyId: Id<"collectionCopies">): Promise<PhotoRow[]> {
   const rows = await ctx.db
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "pending"))
+    // Newest first, so failed rows waiting for the sweep never hide a newer one.
+    .order("desc")
     .take(20);
-  return rows.filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
+  return rows.reverse().filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
 }
 
 /** An edit whose render is still on its way (not failed, not stale). */
 function isRendering(row: PhotoRow, now: number): boolean {
   return (
-    row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS
+    row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < renderStaleMs(row.pendingEdit)
   );
 }
 
@@ -969,8 +973,22 @@ async function editStatesOf(
       turns: edit.turns,
       crop: edit.crop,
       requestedAt: edit.requestedAt,
+      ...(edit.auto ? { auto: true } : {}),
     };
   });
+}
+
+/** NEO-988 — the caller's live photos of a line, front first: at least one, or a refusal. */
+export async function requireLivePhotos(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  copyId: Id<"collectionCopies">,
+): Promise<PhotoRow[]> {
+  const copy = await ctx.db.get(copyId);
+  if (!copy || copy.ownerId !== ownerId) refuse(COLLECTION_ERRORS.notFound, "That copy isn't in your collection.");
+  const photos = await livePhotosOf(ctx, copyId);
+  if (photos.length === 0) refuse(COLLECTION_ERRORS.notFound, "There's no photo on this copy to crop.");
+  return [...photos].sort((a, b) => Number(a.side === "back") - Number(b.side === "back"));
 }
 
 /** The caller's live photo on one side of a line, or a refusal in the collector's words. */
@@ -1011,8 +1029,14 @@ export async function reserveEditPhoto(
   }
   const now = Date.now();
   for (const row of await pendingEditRowsOf(ctx, args.copyId)) {
-    if (row.side === args.side && isRendering(row, now)) {
+    if (row.side !== args.side) continue;
+    if (isRendering(row, now)) {
       refuse(COLLECTION_ERRORS.invalid, "Your last change to this photo is still being made. Give it a moment.");
+    }
+    // NEO-988: a newer edit supersedes a failed Auto crop, so its note can't
+    // come back once this one lands (Auto crop again is the retry).
+    if (row.pendingEdit?.auto && row.pendingEdit.status === "failed") {
+      await ctx.db.patch(row._id, { pendingEdit: undefined });
     }
   }
   const recent = await ctx.db

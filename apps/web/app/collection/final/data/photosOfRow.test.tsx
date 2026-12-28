@@ -16,7 +16,20 @@ describe("photosOfRow", () => {
       edits: [{ photoId, side: "back", status: "failed", error: "No luck.", turns: 1, crop: null, requestedAt: 1 }],
     });
     expect(photos.front).toEqual(urls);
-    expect(photos.back).toEqual({ ...urls, pending: { status: "failed", edit: { turns: 1, crop: null }, error: "No luck." } });
+    // NEO-988: the edit's row id comes through, so an Auto crop can be followed by it.
+    expect(photos.back).toEqual({
+      ...urls,
+      pending: { status: "failed", edit: { turns: 1, crop: null }, error: "No luck.", photoId },
+    });
+  });
+
+  it("marks an Auto crop, so its failure offers no Try again (NEO-988)", () => {
+    const photos = photosOfRow({
+      copyId,
+      front: urls,
+      edits: [{ photoId, side: "front", status: "rendering", turns: 0, crop: null, requestedAt: 1, auto: true }],
+    });
+    expect(photos.front?.pending).toEqual({ status: "rendering", edit: { turns: 0, crop: null }, auto: true, photoId });
   });
 
   it("a side with no photo stays absent", () => {
