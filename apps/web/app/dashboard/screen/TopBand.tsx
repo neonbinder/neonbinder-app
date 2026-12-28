@@ -6,9 +6,10 @@ import { statsFit, type StatWidget } from "./stats";
 /**
  * NEO-853, NEO-912 — the top band: a lead section on the left (Out the Door,
  * the set boards, or the all-shipped tile) with a side column beside it. The
- * column is the actions first (Needs a Look, then the hopper's runs to
- * finish), which always draw, then the stat widgets (`./stats`), which are
- * only nice to see and fill whatever room the lead leaves.
+ * column is the actions first (the hopper's runs to finish; Needs a Look has
+ * its own full-width section above, NEO-982), which always draw, then the
+ * stat widgets (`./stats`), which are only nice to see and fill whatever room
+ * the lead leaves.
  *
  * Beside the lead (`lg` and up) a widget draws only if it fits in the height
  * the lead leaves it: the longest run of whole widgets, from the first, under
@@ -85,7 +86,7 @@ export default function TopBand({
   lead: ReactNode | null;
   /** The grid's columns at `lg`, per lead, as a literal class (so Tailwind finds it): drawn only with a side column. */
   columns: string;
-  /** Needs a Look and the hopper, or null when neither draws. */
+  /** The hopper, or null when it does not draw. */
   actions: ReactNode | null;
   /** The widgets on offer, in order, zero ones already left out. */
   stats: readonly StatWidget[];

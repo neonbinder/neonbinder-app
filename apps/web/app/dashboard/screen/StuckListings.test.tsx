@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MarkStuckFixed, StuckListing } from "@/app/collection/final/data/types";
-import { getDashboard, type DashboardData } from "../fake-data";
+import { getDashboard, type DashboardData, type DashSection } from "../fake-data";
 import DashboardScreen from "./DashboardScreen";
 
 afterEach(cleanup);
@@ -155,6 +155,22 @@ describe("Needs a Look, stuck listings", () => {
     expect(within(look()!).queryByRole("button")).toBeNull();
     rerender(<DashboardScreen data={withStuck([], false, markFixed)} />);
     expect(screen.getByText(DONE)).toBeTruthy();
+  });
+
+  it("the done line, and the keyboard on it, stay while the rest of the dashboard loads and answers", async () => {
+    const data = withStuck([gone]);
+    const others = (...loading: DashSection[]): DashboardData => ({ ...data, stuckListings: { ...data.stuckListings!, items: [] }, loading: new Set(loading) });
+    const rest: DashSection[] = ["summary", "sync", "sales", "boards", "hopper", "binders", "news"];
+    const { rerender } = render(<DashboardScreen data={{ ...data, loading: new Set(rest) }} />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    const done = (await screen.findByText(DONE)).closest("p")!;
+    await waitFor(() => expect(document.activeElement).toBe(done));
+    const region = look();
+    rerender(<DashboardScreen data={others("sync", "boards")} />);
+    rerender(<DashboardScreen data={others()} />);
+    expect(look()).toBe(region);
+    expect(screen.getByText(DONE).closest("p")).toBe(done);
+    expect(document.activeElement).toBe(done);
   });
 
   it("numbers two gone cards' listings so they are told apart", () => {

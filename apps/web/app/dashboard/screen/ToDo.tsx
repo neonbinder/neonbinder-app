@@ -22,16 +22,18 @@ import {
 } from "@/app/collection/final/StuckListingNotice";
 import type { DashboardData, SaleLine, SaleProblem, SalesData, UnshippedSale } from "../fake-data";
 import { daysAgoLabel, isLate, MARKETPLACES } from "../dash-labels";
-import { CardTitle, count, MarketBadge, orderAnchor, RAIL_PANEL, RailHeading, Thumb } from "./bits";
+import { CardTitle, count, MarketBadge, orderAnchor, RailHeading, Thumb } from "./bits";
 import { PanelLink } from "./panelLink";
 
 /**
  * NEO-464 combined dashboard — the to-do: Out the Door (every order still to
- * ship, oldest first) and Needs a Look (oversold lines, listings a
- * marketplace would not take down, boxed cards not listed). The screen places them (`DashboardScreen`); each shows only when
+ * ship, oldest first) and Needs a Look (in-person sales to confirm, oversold
+ * lines, listings a marketplace would not take down, boxed cards not listed).
+ * The screen places them (`DashboardScreen`): Needs a Look full width under
+ * the greeting (NEO-982), Out the Door in the top band. Each shows only when
  * the account's data has something for it: Out the Door when the account
- * sells (`data.sales`), Needs a Look when there is a problem order or a box
- * with cards not listed (`needsALook`). No persona, no layout of its own.
+ * sells (`data.sales`), Needs a Look when it has an item (`needsALook`) or a
+ * stuck listing's done line. No persona.
  *
  * Every card an order names opens its card panel over the dashboard
  * (`./panelLink`), as stock for sale: its title on the order, each line when
@@ -373,17 +375,22 @@ export function NeedsALook({ data, stuck }: { data: DashboardData; stuck: StuckR
   const unlisted = data.unlistedBoxes.reduce((n, b) => n + b.unlisted, 0);
   const { pathname } = useLocation();
   const toConfirm = data.inPersonToConfirm ?? 0;
+  // The frame says the worst thing inside, as Sync status's does: pink for something wrong (an oversold order, a
+  // stuck listing), yellow for something waiting, plain once only done lines are left.
+  const wrong = orders.length > 0 || stuck.rows.some((r) => !r.fixed && !r.sorted);
+  const frame = wrong ? "danger" : toConfirm > 0 || unlisted > 0 ? "warn" : "quiet";
 
   return (
-    <section aria-labelledby="cb-look-heading" className={`${RAIL_PANEL} min-w-0`}>
+    <section aria-labelledby="cb-look-heading" className={`shadow-offset min-w-0 rounded-2xl border bg-raised p-4 sm:p-5 ${FRAME_RULE[frame]}`}>
       <RailHeading id="cb-look-heading">Needs a Look</RailHeading>
-      {/* Rules between the snags, never a card inside the card (as the hopper's runs are). */}
-      <ul className="divide-y divide-rule">
+      {/* Full width (NEO-982): a tile per snag, side by side where there is room; fewer than fit share the width. */}
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
         {toConfirm > 0 && (
-          <Snag tone="quiet" icon={<BanknotesIcon className="size-5" />}>
+          <Snag tone="warn" icon={<BanknotesIcon className="size-5" />}>
             <Link
               to={salesTabHref(pathname)}
-              className="inline-flex min-h-9 items-center rounded-md text-sm font-semibold text-neon-blue-text underline focus-outline max-sm:min-h-11"
+              // The margins take the tap height back out, so the words sit level with the tile's icon.
+              className="-my-2 inline-flex min-h-9 items-center rounded-md text-sm font-semibold text-neon-blue-text underline focus-outline max-sm:-my-3 max-sm:min-h-11"
             >
               {inPersonActionText(toConfirm)}
             </Link>
@@ -413,9 +420,9 @@ export function NeedsALook({ data, stuck }: { data: DashboardData; stuck: StuckR
         <StuckListings data={data} stuck={stuck} />
 
         {unlisted > 0 && (
-          <Snag tone="quiet" icon={<ArchiveBoxIcon className="size-5" />}>
+          <Snag tone="warn" icon={<ArchiveBoxIcon className="size-5" />}>
             <p className="font-semibold text-ink">{count(unlisted, "boxed card")} not listed yet</p>
-            <ul className="text-sm text-ink-2">
+            <ul className="flex flex-wrap gap-x-4 text-sm text-ink-2 [overflow-wrap:anywhere]">
               {data.unlistedBoxes.map((b) => (
                 <li key={b.id}>
                   {b.name}: {b.unlisted}
@@ -514,25 +521,33 @@ function StuckListings({ data, stuck }: { data: DashboardData; stuck: StuckRows 
           </Snag>
         );
       })}
-      {data.stuckListings?.more && <li className="py-3 text-sm text-ink-2 first:pt-0 last:pb-0">{STUCK_MORE}</li>}
+      {data.stuckListings?.more && <li className="col-span-full text-sm text-ink-2">{STUCK_MORE}</li>}
     </>
   );
 }
 
-/** The snag's kind rides on the icon's colour (and its words), not a side edge. */
-const TONE = {
-  danger: "text-notice-danger-ink",
-  quiet: "text-ink-3",
+/** The section's edge, by the worst snag in it. */
+const FRAME_RULE = {
+  danger: "border-notice-danger-rule",
+  warn: "border-notice-warn-rule",
+  quiet: "border-rule",
 } as const;
 
-/** One snag: an icon coloured for its kind, and what to do, a row of the panel. */
+/** A snag's kind rides on its tile's tint and its icon (and its words): pink wrong, yellow waiting, plain done. */
+const TONE = {
+  danger: { tile: "border-notice-danger-rule bg-notice-danger-bg", icon: "text-notice-danger-ink" },
+  warn: { tile: "border-notice-warn-rule bg-notice-warn-bg", icon: "text-notice-warn-ink" },
+  quiet: { tile: "border-rule", icon: "text-ink-3" },
+} as const;
+
+/** One snag: a tile with an icon coloured for its kind, and what to do. */
 function Snag({ tone, icon, children }: { tone: keyof typeof TONE; icon: ReactNode; children: ReactNode }) {
   return (
-    <li className={`flex gap-3 py-3 first:pt-0 last:pb-0 ${TONE[tone]}`}>
-      <span aria-hidden="true" className="mt-0.5 shrink-0">
+    <li className={`flex min-w-0 gap-3 rounded-md border p-3 ${TONE[tone].tile}`}>
+      <span aria-hidden="true" className={`mt-0.5 shrink-0 ${TONE[tone].icon}`}>
         {icon}
       </span>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div className="min-w-0 max-w-prose flex-1">{children}</div>
     </li>
   );
 }

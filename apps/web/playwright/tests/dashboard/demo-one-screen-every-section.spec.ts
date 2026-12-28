@@ -123,9 +123,11 @@ test(
     const order = await sections.allInnerTexts();
     expect(order.indexOf("Out the Door")).toBeGreaterThanOrEqual(0);
     expect(order.indexOf("Out the Door")).toBeLessThan(order.indexOf("On the Bubble"));
-    // NEO-912: the column beside Out the Door is Needs a Look, then the hopper, read in that order too.
-    expect(order.indexOf("Needs a Look")).toBe(order.indexOf("Out the Door") + 1);
-    expect(order.indexOf("In the Hopper")).toBe(order.indexOf("Needs a Look") + 1);
+    // NEO-982: Needs a Look is its own section ahead of everything, Sync status next. The column beside
+    // Out the Door starts with the hopper.
+    expect(order.indexOf("Needs a Look")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("Sync status")).toBe(order.indexOf("Needs a Look") + 1);
+    expect(order.indexOf("In the Hopper")).toBe(order.indexOf("Out the Door") + 1);
 
     // The hopper leads with what waits on the collector, then one block per run still open (NEO-539).
     // The fake collector's two runs: Show pickups (into a box: Inventory) and Garage shoebox (a binder:
@@ -163,10 +165,15 @@ test(
     // phone all four draw, two across.
     const totals = page.getByRole("list", { name: "Totals", exact: true });
     await expect(totals).toBeVisible();
-    // NEO-912: top to bottom, Needs a Look, the hopper, the totals.
+    // Top to bottom, Needs a Look (NEO-982: full width, over the band), the hopper, the totals (NEO-912).
     const needsALook = page.getByRole("region", { name: "Needs a Look" });
     const [lookBox, hopperBox, totalsBox] = [await needsALook.boundingBox(), await hopper.boundingBox(), await totals.boundingBox()];
+    const doorBox = await page.getByRole("region", { name: "Out the Door" }).boundingBox();
+    expect(lookBox!.y + lookBox!.height, "Out the Door under Needs a Look").toBeLessThanOrEqual(doorBox!.y);
     expect(lookBox!.y + lookBox!.height, "the hopper under Needs a Look").toBeLessThanOrEqual(hopperBox!.y);
+    expect(lookBox!.x + lookBox!.width, "Needs a Look spans the column beside Out the Door too").toBeGreaterThanOrEqual(
+      hopperBox!.x + hopperBox!.width - 1,
+    );
     expect(hopperBox!.y + hopperBox!.height, "the totals under the hopper").toBeLessThanOrEqual(totalsBox!.y);
     const widgets = totals.getByRole("listitem");
     await expect(widgets.nth(0)).toContainText("$38.50");
