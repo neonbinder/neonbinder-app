@@ -71,9 +71,10 @@ const longName = (n: number) => "Aaron " + "J".padEnd(n, "u");
 function nameLengthWhere(
   inputs: ListingCardInputs,
   wanted: (old: Built, now: Built, named: ListingCardInputs) => boolean,
+  nameOf: (n: number) => string = longName,
 ): number {
   for (let n = 1; n < 90; n += 1) {
-    const name = longName(n);
+    const name = nameOf(n);
     const named = { ...inputs, playerNames: [name], subjectName: name } as ListingCardInputs;
     const old = preNeo1075Inputs(named);
     const before = assessListingTitle(old);
@@ -786,5 +787,79 @@ describe("backfillNoNumberTitles", () => {
     expect(row).toMatchObject({ kind: "rebuiltNoWord", before: older.title });
     expect((await get(t, id)).listingTitle).toBe(row.after);
     expect(row.after).not.toBe(row.before);
+  });
+
+  test("a cleared cut flag stays cleared when today's title still says NNO from the card's own name", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const nameOf = (n: number) => `NNO ${longName(n)}`;
+    const length = nameLengthWhere(
+      fx.template,
+      (_old, now) => says(now.title) && now.cut.listingTitleTruncated === true,
+      nameOf,
+    );
+    const countsBefore = (await dry(t)).counts;
+    const cleared = await addCard(t, fx, nameOf(length), "now");
+    const generated = await get(t, cleared);
+    expect(says(generated.listingTitle)).toBe(true);
+    expect(generated.listingTitleTruncated).toBe(true);
+    await t.run((ctx) => ctx.db.patch(cleared, NO_TITLE_CUT));
+    const was = await get(t, cleared);
+
+    const report = await dry(t);
+
+    expect(report.rows.map((r) => r.cardId)).not.toContain(cleared);
+    expect(report.counts).toEqual({ ...countsBefore, scanned: countsBefore.scanned + 1 });
+
+    await runArmed(t);
+
+    expect(await get(t, cleared)).toEqual(was);
+    expect((await scheduled(t)).map((s) => s.cardId)).not.toContain(cleared);
+  });
+
+  test("a full read of MySlabs slabs that are all ended or sold counts as live", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const [row] = await typedCards(t, fx, 1);
+    const addSlabs = (from: number, to: number) =>
+      t.run(async (ctx) => {
+        for (let i = from; i < to; i += 1) {
+          await ctx.db.insert("myslabsListingLinks", {
+            ownerId: OWNER,
+            cardId: row.cardId,
+            listingKey: `k-${i}`,
+            target: { kind: "raw", condition: "B" },
+            sku: `slab-${i}`,
+            status: i % 2 === 0 ? "ended" : "sold",
+            lastUpdated: 1,
+          });
+        }
+      });
+    await addSlabs(0, LINKS_PER_CARD - 1);
+    expect(await liveRow(t, row.cardId)).toEqual([]);
+    await addSlabs(LINKS_PER_CARD - 1, LINKS_PER_CARD);
+
+    expect(await liveRow(t, row.cardId)).toEqual(["myslabs"]);
+    await runArmed(t);
+
+    expect((await get(t, row.cardId)).listingTitle).toBe(row.before);
+  });
+
+  test("a full read of one copy's own eBay links, all ended, counts as live", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const [row] = await typedCards(t, fx, 1);
+    const copyId = await addCopy(t, fx, row.cardId, { serialNumber: "7/9" });
+    // Filed under another card, so only the copy's own SKU prefix reaches them.
+    // Ten is the module's own (private) bound on that read.
+    const addLink = (i: number) => addEbayLink(t, fx.ids.current, `NB3-${copyId}-${i}`, "ended");
+    for (let i = 0; i < 9; i += 1) await addLink(i);
+    expect(await liveRow(t, row.cardId)).toEqual([]);
+    await addLink(9);
+
+    expect(await liveRow(t, row.cardId)).toEqual(["ebay"]);
+    await runArmed(t);
+
+    expect((await get(t, row.cardId)).listingTitle).toBe(row.before);
   });
 });
