@@ -122,9 +122,6 @@ test(
       const tile = (label: string) => waiting.getByRole("article", { name: label, exact: true });
       const savedTiles = (label: string, words: RegExp) =>
         saved.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) }).filter({ has: page.getByText(words) });
-      /** Every Count waiting, under either of its names. Focus is asserted on the lane's first. */
-      const COUNT = /^(Count|Had \d+ →)$/;
-      const firstCount = waiting.getByRole("textbox", { name: COUNT }).first();
 
       const bellLabel = "#174 Le'Veon Bell";
       const bellTile = tile(bellLabel);
@@ -167,9 +164,9 @@ test(
       // --- 2. Bowe, scanned twice before either is saved: one tile, then two ------------
       const boweLabel = "#315 Dwayne Bowe";
       const boweTile = tile(boweLabel);
-      // Split tiles are the same card, so each may also say which scan it is.
-      const boweTiles = waiting.getByRole("article", { name: /^#315 Dwayne Bowe(, scan [12] of 2)?$/ });
-      const boweCounts = boweTiles.getByRole("textbox", { name: "Count", exact: true });
+      // Every tile of his card, whichever scan it is; split tiles are the same card, so each says which.
+      const boweTiles = waiting.getByRole("article", { name: boweLabel });
+      const splitCount = (n: number) => tile(`${boweLabel}, scan ${n} of 2`).getByRole("textbox", { name: "Count", exact: true });
       const differentCards = waiting.getByRole("button", { name: "Different Cards", exact: true });
       const merged = async () => {
         const count = boweTile.getByRole("textbox", { name: "Count", exact: true });
@@ -187,11 +184,10 @@ test(
         await boweTile.getByRole("button", { name: "Different Cards", exact: true }).click();
         await expect(waiting).toHaveAccessibleName("Needs you, 2");
         await expect(boweTiles).toHaveCount(2);
-        await expect(boweCounts).toHaveCount(2);
-        for (const count of await boweCounts.all()) await expect(count).toHaveValue("1");
+        for (const n of [1, 2]) await expect(splitCount(n)).toHaveValue("1");
         // Kept apart: neither would join anything now, so neither offers it.
         await expect(differentCards).toHaveCount(0);
-        await expect(firstCount).toBeFocused();
+        await expect(splitCount(1)).toBeFocused();
       };
 
       await dropzone.setInputFiles(scans("03-bowe-front.jpg", "04-bowe-back.jpg", "07-bowe-again-front.jpg", "08-bowe-again-back.jpg"));
@@ -205,17 +201,19 @@ test(
       await expectAccessible(page, { within: waiting, label: "Add cards, Different Cards pressed" });
 
       // --- 3. Set aside and brought back, the scans are one card again --------------------
-      await expect(firstCount).toBeFocused();
+      await expect(splitCount(1)).toBeFocused();
       await page.keyboard.press("d");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
-      await expect(firstCount).toBeFocused();
+      // The one tile left of his card is plainly his: no scan to tell apart.
+      const boweCount = boweTile.getByRole("textbox", { name: "Count", exact: true });
+      await expect(boweCount).toBeFocused();
       await page.keyboard.press("d");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
       const bringBack = (name: string) => saved.getByRole("button", { name: `Bring back ${name}`, exact: true });
       await expect(bringBack(`${boweLabel}, scan 2 of 2`)).toBeVisible();
       await bringBack(`${boweLabel}, scan 1 of 2`).click();
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
-      await expect(boweCounts).toHaveValue("1");
+      await expect(boweCount).toHaveValue("1");
       // The one left aside is the only one now.
       await bringBack(boweLabel).click();
       await merged();
@@ -227,7 +225,7 @@ test(
       await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
-      const lastBowe = boweTiles.getByRole("textbox", { name: "Had 1 →", exact: true });
+      const lastBowe = boweTile.getByRole("textbox", { name: "Had 1 →", exact: true });
       await expect(lastBowe).toHaveValue("2");
       await expect(lastBowe).toBeFocused();
       // Still its own card, though a line of it is saved now.

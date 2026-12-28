@@ -4,9 +4,8 @@
 // one card while the name names another says "Check this" and is put right in
 // the review drawer by searching the set, cards saved by keyboard (Enter in
 // a Count, y on the focused card), and a card scanned twice is one tile whose
-// Count is 2 (NEO-1073): "Different Cards" splits it into one tile a scan, a
-// scan set aside and brought back is counted with its card again, and Enter
-// saves the two as one line.
+// Count is 2 (NEO-1073): "Different Cards" splits it into one tile a scan, both
+// set aside and brought back are one tile again, and Enter saves them as one line.
 // Nothing saves until the collector says so; what they save lands in the
 // binder, and the Inventory side offers its boxes.
 //
@@ -143,12 +142,11 @@ test(
     const saveButton = (label: string) => waiting.getByRole("button", { name: `Save ${label}`, exact: true });
     const mcfadden = tile("#160 Darren McFadden");
     const bowe = tile("#315 Dwayne Bowe");
-    // NEO-1073: Bowe's scans once "Different Cards" split them, in scan order. TIGHTEN: a split
-    // tile's name is about to say which scan it is ("#315 Dwayne Bowe, scan 1 of 2"); until it
-    // does the two read alike, so both forms match here and the order tells them apart.
-    const splitBowe = waiting.getByRole("article", { name: /^#315 Dwayne Bowe(, scan \d of 2)?$/ });
-    const firstBowe = splitBowe.first();
-    const rescan = splitBowe.last();
+    // NEO-1073: Bowe's scans once "Different Cards" split them: the tile and its controls say which.
+    const BOWE_1 = "#315 Dwayne Bowe, scan 1 of 2";
+    const BOWE_2 = "#315 Dwayne Bowe, scan 2 of 2";
+    const firstBowe = tile(BOWE_1);
+    const rescan = tile(BOWE_2);
     const differentCards = (scope: Locator) => scope.getByRole("button", { name: "Different Cards", exact: true });
     // Bell's photo reads #174, which is Antonio Brown in this set.
     const bell = tile("#174 Antonio Brown");
@@ -203,12 +201,17 @@ test(
     // --- "Different Cards": one tile a scan, one copy each, focus on the first one's Count ------
     await differentCards(bowe).click();
     await expect(waiting).toHaveAccessibleName("Needs you, 3");
-    await expect(splitBowe).toHaveCount(2);
-    for (const t of [firstBowe, rescan]) {
+    for (const [t, label] of [[firstBowe, BOWE_1], [rescan, BOWE_2]] as const) {
       await expect(t.getByRole("textbox", { name: COUNT })).toHaveValue("1");
-      await expect(t.getByRole("button", { name: /^Save #315 Dwayne Bowe(, scan \d of 2)?$/ })).toBeEnabled();
+      await expect(t.getByRole("button", { name: `Save ${label}`, exact: true })).toBeEnabled();
+      await expect(t.getByRole("button", { name: `Review ${label}`, exact: true })).toBeVisible();
+      // Its own scan alone, named for the tile.
       await expect(t.getByRole("button", { name: /^Open front of / })).toHaveCount(1);
+      for (const side of ["front", "back"]) {
+        await expect(t.getByRole("button", { name: `Open ${side} of ${label}`, exact: true })).toBeVisible();
+      }
     }
+    await expect(bowe).toHaveCount(0);
     await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();
     await expect(differentCards(waiting)).toHaveCount(0);
     // Splitting saves nothing.
@@ -246,27 +249,18 @@ test(
     await expect(firstCount).toBeFocused();
     await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();
 
-    // --- The re-scan: set aside, then brought back onto its card's tile ------------------
-    await rescan.getByRole("button", { name: /^Save #315 Dwayne Bowe(, scan \d of 2)?$/ }).focus();
+    // --- The re-scan set aside, then the last card too: the lane is empty -------------------
+    await saveButton(BOWE_2).focus();
     await page.keyboard.press("d");
     await expect(waiting).toHaveAccessibleName("Needs you, 1");
     await expect(saved.getByText("Set aside", { exact: true })).toBeVisible();
-    // The scan left behind counts for itself alone.
+    // The scan left behind counts for itself alone, and has the plain name again.
     await expect(boweCount).toHaveValue("1");
+    await expect(boweCount).toBeFocused();
     // Settled (nothing arriving): the whole screen, with a card set aside.
     await expectAccessible(page, { label: "Add cards, a re-scan set aside" });
-
-    // NEO-1073: brought back, it is counted with its card again, not a tile of its own.
-    await saved.getByRole("button", { name: "Bring back #315 Dwayne Bowe", exact: true }).click();
-    await expect(boweCount).toHaveValue("2");
-    await expect(waiting).toHaveAccessibleName("Needs you, 1");
-    await expect(saved.getByText("Set aside", { exact: true })).toHaveCount(0);
-    await expect(differentCards(bowe)).toBeVisible();
-
-    // --- By keyboard: Enter in the Count saves both scans as one line ---------------------
-    await boweCount.focus();
-    await page.keyboard.press("Enter");
-    await expect(saved).toHaveAccessibleName("Saved, 2");
+    await expect(boweCount).toBeFocused();
+    await page.keyboard.press("d");
     await expect(waiting).toHaveAccessibleName("Needs you, 0");
     // The last card: focus goes to the lane's heading.
     await expect(needsYouHeading).toBeFocused();
@@ -281,10 +275,30 @@ test(
     // The Count is heard with the card it counts.
     await expect(mcfaddenCount).toHaveAccessibleDescription(/^#160 Darren McFadden\b/);
     await expect(mcfadden.getByText(/^Matched \d+%$/)).toBeVisible();
-    // y on the focused card saves it.
+
+    // --- Brought back, Bowe's two scans are one tile again, not a tile each (NEO-1073) ----------
+    const bringBack = (label: string) => saved.getByRole("button", { name: `Bring back ${label}`, exact: true });
+    await expect(bringBack(BOWE_2)).toBeVisible();
+    await bringBack(BOWE_1).click();
+    await expect(waiting).toHaveAccessibleName("Needs you, 2");
+    await expect(boweCount).toHaveValue("1");
+    // The one left aside is the only one now, so it has the plain name.
+    await bringBack("#315 Dwayne Bowe").click();
+    await expect(boweCount).toHaveValue("2");
+    await expect(waiting).toHaveAccessibleName("Needs you, 2");
+    await expect(saved.getByText("Set aside", { exact: true })).toHaveCount(0);
+    await expect(differentCards(bowe)).toBeVisible();
+
+    // --- By keyboard: y on the focused card, then Enter in the next one's Count ---------
+    // y with a card left: focus goes to the first card's Count, Bowe's.
     await saveButton("#160 Darren McFadden").focus();
     await page.keyboard.press("y");
-    await expect(page.getByRole("region", { name: "Saved, 3" })).toBeVisible();
+    await expect(saved).toHaveAccessibleName("Saved, 2");
+    await expect(waiting).toHaveAccessibleName("Needs you, 1");
+    await expect(boweCount).toBeFocused();
+    // Enter in the Count saves both scans as one line, and the last card sends focus to the lane's heading.
+    await page.keyboard.press("Enter");
+    await expect(saved).toHaveAccessibleName("Saved, 3");
     await expect(waiting).toHaveAccessibleName("Needs you, 0");
     await expect(needsYouHeading).toBeFocused();
     // NEO-427: every save brings its scans to the copy it made, and says so on its

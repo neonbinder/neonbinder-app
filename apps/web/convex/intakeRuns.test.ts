@@ -4278,6 +4278,54 @@ describe("NEO-1073 — repeat scans raise the count", () => {
     expect(await quantities(w)).toEqual([1]);
   });
 
+  test("a non-lead scan whose sides were swapped since takes them on save, and the lead keeps the line", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    const before = await stored(w, p[1]);
+    await w.me.mutation(api.placeholderPairing.swapPairSides, {
+      jobId: JOB,
+      frontIndex: before.frontIndex,
+      backIndex: before.backIndex,
+    });
+
+    const saved = await save(w, runId, p, 2);
+
+    expect(await stored(w, p[1])).toMatchObject({
+      frontIndex: before.backIndex,
+      backIndex: before.frontIndex,
+      savedQuantity: 0,
+    });
+    expect((await stored(w, p[1])).savedCopyId).toBeUndefined();
+    expect(await stored(w, p[0])).toMatchObject({ savedCopyId: saved.copyId, savedQuantity: 2 });
+    expect(await quantities(w)).toEqual([2]);
+  });
+
+  test("a save listing a non-lead scan whose pair is gone is refused and writes nothing", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    await w.t.run((ctx) => ctx.db.delete(p[1]));
+
+    await expect(save(w, runId, p, 2)).rejects.toThrow("Those scans got shuffled!");
+
+    expect(await quantities(w)).toEqual([]);
+    for (const pairId of p) expect((await stored(w, pairId)).savedAt).toBeUndefined();
+  });
+
+  test("\"Different Cards\" with a set-aside scan among them is refused and marks no scan", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: p[1], setAside: true });
+
+    await expect(split(w, runId, p)).rejects.toThrow("Those scans got shuffled!");
+
+    for (const pairId of p) expect((await stored(w, pairId)).repeatIsSecondCopy).toBeUndefined();
+  });
+
+  test("\"Different Cards\" on a scan with no card is refused and marks no scan", async () => {
+    const { w, runId, p } = await run([{ number: "77", players: ["Nobody Known"] }]);
+
+    await expect(split(w, runId, [p[0]])).rejects.toThrow("Pick the card first");
+
+    expect((await stored(w, p[0])).repeatIsSecondCopy).toBeUndefined();
+  });
+
   test("the scans sent are distinct, this run's, of one card, holding the lead and no more than a line takes", async () => {
     const { w, runId, p } = await run([strawberry, strawberry, gooden]);
     const send = (pairId: Pair, pairIds: Pair[]) =>
