@@ -167,7 +167,7 @@ test(
       const count = tiedReview.getByRole("textbox", { name: "Count", exact: true });
       const save = tiedReview.getByRole("button", { name: "Save this card", exact: true });
       const last = tiedReview.getByRole("button", { name: /Set aside$/ });
-      /** How far "Set aside" reaches past the top of the held row: above 0, the row hides it. */
+      /** How far "Set aside" reaches past the top of the held row's Count: above 0, the row hides it. */
       const pastTheRow = async () => {
         const [button, row] = [await last.boundingBox(), await count.boundingBox()];
         return button && row ? button.y + button.height - row.y : Number.NaN;
