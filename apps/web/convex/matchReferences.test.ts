@@ -151,13 +151,17 @@ const scheduled = async (s: S, name: string) =>
     f.name.includes(name),
   );
 const topUps = (s: S) => scheduled(s, "topUpBaseSample");
+const pending = async (s: S) => (await topUps(s)).filter((f) => !ran.has(f._id));
+/** Far enough for every booked turn, short of a follow-up an hour on. */
+const SOON = 10 * BORDER_TURN_MS;
 /**
- * Run the top ups due now, earliest first; `later` also lets the booked turns
- * come due. Returns the jobs put on the pool so far.
+ * Run the top ups due now, earliest first; `within` also those due in that
+ * long, `later` every one. Returns the jobs put on the pool so far.
  */
-async function turns(s: S, { later = false } = {}) {
+async function turns(s: S, { later = false, within = 0 } = {}) {
+  const until = Date.now() + within;
   for (;;) {
-    const waiting = (await topUps(s)).filter((f) => !ran.has(f._id) && (later || f.scheduledTime <= Date.now()));
+    const waiting = (await pending(s)).filter((f) => later || f.scheduledTime <= Math.max(until, Date.now()));
     if (waiting.length === 0) return jobs;
     const at = Math.min(...waiting.map((f) => f.scheduledTime));
     if (at > Date.now()) vi.setSystemTime(at);
@@ -169,6 +173,27 @@ async function turns(s: S, { later = false } = {}) {
 }
 const measure = (s: S, ...cardIds: Id<"cardChecklist">[]) =>
   s.t.action(internal.matchReferenceActions.computeStockReferenceBorders, { cardIds });
+/** Something reaches a Base: one top up, due now. */
+const nudge = (s: S, checklistId: Id<"selectorOptions"> = s.fx.baseId) =>
+  s.t.run(async (ctx) => {
+    await ctx.scheduler.runAfter(0, internal.stockReferences.topUpBaseSample, { checklistId });
+  });
+/** As the pool would: every queued measurement saves its numbers. */
+const saveQueued = (s: S) =>
+  s.t.run(async (ctx) => {
+    for (const row of await ctx.db.query("stockReferences").collect()) {
+      if (row.borderQueuedAt !== undefined) {
+        await ctx.db.patch(row._id, { border: BORDER, borderQueuedAt: undefined });
+      }
+    }
+  });
+/** Mark cards' measurements as in flight from now, with nothing booked. */
+const inFlight = (s: S, cardIds: Id<"cardChecklist">[]) =>
+  s.t.run(async (ctx) => {
+    for (const row of await ctx.db.query("stockReferences").collect()) {
+      if (cardIds.includes(row.cardId)) await ctx.db.patch(row._id, { borderQueuedAt: Date.now() });
+    }
+  });
 const setBorder = (s: S, cardId: Id<"cardChecklist">, border: number[]) =>
   s.t.run(async (ctx) => {
     const row = (await ctx.db.query("stockReferences").collect()).find((r) => r.cardId === cardId)!;
@@ -233,24 +258,45 @@ async function photographed(s: S, count: number, fields: StockFields = SCAN, che
   return cards;
 }
 
-/** Rows as they were before the sample: numbers on every one. */
-async function measuredRows(s: S, count: number, fields: StockFields = SCAN) {
-  const cards: Id<"cardChecklist">[] = [];
-  for (let i = 0; i < count; i++) {
-    const cardId = await moreCard(s, `${100 + photos}`);
-    const photoId = await stockRow(s, cardId, fields);
-    await s.t.run((ctx) =>
-      ctx.db.insert("stockReferences", {
-        checklistId: s.fx.baseId,
+/** Rows as they were before the sample: numbers on every one. In one write. */
+async function measuredRows(
+  s: S,
+  count: number,
+  { checklistId = s.fx.baseId, border = (_i: number) => BORDER } = {},
+) {
+  const first = (photos += count) - count;
+  return await s.t.run(async (ctx) => {
+    const { _id, _creationTime, ...card } = (await ctx.db.get(s.fx.gooden1))!;
+    const cards: Id<"cardChecklist">[] = [];
+    for (let i = 0; i < count; i++) {
+      const cardId = await ctx.db.insert("cardChecklist", {
+        ...card,
+        selectorOptionId: checklistId,
+        cardNumber: `${1000 + first + i}`,
+      });
+      const photoId = await ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: "front",
+        token: `measured-${first + i}`,
+        contentType: "image/jpeg",
+        imageBytes: 3,
+        thumbBytes: 1,
+        status: "live",
+        since: Date.now(),
+        addedBy: ADMIN.subject,
+        ...SCAN,
+      });
+      await ctx.db.insert("stockReferences", {
+        checklistId,
         cardId,
         photoId,
-        rank: fields.needsReview ? (fields.evidence ?? RANK.unsure) : RANK.reviewed,
-        border: BORDER,
-      }),
-    );
-    cards.push(cardId);
-  }
-  return cards;
+        rank: SCAN.evidence,
+        border: border(i),
+      });
+      cards.push(cardId);
+    }
+    return cards;
+  });
 }
 
 /** A photo whose numbers cost nothing: its pair's check measured them. */
@@ -466,12 +512,15 @@ describe("a Base's border sample", () => {
     for (const cardId of plain) await stockRow(s, cardId, SCAN);
     // Rows first, then one top up sees them all.
     for (const card of await s.t.run((ctx) => ctx.db.query("catalogCardPhotos").collect())) await sync(s, card.cardId);
-    const queued = (await turns(s, { later: true })).flat();
+    const queued = (await turns(s, { within: SOON })).flat();
     expect(queued).toHaveLength(2);
     expect(queued.every((cardId) => plain.includes(cardId))).toBe(true);
     expect(await measuredOn(s)).toHaveLength(3);
     await measure(s, ...queued);
     expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    // The follow-up finds five measured, and books nothing more.
+    expect((await turns(s, { later: true })).flat()).toHaveLength(2);
+    expect(await pending(s)).toEqual([]);
   });
 
   test("a burst of one set queues one now and five in all, each once", async () => {
@@ -480,7 +529,7 @@ describe("a Base's border sample", () => {
     // Every hook again, as a hundred approvals would.
     for (let i = 0; i < 3; i++) for (const cardId of cards) await sync(s, cardId);
     expect(await turns(s)).toHaveLength(1);
-    const all = (await turns(s, { later: true })).flat();
+    const all = (await turns(s, { within: SOON })).flat();
     expect(all).toHaveLength(MAX_BASE_BORDER_SAMPLE);
     expect(new Set(all).size).toBe(MAX_BASE_BORDER_SAMPLE);
     // The hour holds what is left of it: five were spent, no more.
@@ -516,7 +565,7 @@ describe("a Base's border sample", () => {
     const behind = await photographed(s, 8);
     const fresh = await photographed(s, 8, SCAN, other);
     expect(await turns(s)).toEqual([]);
-    const booked = (await topUps(s)).filter((f) => !ran.has(f._id));
+    const booked = await pending(s);
     expect(booked.map((f) => (f.args[0] as { checklistId: string }).checklistId).sort()).toEqual(
       [s.fx.baseId, other].sort(),
     );
@@ -524,13 +573,13 @@ describe("a Base's border sample", () => {
       booked.find((f) => (f.args[0] as { checklistId: string }).checklistId === checklistId)!.scheduledTime;
     expect(at(other)).toBeLessThan(at(s.fx.baseId));
     expect(at(other)).toBeGreaterThan(started);
-    expect(at(other)).toBeLessThanOrEqual(started + HOUR);
+    expect(at(other)).toBeLessThan(started + HOUR + BORDER_TURN_MS);
     // More of the same burst books nothing more.
     for (const cardId of [...behind, ...fresh]) await sync(s, cardId);
     await turns(s);
-    expect((await topUps(s)).filter((f) => !ran.has(f._id))).toHaveLength(2);
+    expect(await pending(s)).toHaveLength(2);
 
-    const queued = (await turns(s, { later: true })).flat();
+    const queued = (await turns(s, { within: HOUR + SOON })).flat();
     expect(fresh).toContain(queued[0]);
     expect(queued.filter((c) => fresh.includes(c))).toHaveLength(MAX_BASE_BORDER_SAMPLE);
     expect(queued.filter((c) => behind.includes(c))).toHaveLength(MAX_BASE_BORDER_SAMPLE - 2);
@@ -575,7 +624,7 @@ describe("a Base's border sample", () => {
     for (const base of sets) await load(base, 8);
 
     const started = Date.now();
-    await turns(s, { later: true });
+    await turns(s, { within: SOON });
     // Every queued measurement is its own job: a turn never holds the pool.
     expect(jobs).toHaveLength(MAX_BORDER_MEASUREMENTS_PER_HOUR);
     expect(jobs.every((cardIds) => cardIds.length === 1)).toBe(true);
@@ -584,17 +633,19 @@ describe("a Base's border sample", () => {
     const perBase = (await refs(s)).filter((r) => queuedCards.has(r.cardId)).map((r) => r.checklistId);
     for (const base of sets) expect(perBase.filter((id) => id === base)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
     // None waited on the allowance: the last turn is minutes in, not the next hour.
-    expect(Date.now() - started).toBeLessThanOrEqual(10 * BORDER_TURN_MS);
+    expect(Date.now() - started).toBeLessThanOrEqual(SOON);
+    await saveQueued(s);
 
     const last = bases[60];
     await load(last, 8);
     await turns(s);
     expect(jobs).toHaveLength(MAX_BORDER_MEASUREMENTS_PER_HOUR);
-    const booked = (await topUps(s)).filter((f) => !ran.has(f._id));
-    expect(booked.map((f) => [f.args[0], f.scheduledTime])).toEqual([
-      [{ checklistId: last, booked: true }, started + HOUR],
-    ]);
-    await turns(s, { later: true });
+    // The sixty follow-ups are still booked, beside the 61st's refused turn.
+    const refused = (await pending(s)).filter((f) => (f.args[0] as { checklistId: string }).checklistId === last);
+    expect(refused.map((f) => f.args[0])).toEqual([{ checklistId: last, booked: false }]);
+    expect(refused[0].scheduledTime).toBeGreaterThanOrEqual(started + HOUR);
+    expect(refused[0].scheduledTime).toBeLessThan(started + HOUR + BORDER_TURN_MS);
+    await turns(s, { within: HOUR + SOON });
     expect(jobs).toHaveLength(MAX_BORDER_MEASUREMENTS_PER_HOUR + MAX_BASE_BORDER_SAMPLE);
   }, 60_000);
 
@@ -606,35 +657,197 @@ describe("a Base's border sample", () => {
     const cards = await photographed(s, 6);
     for (const cardId of cards) await sync(s, cardId);
     // Two measured and two free: one measurement is all that is missing.
+    const queued = (await turns(s, { within: SOON })).flat();
+    expect(queued).toHaveLength(1);
+    await measure(s, ...queued);
     expect((await turns(s, { later: true })).flat()).toHaveLength(1);
   });
 
-  test("a photo that can't be measured books no turn of its own, so nothing loops", async () => {
+  test("failed measurements are replaced once their marks stop counting", async () => {
+    const s = await setup();
+    measured.fail = true;
+    await photographed(s, 12);
+    const first = (await turns(s, { within: SOON })).flat();
+    expect(first).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    // One follow-up, just after the newest mark stops counting.
+    const newest = Math.max(...(await refs(s)).map((r) => r.borderQueuedAt ?? 0));
+    expect((await pending(s)).map((f) => [f.args[0], f.scheduledTime])).toEqual([
+      [{ checklistId: s.fx.baseId, booked: true }, newest + BORDER_IN_FLIGHT_MS + 1],
+    ]);
+    await measure(s, ...first);
+    expect(await measuredOn(s)).toEqual([]);
+
+    measured.fail = false;
+    const all = (await turns(s, { within: HOUR + 2 * SOON })).flat();
+    expect(all).toHaveLength(2 * MAX_BASE_BORDER_SAMPLE);
+    expect(new Set(all).size).toBe(2 * MAX_BASE_BORDER_SAMPLE);
+    await measure(s, ...all.slice(MAX_BASE_BORDER_SAMPLE));
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    expect((await turns(s, { later: true })).flat()).toHaveLength(all.length);
+    expect(await pending(s)).toEqual([]);
+  });
+
+  test("a Base none of whose photos can be measured tries each once, then stops", async () => {
     const s = await setup();
     measured.fail = true;
     const cards = await photographed(s, 7);
     const queued = (await turns(s, { later: true })).flat();
+    // The follow-up took the two the first five left.
+    expect(queued.sort()).toEqual([...cards].sort());
+    expect(await pending(s)).toEqual([]);
     await measure(s, ...queued);
     expect(await measuredOn(s)).toEqual([]);
-    const before = (await topUps(s)).length;
-    expect(await turns(s, { later: true })).toHaveLength(MAX_BASE_BORDER_SAMPLE);
-    expect(await topUps(s)).toHaveLength(before);
 
-    // Much later, something else reaches the Base: the untried ones go first.
+    // Much later something else reaches the Base: a failed one is tried again.
     vi.setSystemTime(Date.now() + BORDER_IN_FLIGHT_MS + 1);
-    const nudge = () =>
-      s.t.run(async (ctx) => {
-        await ctx.scheduler.runAfter(0, internal.stockReferences.topUpBaseSample, { checklistId: s.fx.baseId });
-      });
-    await nudge();
-    const untried = cards.filter((c) => !queued.includes(c));
-    const again = (await turns(s, { later: true })).flat().slice(queued.length);
-    expect(again.sort()).toEqual(untried.sort());
-    // A booked turn never goes back to a failed one; the next thing to reach the Base does, once.
-    await nudge();
-    const retried = (await turns(s, { later: true })).flat().slice(queued.length + untried.length);
+    await nudge(s);
+    const retried = (await turns(s, { later: true })).flat().slice(queued.length);
     expect(retried).toHaveLength(1);
-    expect(queued).toContain(retried[0]);
+    expect(await pending(s)).toEqual([]);
+  });
+
+  test("no follow-up when no untried photo is left", async () => {
+    const s = await setup();
+    await photographed(s, MAX_BASE_BORDER_SAMPLE);
+    expect((await turns(s, { within: SOON })).flat()).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    expect(await pending(s)).toEqual([]);
+  });
+
+  test("a lost photo is replaced at once, follow-up booked or not, and a burst queues it once", async () => {
+    const s = await setup();
+    const cards = await photographed(s, 9);
+    const first = (await turns(s, { within: SOON })).flat();
+    const drop = (cardId: Id<"cardChecklist">) =>
+      s.admin.mutation(api.catalogPhotos.remove, { cardId, side: "front" });
+    const nudgeAll = async () => {
+      for (const cardId of cards) await sync(s, cardId);
+      for (let i = 0; i < 3; i++) await nudge(s);
+    };
+
+    await drop(first[0]);
+    await nudgeAll();
+    const now = (await turns(s)).flat();
+    expect(now).toHaveLength(MAX_BASE_BORDER_SAMPLE + 1);
+    expect(first).not.toContain(now.at(-1));
+    // Still the one follow-up.
+    expect(await pending(s)).toHaveLength(1);
+
+    // Two lost: one now, and the next on its turn although the follow-up waits.
+    await drop(first[1]);
+    await drop(first[2]);
+    await nudgeAll();
+    expect((await turns(s)).flat()).toHaveLength(MAX_BASE_BORDER_SAMPLE + 2);
+    expect((await turns(s, { within: SOON })).flat()).toHaveLength(MAX_BASE_BORDER_SAMPLE + 3);
+    expect(new Set(jobs.flat()).size).toBe(MAX_BASE_BORDER_SAMPLE + 3);
+    expect(await pending(s)).toHaveLength(1);
+  });
+
+  test("a turn finding five already in flight books the follow-up", async () => {
+    const s = await setup();
+    const cards = await photographed(s, 6);
+    await cancelScheduled(s.t as never);
+    ran.clear();
+    for (const f of await topUps(s)) ran.add(f._id);
+    await inFlight(s, cards.slice(0, MAX_BASE_BORDER_SAMPLE));
+    const marked = Date.now();
+    await nudge(s);
+    expect(await turns(s)).toEqual([]);
+    expect((await pending(s)).map((f) => f.scheduledTime)).toEqual([marked + BORDER_IN_FLIGHT_MS + 1]);
+    expect(await turns(s, { later: true })).toEqual([[cards[MAX_BASE_BORDER_SAMPLE]]]);
+  });
+
+  test("a turn that free numbers bring to five books the follow-up", async () => {
+    const s = await setup();
+    const marked = await photographed(s, 3);
+    const free = await photographed(s, 2, FREE);
+    const [plain] = await photographed(s, 1, { ...SCAN, evidence: T.keptMatched });
+    await cancelScheduled(s.t as never);
+    ran.clear();
+    for (const f of await topUps(s)) ran.add(f._id);
+    await inFlight(s, marked);
+    await nudge(s);
+    expect(await turns(s)).toEqual([]);
+    expect((await measuredOn(s)).sort()).toEqual([...free].sort());
+    expect(await pending(s)).toHaveLength(1);
+    expect(await turns(s, { later: true })).toEqual([[plain]]);
+  });
+
+  test("one adder over the hour does not hold back another's photo", async () => {
+    const s = await setup();
+    await spendAllowance(s);
+    // The spent adder's ranks higher, so it is asked first.
+    const spent = await moreCard(s, "800");
+    const other = await moreCard(s, "801");
+    await stockRow(s, spent, { ...SCAN, needsReview: undefined });
+    await stockRow(s, other, { ...SCAN, addedBy: ME.subject });
+    await sync(s, spent);
+    await sync(s, other);
+    expect(await turns(s)).toEqual([[other]]);
+  });
+
+  test("a full read of photos that give no border hides none ranked below", async () => {
+    const s = await setup();
+    const photoId = await stockRow(s, s.fx.strawberry2);
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 500; i++) {
+        await ctx.db.insert("stockReferences", {
+          checklistId: s.fx.baseId,
+          cardId: s.fx.strawberry2,
+          photoId,
+          rank: RANK.reviewed,
+        });
+      }
+    });
+    const [scan] = await photographed(s, 1);
+    expect(await turns(s)).toEqual([[scan]]);
+  });
+
+  test("a refused retry of a failed photo still happens the next hour", async () => {
+    const s = await setup();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    measured.fail = true;
+    const [card] = await photographed(s, 1);
+    expect(await turns(s)).toEqual([[card]]);
+    await measure(s, card);
+    vi.setSystemTime(Date.now() + BORDER_IN_FLIGHT_MS + 1);
+    await spendAllowance(s);
+    await nudge(s);
+    expect(await turns(s)).toHaveLength(1);
+    expect((await pending(s)).map((f) => f.args[0])).toEqual([{ checklistId: s.fx.baseId, booked: false }]);
+    expect(await turns(s, { later: true })).toEqual([[card], [card]]);
+    expect(await pending(s)).toEqual([]);
+  });
+
+  test("Bases refused together wake apart, within a turn of the hour", async () => {
+    const s = await setup();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const other = await otherBase(s);
+    await spendAllowance(s);
+    const started = Date.now();
+    await photographed(s, 1);
+    await photographed(s, 1, SCAN, other);
+    expect(await turns(s)).toEqual([]);
+    const times = (await pending(s)).map((f) => f.scheduledTime);
+    expect(new Set(times).size).toBe(2);
+    for (const at of times) {
+      expect(at).toBeGreaterThanOrEqual(started + HOUR);
+      expect(at).toBeLessThan(started + HOUR + BORDER_TURN_MS);
+    }
+  });
+
+  test("free numbers spend no allowance", async () => {
+    const s = await setup();
+    await photographed(s, 6, FREE);
+    expect(await turns(s, { later: true })).toEqual([]);
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    const whole = await s.t.run((ctx) =>
+      new RateLimiter(components.rateLimiter).check(ctx, "stockReferenceBordersOwner", {
+        key: ADMIN.subject,
+        count: MAX_BORDER_MEASUREMENTS_PER_HOUR,
+        config: { kind: "fixed window", period: HOUR, rate: MAX_BORDER_MEASUREMENTS_PER_HOUR },
+      }),
+    );
+    expect(whole.ok).toBe(true);
   });
 
   test("no sixth sample is saved", async () => {
@@ -1013,6 +1226,86 @@ describe("the repair", () => {
       bordersNeeded: 0,
     });
   });
+
+  test("a failed measurement is counted, and a second run fills the Base", async () => {
+    const s = await setup();
+    await photographed(s, 6);
+    await cancelScheduled(s.t as never);
+    vi.stubEnv(BACKFILL_ENV_FLAG, "1");
+    measured.fail = true;
+    expect(await run(s, armed)).toMatchObject({ bordersNeeded: 5, bordersComputed: 0, bordersFailed: 5 });
+    expect(await measuredOn(s)).toEqual([]);
+    measured.fail = false;
+    expect(await run(s, armed)).toMatchObject({ bordersNeeded: 5, bordersComputed: 5, bordersFailed: 0 });
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+  });
+
+  /** Borders no two rows share. */
+  const distinct = (i: number) => [i, ...BORDER.slice(1)];
+
+  test("what the check compares against is the same before and after the trim", async () => {
+    const s = await setup();
+    await measuredRows(s, 301, { border: distinct });
+    const before = await borders(s);
+    expect(new Set(before.map((b) => JSON.stringify(b))).size).toBe(MAX_BASE_BORDER_SAMPLE);
+    vi.stubEnv(BACKFILL_ENV_FLAG, "1");
+    expect(await run(s, armed)).toMatchObject({ complete: true, basesOver: 1, bordersTrimmed: 296 });
+    expect(await borders(s)).toEqual(before);
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+  }, 60_000);
+
+  test("a Base with more measured rows than one read is planned again until five are left", async () => {
+    const s = await setup();
+    await measuredRows(s, 1005, { border: distinct });
+    vi.stubEnv(BACKFILL_ENV_FLAG, "1");
+    expect(await run(s, { ...armed, phase: "samples" })).toMatchObject({
+      complete: true,
+      bordersTrimmed: 1000,
+      bordersNeeded: 0,
+    });
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+  }, 120_000);
+
+  test("passes many checklists that are no Base and reaches both Bases, as verify does", async () => {
+    const s = await setup();
+    // More than two steps' worth, so at least one step finds no Base.
+    for (let i = 0; i < 80; i++) {
+      const checklistId = await s.t.run(async (ctx) => {
+        const { _id, _creationTime, ...fields } = (await ctx.db.get(s.fx.goldId))!;
+        return await ctx.db.insert("selectorOptions", fields);
+      });
+      await stockPhoto(s, await moreCard(s, `${300 + i}`, checklistId));
+    }
+    const other = await otherBase(s);
+    await measuredRows(s, 6);
+    await measuredRows(s, 6, { checklistId: other });
+    const verified = () => s.t.action(internal.matchReferences.verifyStockReferences, {});
+    expect((await verified()).state.counts.baseOverSample).toBe(2);
+
+    const pages = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const page: { isDone: boolean; continueCursor: string; scanned: number; basesOver: number } =
+        await s.t.mutation(internal.matchReferences.backfillStockReferencesPage, {
+          phase: "samples",
+          cursor,
+          apply: false,
+        });
+      pages.push(page);
+      if (page.isDone) break;
+      cursor = page.continueCursor;
+    }
+    const empty = pages.filter((p) => p.scanned === 25 && p.basesOver === 0 && !p.isDone);
+    expect(empty.length).toBeGreaterThan(0);
+    expect(empty.every((p) => p.continueCursor !== "")).toBe(true);
+    expect(pages.reduce((n, p) => n + p.basesOver, 0)).toBe(2);
+
+    vi.stubEnv(BACKFILL_ENV_FLAG, "1");
+    expect(await run(s, armed)).toMatchObject({ complete: true, basesOver: 2, bordersTrimmed: 2 });
+    expect(await measuredOn(s)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    expect(await measuredOn(s, other)).toHaveLength(MAX_BASE_BORDER_SAMPLE);
+    expect((await verified()).state.counts.baseOverSample).toBe(0);
+  }, 60_000);
 
   test("stops at its time budget and goes on from the phase and cursor it gives back", async () => {
     const { s } = await overAndShort();

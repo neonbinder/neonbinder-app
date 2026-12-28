@@ -685,4 +685,13 @@ describe("one file, two rows (NEO-973)", () => {
     const scan = await photograph(s, heir, "front", "intake");
     expect(await liveOf(s, heir)).toEqual([{ side: "front", token: scan.token, source: "intake" }]);
   });
+
+  test("a passed-on photo is no match reference", async () => {
+    const s = await setup();
+    const sold = await add(s, { day: "2026-01-01" });
+    await add(s, { day: "2026-02-01" });
+    await photograph(s, sold);
+    await sell(s);
+    expect(await s.t.run(async (ctx) => await ctx.db.query("stockReferences").collect())).toEqual([]);
+  });
 });

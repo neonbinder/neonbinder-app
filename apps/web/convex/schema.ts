@@ -5481,8 +5481,10 @@ export default defineSchema({
     // When its measurement was queued: still coming for `BORDER_IN_FLIGHT_MS`,
     // and left behind by one that failed. Cleared when the numbers are saved.
     borderQueuedAt: v.optional(v.number()),
-    // On one row of a Base short of numbers: when its booked next turn runs.
+    // On one row of a Base: when a booked turn of it runs.
     borderNextTurnAt: v.optional(v.number()),
+    // That turn only checks on measurements in flight, and holds back no other.
+    borderFollowUp: v.optional(v.boolean()),
   })
     // A version's best example (eq checklist, order desc: highest rank first,
     // then newest) and the rows a Base samples from.
@@ -5491,7 +5493,7 @@ export default defineSchema({
     .index("by_checklist_and_border", ["checklistId", "border"])
     // Its measurements still coming.
     .index("by_checklist_and_queued", ["checklistId", "borderQueuedAt"])
-    // Its booked turn.
+    // Its booked turns.
     .index("by_checklist_and_next_turn", ["checklistId", "borderNextTurnAt"])
     // The one row of a card: the writer.
     .index("by_card", ["cardId"]),

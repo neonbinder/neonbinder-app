@@ -36,13 +36,22 @@
  * measurement on `intakeCheckPool` and booking its next turn, so a burst gives
  * every set one before any gets a second. A measurement spends the hourly
  * allowance (`MAX_BORDER_MEASUREMENTS_PER_HOUR`) of whoever added the photo;
- * over it the turn waits for the window, Bases with fewer numbers first.
+ * over it the turn waits for the window, Bases with fewer numbers first, spread
+ * over `BORDER_TURN_MS` by checklist id so they don't all wake together.
  * `borderQueuedAt` marks a measurement in flight, or one that failed, and
- * `borderNextTurnAt` a booked turn.
+ * `borderNextTurnAt` a booked turn. A booked turn that follows a queued
+ * measurement takes only photos never queued; one that follows a refusal is the
+ * same kind of turn as the refused one, so a refused retry of a failed photo
+ * still happens.
+ *
+ * A Base at five with any of them only in flight books one follow-up turn
+ * (`borderFollowUp`) for just after the newest mark stops counting, while an
+ * untried photo is left. A follow-up never holds back another turn.
  *
  * A top up follows a sampled row being lost (photo replaced, rejected or
  * removed; card moved or deleted), a card moved to a Base, and a photo that may
- * give numbers reaching one. A failed measurement books nothing.
+ * give numbers reaching one. A failed measurement books nothing itself: the
+ * follow-up replaces it.
  * `matchReferenceActions.backfillStockReferences` trims and fills every Base.
  */
 
@@ -75,7 +84,7 @@ export const MOVED_STOCK_PHOTOS_PER_PAGE = 100;
 export const MAX_BASE_BORDER_SAMPLE = 5;
 /** Measured rows of one Base read at once: more only before the repair has trimmed it. */
 const BASE_MEASURED_ROWS = 1000;
-/** A Base's rows looked through for one to sample. */
+/** A Base's rows of one rank looked through for one to sample. */
 const BASE_CANDIDATE_ROWS = 500;
 /** Usable candidates looked at, for the ones that carry their numbers. */
 const BASE_CANDIDATE_PHOTOS = 25;
@@ -89,6 +98,11 @@ export const BORDER_TURN_MS = 30_000;
 export const BORDERS_PER_JOB = 20;
 /** Checklists one step of a walk over the Bases passes at most. */
 const CHECKLISTS_PER_STEP = 25;
+
+/** The ranks that may be sampled, highest first. */
+const SAMPLE_RANKS = Object.values(STOCK_REFERENCE_RANK)
+  .filter((rank) => rank > STOCK_REFERENCE_RANK.unsure)
+  .sort((a, b) => b - a);
 
 const limiter = new RateLimiter(components.rateLimiter);
 const BORDER_LIMIT = "stockReferenceBordersOwner";
@@ -122,6 +136,7 @@ type Fields = {
   border: number[] | undefined;
   borderQueuedAt: number | undefined;
   borderNextTurnAt: number | undefined;
+  borderFollowUp: boolean | undefined;
 };
 
 /** What one card's rows should become. */
@@ -171,6 +186,7 @@ export async function planStockReference(
     border: kept?.border,
     borderQueuedAt: kept?.borderQueuedAt,
     borderNextTurnAt: kept?.borderNextTurnAt,
+    borderFollowUp: kept?.borderFollowUp,
   };
   const nowSure = existing?.rank === STOCK_REFERENCE_RANK.unsure && fields.rank !== STOCK_REFERENCE_RANK.unsure;
 
@@ -193,7 +209,7 @@ export async function planStockReference(
 export async function applyStockPlan(ctx: MutationCtx, plan: StockReferencePlan): Promise<void> {
   for (const id of plan.remove) await ctx.db.delete(id);
   if (plan.insert) {
-    const { border, borderQueuedAt, borderNextTurnAt, ...rest } = plan.insert;
+    const { border, borderQueuedAt, borderNextTurnAt, borderFollowUp, ...rest } = plan.insert;
     await ctx.db.insert("stockReferences", rest);
   }
   // An `undefined` field clears the numbers and marks of a photo that is gone.
@@ -218,7 +234,7 @@ export async function syncStockReference(ctx: MutationCtx, cardId: Id<"cardCheck
 // A Base's sample
 // ───────────────────────────────────────────────────────────────────────────
 
-/** FNV-1a: a fixed spread of card ids, so a sample isn't one run of consecutive scans. */
+/** FNV-1a: a fixed spread of ids (a sample's cards, refused Bases' wake times). */
 function spreadOf(id: string): number {
   let hash = 2166136261;
   for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
@@ -278,11 +294,16 @@ async function sampleCandidates(
   checklistId: Id<"selectorOptions">,
   wanted: (row: StockReferenceRow) => boolean = () => true,
 ): Promise<Candidate[]> {
-  const rows = await ctx.db
-    .query("stockReferences")
-    .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId).gt("rank", STOCK_REFERENCE_RANK.unsure))
-    .order("desc")
-    .take(BASE_CANDIDATE_ROWS);
+  // A read per rank: one full of photos that give no border hides none below it.
+  const rows: StockReferenceRow[] = [];
+  for (const rank of SAMPLE_RANKS) {
+    const ranked = await ctx.db
+      .query("stockReferences")
+      .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId).eq("rank", rank))
+      .order("desc")
+      .take(BASE_CANDIDATE_ROWS);
+    rows.push(...ranked);
+  }
   const tried = (row: StockReferenceRow) => Number(row.borderQueuedAt !== undefined);
   const waiting = rows
     .filter((row) => row.border === undefined && wanted(row))
@@ -307,25 +328,58 @@ async function takeNumbers(ctx: MutationCtx, numbers: Array<{ id: Id<"stockRefer
   for (const { id, border } of numbers) await ctx.db.patch(id, { border, borderQueuedAt: undefined });
 }
 
+/** A Base's turns still to come: at most one of each kind. */
+async function bookedTurns(ctx: Pick<QueryCtx, "db">, checklistId: Id<"selectorOptions">, now: number) {
+  return await ctx.db
+    .query("stockReferences")
+    .withIndex("by_checklist_and_next_turn", (q) => q.eq("checklistId", checklistId).gt("borderNextTurnAt", now))
+    .take(MAX_BASE_BORDER_SAMPLE);
+}
+
+/**
+ * For a Base at five: when any of them is only in flight, one turn once the
+ * newest mark stops counting, so a failed one is replaced. None when one is
+ * already booked or no untried photo is left. `unused` is the turn's candidates
+ * it did not take, when it has read them: never queued ones sort first, so any
+ * there are among them.
+ */
+async function bookFollowUp(
+  ctx: MutationCtx,
+  checklistId: Id<"selectorOptions">,
+  now: number,
+  unused?: Candidate[],
+): Promise<null> {
+  if ((await bookedTurns(ctx, checklistId, now)).some((row) => row.borderFollowUp)) return null;
+  const newest = await ctx.db
+    .query("stockReferences")
+    .withIndex("by_checklist_and_queued", (q) =>
+      q.eq("checklistId", checklistId).gt("borderQueuedAt", now - BORDER_IN_FLIGHT_MS),
+    )
+    .order("desc")
+    .first();
+  if (newest?.borderQueuedAt === undefined) return null;
+  const left = unused ?? (await sampleCandidates(ctx, checklistId));
+  if (!left.some(({ row }) => row.borderQueuedAt === undefined)) return null;
+  const at = newest.borderQueuedAt + BORDER_IN_FLIGHT_MS + 1;
+  await ctx.db.patch(newest._id, { borderNextTurnAt: at, borderFollowUp: true });
+  await ctx.scheduler.runAfter(at - now, internal.stockReferences.topUpBaseSample, { checklistId, booked: true });
+  return null;
+}
+
 /** One turn of filling a Base's sample (the header). */
 export const topUpBaseSample = internalMutation({
   args: {
     checklistId: v.id("selectorOptions"),
-    /** A booked turn: it queues only photos never queued, so turns come to an end. */
+    /** A turn after a queued measurement: only photos never queued, so turns come to an end. */
     booked: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { checklistId } = args;
     const now = Date.now();
-    // A turn already booked does the rest.
-    const booked = await ctx.db
-      .query("stockReferences")
-      .withIndex("by_checklist_and_next_turn", (q) =>
-        q.eq("checklistId", checklistId).gt("borderNextTurnAt", now),
-      )
-      .first();
-    if (booked || !(await isBaseChecklist(ctx, checklistId))) return null;
+    // A turn already booked does the rest; a follow-up only checks on measurements.
+    const holds = (await bookedTurns(ctx, checklistId, now)).some((row) => !row.borderFollowUp);
+    if (holds || !(await isBaseChecklist(ctx, checklistId))) return null;
     let have = (await baseSample(ctx, checklistId)).length;
     if (have >= MAX_BASE_BORDER_SAMPLE) return null;
     const since = now - BORDER_IN_FLIGHT_MS;
@@ -334,7 +388,7 @@ export const topUpBaseSample = internalMutation({
       .withIndex("by_checklist_and_queued", (q) => q.eq("checklistId", checklistId).gt("borderQueuedAt", since))
       .take(MAX_BASE_BORDER_SAMPLE);
     have += coming.length;
-    if (have >= MAX_BASE_BORDER_SAMPLE) return null;
+    if (have >= MAX_BASE_BORDER_SAMPLE) return await bookFollowUp(ctx, checklistId, now);
 
     const candidates = await sampleCandidates(ctx, checklistId, (row) =>
       row.borderQueuedAt === undefined ? true : !args.booked && row.borderQueuedAt <= since,
@@ -343,7 +397,9 @@ export const topUpBaseSample = internalMutation({
     const free = freeNumbers(candidates, MAX_BASE_BORDER_SAMPLE - have);
     await takeNumbers(ctx, free);
     have += free.length;
-    if (have >= MAX_BASE_BORDER_SAMPLE) return null;
+    const taken = new Set(free.map((f) => f.id));
+    const unused = () => candidates.filter(({ row }) => !taken.has(row._id));
+    if (have >= MAX_BASE_BORDER_SAMPLE) return await bookFollowUp(ctx, checklistId, now, unused());
 
     const spent = new Set<string>();
     let chosen: StockReferenceRow | undefined;
@@ -364,16 +420,22 @@ export const topUpBaseSample = internalMutation({
     }
     if (chosen) {
       have++;
+      taken.add(chosen._id);
       await ctx.db.patch(chosen._id, { borderQueuedAt: now });
       await intakeCheckPool.enqueueAction(ctx, internal.matchReferenceActions.computeStockReferenceBorders, {
         cardIds: [chosen.cardId],
       });
     }
+    if (have >= MAX_BASE_BORDER_SAMPLE) return await bookFollowUp(ctx, checklistId, now, unused());
     const holder = chosen ?? refused?.row;
-    if (!holder || have >= MAX_BASE_BORDER_SAMPLE) return null;
-    const delay = (chosen ? 0 : (refused?.retryAfter ?? 0)) + BORDER_TURN_MS * have;
-    await ctx.db.patch(holder._id, { borderNextTurnAt: now + delay });
-    await ctx.scheduler.runAfter(delay, internal.stockReferences.topUpBaseSample, { checklistId, booked: true });
+    if (!holder) return null;
+    const wait = chosen ? 0 : (refused?.retryAfter ?? 0) + (spreadOf(checklistId) % BORDER_TURN_MS);
+    const delay = wait + BORDER_TURN_MS * have;
+    await ctx.db.patch(holder._id, { borderNextTurnAt: now + delay, borderFollowUp: undefined });
+    await ctx.scheduler.runAfter(delay, internal.stockReferences.topUpBaseSample, {
+      checklistId,
+      booked: chosen !== undefined || args.booked === true,
+    });
     return null;
   },
 });
