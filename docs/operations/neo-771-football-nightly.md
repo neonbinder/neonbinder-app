@@ -26,6 +26,9 @@ nflverse's public GitHub release and data files.
   a link. A `CUT` row ends an open stint on that team at S. Each team's head
   coach of a played S game gets a head-coach stint (`role: "manager"`), linked
   by the games.csv coach string.
+- **Birth date question.** Not asked for a player with a full birth date who is
+  linked to two or more sources
+  (NEO-989, `neo677-mlb-nightly.md`).
 - **Asks, never writes:** a different birth date, a name NB does not know, a
   person whose identity is not certain, and a coach whose name an NB player
   already carries (a coach is never linked by name). These appear as

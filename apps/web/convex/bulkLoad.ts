@@ -344,6 +344,7 @@ import { nflStintsFitCareer } from "./lib/footballSync/nflWorld";
 // NEO-834 — the same team test for an ESPN basketball person, keyed on the league's team id.
 import { basketballStintsFitCareer, type BasketballTeamSlot } from "./lib/basketballSync/proWorld";
 import { isBirthDate } from "./lib/birthDate";
+import { isBirthDateSettled } from "./lib/settledBirthDate";
 import {
   MAX_MINOR_LEAGUE_CLASSES,
   minorLeagueClassesValidator,
@@ -4874,12 +4875,16 @@ export async function loadRosterPlayers(
     } else if (!decision && idRow) {
       // NEO-676 — found by MLB id: the link vouches for the person, so the
       // name and the held/twin rules do not apply. A birth year that
-      // contradicts the id is an identity conflict, held.
-      if (
+      // contradicts the id is an identity conflict, held. NEO-989: unless his
+      // birth date is settled (two linked sources and a full date); then his
+      // stints are written and his stored date and year stay as they are.
+      const yearDiffers =
         idRow.birthYear !== undefined &&
         row.birthYear !== undefined &&
-        idRow.birthYear !== row.birthYear
-      ) {
+        idRow.birthYear !== row.birthYear;
+      // The link read, only when the years differ.
+      if (yearDiffers) ops += 1;
+      if (yearDiffers && !(await isBirthDateSettled(ctx, idRow))) {
         dis.push({
           field: "birthYear",
           nb: String(idRow.birthYear),

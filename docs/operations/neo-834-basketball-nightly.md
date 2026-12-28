@@ -169,7 +169,7 @@ All appear in Player Management, labelled by source.
 | Label | Raised by | Means |
 |---|---|---|
 | `hoopR:` / `wehoop:` Who is this? | an NBA / WNBA roster row | NB has two or more players (or one the id contradicts) for this person: choose, or say none. |
-| `hoopR:` / `wehoop:` birth date | an NBA / WNBA roster row | NB holds a person by this id whose birth date differs from the file's. Never overwritten. |
+| `hoopR:` / `wehoop:` birth date | an NBA / WNBA roster row | NB holds a person by this id whose birth date differs from the file's. Never overwritten. NEO-989: not asked for a player with a full birth date who is linked to two or more sources (`neo677-mlb-nightly.md`). |
 | `hoopR:` / `wehoop:` name | an NBA / WNBA roster row | NB holds a person by this id whose name (and aliases) differ from the file's. Never renamed. |
 | `ESPN:` Who is this? | a head coach | An NB player already bears this coach's name. Pick him (he gets the coach link and the manager stint) or say none (a new person is made). |
 | `ESPN:` manager and player overlap | a coach | A manager stint overlaps a playing stint of the same person on the same team and season. |

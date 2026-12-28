@@ -9,6 +9,10 @@
  * remembers an answer. A dismissed rename or player name leaves an ALIAS on the
  * row, which is NB data, so the next night finds nothing to ask.
  *
+ * NEO-989: no source's birth date is asked about for a player who has a full
+ * one and is linked to two or more sources (`lib/settledBirthDate.ts`):
+ * `upsertSuggestion` raises none and `holdsLive` holds none.
+ *
  * Three groups of exports:
  *  - helpers the nightly sync calls (`upsertSuggestion`, `clearSuggestion`,
  *    `sweepResolved`, `raiseBirthYearEdit`);
@@ -66,6 +70,7 @@ import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRo
 import { findHockeySportId, hockeySportId } from "./lib/hockeySync/sportRow";
 import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
+import { isBirthDateSettled } from "./lib/settledBirthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
 import {
@@ -326,7 +331,14 @@ async function holdsLive(
       ...(holderInSport !== undefined ? { holderInSport } : {}),
     });
   }
-  return suggestionStillHolds(row, target as Doc<"teams"> | Doc<"players">);
+  if (!suggestionStillHolds(row, target as Doc<"teams"> | Doc<"players">)) return false;
+  // NEO-989: a source's date on a settled player is no longer asked, so an open
+  // one leaves the lists and the count, and the sweep deletes it. Read last:
+  // only a row that would otherwise show costs the link read.
+  if (row.kind === "playerBirthDate" && row.mlbBirthDate !== undefined) {
+    return !(await isBirthDateSettled(ctx, target as Doc<"players">));
+  }
+  return true;
 }
 
 /** NEO-771 — the NB sport a non-MLB source's people belong to (`null` when the deployment has none). */
@@ -912,7 +924,9 @@ export async function openSourceIdentityKeys(
  * replacement is `"updated"`, never a new raise. A draft that is not fit to
  * store (`isStorableSuggestion`) is refused as `"invalid"` and nothing is
  * written. A draft equal to the stored row writes nothing (`"unchanged"`), so
- * a rerun is a no-op.
+ * a rerun is a no-op. NEO-989: a dated `playerBirthDate` draft for a settled
+ * player (`isBirthDateSettled`) is not asked: nothing is written and the answer
+ * is `"unchanged"`, so no caller counts it as raised or as held.
  */
 export async function upsertSuggestion(
   ctx: MutationCtx,
@@ -920,6 +934,11 @@ export async function upsertSuggestion(
 ): Promise<"inserted" | "updated" | "unchanged" | "invalid"> {
   const full = { ...draft, updatedAt: Date.now() } as MlbSyncSuggestion;
   if (!isStorableSuggestion(full)) return "invalid";
+
+  if (draft.kind === "playerBirthDate" && draft.mlbBirthDate !== undefined) {
+    const player = await ctx.db.get(draft.targetId);
+    if (player !== null && (await isBirthDateSettled(ctx, player))) return "unchanged";
+  }
 
   const sameTarget = async () =>
     await ctx.db
@@ -1197,8 +1216,15 @@ export async function raiseBirthYearEdit(
     for (const row of ownRows) await ctx.db.delete(row._id);
     return;
   }
+  // NEO-989: a settled player's dated rows no longer hold, so one the sweep has
+  // not reached does not stand in for this question. It goes now: a leftover
+  // MLB row has the same upsert key as the row written below.
+  const datedDead = mlbRows.length > 0 && (await isBirthDateSettled(ctx, player));
+  if (datedDead) {
+    for (const row of mlbRows) await ctx.db.delete(row._id);
+  }
   // Already raised, or an MLB-dated row already asks the larger question.
-  if (mlbRows.length > 0 || ownRows.length > 0) return;
+  if ((mlbRows.length > 0 && !datedDead) || ownRows.length > 0) return;
   await ctx.db.insert("mlbSyncSuggestions", { ...draft, updatedAt: Date.now() });
 }
 
