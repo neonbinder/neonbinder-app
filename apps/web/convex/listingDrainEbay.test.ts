@@ -5927,3 +5927,175 @@ describe("eBay drain: a whole bulk call refused, a held raise, a moved copy (NEO
     expect(calls).toEqual([]);
   });
 });
+
+describe("eBay: a \"too many\" flag goes once the seller's own copies match again (NEO-982)", () => {
+  const NM_COPY = { condition: "Near Mint", minPriceCents: 500 } as const;
+
+  /** Cards listed from ordinary copies on one line each, synced once. */
+  async function listedCard(quantity: number) {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    const card = v.cardIds[0];
+    await listOnEbay(s);
+    const copy = await addWithPhoto(s, card, { homeId: s.box, ...NM_COPY, quantity }, "tokA");
+    let seq = 1;
+    const sync = async () => {
+      seq += 1;
+      await queue(s, [{ cardId: card, variantId: v.variantId, seq }]);
+      await drain(s);
+    };
+    await sync();
+    const sku = `NB2-${card}-NM`;
+    const link = async () => (await links(s)).find((l) => l.sku === sku)!;
+    const stillUp = async () => ((await record(s, v.variantId))?.problems ?? []).filter((p) => p.stillUp);
+    return { s, v, card, copy, sync, sku, link, stillUp };
+  }
+
+  /** The seller's own write, then whatever it scheduled. */
+  async function andSettle<R>(s: S, write: () => Promise<R>): Promise<R> {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const out = await write();
+      await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+      return out;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  /** The seller sets one line's quantity (0: removes it), answering any take-down question yes. */
+  const setLine = (
+    s: S,
+    cardId: Id<"cardChecklist">,
+    copy: { copyId: unknown },
+    quantity: number,
+    details: Record<string, unknown> = NM_COPY,
+  ) =>
+    andSettle(s, () =>
+      addedWithPrice(s.t, OWNER, [cardId], async () => {
+        const copyId = copy.copyId as Id<"collectionCopies">;
+        if (quantity === 0) await s.me.mutation(api.collection.removeCopy, { copyId, takeDown: ["ebay"] });
+        else {
+          await s.me.mutation(api.collection.updateCopy, {
+            copyId,
+            details: { ...details, quantity } as never,
+            takeDown: ["ebay"],
+          });
+        }
+      }),
+    );
+
+  const scheduled = (s: S) =>
+    s.t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).filter((f) => f.name.includes("recheckOverListings")),
+    );
+
+  /** Offered `offered`, lowered to `to` and refused: flagged over. */
+  async function flagged(offered: number, to: number) {
+    const listed = await listedCard(offered);
+    await setLine(listed.s, listed.card, listed.copy, to);
+    ebay.rejectQuantitySkus = new Set([listed.sku]);
+    await listed.sync();
+    expect(await listed.link()).toMatchObject({ pushed: { quantity: offered }, stuck: { kind: "over", quantity: to } });
+    expect(await listed.stillUp()).toHaveLength(1);
+    ebay.calls = [];
+    return listed;
+  }
+
+  test("counting back up to what eBay offers takes the flag and its stored line off, sending nothing", async () => {
+    const { s, card, copy, link, stillUp } = await flagged(2, 1);
+
+    await setLine(s, card, copy, 2);
+
+    expect((await link()).stuck).toBeUndefined();
+    expect(await link()).toMatchObject({ status: "live", pushed: { quantity: 2 } });
+    expect(await stillUp()).toEqual([]);
+    expect(await s.me.query(api.stuckListings.forCard, { cardId: card })).toEqual([]);
+    expect(ebay.calls).toEqual([]);
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("more than eBay offers clears it too", async () => {
+    const { s, card, copy, link } = await flagged(2, 1);
+    await setLine(s, card, copy, 5);
+    expect((await link()).stuck).toBeUndefined();
+  });
+
+  test("a count still short of what eBay offers keeps it, up or down", async () => {
+    const { s, card, copy, link, stillUp } = await flagged(4, 2);
+
+    await setLine(s, card, copy, 3);
+    expect((await link()).stuck?.kind).toBe("over");
+    await setLine(s, card, copy, 1);
+    expect((await link()).stuck?.kind).toBe("over");
+    expect(await stillUp()).toHaveLength(1);
+  });
+
+  test("a copy that does not count on eBay does not clear it: in-person box, graded, or its own distinct listing", async () => {
+    const { s, card, link } = await flagged(2, 1);
+
+    await andSettle(s, () => add(s, card, { homeId: s.inPerson, ...NM_COPY }));
+    expect((await link()).stuck?.kind).toBe("over");
+
+    await andSettle(s, () => add(s, card, { homeId: s.box, ...NM_COPY, grading: { grader: "PSA", grade: "9" } }));
+    expect((await link()).stuck?.kind).toBe("over");
+
+    // Two Near Mint copies boxed now, but the serialled one lists by itself: the shared listing still counts 1.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    await andSettle(s, () => add(s, card, { homeId: s.box, ...NM_COPY, serialNumber: "2/50" }));
+    expect((await link()).stuck?.kind).toBe("over");
+  });
+
+  test("a count NB cannot list (no price) clears nothing", async () => {
+    const { s, card, copy, link } = await flagged(2, 1);
+
+    await setLine(s, card, copy, 2, { condition: "Near Mint" });
+
+    expect((await link()).stuck?.kind).toBe("over");
+  });
+
+  test("an `up` flag is never touched, whatever the count", async () => {
+    const { s, card, copy, sync, link } = await listedCard(1);
+    await setLine(s, card, copy, 0);
+    failPath("/withdraw", 400);
+    await sync();
+    expect((await link()).stuck?.kind).toBe("up");
+    vi.stubGlobal("fetch", ebay.fetch);
+
+    await andSettle(s, () => add(s, card, { homeId: s.box, ...NM_COPY, quantity: 3 }));
+
+    expect((await link()).stuck?.kind).toBe("up");
+    expect(await scheduled(s)).toEqual([]);
+  });
+
+  test("a copy write with nothing flagged over schedules no recount", async () => {
+    const { s, card, copy } = await listedCard(2);
+    await setLine(s, card, copy, 1);
+    expect(await scheduled(s)).toEqual([]);
+  });
+
+  test("with a second listing of the card still over, its flag and the set's stored line stay", async () => {
+    const { s, card, copy, sync, sku, link, stillUp } = await listedCard(2);
+    const ex = { condition: "Excellent", minPriceCents: 500 };
+    const exCopy = await andSettle(s, () => addWithPhoto(s, card, { homeId: s.box, ...ex, quantity: 2 }, "tokEx"));
+    await sync();
+    const exSku = `NB2-${card}-EX`;
+    const exLink = async () => (await links(s)).find((l) => l.sku === exSku)!;
+    await setLine(s, card, copy, 1);
+    await setLine(s, card, exCopy, 1, ex);
+    ebay.rejectQuantitySkus = new Set([sku, exSku]);
+    await sync();
+    expect((await link()).stuck?.kind).toBe("over");
+    expect((await exLink()).stuck?.kind).toBe("over");
+    const lines = (await stillUp()).length;
+    expect(lines).toBeGreaterThan(0);
+
+    await setLine(s, card, copy, 2);
+
+    expect((await link()).stuck).toBeUndefined();
+    expect((await exLink()).stuck?.kind).toBe("over");
+    expect(await stillUp()).toHaveLength(lines);
+  });
+});

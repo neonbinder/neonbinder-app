@@ -80,7 +80,7 @@ import { internal } from "./_generated/api";
 import { cardAddedEvents } from "./usageEvents";
 import { noteArrivals } from "./binderFits";
 import { moveSections } from "./collectionBoxSections";
-import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
+import { enqueueListingCards, listsOnMarketplaces, scheduleOverRecheck } from "./listingOutbox";
 import { HIDDEN_CHARS, MAX_LISTING_LABEL_CHARS } from "./lib/copyListingTitle";
 import { ListingGate, type GatedCopy } from "./listingGate";
 import { refuseTakeDown, watchListings } from "./listingTakeDown";
@@ -1011,7 +1011,9 @@ async function collectionLinesOf(
  *      (`enqueueListingCards`), and NEO-973: for a card whose photographed
  *      line left a binder while boxed copies could be showing its photos.
  *      Before that, a photographed line that is gone passes its photos on to a
- *      boxed copy left with none (`copyPhotos.passPhotosOn`).
+ *      boxed copy left with none (`copyPhotos.passPhotosOn`),
+ *   6. NEO-982: for those cards, any eBay listing flagged as offering too
+ *      many is counted again (`scheduleOverRecheck`).
  *
  * A card's collection presence before the write is its collection lines now
  * minus the net collection lines the changes added, so a card is read only
@@ -1112,6 +1114,8 @@ export async function applyCopyChanges(
   // A boxed copy that took photos changed what its card's listing shows.
   forSale.push(...passedOn);
   await enqueueListingCards(ctx, { ownerId, cardIds: forSale });
+  // NEO-982: a corrected count can end a "too many on eBay" warning.
+  await scheduleOverRecheck(ctx, ownerId, forSale);
 }
 
 /**

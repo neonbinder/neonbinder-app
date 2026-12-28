@@ -12,6 +12,10 @@
  *               condition bucket) and the card's `listingOutbox` row;
  *   - MySlabs   `myslabsListingLinks` (the same read `releaseMyslabsPosting`
  *               makes) and the card's `listingOutbox` row;
+ *               NEO-982: for eBay and MySlabs with a row pending and nothing
+ *               live, also the card's copies in LISTED boxes: queued only when
+ *               the drain's own fold (`foldEbayTargets`,
+ *               `foldMyslabsTargets`) makes a listing of one, else off;
  *   - BSC       no per-card record exists: the card's BSC link, the copies
  *               BSC would push (the drain's own fold: non-graded, with a
  *               condition, in LISTED boxes, `listingOutbox.listsOnMarketplaces`),
@@ -26,7 +30,7 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireSignedIn } from "./auth";
 import {
   carriesPlatformRef,
@@ -37,6 +41,9 @@ import {
 } from "./listingOutbox";
 import { bscSyncFactsOf } from "./lib/bscSyncFacts";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
+import { foldEbayTargets } from "./lib/ebayListing";
+import { listingCopyOf } from "./lib/listingCopyRow";
+import { foldMyslabsTargets, myslabsSkuOwnerPart } from "./lib/myslabsListing";
 import { eraOfVariant } from "./lib/eraOfVariant";
 import { hasListingCondition } from "./lib/listingReadiness";
 import { bscListedOn, ebayListedOn, myslabsListedOn } from "../lib/collection/listed-on";
@@ -64,6 +71,60 @@ async function outboxPending(
   return row !== null;
 }
 
+/** The card's copies in LISTED boxes, as far as `COPY_LINES_READ` reaches. */
+interface BoxedLines {
+  lines: Array<Doc<"collectionCopies">>;
+  /** The card may have more lines than were read. */
+  cut: boolean;
+}
+
+/** Those copies, read once however many sites ask, and only when one does. */
+function boxedLinesReader(ctx: QueryCtx, ownerId: string, cardId: Id<"cardChecklist">): () => Promise<BoxedLines> {
+  let read: Promise<BoxedLines> | undefined;
+  const load = async (): Promise<BoxedLines> => {
+    const rows = await ctx.db
+      .query("collectionCopies")
+      .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+      .take(COPY_LINES_READ);
+    const lists = new Map<string, boolean>();
+    const lines: Array<Doc<"collectionCopies">> = [];
+    for (const line of rows) {
+      if (!Number.isInteger(line.quantity) || line.quantity < 1) continue;
+      let homeLists = lists.get(line.homeId);
+      if (homeLists === undefined) {
+        const home = await ctx.db.get(line.homeId);
+        homeLists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
+        lists.set(line.homeId, homeLists);
+      }
+      if (homeLists) lines.push(line);
+    }
+    return { lines, cut: rows.length === COPY_LINES_READ };
+  };
+  return () => (read ??= load());
+}
+
+/**
+ * NEO-982 — whether the card has a copy the site's drain makes a listing of:
+ * its own fold over the boxed copies, so a graded copy counts on MySlabs and
+ * not on eBay, and a raw copy with no condition on neither. A listing held for
+ * a price or a photo still counts: the copy is waiting. Neither changes whether
+ * there is one, so no price, minimum or print run is read. With more copies
+ * than were read, NB cannot say there is none.
+ */
+async function hasCopyToList(
+  ownerId: string,
+  platform: "ebay" | "myslabs",
+  cardId: Id<"cardChecklist">,
+  boxed: BoxedLines,
+): Promise<boolean> {
+  const copies = boxed.lines.map((line) => listingCopyOf(line, cardId, true, undefined));
+  const { targets } =
+    platform === "ebay"
+      ? foldEbayTargets({ copies, commonPriceCents: null })
+      : foldMyslabsTargets({ skuOwnerPart: await myslabsSkuOwnerPart(ownerId), copies, minimumCents: 0 });
+  return targets.length > 0 || boxed.cut;
+}
+
 /**
  * The BSC raw conditions the drain would push for this card: the distinct
  * `bscConditionFor` of every copy `foldBscTargets` keeps (a copy in a LISTED
@@ -73,25 +134,11 @@ async function outboxPending(
  */
 async function pushableBscConditions(
   ctx: QueryCtx,
-  ownerId: string,
-  cardId: Id<"cardChecklist">,
+  lines: ReadonlyArray<Doc<"collectionCopies">>,
   variantId: Id<"selectorOptions">,
 ): Promise<Set<string>> {
-  const lines = await ctx.db
-    .query("collectionCopies")
-    .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
-    .take(COPY_LINES_READ);
-  const lists = new Map<string, boolean>();
-  const nbConditions = new Set<NonNullable<(typeof lines)[number]["condition"]>>();
+  const nbConditions = new Set<NonNullable<Doc<"collectionCopies">["condition"]>>();
   for (const line of lines) {
-    if (!Number.isInteger(line.quantity) || line.quantity < 1) continue;
-    let homeLists = lists.get(line.homeId);
-    if (homeLists === undefined) {
-      const home = await ctx.db.get(line.homeId);
-      homeLists = home !== null && home.ownerId === ownerId && listsOnMarketplaces(home);
-      lists.set(line.homeId, homeLists);
-    }
-    if (!homeLists) continue;
     if (line.grading !== undefined) continue;
     if (line.condition === undefined || !hasListingCondition(line.condition)) continue;
     nbConditions.add(line.condition);
@@ -112,6 +159,16 @@ export const forCard = query({
   }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
+    const boxedLines = boxedLinesReader(ctx, ownerId, args.cardId);
+    // A pending row with nothing live: queued only if there is a copy to list there.
+    const waiting = async (platform: "ebay" | "myslabs", statuses: ReadonlyArray<string>) => {
+      const pending = await outboxPending(ctx, ownerId, platform, args.cardId);
+      const asks = pending && !statuses.includes("live");
+      return {
+        outboxPending: pending,
+        copyToList: asks && (await hasCopyToList(ownerId, platform, args.cardId, await boxedLines())),
+      };
+    };
 
     const ebayLinks = await ctx.db
       .query("marketplaceListingLinks")
@@ -119,19 +176,15 @@ export const forCard = query({
         q.eq("ownerId", ownerId).eq("platform", "ebay").eq("cardId", args.cardId),
       )
       .take(EBAY_LINKS_PER_CARD);
-    const ebay = ebayListedOn({
-      linkStatuses: ebayLinks.map((l) => l.status),
-      outboxPending: await outboxPending(ctx, ownerId, "ebay", args.cardId),
-    });
+    const ebayStatuses = ebayLinks.map((l) => l.status);
+    const ebay = ebayListedOn({ linkStatuses: ebayStatuses, ...(await waiting("ebay", ebayStatuses)) });
 
     const myslabsLinks = await ctx.db
       .query("myslabsListingLinks")
       .withIndex("by_owner_card_key", (q) => q.eq("ownerId", ownerId).eq("cardId", args.cardId))
       .take(MYSLABS_LINKS_PER_CARD);
-    const myslabs = myslabsListedOn({
-      linkStatuses: myslabsLinks.map((l) => l.status),
-      outboxPending: await outboxPending(ctx, ownerId, "myslabs", args.cardId),
-    });
+    const myslabsStatuses = myslabsLinks.map((l) => l.status);
+    const myslabs = myslabsListedOn({ linkStatuses: myslabsStatuses, ...(await waiting("myslabs", myslabsStatuses)) });
 
     // BSC: nothing else is read for an owner whose BSC sign-in is not syncing (the
     // drain's own gate, `pushesCounts`: one state row per account, not per box), or
@@ -141,7 +194,7 @@ export const forCard = query({
     const bscSyncing = bscState !== null && pushesCounts(bscState);
     const card = bscSyncing ? await ctx.db.get(args.cardId) : null;
     if (card && carriesPlatformRef(card, "bsc")) {
-      const pushable = await pushableBscConditions(ctx, ownerId, args.cardId, card.selectorOptionId);
+      const pushable = await pushableBscConditions(ctx, (await boxedLines()).lines, card.selectorOptionId);
       if (pushable.size > 0) {
         const record = await ctx.db
           .query("marketplaceListingSyncs")

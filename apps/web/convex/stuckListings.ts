@@ -16,7 +16,7 @@ import { internalMutation, mutation, query, type QueryCtx } from "./_generated/s
 import { getCurrentUserId, requireSignedIn } from "./auth";
 import { enqueueListingCards } from "./listingOutbox";
 import { ebayConfig } from "./lib/ebayEnv";
-import { dropCardProblems } from "./lib/syncProblemDrop";
+import { dropStillUpProblems } from "./lib/syncProblemDrop";
 
 /** Stuck listings `mine` returns, oldest first. */
 export const STUCK_LISTINGS_SHOWN = 20;
@@ -240,18 +240,7 @@ export const markFixed = mutation({
     }
 
     if (card) {
-      // `.take(2)`, not `.unique()`: a duplicate row must never fail the press.
-      const syncs = await ctx.db
-        .query("marketplaceListingSyncs")
-        .withIndex("by_owner_variant_platform", (q) =>
-          q.eq("ownerId", ownerId).eq("variantId", card.selectorOptionId).eq("platform", args.platform),
-        )
-        .take(2);
-      for (const sync of syncs) {
-        if (sync.problems.some((p) => p.cardId === cardId && p.stillUp === true)) {
-          await dropCardProblems(ctx, sync, cardId, (p) => p.stillUp === true, now);
-        }
-      }
+      await dropStillUpProblems(ctx, ownerId, card, args.platform, now);
       await enqueueListingCards(ctx, { ownerId, cardIds: [cardId], platforms: [args.platform] });
     }
     return { ok: true as const };

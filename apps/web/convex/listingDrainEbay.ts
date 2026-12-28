@@ -50,6 +50,7 @@
  * "NB can't say", never "zero". Errors are per variant, a dead session or a
  * pause stops the whole drain.
  */
+import type { FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery } from "./_generated/server";
@@ -61,6 +62,7 @@ import { parallelsNameThemselvesApplies, titleChainFacts } from "./listingShortN
 import { teamFullName } from "../lib/teams/team-name";
 import { isStandingRefusal, refusedStatusOf } from "./lib/listingStuck";
 import type { StuckSet } from "./stuckListings";
+import { dropStillUpProblems } from "./lib/syncProblemDrop";
 import {
   DRAIN_BUDGET_MS,
   EBAY_SETUP_INCOMPLETE_ERROR,
@@ -639,6 +641,62 @@ export const ebayCopyPhotos = internalQuery({
 });
 
 /**
+ * NEO-982 — after a copy write, takes the "too many" flag (`stuck` kind
+ * `over`) off each of these cards' listings that now offers no more than NB
+ * has to sell there, so the warning goes without a Sync (scheduled by
+ * `listingOutbox.scheduleOverRecheck`). The count is the drain's: its copies
+ * read, its fold, its SKU hand-out, and only a listing NB can list
+ * (`ebayCanList`), as its own clearing does. No such count, no clearing. An
+ * `up` flag is never touched, nor anything on eBay's side: the card is already
+ * queued, so the next Sync sends the count.
+ */
+export const recheckOverListings = internalMutation({
+  args: { ownerId: v.string(), cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const { ownerId } = args;
+    for (const cardId of args.cardIds) {
+      const rows = await ctx.db
+        .query("marketplaceListingLinks")
+        .withIndex("by_owner_platform_card_condition", (q) =>
+          q.eq("ownerId", ownerId).eq("platform", "ebay").eq("cardId", cardId),
+        )
+        .take(EBAY_LINKS_PER_CARD);
+      const over = rows.filter((r) => r.status === "live" && r.stuck?.kind === "over");
+      if (over.length === 0) continue;
+      // A card that's gone reads as `up` (`stuckListings`): NB holds none of it.
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      const variantId = card.selectorOptionId;
+      const input: FunctionReturnType<typeof internal.listingDrainEbay.ebayVariantInput> = await ctx.runQuery(
+        internal.listingDrainEbay.ebayVariantInput,
+        { ownerId, variantId },
+      );
+      if (input.kind === "gone") continue;
+      const now: FunctionReturnType<typeof internal.listingDrain.withdrawalRecheckInput> = await ctx.runQuery(
+        internal.listingDrain.withdrawalRecheckInput,
+        { ownerId, setId: input.setId, variantId, cardIds: [cardId] },
+      );
+      const { targets } = foldEbayTargets({ copies: now.copies, commonPriceCents: now.commonPriceCents });
+      const { photosByCopy, readPhotos } = ebayPhotoReader(ctx, ownerId);
+      const links = new Map(rows.map((r): [string, LinkOut] => [r.sku, linkOutOf(r)]));
+      await handOutEbaySkus(ctx, { ownerId, targets, copies: now.copies, links, photosByCopy, readPhotos });
+      const counts = new Map(targets.filter(ebayCanList).map((t) => [t.sku, t.quantity]));
+      const cleared = over.filter((row) => {
+        const count = counts.get(row.sku);
+        return count !== undefined && row.pushed !== undefined && row.pushed.quantity <= count;
+      });
+      if (cleared.length === 0) continue;
+      for (const row of cleared) await ctx.db.patch(row._id, { stuck: undefined });
+      // The set's stored "wouldn't lower it" line goes with the card's last stuck eBay listing.
+      const stillStuck = rows.some((r) => r.status === "live" && r.stuck !== undefined && !cleared.includes(r));
+      if (!stillStuck) await dropStillUpProblems(ctx, ownerId, card, "ebay", Date.now());
+    }
+    return null;
+  },
+});
+
+/**
  * NEO-979 — whose photo each of these tokens is, for a link last pushed before
  * it recorded that (`photoCopyId`). Any status: a replaced or detached row
  * still says which copy it was. A token with no row left says nothing.
@@ -1193,6 +1251,82 @@ async function withdrawLiveForCards(
   return { kind: "done", failedCards: [...failedCards] };
 }
 
+type EbayPhotosByCopy = Map<string, Plan["photos"]>;
+
+/** The live photos of some copies, each copy read once. */
+function ebayPhotoReader(
+  ctx: Pick<DrainCtx, "runQuery">,
+  ownerId: string,
+): { photosByCopy: EbayPhotosByCopy; readPhotos: (copyIds: ReadonlyArray<Id<"collectionCopies">>) => Promise<void> } {
+  const photosByCopy: EbayPhotosByCopy = new Map();
+  const readPhotos = async (copyIds: ReadonlyArray<Id<"collectionCopies">>): Promise<void> => {
+    const wanted = [...new Set(copyIds)].filter((id) => !photosByCopy.has(id));
+    for (const id of wanted) photosByCopy.set(id, []);
+    for (let i = 0; i < wanted.length; i += READ_CHUNK) {
+      const page = await ctx.runQuery(internal.listingDrainEbay.ebayCopyPhotos, { ownerId, copyIds: wanted.slice(i, i + READ_CHUNK) });
+      for (const p of page) {
+        photosByCopy.get(p.copyId)?.push({ side: p.side, key: p.key, contentType: p.contentType, imageBytes: p.imageBytes });
+      }
+    }
+  };
+  return { photosByCopy, readPhotos };
+}
+
+/**
+ * NEO-979 — keys each fold target with the SKU the drain sends it under: a
+ * listing that stood for the card now belongs to one distinct copy
+ * (`assignEbaySkus`). Changes `sku` on the targets, and adds to `links` a
+ * distinct copy's own listing still filed under the card it left. The drain and
+ * the NEO-982 recheck (`recheckOverListings`) both go through here, so a
+ * listing's count is the same to each.
+ */
+async function handOutEbaySkus(
+  ctx: Pick<DrainCtx, "runQuery">,
+  args: {
+    ownerId: string;
+    targets: EbayTarget[];
+    copies: CopyOut[];
+    links: Map<string, LinkOut>;
+    photosByCopy: EbayPhotosByCopy;
+    readPhotos: (copyIds: ReadonlyArray<Id<"collectionCopies">>) => Promise<void>;
+  },
+): Promise<void> {
+  const { ownerId, targets, copies, links, photosByCopy, readPhotos } = args;
+  // A copy that changed version has a listing still filed under its old card.
+  const elsewhere = targets.flatMap((t) => (t.copy && !links.has(t.sku) ? [t.sku] : []));
+  for (let i = 0; i < elsewhere.length; i += READ_CHUNK) {
+    const page = await ctx.runQuery(internal.listingDrainEbay.ebayLinksForSkus, { ownerId, skus: elsewhere.slice(i, i + READ_CHUNK) });
+    for (const link of page) links.set(link.sku, link);
+  }
+  const unclaimed = targets.filter((t) => {
+    const link = t.copy ? links.get(buildEbaySku(t.cardId, t.conditionCode)) : undefined;
+    return link !== undefined && link.copyId === null && link.status !== "ended";
+  });
+  await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
+  // A link that did not record whose photos it carries: the stored pictures' rows say.
+  // Once per listing: several distinct copies can stand behind one.
+  const unclaimedLinks = new Set(unclaimed.map((t) => links.get(buildEbaySku(t.cardId, t.conditionCode)) as LinkOut));
+  const unnamed = [...unclaimedLinks].flatMap((link) => {
+    if (link.photoCopyId !== null || link.pushed?.quantity !== 1) return [];
+    return link.images.flatMap((image) => {
+      const token = copyPhotoTokenOf(image.photoToken);
+      return token === null ? [] : [{ link, token }];
+    });
+  });
+  for (let i = 0; i < unnamed.length; i += READ_CHUNK) {
+    const chunk = unnamed.slice(i, i + READ_CHUNK);
+    const owners = await ctx.runQuery(internal.listingDrainEbay.ebayPhotoOwners, { ownerId, tokens: chunk.map((u) => u.token) });
+    const ownerOf = new Map(owners.map((o) => [o.token, o.copyId]));
+    for (const { link, token } of chunk) link.photoCopyId ??= ownerOf.get(token) ?? null;
+  }
+  assignEbaySkus({
+    targets,
+    linkOf: (sku) => links.get(sku) ?? null,
+    photoKeysOf: (copyId) => (photosByCopy.get(copyId) ?? []).map((p) => p.key),
+    copies,
+  });
+}
+
 /** NEO-973: whether NB can list the target at all: it has a price and a copy with a photo. */
 function ebayCanList(t: EbayTarget): boolean {
   return t.priceCents !== null && t.photoCopyId !== null;
@@ -1312,52 +1446,8 @@ async function syncEbayVariant(
     });
     for (const link of page) links.set(link.sku, link);
   }
-  // A copy that changed version has a listing still filed under its old card.
-  const elsewhere = fold.targets.flatMap((t) => (t.copy && !links.has(t.sku) ? [t.sku] : []));
-  for (let i = 0; i < elsewhere.length; i += READ_CHUNK) {
-    const page = await ctx.runQuery(internal.listingDrainEbay.ebayLinksForSkus, { ownerId, skus: elsewhere.slice(i, i + READ_CHUNK) });
-    for (const link of page) links.set(link.sku, link);
-  }
-
-  // NEO-979: a listing that stood for the card now belongs to one distinct copy.
-  const photosByCopy = new Map<string, Plan["photos"]>();
-  const readPhotos = async (copyIds: ReadonlyArray<Id<"collectionCopies">>): Promise<void> => {
-    const wanted = [...new Set(copyIds)].filter((id) => !photosByCopy.has(id));
-    for (const id of wanted) photosByCopy.set(id, []);
-    for (let i = 0; i < wanted.length; i += READ_CHUNK) {
-      const page = await ctx.runQuery(internal.listingDrainEbay.ebayCopyPhotos, { ownerId, copyIds: wanted.slice(i, i + READ_CHUNK) });
-      for (const p of page) {
-        photosByCopy.get(p.copyId)?.push({ side: p.side, key: p.key, contentType: p.contentType, imageBytes: p.imageBytes });
-      }
-    }
-  };
-  const unclaimed = fold.targets.filter((t) => {
-    const link = t.copy ? links.get(buildEbaySku(t.cardId, t.conditionCode)) : undefined;
-    return link !== undefined && link.copyId === null && link.status !== "ended";
-  });
-  await readPhotos(unclaimed.flatMap((t) => (t.photoCopyId ? [t.photoCopyId] : [])));
-  // A link that did not record whose photos it carries: the stored pictures' rows say.
-  // Once per listing: several distinct copies can stand behind one.
-  const unclaimedLinks = new Set(unclaimed.map((t) => links.get(buildEbaySku(t.cardId, t.conditionCode)) as LinkOut));
-  const unnamed = [...unclaimedLinks].flatMap((link) => {
-    if (link.photoCopyId !== null || link.pushed?.quantity !== 1) return [];
-    return link.images.flatMap((image) => {
-      const token = copyPhotoTokenOf(image.photoToken);
-      return token === null ? [] : [{ link, token }];
-    });
-  });
-  for (let i = 0; i < unnamed.length; i += READ_CHUNK) {
-    const chunk = unnamed.slice(i, i + READ_CHUNK);
-    const owners = await ctx.runQuery(internal.listingDrainEbay.ebayPhotoOwners, { ownerId, tokens: chunk.map((u) => u.token) });
-    const ownerOf = new Map(owners.map((o) => [o.token, o.copyId]));
-    for (const { link, token } of chunk) link.photoCopyId ??= ownerOf.get(token) ?? null;
-  }
-  assignEbaySkus({
-    targets: fold.targets,
-    linkOf: (sku) => links.get(sku) ?? null,
-    photoKeysOf: (copyId) => (photosByCopy.get(copyId) ?? []).map((p) => p.key),
-    copies,
-  });
+  const { photosByCopy, readPhotos } = ebayPhotoReader(ctx, ownerId);
+  await handOutEbaySkus(ctx, { ownerId, targets: fold.targets, copies, links, photosByCopy, readPhotos });
   // Recorded before anything is sent, so a sale on it takes that copy whatever happens next.
   const claims = fold.targets.flatMap((t) => {
     const link = links.get(t.sku);
