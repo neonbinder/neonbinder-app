@@ -13,6 +13,7 @@ import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import CopyPhotosField from "./CopyPhotosField";
 import PublicCollectionDemo from "./PublicCollectionDemo";
+import { TakeDownDeclined } from "@/lib/marketplace/take-down";
 import { initialCollectionState } from "./store";
 import type { AutoCropEdit, CopyPhotosExtension } from "./data/store";
 import type { Copy, CopyPhotos, PhotoUrls } from "./data/types";
@@ -324,13 +325,120 @@ describe("a crop is landed only when its row is a side's live photo", () => {
     const view = await cooking(extWith({ undoPhotoEdit }));
     await view.show({ front: photo("edit_front"), back: photo("edit_back") });
     await press(view.undo()!);
-    await waitFor(() => expect(view.status()).toBe("Front photo is back."));
+    await waitFor(() => expect(view.status()).toBe("Front photo is back. The back photo is still cropped."));
     expect(within(view.box).getByRole("alert").textContent).toBe("Not just now.");
     await view.show({ front: photo("front"), back: photo("edit_back") });
     await press(view.undo()!);
     expect(undoPhotoEdit.mock.calls.map((c) => c[1])).toEqual(["edit_front", "edit_back", "edit_back"]);
     expect(view.status()).toBe("Back photo is back.");
     expect(view.undo()).toBeNull();
+  });
+
+  it("an Undo that fails on the first side says why, never that a photo is back", async () => {
+    const view = await cooking(
+      extWith({
+        undoPhotoEdit: vi.fn(async () => {
+          throw Object.assign(new Error("x"), { data: { message: "Not just now." } });
+        }),
+      }),
+    );
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    await press(view.undo()!);
+    await waitFor(() => expect(within(view.box).getByRole("alert").textContent).toBe("Not just now."));
+    expect(view.status()).not.toContain("is back");
+  });
+
+  it("Undo gone after a Swap stays gone when one photo is then replaced", async () => {
+    const view = await cooking();
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    expect(view.undo()).not.toBeNull();
+    await press(within(view.box).getByRole("button", { name: "Swap front and back" }));
+    expect(view.undo()).toBeNull();
+    await view.show({ front: photo("edit_back"), back: photo("edit_front") });
+    await view.show({ front: photo("new_front"), back: photo("edit_front") });
+    expect(view.status()).toBe("Front and back swapped.");
+    expect(view.undo()).toBeNull();
+  });
+
+  it("a failure that settles during a swap: the swap's words are kept, then the reason", async () => {
+    let swapped!: () => void;
+    const view = renderBox(
+      BOTH,
+      extWith({
+        autoCropPhotos: vi.fn(async () => [EDITS[0]]),
+        swapPhotos: vi.fn(() => new Promise<void>((resolve) => (swapped = resolve))),
+      }),
+    );
+    await press(view.button());
+    await view.show({ front: photo("front", rendering("edit_front")), back: photo("back") });
+    await press(within(view.box).getByRole("button", { name: "Swap front and back" }));
+    await view.show({ front: photo("back"), back: photo("front", failed("edit_front", "No edges.")) });
+    await act(async () => swapped());
+    await waitFor(() => expect(view.status()).toBe("Front and back swapped.Back: No edges."));
+  });
+
+  it("a crop that lands during a declined write replaces the words put back, never follows them", async () => {
+    let decline!: () => void;
+    const ext = extWith({
+      swapPhotos: vi.fn(() => new Promise<void>((_resolve, reject) => (decline = () => reject(new TakeDownDeclined())))),
+    });
+    const view = await cooking(ext);
+    await view.show({ front: photo("edit_front"), back: photo("back", rendering("edit_back")) });
+    await waitFor(() => expect(view.status()).toBe("Front photo cropped. Still cropping the back photo…"));
+    await press(within(view.box).getByRole("button", { name: "Swap front and back" }));
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    await act(async () => decline());
+    await waitFor(() => expect(view.status()).toBe("Front and back photos cropped."));
+  });
+
+  it("after a declined write, a crop that lands during the next one follows its words again", async () => {
+    let swapped!: () => void;
+    const swapPhotos = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new TakeDownDeclined())
+      .mockImplementation(() => new Promise<void>((resolve) => (swapped = resolve)));
+    const view = await cooking(extWith({ swapPhotos }));
+    await view.show({ front: photo("edit_front"), back: photo("back", rendering("edit_back")) });
+    const swap = () => press(within(view.box).getByRole("button", { name: "Swap front and back" }));
+    await swap();
+    await swap();
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    await act(async () => swapped());
+    await waitFor(() => expect(view.status()).toBe("Front and back swapped. Front and back photos cropped."));
+  });
+
+  it.each([
+    ["front", "Replace front", { front: photo("new_front"), back: photo("new_back") }],
+    ["removed front", "Add front", { back: photo("new_back") }],
+  ])("a focused Undo taken back (%s) leaves the keyboard on %s", async (_what, name, next) => {
+    const view = await cooking();
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    view.undo()!.focus();
+    await view.show(next);
+    expect(view.undo()).toBeNull();
+    expect(document.activeElement).toBe(within(view.box).getByRole("button", { name }));
+  });
+
+  it("an Undo that stays keeps the keyboard, and one that goes unfocused moves nothing", async () => {
+    const view = await cooking();
+    await view.show({ front: photo("edit_front"), back: photo("edit_back") });
+    const undo = view.undo()!;
+    undo.focus();
+    await view.show({ front: photo("new_front"), back: photo("edit_back") });
+    expect(document.activeElement).toBe(undo);
+    view.button().focus();
+    await view.show({ front: photo("new_front"), back: photo("new_back") });
+    expect(view.undo()).toBeNull();
+    expect(document.activeElement).toBe(view.button());
+  });
+
+  it("while a hand edit renders the held button says so, not that it is cropping", () => {
+    const hand: PendingPhotoEdit = { status: "rendering", edit: { turns: 1, crop: null }, photoId: "hand" };
+    const view = renderBox({ front: photo("front", hand) }, extWith());
+    expect(view.button().getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(view.button().getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Still touching it up.",
+    );
   });
 
   it("while a side renders the held button says why, also in a form opened again", async () => {

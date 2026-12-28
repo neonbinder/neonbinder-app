@@ -5,7 +5,8 @@
 // the button held) and both crops land in the background: each saved file is
 // now the card without its background. Undo brings back the very photos they
 // added. Then, with a photo that is already just the card, a press (by keyboard)
-// changes nothing and says why on that side.
+// changes nothing and says why on that side. The note is about that photo: it
+// goes with it when the sides are swapped, and goes for good when it is replaced.
 //
 // Why the file's size, and why the FULL-SIZE file: a tile keeps its 5:7 frame
 // whatever the photo inside, so nothing in the box says "cropped". The tile's own
@@ -180,6 +181,21 @@ test(
       await expect(pictureOf("front")).toHaveAttribute("src", cardOnly);
       await expectAccessible(page, { within: drawer, label: "Card drawer, a photo Auto crop left as it was" });
       expect(await savedSize("front"), "the photo is as it was added").toEqual(CARD_ONLY_SIZE);
+
+      // --- The note belongs to the photo: a swap takes it along, a new photo ends it -----------
+      // One photo is enough to swap: it moves to the empty side. The status line runs its own
+      // words and the note together, so the whole line is asserted: "Front: ..." is gone from it.
+      await panel.getByRole("button", { name: "Swap front and back", exact: true }).click();
+      await expect(status).toHaveText("Front and back swapped.Back: This photo is already cropped.");
+      await expect(panel.getByText("No front photo yet")).toBeAttached();
+      await expect(pictureOf("back")).toHaveAttribute("src", cardOnly);
+      await expect(tileOf("back")).toHaveAccessibleDescription("Not cropped");
+      // Replaced, not removed: a side with no photo could show no note whatever was kept.
+      await panel.getByLabel("Back photo file", { exact: true }).setInputFiles(backScan);
+      await expect(status).toHaveText("Back photo saved.");
+      await expect(pictureOf("back")).not.toHaveAttribute("src", cardOnly);
+      await expect(tileOf("back")).toHaveAccessibleDescription("");
+      await expect(autoCrop).toBeEnabled();
 
       // --- Remove the copy (self-cleaning, R7) --------------------------------------------------
       await page.keyboard.press("Escape");

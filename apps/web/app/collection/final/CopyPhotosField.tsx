@@ -290,7 +290,9 @@ function AutoCrop({
   const pressing = useRef(false);
   /** The Undo the box was last given, so it can be taken back when its photos move on. */
   const offered = useRef<PhotoPairUndoable | null>(null);
-  const rendering = PHOTO_SIDES.some((side) => photos?.[side]?.pending?.status === "rendering");
+  const inFlight = PHOTO_SIDES.filter((side) => photos?.[side]?.pending?.status === "rendering");
+  const rendering = inFlight.length > 0;
+  const cropping = inFlight.some((side) => photos?.[side]?.pending?.auto);
   const held = busy || rendering || watched.some((w) => w.state === "waiting");
 
   useEffect(() => {
@@ -307,7 +309,8 @@ function AutoCrop({
             } catch (e) {
               if (i === 0) throw e;
               offered.current = undoOf(crops.slice(i));
-              throw new PhotoPairPartlyUndone(`${SIDE_WORD[crops[0].side]} photo is back.`, offered.current, e);
+              const said = `${SIDE_WORD[crops[0].side]} photo is back. The ${w.side} photo is still cropped.`;
+              throw new PhotoPairPartlyUndone(said, offered.current, e);
             }
             setWatched((all) => all.filter((x) => x.photoId !== w.photoId));
           }
@@ -371,7 +374,7 @@ function AutoCrop({
       </button>
       {rendering && (
         <span id={reasonId} className="sr-only">
-          Still cropping.
+          {cropping ? "Still cropping." : "Still touching it up."}
         </span>
       )}
     </>

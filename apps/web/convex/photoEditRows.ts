@@ -314,8 +314,9 @@ export const scanSourceFacts = internalQuery({
 
 /**
  * What opening a copy's photo needs to know: its live row, its newest edit
- * in flight, and (when it was made from a scan the caller still owns) that
- * scan's facts. Null when the copy is not the caller's or has no photo there.
+ * in flight, and (when it was made from a scan the caller still owns, and is
+ * not `storedOnly`) that scan's facts. Null when the copy is not the caller's
+ * or has no photo there.
  */
 export const copySourceFacts = internalQuery({
   args: { userId: v.string(), copyId: v.id("collectionCopies"), side: sideValidator },
@@ -343,7 +344,10 @@ export const copySourceFacts = internalQuery({
       .order("desc")
       .take(20);
     const newest = pending.find((row) => row.source === "edit" && row.side === args.side && row.pendingEdit);
-    const scan = live.scan ? await scanFacts(ctx, args.userId, live.scan.jobId, live.scan.entryIndex) : null;
+    const scan =
+      live.scan && !live.scan.storedOnly
+        ? await scanFacts(ctx, args.userId, live.scan.jobId, live.scan.entryIndex)
+        : null;
     return {
       token: live.token,
       contentType: live.contentType,
@@ -551,9 +555,9 @@ export const failScanEdit = internalMutation({
 /**
  * Reserve an edit of a saved copy's photo. `original` renders from the scan
  * the photo was made from (still the caller's, still editable, under its own
- * cap; the scan's version is allocated here) and `stored` from the stored
- * photo itself. Either way a pending `source: "edit"` row holds the edit
- * until its render lands.
+ * cap; the scan's version is allocated here; refused for a `storedOnly` photo)
+ * and `stored` from the stored photo itself. Either way a pending
+ * `source: "edit"` row holds the edit until its render lands.
  */
 export const reserveCopyEdit = internalMutation({
   args: {
@@ -573,17 +577,19 @@ export const reserveCopyEdit = internalMutation({
       | undefined;
     if (args.mode === "original") {
       const { photo: live } = await requireLivePhoto(ctx, args.userId, args.copyId, args.side);
-      const job = live.scan ? await ownedJob(ctx, live.scan.jobId, args.userId) : null;
-      const image = job && live.scan ? await imageAt(ctx, live.scan.jobId, live.scan.entryIndex) : null;
-      if (!job || !image || !live.scan) refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
+      // NEO-988: a `storedOnly` photo has no original left to edit from.
+      const from = live.scan?.storedOnly ? undefined : live.scan;
+      const job = from ? await ownedJob(ctx, from.jobId, args.userId) : null;
+      const image = job && from ? await imageAt(ctx, from.jobId, from.entryIndex) : null;
+      if (!job || !image || !from) refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
       if (!EDITABLE_JOB_STATUSES.has(job.status) || image.status !== "done") refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
       const version = (image.edits ?? 0) + 1;
       if (version > PLACEHOLDER_MAX_IMAGE_EDITS) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyEdits);
       await ctx.db.patch(image._id, { edits: version });
       scan = {
         imageId: image._id,
-        jobId: live.scan.jobId,
-        entryIndex: live.scan.entryIndex,
+        jobId: from.jobId,
+        entryIndex: from.entryIndex,
         version,
         expectVersion: image.edit?.version ?? 0,
         imageStatus: image.status,

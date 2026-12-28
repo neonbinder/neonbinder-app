@@ -964,8 +964,8 @@ export const swap = mutation({
 // background by the render, and made live by `commitEditedPhoto`, which
 // retires the row it was made from to `replaced`: the hour the sweep gives a
 // replaced row is Undo's window (`undoEditedPhoto`). `scan` is carried onto
-// every hand edit's row (not an Auto crop's, NEO-988), and (NEO-976) a landed
-// edit takes `stockRejected` from the photo it replaces.
+// every edit's row (an Auto crop marks it `storedOnly`, NEO-988), and (NEO-976)
+// a landed edit takes `stockRejected` from the photo it replaces.
 // ───────────────────────────────────────────────────────────────────────────
 
 /** Pending edit rows of one line, oldest first; the newest 20 pending rows are read. */
@@ -1115,9 +1115,9 @@ export async function reserveEditPhoto(
     status: "pending",
     since: now,
     source: "edit",
-    // NEO-988: not an Auto crop. It was made from the stored photo, so a later
-    // hand edit starts from the cropped one, never the scan's original.
-    ...(live.scan && !args.pendingEdit.auto ? { scan: live.scan } : {}),
+    // NEO-988: an Auto crop is made from the stored photo, so it and the hand
+    // edits after it start from that, never from the scan's original.
+    ...(live.scan ? { scan: args.pendingEdit.auto ? { ...live.scan, storedOnly: true as const } : live.scan } : {}),
     pendingEdit: args.pendingEdit,
   });
   return { photoId, token, live };

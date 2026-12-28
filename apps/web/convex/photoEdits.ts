@@ -684,7 +684,13 @@ function autoCropFailureWords(err: unknown): string {
 function autoCropLogWords(err: unknown): string {
   const message = messageOf(err);
   const status = /\(HTTP (\d{3})\)|R2 PUT failed: (\d{3})/.exec(message);
-  return `${parsePreprocessErrorCode(message) ?? "no code"} (HTTP ${status?.[1] ?? status?.[2] ?? "none"})`;
+  // A cut request has neither: say which way it was cut, in a word of our own.
+  const cut = message.startsWith("preprocess request timed out")
+    ? ", timeout"
+    : message.startsWith("preprocess request failed (network)")
+      ? ", network"
+      : "";
+  return `${parsePreprocessErrorCode(message) ?? "no code"} (HTTP ${status?.[1] ?? status?.[2] ?? "none"}${cut})`;
 }
 
 /** Write why onto the row. Never throws: a heavy action that threw here would be retried, paying again. */
@@ -815,11 +821,8 @@ export const autoCropCopyHeavy = internalAction({
       await landAutoCrop(ctx, config, job, answer);
     } catch (err) {
       console.warn(`[autoCropCopyHeavy] ${job.photoId}: ${autoCropLogWords(err)}`);
-      if (!isNonRetryableError(err)) {
-        // The service's own errors keep their shape; anything else may carry a signed URL.
-        if (messageOf(err).startsWith("preprocess ")) throw err;
-        throw new Error(`auto crop: ${autoCropLogWords(err)}`);
-      }
+      // A message may carry a URL or a response body: the pool is given the log words alone.
+      if (!isNonRetryableError(err)) throw new Error(`auto crop: ${autoCropLogWords(err)}`);
       await failAutoCrop(ctx, job, autoCropFailureWords(err));
     }
     return null;

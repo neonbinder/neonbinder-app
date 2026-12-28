@@ -116,8 +116,10 @@ export default function LivePhotoPairField({
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [undo, setUndo] = useState<PhotoPairUndoable | null>(null);
+  /** A declined write put old words back: a job's words take their place, never follow them. */
+  const [putBack, setPutBack] = useState(false);
   const tell: PhotoPairTell = (words, undoable, keep) => {
-    setStatus((said) => (keep ? [said, words].filter(Boolean).join(" ") : words));
+    setStatus((said) => (keep && !putBack ? [said, words].filter(Boolean).join(" ") : words));
     setUndo(undoable);
   };
   const revise: PhotoPairRevise = (given, next) => setUndo((offered) => (offered === given ? next : offered));
@@ -127,6 +129,7 @@ export default function LivePhotoPairField({
     const before = { status, undo };
     setBusy(true);
     setError(null);
+    setPutBack(false);
     // A new write takes the last one's Undo with it.
     setUndo(null);
     setStatus(doing);
@@ -140,6 +143,7 @@ export default function LivePhotoPairField({
       if (isTakeDownDeclined(e)) {
         setStatus(before.undo ? before.status : "");
         setUndo(before.undo);
+        setPutBack(true);
         setBusy(false);
         return;
       }

@@ -544,6 +544,27 @@ describe("pending, failure and Undo", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["a hand edit's failure on a side opened view-only during its render", { mode: "viewOnly" as const, reason: "Still being made." }, false],
+    ["an auto crop's failure on a side already editable", STORED, true],
+  ])("%s does not read the source again (NEO-988)", async (_what, start, auto) => {
+    const rendering = { status: "rendering" as const, edit: { turns: 0 as const, crop: null }, auto };
+    const front = side({ pending: rendering }, start as EditableStart);
+    const shown = (pending: PhotoSideSource["pending"]) => (
+      <Theme>
+        <CardPhotoViewer source={{ label: "a card", front: { ...front, pending } }} initialSide="front" onClose={vi.fn()} />
+      </Theme>
+    );
+    const view = render(shown(rendering));
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(front.load).toHaveBeenCalledTimes(1));
+    // The start is in before the failure arrives.
+    await act(async () => {});
+    await act(async () => view.rerender(shown({ ...rendering, status: "failed", error: "No edges." })));
+    expect(within(dialog).getByText("No edges.")).toBeTruthy();
+    expect(front.load).toHaveBeenCalledTimes(1);
+  });
+
   it("a save whose render then fails: Saved. goes, the failure is the only word, and Undo goes; a retry that lands says so", async () => {
     const save = vi.fn(async () => undefined);
     const undo = vi.fn(async () => undefined);

@@ -14,7 +14,7 @@
  * other to swap them. Swap front and back does the same from the keyboard.
  */
 
-import { useId, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { PhotoIcon } from "@heroicons/react/24/outline";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
 import type { ViewerSide } from "@/components/modules/CardPhotoViewer/types";
@@ -149,6 +149,17 @@ export default function PhotoPairBox({
   const inputs = useRef<Record<PhotoPairSide, HTMLInputElement | null>>({ front: null, back: null });
   const addRefs = useRef<Record<PhotoPairSide, HTMLButtonElement | null>>({ front: null, back: null });
   const hasAny = !!(photos?.front || photos?.back);
+  /**
+   * An Undo taken back while it holds the keyboard (NEO-988: its crop's photo
+   * moved on) leaves it on its side's Add / Replace, never the page. Stable, so
+   * only the button's removal runs this.
+   */
+  const undoButton = useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return;
+    return () => {
+      if (document.activeElement === el) addRefs.current[el.dataset.undoSide as PhotoPairSide]?.focus();
+    };
+  }, []);
 
   /** These files on these sides. */
   const put = (files: readonly File[], sides: readonly PhotoPairSide[]) => {
@@ -378,6 +389,8 @@ export default function PhotoPairBox({
       {/* Outside the status line, so the line says only what happened; the Undo is the way back. */}
       {undo && (
         <button
+          ref={undoButton}
+          data-undo-side={undo.side}
           type="button"
           className={`${QUIET_BUTTON} ${DIMMED} mt-1 max-sm:min-h-11`}
           aria-disabled={busy || undefined}
