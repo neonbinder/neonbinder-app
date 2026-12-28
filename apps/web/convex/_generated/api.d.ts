@@ -53,6 +53,7 @@ import type * as backfillFitsState from "../backfillFitsState.js";
 import type * as backfillKnownBrands from "../backfillKnownBrands.js";
 import type * as backfillListingDescriptions from "../backfillListingDescriptions.js";
 import type * as backfillListingShortNames from "../backfillListingShortNames.js";
+import type * as backfillNoNumberTitles from "../backfillNoNumberTitles.js";
 import type * as backfillPromotedParallelFacet from "../backfillPromotedParallelFacet.js";
 import type * as backfillScanPageTokens from "../backfillScanPageTokens.js";
 import type * as backfillStickerCaptions from "../backfillStickerCaptions.js";
@@ -654,6 +655,7 @@ declare const fullApi: ApiFromModules<{
   backfillKnownBrands: typeof backfillKnownBrands;
   backfillListingDescriptions: typeof backfillListingDescriptions;
   backfillListingShortNames: typeof backfillListingShortNames;
+  backfillNoNumberTitles: typeof backfillNoNumberTitles;
   backfillPromotedParallelFacet: typeof backfillPromotedParallelFacet;
   backfillScanPageTokens: typeof backfillScanPageTokens;
   backfillStickerCaptions: typeof backfillStickerCaptions;
