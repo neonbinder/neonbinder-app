@@ -1391,8 +1391,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     "intakeRuns",
     "intakeMatches",
     "intakePairChecks",
-    // NEO-939 — a reference scan and an admin's stop name a checklist row.
-    "matchReferences",
+    // NEO-939 — an admin's stop names a checklist row.
     "matchReferenceStops",
     // NEO-976 — a stock photo reference and a shared photo awaiting review name a checklist row.
     "stockReferences",
@@ -1610,14 +1609,6 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         since: 0,
       });
       await ctx.db.delete(photoId);
-      await ctx.db.insert("matchReferences", {
-        checklistId: card.selectorOptionId,
-        cardId: card._id,
-        copyId: copy._id,
-        photoId,
-        ownerId: "user",
-        tier: 4,
-      });
       // NEO-976 — a shared photo nobody has reviewed, and the reference it makes.
       const stockPhotoId = await ctx.db.insert("catalogCardPhotos", {
         cardId: card._id,
@@ -1877,7 +1868,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       marketplaceWaitsDeleted: 0,
       slSetReviewsDeleted: 2,
       selectorSyncStatusDeleted: 3,
-      matchReferencesDeleted: 3, // NEO-939: a reference scan and an admin's stop; NEO-976: a stock photo reference
+      matchReferencesDeleted: 2, // NEO-939: an admin's stop; NEO-976: a stock photo reference
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
       catalogCardPhotosDeleted: 1, // NEO-976: the shared photo

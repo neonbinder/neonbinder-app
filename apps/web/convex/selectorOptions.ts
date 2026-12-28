@@ -11962,7 +11962,7 @@ async function runSetBuilderReset(
   // reorders the rest, so every ordering note below still holds for the
   // tables it does drain — and every table that points INTO the skipped
   // eight (slSetReviews, selectorSyncStatus, collectionCopies, collectionWants,
-  // collectionContainers, collectionBuildingSets, variantCommonPrices, matchReferences,
+  // collectionContainers, collectionBuildingSets, variantCommonPrices, stockReferences,
   // the NEO-370 listing tables, cardPlayerLinks, cardTeamLinks, cardMatchKeys, cardSecondaryPlayerLinks,
   // cardChecklist, cardCrossListings,
   // checklistCandidates) is among them.
@@ -11998,7 +11998,7 @@ async function runSetBuilderReset(
       "selectorSyncStatusDeleted",
       internal.selectorOptions.resetSelectorSyncStatusBatch,
     ],
-    // NEO-939 — a reference scan points at a copy, its photo, its card and its
+    // NEO-939 / NEO-976 — a stock photo reference points at its photo, card and
     // variant, and an admin's stop at a variant, so both go BEFORE all of
     // them. Not reference-seed tables: every scope drains them.
     [
@@ -12998,10 +12998,9 @@ export const resetCardMatchKeysBatch = internalMutation({
 });
 
 /**
- * Internal: drain `matchReferences`, `stockReferences` (NEO-976), then
- * `matchReferenceStops`, looped by `runSetBuilderReset` before the copies,
- * stock photos, cards and selector rows they name. NEO-939. Every collector's, across every account; armed like every batch
- * here.
+ * Internal: drain `stockReferences` (NEO-976), then `matchReferenceStops`
+ * (NEO-939), looped by `runSetBuilderReset` before the stock photos, cards and
+ * selector rows they name. Armed like every batch here.
  */
 export const resetMatchReferencesBatch = internalMutation({
   args: {},
@@ -13012,7 +13011,7 @@ export const resetMatchReferencesBatch = internalMutation({
   handler: async (ctx) => {
     assertResetArmed();
     let room = RESET_BATCH_SIZE;
-    for (const table of ["matchReferences", "stockReferences", "matchReferenceStops"] as const) {
+    for (const table of ["stockReferences", "matchReferenceStops"] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);
       for (const row of rows) await ctx.db.delete(row._id);

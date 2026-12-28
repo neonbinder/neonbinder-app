@@ -3,12 +3,11 @@
 /**
  * NEO-939 / NEO-976 — the parts of the references that need bytes: reading a
  * photo for the version check and measuring a Base photo's border colour. Also
- * the two armed walks: the repair of the stock references and the drain of the
- * old private rows. `stockReferences` rows are written by `stockReferences.ts`
- * only.
+ * the armed repair of the stock references. `stockReferences` rows are written
+ * by `stockReferences.ts` only.
  */
 
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
@@ -21,10 +20,6 @@ import {
   BACKFILL_ENV_FLAG,
   backfillCountsFields,
   backfillPhaseValidator,
-  DRAIN_CONFIRM_TOKEN,
-  DRAIN_ENV_FLAG,
-  LEGACY_REFERENCES_ENV,
-  referencesFromPrivateScans,
   type BackfillPage,
 } from "./matchReferences";
 import { BORDERS_PER_JOB } from "./stockReferences";
@@ -92,8 +87,8 @@ export async function measureStockBorder(
 }
 
 /**
- * A job on `intakeCheckPool`, queued by `stockReferences` for Base photos with
- * no numbers: at most `BORDERS_PER_JOB`, one call at a time.
+ * A job on `intakeCheckPool`, queued by `stockReferences.topUpBaseSample` for a
+ * Base photo with no numbers. Measures at most `BORDERS_PER_JOB`, one at a time.
  */
 export const computeStockReferenceBorders = internalAction({
   args: { cardIds: v.array(v.id("cardChecklist")) },
@@ -109,7 +104,8 @@ const TIME_BUDGET_MS = 150_000;
 
 /**
  * Repair the stock references: write the missing or disagreeing ones, clear the
- * dead ones and measure missing Base border numbers. A DRY RUN unless armed:
+ * dead ones, trim each Base to its border sample and fill the short ones,
+ * measuring outside the hourly allowance. A DRY RUN unless armed:
  * set `ALLOW_MATCH_REFERENCE_BACKFILL=1` on the deployment and pass
  * `{"confirm":"BACKFILL"}`; remove the flag after. Resume with `phase` and
  * `cursor` until `complete`. Idempotent.
@@ -141,11 +137,15 @@ export const backfillStockReferences = internalAction({
       inserted: 0,
       updated: 0,
       removed: 0,
+      basesOver: 0,
+      bordersTrimmed: 0,
+      basesShort: 0,
+      bordersFree: 0,
       bordersNeeded: 0,
       bordersComputed: 0,
       bordersFailed: 0,
     };
-    let phase: "photos" | "references" = args.phase ?? "photos";
+    let phase: Infer<typeof backfillPhaseValidator> = args.phase ?? "photos";
     let cursor: string | null = args.cursor ?? null;
     let complete = false;
     while (!complete) {
@@ -159,6 +159,10 @@ export const backfillStockReferences = internalAction({
       totals.inserted += page.inserted;
       totals.updated += page.updated;
       totals.removed += page.removed;
+      totals.basesOver += page.basesOver;
+      totals.bordersTrimmed += page.bordersTrimmed;
+      totals.basesShort += page.basesShort;
+      totals.bordersFree += page.bordersFree;
       totals.bordersNeeded += page.bordersNeeded;
       if (armed) {
         for (const cardId of page.borderCardIds) {
@@ -169,11 +173,11 @@ export const backfillStockReferences = internalAction({
       }
       cursor = page.continueCursor;
       if (page.isDone) {
-        if (phase === "photos") {
-          phase = "references";
-          cursor = null;
-        } else {
+        if (phase === "samples") {
           complete = true;
+        } else {
+          phase = phase === "photos" ? "references" : "samples";
+          cursor = null;
         }
       }
       if (Date.now() - startedAt >= TIME_BUDGET_MS) break;
@@ -190,69 +194,6 @@ export const backfillStockReferences = internalAction({
       complete,
       ...(complete ? {} : { phase, ...(cursor === null ? {} : { cursor }) }),
       ...totals,
-    };
-  },
-});
-
-/**
- * Delete the old private reference rows (`matchReferences`). A DRY RUN unless
- * armed: set `ALLOW_MATCH_REFERENCE_DRAIN=1` on the deployment and pass
- * `{"confirm":"DRAIN"}`; remove the flag after. Refused while
- * `MATCH_REFERENCES_LEGACY` is "true", when the check still reads them.
- * Resume by running it again (a dry run takes `cursor`) until `complete`.
- */
-export const drainMatchReferences = internalAction({
-  args: {
-    confirm: v.optional(v.string()),
-    cursor: v.optional(v.string()),
-    pageSize: v.optional(v.number()),
-  },
-  returns: v.object({
-    armed: v.boolean(),
-    message: v.string(),
-    complete: v.boolean(),
-    cursor: v.optional(v.string()),
-    found: v.number(),
-    deleted: v.number(),
-  }),
-  handler: async (ctx, args) => {
-    const intendsToWrite = args.confirm === DRAIN_CONFIRM_TOKEN;
-    const refusedForSwitch = intendsToWrite && referencesFromPrivateScans();
-    const refusedForFlag = intendsToWrite && !armedBy(DRAIN_ENV_FLAG);
-    const armed = intendsToWrite && !refusedForSwitch && !refusedForFlag;
-    const refused = refusedForSwitch || refusedForFlag;
-    const startedAt = Date.now();
-    let found = 0;
-    let cursor: string | null = args.cursor ?? null;
-    let complete = false;
-    // A refused run reads nothing.
-    while (!refused && !complete) {
-      const page: { found: number; isDone: boolean; continueCursor: string } = await ctx.runMutation(
-        internal.matchReferences.drainMatchReferencesPage,
-        { apply: armed, cursor, ...(args.pageSize === undefined ? {} : { pageSize: args.pageSize }) },
-      );
-      found += page.found;
-      cursor = armed ? null : page.continueCursor;
-      complete = page.isDone;
-      if (Date.now() - startedAt >= TIME_BUDGET_MS) break;
-    }
-    const deleted = armed ? found : 0;
-    console.log(
-      JSON.stringify({ msg: "drain_match_references", armed, refusedForFlag, refusedForSwitch, complete, found, deleted }),
-    );
-    return {
-      armed,
-      message: refusedForSwitch
-        ? `Refused: ${LEGACY_REFERENCES_ENV} is on, so the check still reads these rows. Nothing was deleted.`
-        : refusedForFlag
-          ? `Refused: set ${DRAIN_ENV_FLAG}=1 on this deployment, re-run, and remove it afterwards. Nothing was deleted.`
-          : armed
-            ? "Applied."
-            : `Dry run: nothing deleted. Arm with ${DRAIN_ENV_FLAG}=1 and re-run with {"confirm":"${DRAIN_CONFIRM_TOKEN}"}.`,
-      complete,
-      ...(complete || cursor === null ? {} : { cursor }),
-      found,
-      deleted,
     };
   },
 });

@@ -246,11 +246,6 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-939 derived index of a player's cards by number: a wiped card's rows are deleted with it, in the same transaction (removeCardRow). setId and sportId are above the subtree",
   },
-  matchReferences: {
-    fields: ["cardId", "checklistId"],
-    handling:
-      "NEO-939 a collector's front scan used as an example of its version. Untouched: a card with a copy already refuses the wipe (collectionCopies), and a reference goes with its copy, so a wiped card has none that a reader would use",
-  },
   stockReferences: {
     fields: ["cardId", "checklistId"],
     handling:

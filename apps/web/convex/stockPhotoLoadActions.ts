@@ -25,9 +25,9 @@
  *   # Verify (reads only)
  *   npx convex run stockPhotoLoadActions:verifyOwnerStockLoad '{"ownerId":"<id>","excludeCopyIds":[...]}'
  *
- * Production: the same with --prod. Border numbers for Base photos past the
- * hourly allowance are filled by
- * `matchReferenceActions:backfillStockReferences`.
+ * Production: the same with --prod. A Base fills its border sample over the
+ * following turns and hours (`stockReferences.topUpBaseSample`);
+ * `matchReferenceActions:backfillStockReferences` fills it at once.
  */
 
 import { v, type Infer } from "convex/values";

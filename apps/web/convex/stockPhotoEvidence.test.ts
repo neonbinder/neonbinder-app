@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { commitEditedPhoto, reserveEditPhoto } from "./copyPhotos";
+import { intakeCheckPool } from "./intakeCheckPool";
 import { MATCH_REFERENCE_TIER as T, STOCK_REFERENCE_RANK as RANK } from "./schema";
 import { referenceTier } from "./stockPhotoEvidence";
 import {
@@ -27,6 +28,8 @@ const ADMIN = { subject: "user_stockAdmin001", role: "admin" };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  queuedCards = [];
+  ran.clear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -40,6 +43,10 @@ type Stock = Id<"catalogCardPhotos">;
 
 async function world() {
   const w = await sharingWorld();
+  vi.mocked(intakeCheckPool.enqueueAction).mockImplementation((async (_ctx: unknown, _fn: unknown, args: unknown) => {
+    queuedCards.push(...(args as { cardIds: Id<"cardChecklist">[] }).cardIds);
+    return "work";
+  }) as never);
   await consent(w, true);
   return { ...w, runId: await startRun(w), admin: w.t.withIdentity(ADMIN) };
 }
@@ -85,11 +92,20 @@ const refOf = async (w: World, cardId: Id<"cardChecklist">) =>
 const approve = (w: W, ...photoIds: Stock[]) => w.admin.mutation(api.catalogPhotos.approvePhotos, { photoIds });
 const borders = (w: World, excludeCardIds: Id<"cardChecklist">[] = []) =>
   w.t.query(internal.matchReferenceReads.baseBorders, { setId: w.fx.setId, excludeCardIds });
-/** The cards whose photos the writers have asked to be measured. */
-const asked = async (w: World) =>
-  (await w.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))
-    .filter((f) => f.name.includes("queueStockReferenceBorders"))
-    .flatMap((f) => (f.args[0] as { wanted: Array<{ cardId: string }> }).wanted.map((want) => want.cardId));
+/** The cards put on the pool to be measured, and the top ups already run. */
+let queuedCards: Id<"cardChecklist">[] = [];
+const ran = new Set<string>();
+
+/** Run the top ups the writers have scheduled, and say what they queued. */
+async function asked(w: World) {
+  const due = await w.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  for (const f of due) {
+    if (!f.name.includes("topUpBaseSample") || ran.has(f._id) || f.scheduledTime > Date.now()) continue;
+    ran.add(f._id);
+    await w.t.mutation(internal.stockReferences.topUpBaseSample, f.args[0] as never);
+  }
+  return queuedCards;
+}
 
 /** The order the check would try the Base's photos in, as their cards. */
 async function order(w: W) {
@@ -265,6 +281,7 @@ describe("the order photos are tried in", () => {
     const front = await made(w, pair.front, cardId);
     const back = await made(w, pair.back, cardId);
     const row = async () => {
+      await asked(w);
       const ref = await refOf(w, cardId);
       return ref && { photoId: ref.photoId, rank: ref.rank, border: ref.border };
     };
@@ -320,8 +337,8 @@ describe("which photos give a Base its border numbers", () => {
     const w = await world();
     const known = await scanned(w, w.fx.gooden1, {}, { border: BORDER });
     await made(w, known.front, w.fx.gooden1);
-    expect(await borders(w)).toEqual([BORDER]);
     expect(await asked(w)).toEqual([]);
+    expect(await borders(w)).toEqual([BORDER]);
     const plain = await scanned(w, w.fx.strawberry2);
     await made(w, plain.front, w.fx.strawberry2);
     expect(await asked(w)).toEqual([w.fx.strawberry2]);
@@ -405,6 +422,7 @@ describe("which photos give a Base its border numbers", () => {
     const w = await world();
     const pair = await scanned(w, w.fx.gooden1, {}, { border: BORDER });
     await made(w, pair.front, w.fx.gooden1);
+    await asked(w);
     await w.t.run(async (ctx) => {
       const photoId = (await ctx.db.query("catalogCardPhotos").first())!._id;
       for (let i = 0; i < 120; i++) {

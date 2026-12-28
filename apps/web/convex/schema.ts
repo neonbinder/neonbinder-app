@@ -1200,7 +1200,7 @@ export const intakePairReadValidator = v.object({
 });
 /**
  * NEO-939 — how sure NB is that a reference scan shows its version; higher is
- * tried first. Numbers, so `matchReferences.by_checklist` sorts by them.
+ * tried first. Numbers, as the ranks below take them.
  */
 export const MATCH_REFERENCE_TIER = {
   /** A Matched card the collector kept. */
@@ -5459,49 +5459,10 @@ export default defineSchema({
     .index("by_card", ["cardId"]),
 
   /**
-   * ── NEO-939: scans that show what a version looks like ─────────────────────
-   *
-   * One row per collector's copy whose live front photo may be shown to the
-   * version check as an example of `checklistId`, whoever owns it. A pointer
-   * only, private: never on a page but the admins' reference view, and
-   * `ownerId` never leaves the server.
-   *
-   * Only as good as what it points at, so a reader uses a row only while the
-   * copy exists, still holds `cardId` in `checklistId`, and `photoId` is live.
-   * A reference is always a different card from the one being checked. Written
-   * only by convex/matchReferences.ts: at an intake save, a copy's photo or
-   * version changing, a copy removed, and that module's armed backfill. A
-   * Likely Base card is never one.
-   *
-   * A set's Base references are its Base row's (`setShapeMove.baseOf`, then
-   * `by_checklist`): what a row is comes from its title (NEO-334), so no flag
-   * repeats it here.
-   */
-  matchReferences: defineTable({
-    checklistId: v.id("selectorOptions"),
-    cardId: v.id("cardChecklist"),
-    copyId: v.id("collectionCopies"),
-    photoId: v.id("collectionCopyPhotos"),
-    ownerId: v.string(),
-    tier: matchReferenceTierValidator,
-    // The photo's 12 border numbers, as on `intakePairChecks`. Absent until
-    // computed for a copy saved before NB kept them.
-    border: v.optional(v.array(v.number())),
-  })
-    // A version's best reference (eq checklist, order desc: highest tier, then
-    // newest), the Base row's border numbers, and the admins' paged list.
-    .index("by_checklist", ["checklistId", "tier"])
-    // The one row of a copy: removed, moved or re-photographed.
-    .index("by_copy", ["copyId"])
-    // The per-account test reset.
-    .index("by_owner", ["ownerId"]),
-
-  /**
    * ── NEO-976: stock photos that show what a version looks like ─────────────
    *
    * One row per card with a live front stock photo: the version check may
-   * compare a scan against it as an example of `checklistId`. Replaces
-   * `matchReferences` (private scans), which stays until its rows are drained.
+   * compare a scan against it as an example of `checklistId`.
    *
    * DERIVED, never authored: rebuilt from the card and its live front in
    * `catalogCardPhotos` by its one writer, `stockReferences.syncStockReference`,
@@ -5513,14 +5474,25 @@ export default defineSchema({
     cardId: v.id("cardChecklist"),
     photoId: v.id("catalogCardPhotos"),
     rank: stockReferenceRankValidator,
-    // The photo's 12 border numbers, as on `intakePairChecks`. Base only, and
-    // only for a photo that may give them (`stockReferences.givesBorder`);
-    // absent until measured.
+    // The photo's 12 border numbers, as on `intakePairChecks`. Only for a Base's
+    // sample of `MAX_BASE_BORDER_SAMPLE` photos that may give them
+    // (`stockReferences.topUpBaseSample`).
     border: v.optional(v.array(v.number())),
+    // When its measurement was queued: still coming for `BORDER_IN_FLIGHT_MS`,
+    // and left behind by one that failed. Cleared when the numbers are saved.
+    borderQueuedAt: v.optional(v.number()),
+    // On one row of a Base short of numbers: when its booked next turn runs.
+    borderNextTurnAt: v.optional(v.number()),
   })
     // A version's best example (eq checklist, order desc: highest rank first,
-    // then newest) and the Base row's border numbers.
+    // then newest) and the rows a Base samples from.
     .index("by_checklist", ["checklistId", "rank"])
+    // A Base's sample (eq checklist, border set), however many other rows it has.
+    .index("by_checklist_and_border", ["checklistId", "border"])
+    // Its measurements still coming.
+    .index("by_checklist_and_queued", ["checklistId", "borderQueuedAt"])
+    // Its booked turn.
+    .index("by_checklist_and_next_turn", ["checklistId", "borderNextTurnAt"])
     // The one row of a card: the writer.
     .index("by_card", ["cardId"]),
 

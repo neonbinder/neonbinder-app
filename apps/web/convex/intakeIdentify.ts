@@ -423,7 +423,7 @@ export async function invalidateIntakeChecks(
 
 /**
  * For a single checklist matching a pair again: what a wide check weighed no
- * longer stands behind the row's answer (`matchReferences` reads it). The read
+ * longer stands behind the row's answer (`stockPhotoEvidence` reads it). The read
  * stays.
  */
 export async function forgetWideCheckNotes(ctx: MutationCtx, matchId: Id<"intakeMatches">): Promise<void> {
