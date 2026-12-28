@@ -40,6 +40,12 @@ team-season, an id) reach NB.
   to, or whom a held id contradicts (`playerIdentity`), and a club whose printed
   name changed (`teamName`). These appear in Player Management carrying the
   `npb` source.
+- **A settled birth date is not asked about (NEO-989).** A player linked to two
+  or more sources (npb.jp and MLB, say) who already has a full birth date gets
+  no `playerBirthDate` question from any sync, an open one stops showing, and a
+  differing birth year no longer holds a roster row found by his source id.
+  His stored date does not change. The full rule is in
+  `neo677-mlb-nightly.md`.
 - **Never:** deletes or renames an NB row, ends a stint (a player missing from a
   roster closes nothing), creates a team, or guesses a club by name. A person
   who cannot be named (no English page, and a Japanese page with neither a

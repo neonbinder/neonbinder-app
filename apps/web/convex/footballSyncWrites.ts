@@ -191,7 +191,8 @@ const FOOTBALL_ROSTER_SOURCE: RosterSource = {
  *     the nflverse `espn_id` is attached to the player as a link (D2);
  *  3. a season that continues a stint extends it;
  *  4. D6: a birth date that disagrees and a name NB does not know are
- *     questions for a person NB already held by gsis id;
+ *     questions for a person NB already held by gsis id (NEO-989: no birth date
+ *     question for a settled player, `lib/settledBirthDate.ts`);
  * and step 5, football's own:
  *  5. D4: a CUT row ends an OPEN stint of that player on this team at S.
  */

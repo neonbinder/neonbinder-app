@@ -182,7 +182,7 @@ All appear in Player Management, labelled by source.
 | Raised by | Means |
 |---|---|
 | a roster row or a draftee: who is this | NB has two or more players (or one the id contradicts, or one outside hockey) for this person: choose, or say none. A draftee's question is labelled as a draft pick. |
-| a roster row: birth date | NB holds a person by this id whose birth date differs from the NHL's. Never overwritten. |
+| a roster row: birth date | NB holds a person by this id whose birth date differs from the NHL's. Never overwritten. NEO-989: not asked for a player with a full birth date who is linked to two or more sources (`neo677-mlb-nightly.md`). |
 | a roster row: name | NB holds a person by this id whose name (and aliases) differ from the NHL's. Never renamed. |
 | a head coach: who is this | An NB player already bears this coach's name. Pick him (he gets the coach link and the manager stint) or say none (a new person is made). |
 | a head coach: manager and player overlap | A manager stint overlaps a playing stint of the same person on the same team and season. |

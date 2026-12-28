@@ -62,6 +62,9 @@ id) reach NB; the rest of a file is dropped at the adapter.
   when it cannot be told. A person who played in the pro league of that gender is
   matched to that player. `straySeasons` counts ids whose season belongs to the
   pro career, for which nothing is written.
+- **Birth date question.** Not asked for a player with a full birth date who is
+  linked to two or more sources
+  (NEO-989, `neo677-mlb-nightly.md`).
 - **Asks, never writes:** a name or birth date that differs from NB's, a person
   who may be a same-name NB player and is neither proven nor ruled out, and a coach whose name an NB player already
   carries (a coach is never linked by name). These are suggestions in Player
