@@ -74,7 +74,8 @@ export type LinkProvider = "mlb" | "nflverse" | "cfbd" | "npb" | "espn" | "nhl";
  * NEO-989: the provider of each slot; several slots of one provider are one
  * source (`lib/settledBirthDate.ts`). A new slot fails to compile until it is
  * placed here. Every basketball slot is one ESPN id: hoopR and wehoop
- * republish ESPN's records, and ESPN's coach feed gives no birth date.
+ * republish ESPN's records, so ESPN's coach ids are no second source (and the
+ * basketball coach passes send no birth date, though the adapter reads one).
  */
 export const PLAYER_SLOT_PROVIDER: Record<PlayerSourceSlot, Exclude<LinkProvider, "mlb">> = {
   gsisId: "nflverse",

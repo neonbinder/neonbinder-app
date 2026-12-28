@@ -1,10 +1,13 @@
 /**
  * NEO-989 — when a player's birth date is settled.
  *
- * Two linked sources can each give a player a different birth date, so taking
- * one's answer only made the other ask the next night. Jason, 2026-12-27: "if
- * a player is linked to two or more sources and already has a full birth date,
- * no sync asks about it again. This covers every sport."
+ * When linked sources disagree on a birth date, taking one's answer only made
+ * another ask the next night. Jason, 2026-12-27: "if a player is linked to two
+ * or more sources and already has a full birth date, no sync asks about it
+ * again. This covers every sport."
+ *
+ * Links are counted, not the dates behind them: a linked source that gives no
+ * birth date (CFBD gives none) counts like any other.
  *
  * For such a player no dated `playerBirthDate` question is raised or holds
  * (`mlbSyncSuggestions.ts`), and a birth year that differs no longer holds the

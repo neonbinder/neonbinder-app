@@ -1108,7 +1108,10 @@ export async function pageSuggestionTeamIds(
 /**
  * The nightly re-verify sweep, one page: delete every row
  * `suggestionStillHolds` says is resolved (a missing target never holds).
- * Page through with the returned cursor until `isDone`.
+ * Page through with the returned cursor until `isDone`. NEO-989: a dated birth
+ * date row deleted from a settled player may have been standing in for NB's own
+ * birth year question, which is then raised (`raiseBirthYearEdit`). `cleared`
+ * counts this source's deleted rows only.
  */
 export const sweepResolved = internalMutation({
   args: {
@@ -1168,6 +1171,7 @@ export const sweepResolved = internalMutation({
       .query("mlbSyncSuggestions")
       .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE_SIZE });
     let cleared = 0;
+    const uncovered = new Set<Id<"players">>();
     for (const row of page.page) {
       // NEO-771: each source's sweep judges its own rows only.
       if (row.syncSource !== args.syncSource) continue;
@@ -1175,8 +1179,18 @@ export const sweepResolved = internalMutation({
       if (!(await holdsLive(ctx, row, target))) {
         await ctx.db.delete(row._id);
         cleared += 1;
+        if (
+          row.kind === "playerBirthDate" &&
+          row.mlbBirthDate !== undefined &&
+          target !== null &&
+          (await isBirthDateSettled(ctx, target as Doc<"players">))
+        ) {
+          uncovered.add(row.targetId);
+        }
       }
     }
+    // After the loop: this can delete rows the page still lists.
+    for (const playerId of uncovered) await raiseBirthYearEdit(ctx, playerId);
     return { cleared, isDone: page.isDone, continueCursor: page.continueCursor };
   },
 });
@@ -2182,7 +2196,9 @@ async function approvePlayerIdentity(
     throw new ConvexError(`That player is already linked to a different ${label} person.`);
   }
   // The loader's adopt rules (bulkLoad `loadRosterPlayers`): an answer cannot
-  // override a birth year MLB contradicts, neither year is echoed.
+  // override a birth year MLB contradicts, neither year is echoed. NEO-989:
+  // except when the id holder outside the sport has a settled birth date, which
+  // is not asked about: he is linked, and his date and year stay as they are.
   const mlbYear =
     row.mlbBirthDate !== undefined && isBirthDate(row.mlbBirthDate)
       ? Number(row.mlbBirthDate.slice(0, 4))
@@ -2191,7 +2207,8 @@ async function approvePlayerIdentity(
     mlbYear !== undefined &&
     mlbYear >= MIN_BIRTH_YEAR &&
     chosen.birthYear !== undefined &&
-    chosen.birthYear !== mlbYear
+    chosen.birthYear !== mlbYear &&
+    !(row.reason === "holderOutsideSport" && (await isBirthDateSettled(ctx, chosen)))
   ) {
     throw new ConvexError(
       row.reason === "holderOutsideSport"
