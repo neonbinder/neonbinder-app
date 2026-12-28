@@ -835,6 +835,63 @@ describe("a Base's border sample", () => {
     }
   });
 
+  test("booking marks stay with a re-ranked photo and go with a replaced one or a moved card", async () => {
+    const s = await setup();
+    const other = await otherBase(s);
+    const marks = { borderQueuedAt: Date.now(), borderNextTurnAt: Date.now() + HOUR, borderFollowUp: true };
+    const cleared = { borderQueuedAt: undefined, borderNextTurnAt: undefined, borderFollowUp: undefined };
+    const mark = async () => {
+      const row = (await refOf(s, s.fx.gooden1))!;
+      await s.t.run((ctx) => ctx.db.patch(row._id, marks));
+    };
+    const marksNow = async () => {
+      const row = (await refOf(s, s.fx.gooden1))!;
+      const { borderQueuedAt, borderNextTurnAt, borderFollowUp } = row;
+      return { borderQueuedAt, borderNextTurnAt, borderFollowUp };
+    };
+    const first = await stockPhoto(s, s.fx.gooden1, SCAN);
+
+    await mark();
+    await s.t.run((ctx) => ctx.db.patch(first, { needsReview: undefined }));
+    await sync(s, s.fx.gooden1);
+    expect(await refOf(s, s.fx.gooden1)).toMatchObject({ rank: RANK.reviewed });
+    expect(await marksNow()).toEqual(marks);
+
+    await s.t.run((ctx) => ctx.db.patch(first, { status: "replaced" }));
+    const second = await stockPhoto(s, s.fx.gooden1, SCAN);
+    expect(await refOf(s, s.fx.gooden1)).toMatchObject({ photoId: second });
+    expect(await marksNow()).toEqual(cleared);
+
+    await mark();
+    await move(s, s.fx.gooden1, other);
+    expect(await refOf(s, s.fx.gooden1)).toMatchObject({ checklistId: other });
+    expect(await marksNow()).toEqual(cleared);
+  });
+
+  test("a retry of a photo still marked as a follow-up books an ordinary turn that holds the next", async () => {
+    const s = await setup();
+    measured.fail = true;
+    const cards = await photographed(s, 2);
+    await measure(s, ...(await turns(s, { within: SOON })).flat());
+    // Much later: both failed, and each row still carries a follow-up's flag.
+    vi.setSystemTime(Date.now() + BORDER_IN_FLIGHT_MS + 1);
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("stockReferences").collect()) {
+        await ctx.db.patch(row._id, { borderFollowUp: true });
+      }
+    });
+
+    await nudge(s);
+    const retried = (await turns(s)).slice(cards.length).flat();
+    expect(retried).toHaveLength(1);
+    const row = await refOf(s, retried[0]);
+    expect(row?.borderFollowUp).toBeUndefined();
+    expect(row?.borderNextTurnAt).toBeGreaterThan(Date.now());
+
+    await nudge(s);
+    expect(await turns(s)).toHaveLength(cards.length + 1);
+  });
+
   test("free numbers spend no allowance", async () => {
     const s = await setup();
     await photographed(s, 6, FREE);
