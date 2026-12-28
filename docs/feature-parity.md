@@ -110,7 +110,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Sync status | What is syncing, what waits, each set's last result | `/inventory?tab=sync` | `listingSync`, `syncReports` | — | — | shipped | — | — |
 | Sales | Marketplace orders (eBay orders on one tracking number placed within 30 days of each other show as one, total after refunds); show sales pending confirm or cancel; packing list; order sticker | `/inventory?tab=sales` | `listingSales`, `inPersonSales`, `orderSticker`, `shipmentTracking` | PRT | L9, L10 | shipped | — | — |
 | Pick list | Pull sold cards: mark pulled, sold photos, print sheet; a copy's serial number and title add-on say which one to pull | `/inventory?tab=pick` | `pickList` | PRT | L9, L12 | shipped | — | — |
-| Price stickers | QR price stickers for the show table | boxes, inventory | `saleStickers`, `stickerCaptions` | PRT | L9, L10, L12 | shipped | — | — |
+| Price stickers | QR price stickers for the show table, printed in card number order; cards under the minimum are not listed as left out | boxes, inventory | `saleStickers`, `stickerCaptions` | PRT | L9, L10, L12 | shipped | — | — |
 
 ## E. Intake and scanner (primary native goal)
 

@@ -21,6 +21,7 @@ import { MemoryRouter, useLocation, useNavigate, useSearchParams } from "react-r
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { DRAWER_PARAM } from "../drawerParams";
+import { printPriceStickers } from "@/lib/print/price-sticker-html";
 import {
   LEAVE_INTAKE_LINE,
   PHOTO_NEWS_QUIET_MS,
@@ -179,6 +180,8 @@ const wide = vi.hoisted(() => {
 });
 
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ userId: mocks.data.userId }) }));
+// NEO-831 — the sticker printer: what a run's print hands it.
+vi.mock("@/lib/print/price-sticker-html", () => ({ printPriceStickers: vi.fn(async () => {}) }));
 // `api.<module>.<fn>` is the string "module.fn", so the mocks route by name.
 vi.mock("@/convex/_generated/api", () => ({
   api: new Proxy({}, { get: (_t, mod: string) => new Proxy({}, { get: (_u, fn: string) => `${mod}.${fn}` }) }),
@@ -2710,6 +2713,30 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     await waitFor(() =>
       expect(mocks.mutation("saleStickers.mint")).toHaveBeenCalledWith(expect.objectContaining({ copyIds: ["copy1", "rest1"] })),
     );
+    mocks.data.listing = undefined;
+    mocks.data.matches = [];
+  });
+
+  it("prints a run's stickers in card number order, not the order the cards were scanned (NEO-1074)", async () => {
+    const saved = (n: number, cardNumber: string) => ({
+      _id: `m${n}`, pairId: `p${n}`, frontIndex: n * 2, backIndex: n * 2 + 1, cardId: `card${n}`, card: { _id: `card${n}`, cardNumber, cardName: "Le'Veon Bell" }, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: `copy${n}`, savedQuantity: 1, savedAt: 5 + n,
+    });
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box" });
+    mocks.data.listing = {};
+    mocks.data.matches = [saved(1, "100"), saved(2, "13b"), saved(3, "2"), saved(4, "13")];
+    mocks.mutation("saleStickers.mint").mockResolvedValue({
+      username: "slugger",
+      stickers: [1, 2, 3, 4].map((n) => ({ copyId: `copy${n}`, token: `tok-${n}`, dollars: 5, caption: `sticker ${n}`, quantity: 1, label: "raw" })),
+    });
+    render(<Tab runId={runId} />);
+    await pressDone();
+    fireEvent.click(screen.getByRole("button", { name: "Print stickers for this run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Print stickers for this run" });
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("4 stickers to print"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printPriceStickers).mock.calls[0][0].map((p) => p.caption)).toEqual(["sticker 3", "sticker 4", "sticker 2", "sticker 1"]);
     mocks.data.listing = undefined;
     mocks.data.matches = [];
   });

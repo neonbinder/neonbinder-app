@@ -6,7 +6,6 @@ import {
   mergeMints,
   mintRuns,
   planStickers,
-  refusalLine,
   stickerCaption,
   stickerPages,
   stickersFor,
@@ -14,7 +13,11 @@ import {
   type StickerCopy,
 } from "./stickerPlan";
 
-const copy = (copyId: string, quantity: number, caption = `#${copyId} Griffey`): StickerCopy => ({ copyId, quantity, caption });
+// Every copy is one card number unless a test says otherwise, so they keep the order given.
+const copy = (copyId: string, quantity: number, caption = `#${copyId} Griffey`, cardNumber = "1"): StickerCopy => ({ copyId, quantity, caption, cardNumber });
+/** A copy of card `#cardNumber`, its host and server captions both `id`. */
+const numbered = (copyId: string, cardNumber: string, quantity = 1) => copy(copyId, quantity, copyId, cardNumber);
+const mintedAs = (copyId: string) => minted(copyId, `tok-${copyId}`, 5, copyId);
 // The server's caption defaults to what the host calls the card, so a test reads the same either way until it says otherwise.
 const minted = (copyId: string, token: string, dollars = 5, caption = `#${copyId} Griffey`) =>
   ({ copyId, token, dollars, caption, quantity: 1, label: "raw" as const }) as MintResult["stickers"][number];
@@ -51,13 +54,52 @@ describe("the count rule (Q2)", () => {
     expect(stickerPages(plan, true).map((p) => p.caption)).toEqual(["Gold /50"]);
   });
 
-  it("keeps different stickers apart, in the order the copies came", () => {
+  it("keeps different stickers apart, equal numbers in the order the copies came", () => {
     const plan = planStickers([copy("a", 1), copy("b", 2)], answer(minted("a", "tok-a", 3), minted("b", "tok-b", 9)));
     expect(stickerPages(plan, true).map((p) => [p.caption, p.dollars])).toEqual([
       ["#a Griffey", 3],
       ["#b Griffey", 9],
       ["#b Griffey", 9],
     ]);
+  });
+});
+
+describe("card number order (NEO-1074)", () => {
+  const captions = (copies: StickerCopy[]) =>
+    stickerPages(planStickers(copies, answer(...copies.map((c) => mintedAs(c.copyId)))), true).map((p) => p.caption);
+
+  it("prints copies handed over in scan order in card number order", () => {
+    const scanned = [numbered("c100", "100"), numbered("c13b", "13b"), numbered("bdc", "BDC-7"), numbered("c2", "2"), numbered("c13", "13")];
+    expect(captions(scanned)).toEqual(["c2", "c13", "c13b", "c100", "bdc"]);
+  });
+
+  it("keeps equal numbers in the order given", () => {
+    const scanned = [numbered("second", "13"), numbered("first", "2"), numbered("third", "13"), numbered("fourth", "13")];
+    expect(captions(scanned)).toEqual(["first", "second", "third", "fourth"]);
+  });
+
+  it("keeps a line's copies together", () => {
+    expect(captions([numbered("c13", "13", 2), numbered("c2", "2", 3)])).toEqual(["c2", "c2", "c2", "c13", "c13"]);
+  });
+
+  it("orders by the card's number, never by what the caption says", () => {
+    const copies = [copy("a", 1, "#1 Griffey", "20"), copy("b", 1, "#9 Jones", "3")];
+    const plan = planStickers(copies, answer(minted("a", "tok-a", 5, "Gold /50"), minted("b", "tok-b", 5, "Zed")));
+    expect(stickerPages(plan, true).map((p) => p.caption)).toEqual(["Zed", "Gold /50"]);
+  });
+
+  it("names the left-out cards in number order too", () => {
+    const plan = planStickers(
+      [numbered("c100", "100"), numbered("c2", "2"), numbered("c13", "13")],
+      answer(refused("c100", "no_price"), refused("c2", "no_price"), refused("c13", "no_price")),
+    );
+    expect(plan.leftOut).toEqual([{ reason: "no_price", captions: ["c2", "c13", "c100"] }]);
+  });
+
+  it("leaves the host's list as it was", () => {
+    const scanned = [numbered("c100", "100"), numbered("c2", "2")];
+    planStickers(scanned, answer());
+    expect(scanned.map((c) => c.copyId)).toEqual(["c100", "c2"]);
   });
 });
 
@@ -127,24 +169,13 @@ describe("what is left out", () => {
     expect(REFUSAL_LINE.caption_too_long).toBe("Caption too long. Shorten it on the card");
   });
 
-  it("lists a card under the dealer's minimum after the no-price ones, naming the amount the print was held to", () => {
-    const plan = planStickers(
-      [copy("a", 1), copy("b", 1, "#38 Griffey"), copy("c", 1)],
-      { ...answer(minted("a", "tok-a"), refused("b", "under_minimum"), refused("c", "no_price")), minimumCents: 90 },
-    );
-    expect(plan.minimumCents).toBe(90);
-    expect(plan.leftOut).toEqual([
-      { reason: "no_price", captions: ["#c Griffey"] },
-      { reason: "under_minimum", captions: ["#38 Griffey"] },
-    ]);
-    expect(refusalLine("under_minimum", 90)).toBe("Under your $0.90 minimum");
-    expect(refusalLine("under_minimum", 125)).toBe("Under your $1.25 minimum");
-    expect(refusalLine("no_price", 90)).toBe("No price yet");
-  });
-
-  it("carries the minimum through a merge of runs, and says none applied when the server sent none", () => {
-    expect(mergeMints([{ ...answer(), minimumCents: 90 }, answer()]).minimumCents).toBe(90);
-    expect(planStickers([], answer()).minimumCents).toBeNull();
+  it("says nothing about a card under the dealer's minimum, and does not print it (NEO-1074)", () => {
+    const copies = [copy("a", 1), copy("b", 1, "#38 Griffey"), copy("c", 1)];
+    const plan = planStickers(copies, answer(minted("a", "tok-a"), refused("b", "under_minimum"), refused("c", "no_price")));
+    expect(plan.total).toBe(1);
+    expect(stickerPages(plan, true)).toHaveLength(1);
+    expect(plan.leftOut).toEqual([{ reason: "no_price", captions: ["#c Griffey"] }]);
+    expect(planStickers([copy("b", 1)], answer(refused("b", "under_minimum"))).leftOut).toEqual([]);
   });
 
   it("reads a copy the server never answered as not found", () => {
@@ -198,9 +229,9 @@ describe("a checklist's stickers", () => {
 
   it("takes every box's copies of the cards shown, never a binder's", () => {
     expect(checklistStickerCopies(shown, copies)).toEqual([
-      { copyId: "a", quantity: 2, caption: "#38 Griffey" },
-      { copyId: "b", quantity: 1, caption: "#38 Griffey" },
-      { copyId: "c", quantity: 1, caption: "#12" },
+      { copyId: "a", quantity: 2, cardNumber: "38", caption: "#38 Griffey" },
+      { copyId: "b", quantity: 1, cardNumber: "38", caption: "#38 Griffey" },
+      { copyId: "c", quantity: 1, cardNumber: "12", caption: "#12" },
     ]);
   });
 });

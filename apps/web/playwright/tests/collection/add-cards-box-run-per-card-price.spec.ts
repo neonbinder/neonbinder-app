@@ -57,8 +57,9 @@
 // NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
 // throughout). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
-// to print and leaves Bell, at the 25¢ common price, out by name; Print hands the printer two
-// stickers, one per card, each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
+// to print. Bell, at the 25¢ common price, is left out and not named, so there is no "Left out"
+// (NEO-1074). Print hands the printer two stickers, one per card, in card number order (#160, #315,
+// though the run holds its saved cards newest first, #315 ahead of #160), each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
 // needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
 // run never offers it: not covered here (this spec pays for one pipeline run, a box run).
 // The print is captured (support/print-capture.ts, stubbed before the page loads); the stubbed
@@ -464,12 +465,13 @@ test(
       await expect(runPrint).toBeVisible();
       await expect(checklistPrint).toHaveCount(1);
 
-      // Its dialog: the two cards over the $0.90 minimum print; Bell, at 25¢, is left out by name.
+      // Its dialog: the two cards over the $0.90 minimum print. Bell, at 25¢, doesn't, and under the
+      // minimum is not a reason it lists, so there is no "Left out" (NEO-1074).
       await runPrint.click();
       const stickers = page.getByRole("dialog", { name: "Print stickers for this run", exact: true });
       await expect(stickers.getByRole("status")).toHaveText("2 stickers to print");
       await expect(stickers.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
-      await expect(stickers.getByRole("region", { name: "Left out" }).getByRole("listitem")).toHaveText(["Under your $0.90 minimum: #174 Bell"]);
+      await expect(stickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
       const printIt = stickers.getByRole("button", { name: "Print", exact: true });
       await expect(printIt).toBeFocused();
       await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
@@ -483,6 +485,11 @@ test(
           `one page prints ${surname}'s caption (printed: ${JSON.stringify(printed.captions)})`,
         ).toHaveLength(1);
       }
+      // NEO-1074: in card number order. The run holds its saved cards newest first (Bowe, then McFadden).
+      expect(printed.captions, "the pages print in card number order: #160 McFadden, #315 Bowe").toEqual([
+        expect.stringContaining("McFadden"),
+        expect.stringContaining("Bowe"),
+      ]);
 
       // --- The drawer shows each line's own price ----------------------------------------------
       {

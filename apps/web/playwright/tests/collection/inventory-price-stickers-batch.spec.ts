@@ -1,12 +1,15 @@
-// NEO-831 (R1): the inventory checklist prints a price sticker for every priced copy group in the
-// box, and leaves each card it can't print out of the run with its reason.
+// NEO-831, NEO-1074 (R1): the inventory checklist prints a price sticker for every priced copy group
+// in the box, in card number order, and leaves out the cards it can't print. A card under the seller's
+// minimum price is left out without a word; any other reason is listed with its cards.
 //
 // The seller has a public name (the sticker link needs it). A box holds five cards of a hand-made
 // set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 at the
 // set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum),
 // #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #NNO at $1. On the checklist's "In stock" chip, "Print price stickers" says
-// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
-// (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
+// 3 stickers to print and lists, under "Left out", only "Caption too long. Shorten it on the card: #4-W…":
+// #2 and #3, under the minimum, are not named (NEO-1074). The print is one page per copy held,
+// in card number order (#1 twice, then #NNO) though the copies went into the box in the reverse of it
+// (#NNO first, #1 last): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
 // and its copy is number 146, so its page says "Base Dart 146/200" where the card's caption says "Base Dart"
 // (17 characters: the name is kept up to 20; a print run set in the drawer does not rebuild the stored caption),
@@ -19,7 +22,8 @@
 // print then proves the override still stands). The batch's minimum is the seller's own, in
 // Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
-// reload keeps it, and the batch then holds #2 to #NNO to it: "Under your $3.00 minimum: #2, #3, #4-W…, #NNO".
+// reload keeps it, and the batch then holds #2 to #NNO to it: #1's 2 stickers are all that print, and
+// with every other card under the minimum (#4-W… too, whose caption is no longer the reason) there is no "Left out".
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -142,7 +146,9 @@ test(
       await expect(said(line)).toBeVisible();
       await expect(field).toHaveValue(String(to));
     };
-    for (const card of Object.values(cards)) {
+    // Boxed in the reverse of card number order: the copies are read back in the order they were added,
+    // so a batch that printed them that way would print #NNO first (NEO-1074).
+    for (const card of Object.values(cards).reverse()) {
       await setQuantity(card.n, card.copies, `Boxed ${card.copies} more of #${card.n}. ${card.copies} in ${boxName}.`);
     }
 
@@ -254,14 +260,12 @@ test(
     await expect(inStock).toBeChecked();
     await checklist.getByRole("button", { name: "Print price stickers", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Print price stickers", exact: true });
-    // #1's two copies and #NNO's one; #2, #3 and #4-W… are left out, each in its line.
+    // #1's two copies and #NNO's one. #4-W… is left out with its reason; #2 and #3, under the
+    // minimum, are left out unnamed (NEO-1074).
     await expect(dialog.getByRole("status")).toHaveText("3 stickers to print");
     await expect(dialog.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
     const leftOut = dialog.getByRole("region", { name: "Left out" });
-    await expect(leftOut.getByRole("listitem")).toHaveText([
-      `Under your $0.90 minimum: #${cards.bolt.n}, #${cards.cove.n}`,
-      `Caption too long. Shorten it on the card: #${cards.long.n}`,
-    ]);
+    await expect(leftOut.getByRole("listitem")).toHaveText([`Caption too long. Shorten it on the card: #${cards.long.n}`]);
     const print = dialog.getByRole("button", { name: "Print", exact: true });
     await expect(print).toBeFocused();
     await expectAccessible(page, { within: dialog, label: "Inventory checklist, Print price stickers with cards left out" });
@@ -272,13 +276,16 @@ test(
     expect(new Set(run.tokens).size, "two priced copy groups, two stickers").toBe(2);
     const pagesOf = (caption: string) => run.captions.flatMap((c, i) => (c === caption ? [run.tokens[i]] : []));
     // The printed caption is the dealer's override for #1, the card's own with the copy's serial number for #NNO.
+    const dartCaption = `Base ${cards.dart.name} ${DART_SERIAL}`;
     const aceTokens = pagesOf(OVERRIDE);
     expect(aceTokens, `#1's two pages print the dealer's caption (printed: ${JSON.stringify(run.captions)})`).toHaveLength(2);
     expect(new Set(aceTokens).size, "#1's two copies share one sticker").toBe(1);
-    const dartTokens = pagesOf(`Base ${cards.dart.name} ${DART_SERIAL}`);
+    const dartTokens = pagesOf(dartCaption);
     expect(dartTokens, `#NNO's page prints its copy's serial number (printed: ${JSON.stringify(run.captions)})`).toHaveLength(1);
     expect(dartTokens[0]).not.toBe(aceTokens[0]);
     expect(run.tokens, "the under-minimum card's sticker is not in the batch").not.toContain(coveToken);
+    // NEO-1074: the pages come out in card number order, not the order the copies were boxed in (#NNO first).
+    expect(run.captions, "the pages print in card number order: #1, #1, #NNO").toEqual([OVERRIDE, OVERRIDE, dartCaption]);
 
     // --- The decoded links open their cards ----------------------------------------------------
     const buyerCtx = await buyerContext(browser, baseURL, test.info());
@@ -332,7 +339,8 @@ test(
     await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
 
     // Back on the checklist (Back steps through the URL), the batch now leaves #NNO ($1) out too, and
-    // #4-W… ($2) goes under the minimum's line (one reason per card; the minimum is asked first).
+    // #4-W… ($2) is out for the minimum before its caption (one reason per card; the minimum is asked
+    // first). Under the minimum is every left-out card's reason, so nothing is listed (NEO-1074).
     // The "Show" chip is the page's own state: picked again.
     await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
@@ -341,9 +349,7 @@ test(
     const batchButton = checklist.getByRole("button", { name: "Print price stickers", exact: true });
     await batchButton.click();
     await expect(dialog.getByRole("status")).toHaveText("2 stickers to print");
-    await expect(leftOut.getByRole("listitem")).toHaveText([
-      `Under your $3.00 minimum: #${cards.bolt.n}, #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}`,
-    ]);
+    await expect(leftOut).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(batchButton).toBeFocused();

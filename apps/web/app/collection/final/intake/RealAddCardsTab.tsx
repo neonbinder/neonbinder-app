@@ -2222,10 +2222,11 @@ function RunWorkspace({
   // (NEO-974: a split save put them on two).
   const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) => {
     if (!r.card) return [];
-    const caption = stickerCaption(r.card.cardNumber, r.card.cardName);
+    const { cardNumber } = r.card;
+    const caption = stickerCaption(cardNumber, r.card.cardName);
     return [
-      ...(r.savedCopyId ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, caption }] : []),
-      ...(r.savedRestCopyId ? [{ copyId: r.savedRestCopyId, quantity: r.savedRestQuantity ?? 1, caption }] : []),
+      ...(r.savedCopyId ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, cardNumber, caption }] : []),
+      ...(r.savedRestCopyId ? [{ copyId: r.savedRestCopyId, quantity: r.savedRestQuantity ?? 1, cardNumber, caption }] : []),
     ];
   });
   const savedKey = savedCopyIds.join(",");
