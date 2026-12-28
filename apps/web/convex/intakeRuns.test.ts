@@ -4024,10 +4024,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await w.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
 
     // NEO-976: a private scan is never a reference.
-    const refs = await w.t.run(async (ctx) => [
-      ...(await ctx.db.query("matchReferences").collect()),
-      ...(await ctx.db.query("stockReferences").collect()),
-    ]);
+    const refs = await w.t.run((ctx) => ctx.db.query("stockReferences").collect());
     expect(refs).toEqual([]);
   });
 

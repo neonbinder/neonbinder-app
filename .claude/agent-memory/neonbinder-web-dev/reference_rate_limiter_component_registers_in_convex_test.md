@@ -10,3 +10,5 @@ metadata:
 A new `app.use(component)` needs the tracked `convex/_generated/api.d.ts` regenerated: `npx convex codegen --typecheck disable` from apps/web against the worktree's own deployment adds the module lines and the `components.<name>` entry in one go (hand-editing misses the components block). Run it before `npm run typecheck`.
 
 An MCP-style loopback fake: route by `getFunctionName(ref)` (from `convex/server`) on the mock client so one `query` mock can answer a probe query and the tool's function differently.
+
+A `fixed window` with no `start` opens at a random point (`now - Math.random() * period`), so a test that fills one window can roll over mid-run. `vi.spyOn(Math, "random").mockReturnValue(0)` opens it at the first consumption, which also makes `retryAfter` exact.

@@ -119,9 +119,8 @@ export const SELECTOR_DEPENDANT_TABLES = [
   "intakeRuns",
   "intakeMatches",
   "intakePairChecks",
-  // NEO-939 — reference scans and the admins' stops (checklistId). Drained by
-  // the reset (`resetMatchReferencesBatch`), before the copies they name.
-  "matchReferences",
+  // NEO-939 — the admins' stops (checklistId). Drained by the reset
+  // (`resetMatchReferencesBatch`), before the selector rows.
   "matchReferenceStops",
   // NEO-976 — a stock photo reference and a shared photo awaiting review
   // (checklistId). Drained by the reset (`resetMatchReferencesBatch`,

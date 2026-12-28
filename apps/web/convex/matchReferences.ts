@@ -4,10 +4,8 @@
  * the operator's walks.
  *
  * The references are stock photos (`stockReferences`, written by
- * `stockReferences.ts`). `matchReferences` (private scans) is no longer written:
- * it is read only while `MATCH_REFERENCES_LEGACY` is "true", and emptied by the
- * armed drain (`matchReferenceActions.drainMatchReferences`). This module is the
- * only writer of `matchReferenceStops` (the test and global resets aside).
+ * `stockReferences.ts`). This module is the only writer of
+ * `matchReferenceStops` (the test and global resets aside).
  *
  * Signed-in admins read here; no collector's id ever leaves the server.
  */
@@ -15,7 +13,7 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import {
   internalAction,
   internalMutation,
@@ -33,43 +31,14 @@ import {
 } from "./lib/catalogView";
 import { catalogPhotoUrlsOf } from "./lib/catalogPhotoRows";
 import { STOCK_REFERENCE_RANK } from "./schema";
-import { sharesPhotos } from "./stockPhotoConsent";
-import { applyStockPlan, liveStockFrontOf, planStockReference } from "./stockReferences";
-
-type Row = Doc<"matchReferences">;
-type PhotoRow = Doc<"collectionCopyPhotos">;
-
-// ───────────────────────────────────────────────────────────────────────────
-// The old table (private scans)
-// ───────────────────────────────────────────────────────────────────────────
-
-export const LEGACY_REFERENCES_ENV = "MATCH_REFERENCES_LEGACY";
-
-/** Whether the version check still reads the old private references. Absent: no. */
-export function referencesFromPrivateScans(): boolean {
-  const value = process.env[LEGACY_REFERENCES_ENV]?.trim();
-  if (value && value !== "true" && value !== "false") {
-    console.warn(
-      JSON.stringify({ msg: "intake_setting_invalid", variable: LEGACY_REFERENCES_ENV, configured: value, using: false }),
-    );
-  }
-  return value === "true";
-}
-
-/**
- * The photo an old row may be used with, or null: the copy exists, still holds
- * that card on that checklist, the photo is its live front, and its owner
- * shares their photos (NEO-976).
- */
-export async function liveFrontOf(ctx: Pick<QueryCtx, "db">, row: Row): Promise<PhotoRow | null> {
-  const copy = await ctx.db.get(row.copyId);
-  if (!copy || copy.cardId !== row.cardId || copy.variantId !== row.checklistId) return null;
-  const card = await ctx.db.get(row.cardId);
-  if (!card || card.selectorOptionId !== row.checklistId) return null;
-  const photo = await ctx.db.get(row.photoId);
-  if (!photo || photo.status !== "live" || photo.side !== "front" || photo.copyId !== row.copyId) return null;
-  return (await sharesPhotos(ctx, row.ownerId)) ? photo : null;
-}
+import {
+  applyBaseSamplePlan,
+  applyStockPlan,
+  liveStockFrontOf,
+  nextSampledBase,
+  planBaseSample,
+  planStockReference,
+} from "./stockReferences";
 
 async function stopOf(ctx: Pick<QueryCtx, "db">, checklistId: Id<"selectorOptions">) {
   return await ctx.db
@@ -244,8 +213,6 @@ export const resumeChecklistReferences = mutation({
 
 export const BACKFILL_CONFIRM_TOKEN = "BACKFILL";
 export const BACKFILL_ENV_FLAG = "ALLOW_MATCH_REFERENCE_BACKFILL";
-export const DRAIN_CONFIRM_TOKEN = "DRAIN";
-export const DRAIN_ENV_FLAG = "ALLOW_MATCH_REFERENCE_DRAIN";
 
 /** Whether an operator has set an arming flag on this deployment. */
 export function armedBy(flag: string): boolean {
@@ -256,8 +223,6 @@ export function armedBy(flag: string): boolean {
 /** Rows per page of a walk. */
 const ROWS_PER_PAGE = 100;
 const MAX_ROWS_PER_PAGE = 500;
-/** A checklist's stock references looked through for one that is usable. */
-const ROWS_PER_CHECKLIST = 25;
 
 function clampPage(requested: number | undefined): number {
   if (requested === undefined || !Number.isFinite(requested)) return ROWS_PER_PAGE;
@@ -267,13 +232,22 @@ function clampPage(requested: number | undefined): number {
 const liveStockPhotos = (ctx: QueryCtx) =>
   ctx.db.query("catalogCardPhotos").withIndex("by_status_and_since", (q) => q.eq("status", "live"));
 
-export const backfillPhaseValidator = v.union(v.literal("photos"), v.literal("references"));
+export const backfillPhaseValidator = v.union(v.literal("photos"), v.literal("references"), v.literal("samples"));
 
 export const backfillCountsFields = {
   scanned: v.number(),
   inserted: v.number(),
   updated: v.number(),
   removed: v.number(),
+  /** Bases with more measured rows than the sample holds. */
+  basesOver: v.number(),
+  /** Numbers cleared from rows outside a sample. */
+  bordersTrimmed: v.number(),
+  /** Bases short of a full sample with a photo that can fill it. */
+  basesShort: v.number(),
+  /** Numbers taken from the photo itself. */
+  bordersFree: v.number(),
+  /** Photos to measure. */
   bordersNeeded: v.number(),
 };
 
@@ -286,9 +260,10 @@ const backfillPageValidator = v.object({
 export type BackfillPage = Infer<typeof backfillPageValidator>;
 
 /**
- * One page of the repair: every live front stock photo, then every reference.
- * `apply: false` computes the same plan and writes nothing. Border numbers are
- * the caller's to compute, one at a time.
+ * One page of the repair: every live front stock photo, then every reference,
+ * then one Base's sample. `apply: false` computes the same plan and writes
+ * nothing. Border numbers that need measuring are the caller's to compute, one
+ * at a time.
  */
 export const backfillStockReferencesPage = internalMutation({
   args: {
@@ -302,74 +277,64 @@ export const backfillStockReferencesPage = internalMutation({
     if (args.apply && !armedBy(BACKFILL_ENV_FLAG)) {
       throw new ConvexError("Refused: the reference backfill is not armed.");
     }
+    const out: BackfillPage = {
+      scanned: 0,
+      inserted: 0,
+      updated: 0,
+      removed: 0,
+      basesOver: 0,
+      bordersTrimmed: 0,
+      basesShort: 0,
+      bordersFree: 0,
+      bordersNeeded: 0,
+      borderCardIds: [],
+      isDone: false,
+      continueCursor: "",
+    };
+    if (args.phase === "samples") {
+      const step = await nextSampledBase(ctx, args.cursor);
+      out.scanned = step.scanned;
+      out.isDone = step.isDone;
+      out.continueCursor = step.cursor ?? "";
+      if (!step.baseId) return out;
+      const plan = await planBaseSample(ctx, step.baseId);
+      out.basesOver = plan.over ? 1 : 0;
+      out.bordersTrimmed = plan.trim.length;
+      out.basesShort = plan.free.length + plan.measure.length > 0 ? 1 : 0;
+      out.bordersFree = plan.free.length;
+      out.bordersNeeded = plan.measure.length;
+      out.borderCardIds = plan.measure.map((m) => m.cardId);
+      if (args.apply) {
+        await applyBaseSamplePlan(ctx, plan);
+        // The same Base again: it had more than one read holds.
+        if (plan.more) out.continueCursor = args.cursor ?? "";
+      }
+      return out;
+    }
+
     const opts = { cursor: args.cursor, numItems: clampPage(args.pageSize) };
     let cardIds: Array<Id<"cardChecklist">>;
-    let scanned: number;
-    let isDone: boolean;
-    let continueCursor: string;
     if (args.phase === "photos") {
       const page = await liveStockPhotos(ctx).paginate(opts);
       cardIds = page.page.filter((p) => p.side === "front").map((p) => p.cardId);
-      scanned = page.page.length;
-      ({ isDone, continueCursor } = page);
+      out.scanned = page.page.length;
+      ({ isDone: out.isDone, continueCursor: out.continueCursor } = page);
     } else {
       // Only the rows a reader refuses: the photos walk has seen the rest.
       const page = await ctx.db.query("stockReferences").paginate(opts);
       cardIds = [];
       for (const row of page.page) if (!(await liveStockFrontOf(ctx, row))) cardIds.push(row.cardId);
-      scanned = page.page.length;
-      ({ isDone, continueCursor } = page);
+      out.scanned = page.page.length;
+      ({ isDone: out.isDone, continueCursor: out.continueCursor } = page);
     }
-    const out: BackfillPage = {
-      scanned,
-      inserted: 0,
-      updated: 0,
-      removed: 0,
-      bordersNeeded: 0,
-      borderCardIds: [],
-      isDone,
-      continueCursor,
-    };
     for (const cardId of cardIds) {
       const plan = await planStockReference(ctx, cardId);
       if (plan.insert) out.inserted++;
       if (plan.patch) out.updated++;
       out.removed += plan.remove.length;
-      if (plan.needsBorder) {
-        out.bordersNeeded++;
-        out.borderCardIds.push(cardId);
-      }
       if (args.apply) await applyStockPlan(ctx, plan);
     }
     return out;
-  },
-});
-
-/**
- * One page of the drain of the old private rows. Armed, it deletes from the
- * front of the table; a dry run only counts, page by page. Never deletes while
- * the check still reads them.
- */
-export const drainMatchReferencesPage = internalMutation({
-  args: {
-    apply: v.boolean(),
-    cursor: v.union(v.string(), v.null()),
-    pageSize: v.optional(v.number()),
-  },
-  returns: v.object({ found: v.number(), isDone: v.boolean(), continueCursor: v.string() }),
-  handler: async (ctx, args) => {
-    const numItems = clampPage(args.pageSize);
-    if (!args.apply) {
-      const page = await ctx.db.query("matchReferences").paginate({ cursor: args.cursor, numItems });
-      return { found: page.page.length, isDone: page.isDone, continueCursor: page.continueCursor };
-    }
-    if (!armedBy(DRAIN_ENV_FLAG)) throw new ConvexError("Refused: the reference drain is not armed.");
-    if (referencesFromPrivateScans()) {
-      throw new ConvexError(`Refused: ${LEGACY_REFERENCES_ENV} is on, so the check still reads these rows.`);
-    }
-    const rows = await ctx.db.query("matchReferences").take(numItems);
-    for (const row of rows) await ctx.db.delete(row._id);
-    return { found: rows.length, isDone: rows.length < numItems, continueCursor: "" };
   },
 });
 
@@ -387,8 +352,7 @@ const faultKindValidator = v.union(
   v.literal("staleReference"),
   v.literal("deadReference"),
   v.literal("missingBorder"),
-  v.literal("checklistWithoutStock"),
-  v.literal("checklistWeakerStock"),
+  v.literal("baseOverSample"),
 );
 type FaultKind = Infer<typeof faultKindValidator>;
 
@@ -399,24 +363,20 @@ const verifyCountsValidator = v.object({
   staleReference: v.number(),
   /** A reference whose photo is not the card's live front. */
   deadReference: v.number(),
-  /** A Base front that may give border numbers and has none. */
+  /** A Base short of a full sample with a photo that can fill it. */
   missingBorder: v.number(),
-  /** A checklist with a usable old reference and no usable stock one. */
-  checklistWithoutStock: v.number(),
-  /** A checklist whose best usable stock photo ranks below its best usable old reference. */
-  checklistWeakerStock: v.number(),
+  /** A Base with more measured rows than the sample holds. */
+  baseOverSample: v.number(),
 });
 
 const verifyStateValidator = v.object({
-  phase: v.union(v.literal("photos"), v.literal("references"), v.literal("legacy")),
+  phase: v.union(v.literal("photos"), v.literal("references"), v.literal("samples")),
   cursor: v.union(v.string(), v.null()),
   photosScanned: v.number(),
   referencesScanned: v.number(),
-  legacyScanned: v.number(),
-  /** The last old-table checklist judged, so its later rows are skipped. */
-  judged: v.union(v.id("selectorOptions"), v.null()),
+  checklistsScanned: v.number(),
   counts: verifyCountsValidator,
-  /** A card id, or a checklist id for `checklistWithoutStock` and `checklistWeakerStock`. */
+  /** A card id, or a checklist id for `missingBorder` and `baseOverSample`. */
   samples: v.array(v.object({ kind: faultKindValidator, id: v.string() })),
 });
 type VerifyState = Infer<typeof verifyStateValidator>;
@@ -426,22 +386,10 @@ function fault(state: VerifyState, kind: FaultKind, id: string): void {
   if (state.samples.filter((s) => s.kind === kind).length < SAMPLE_LIMIT) state.samples.push({ kind, id });
 }
 
-/** The rank of the best stock reference of the checklist the check could use; null with none. */
-async function bestStockRank(ctx: QueryCtx, checklistId: Id<"selectorOptions">): Promise<number | null> {
-  const rows = await ctx.db
-    .query("stockReferences")
-    .withIndex("by_checklist", (q) => q.eq("checklistId", checklistId))
-    .order("desc")
-    .take(ROWS_PER_CHECKLIST);
-  for (const row of rows) if (await liveStockFrontOf(ctx, row)) return row.rank;
-  return null;
-}
-
 export const verifyStockReferencesPage = internalQuery({
   args: {
     state: verifyStateValidator,
     pageSize: v.optional(v.number()),
-    excludeCopyIds: v.array(v.id("collectionCopies")),
   },
   returns: v.object({ state: verifyStateValidator, isDone: v.boolean() }),
   handler: async (ctx, args) => {
@@ -454,7 +402,6 @@ export const verifyStockReferencesPage = internalQuery({
         const plan = await planStockReference(ctx, photo.cardId);
         if (plan.insert) fault(state, "missingReference", photo.cardId);
         else if (plan.patch) fault(state, "staleReference", photo.cardId);
-        if (plan.needsBorder) fault(state, "missingBorder", photo.cardId);
       }
       state.photosScanned += page.page.length;
       state.cursor = page.isDone ? null : page.continueCursor;
@@ -468,39 +415,29 @@ export const verifyStockReferencesPage = internalQuery({
       }
       state.referencesScanned += page.page.length;
       state.cursor = page.isDone ? null : page.continueCursor;
-      if (page.isDone) state.phase = "legacy";
+      if (page.isDone) state.phase = "samples";
       return { state, isDone: false };
     }
-    const excluded = new Set(args.excludeCopyIds);
-    // In checklist order, so one checklist's rows come together, highest tier
-    // first: the first usable one is its best (tiers and ranks share a scale).
-    const page = await ctx.db.query("matchReferences").withIndex("by_checklist").order("desc").paginate(opts);
-    for (const row of page.page) {
-      if (row.checklistId === state.judged || excluded.has(row.copyId)) continue;
-      if (!(await liveFrontOf(ctx, row))) continue;
-      state.judged = row.checklistId;
-      // A stopped checklist's old reference is not usable either.
-      if (await referencesStopped(ctx, row.checklistId)) continue;
-      const rank = await bestStockRank(ctx, row.checklistId);
-      if (rank === null) fault(state, "checklistWithoutStock", row.checklistId);
-      else if (rank < row.tier) fault(state, "checklistWeakerStock", row.checklistId);
+    const step = await nextSampledBase(ctx, state.cursor);
+    if (step.baseId) {
+      const plan = await planBaseSample(ctx, step.baseId);
+      if (plan.free.length + plan.measure.length > 0) fault(state, "missingBorder", step.baseId);
+      if (plan.over) fault(state, "baseOverSample", step.baseId);
     }
-    state.legacyScanned += page.page.length;
-    state.cursor = page.continueCursor;
-    return { state, isDone: page.isDone };
+    state.checklistsScanned += step.scanned;
+    state.cursor = step.cursor;
+    return { state, isDone: step.isDone };
   },
 });
 
 /**
- * Read-only: what the stock references lack or hold wrongly, and the checklists
- * that would lose their examples at the switch, or get a less sure one. `excludeCopyIds` are old
- * references that don't count. Re-run with `resume` until `complete`.
+ * Read-only: what the stock references lack or hold wrongly, and the Bases
+ * whose border sample is short or over. Re-run with `resume` until `complete`.
  */
 export const verifyStockReferences = internalAction({
   args: {
     resume: v.optional(verifyStateValidator),
     pageSize: v.optional(v.number()),
-    excludeCopyIds: v.optional(v.array(v.id("collectionCopies"))),
   },
   returns: v.object({ complete: v.boolean(), state: verifyStateValidator }),
   handler: async (ctx, args): Promise<{ complete: boolean; state: VerifyState }> => {
@@ -509,15 +446,13 @@ export const verifyStockReferences = internalAction({
       cursor: null,
       photosScanned: 0,
       referencesScanned: 0,
-      legacyScanned: 0,
-      judged: null,
+      checklistsScanned: 0,
       counts: {
         missingReference: 0,
         staleReference: 0,
         deadReference: 0,
         missingBorder: 0,
-        checklistWithoutStock: 0,
-        checklistWeakerStock: 0,
+        baseOverSample: 0,
       },
       samples: [],
     };
@@ -526,11 +461,7 @@ export const verifyStockReferences = internalAction({
     while (!complete) {
       const page: { state: VerifyState; isDone: boolean } = await ctx.runQuery(
         internal.matchReferences.verifyStockReferencesPage,
-        {
-          state,
-          excludeCopyIds: args.excludeCopyIds ?? [],
-          ...(args.pageSize === undefined ? {} : { pageSize: args.pageSize }),
-        },
+        { state, ...(args.pageSize === undefined ? {} : { pageSize: args.pageSize }) },
       );
       state = page.state;
       complete = page.isDone;
