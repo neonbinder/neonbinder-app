@@ -1,6 +1,86 @@
 {
   "components": {
     "schemas": {
+      "AutoCropResponse": {
+        "description": "Response body for POST /auto-crop.\n\n`needs_escalation: true` is a FAST decline: only `baseline` is filled (it\ncan be null too), and the caller repeats the request on the HEAVY service\nwith it. Otherwise `outcome` and `source` are set:\n\n- `cropped`: a new photo, in `image` (long edge at most 1600) and `thumb`\n  (at most 360), JPEG, already upright, each carrying `data_b64`. A photo\n  that only needed a turn is `cropped` too.\n- `already_cropped`: the photo is the card, the right way up. No images.\n- `not_found`: no card was found to crop to. No images.\n\n`source` is the winning stage, as `/process-entry`'s `cropped_source`.",
+        "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BaselineOrientation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderedPhoto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_escalation": {
+            "default": false,
+            "title": "Needs Escalation",
+            "type": "boolean"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cropped",
+                  "already_cropped",
+                  "not_found"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderedPhoto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "AutoCropResponse",
+        "type": "object"
+      },
       "BaselineOrientation": {
         "description": "A Vision orient of the whole extracted image (NEO-315).\n\nReturned by the FAST service when it declines, and handed back by Convex\nto the HEAVY service on the escalated request, so HEAVY does not pay a\nsecond Vision call on the same bytes. Same three numbers as the\ncompleted-result fields `rotation_degrees` / `orient_confidence` /\n`text_count`, but describing the uncropped original, not a crop.",
         "properties": {
@@ -1427,6 +1507,80 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/auto-crop": {
+      "post": {
+        "description": "Crop one stored photo with the Add Cards cascade (NEO-988).\n\nWrites nothing and never classifies, so it is safe to repeat.\n\nFailure codes, all terminal: `MISSING_IMAGE` (400), `IMAGE_TOO_LARGE`\n(413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_REQUEST` (a malformed\nform), `INVALID_BASELINE`, `IMAGE_UNDECODABLE` and `PHOTO_TOO_LARGE` (422).\nA Vision or cascade failure is a 502 with only a `detail`, exactly as on\n`/process-entry`, and is worth a retry.\n\nEvery authenticated request emits one `auto_crop_timing` JSON line.",
+        "operationId": "auto_crop_auto_crop_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-internal-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "baseline": {
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "$ref": "#/components/schemas/BaselineOrientation"
+                    },
+                    "description": "The `baseline` a FAST decline of this photo returned.",
+                    "type": "string"
+                  },
+                  "image": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoCropResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Auto Crop"
+      }
+    },
     "/border-values": {
       "post": {
         "description": "The 12 border numbers of one front, sent as bytes. No model, no storage.\n\nFor photos saved before `/read-card-pair` existed. The same photo gives the\nsame numbers on both routes when it is sent at its listing size.\n\nFailure codes, all terminal: `MISSING_IMAGE` and `INVALID_IMAGE` (400),\n`IMAGE_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_REQUEST`\nand `IMAGE_UNDECODABLE` (422).",

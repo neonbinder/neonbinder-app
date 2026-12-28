@@ -300,6 +300,9 @@ describe("previews and the wire", () => {
       edit: { turns: 1, crop: null },
       error: "No luck",
     });
+    expect(
+      asPendingPhotoEdit({ status: "rendering", turns: 0, crop: null, auto: true, photoId: "row1" }),
+    ).toEqual({ status: "rendering", edit: { turns: 0, crop: null }, auto: true, photoId: "row1" });
     expect(asPendingPhotoEdit({ status: "rendering", turns: 5, crop: null })).toBeUndefined();
     expect(asPendingPhotoEdit({ status: "queued", turns: 0, crop: null })).toBeUndefined();
     expect(asPhotoEdit({ turns: 0, crop: { cx: Number.NaN } })).toBeNull();

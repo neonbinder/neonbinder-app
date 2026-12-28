@@ -1094,7 +1094,13 @@ export const storedPhotoEditValidator = v.object({
   editedAt: v.number(),
 });
 /** NEO-481 — the scan a copy photo was made from. Server-only; never projected to a client. */
-export const copyPhotoScanValidator = v.object({ jobId: v.string(), entryIndex: v.number() });
+export const copyPhotoScanValidator = v.object({
+  jobId: v.string(),
+  entryIndex: v.number(),
+  // NEO-988: an Auto crop, or a hand edit of one. The photo still came off the
+  // scan, but its edits start from the stored photo, never the scan's original.
+  storedOnly: v.optional(v.literal(true)),
+});
 /**
  * NEO-481 — an edit accepted but not yet rendered (the save is asynchronous:
  * the reserve returns at once, a scheduled action renders, a commit lands the
@@ -1107,6 +1113,9 @@ export const pendingPhotoEditValidator = v.object({
   requestedAt: v.number(),
   status: v.union(v.literal("rendering"), v.literal("failed")),
   error: v.optional(v.string()),
+  // NEO-988: an Auto crop. The edit is the identity edit, the service finds
+  // the box, and it gets the longer stale window (`renderStaleMs`).
+  auto: v.optional(v.boolean()),
 });
 /** NEO-427 — a saved pair's scans on their way onto its line (`intakeMatches.photos`). */
 export const intakePhotosValidator = v.union(v.literal("pending"), v.literal("attached"), v.literal("failed"));
@@ -6347,6 +6356,8 @@ export default defineSchema({
     ownerId: v.string(),
     createdAt: v.number(),
     settledAt: v.optional(v.number()),
+    // NEO-988: an Auto crop's render, in flight for longer (`renderStaleMs`).
+    auto: v.optional(v.boolean()),
   })
     .index("by_owner_and_created", ["ownerId", "createdAt"])
     // The hourly sweep.

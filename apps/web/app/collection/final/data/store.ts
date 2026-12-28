@@ -610,6 +610,22 @@ export interface CopyPhotosExtension {
    * suggested, a private card, no photo).
    */
   suggestPhotos?(copy: Copy): Promise<void>;
+  /**
+   * NEO-988 — Auto crop every side of the line that has a photo. Answers at
+   * once with the edit started on each side; the crops land (or fail) in the
+   * photos' `pending`, where `photoId` names them. Rejects with the words to
+   * show when it is refused. Optional with `undoPhotoEdit`: a store without
+   * them (the demo) never offers Auto crop.
+   */
+  autoCropPhotos?(copy: Copy): Promise<AutoCropEdit[]>;
+  /** NEO-988 — put back the photo an edit (by `photoId`) replaced, within the hour. */
+  undoPhotoEdit?(copy: Copy, photoId: string): Promise<void>;
+}
+
+/** One side's Auto crop, as `autoCropPhotos` started it. */
+export interface AutoCropEdit {
+  side: PhotoSide;
+  photoId: string;
 }
 
 /**

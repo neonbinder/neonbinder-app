@@ -91,6 +91,8 @@ clients that can't send the raw photo and let the service crop.
   writing nothing. Both make the sizes with `app/copy_photos.py` and carry the
   source's colour profile and pixel density. `/process-entry` reports the auto
   crop's box as `crop_box` in the same geometry, so the editor can open on it.
+- `POST /auto-crop` — the Add Cards crop cascade for a photo a copy already
+  holds (NEO-988); see [`POST /auto-crop`](#post-auto-crop-neo-988).
 - `POST /read-card-pair`, `POST /check-version`, `POST /border-values`: read a
   scanned card and work out which version of it was scanned (NEO-945); see
   [Card identification](#card-identification-neo-945).
@@ -311,6 +313,37 @@ chattier than calling `/crop` once with `strategy` omitted and walking the
 returned list locally. Use index iteration when each step's decision
 depends on inspecting the previous crop; use the all-at-once form when you
 just want every alternative.
+
+### `POST /auto-crop` (NEO-988)
+
+Multipart: `image`, a stored photo (JPEG, PNG or WebP, at most 4096 px on the
+long edge), and optionally `baseline`, the JSON a FAST decline returned. It runs
+the cascade `/process-entry` runs, under the same role rules, but reads and
+writes no storage object and makes no classify call. The dev cache does not apply.
+
+| `needs_escalation` | `outcome` | Also filled | Meaning |
+|---|---|---|---|
+| `true` | null | `baseline` (may be null) | FAST could not settle it: send the same photo to HEAVY, with `baseline` as the form field when there is one |
+| `false` | `cropped` | `source`, `content_type`, `image`, `thumb` | a new photo, upright: the listing size (1600px long edge) and thumbnail (360px), each `{width, height, size_bytes, data_b64}`. A photo that only needed a turn is `cropped` too |
+| `false` | `already_cropped` | `source` | the photo is the card, the right way up: keep it |
+| `false` | `not_found` | `source` (`passthrough`) | no card found to crop to: keep the photo |
+
+The new photo is the cascade's own crop (perspective corrected), sized by
+`app/copy_photos.py`, with the uploaded photo's colour profile and pixel density.
+
+| Status | `error_code` | When |
+|---|---|---|
+| 400 | `MISSING_IMAGE` | no `image` file, or an empty one |
+| 413 | `IMAGE_TOO_LARGE` | over the byte, pixel or edge limit |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | another image type, or a body that isn't multipart |
+| 422 | `INVALID_REQUEST` | a malformed form, or too many parts |
+| 422 | `INVALID_BASELINE` | `baseline` isn't the JSON a decline returns |
+| 422 | `IMAGE_UNDECODABLE` | the photo can't be decoded |
+| 422 | `PHOTO_TOO_LARGE` | the crop can't be made small enough |
+| 502 | none, only `detail` | Vision or the cascade failed; the only one worth a retry |
+
+Each authenticated request writes one `auto_crop_timing` line, with the fields
+of `process_entry_timing`.
 
 ### FAST role: the quad crop (NEO-320)
 

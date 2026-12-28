@@ -49,6 +49,10 @@ export interface PendingPhotoEdit {
   edit: PhotoEdit;
   /** Why the render failed, in words for the collector. */
   error?: string;
+  /** NEO-988 — an Auto crop: no Try again when it fails, only dismiss. */
+  auto?: boolean;
+  /** The row this edit is, where it has one (a saved photo's, not a scan's); once landed, the live photo's id. */
+  photoId?: string;
 }
 
 export interface Point {
@@ -408,7 +412,13 @@ export function asPendingPhotoEdit(value: unknown): PendingPhotoEdit | undefined
   if (o.status !== "rendering" && o.status !== "failed") return undefined;
   const edit = asPhotoEdit(o.edit ?? o);
   if (!edit) return undefined;
-  return { status: o.status, edit, ...(typeof o.error === "string" ? { error: o.error } : {}) };
+  return {
+    status: o.status,
+    edit,
+    ...(typeof o.error === "string" ? { error: o.error } : {}),
+    ...(o.auto === true ? { auto: true } : {}),
+    ...(typeof o.photoId === "string" ? { photoId: o.photoId } : {}),
+  };
 }
 
 /**
