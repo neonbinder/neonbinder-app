@@ -9333,6 +9333,44 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });
 
+    const answered = () => [scan(1), scan(2, { repeatIsSecondCopy: true })];
+    const review = () => screen.getByRole("button", { name: `Review ${second}` });
+
+    it("\"Second copy\" on the tile rests on Review, then lands on that Count once it enables", async () => {
+      const view = show([scan(1), repeat()]);
+      fireEvent.click(within(tile()).getByRole("button", { name: "Second copy" }));
+      await frames();
+      // Not answered yet (or refused): focus stays on the card.
+      expect(document.activeElement).toBe(review());
+      view.serve(answered());
+      expect(document.activeElement).toBe(count(2));
+    });
+
+    it("\"Second copy\" in the drawer lands on the drawer's Count once it enables", async () => {
+      const view = show([scan(1), repeat()]);
+      fireEvent.click(review());
+      const drawer = within(screen.getByRole("dialog"));
+      fireEvent.click(drawer.getByRole("button", { name: "Second copy" }));
+      await frames();
+      expect(document.activeElement).toBe(drawer.getByRole("heading", { level: 2 }));
+      view.serve(answered());
+      expect(document.activeElement).toBe(drawer.getByRole("textbox", { name: "Count" }));
+    });
+
+    it.each(["tile", "drawer"])("\"Second copy\" on the %s leaves focus where the collector has since put it", async (from) => {
+      const view = show([scan(1), repeat()]);
+      if (from === "drawer") fireEvent.click(review());
+      const scope = () => within(from === "drawer" ? screen.getByRole("dialog") : tile());
+      fireEvent.click(scope().getByRole("button", { name: "Second copy" }));
+      await frames();
+      const rest = from === "drawer" ? scope().getByRole("heading", { level: 2 }) : review();
+      expect(document.activeElement).toBe(rest);
+      const serial = scope().getByRole<HTMLInputElement>("textbox", { name: /^Serial number/ });
+      act(() => serial.focus());
+      view.serve(answered());
+      expect(document.activeElement).toBe(serial);
+    });
+
     it("a typed serial is kept on the row before the save, and the question shows when the server flags it", () => {
       const view = show([scan(1)]);
       const serial = screen.getByRole("textbox", { name: `Serial number, ${LABEL}` });

@@ -270,6 +270,7 @@ const REVIEW_HEADING_ID = "intake-needs-you";
 const PAIRING_HEADING_ID = "intake-pairing";
 /** The card drawer's heading: its dialog is the one dialog the page's keys still act in. */
 const DRAWER_TITLE_ID = "intake-drawer-title";
+const DRAWER = `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]`;
 /** Saved lines whose photos one read asks for (the server's `MAX_PHOTOS_OF`). */
 const MAX_LINE_PHOTOS = 100;
 /** Marks "Done adding photos" for focus moves (a control carries no DOM id). */
@@ -2647,18 +2648,23 @@ function RunWorkspace({
    * picked, or a repeat not answered) gets its Review button, the way in to pick one, and
    * focus moves on to the Count once it enables, if focus is still on that Review button or
    * has fallen to the page (`awaitCount`). Only a tile with neither falls back to its first
-   * enabled button.
+   * enabled button. NEO-1073: the drawer lands the same way, its title standing in for Review.
    */
-  const awaitCount = useRef<{ pairId: Id<"placeholderPairs">; at: HTMLElement } | null>(null);
-  const landOnTile = (tile: HTMLElement, pairId: Id<"placeholderPairs">, preferCount: boolean) => {
+  const awaitCount = useRef<{ pairId: Id<"placeholderPairs">; at: HTMLElement; scope: string } | null>(null);
+  const landOnTile = (
+    tile: HTMLElement,
+    pairId: Id<"placeholderPairs">,
+    preferCount: boolean,
+    scope = `[${TILE_ATTR}="${pairId}"]`,
+  ) => {
     awaitCount.current = null;
     tile.scrollIntoView({ block: "nearest" });
     const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
     if (preferCount && qty) return qty.focus({ preventScroll: true });
-    const review = preferCount ? tile.querySelector<HTMLElement>(REVIEW_BUTTON) : null;
+    const review = preferCount ? tile.querySelector<HTMLElement>(`${REVIEW_BUTTON}, [id="${DRAWER_TITLE_ID}"]`) : null;
     const to = review ?? tile.querySelector<HTMLElement>("button:not(:disabled)");
     to?.focus({ preventScroll: true });
-    if (review && to === review) awaitCount.current = { pairId, at: review };
+    if (review && to === review) awaitCount.current = { pairId, at: review, scope };
   };
   const focusTile = (id: Id<"placeholderPairs"> | null, preferCount: boolean) => {
     setSelected(id);
@@ -2678,15 +2684,16 @@ function RunWorkspace({
   useEffect(() => {
     const waiting = awaitCount.current;
     if (!waiting) return;
-    const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${waiting.pairId}"]`);
+    const tile = document.querySelector<HTMLElement>(waiting.scope);
     if (!tile) {
       awaitCount.current = null;
       return;
     }
-    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+    const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}="${waiting.pairId}"]:not(:disabled)`);
     if (!qty) return;
     awaitCount.current = null;
-    if (document.activeElement === waiting.at || focusFell()) qty.focus({ preventScroll: true });
+    // The drawer scrolls to its Count; a tile was already brought into view.
+    if (document.activeElement === waiting.at || focusFell()) qty.focus({ preventScroll: waiting.scope !== DRAWER });
   });
   /**
    * NEO-760: where focus lands when a card leaves the lane: the lane's first card
@@ -2700,14 +2707,18 @@ function RunWorkspace({
     focusTile(pairId, true);
     return true;
   };
+  /** NEO-1073: "Second copy" pressed in the drawer; its Count takes focus once it enables. */
+  const secondCopyInDrawer = (pairId: Id<"placeholderPairs">) =>
+    requestAnimationFrame(() => {
+      const drawer = document.querySelector<HTMLElement>(DRAWER);
+      if (drawer) landOnTile(drawer, pairId, true, DRAWER);
+    });
   /** NEO-1073: "Different Cards" pressed; the Count of the card left here takes focus. */
   const splitFrom = (row: IntakeMatchRow, inDrawer: boolean) => {
     actions.split(row);
     setSelected(row.pairId);
     requestAnimationFrame(() => {
-      const scope = document.querySelector(
-        inDrawer ? `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]` : `[${TILE_ATTR}="${row.pairId}"]`,
-      );
+      const scope = document.querySelector(inDrawer ? DRAWER : `[${TILE_ATTR}="${row.pairId}"]`);
       const count = scope?.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
       count?.focus();
       count?.select();
@@ -3143,7 +3154,7 @@ function RunWorkspace({
                 onOpen={() => setOpenId(row.pairId)}
                 onSaved={() => landOnFirst(row.pairId)}
                 onSplit={row.tile?.canSplit ? () => splitFrom(row, false) : undefined}
-                onAnswered={(movesOn) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, false))}
+                onAnswered={(movesOn, toCount = false) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, toCount))}
                 onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
                 wide={wide}
@@ -3247,6 +3258,7 @@ function RunWorkspace({
             }
             onSplit={open.tile?.canSplit ? () => splitFrom(open, true) : undefined}
             onTakeOut={(scan) => takeOut(open, scan)}
+            onSecondCopy={() => secondCopyInDrawer(open.pairId)}
             price={price}
             ask={priceAsk && priceAsk.pairId === open.pairId ? priceAskNode : null}
             read={readFor(bandRowOf(open))}
@@ -4431,7 +4443,7 @@ function ReviewTile({
   onSaved: () => void;
   /** NEO-1073: present only while saving this tile would put scans together. */
   onSplit: (() => void) | undefined;
-  onAnswered: (movesOn: boolean) => void;
+  onAnswered: (movesOn: boolean, toCount?: boolean) => void;
   /** NEO-939: a focused Try again or Look in all went. */
   onCheckGone: () => void;
   runId: Id<"intakeRuns">;
@@ -4730,18 +4742,18 @@ function Prompts({
   shown: IntakeMatchRow;
   wide: boolean;
   actions: RowActions;
-  /** The answer's button is gone; where focus goes. True when the card leaves the lane. */
-  onAnswered: (movesOn: boolean) => void;
+  /** The answer's button is gone; where focus goes: `movesOn` when the card leaves the lane, `toCount` to its Count. */
+  onAnswered: (movesOn: boolean, toCount?: boolean) => void;
 }) {
-  const answer = (act: () => void, movesOn = false) => {
+  const answer = (act: () => void, movesOn = false, toCount?: boolean) => {
     act();
-    onAnswered(movesOn);
+    onAnswered(movesOn, toCount);
   };
   const parts: ReactNode[] = [];
   if (row.tile?.asksRepeat) {
     parts.push(
       <Prompt key="repeat" text="This card is already in this run. Is it a second copy, or the same card scanned twice?">
-        <NeonButton size="1" variant="secondary" onClick={() => answer(() => actions.split(row))}>
+        <NeonButton size="1" variant="secondary" onClick={() => answer(() => actions.split(row), false, true)}>
           Second copy
         </NeonButton>
         <NeonButton size="1" variant="negative" outline onClick={() => answer(() => actions.aside(row, true), true)}>
@@ -4991,6 +5003,7 @@ function Drawer({
   onOpenPhoto,
   onSplit,
   onTakeOut,
+  onSecondCopy,
   price,
   ask,
   read,
@@ -5013,6 +5026,8 @@ function Drawer({
   onSplit: (() => void) | undefined;
   /** NEO-1073 — unpair one scan of several. */
   onTakeOut: (scan: IntakeMatchRow) => void;
+  /** NEO-1073 — "Second copy" answered: focus goes to the Count. */
+  onSecondCopy: () => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
   /** NEO-844: this card's save was refused for its checklist's common price; the note that sets it. */
@@ -5116,7 +5131,7 @@ function Drawer({
           shown={bandRow}
           wide={wide}
           actions={actions}
-          onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())}
+          onAnswered={(movesOn, toCount) => (movesOn ? onMoveOn(() => {}) : toCount ? onSecondCopy() : toTitle())}
         />
         {checking && (
           <CheckActions
