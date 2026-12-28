@@ -215,6 +215,13 @@ describe("isPlayerSourceValue", () => {
     expect(isPlayerSourceValue("nhlPlayerId", "901")).toBe(false);
     expect(isPlayerSourceValue("nhlCoachId", "901")).toBe(true);
     expect(isPlayerSourceValue("nhlCoachId", "8999001")).toBe(false);
+    for (const slot of ["espnSoccerAthleteId", "espnWomensSoccerAthleteId"] as const) {
+      expect(isPlayerSourceValue(slot, "9100001")).toBe(true);
+      expect(isPlayerSourceValue(slot, "91")).toBe(true);
+      for (const bad of ["0", "09100001", "9100001.0", " 91", "", 9100001]) {
+        expect(isPlayerSourceValue(slot, bad)).toBe(false);
+      }
+    }
   });
 
   test("the slot list matches the guard's cases", () => {
@@ -226,10 +233,12 @@ describe("isPlayerSourceValue", () => {
       "espnMcbbCoachId",
       "espnNbaAthleteId",
       "espnNbaCoachId",
+      "espnSoccerAthleteId",
       "espnWcbbAthleteId",
       "espnWcbbCoachId",
       "espnWnbaAthleteId",
       "espnWnbaCoachId",
+      "espnWomensSoccerAthleteId",
       "gsisId",
       "nflverseCoach",
       "nhlCoachId",
@@ -252,6 +261,8 @@ describe("isPlayerSourceValue", () => {
     expect(SOURCE_SLOT_WORDS.espnWcbbCoachId).toBe("women's college basketball coach link");
     expect(SOURCE_SLOT_WORDS.nhlPlayerId).toBe("NHL player id");
     expect(SOURCE_SLOT_WORDS.nhlCoachId).toBe("NHL coach link");
+    expect(SOURCE_SLOT_WORDS.espnSoccerAthleteId).toBe("men's soccer player id");
+    expect(SOURCE_SLOT_WORDS.espnWomensSoccerAthleteId).toBe("women's soccer player id");
     expect(Object.keys(SOURCE_SLOT_WORDS).sort()).toEqual([...PLAYER_SOURCE_SLOTS].sort());
   });
 });

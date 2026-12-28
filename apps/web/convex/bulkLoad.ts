@@ -212,6 +212,16 @@
  * a same-name player with a major-league stint is a question, as with MLB's
  * empty `mlbTeamIds`.
  *
+ * NEO-956 — ESPN's soccer ids. Players: `espnSoccerAthleteId` (men),
+ * `espnWomensSoccerAthleteId` (women) (side table, one id per person). Teams:
+ * `espnSoccerTeamId` (`teams.externalIds`, canonical text), one slot for men's
+ * and women's clubs because ESPN's soccer team ids are one id space. A team
+ * list in it is tested against the soccer world (`soccerStintsFitCareer`): a
+ * team in the synced sport whose league level is major. A roster row names the
+ * OTHER gender in `candidateDrop` (`"womensSoccer"` on a men's row,
+ * `"mensSoccer"` on a women's). With one team slot there is no other-gender
+ * stint refusal of its own, as basketball has.
+ *
  * ## Chunking — TWO bounds, because a row is not a unit of cost
  *
  * Each mutation is one Convex transaction, so the caller loops in chunks of at
@@ -575,6 +585,11 @@ const teamSourceIdValidator = v.union(
     slot: v.literal("nhlTeamId"),
     value: v.string(),
   }),
+  // NEO-956 — ESPN's soccer team id, text on `teams.externalIds.espnSoccerTeamId`.
+  v.object({
+    slot: v.literal("espnSoccerTeamId"),
+    value: v.string(),
+  }),
 );
 
 const disagreementValidator = v.object({
@@ -682,6 +697,8 @@ const teamResultValidator = v.object({
       v.literal("espnCollegeBasketballTeamId"),
       // NEO-907 — the NHL's team id, the same way.
       v.literal("nhlTeamId"),
+      // NEO-956 — ESPN's soccer team id, the same way.
+      v.literal("espnSoccerTeamId"),
     ),
   ),
   /** The incoming string that matched, when `matchedBy` is `alias`. */
@@ -929,6 +946,9 @@ const ID_SLOTS = {
   // NEO-907: the NHL's player and coach ids, so the widened slot union type-checks.
   nhlPlayerId: { label: "NHL player id", guard: isNhlPlayerId, storage: "playerSourceIds" },
   nhlCoachId: { label: "NHL coach id", guard: isNhlCoachId, storage: "playerSourceIds" },
+  // NEO-956: ESPN's soccer athlete ids, men's and women's apart.
+  espnSoccerAthleteId: { label: "ESPN men's soccer athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  espnWomensSoccerAthleteId: { label: "ESPN women's soccer athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
   // NEO-772: CFBD's team id, a number on `teams.externalIds` like `mlbamId`.
   cfbdTeamId: { label: "CFBD team id", guard: isCfbdTeamId, storage: "externalIds" },
@@ -941,6 +961,8 @@ const ID_SLOTS = {
   espnCollegeBasketballTeamId: { label: "ESPN college basketball team id", guard: isEspnTeamId, storage: "externalIds" },
   // NEO-907: the NHL's team id, canonical text on `teams.externalIds`.
   nhlTeamId: { label: "NHL team id", guard: isNhlTeamId, storage: "externalIds" },
+  // NEO-956: ESPN's soccer team id, canonical text on `teams.externalIds`.
+  espnSoccerTeamId: { label: "ESPN soccer team id", guard: isEspnTeamId, storage: "externalIds" },
 } as const satisfies Record<
   string,
   { label: string; guard: (x: unknown) => boolean; storage: "externalIds" | "playerSourceIds" }
@@ -956,7 +978,8 @@ type TeamSourceId =
   | { slot: "espnNbaTeamId"; value: string }
   | { slot: "espnWnbaTeamId"; value: string }
   | { slot: "espnCollegeBasketballTeamId"; value: string }
-  | { slot: "nhlTeamId"; value: string };
+  | { slot: "nhlTeamId"; value: string }
+  | { slot: "espnSoccerTeamId"; value: string };
 type TeamLink = { slot: "mlbamId"; value: number } | TeamSourceId;
 type PlayerLinkSlot = PlayerLink["slot"];
 type TeamLinkSlot = TeamLink["slot"];
@@ -1153,6 +1176,13 @@ async function teamsHoldingLink(
       .withIndex("by_nhl_team_id", (q) => q.eq("externalIds.nhlTeamId", nhlTeamId))
       .take(limit);
   }
+  if (link.slot === "espnSoccerTeamId") {
+    const espnSoccerTeamId = link.value;
+    return await ctx.db
+      .query("teams")
+      .withIndex("by_espn_soccer_team_id", (q) => q.eq("externalIds.espnSoccerTeamId", espnSoccerTeamId))
+      .take(limit);
+  }
   // Every other slot returned above, so an unnamed one is a compile error here
   // and never a silent read of the nflverse index.
   const nflverseLink: { slot: "nflverseTeam"; value: string } = link;
@@ -1172,7 +1202,8 @@ type TeamCareer =
   | { slot: "espnNbaTeamId"; ids: ReadonlySet<string> }
   | { slot: "espnWnbaTeamId"; ids: ReadonlySet<string> }
   | { slot: "espnCollegeBasketballTeamId"; ids: ReadonlySet<string> }
-  | { slot: "nhlTeamId"; ids: ReadonlySet<string> };
+  | { slot: "nhlTeamId"; ids: ReadonlySet<string> }
+  | { slot: "espnSoccerTeamId"; ids: ReadonlySet<string> };
 
 /** A person's career teams on a row, in one of the non-MLB team slots (`sourceTeamIds`). */
 type TeamSourceIds =
@@ -1182,7 +1213,8 @@ type TeamSourceIds =
   | { slot: "espnNbaTeamId"; values: ReadonlyArray<string> }
   | { slot: "espnWnbaTeamId"; values: ReadonlyArray<string> }
   | { slot: "espnCollegeBasketballTeamId"; values: ReadonlyArray<string> }
-  | { slot: "nhlTeamId"; values: ReadonlyArray<string> };
+  | { slot: "nhlTeamId"; values: ReadonlyArray<string> }
+  | { slot: "espnSoccerTeamId"; values: ReadonlyArray<string> };
 
 /** The row's career team ids, bounded. `mlbTeamIds` is the synonym for the MLB slot. */
 function rowTeamCareer(
@@ -1223,6 +1255,8 @@ function rowTeamCareer(
         return { slot: "espnCollegeBasketballTeamId", ids: new Set(list.values) };
       case "nhlTeamId":
         return { slot: "nhlTeamId", ids: new Set(list.values) };
+      case "espnSoccerTeamId":
+        return { slot: "espnSoccerTeamId", ids: new Set(list.values) };
     }
   }
   return undefined;
@@ -1250,6 +1284,8 @@ function stintsFitTeamCareer(
   }
   // NEO-907: a hockey career is tested against the hockey world.
   if (career.slot === "nhlTeamId") return hockeyStintsFitCareer(facts, career.ids);
+  // NEO-956: a soccer career is tested against the soccer world.
+  if (career.slot === "espnSoccerTeamId") return soccerStintsFitCareer(facts, career.ids);
   // Every other slot returned above, so an unnamed one is a compile error here
   // and never a silent nflverse test.
   const nflverseCareer: { slot: "nflverseTeam"; ids: ReadonlySet<string> } = career;
@@ -1364,6 +1400,37 @@ export function hockeyStintsFitCareer(
   for (const t of teams) {
     if (t === null || !isHockeyWorldTeam(t)) continue;
     const id = t.nhlTeamId;
+    if (id === undefined || !career.has(id)) return false;
+  }
+  return true;
+}
+
+/**
+ * NEO-956 — NEO-701's team test with "MLB world" read as "soccer world": a team
+ * in the synced sport whose league level is major. Port of
+ * `basketballStintsFitCareer` (`isBasketballWorldTeam`), keyed on the team's
+ * `espnSoccerTeamId`. Years are never read, and a team outside the world
+ * neither blocks nor confirms.
+ */
+export function isSoccerWorldTeam(t: ReadStintTeamFacts | null): boolean {
+  if (!t) return false;
+  if (!t.inSport) return false;
+  return t.leagueLevel === "major";
+}
+
+/**
+ * True when every soccer-world stint matches the person: the team's ESPN soccer
+ * id is one of the ids listed for him. A stint outside the world, and a team row
+ * that no longer exists (`null`), are ignored. A world team with no soccer id
+ * (never linked) cannot match, so it fails. No stints passes.
+ */
+export function soccerStintsFitCareer(
+  teams: ReadonlyArray<ReadStintTeamFacts | null>,
+  career: ReadonlySet<string>,
+): boolean {
+  for (const t of teams) {
+    if (t === null || !isSoccerWorldTeam(t)) continue;
+    const id = t.espnSoccerTeamId;
     if (id === undefined || !career.has(id)) return false;
   }
   return true;
@@ -3596,6 +3663,8 @@ export type ReadStintTeamFacts = StintTeamFacts & {
   espnCollegeBasketballTeamId?: string;
   /** NEO-907 — the team's NHL id, for the hockey-world fit. */
   nhlTeamId?: string;
+  /** NEO-956 — the team's ESPN soccer id, for the soccer-world fit. */
+  espnSoccerTeamId?: string;
   leagueId?: string;
   /**
    * NEO-835 — the player has a playing stint (no role) on this team. Present
@@ -3684,6 +3753,10 @@ export async function readStintTeamFacts(
       // NEO-907 — the team's NHL id, for the hockey-world fit.
       ...(team.externalIds?.nhlTeamId !== undefined
         ? { nhlTeamId: team.externalIds.nhlTeamId }
+        : {}),
+      // NEO-956 — the team's ESPN soccer id, for the soccer-world fit.
+      ...(team.externalIds?.espnSoccerTeamId !== undefined
+        ? { espnSoccerTeamId: team.externalIds.espnSoccerTeamId }
         : {}),
       ...(team.leagueId ? { leagueId: team.leagueId as string } : {}),
       ...(want.played ? { played: playedFor.has(stint.teamId) } : {}),
@@ -4179,12 +4252,23 @@ const rosterDecisionValidator = v.union(
  * The stint half is part of the team test, so it needs the row's
  * `sourceTeamIds`. Athlete slots and playing stints only: a former player may
  * coach or manage in the other gender's league.
+ *
+ * NEO-956 — the same for soccer, on the athlete slot alone:
+ *  - `"womensSoccer"` (send it on a men's row): a player holding an
+ *    `espnWomensSoccerAthleteId` is dropped;
+ *  - `"mensSoccer"` (send it on a women's row): the same for
+ *    `espnSoccerAthleteId`.
+ * ESPN's soccer team ids are one slot for both genders, so there is no
+ * other-gender stint refusal: a candidate holding neither soccer slot stays,
+ * and only the team test (`sourceTeamIds`) and the birth year judge him.
  */
 export const candidateDropValidator = v.union(
   v.literal("gsisEspnCfbd"),
   v.literal("cfbd"),
   v.literal("womensBasketball"),
   v.literal("mensBasketball"),
+  v.literal("womensSoccer"),
+  v.literal("mensSoccer"),
 );
 export type CandidateDrop = Infer<typeof candidateDropValidator>;
 
@@ -4194,12 +4278,16 @@ const CANDIDATE_DROP_SLOTS: Record<CandidateDrop, ReadonlyArray<PlayerSourceSlot
   cfbd: ["cfbdAthleteId"],
   womensBasketball: ["espnWcbbAthleteId", "espnWnbaAthleteId"],
   mensBasketball: ["espnMcbbAthleteId", "espnNbaAthleteId"],
+  womensSoccer: ["espnWomensSoccerAthleteId"],
+  mensSoccer: ["espnSoccerAthleteId"],
 };
 
 /** NEO-835 — the slots of the gender a gender branch's row IS: a holder of one is never set aside. */
 const CANDIDATE_KEEP_SLOTS: Partial<Record<CandidateDrop, ReadonlyArray<PlayerSourceSlot>>> = {
   womensBasketball: CANDIDATE_DROP_SLOTS.mensBasketball,
   mensBasketball: CANDIDATE_DROP_SLOTS.womensBasketball,
+  womensSoccer: CANDIDATE_DROP_SLOTS.mensSoccer,
+  mensSoccer: CANDIDATE_DROP_SLOTS.womensSoccer,
 };
 
 /** NEO-835 — the pro league a gender branch refuses a playing stint in, as its team slot. */
@@ -4247,6 +4335,8 @@ const rosterPlayerRowValidator = v.object({
       v.object({ slot: v.literal("espnCollegeBasketballTeamId"), values: v.array(v.string()) }),
       // NEO-907 — the NHL's team ids, tested against the hockey world.
       v.object({ slot: v.literal("nhlTeamId"), values: v.array(v.string()) }),
+      // NEO-956 — ESPN's soccer team ids, tested against the soccer world.
+      v.object({ slot: v.literal("espnSoccerTeamId"), values: v.array(v.string()) }),
     ),
   ),
   /** NEO-772 (P6), NEO-835 (D7) — set same-name candidates that hold an outside id aside; see `candidateDropValidator`. */
@@ -4312,6 +4402,9 @@ const rosterBirthYearCheckValidator = v.union(
   // NEO-907 — the NHL slots.
   v.literal("nhlPlayerId"),
   v.literal("nhlCoachId"),
+  // NEO-956 — ESPN's soccer slots.
+  v.literal("espnSoccerAthleteId"),
+  v.literal("espnWomensSoccerAthleteId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -4359,6 +4452,9 @@ const rosterPlayerResultValidator = v.object({
       // NEO-907 — the NHL slots.
       v.literal("nhlPlayerId"),
       v.literal("nhlCoachId"),
+      // NEO-956 — ESPN's soccer slots.
+      v.literal("espnSoccerAthleteId"),
+      v.literal("espnWomensSoccerAthleteId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */
@@ -4929,7 +5025,8 @@ export async function loadRosterPlayers(
             // NEO-835 — the write would have attached this slot by now, so the
             // preview drops the other gender's twin as the write does.
             const { wouldHold } = candidates[i];
-            if (otherProSlot && dropSlots.some((slot) => slot === wouldHold)) candidates.splice(i, 1);
+            // NEO-956: a gender branch is one with keep slots; soccer has no pro slot.
+            if (keepSlots.length > 0 && dropSlots.some((slot) => slot === wouldHold)) candidates.splice(i, 1);
             continue;
           }
           ops += 1;
