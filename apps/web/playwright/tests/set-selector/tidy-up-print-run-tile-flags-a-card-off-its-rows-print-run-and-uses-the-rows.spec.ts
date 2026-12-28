@@ -12,8 +12,9 @@
 //     goes (the card stays on screen, membership is live), and focus moves on to Save & next.
 //   - NEO-1056: the same card's Caption tile. "Numbered Refractor #1 /99" is 25 characters, over the
 //     20 a sticker holds, so the card name goes first and then the level; the number stays, and the
-//     serial number with it: "#1 /99" (6), no check and no note (Jason, 2026-12-28: "Drop the insert
-//     name"; 2026-12-16: "Serial Number should always stay").
+//     serial number with it. The level doesn't fit again, the card name does: "#1 Serial /99" (13),
+//     no check and no note (Jason, 2026-12-28: "Drop the insert name", "bring back to maximize usage";
+//     2026-12-16: "Serial Number should always stay").
 //   - Save for later: the row reads /99 with no mark, the pill is gone, and the drawer reads 99.
 //
 // R2: the level is read from the mark's accessible name and the tile's description (colour is never
@@ -53,8 +54,8 @@ import {
 const INSERT = "Numbered Refractors";
 const NUMBER = "1";
 const CARD_NAME = "Serial";
-/** NEO-1056: the level doesn't fit 20 beside the number and the run, so those two stand. */
-const CAPTION = `#${NUMBER} /99`;
+/** NEO-1056: the level doesn't fit 20 beside the number and the run; the card name then comes back. */
+const CAPTION = `#${NUMBER} ${CARD_NAME} /99`;
 
 test(
   "Tidy Up — a card whose print run differs from its row's Print run is a blue check, and the walk's Print run tile sets it to the row's with Use /N (NEO-710)",
@@ -148,10 +149,10 @@ test(
     await expect(tile, "the runs agree: no Print run tile").toHaveCount(0);
     // An answer hands focus on: nothing pink is left, so to Save & next.
     await expect(tidyFooterButton(page, "saveAndNext")).toBeFocused();
-    // NEO-1056: the sticker caption keeps the number and the serial number; it fits, so no check.
+    // NEO-1056: the sticker caption keeps the number, the card name and the serial number; it fits, so no check.
     const caption = tidyTile(page, "Caption");
     await expect(caption.getByText(CAPTION, { exact: true })).toBeVisible();
-    await expect(caption.getByText("6/20", { exact: true })).toBeVisible();
+    await expect(caption.getByText("13/20", { exact: true })).toBeVisible();
     await expect(caption).not.toHaveAccessibleDescription(/To check|To fix/);
 
     // ── 6. BACK ON THE CHECKLIST: /99, no mark, no pill; the drawer reads 99 ──

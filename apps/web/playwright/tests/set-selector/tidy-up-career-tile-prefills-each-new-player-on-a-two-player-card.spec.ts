@@ -139,8 +139,9 @@ test(
       await expect(row.getByRole("button", { name: `Add career team for ${who}`, exact: true })).toBeEnabled();
     }
     await expect(anyPrefilled).toHaveCount(PAIR.length);
-    // NEO-1056: "Base #1" and both surnames are over 20, so the surnames go and the number stays.
-    await expect(tidyTile(page, "Caption").getByText("Base #1", { exact: true })).toBeVisible();
+    // NEO-1056: "Base #1" and both surnames are over 20, so the surnames go and the number stays;
+    // the set's year then fits 15 and comes back.
+    await expect(tidyTile(page, "Caption").getByText(`${YEAR} Base #1`, { exact: true })).toBeVisible();
     await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Blue never holds the card.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();

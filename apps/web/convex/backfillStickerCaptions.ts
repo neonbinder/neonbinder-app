@@ -7,8 +7,9 @@
  * born with a caption (`insertCardRow`, `addCustomCard`) and every Tidy Up
  * write rebuilds it (`rebuildListingText`); this reaches the cards that were
  * built before the field existed, and the ones captioned before the last name
- * and the variant levels were given up ahead of the card number (Jason,
- * 2026-12-28, on saved captions: "Rebuild, keep hand edits").
+ * and the variant levels were given up ahead of the card number, and before the
+ * dropped pieces were put back where they fit (Jason, 2026-12-28, on saved
+ * captions: "Rebuild, keep hand edits").
  *
  * ## What happens to a card
  *

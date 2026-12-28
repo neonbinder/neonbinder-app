@@ -8,8 +8,9 @@
 // 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
-// and its copy is number 146, so its page says "Base Dart 146/200" where the card's caption says "Base Dart"
-// (17 characters: the name is kept up to 20; a print run set in the drawer does not rebuild the stored caption),
+// and its copy is number 146, so its page says "Base Dart 146/200" where the card's caption says "2024 Base
+// Dart" (the name is kept up to 20, the year only up to 15, NEO-1056; a print run set in the drawer does not
+// rebuild the stored caption),
 // and neither says NNO (NEO-929). The minimum holds
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #NNO's gets #NNO at $1.
@@ -224,7 +225,7 @@ test(
     {
       const drawer = await openPanel(cards.dart.n);
       await priceLine(drawer, cards.dart.n, cards.dart.price, DART_SERIAL);
-      await expect(captionBox(drawer), "#NNO's own caption skips the number").toHaveValue(`Base ${cards.dart.name}`);
+      await expect(captionBox(drawer), "#NNO's own caption skips the number").toHaveValue(`2024 Base ${cards.dart.name}`);
       await page.goBack();
       await expect(drawer).toBeHidden();
       await expect(checklist.getByRole("button", { name: `Details for #${cards.dart.n}`, exact: true })).toBeVisible();

@@ -30,12 +30,28 @@
  * The year and set go to reach 15. After them, a caption that still has its
  * card number stands at 20 or less, blue ("Black #11 Daniels", "Orange #BA-AC1
  * /49"): the last name and then the variant levels are given up only over 20
- * ("Red #BL-BI /9"). The number goes last but one, so a caption always keeps it
+ * ("Red #BL-BI /9", before the refill). The number goes last but one, so a caption always keeps it
  * (NEO-1056; Jason, 2026-12-28: "card number is more valuable than name. Most
  * names are printed on the card.", and, on a long insert name leaving neither,
  * "Drop the insert name"). A card with no number (NNO or blank) holds only its
  * last name to 20 (NEO-929; Jason, 2026-12-21: "we should drop name but at 20
  * not 15 character limits"), and its levels and print run drop to fit 15.
+ *
+ * Refill (NEO-1056; Jason, 2026-12-28: "yes this needs to work like Title,
+ * drop things one at a time but bring back to maximize usage of the 15-20
+ * characters"): when the drops come to 20 or less, the dropped pieces are
+ * offered back, most valuable first (the reverse of the drop order: the variant
+ * levels lowest first, last name, set, year). Each goes back in its place in
+ * reading order if the caption then fits the limit it was dropped at (year and
+ * set 15; last name 20; a level 20 on a card with a number, else 15), with the
+ * "#" going if that is the only way; otherwise it stays out and the next is
+ * tried ("Dugout Collection #7 Griffey /25" is "#7 Griffey /25"). As the
+ * title's refill does, a piece may come back in a shorter form, the first that
+ * fits: the last names, those closed up, the players' short caption names, then
+ * "Dual AU" for the last name; in full (or the table's abbreviation), then
+ * without the droppable words, for a level. A shorter form is chosen by the
+ * rules of the fallback of the same name, below, and makes the caption blue, as
+ * a fallback is; a caption of whole pieces is graded by its length.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
@@ -48,7 +64,7 @@
  *
  * The fallbacks (Jason, 2026-12-16: "if those drops all fail the last option
  * was # Name"): when the 2 pieces left are over 20, these are tried in order
- * and the first that comes to 20 or less stands, always blue:
+ * and the first that comes to 20 or less stands, always blue, with no refill:
  *  1. the card number and last name;
  *  2. the same with the spaces inside each last name closed up
  *     ("MontesDeOca"); a card name is never closed up, so that card skips it;
@@ -139,11 +155,12 @@ type Piece = { kind: PieceKind; text: string };
 /**
  * The order pieces are given up while the caption is over 15, and whether the
  * next one, `next`, is given up only when what is held is over 20. Levels go top
- * one first.
+ * one first. `refills`: the dropped pieces are offered back (`refilled`).
  */
 type DropRule = {
   order: readonly PieceKind[];
   heldTo20: (next: PieceKind, held: readonly Piece[]) => boolean;
+  refills: boolean;
 };
 
 const DROP_RULE: DropRule = {
@@ -151,12 +168,14 @@ const DROP_RULE: DropRule = {
   // Past the year and set, a caption with its number stands at 20; without one, only the name is held to 20.
   heldTo20: (next, held) =>
     next !== "year" && next !== "set" && (next === "name" || held.some(({ kind }) => kind === "number")),
+  refills: true,
 };
 
 /** The rule before NEO-1056. Read only by `stickerCaptionBeforeNeo1056`. */
 const DROP_RULE_BEFORE_NEO_1056: DropRule = {
   order: ["year", "set", "number", "name", "level", "run"],
   heldTo20: (next) => next === "name",
+  refills: false,
 };
 
 /** A caption's level, read live from its text. */
@@ -342,7 +361,8 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
  * The caption a card prints under its code, and its level. When the full
  * caption is over 15 the table's abbreviations are said first (`words`), then
  * pieces drop until it fits 15 or 2 are left; past the year and set, a caption
- * with its number stops at 20 (blue). The 2 left stand at 16 to 20 too. Over
+ * with its number stops at 20 (blue). The 2 left stand at 16 to 20 too. The
+ * dropped pieces that then fit are put back (`refilled`). Over
  * 20, the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
  * (`check`) so the operator is told the rest was left out; a card none of them
@@ -360,7 +380,7 @@ export function stickerCaptionResult(
 
 /**
  * NEO-1056 — the caption the old drop order (number before last name, only the
- * name held to 20) made. Only for `backfillStickerCaptions`, which compares a
+ * name held to 20, nothing put back) made. Only for `backfillStickerCaptions`, which compares a
  * stored caption with it to tell a generated one from a hand edit; never a
  * caption to show, print or store.
  */
@@ -380,27 +400,83 @@ function captionUnder(
   if (fits !== undefined) return { caption: fits, level: captionLevel(fits) };
   const all = withAbbreviations(full, words);
   let kept = all;
+  const dropped: Piece[] = [];
+  let stands: string | undefined;
   for (;;) {
-    const caption = fitted(kept, STICKER_CAPTION_FIT);
-    if (caption !== undefined) return { caption, level: captionLevel(caption) };
-    if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
+    stands = fitted(kept, STICKER_CAPTION_FIT);
+    if (stands !== undefined || kept.length <= STICKER_CAPTION_MIN_PIECES) break;
     const held = kept;
     const next = rule.order.find((kind) => held.some((piece) => piece.kind === kind));
     if (next !== undefined && rule.heldTo20(next, held)) {
       // Given up only past 20, not 15.
-      const stands = fitted(held, STICKER_CAPTION_MAX);
-      if (stands !== undefined) return { caption: stands, level: captionLevel(stands) };
+      stands = fitted(held, STICKER_CAPTION_MAX);
+      if (stands !== undefined) break;
     }
     const at = held.findIndex((piece) => piece.kind === next);
+    dropped.push(held[at]);
     kept = held.filter((_, index) => index !== at);
   }
   // At the floor, a caption still over 15 loses its "#", silently.
-  const floor = render(kept, false);
-  if (floor.length > STICKER_CAPTION_MAX) {
+  const caption = stands ?? render(kept, false);
+  if (caption.length > STICKER_CAPTION_MAX) {
     const fallback = fallbackCaption(inputs, all, words, copySerial);
     if (fallback !== undefined) return { caption: fallback, level: "check" };
+  } else if (rule.refills) {
+    return refilled(rule, inputs, words, { all, kept, dropped, caption });
   }
-  return { caption: floor, level: captionLevel(floor) };
+  return { caption, level: captionLevel(caption) };
+}
+
+/**
+ * The forms a dropped piece may come back in, in the order they are tried: the
+ * piece itself, then the shorter ones the fallbacks use.
+ */
+function formsOf(inputs: ListingCardInputs, words: CaptionWords, piece: Piece): Piece[] {
+  const shorter =
+    piece.kind === "name"
+      ? [closedNamePiece(inputs, piece), shortNamePiece(inputs, piece, words), dualAuPiece(inputs)]
+      : piece.kind === "level"
+        ? [withoutDroppable(piece, words.droppable)]
+        : [];
+  return [piece, ...shorter.filter((form): form is Piece => form !== undefined)];
+}
+
+/**
+ * NEO-1056 — the drops' caption with the dropped pieces put back where they fit,
+ * the last dropped first (the title's refill). `all` is every piece in reading
+ * order, `kept` what the drops left, `dropped` the rest in the order they went.
+ * A piece comes back in the first of its forms (`formsOf`) that fits the limit
+ * it was dropped at. A shorter form makes the caption blue.
+ */
+function refilled(
+  rule: DropRule,
+  inputs: ListingCardInputs,
+  words: CaptionWords,
+  drops: { all: readonly Piece[]; kept: readonly Piece[]; dropped: readonly Piece[]; caption: string },
+): StickerCaptionResult {
+  const { all, kept, dropped } = drops;
+  // What each of the card's pieces says in the caption; one left out has no entry.
+  const said = new Map(kept.map((piece) => [piece, piece]));
+  let { caption } = drops;
+  let shortened = false;
+  for (const piece of [...dropped].reverse()) {
+    const limit = rule.heldTo20(piece.kind, all) ? STICKER_CAPTION_MAX : STICKER_CAPTION_FIT;
+    for (const form of formsOf(inputs, words, piece)) {
+      said.set(piece, form);
+      const fits = fitted(
+        all.flatMap((each) => said.get(each) ?? []),
+        limit,
+      );
+      if (fits === undefined) {
+        said.delete(piece);
+        continue;
+      }
+      caption = fits;
+      shortened ||= form.text !== piece.text;
+      break;
+    }
+  }
+  return { caption, level: shortened ? "check" : captionLevel(caption) };
 }
 
 /** The pieces within 20: with the "#" if that fits, else without it. */
@@ -440,6 +516,23 @@ function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, word
 }
 
 /**
+ * The name piece with the spaces inside each last name closed up. A person's
+ * last name closes up; a card-name subject (`titleSurnames` returns it whole)
+ * never does.
+ */
+function closedNamePiece(inputs: ListingCardInputs, name: Piece | undefined): Piece | undefined {
+  if (!name || titleSubjectParts(inputs).subject) return undefined;
+  const closed = titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, ""));
+  return { ...name, text: closed.join(" & ") };
+}
+
+/** "Dual AU" in the name's place: an autographed card with two signers, its own players (not cameos). */
+function dualAuPiece(inputs: ListingCardInputs): Piece | undefined {
+  // Not `titleSurnames`: that is one subject when the card has its own name.
+  return isAutographed(inputs) && inputs.playerNames?.length === 2 ? { kind: "name", text: "Dual AU" } : undefined;
+}
+
+/**
  * The first fallback that comes to 20 or less, in the order the file header lists
  * them, or undefined when none does (or the card's number is blank).
  */
@@ -464,21 +557,14 @@ function fallbackCaption(
     return left.length === pieces.length ? left : [];
   };
   const withNumber = (pieces: readonly Piece[]) => (pieces.length ? within20([...pieces, ...number, ...serial]) : undefined);
-  // A person's last name closes up; a card-name subject (`titleSurnames` returns it whole) never does.
-  const closedName =
-    name && !titleSubjectParts(inputs).subject
-      ? { ...name, text: titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, "")).join(" & ") }
-      : undefined;
+  const closedName = closedNamePiece(inputs, name);
   // NEO-856 — the card's players' short names, only for those that have one; the rest keep their last
   // name. None with one, or a card name as subject: no step.
   const shortName = shortNamePiece(inputs, name, words);
   const withShort = (pieces: readonly Piece[]) =>
     shortName && pieces.length ? within20([...pieces, ...number, shortName, ...serial]) : undefined;
-  // Two signers: the card's own players, not cameos and not `titleSurnames` (one subject when the card has its own name).
-  const dual =
-    isAutographed(inputs) && inputs.playerNames?.length === 2
-      ? within20([...number, { kind: "name", text: "Dual AU" }, ...serial])
-      : undefined;
+  const dualAu = dualAuPiece(inputs);
+  const dual = dualAu && within20([...number, dualAu, ...serial]);
   const candidates: (string | undefined)[] = [
     name && (fitted([...number, name, ...serial], STICKER_CAPTION_FIT) ?? within20([...number, name, ...serial])),
     closedName && within20([...number, closedName, ...serial]),

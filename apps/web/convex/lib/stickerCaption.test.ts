@@ -36,7 +36,9 @@ const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = T
  * the variant levels, card number, print run (Jason, 2026-12-28: "card number is
  * more valuable than name. Most names are printed on the card.", and "Drop the
  * insert name"), and past the year and set a caption with its number stands at
- * 20, so that first example is now "Gold #5 Griffey /50".
+ * 20, so that first example is now "Gold #5 Griffey /50". The dropped pieces
+ * then come back where they fit (Jason, 2026-12-28: "drop things one at a time
+ * but bring back to maximize usage of the 15-20 characters").
  */
 
 const griffey: ListingCardInputs = {
@@ -49,8 +51,9 @@ const griffey: ListingCardInputs = {
 };
 
 describe("Jason's examples", () => {
-  test("a base card keeps its number and last name: #38 Griffey", () => {
-    expect(stickerCaptionFor(griffey)).toBe("#38 Griffey");
+  test("a base card keeps its number and last name, and its year comes back at the cost of the #", () => {
+    expect(stickerCaptionFor(griffey)).toBe("1989 38 Griffey");
+    expect(stickerCaptionFor({ ...griffey, year: undefined })).toBe("#38 Griffey");
   });
 
   test("a numbered parallel keeps every piece that fits 20: Gold #5 Griffey /50", () => {
@@ -88,8 +91,8 @@ describe("the full form and the drop order", () => {
     // "1996 Score Hit #7 Griffey /5" 28 -> "Score Hit #7 Griffey /5" 23
     // -> "Hit #7 Griffey /5" 17, which stands: the name and number are held to 20.
     expect(stickerCaptionFor(card)).toBe("Hit #7 Griffey /5");
-    // Over 20 with the name: the name goes and the number stays.
-    expect(stickerCaptionFor({ ...card, playerNames: ["Hank Schlegelsteinhaus"] })).toBe("Hit #7 /5");
+    // Over 20 with the name: the name goes and the number stays, and the set comes back.
+    expect(stickerCaptionFor({ ...card, playerNames: ["Hank Schlegelsteinhaus"] })).toBe("Score Hit #7 /5");
   });
 
   test("the last name drops first, then the top level, then the one under it; the number stays", () => {
@@ -102,8 +105,8 @@ describe("the full form and the drop order", () => {
       printRun: 25,
     };
     expect(stickerCaptionFor(card)).toBe("Refractor Gold 7 /25");
-    // One level and the number are 24 with the serial number, so the level goes too.
-    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("#7 /25");
+    // One level and the number are 24 with the serial number, so the level goes too, and the name is back.
+    expect(stickerCaptionFor({ ...card, parallelName: undefined })).toBe("#7 Griffey /25");
     // The name goes first: the insert and number are two pieces, 19 without the "#".
     expect(stickerCaptionFor({ ...card, parallelName: undefined, printRun: undefined })).toBe("Dugout Collection 7");
   });
@@ -146,14 +149,14 @@ describe("a copy's own serial number (NEO-929)", () => {
     expect(copySerialText(undefined, 200)).toBeUndefined();
   });
 
-  test("the levels go before the number and the serial number", () => {
+  test("the levels go before the number and the serial number, and the last name comes back", () => {
     const card: ListingCardInputs = {
       cardNumber: "7",
       playerNames: ["Ken Griffey Jr."],
       insertName: "Dugout Collection",
       printRun: 25,
     };
-    expect(withSerial(card, "12/25")).toEqual({ caption: "#7 12/25", level: "clean" });
+    expect(withSerial(card, "12/25")).toEqual({ caption: "#7 Griffey 12/25", level: "check" });
   });
 
   test("the fallbacks keep it last too", () => {
@@ -189,7 +192,8 @@ describe("the last name is held to 20, not 15 (NEO-929)", () => {
     expect(named("Hank Abcdefgh")).toEqual({ caption: "Gold #5 Abcdefgh /50", level: "check" });
     // 21 with the "#", 20 without it: the "#" goes and the name stays.
     expect(named("Hank Abcdefghi")).toEqual({ caption: "Gold 5 Abcdefghi /50", level: "check" });
-    expect(named("Hank Abcdefghij")).toEqual({ caption: "Gold #5 /50", level: "clean" });
+    // Too long to come back; the year does, without the "#".
+    expect(named("Hank Abcdefghij")).toEqual({ caption: "2024 Gold 5 /50", level: "clean" });
   });
 
   test("the year and set still drop at 15, before the name is weighed", () => {
@@ -217,7 +221,7 @@ describe("the last name goes before the card number (NEO-1056)", () => {
     expect(stickerCaptionResult(daniels)).toEqual({ caption: "Black #11 Daniels", level: "check" });
   });
 
-  test("Base Auto Orange /49: the variant name goes, the number stays: #BA-AC1 /49", () => {
+  test("Base Auto Orange /49: the variant name goes, the number stays, and the last name comes back", () => {
     expect(
       stickerCaptionResult({
         cardNumber: "BA-AC1",
@@ -225,13 +229,13 @@ describe("the last name goes before the card number (NEO-1056)", () => {
         titleLevels: level("Base Auto Orange"),
         printRun: 49,
       }),
-    ).toEqual({ caption: "#BA-AC1 /49", level: "clean" });
+    ).toEqual({ caption: "BA-AC1 Colandrea /49", level: "check" });
   });
 
-  test("Blackout Red Lee /9: the name goes, then the insert: Red #BL-BI /9", () => {
+  test("Blackout Red Lee /9: the name goes, then the insert, and the name comes back: Red #BL-BI Lee /9", () => {
     expect(
       stickerCaptionResult({ cardNumber: "BL-BI", playerNames: ["Brooks Lee"], titleLevels: level("Blackout", "Red"), printRun: 9 }),
-    ).toEqual({ caption: "Red #BL-BI /9", level: "clean" });
+    ).toEqual({ caption: "Red #BL-BI Lee /9", level: "check" });
   });
 
   test("a level that fits beside the number stays when the name is too long: Orange #BA-AC1 /49", () => {
@@ -253,8 +257,9 @@ describe("the last name goes before the card number (NEO-1056)", () => {
   });
 
   test("a level stands at exactly 20; its # goes at 21; at 22 the level goes", () => {
+    // A last name too long to come back.
     const named = (name: string) =>
-      stickerCaptionResult({ cardNumber: "BL-BI", playerNames: ["Juan Soto"], titleLevels: level(name), printRun: 9 });
+      stickerCaptionResult({ cardNumber: "BL-BI", playerNames: ["Hank Schlegelsteinhausenberg"], titleLevels: level(name), printRun: 9 });
     expect(named("Abcdefghij")).toEqual({ caption: "Abcdefghij #BL-BI /9", level: "check" });
     expect(named("Abcdefghijk")).toEqual({ caption: "Abcdefghijk BL-BI /9", level: "check" });
     expect(named("Abcdefghijkl")).toEqual({ caption: "#BL-BI /9", level: "clean" });
@@ -275,7 +280,7 @@ describe("the last name goes before the card number (NEO-1056)", () => {
     );
   });
 
-  test("a card with no number holds only its name to 20: its levels drop to fit 15", () => {
+  test("a card with no number holds its name to 20, not its levels: a level over 15 goes and the name comes back", () => {
     const card: ListingCardInputs = {
       cardNumber: "NNO",
       playerNames: ["Juan Soto"],
@@ -284,7 +289,7 @@ describe("the last name goes before the card number (NEO-1056)", () => {
     };
     for (const cardNumber of ["NNO", ""]) {
       // "Anime Gold Patch /25" is 20 and would stand beside a number.
-      expect(stickerCaptionResult({ ...card, cardNumber })).toEqual({ caption: "Gold Patch /25", level: "clean" });
+      expect(stickerCaptionResult({ ...card, cardNumber })).toEqual({ caption: "Gold Patch Soto /25", level: "check" });
     }
     expect(stickerCaptionResult({ ...card, cardNumber: "5" })).toEqual({ caption: "Gold Patch #5 /25", level: "check" });
     // Its name is still held to 20.
@@ -295,8 +300,11 @@ describe("the last name goes before the card number (NEO-1056)", () => {
 
   test("the old drop order, for the backfill: the number went first and only the name was held to 20", () => {
     expect(stickerCaptionBeforeNeo1056(daniels, TABLE)).toBe("Black Daniels");
+    // The old order puts nothing back: today's caption has the year again.
+    expect(stickerCaptionBeforeNeo1056(griffey, TABLE)).toBe("#38 Griffey");
     // The same caption either way when nothing was dropped.
-    expect(stickerCaptionBeforeNeo1056(griffey, TABLE)).toBe(stickerCaptionFor(griffey));
+    const whole = { ...griffey, year: undefined };
+    expect(stickerCaptionBeforeNeo1056(whole, TABLE)).toBe(stickerCaptionFor(whole));
   });
 });
 
@@ -494,10 +502,10 @@ describe("the last option is # and name, when the drops leave it over 20 (NEO-85
     expect(stickerCaptionResult({ ...thomas, ...extra })).toEqual({ caption: "#DC5 Thomas", level: "check" });
   });
 
-  test("an unnumbered print run stays when the levels go", () => {
+  test("an unnumbered print run stays when the levels go, and the last name comes back beside it", () => {
     expect(
       stickerCaptionResult({ ...thomas, titleLevels: level("Members Only Special Edition"), unnumberedPrintRun: 25812 }),
-    ).toEqual({ caption: "#DC5 PR 25812", level: "clean" });
+    ).toEqual({ caption: "#DC5 Thomas PR 25812", level: "check" });
   });
 
   test("what is left at 16 to 20 stands, blue", () => {
@@ -533,7 +541,7 @@ describe("the last option is # and name, when the drops leave it over 20 (NEO-85
       level: "check",
     });
     // With a serial number it is the drops that leave the number, so no fallback grades it.
-    expect(stickerCaptionResult({ ...long, playerNames: [], printRun: 25 })).toEqual({ caption: "#DC5 /25", level: "clean" });
+    expect(stickerCaptionResult({ ...long, playerNames: [], printRun: 25 })).toEqual({ caption: "Score #DC5 /25", level: "clean" });
   });
 
   test("no number, or a number over 20 too: the dropped caption stays, pink", () => {
@@ -844,8 +852,9 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       };
       expect(stickerCaptionFor(signed)).toBe("#4 Dual AU");
       expect(stickerCaptionFor({ ...signed, isAutograph: undefined })).toBe("Black Color Blast #4");
-      // NEO-1056: one short level and the number fit 20 once the names go, so no fallback runs.
-      expect(stickerCaptionFor({ ...signed, titleLevels: level("Gold") })).toBe("Gold #4");
+      // NEO-1056: one short level and the number fit 20 once the names go, so no fallback runs; the
+      // refill says "Dual AU" in the names' place.
+      expect(stickerCaptionFor({ ...signed, titleLevels: level("Gold") })).toBe("Gold #4 Dual AU");
     });
 
     test("4: every level and the number come before the last level alone, the print run left out", () => {
@@ -955,16 +964,15 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       expect(numbered(level("Orange"))).toEqual(blue("Orange #PTP-26 /10"));
     });
 
-    test("the levels go before the number and serial number", () => {
-      expect(numbered(level("Past to Present", "Black Refractors"))).toEqual(clean("#PTP-26 /10"));
-      // Droppable words are not tried: the level goes whole.
-      expect(numbered(level("Gold Wave Refractors"), { printRun: 50 })).toEqual(clean("#PTP-26 /50"));
+    test("a level comes back beside the number and serial number without its droppable words", () => {
+      expect(numbered(level("Past to Present", "Black Refractors"))).toEqual(blue("Black #PTP-26 /10"));
+      expect(numbered(level("Gold Wave Refractors"), { printRun: 50 })).toEqual(blue("Gold Wave PTP-26 /50"));
     });
 
-    test("no last name or Dual AU is put back once the levels are gone", () => {
-      expect(numbered(level(long), { playerNames: ["Brendan Smith"] })).toEqual(clean("#PTP-26 /10"));
+    test("the last name or Dual AU comes back once the levels are gone", () => {
+      expect(numbered(level(long), { playerNames: ["Brendan Smith"] })).toEqual(blue("#PTP-26 Smith /10"));
       const signed = { cardNumber: "RC-CBJL", isAutograph: true, playerNames: ["Carson Beck", "Jeremiyah Love"] };
-      expect(numbered(level(long), { ...signed, printRun: 25 })).toEqual(clean("#RC-CBJL /25"));
+      expect(numbered(level(long), { ...signed, printRun: 25 })).toEqual(blue("#RC-CBJL Dual AU /25"));
     });
 
     test("the floor takes the # past 15; over 20 it is pink, never the number without its serial number", () => {
@@ -1112,8 +1120,9 @@ describe("the caption words table (NEO-856)", () => {
   describe("a player's short name", () => {
     // NEO-1056: the levels go before the number, so the drops end on "Black #RVA-27" and no short
     // name is tried. It is tried where the last level and the number don't fit 20.
-    test("the levels go before the number: Black #RVA-27", () => {
-      expect(stickerCaptionResult(pca, pcaWords())).toEqual({ caption: "Black #RVA-27", level: "clean" });
+    test("the levels go before the number, and the short name comes back: Black #RVA-27 PCA", () => {
+      expect(stickerCaptionResult(pca, pcaWords())).toEqual(blue("Black #RVA-27 PCA"));
+      expect(stickerCaptionResult(pca, words())).toEqual({ caption: "Black #RVA-27", level: "clean" });
     });
 
     test("#RVA-27 PCA when the level and number don't fit and the last name is too long", () => {
@@ -1122,12 +1131,10 @@ describe("the caption words table (NEO-856)", () => {
       expect(stickerCaptionResult(one, pcaWords())).toEqual(blue("#RVA-27 PCA"));
     });
 
-    test("every level comes first when it fits", () => {
-      expect(stickerCaptionResult({ ...pca, titleLevels: level("Black") }, pcaWords())).toEqual(
-        stickerCaptionResult({ ...pca, titleLevels: level("Black") }, words()),
-      );
+    test("every level comes first when it fits, then the short name", () => {
       // "Gold" alone: the drops reach "Gold #RVA-27" (NEO-1056, the name goes first), so no fallback runs.
-      expect(stickerCaptionFor({ ...pca, titleLevels: level("Gold") }, pcaWords())).toBe("Gold #RVA-27");
+      expect(stickerCaptionFor({ ...pca, titleLevels: level("Gold") }, pcaWords())).toBe("Gold #RVA-27 PCA");
+      expect(stickerCaptionFor({ ...pca, titleLevels: level("Gold") }, words())).toBe("Gold #RVA-27");
     });
 
     test("a card whose last name fits keeps it: Crow-Armstrong", () => {
@@ -1158,7 +1165,9 @@ describe("the caption words table (NEO-856)", () => {
 
     test("a serial number still comes last", () => {
       const long = { ...pca, printRun: 10, titleLevels: level("Rookie Variation Autographs", "Black Cracked Ice Shimmer") };
-      expect(stickerCaptionResult(long, pcaWords())).toEqual({ caption: "#RVA-27 /10", level: "clean" });
+      // No short name: the year comes back.
+      expect(stickerCaptionResult(long, words())).toEqual({ caption: "2024 RVA-27 /10", level: "clean" });
+      expect(stickerCaptionResult(long, pcaWords())).toEqual(blue("#RVA-27 PCA /10"));
       // With "PR N" the fallbacks run, and the short name goes in ahead of the serial number.
       const pr = { ...long, cardNumber: "RVA-27-BLK", unnumberedPrintRun: 25812 };
       expect(stickerCaptionResult(pr, words())).toEqual(blue("#RVA-27-BLK /10"));
@@ -1185,5 +1194,230 @@ describe("the caption words table (NEO-856)", () => {
   test("captionWordKey: singular, lower case, single spaces", () => {
     expect(captionWordKey("  Diamond   Kings ")).toBe("diamond king");
     expect(captionWordKey("Diamond King")).toBe("diamond king");
+  });
+});
+
+describe("the dropped pieces come back where they fit (NEO-1056)", () => {
+  const level = (...names: string[]) => names.map((name) => ({ name }));
+  const blue = (caption: string) => ({ caption, level: "check" });
+  const clean = (caption: string) => ({ caption, level: "clean" });
+  // A level too long to come back, however it is said.
+  const long = "Members Only Special Edition";
+  const nobody = "Hank Schlegelsteinhausenberg";
+  const words = (over: Partial<CaptionWords> = {}): CaptionWords => ({ ...TABLE, ...over });
+
+  describe("Jason's accepted examples", () => {
+    test("#7 Griffey /25", () => {
+      expect(
+        stickerCaptionResult({
+          cardNumber: "7",
+          playerNames: ["Ken Griffey Jr."],
+          titleLevels: level("Dugout Collection"),
+          printRun: 25,
+        }),
+      ).toEqual(clean("#7 Griffey /25"));
+    });
+
+    test("Red #BL-BI Lee /9", () => {
+      expect(
+        stickerCaptionResult({ cardNumber: "BL-BI", playerNames: ["Brooks Lee"], titleLevels: level("Blackout", "Red"), printRun: 9 }),
+      ).toEqual(blue("Red #BL-BI Lee /9"));
+    });
+
+    test("Black #RVA-27 PCA: the short name when the last name does not fit", () => {
+      const card = {
+        cardNumber: "RVA-27",
+        playerNames: ["Pete Crow-Armstrong"],
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "Chrome",
+        titleLevels: level("Rookie Variation Autographs", "Black"),
+      };
+      expect(stickerCaptionResult(card, words({ playerShortNames: new Map([["Pete Crow-Armstrong", "PCA"]]) }))).toEqual(
+        blue("Black #RVA-27 PCA"),
+      );
+    });
+  });
+
+  describe("most valuable first: the reverse of the drop order", () => {
+    test("a level before the last name", () => {
+      // "PTP-26 Montgomery /5" would fit; the level comes back first and leaves it no room.
+      expect(
+        stickerCaptionFor({ cardNumber: "PTP-26", playerNames: ["Bo Montgomery"], titleLevels: level("Gold Wave Refractors"), printRun: 5 }),
+      ).toBe("Gold Wave #PTP-26 /5");
+    });
+
+    test("the lower level before the one above it", () => {
+      // "Anime #PTP-26 /5" would fit too.
+      expect(stickerCaptionFor({ cardNumber: "PTP-26", titleLevels: level("Anime", "Gold Wave Refractors"), printRun: 5 })).toBe(
+        "Gold Wave #PTP-26 /5",
+      );
+    });
+
+    test("the last name before the set", () => {
+      expect(
+        stickerCaptionFor({ cardNumber: "7", playerNames: ["Ken Griffey Jr."], setName: "Score", titleLevels: level(long), printRun: 25 }),
+      ).toBe("#7 Griffey /25");
+    });
+
+    test("the set before the year, each in its place in reading order", () => {
+      const card = { cardNumber: "7", year: "1996", setName: "Score", titleLevels: level(long), printRun: 25 };
+      // "1996 #7 /25" would fit; "1996 Score #7 /25" is over 15.
+      expect(stickerCaptionFor(card)).toBe("Score #7 /25");
+      expect(stickerCaptionFor({ ...card, setName: undefined })).toBe("1996 #7 /25");
+      expect(stickerCaptionFor({ ...card, setName: "Pros" })).toBe("1996 Pros 7 /25");
+    });
+  });
+
+  describe("each piece comes back up to the limit it was dropped at", () => {
+    test("the set and year to 15, the # going if that is the only way", () => {
+      const set = (setName: string) => stickerCaptionFor({ cardNumber: "7", setName, titleLevels: level(long), printRun: 25 });
+      expect(set("Abcdefgh")).toBe("Abcdefgh #7 /25");
+      expect(set("Abcdefghi")).toBe("Abcdefghi 7 /25");
+      expect(set("Abcdefghij")).toBe("#7 /25");
+      const year = (cardNumber: string) =>
+        stickerCaptionFor({ cardNumber, year: "1996", titleLevels: level(long), printRun: 25 });
+      expect(year("ABCDEF")).toBe("1996 ABCDEF /25");
+      expect(year("ABCDEFG")).toBe("#ABCDEFG /25");
+    });
+
+    test("the last name to 20", () => {
+      const named = (surname: string) =>
+        stickerCaptionFor({ cardNumber: "7", playerNames: [`Hank ${surname}`], titleLevels: level(long), printRun: 25 });
+      expect(named("Abcdefghijklm")).toBe("#7 Abcdefghijklm /25");
+      expect(named("Abcdefghijklmn")).toBe("7 Abcdefghijklmn /25");
+      expect(named("Abcdefghijklmno")).toBe("#7 /25");
+    });
+
+    test("a level to 20 on a card with a number", () => {
+      const lower = (word: string) =>
+        stickerCaptionFor({ cardNumber: "7", playerNames: [nobody], titleLevels: level(`${word} Refractors`), printRun: 25 });
+      expect(lower("Abcdefghijklm")).toBe("Abcdefghijklm #7 /25");
+      expect(lower("Abcdefghijklmn")).toBe("Abcdefghijklmn 7 /25");
+      expect(lower("Abcdefghijklmno")).toBe("#7 /25");
+    });
+
+    test("a level to 15 on a card with no number", () => {
+      const upper = (word: string) =>
+        stickerCaptionFor({ cardNumber: "NNO", titleLevels: level(`${word} Refractors`, "Gold"), printRun: 25 });
+      expect(upper("Abcdef")).toBe("Abcdef Gold /25");
+      expect(upper("Abcdefg")).toBe("Gold /25");
+    });
+  });
+
+  describe("a last name comes back in the first form that fits", () => {
+    const signer = "Carlos Montes De Oca";
+    const short = words({ playerShortNames: new Map([[signer, "CMO"]]) });
+    const card = (over: Partial<ListingCardInputs> = {}): ListingCardInputs => ({
+      cardNumber: "7",
+      playerNames: [signer],
+      titleLevels: level(long),
+      printRun: 25,
+      ...over,
+    });
+
+    test("the last name, by its length", () => {
+      expect(stickerCaptionResult(card(), short)).toEqual(blue("#7 Montes De Oca /25"));
+    });
+
+    test("closed up, before the short name", () => {
+      expect(stickerCaptionResult(card({ printRun: 10000 }), short)).toEqual(blue("7 MontesDeOca /10000"));
+    });
+
+    test("the player's short caption name", () => {
+      expect(stickerCaptionResult(card({ cardNumber: "USC104", printRun: 10000 }), short)).toEqual(blue("#USC104 CMO /10000"));
+    });
+
+    test("Dual AU for two signers, after the names", () => {
+      const two = card({ cardNumber: "CS-12", isAutograph: true, playerNames: ["Ashton Jeanty", "Brock Bowers"] });
+      expect(stickerCaptionResult(two)).toEqual(blue("#CS-12 Dual AU /25"));
+      expect(stickerCaptionFor({ ...two, playerNames: ["Ng", "Li"] })).toBe("#CS-12 Ng & Li /25");
+      expect(stickerCaptionFor({ ...two, isAutograph: undefined })).toBe("#CS-12 /25");
+      expect(stickerCaptionFor({ ...two, playerNames: ["Ashton Jeanty", "Brock Bowers", "Jeremiyah Love"] })).toBe("#CS-12 /25");
+    });
+
+    test("a shorter form is blue even at 15 or fewer", () => {
+      const pca = words({ playerShortNames: new Map([["Pete Crow-Armstrong", "PCA"]]) });
+      expect(stickerCaptionResult(card({ playerNames: ["Pete Crow-Armstrong"], printRun: 250 }), pca)).toEqual(
+        blue("#7 PCA /250"),
+      );
+    });
+
+    test("a card with its own name is never closed up or shortened", () => {
+      expect(stickerCaptionFor(card({ subjectName: "Team Leaders", playerNames: [signer], printRun: 10000 }), short)).toBe(
+        "#7 /10000",
+      );
+    });
+  });
+
+  describe("a level comes back in full or without its droppable words", () => {
+    test("without them, blue even at 15 or fewer", () => {
+      expect(stickerCaptionResult({ cardNumber: "7", playerNames: [nobody], titleLevels: level("Gold Wave Dual Refractors"), printRun: 25 })).toEqual(
+        blue("Gold Wave #7 /25"),
+      );
+    });
+
+    test("never when that leaves it empty", () => {
+      expect(
+        stickerCaptionFor({ cardNumber: "PTP-26", playerNames: [nobody], titleLevels: level("Dual Refractors Dual Refractors"), printRun: 25 }),
+      ).toBe("#PTP-26 /25");
+    });
+
+    test("the table's abbreviation stands for it", () => {
+      const table = words({ abbreviations: [{ key: captionWordKey("Diamond Kings"), short: "DK" }] });
+      expect(
+        stickerCaptionResult(
+          { cardNumber: "BL-BI", playerNames: ["Brooks Lee"], titleLevels: level("Diamond Kings", "Rainbow Shimmer"), printRun: 9 },
+          table,
+        ),
+      ).toEqual(blue("DK #BL-BI Lee /9"));
+    });
+  });
+
+  test("an unnumbered print run stays with the serial number", () => {
+    expect(
+      stickerCaptionResult({
+        cardNumber: "7",
+        playerNames: ["Ken Griffey Jr."],
+        titleLevels: level("Dugout Collection"),
+        unnumberedPrintRun: 25812,
+      }),
+    ).toEqual(blue("#7 Griffey PR 25812"));
+  });
+
+  test("a fallback caption is not refilled, even where the year would fit", () => {
+    // "1996 DC5 Thomas" is 15.
+    expect(
+      stickerCaptionFor({ cardNumber: "DC5", playerNames: ["Frank Thomas"], year: "1996", setName: "Score", titleLevels: level("Dugout Collection") }),
+    ).toBe("#DC5 Thomas");
+  });
+
+  test("no piece comes back past its limit", () => {
+    const surnames = ["Ng", "Griffey", "Crow-Armstrong", "Abcdefghijklmnop"];
+    const levels = [[], ["Gold"], ["Blackout", "Red"], ["Dugout Collection"], ["Gold Wave Dual Refractors"], [long]];
+    // Numbered cards only: with no number the set can be one of the 2 pieces the drops keep, up to 20.
+    const numbers = ["7", "BL-BI", "USC104b", "CS-AJ-BB", "BCPA-CMD-BLK"];
+    let over15 = 0;
+    for (const surname of surnames) {
+      for (const names of levels) {
+        for (const cardNumber of numbers) {
+          for (const printRun of [undefined, 9, 10000]) {
+            const caption = stickerCaptionFor({
+              cardNumber,
+              playerNames: [`Hank ${surname}`],
+              year: "1996",
+              setName: "Score",
+              titleLevels: level(...names),
+              printRun,
+            });
+            expect(caption.length, caption).toBeLessThanOrEqual(STICKER_CAPTION_MAX);
+            // The year and set are only ever in a caption of 15 or fewer.
+            if (/1996|Score/.test(caption)) expect(caption.length, caption).toBeLessThanOrEqual(STICKER_CAPTION_FIT);
+            if (caption.length > STICKER_CAPTION_FIT) over15 += 1;
+          }
+        }
+      }
+    }
+    expect(over15).toBeGreaterThan(0);
   });
 });
