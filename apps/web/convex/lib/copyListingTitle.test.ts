@@ -62,9 +62,8 @@ describe("copyListingTitle", () => {
     expect(title({ listingLabel: "abc" }, { title: stored })).toBe("2021 Topps /50 Baseball abc");
     expect(title({ serialNumber: "12/50" }, { title: stored })).toBe("2021 Topps 12/50 Baseball");
   });
-  test("only a whole word that says NNO goes, in any case", () => {
-    expect(title({ listingLabel: "abc" }, { title: "2021 nno NNOX #1 /50" })).toBe("2021 NNOX #1 /50 abc");
-    expect(title({ listingLabel: "abc" }, { title: "2021 #Nno. Canno #1 /50" })).toBe("2021 Canno #1 /50 abc");
+  test("only the whole word in that case goes", () => {
+    expect(title({ listingLabel: "abc" }, { title: "2021 nno NNOX #1 /50" })).toBe("2021 nno NNOX #1 /50 abc");
   });
   test("the label is never altered, even if it says NNO", () => {
     expect(title({ listingLabel: "NNO #NNO" }, { title: "2021 Topps #NNO /50" })).toBe("2021 Topps /50 NNO #NNO");

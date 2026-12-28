@@ -2,21 +2,29 @@
  * NEO-1075 — `backfillNoNumberTitles`: titles saved while a card with no number
  * still said "NNO". Pinned: the dry run writes nothing; each kind; a live card
  * is written only from an approved row that still matches; an unarmed call is
- * refused; a second run finds nothing; only a changed title is queued.
+ * refused; a second run finds nothing; only a changed title is queued. Live is
+ * any link filed under the card, and a distinct copy's own link wherever it is
+ * filed. A cut flag an operator cleared stays cleared.
  */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { insertTestCard } from "../lib/testing/card-row";
-import { assessListingTitle, preNeo1075Inputs, type ListingCardInputs } from "./features/generateListing";
-import { titleCutFields, type TitleCutFields } from "./features/listingInputs";
+import {
+  assessListingTitle,
+  preNeo1075Inputs,
+  preNeo693Inputs,
+  type ListingCardInputs,
+} from "./features/generateListing";
+import { NO_TITLE_CUT, titleCutFields, type TitleCutFields } from "./features/listingInputs";
 import { copyListingTitle } from "./lib/copyListingTitle";
 import { listingInputsForStoredCard } from "./storedCardTitle";
 import { teamRowFields } from "./lib/teamRow";
 import { saysNoNumber } from "../lib/cards/card-number";
-import { CONFIRM_TOKEN, ENV_FLAG, MAX_APPROVED_ROWS } from "./backfillNoNumberTitles";
+import { CONFIRM_TOKEN, ENV_FLAG, LINKS_PER_CARD, MAX_APPROVED_ROWS } from "./backfillNoNumberTitles";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -26,6 +34,17 @@ const modules = (import.meta as unknown as {
 vi.mock("./lib/convexIdCodec", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/convexIdCodec")>();
   return { ...actual, tableNumberOf: (id: string) => (/^\d+[A-Za-z]+$/.test(id) ? 1 : null) };
+});
+
+/** Set to a card's id, planning that card throws: a page or a chunk that fails part way. */
+const failOn = vi.hoisted(() => ({ cardId: null as string | null }));
+vi.mock("./storedCardTitle", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./storedCardTitle")>();
+  const listingInputsForStoredCard: typeof actual.listingInputsForStoredCard = (ctx, card, ...rest) => {
+    if (card._id === failOn.cardId) throw new Error("boom: too many documents read");
+    return actual.listingInputsForStoredCard(ctx, card, ...rest);
+  };
+  return { ...actual, listingInputsForStoredCard };
 });
 
 type T = ReturnType<typeof convexTest>;
@@ -42,6 +61,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  failOn.cardId = null;
 });
 
 const says = (title: string) => title.split(" ").some(saysNoNumber);
@@ -50,7 +70,7 @@ const longName = (n: number) => "Aaron " + "J".padEnd(n, "u");
 /** The shortest name length whose two builds (before NEO-1075, and today) satisfy `wanted`. */
 function nameLengthWhere(
   inputs: ListingCardInputs,
-  wanted: (old: Built, now: Built) => boolean,
+  wanted: (old: Built, now: Built, named: ListingCardInputs) => boolean,
 ): number {
   for (let n = 1; n < 90; n += 1) {
     const name = longName(n);
@@ -62,6 +82,7 @@ function nameLengthWhere(
       wanted(
         { title: before.title, cut: titleCutFields(old, before, before.title) },
         { title: after.title, cut: titleCutFields(named, after, after.title) },
+        named,
       )
     ) {
       return n;
@@ -85,6 +106,49 @@ const addOnLeavesNoRoom = (old: Built, now: Built) => {
   return says(old.title) && withFox(now.title).length > 80 && withFox(removed).length <= 80;
 };
 
+type Titled = "old" | "now" | { typed: string };
+type Base = { sport: Id<"selectorOptions">; leaf: Id<"selectorOptions">; teamId: Id<"teams"> };
+
+/** A card titled as it was before NEO-1075 (`old`), today (`now`) or by hand. */
+async function makeCard(
+  ctx: MutationCtx,
+  base: Base,
+  sortOrder: number,
+  name: string,
+  title: Titled,
+  extra: Partial<Card> = {},
+) {
+  const playerId = await ctx.db.insert("players", {
+    name,
+    nameNormalized: name.toLowerCase(),
+    sportId: base.sport,
+    lastUpdated: 1,
+  });
+  const id = await insertTestCard(ctx, {
+    selectorOptionId: base.leaf,
+    sportId: base.sport,
+    cardNumber: "NNO",
+    cardName: name,
+    playerIds: [playerId],
+    teamOnCardIds: [base.teamId],
+    platformData: {},
+    sortOrder,
+    lastUpdated: 111,
+    listingDescription: "A description naming NNO",
+    stickerCaption: "A caption",
+    ...extra,
+  });
+  if (typeof title === "object") {
+    await ctx.db.patch(id, { listingTitle: title.typed });
+    return { id, playerId };
+  }
+  const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(id))!);
+  const used = title === "old" ? preNeo1075Inputs(inputs) : inputs;
+  const built = assessListingTitle(used);
+  await ctx.db.patch(id, { listingTitle: built.title, ...titleCutFields(used, built, built.title) });
+  return { id, playerId };
+}
+
 async function setup() {
   const t = convexTest(schema, modules);
   const fx = await t.run(async (ctx) => {
@@ -107,40 +171,10 @@ async function setup() {
       sportId: sport,
       lastUpdated: 1,
     });
+    const base = { sport, leaf, teamId };
     let n = 0;
-    /** A card titled as it was before NEO-1075 (`old`), today (`now`) or by hand. */
-    const card = async (nameLength: number, title: "old" | "now" | { typed: string }, extra: Partial<Card> = {}) => {
-      const name = longName(nameLength);
-      const playerId = await ctx.db.insert("players", {
-        name,
-        nameNormalized: name.toLowerCase(),
-        sportId: sport,
-        lastUpdated: 1,
-      });
-      const id = await insertTestCard(ctx, {
-        selectorOptionId: leaf,
-        sportId: sport,
-        cardNumber: "NNO",
-        cardName: name,
-        playerIds: [playerId],
-        teamOnCardIds: [teamId],
-        platformData: {},
-        sortOrder: ++n,
-        lastUpdated: 111,
-        listingDescription: "A description naming NNO",
-        stickerCaption: "A caption",
-        ...extra,
-      });
-      if (typeof title === "object") {
-        await ctx.db.patch(id, { listingTitle: title.typed });
-        return { id, playerId };
-      }
-      const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(id))!);
-      const used = title === "old" ? preNeo1075Inputs(inputs) : inputs;
-      const built = assessListingTitle(used);
-      await ctx.db.patch(id, { listingTitle: built.title, ...titleCutFields(used, built, built.title) });
-      return { id, playerId };
-    };
+    const card = (nameLength: number, title: Titled, extra: Partial<Card> = {}) =>
+      makeCard(ctx, base, ++n, longName(nameLength), title, extra);
     // One card's inputs, to find the name lengths the two tuned cases need.
     const probe = await card(5, "old");
     const template = (await listingInputsForStoredCard(ctx, (await ctx.db.get(probe.id))!)).inputs;
@@ -191,7 +225,7 @@ async function setup() {
       status: "live",
       lastUpdated: 1,
     });
-    return { ids, link, addOnCopy };
+    return { ids, link, addOnCopy, base: { sport, leaf, teamId }, set, homeId, template };
   });
   return { t, fx };
 }
@@ -206,6 +240,60 @@ const scheduled = (t: T) =>
     })),
   );
 const dry = (t: T) => t.action(internal.backfillNoNumberTitles.run, {});
+type Fx = Awaited<ReturnType<typeof setup>>["fx"];
+const addCard = (t: T, fx: Fx, name: string, title: Titled, extra: Partial<Card> = {}) =>
+  t.run(async (ctx) => (await makeCard(ctx, fx.base, 100, name, title, extra)).id);
+const addCopy = (t: T, fx: Fx, cardId: Id<"cardChecklist">, more: Partial<Doc<"collectionCopies">> = {}) =>
+  t.run((ctx) =>
+    ctx.db.insert("collectionCopies", {
+      ownerId: OWNER,
+      cardId,
+      variantId: fx.base.leaf,
+      setId: fx.set,
+      homeId: fx.homeId,
+      quantity: 1,
+      condition: "Near Mint",
+      lastUpdated: 1,
+      ...more,
+    }),
+  );
+const addEbayLink = (
+  t: T,
+  cardId: Id<"cardChecklist">,
+  sku: string,
+  status: "draft" | "live" | "ended" = "live",
+) =>
+  t.run((ctx) =>
+    ctx.db.insert("marketplaceListingLinks", {
+      ownerId: OWNER,
+      platform: "ebay",
+      cardId,
+      conditionCode: "NM",
+      sku,
+      status,
+      lastUpdated: 1,
+    }),
+  );
+const liveRow = async (t: T, cardId: Id<"cardChecklist">) =>
+  (await dry(t)).rows.find((r) => r.cardId === cardId)?.live;
+const applyArmed = (t: T, rows: Array<{ cardId: Id<"cardChecklist">; before: string; after: string }>) =>
+  t.action(internal.backfillNoNumberTitles.applyApproved, { ...ARMED, rows });
+const runArmed = (t: T) => t.action(internal.backfillNoNumberTitles.run, ARMED);
+/** The stored cut facts of a generated title that had a team cut. */
+const cutReason = (title: string) => ({
+  title,
+  cut: { team: true, number: false },
+  releasedBy: { team: true, number: false, both: true },
+});
+/** `count` typed titles that say NNO, each with the row a dry run would approve. */
+async function typedCards(t: T, fx: Fx, count: number) {
+  const rows: Array<{ cardId: Id<"cardChecklist">; before: string; after: string }> = [];
+  for (let i = 0; i < count; i += 1) {
+    const before = `Typed ${i} #NNO`;
+    rows.push({ cardId: await addCard(t, fx, `Typed Player${i}`, { typed: before }), before, after: `Typed ${i}` });
+  }
+  return rows;
+}
 
 describe("backfillNoNumberTitles", () => {
   test("the dry run writes nothing and reports each kind with no owner ids", async () => {
@@ -219,6 +307,8 @@ describe("backfillNoNumberTitles", () => {
     expect(result.counts).toEqual({
       scanned: 9,
       rebuilt: 2,
+      rebuiltOlderRule: 0,
+      rebuiltNoWord: 0,
       wordRemoved: 2,
       wordRemovedForCopyTitle: 1,
       flagOnly: 1,
@@ -228,6 +318,7 @@ describe("backfillNoNumberTitles", () => {
       skippedLive: 0,
       skippedBlank: 1,
       skippedTooManyCopies: 0,
+      skippedNumbered: 1,
     });
     const rows = new Map(result.rows.map((r) => [r.cardId, r]));
     expect([...rows.keys()].sort()).toEqual(
@@ -405,5 +496,295 @@ describe("backfillNoNumberTitles", () => {
     vi.stubEnv(ENV_FLAG, "1");
     const rows = Array.from({ length: MAX_APPROVED_ROWS + 1 }, () => ({ cardId: fx.ids.idle, before: "a", after: "b" }));
     await expect(t.action(internal.backfillNoNumberTitles.applyApproved, { ...ARMED, rows })).rejects.toThrow(/at most 100/);
+  });
+
+  test.each(["before", "after"] as const)("an approved row with only `%s` wrong writes and queues nothing", async (side) => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const row = (await dry(t)).rows.find((r) => r.cardId === fx.ids.idle)!;
+    const asked = { cardId: row.cardId, before: row.before, after: row.after, [side]: `${row[side]} x` };
+    const before = await allCards(t);
+
+    const result = await applyArmed(t, [asked]);
+
+    expect(result).toMatchObject({ armed: true, matched: 0, written: 0, queued: 0, alreadyDone: 0 });
+    expect(result.changedSince).toEqual([{ cardId: row.cardId, title: row.before, after: row.after }]);
+    expect(await allCards(t)).toEqual(before);
+    expect(await scheduled(t)).toEqual([]);
+  });
+
+  test("a typed title without NNO keeps its cut flags, though the number would have changed them", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    await t.run((ctx) => ctx.db.patch(fx.ids.flag, { listingTitle: "My own words" }));
+    const was = await get(t, fx.ids.flag);
+    expect(was.listingTitleTruncated).toBe(true);
+
+    await runArmed(t);
+
+    expect(await get(t, fx.ids.flag)).toEqual(was);
+  });
+
+  test("cut flags that are stale for another reason are left alone", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    await t.run((ctx) => ctx.db.patch(fx.ids.current, { listingTitleTruncated: true }));
+    const was = await get(t, fx.ids.current);
+
+    const result = await runArmed(t);
+
+    expect(result.counts.flagOnly).toBe(1);
+    expect(await get(t, fx.ids.current)).toEqual(was);
+  });
+
+  test("taking the word out moves the stored reason's title only when the reason described that title", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const own = await addCard(t, fx, "Reason Mine", { typed: "Mine #NNO" });
+    const other = await addCard(t, fx, "Reason Other", { typed: "Other #NNO" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(own, { listingTitleTruncated: true, listingTitleCutReason: cutReason("Mine #NNO") });
+      await ctx.db.patch(other, { listingTitleTruncated: true, listingTitleCutReason: cutReason("Some older title") });
+    });
+
+    await runArmed(t);
+
+    expect((await get(t, own)).listingTitleCutReason).toEqual(cutReason("Mine"));
+    expect(await get(t, other)).toMatchObject({
+      listingTitle: "Other",
+      listingTitleCutReason: cutReason("Some older title"),
+    });
+  });
+
+  test("a card with more copies than are read is skipped and counted", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    for (let i = 0; i < 100; i += 1) await addCopy(t, fx, fx.ids.idle);
+    const was = await get(t, fx.ids.idle);
+
+    const result = await runArmed(t);
+
+    expect(result.counts.skippedTooManyCopies).toBe(1);
+    expect(await get(t, fx.ids.idle)).toEqual(was);
+  });
+
+  test("a second page that fails reports the first page and the cursor to resume from", async () => {
+    const { t, fx } = await setup();
+    // The fifth card in creation order, so in the second page of four.
+    failOn.cardId = fx.ids.addOn;
+
+    const first = await t.action(internal.backfillNoNumberTitles.run, { numItems: 4 });
+
+    expect(first).toMatchObject({ pages: 1, isDone: false });
+    expect(first.message).toMatch(/^Stopped on an error: .*boom/);
+    expect(first.counts.scanned).toBe(4);
+    expect(first.continueCursor).toBeDefined();
+    failOn.cardId = null;
+    const rest = await t.action(internal.backfillNoNumberTitles.run, { numItems: 4, cursor: first.continueCursor });
+    expect(first.counts.scanned + rest.counts.scanned).toBe(9);
+  });
+
+  test("rows past one transaction sum across the transactions", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const rows = await typedCards(t, fx, 28);
+    await t.run((ctx) => ctx.db.patch(rows[26].cardId, { listingTitle: rows[26].after }));
+    await t.run((ctx) => ctx.db.patch(rows[27].cardId, { listingTitle: "Retyped since" }));
+
+    const result = await applyArmed(t, rows);
+
+    expect(result).toMatchObject({ received: 28, matched: 26, written: 26, queued: 26, alreadyDone: 1 });
+    expect(result.changedSince).toEqual([{ cardId: rows[27].cardId, title: "Retyped since", after: null }]);
+    expect(await scheduled(t)).toHaveLength(26);
+  });
+
+  test("a later transaction that fails returns what was written and says where it stopped", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const rows = await typedCards(t, fx, 28);
+    failOn.cardId = rows[26].cardId;
+
+    const result = await applyArmed(t, rows);
+
+    expect(result).toMatchObject({ armed: true, received: 28, matched: 25, written: 25, queued: 25 });
+    expect(result.message).toMatch(/^Stopped on an error after the first 25 of 28 rows: .*boom/);
+    expect((await get(t, rows[24].cardId)).listingTitle).toBe(rows[24].after);
+    expect((await get(t, rows[25].cardId)).listingTitle).toBe(rows[25].before);
+
+    failOn.cardId = null;
+    expect(await applyArmed(t, rows)).toMatchObject({ written: 3, alreadyDone: 25 });
+
+    // Nothing written yet: the call fails outright.
+    failOn.cardId = fx.ids.idle;
+    await expect(applyArmed(t, [{ cardId: fx.ids.idle, before: "a", after: "b" }])).rejects.toThrow(/boom/);
+  });
+
+  test("an approved row for a deleted card is listed and nothing is written", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const [row] = await typedCards(t, fx, 1);
+    await t.run((ctx) => ctx.db.delete(row.cardId));
+
+    const result = await applyArmed(t, [row]);
+
+    expect(result).toMatchObject({ matched: 0, written: 0, alreadyDone: 0 });
+    expect(result.changedSince).toEqual([{ cardId: row.cardId, title: null, after: null }]);
+    expect(await scheduled(t)).toEqual([]);
+  });
+
+  test("a listing nobody holds a copy for is live all the same", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const [onEbay, onMyslabs, fullRead] = await typedCards(t, fx, 3);
+    await addEbayLink(t, onEbay.cardId, "nb2-orphan");
+    await t.run((ctx) =>
+      ctx.db.insert("myslabsListingLinks", {
+        ownerId: "someone_else",
+        cardId: onMyslabs.cardId,
+        listingKey: "k",
+        target: { kind: "raw", condition: "B" },
+        sku: "slab-orphan",
+        status: "live",
+        lastUpdated: 1,
+      }),
+    );
+    // A read that comes back full cannot say there is no live one past it.
+    for (let i = 0; i < LINKS_PER_CARD; i += 1) await addEbayLink(t, fullRead.cardId, `nb2-ended-${i}`, "ended");
+
+    const result = await runArmed(t);
+
+    const live = new Map(result.rows.map((r) => [r.cardId, r.live]));
+    expect(live.get(onEbay.cardId)).toEqual(["ebay"]);
+    expect(live.get(onMyslabs.cardId)).toEqual(["myslabs"]);
+    expect(live.get(fullRead.cardId)).toEqual(["ebay"]);
+    for (const row of [onEbay, onMyslabs, fullRead]) {
+      expect((await get(t, row.cardId)).listingTitle).toBe(row.before);
+    }
+  });
+
+  test("a moved copy's own listing, still filed under the old card, makes its new card live", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const [row] = await typedCards(t, fx, 1);
+    const copyId = await addCopy(t, fx, row.cardId, { serialNumber: "7/9" });
+    const sku = `NB3-${copyId}-VG`;
+    const link = await addEbayLink(t, fx.ids.current, sku, "ended");
+    expect(await liveRow(t, row.cardId)).toEqual([]);
+    await t.run((ctx) => ctx.db.patch(link, { status: "live" }));
+
+    expect(await liveRow(t, row.cardId)).toEqual(["ebay"]);
+    await runArmed(t);
+
+    expect((await get(t, row.cardId)).listingTitle).toBe(row.before);
+  });
+
+  test("a cut flag an operator cleared stays cleared through a rebuild", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const length = nameLengthWhere(
+      fx.template,
+      (old, now) =>
+        says(old.title) &&
+        old.cut.listingTitleTruncated === true &&
+        now.cut.listingTitleTruncated === true,
+    );
+    const flagged = await addCard(t, fx, longName(length), "old");
+    const cleared = await addCard(t, fx, longName(length), "old");
+    await t.run((ctx) => ctx.db.patch(cleared, NO_TITLE_CUT));
+
+    await runArmed(t);
+
+    expect((await get(t, flagged)).listingTitleTruncated).toBe(true);
+    const after = await get(t, cleared);
+    expect(says(after.listingTitle)).toBe(false);
+    expect(after.listingTitle).toBe((await get(t, flagged)).listingTitle);
+    expect(after.listingTitleTruncated).toBeUndefined();
+    expect(after.listingTitleCutReason).toBeUndefined();
+  });
+
+  test("a rebuild that would drop a copy's serial number only takes the word out", async () => {
+    const { t, fx } = await setup();
+    const saysSerial = (title: string) =>
+      copyListingTitle({
+        title,
+        sport: "Baseball",
+        copy: { serialNumber: "12/50" },
+        hasOtherListing: true,
+        max: 80,
+      })
+        .split(" ")
+        .includes("12/50");
+    const length = nameLengthWhere(fx.template, (old, now) => {
+      const removed = old.title.split(" ").filter((w) => !saysNoNumber(w)).join(" ");
+      return says(old.title) && saysSerial(removed) && !saysSerial(now.title);
+    });
+    const id = await addCard(t, fx, longName(length), "old");
+    await addCopy(t, fx, id, { serialNumber: "12/50" });
+    // Alone, the copy says no serial: a plain rebuild.
+    expect((await dry(t)).counts).toMatchObject({ rebuilt: 3, wordRemovedForCopyTitle: 1 });
+
+    await addCopy(t, fx, id);
+    const result = await dry(t);
+
+    expect(result.counts).toMatchObject({ rebuilt: 2, wordRemovedForCopyTitle: 2 });
+    const row = result.rows.find((r) => r.cardId === id)!;
+    expect(row).toMatchObject({ kind: "wordRemoved", forCopyTitle: true });
+    expect(row.after).toBe(row.before.replace(" #NNO", ""));
+    expect(row.copies![0].after).toContain("12/50");
+  });
+
+  /** A card with a TC chip, and its title and cut facts as written before the chips were read. */
+  async function withOlderTitle(t: T, id: Id<"cardChecklist">) {
+    return t.run(async (ctx) => {
+      const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(id))!);
+      const older = preNeo693Inputs(preNeo1075Inputs(inputs));
+      const built = assessListingTitle(older);
+      await ctx.db.patch(id, { listingTitle: built.title, ...titleCutFields(older, built, built.title) });
+      return { title: built.title, inputs };
+    });
+  }
+
+  test("a title from an older rule is rebuilt, counted apart and listed", async () => {
+    const { t, fx } = await setup();
+    // Plain rebuilds past the sample limit come first: the older-rule card is listed all the same.
+    for (let i = 0; i < 12; i += 1) await addCard(t, fx, `Plain Player${i}`, "old");
+    const id = await addCard(t, fx, "Aaron Judge", "now", { attributes: ["TC"] });
+    const older = await withOlderTitle(t, id);
+    expect(says(older.title)).toBe(true);
+    expect(older.title).not.toBe(assessListingTitle(preNeo1075Inputs(older.inputs)).title);
+
+    const result = await dry(t);
+
+    expect(result.counts).toMatchObject({ rebuilt: 14, rebuiltOlderRule: 1, rebuiltNoWord: 0 });
+    expect(result.rows.find((r) => r.cardId === id)).toMatchObject({ kind: "rebuiltOlderRule", before: older.title });
+  });
+
+  test("a title that never said NNO is rebuilt, counted apart and listed", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const probe = await addCard(t, fx, "Aaron Judge", "now", { attributes: ["TC"] });
+    const { inputs } = await withOlderTitle(t, probe);
+    await t.run((ctx) => ctx.db.delete(probe));
+    const length = nameLengthWhere(inputs, (old, now, named) => {
+      const older = preNeo693Inputs(preNeo1075Inputs(named));
+      const built = assessListingTitle(older);
+      return (
+        !says(built.title) &&
+        built.title !== now.title &&
+        titleCutFields(older, built, built.title).listingTitleTruncated === true &&
+        old.cut.listingTitleCutReason?.cut.number === true &&
+        now.cut.listingTitleCutReason?.cut.number !== true
+      );
+    });
+    const id = await addCard(t, fx, longName(length), "now", { attributes: ["TC"] });
+    const older = await withOlderTitle(t, id);
+
+    const result = await runArmed(t);
+
+    expect(result.counts).toMatchObject({ rebuiltOlderRule: 0, rebuiltNoWord: 1 });
+    const row = result.rows.find((r) => r.cardId === id)!;
+    expect(row).toMatchObject({ kind: "rebuiltNoWord", before: older.title });
+    expect((await get(t, id)).listingTitle).toBe(row.after);
+    expect(row.after).not.toBe(row.before);
   });
 });

@@ -3,25 +3,42 @@
 ## What it does
 
 A listing title no longer says "NNO" for a card with no number. This backfill
-repairs the titles saved before that. It looks only at cards with no number
+repairs the titles saved before that. It changes only cards with no number
 (blank or "NNO") whose stored title says NNO, or whose stored "cut short" facts
 were made by counting "#NNO" as a piece that did not fit.
 
 | Kind | Card | What is written |
 |---|---|---|
-| `rebuilt` | the title is the builder's own | today's title and its cut facts |
+| `rebuilt` | the title is what the builder wrote just before this change | today's title and its cut facts |
+| `rebuiltOlderRule` | the title is the builder's own under an earlier rule | today's title (the later rules come with it) and its cut facts |
+| `rebuiltNoWord` | the builder's own title that never said NNO, with cut facts that counted the number | today's title and its cut facts |
 | `wordRemoved` | any other title that says NNO (typed, or an id no longer resolves) | the same title without the NNO words |
-| `wordRemoved` + `forCopyTitle` | a copy lists under its own title with a Title add-on, and only the word-removed title keeps it within eBay's 80 | the same title without the NNO words |
+| `wordRemoved` + `forCopyTitle` | a copy lists under its own title, and with the rebuilt title it would go over eBay's 80 with its Title add-on or lose its serial number | the same title without the NNO words |
 | `flagOnly` | the title is already today's | the cut facts only; nothing is queued |
 
 `forCopyTitle` cards are counted as `wordRemovedForCopyTitle`, not in
-`wordRemoved`. A result that would be blank is skipped (`skippedBlank`), and so
-is a card with more than 100 copies (`skippedTooManyCopies`). Number,
-description, caption and `lastUpdated` are never written.
+`wordRemoved`. A rebuild never brings back a "cut short" flag an operator had
+cleared.
+
+Skipped and counted, never written:
+
+- `skippedBlank`: the result would be blank.
+- `skippedTooManyCopies`: the card has more than 100 copies.
+- `skippedNumbered`: the card has a number now but its title still says NNO.
+
+Number, description, caption and `lastUpdated` are never written.
 
 A changed title is queued for eBay for the owners who list the card, like any
-other retitle. MySlabs has no retitle queue: a live slab takes the new title
-when its set is next synced in full (a Sync press).
+other retitle. MySlabs has no retitle queue: a live slab takes the new title on
+the next MySlabs run that reaches its variant, whatever queued it, not only a
+Sync press.
+
+## Before you start
+
+- Run the dry run right after the merge.
+- Until the live rows are approved, hold tag edits and set-name edits on sets
+  that have live NNO cards. Those edits rebuild generated titles with today's
+  rule, so a live listing would change with no approved row.
 
 ## Arming
 
@@ -36,14 +53,15 @@ Internal functions: **no `--identity`**. Run from `apps/web`.
 A deploy key picks the deployment the CLI talks to and overrides `--prod`.
 
     unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT_TOKEN
-    grep -nE '^CONVEX_(DEPLOY_KEY|DEPLOYMENT_TOKEN)=' .env.local   # prints nothing when clear
+    grep -cE '^CONVEX_(DEPLOY_KEY|DEPLOYMENT_TOKEN)=' .env.local   # prints 0 when clear
 
-**Keep the reports private.** They carry owners' Title add-on words. Write them
-outside the checkout and paste only the counts anywhere others read.
+**Keep the reports private.** They carry owners' Title add-on words and serial
+numbers. Write them outside the checkout, paste only the counts anywhere others
+read, and delete them when you are done (step 6).
 
 ## 1. Dry run
 
-    mkdir -p ~/neo1075
+    mkdir -m 700 ~/neo1075
     npx convex run --prod backfillNoNumberTitles:run '{}' > ~/neo1075/dry-1.json
     # while the file says "isDone": false, pass its continueCursor on
     npx convex run --prod backfillNoNumberTitles:run '{"cursor":"<continueCursor>"}' > ~/neo1075/dry-2.json
@@ -60,13 +78,17 @@ Read it:
     jq -s '[.[].rows[] | select(.live | length > 0)]' ~/neo1075/dry-*.json
     # every card that only has the word removed
     jq -s '[.[].rows[] | select(.kind == "wordRemoved")]' ~/neo1075/dry-*.json
+    # every rebuild that changes more than the number
+    jq -s '[.[].rows[] | select(.kind == "rebuiltOlderRule" or .kind == "rebuiltNoWord")]' ~/neo1075/dry-*.json
 
-- `rows` holds every live card, every `wordRemoved` card, and up to 10 others
-  a call as samples.
+- `rows` holds every live card, every `wordRemoved`, `rebuiltOlderRule` and
+  `rebuiltNoWord` card, and up to 10 others a call as samples.
 - `before` / `after` are the card's title. `copies` shows the title of each
   copy that lists on its own, before and after.
 - `live` names the platforms with a listing up (a draft or a posting one
-  included), read for the owners who hold a copy of the card.
+  included): any link filed under the card, whether or not anyone holds a copy,
+  and a distinct copy's own eBay link, which stays filed under the old card for
+  a while after Change version.
 
 ## 2. Arm
 
@@ -92,6 +114,10 @@ Each card is planned again and written only when it still comes to the same
 card has now and what it would get now: look at them and approve again.
 `alreadyDone` counts rows a previous call wrote.
 
+If a call errors, send the same rows again, fewer at a time (make the `100` in
+the `jq` smaller). A call that failed part way reports the totals for the rows
+it got through; sending those again counts them as `alreadyDone`.
+
 ## 4. Apply everything that is not live
 
     npx convex run --prod backfillNoNumberTitles:run '{"confirm":"BACKFILL"}'
@@ -100,14 +126,23 @@ card has now and what it would get now: look at them and approve again.
 
 It writes only cards with no listing up and counts the others in `skippedLive`.
 
+**This pass can publish a new listing.** A card eBay was holding back only
+because its title was over 80 characters has no listing up, so it is not live.
+If the new title fits, the retitle queues it and the next drain publishes it.
+
 ## 5. Disarm and verify
 
     npx convex env remove --prod ALLOW_NO_NUMBER_TITLES_BACKFILL
     npx convex env get --prod ALLOW_NO_NUMBER_TITLES_BACKFILL
     npx convex run --prod backfillNoNumberTitles:run '{}'
 
-The dry run reports 0 `rebuilt`, `wordRemoved`, `wordRemovedForCopyTitle` and
-`flagOnly`, apart from live cards that were not approved. `skippedBlank` and
-`skippedTooManyCopies` stay until those cards are fixed by hand.
+The dry run reports 0 `rebuilt`, `rebuiltOlderRule`, `rebuiltNoWord`,
+`wordRemoved`, `wordRemovedForCopyTitle` and `flagOnly`, apart from live cards
+that were not approved. `skippedBlank`, `skippedTooManyCopies` and
+`skippedNumbered` stay until those cards are fixed by hand.
 
 Idempotent: a repaired card no longer matches.
+
+## 6. Delete the reports
+
+    rm -rf ~/neo1075
