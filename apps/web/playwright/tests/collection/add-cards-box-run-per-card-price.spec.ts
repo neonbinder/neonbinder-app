@@ -106,6 +106,8 @@ const TEN_FITS_TILE_PX = 164;
  * this goes past any device to prove the container query itself.
  */
 const NARROW = 220;
+/** NEO-1073: a window shorter than the drawer's content, and over the 480px below which its foot is not held. */
+const SHORT = 520;
 
 test(
   "Add cards into a box: a card saves at its own price or the run's Min price with no common price set, one with neither is refused until it is, and the done run prints their price stickers",
@@ -305,6 +307,18 @@ test(
       const drawerSave = mcfaddenDrawer.getByRole("button", { name: "Save this card", exact: true });
       await expect(drawerPrice).toHaveValue("");
       await ready(drawerSave);
+      // NEO-1073: Count, Price and Save are held at the drawer's foot: on screen as it opens, no scroll.
+      const drawerFoot = [mcfaddenDrawer.getByRole("textbox", { name: "Count", exact: true }), drawerPrice, drawerSave];
+      for (const pinned of drawerFoot) await expect(pinned).toBeInViewport({ ratio: 1 });
+      {
+        // One scan fits both projects' windows; in one too short for it (SHORT), the drawer
+        // is still scrolled to its top and the three are still on screen.
+        const viewport = page.viewportSize()!;
+        await page.setViewportSize({ width: viewport.width, height: SHORT });
+        await expect(mcfaddenDrawer.getByText("Read: #160 · Darren McFadden", { exact: true })).toBeInViewport({ ratio: 1 });
+        for (const pinned of drawerFoot) await expect(pinned).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize(viewport);
+      }
       // The drawer is wide: all four, $10 included, on both projects.
       for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(mcfaddenDrawer, label, "#160 Darren McFadden")).toBeVisible();
       await expectAccessible(page, { within: mcfaddenDrawer, label: "Add cards into a box, the review drawer's quick prices" });

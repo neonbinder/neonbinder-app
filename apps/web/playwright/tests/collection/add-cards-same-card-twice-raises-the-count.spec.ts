@@ -10,19 +10,22 @@
 //   1. Bell is scanned and saved, then scanned again: no question, "Had 1 →" at
 //      2 with focus, Enter. The same Saved tile goes from +1 to +2, and his card
 //      drawer holds ONE line of 2.
-//   2. Bowe is scanned twice before either is saved: one tile at 2.
-//      "Different Cards" makes two tiles of 1, focus on a Count.
+//   2. Bowe is scanned twice before either is saved, with McFadden scanned in
+//      between: one tile at 2. "Different Cards" makes two tiles of 1, side by side
+//      ahead of McFadden and marked "Card 1 of 2" and "Card 2 of 2", focus on a Count.
 //   3. Both set aside (d) and brought back: one tile at 2 again.
 //   4. Split once more, from his drawer: u on the tile opens it with each scan's own
-//      Swap sides and Unpair, and "Different Cards" there puts focus on the drawer's
-//      Count. Saved with Enter, Enter: two lines of 1.
+//      Swap sides and Unpair, its Count and "Different Cards" on screen without a
+//      scroll, and "Different Cards" there puts focus on the drawer's Count. Saved with
+//      Enter, Enter: two lines of 1, McFadden still waiting behind them (set aside last).
 //
 // The scans are real 2014 Score photos (`playwright/fixtures/intake/`, read only,
-// shared): Bell's pair sent twice, and the two different scans of one Bowe card.
+// shared): Bell's pair sent twice, the two different scans of one Bowe card, and
+// McFadden's pair.
 //
 // R7/R7a: writes only a hand-made, per-attempt set (`intkd<ATTEMPT_TOKEN>`,
 // SET-REGISTRY.md) under the real Baseball > 2024 > Topps, with no marketplace id
-// beneath it: two hand-added cards with the real players' names (what the scans
+// beneath it: three hand-added cards with the real players' names (what the scans
 // read; scoped by the set). One intake run into Main (closed with "Done adding
 // photos") and the three lines it saves (removed through the drawer), on any path
 // (the finally).
@@ -53,6 +56,7 @@ test(
     const setName = `intkd${env.ATTEMPT_TOKEN}`;
     const bell = { cardNumber: "174", playerName: "Le'Veon Bell" };
     const bowe = { cardNumber: "315", playerName: "Dwayne Bowe" };
+    const mcfadden = { cardNumber: "160", playerName: "Darren McFadden" };
     const doneButton = page.getByRole("button", { name: "Done adding photos" });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     let doneClicked = false;
@@ -99,7 +103,7 @@ test(
     };
 
     try {
-      // --- A set of our own, holding the two cards ---------------------------------
+      // --- A set of our own, holding the three cards ---------------------------------
       await signIn("/set-selector");
       await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
       await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName });
@@ -109,7 +113,7 @@ test(
       await expect(columnHeading(page, "Inserts")).toBeVisible();
       await selectOrCreate(page, "Inserts", "Base", { via: "list" });
       await expect(page.getByRole("button", { name: "Open add card form" })).toBeVisible();
-      for (const card of [bell, bowe]) await addCardViaForm(page, card);
+      for (const card of [bell, bowe, mcfadden]) await addCardViaForm(page, card);
 
       // --- Bell, scanned once and saved ----------------------------------------------
       await page.goto("/collection?tab=add");
@@ -168,13 +172,18 @@ test(
       const boweTile = tile(boweLabel);
       // Every tile of his card, whichever scan it is; split tiles are the same card, so each says which.
       const boweTiles = waiting.getByRole("article", { name: boweLabel });
+      const mcfaddenLabel = "#160 Darren McFadden";
+      // His one tile sits behind Bowe's from here to the end, so "Needs you" counts it too.
+      const mcfaddenTile = tile(mcfaddenLabel);
       const splitCount = (n: number) => tile(`${boweLabel}, card ${n} of 2`).getByRole("textbox", { name: "Count", exact: true });
       const differentCards = waiting.getByRole("button", { name: "Different Cards", exact: true });
       const merged = async () => {
         const count = boweTile.getByRole("textbox", { name: "Count", exact: true });
         await expect(count).toHaveValue("2");
         await expect(boweTiles).toHaveCount(1);
-        await expect(waiting).toHaveAccessibleName("Needs you, 1");
+        // One tile of his card: nothing to number.
+        await expect(waiting.getByText(/^Card \d+ of \d+$/)).toHaveCount(0);
+        await expect(waiting).toHaveAccessibleName("Needs you, 2");
         // Both scans are on it to look at.
         for (const n of [1, 2]) {
           await expect(boweTile.getByRole("button", { name: `Open front of ${boweLabel}, scan ${n} of 2`, exact: true })).toBeVisible();
@@ -182,21 +191,39 @@ test(
         await expect(boweTile.getByRole("button", { name: "Different Cards", exact: true })).toBeVisible();
         return count;
       };
+      /** His two tiles together, ahead of McFadden, who was scanned between them; each says which it is. */
+      const splitSideBySide = async () => {
+        await expect(waiting).toHaveAccessibleName("Needs you, 3");
+        const lane = waiting.getByRole("article");
+        await expect(lane).toHaveCount(3);
+        for (const n of [1, 2]) {
+          await expect(lane.nth(n - 1)).toHaveAccessibleName(`${boweLabel}, card ${n} of 2`);
+          await expect(lane.nth(n - 1).getByText(`Card ${n} of 2`, { exact: true })).toBeVisible();
+          await expect(splitCount(n)).toHaveValue("1");
+        }
+        await expect(lane.nth(2)).toHaveAccessibleName(mcfaddenLabel);
+      };
       const splitApart = async () => {
         await boweTile.getByRole("button", { name: "Different Cards", exact: true }).click();
-        await expect(waiting).toHaveAccessibleName("Needs you, 2");
-        await expect(boweTiles).toHaveCount(2);
-        for (const n of [1, 2]) await expect(splitCount(n)).toHaveValue("1");
+        await splitSideBySide();
         // Kept apart: neither would join anything now, so neither offers it.
         await expect(differentCards).toHaveCount(0);
         await expect(splitCount(1)).toBeFocused();
       };
 
-      await dropzone.setInputFiles(scans("03-bowe-front.jpg", "04-bowe-back.jpg", "07-bowe-again-front.jpg", "08-bowe-again-back.jpg"));
-      await expectPhotosSent(page, 4, { timeout: PIPELINE });
-      // Both pairs read and matched (the pipeline's exception); the tile itself is held to 7 s.
+      // One drop at a time: pairs of one drop are matched in no set order, and McFadden has to
+      // land between the two Bowe scans, or his two tiles would be neighbours anyway.
+      await dropzone.setInputFiles(scans("03-bowe-front.jpg", "04-bowe-back.jpg"));
+      await expect(waiting).toHaveAccessibleName("Needs you, 1", { timeout: PIPELINE });
+      await expect(boweTile.getByRole("textbox", { name: "Count", exact: true })).toHaveValue("1");
+      await dropzone.setInputFiles(scans("01-mcfadden-front.jpg", "02-mcfadden-back.jpg"));
+      await expect(waiting).toHaveAccessibleName("Needs you, 2", { timeout: PIPELINE });
+      await expect(mcfaddenTile).toBeVisible();
+      await dropzone.setInputFiles(scans("07-bowe-again-front.jpg", "08-bowe-again-back.jpg"));
+      // The second scan read and matched (the pipeline's exception): it joins the tile, which is held to 7 s.
+      await expect(boweTile.getByRole("textbox", { name: "Count", exact: true })).toHaveValue("2", { timeout: PIPELINE });
       const runStatus = page.getByRole("status").filter({ hasText: /^(Working on your photos\.|Everything is read\..*|Done reading\..*|\d+ saved\..*)$/ });
-      await expect(runStatus).toHaveText("Everything is read. 1 waiting for you, 1 saved.", { timeout: PIPELINE });
+      await expect(runStatus).toHaveText("Everything is read. 2 waiting for you, 1 saved.");
       await expect(await merged()).toBeFocused();
       await expectAccessible(page, { within: waiting, label: "Add cards, two scans of one card on one tile" });
       await splitApart();
@@ -205,16 +232,16 @@ test(
       // --- 3. Set aside and brought back, the scans are one card again --------------------
       await expect(splitCount(1)).toBeFocused();
       await page.keyboard.press("d");
-      await expect(waiting).toHaveAccessibleName("Needs you, 1");
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
       // The one tile left of his card is plainly his: no scan to tell apart.
       const boweCount = boweTile.getByRole("textbox", { name: "Count", exact: true });
       await expect(boweCount).toBeFocused();
       await page.keyboard.press("d");
-      await expect(waiting).toHaveAccessibleName("Needs you, 0");
+      await expect(waiting).toHaveAccessibleName("Needs you, 1");
       const bringBack = (name: string) => saved.getByRole("button", { name: `Bring back ${name}`, exact: true });
       await expect(bringBack(`${boweLabel}, scan 2 of 2`)).toBeVisible();
       await bringBack(`${boweLabel}, scan 1 of 2`).click();
-      await expect(waiting).toHaveAccessibleName("Needs you, 1");
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(boweCount).toHaveValue("1");
       // The one left aside is the only one now.
       await bringBack(boweLabel).click();
@@ -236,7 +263,10 @@ test(
           await expect(fix.getByRole("button", { name: `${tool}, scan ${n} of 2`, exact: true })).toBeVisible();
         }
       }
-      await expect(drawerSplit).toBeVisible();
+      // Two scans' photos fill the drawer; its Count and Different Cards are on screen as it opens,
+      // still scrolled to the top.
+      await expect(boweDrawer.getByRole("button", { name: `Open front of ${boweLabel}, scan 1 of 2`, exact: true })).toBeInViewport({ ratio: 1 });
+      for (const pinned of [drawerCount, drawerSplit]) await expect(pinned).toBeInViewport({ ratio: 1 });
       await expectAccessible(page, { within: boweDrawer, label: "Add cards, the review drawer of two scans of one card" });
       await drawerSplit.click();
       // The drawer stays on the first of the two, one copy, ready for Enter.
@@ -247,14 +277,15 @@ test(
       await expect(drawerSplit).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(boweDrawer).toBeHidden();
-      await expect(waiting).toHaveAccessibleName("Needs you, 2");
-      for (const n of [1, 2]) await expect(splitCount(n)).toHaveValue("1");
+      await splitSideBySide();
       await expect(differentCards).toHaveCount(0);
       await expect(splitCount(1)).toBeFocused();
       copiesLeft.add("315");
       await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 2");
-      await expect(waiting).toHaveAccessibleName("Needs you, 1");
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      // His other tile keeps its place ahead of McFadden, and focus is on it.
+      await expect(waiting.getByRole("article").nth(0)).toHaveAccessibleName(boweLabel);
       const lastBowe = boweTile.getByRole("textbox", { name: "Had 1 →", exact: true });
       await expect(lastBowe).toHaveValue("2");
       await expect(lastBowe).toBeFocused();
@@ -262,9 +293,13 @@ test(
       await expect(differentCards).toHaveCount(0);
       await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 3");
-      await expect(waiting).toHaveAccessibleName("Needs you, 0");
+      await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await expect(savedTiles(boweLabel, /^Saved \+1\b/)).toHaveCount(2);
       await expect(savedTiles(bellLabel, /^Saved \+2\b/)).toHaveCount(1);
+      // McFadden was only there to sit between: set aside, so no copy of his is saved.
+      await expect(mcfaddenTile.getByRole("textbox", { name: "Count", exact: true })).toBeFocused();
+      await page.keyboard.press("d");
+      await expect(waiting).toHaveAccessibleName("Needs you, 0");
 
       await doneButton.click();
       doneClicked = true;
