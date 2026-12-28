@@ -258,6 +258,8 @@ export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compac
 /** Marks a quantity field, so Enter can find the next one down the column. */
 export const QTY_ATTR = "data-intake-qty";
 export const PRICE_ATTR = "data-intake-price";
+/** NEO-1073: marks a tile's "Different Cards", so leaving the count for it saves nothing. */
+export const SPLIT_ATTR = "data-intake-split";
 
 /**
  * "Had 3 → 4": the count already in this home, and the line's count once
@@ -266,13 +268,35 @@ export const PRICE_ATTR = "data-intake-price";
  * the next card's field. Only digits type here: any other key is left to the
  * tab's shortcuts (`./keys`), so a letter acts on this card instead of
  * landing in the box.
+ *
+ * NEO-1073 — a tile's count grows as the same card is scanned again. While
+ * nothing is typed the new number is selected and said; once something is
+ * typed, the tile keeps the scans it had and the number stays.
  */
 export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; onEnter?: () => void }) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const grown = useRef<HTMLSpanElement>(null);
+  const drawn = useRef(item.qty);
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? String(item.qty);
+  // A split makes the typed number another tile's: it goes.
+  const [split, setSplit] = useState(item.split);
+  if (split !== item.split) {
+    setSplit(item.split);
+    setDraft(null);
+  }
+  useLayoutEffect(() => {
+    if (drawn.current === item.qty) return;
+    drawn.current = item.qty;
+    if (draft !== null || document.activeElement !== field.current) return;
+    // Selected again, or typing 3 over the new 2 would read 23.
+    field.current?.select();
+    if (grown.current) grown.current.textContent = `Count is now ${item.qty}.`;
+  }, [item.qty, draft]);
   const save = (text: string) => {
     const n = Number.parseInt(text, 10);
+    sim.actions.releaseScans(item.id);
     if (Number.isFinite(n)) sim.actions.setQty(item.id, n);
     setDraft(null);
   };
@@ -283,18 +307,23 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
       </label>
       <Input
         bare
+        ref={field}
         id={id}
         {...{ [QTY_ATTR]: item.id }}
         inputMode="numeric"
         value={shown}
         disabled={!item.match.cardId}
-        onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
+        onChange={(e) => {
+          if (draft === null) sim.actions.keepScans(item.id, (item.scans ?? [item]).map((i) => i.id));
+          setDraft(e.target.value.replace(/\D/g, ""));
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             save(shown);
             onEnter?.();
           } else if (e.key === "Escape") {
+            sim.actions.releaseScans(item.id);
             setDraft(null);
           } else if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
@@ -304,11 +333,14 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
         // card above, the keys), the number is selected: typing replaces it.
         onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => {
+          if (grown.current) grown.current.textContent = "";
           if (draft === null) return;
-          // On to this card's price: keep the number, save with the price.
-          if ((e.relatedTarget as HTMLElement | null)?.getAttribute(PRICE_ATTR) === item.id) {
+          // On to this card's price, or its "Different Cards": keep the number, don't save.
+          const to = e.relatedTarget as HTMLElement | null;
+          if (to?.getAttribute(PRICE_ATTR) === item.id || to?.getAttribute(SPLIT_ATTR) === item.id) {
             const n = Number.parseInt(draft, 10);
             if (Number.isFinite(n)) sim.actions.holdQty(item.id, n);
+            else sim.actions.releaseScans(item.id);
             setDraft(null);
           } else save(draft);
         }}
@@ -319,6 +351,7 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
       <span id={`${id}-hint`} className="sr-only">
         Enter saves and moves to the next card.
       </span>
+      <span ref={grown} aria-live="polite" className="sr-only" />
     </div>
   );
 }
@@ -753,14 +786,6 @@ export function NeedsYou({ item, sim, onPick }: { item: Item; sim: IntakeSim; on
     );
     return <div className="space-y-2">{parts}</div>;
   }
-  if (item.rescanOf) {
-    parts.push(
-      <Prompt key="rescan" text="This card is already in this run. Is it a second copy, or the same card scanned twice?">
-        <NeonButton size="1" variant="secondary" onClick={() => sim.actions.resolveRescan(item.id, true)}>Second copy</NeonButton>
-        <NeonButton size="1" variant="negative" outline onClick={() => sim.actions.resolveRescan(item.id, false)}>Same card, drop it</NeonButton>
-      </Prompt>,
-    );
-  }
   if (item.match.suggestion) {
     parts.push(
       <Prompt key="suggest" text={item.match.reason ?? "This may be a different variant."}>
@@ -825,10 +850,36 @@ export const FIX_TOOLS = [
   { key: "d", label: "Reject card", run: (s: IntakeSim, i: Item) => s.actions.drop(i.id) },
 ] as const;
 
-export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: IntakeSim; showKeys?: boolean }) {
+export function FixTools({
+  item,
+  sim,
+  showKeys = false,
+  part,
+  scan,
+  onRun,
+}: {
+  item: Item;
+  sim: IntakeSim;
+  showKeys?: boolean;
+  /** NEO-1073: on a tile of several scans, one scan's tools, or the tool that takes the whole card. */
+  part?: "scan" | "card";
+  /** Which scan these act on ("scan 2 of 3"); part of each button's name. */
+  scan?: string;
+  /** Called before a tool runs. */
+  onRun?: (key: string) => void;
+}) {
+  const tools = part ? FIX_TOOLS.filter((t) => (t.key === "d") === (part === "card")) : FIX_TOOLS;
+  const run = (t: (typeof FIX_TOOLS)[number]) => {
+    onRun?.(t.key);
+    t.run(sim, item);
+  };
   return (
-    <div role="group" aria-label="Fix this scan" className="flex flex-wrap gap-1.5">
-      {FIX_TOOLS.map((t) =>
+    <div
+      role="group"
+      aria-label={scan ? `Fix ${scan}` : part === "card" ? "Fix this card" : "Fix this scan"}
+      className="flex flex-wrap gap-1.5"
+    >
+      {tools.map((t) =>
         t.key === "d" ? (
           // Taking the whole card out is the destructive one: pink, like every
           // other remove (Jason, 2026-10-28: "a reject card button").
@@ -837,7 +888,7 @@ export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: Int
             size="1"
             variant="negative"
             outline
-            onClick={() => t.run(sim, item)}
+            onClick={() => run(t)}
             aria-keyshortcuts={showKeys ? t.key : undefined}
             className="min-h-11 sm:min-h-8"
           >
@@ -848,7 +899,8 @@ export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: Int
           <button
             key={t.key}
             type="button"
-            onClick={() => t.run(sim, item)}
+            onClick={() => run(t)}
+            aria-label={scan ? `${t.label}, ${scan}` : undefined}
             aria-keyshortcuts={showKeys ? (t.key === t.key.toUpperCase() ? `Shift+${t.key}` : t.key) : undefined}
             className={`min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`}
           >

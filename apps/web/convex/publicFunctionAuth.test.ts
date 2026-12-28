@@ -3275,7 +3275,7 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       () => t.mutation(api.intakeRuns.setIntakeRunHome, { runId, homeId }),
       // NEO-382: the collector's answers.
       () => t.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity: 1 }),
-      () => t.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId, secondCopy: true }),
+      () => t.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId }),
       () => t.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId, setAside: true }),
       // NEO-446: a loose photo set aside.
       () => t.mutation(api.intakeRuns.setIntakePhotoAside, { runId, entryIndex: 0, setAside: true }),

@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
-import type { Details, Item } from "./sim";
+import { inBand, viewOf, type Details, type Item } from "./sim";
 import { BandBadge, demoScanUrl, DetailsFields, HomeSelect, ItemBadge, StageBadge } from "./ui";
 
 const svgOf = (url: string | undefined) => {
@@ -114,7 +114,6 @@ describe("BandBadge (NEO-939)", () => {
     const waiting = item({
       stage: "review",
       likelyBase: true,
-      rescanOf: null,
       match: { cardId: card.id, confidence: 95, candidates: [], reason: null, suggestion: null, byUser: false },
     });
     expect(textOf(<ItemBadge item={waiting} wide={false} />)).toBe("Matched 95%");
@@ -152,5 +151,75 @@ describe("DetailsFields' serial number (NEO-939)", () => {
     fireEvent.change(serial, { target: { value: "12/99" } });
     expect(screen.queryByText(HIGHER)).toBeNull();
     expect(serial.getAttribute("aria-describedby")).toBeNull();
+  });
+});
+
+describe("the demo's tiles (NEO-1073)", () => {
+  const unique = cards.find((c) => c.printRun === 1)!;
+  const scan = (id: string, answered: number, extra: Partial<Item> = {}, confidence = 95): Item =>
+    item({
+      id,
+      answered,
+      stage: "review",
+      split: false,
+      typed: null,
+      kept: null,
+      homeId: "main",
+      had: 0,
+      qty: 1,
+      likelyBase: false,
+      details: {},
+      match: { cardId: card.id, confidence, candidates: [], reason: null, suggestion: null, byUser: false },
+      ...extra,
+    });
+  const none = () => 0;
+  const drawn = (list: Item[], hadOf = none) =>
+    viewOf(list, hadOf).map((t) => [t.id, t.qty, (t.scans ?? []).map((s) => s.id)]);
+
+  it("counts what was had plus the scans, on one tile", () => {
+    expect(drawn([scan("a", 1), scan("b", 2)], () => 3)).toEqual([["a", 5, ["a", "b"]]]);
+  });
+
+  it("keeps the first answered scan as the lead when an earlier scan answers later", () => {
+    expect(drawn([scan("a", 2), scan("b", 1)])).toEqual([["b", 2, ["b", "a"]]]);
+  });
+
+  it("never joins a serial number or a raw 1/1, and leaves the others their tile", () => {
+    const serial = scan("s", 1, { details: { serial: "23/50" } });
+    expect(drawn([serial, scan("a", 2), scan("b", 3)])).toEqual([
+      ["s", 1, ["s"]],
+      ["a", 2, ["a", "b"]],
+    ]);
+    const one = (id: string, at: number) =>
+      scan(id, at, { match: { cardId: unique.id, confidence: 95, candidates: [], reason: null, suggestion: null, byUser: false } });
+    expect(drawn([one("x", 1), one("y", 2)])).toHaveLength(2);
+  });
+
+  it("keeps split scans apart, and a later unsplit one joins the first tile of the card", () => {
+    const split = { split: true };
+    expect(drawn([scan("a", 1, split), scan("b", 2, split), scan("c", 3)])).toEqual([
+      ["a", 2, ["a", "c"]],
+      ["b", 1, ["b"]],
+    ]);
+  });
+
+  it("holds a typed tile to the scans it had; a newcomer gets its own", () => {
+    expect(drawn([scan("a", 1, { kept: ["a", "b"], typed: 7 }), scan("b", 2), scan("c", 3), scan("d", 4)])).toEqual([
+      ["a", 7, ["a", "b"]],
+      ["c", 2, ["c", "d"]],
+    ]);
+  });
+
+  it("shows the least sure scan's match, and no bulk button takes a mixed tile", () => {
+    const [tile] = viewOf([scan("a", 1), scan("b", 2, {}, 54)], none);
+    expect(tile.match.confidence).toBe(54);
+    expect(inBand(tile, "matched", false)).toBe(false);
+    expect(inBand(tile, "check", false)).toBe(false);
+    expect(inBand(viewOf([scan("a", 1), scan("b", 2)], none)[0], "matched", false)).toBe(true);
+  });
+
+  it("takes the price of the first scan that has one of its own", () => {
+    const [tile] = viewOf([scan("a", 1), scan("b", 2, { details: { priceCents: 300 } }), scan("c", 3, { details: { priceCents: 500 } })], none);
+    expect(tile.details.priceCents).toBe(300);
   });
 });

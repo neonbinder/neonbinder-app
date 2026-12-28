@@ -28,6 +28,7 @@ import {
   INTAKE_CHECK_CHUNK,
   INTAKE_GROUP_ANSWER_MAX,
   INTAKE_MATCH_CARDS_MAX,
+  INTAKE_TILE_MAX,
   MAX_VERSION_CHOICE_CARDS,
   INTAKE_SETTLE_SCAN,
   isOpenMatchedRow,
@@ -209,8 +210,14 @@ const byPair = async (
   return new Map(rows.map((r) => [r.pairId, r]));
 };
 
+/** Every line of a card, whoever's home it is in. */
+const copiesOf = (w: Awaited<ReturnType<typeof world>>, cardId: Id<"cardChecklist">) =>
+  w.t.run(async (ctx) =>
+    (await ctx.db.query("collectionCopies").collect()).filter((c) => c.cardId === cardId),
+  );
+
 describe("matching a run's pairs", () => {
-  test("each pair is matched in the run's variant, with variations and repeats", async () => {
+  test("each pair is matched in the run's variant, with variations and tiles", async () => {
     const w = await world([
       { number: "1", players: ["Doc Gooden"] },
       { number: "2", players: ["Darryl Strawberry"] },
@@ -225,9 +232,11 @@ describe("matching a run's pairs", () => {
     expect(a.variations.map((v) => v._id)).toEqual([w.fx.gooden1Sliding]);
     expect(a.variations[0].variation).toBe("Sliding");
     expect(b).toMatchObject({ cardId: w.fx.strawberry2, band: "matched" });
-    expect(b.repeatOfPairId).toBeUndefined();
-    // The same card scanned again is flagged against the earlier pair.
-    expect(c).toMatchObject({ cardId: w.fx.strawberry2, repeatOfPairId: w.pairIds[1] });
+    // The same card scanned again is in the earlier scan's tile (NEO-1073).
+    expect(c).toMatchObject({ cardId: w.fx.strawberry2 });
+    expect(b.tile).toMatchObject({ pairIds: [w.pairIds[1], w.pairIds[2]], copies: 2, canSplit: true });
+    expect(c.tile).toBeUndefined();
+    expect(d.tile).toBeUndefined();
     expect(d).toMatchObject({ band: "none", reason: "noMatch" });
     expect(d.cardId).toBeUndefined();
   });
@@ -463,11 +472,6 @@ describe("ownership", () => {
 
 
 describe("the collector's answers (NEO-382)", () => {
-  const copiesOf = (w: Awaited<ReturnType<typeof world>>, cardId: Id<"cardChecklist">) =>
-    w.t.run(async (ctx) =>
-      (await ctx.db.query("collectionCopies").collect()).filter((c) => c.cardId === cardId),
-    );
-
   test("after a move, the next save files into the new box", async () => {
     const w = await world([{ number: "1", players: ["Doc Gooden"] }]);
     const runId = await startRun(w, w.fx.baseId);
@@ -604,39 +608,27 @@ describe("the collector's answers (NEO-382)", () => {
     expect(await w.t.run((ctx) => ctx.db.get(copyId))).toMatchObject({ quantity: 1, slot: 1 });
   });
 
-  test("a double scan must be answered: a second copy saves, a re-scan is set aside", async () => {
+  test("a double scan is one tile; a re-scan is split off and set aside", async () => {
     const w = await world([
-      { number: "2", players: ["Darryl Strawberry"] },
       { number: "2", players: ["Darryl Strawberry"] },
       { number: "2", players: ["Darryl Strawberry"] },
     ]);
     const runId = await startRun(w, w.fx.baseId);
+    const pairIds = w.pairIds;
+    await w.me.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId: pairIds[0], pairIds });
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: pairIds[1], setAside: true });
     await expect(
-      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[1], quantity: 1 }),
-    ).rejects.toThrow(/second copy/);
-    // The first scan of the card is no repeat, so there is nothing to answer.
-    await expect(
-      w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[0], secondCopy: true }),
-    ).rejects.toThrow(/isn't a repeat/);
-
-    await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[1], secondCopy: true });
-    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[1], quantity: 1 });
-
-    await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: false });
-    await expect(
-      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[2], quantity: 1 }),
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: pairIds[1], quantity: 1 }),
     ).rejects.toThrow(/set aside/);
-
-    const rows = await byPair(w, runId);
-    expect(rows.get(w.pairIds[1])).toMatchObject({ repeatIsSecondCopy: true, savedQuantity: 1 });
-    expect(rows.get(w.pairIds[2])).toMatchObject({ setAside: true });
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: pairIds[0], quantity: 1 });
     expect((await copiesOf(w, w.fx.strawberry2)).reduce((n, c) => n + c.quantity, 0)).toBe(1);
 
-    // Brought back, the re-scan asks again.
-    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[2], setAside: false });
-    const back = (await byPair(w, runId)).get(w.pairIds[2])!;
+    // Brought back, the mark is gone and it counts with its card again.
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: pairIds[1], setAside: false });
+    const back = (await byPair(w, runId)).get(pairIds[1])!;
     expect(back.setAside).toBeUndefined();
-    expect(back.repeatOfPairId).toBe(w.pairIds[0]);
+    expect(back.repeatIsSecondCopy).toBeUndefined();
+    expect(back.tile).toMatchObject({ pairIds: [pairIds[1]], canSplit: true });
   });
 
   test("a pair with no card, or a bad quantity, does not save", async () => {
@@ -665,7 +657,7 @@ describe("the collector's answers (NEO-382)", () => {
     expect(await w.them.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
   });
 
-  test("a saved or set-aside card is never re-matched; a second-copy answer is asked again when the match moves", async () => {
+  test("a saved or set-aside card is never re-matched; \"Different Cards\" goes when the match moves", async () => {
     const w = await world([
       { number: "1", players: ["Doc Gooden"] },
       { number: "2", players: ["Darryl Strawberry"] },
@@ -674,7 +666,7 @@ describe("the collector's answers (NEO-382)", () => {
     const runId = await startRun(w, w.fx.baseId);
     await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
     await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[1], setAside: true });
-    await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: true });
+    await w.me.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId: w.pairIds[2] });
 
     // A new variant re-matches every open card, and only those.
     await w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.goldId, pinned: true, matched: "again" });
@@ -691,7 +683,7 @@ describe("the collector's answers (NEO-382)", () => {
       w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[0], setAside: true }),
     ).rejects.toThrow(/already saved/);
     await expect(
-      w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[0], secondCopy: false }),
+      w.me.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId: w.pairIds[0] }),
     ).rejects.toThrow(/already saved/);
   });
 
@@ -741,7 +733,7 @@ describe("the collector's answers (NEO-382)", () => {
     const runId = await startRun(w, w.fx.baseId);
     const pairId = w.pairIds[0];
     await expect(w.them.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity: 1 })).rejects.toThrow(/not found/);
-    await expect(w.them.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId, secondCopy: true })).rejects.toThrow(/not found/);
+    await expect(w.them.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId })).rejects.toThrow(/not found/);
     await expect(w.them.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId, setAside: true })).rejects.toThrow(/not found/);
   });
 });
@@ -793,12 +785,12 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     { number: "1", players: ["Doc Gooden"] },
     { number: "2", players: ["Darryl Strawberry"] },
   ]);
-  /** The third scan is the same card as the first: say it is a second copy so it can be saved. */
-  const allowRepeats = (w: W) =>
-    w.t.run(async (ctx) => {
-      for (const row of await ctx.db.query("intakeMatches").collect()) {
-        if (row.repeatOfPairId) await ctx.db.patch(row._id, { repeatIsSecondCopy: true });
-      }
+  /** The third scan is the same card as the first: "Different Cards", so each takes its own line. */
+  const differentCards = (w: W, runId: Id<"intakeRuns">) =>
+    w.me.mutation(api.intakeRuns.splitIntakeTile, {
+      runId,
+      pairId: w.pairIds[0],
+      pairIds: [w.pairIds[0], w.pairIds[2]],
     });
   const three = () => world([
     { number: "1", players: ["Doc Gooden"] },
@@ -865,7 +857,7 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     await listOn(w);
     const runId = await startRun(w, w.fx.baseId);
     await held(w, async () => {
-      await allowRepeats(w);
+      await differentCards(w, runId);
       const ids: Array<Id<"intakeMatches">> = [];
       for (const pairId of w.pairIds) {
         await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity: 1 });
@@ -886,7 +878,7 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     await listOn(w);
     const runId = await startRun(w, w.fx.baseId);
     await held(w, async () => {
-      await allowRepeats(w);
+      await differentCards(w, runId);
       for (const pairId of w.pairIds) {
         await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity: 1 });
       }
@@ -1091,7 +1083,7 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     });
   });
 
-  test("answering a repeat as a second copy kicks nothing; saving that copy does", async () => {
+  test("\"Different Cards\" kicks nothing; a raise, with no photo job, makes the settle check itself", async () => {
     const w = await world([
       { number: "1", players: ["Doc Gooden"] },
       { number: "2", players: ["Darryl Strawberry"] },
@@ -1102,14 +1094,16 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     await held(w, async () => {
       await saveWithPhotos(w, runId, w.pairIds[0]);
       await saveWithPhotos(w, runId, w.pairIds[1]);
-      await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: true });
       expect(await drainsOf(w)).toEqual([]);
-      await saveWithPhotos(w, runId, w.pairIds[2]);
+      const before = enqueued().mock.calls.length;
+      await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[2], quantity: 1 });
+      expect(enqueued().mock.calls.length).toBe(before);
+      expect((await copiesOf(w, w.fx.strawberry2)).map((c) => c.quantity)).toEqual([2]);
       expect(await drainsOf(w)).toHaveLength(1);
     });
   });
 
-  test("a re-scan answered as set aside settles the run and kicks", async () => {
+  test("a second scan set aside settles the run and kicks", async () => {
     const w = await world([
       { number: "2", players: ["Darryl Strawberry"] },
       { number: "2", players: ["Darryl Strawberry"] },
@@ -1118,7 +1112,7 @@ describe("NEO-370 — a settled box run kicks the collector's listing drain", ()
     const runId = await startRun(w, w.fx.baseId);
     await held(w, async () => {
       await saveWithPhotos(w, runId, w.pairIds[0]);
-      await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[1], secondCopy: false });
+      await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[1], setAside: true });
       expect(await drainsOf(w)).toHaveLength(1);
     });
   });
@@ -2250,10 +2244,6 @@ describe("usage events (NEO-787)", () => {
 
 describe("NEO-795 — changing the set asks before it re-matches matched cards", () => {
   type W = Awaited<ReturnType<typeof world>>;
-  const copiesOf = (w: W, cardId: Id<"cardChecklist">) =>
-    w.t.run(async (ctx) =>
-      (await ctx.db.query("collectionCopies").collect()).filter((c) => c.cardId === cardId),
-    );
   const runOf = (w: W, runId: Id<"intakeRuns">) => w.t.run((ctx) => ctx.db.get(runId));
   const rowOf = (w: W, pairId: Id<"placeholderPairs">) =>
     w.t.run(async (ctx) =>
@@ -3271,18 +3261,10 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     }
   });
 
-  /** Which scan each pair's row says it repeats, in scan order. */
-  const repeats = async (w: World) => {
-    const rows = (await rowsOf(w)).sort((a, b) => a.frontIndex - b.frontIndex);
-    return rows.map((r) => (r.repeatOfPairId ? w.pairIds.indexOf(r.repeatOfPairId) : null));
-  };
-  /** The flags are `expected` now, and a sync of the whole run leaves them so. */
-  const flagged = async (w: World, expected: Array<number | null>) => {
-    await drainScheduled(w.t);
-    expect(await repeats(w)).toEqual(expected);
-    await w.t.run(async (ctx) => await noteIntakePairsChanged(ctx, JOB));
-    await drainScheduled(w.t);
-    expect(await repeats(w)).toEqual(expected);
+  /** Each listed row's tile, as scan indexes: the lead's list, null for a row in another's or in none. */
+  const tiles = async (w: World, runId: Id<"intakeRuns">) => {
+    const rows = await byPair(w, runId);
+    return w.pairIds.map((id) => rows.get(id)?.tile?.pairIds.map((p) => w.pairIds.indexOf(p)) ?? null);
   };
   const syncsScheduled = (w: World) =>
     w.t.run(
@@ -3293,33 +3275,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     );
   const fourScans = [...scans, ...scans];
 
-  test("a check flags a re-scan itself: no sync, the run untouched, never in a bulk save", async () => {
-    const w = await world(fourScans);
-    const runId = await startWide(w);
-    const strawberry = { versionId: w.fx.baseId, versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }] };
-    await verdict(w, 0, { band: "matched", ...strawberry });
-    const before = await w.t.run(async (ctx) => await ctx.db.get(runId));
-    const syncs = await syncsScheduled(w);
-
-    const row = await rowOf(w, 2);
-    await w.t.mutation(internal.intakeIdentify.commitVerdict, {
-      matchId: row._id,
-      attempt: row.checkAttempt!,
-      band: "matched",
-      reason: "confident",
-      tiedSetIds: [],
-      references: 0,
-      ...strawberry,
-    });
-    const listed = (await byPair(w, runId)).get(w.pairIds[2])!;
-    expect(listed.repeatOfPairId).toBe(w.pairIds[0]);
-    expect(listed.bulkGroup).toBeUndefined();
-    expect(await syncsScheduled(w)).toBe(syncs);
-    expect(await w.t.run(async (ctx) => await ctx.db.get(runId))).toEqual(before);
-    await flagged(w, [null, null, 0, null]);
-  });
-
-  test("repeat flags match the sync's through verdicts, picks, clears, asides and a save", async () => {
+  test("a pair still being checked is in no tile; a later one that answers first leads until it lands", async () => {
     const w = await world(fourScans);
     const runId = await startWide(w);
     const strawberry = {
@@ -3327,117 +3283,27 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       versionId: w.fx.baseId,
       versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
     };
-    const pick = (i: number, cardId: Id<"cardChecklist"> | null) =>
-      w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[i], cardId });
-    const aside = (i: number, setAside: boolean) =>
-      w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[i], setAside });
-
-    await verdict(w, 1, strawberry);
-    await flagged(w, [null, null, null, null]);
-    await verdict(w, 3, strawberry);
-    await flagged(w, [null, null, null, 1]);
-    // An earlier scan answering later takes the card over.
-    await verdict(w, 0, strawberry);
-    await flagged(w, [null, 0, null, 0]);
-    await verdict(w, 2, {
-      band: "matched",
-      versionId: w.fx.baseId,
-      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
-    });
-    await flagged(w, [null, 0, null, 0]);
-    await pick(2, w.fx.strawberry2);
-    await flagged(w, [null, 0, 0, 0]);
-    await w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[2], secondCopy: true });
-    await flagged(w, [null, 0, 0, 0]);
-    expect((await rowOf(w, 2)).repeatIsSecondCopy).toBe(true);
-    // The owner moves to another card: the next scan owns it, and the answer is asked again.
-    await pick(0, w.fx.gooden1);
-    await flagged(w, [null, null, 1, 1]);
-    expect((await rowOf(w, 2)).repeatIsSecondCopy).toBeUndefined();
-    await pick(0, null);
-    await flagged(w, [null, null, 1, 1]);
-    await aside(1, true);
-    await flagged(w, [null, null, 1, 1]);
-    await aside(1, false);
-    await flagged(w, [null, null, 1, 1]);
-    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[1], quantity: 1 });
-    await flagged(w, [null, null, 1, 1]);
-    await pick(3, w.fx.gold1);
-    await flagged(w, [null, null, 1, null]);
-    // Pair 1 is saved, so it owns its card over the earlier scan.
-    await pick(0, w.fx.strawberry2);
-    await flagged(w, [1, null, 1, null]);
-  });
-
-  test("repeat flags match the sync's through picks, clears, asides and saves on a narrowed run", async () => {
-    const w = await world(fourScans);
-    const runId = await startWide(w);
-    await w.me.mutation(api.intakeRuns.setIntakeRunVariant, { runId, variantId: w.fx.baseId });
-    const pick = (i: number, cardId: Id<"cardChecklist"> | null) =>
-      w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[i], cardId });
-    const aside = (i: number, setAside: boolean) =>
-      w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[i], setAside });
-    const second = (i: number) =>
-      w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[i], secondCopy: true });
-    const save = (i: number) =>
-      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[i], quantity: 1 });
-
-    // The one-checklist matcher: two strawberries, then two Goodens, interleaved.
-    await flagged(w, [null, null, 0, 1]);
-    await second(2);
-    await pick(0, w.fx.gooden1);
-    await flagged(w, [null, 0, null, 0]);
-    expect((await rowOf(w, 2)).repeatIsSecondCopy).toBeUndefined();
-    await pick(0, null);
-    await flagged(w, [null, null, 0, 1]);
-    await aside(1, true);
-    await flagged(w, [null, null, 0, 1]);
-    await aside(1, false);
-    await flagged(w, [null, null, 0, 1]);
-    // A later scan is saved: it owns its card over the earlier one.
-    await second(3);
-    await save(3);
-    await flagged(w, [null, 3, 0, null]);
-    await pick(2, w.fx.gooden1);
-    await flagged(w, [null, 3, 3, null]);
-    await pick(2, null);
-    await flagged(w, [null, 3, 0, null]);
-    await second(2);
-    await save(2);
-    await flagged(w, [2, 3, null, null]);
-  });
-
-  test("a save makes an earlier unsaved scan of the card the repeat, and keeps an answered second copy", async () => {
-    const w = await world(fourScans);
-    const runId = await startWide(w);
-    const strawberry = {
-      band: "matched" as const,
-      versionId: w.fx.baseId,
-      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
-    };
-    const save = (i: number) =>
-      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[i], quantity: 1 });
-    const second = (i: number) =>
-      w.me.mutation(api.intakeRuns.answerIntakeRepeat, { runId, pairId: w.pairIds[i], secondCopy: true });
-    await verdict(w, 0, strawberry);
-    await verdict(w, 1, strawberry);
     await verdict(w, 2, strawberry);
-    await second(1);
-    await second(2);
-    await flagged(w, [null, 0, 0, null]);
-    // A later scan is saved first: it owns the card, so the earlier one is asked about.
-    await save(2);
-    await flagged(w, [2, 2, null, null]);
-    expect((await rowOf(w, 0)).repeatIsSecondCopy).toBeUndefined();
-    // The answer pair 1 already gave stands.
-    expect((await rowOf(w, 1)).repeatIsSecondCopy).toBe(true);
-    expect((await byPair(w, runId)).get(w.pairIds[0])!.bulkGroup).toBeUndefined();
-    expect((await byPair(w, runId)).get(w.pairIds[1])!.bulkGroup).toBe("matched");
-    await verdict(w, 3, strawberry);
-    await flagged(w, [2, 2, null, 2]);
+    expect(await tiles(w, runId)).toEqual([null, null, [2], null]);
+    const syncs = await syncsScheduled(w);
+    // The earlier scan lands late. The rows were made in scan order, so it leads.
+    await verdict(w, 0, strawberry);
+    expect(await tiles(w, runId)).toEqual([[0, 2], null, null, null]);
+    expect(await syncsScheduled(w)).toBe(syncs);
+    expect((await byPair(w, runId)).get(w.pairIds[0])!.bulkGroup).toBe("matched");
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: w.pairIds[0],
+      pairIds: [w.pairIds[0], w.pairIds[2]],
+      quantity: 2,
+    });
+    expect((await copiesOf(w, w.fx.strawberry2)).map((c) => c.quantity)).toEqual([2]);
+    await verdict(w, 1, strawberry);
+    expect(await tiles(w, runId)).toEqual([null, [1], null, null]);
+    expect((await byPair(w, runId)).get(w.pairIds[1])!.tile).toMatchObject({ canSplit: true });
   });
 
-  test("a group answer flags the repeats it makes, reading only its own group", async () => {
+  test("a group answer that names one card makes one tile", async () => {
     const w = await world(fourScans);
     const runId = await startWide(w);
     const gold = { versionId: w.fx.goldId, cardIds: [w.fx.gold1] };
@@ -3447,18 +3313,13 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     };
     await verdict(w, 0, asked);
     await verdict(w, 2, asked);
-    await verdict(w, 1, {
-      band: "checkThis",
-      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1] }],
-    });
     const groupKey = (await rowOf(w, 0)).groupKey!;
     const syncs = await syncsScheduled(w);
     expect(
       await w.me.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey, versionId: w.fx.baseId }),
     ).toEqual({ answered: 2, left: 0, next: null });
     expect(await syncsScheduled(w)).toBe(syncs);
-    expect((await rowOf(w, 1)).versionBand).toBe("checkThis");
-    await flagged(w, [null, null, 0, null]);
+    expect(await tiles(w, runId)).toEqual([[0, 2], null, null, null]);
   });
 
   test("the collector's writes move the run's last activity at most once a minute", async () => {
@@ -3648,6 +3509,16 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: w.pairIds[2], setAside: false });
     await drainScheduled(w.t);
 
+    // NEO-1073: the brought-back Check this is in pair 0's tile, so no bulk save takes it.
+    const together = (await byPair(w, runId)).get(w.pairIds[0])!;
+    expect(together.tile).toMatchObject({ pairIds: [w.pairIds[0], w.pairIds[2]], bandPairId: w.pairIds[2] });
+    expect(together.bulkGroup).toBeUndefined();
+    await w.me.mutation(api.intakeRuns.splitIntakeTile, {
+      runId,
+      pairId: w.pairIds[0],
+      pairIds: [w.pairIds[0], w.pairIds[2]],
+    });
+
     const listed = await byPair(w, runId);
     expect(listed.get(w.pairIds[0])).toMatchObject({ band: "matched", bulkGroup: "matched" });
     // Neither kept one is in a bulk save on a single checklist.
@@ -3821,12 +3692,12 @@ describe("NEO-939 — a pick wider than one checklist", () => {
   ];
 
   test.each([
-    ["keep", "flagged while wide"],
-    ["again", "flagged while wide"],
+    ["keep", "checked while wide"],
+    ["again", "checked while wide"],
     ["keep", "with no card while wide"],
     ["again", "with no card while wide"],
   ] as const)(
-    "narrowing with %s asks about a pair %s whose card a later scan saved",
+    "narrowing with %s: a pair %s raises the line a later scan's save made",
     async (mode, before) => {
       const w = await world(twice);
       const runId = await startWide(w);
@@ -3839,24 +3710,20 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       // The later scan is checked and saved first.
       await matched(1);
       await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[1], quantity: 1 });
-      if (before === "flagged while wide") {
-        await matched(0);
-        expect(await rowOf(w, 0)).toMatchObject({ repeatOfPairId: w.pairIds[1] });
-      } else {
-        expect((await rowOf(w, 0)).cardId).toBeUndefined();
-      }
+      if (before === "checked while wide") await matched(0);
+      else expect((await rowOf(w, 0)).cardId).toBeUndefined();
 
       await narrow(w, runId, mode);
       await drainScheduled(w.t);
 
       expect((await w.t.run((ctx) => ctx.db.get(runId)))?.wasWide).toBe(true);
-      expect(await rowOf(w, 0)).toMatchObject({ cardId: w.fx.strawberry2, repeatOfPairId: w.pairIds[1] });
-      expect((await rowOf(w, 1)).repeatOfPairId).toBeUndefined();
-      const listedRow = (await byPair(w, runId)).get(w.pairIds[0])!;
-      expect(listedRow.bulkGroup).toBeUndefined();
-      await expect(
-        w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 }),
-      ).rejects.toThrow(/second copy/);
+      expect(await rowOf(w, 0)).toMatchObject({ cardId: w.fx.strawberry2 });
+      expect((await byPair(w, runId)).get(w.pairIds[0])!.tile).toMatchObject({
+        pairIds: [w.pairIds[0]],
+        canSplit: true,
+      });
+      await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+      expect((await copiesOf(w, w.fx.strawberry2)).map((c) => c.quantity)).toEqual([2]);
     },
   );
 
@@ -4285,5 +4152,416 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       await drainScheduled(w.t);
       expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
     });
+  });
+});
+
+describe("NEO-1073 — repeat scans raise the count", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  type Pair = Id<"placeholderPairs">;
+  const gooden = { number: "1", players: ["Doc Gooden"] };
+  const strawberry = { number: "2", players: ["Darryl Strawberry"] };
+  /** A run of the given scans, all matched on the Base checklist. */
+  async function run(scanned: Scan[], defaults: Record<string, unknown> = {}) {
+    const w = await world(scanned);
+    const runId = await startRun(w, w.fx.baseId);
+    if (Object.keys(defaults).length > 0) {
+      await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, {
+        runId,
+        defaults: { condition: "Near Mint", costCents: 10, ...defaults },
+      });
+    }
+    return { w, runId, p: w.pairIds };
+  }
+  const listed = async (w: W, runId: Id<"intakeRuns">, pairId: Pair) => (await byPair(w, runId)).get(pairId)!;
+  const save = (w: W, runId: Id<"intakeRuns">, pairIds: Pair[], quantity = pairIds.length, more: Record<string, unknown> = {}) =>
+    w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: pairIds[0], pairIds, quantity, ...more });
+  const split = (w: W, runId: Id<"intakeRuns">, pairIds: Pair[]) =>
+    w.me.mutation(api.intakeRuns.splitIntakeTile, { runId, pairId: pairIds[0], pairIds });
+  const stored = (w: W, pairId: Pair) =>
+    w.t.run(async (ctx) =>
+      (await ctx.db.query("intakeMatches").withIndex("by_pair", (q) => q.eq("pairId", pairId)).first())!,
+    );
+  const quantities = async (w: W) => (await copiesOf(w, w.fx.strawberry2)).map((c) => c.quantity);
+  /** Every pair's serial read has answered: until then none is in a bulk save. */
+  const readsDone = (w: W) =>
+    w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("intakeMatches").collect()) {
+        await ctx.db.patch(row._id, { checkState: "done" });
+      }
+    });
+  /** As if `pairId`'s save were long ago: saves in one test can share a millisecond. */
+  const savedLongAgo = async (w: W, pairId: Pair) => {
+    const row = await stored(w, pairId);
+    await w.t.run((ctx) => ctx.db.patch(row._id, { savedAt: 1 }));
+  };
+  const photoJobs = () => enqueued().mock.calls.length;
+  /** No two rows ever name one line: three readers take the first that does. */
+  const linesNamed = async (w: W) => {
+    const named = (await w.t.run((ctx) => ctx.db.query("intakeMatches").collect()))
+      .map((r) => r.savedCopyId)
+      .filter((id) => id !== undefined);
+    expect(new Set(named).size).toBe(named.length);
+    return named.length;
+  };
+
+  test("a tile's save is one line: the lead holds it, the count and the one photo job", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    expect((await listed(w, runId, p[0])).tile).toEqual({
+      pairIds: p,
+      copies: 3,
+      canSplit: true,
+      bandPairId: p[0],
+    });
+    const jobs = photoJobs();
+    // The lead is whichever scan the screen drew: here the second.
+    const saved = await w.me.mutation(api.intakeRuns.saveIntakeMatch, {
+      runId,
+      pairId: p[1],
+      pairIds: p,
+      quantity: 3,
+    });
+    expect(saved.alreadySaved).toBe(false);
+    expect(await quantities(w)).toEqual([3]);
+    expect(photoJobs()).toBe(jobs + 1);
+    expect(await stored(w, p[1])).toMatchObject({ savedCopyId: saved.copyId, savedQuantity: 3, photos: "pending" });
+    for (const pairId of [p[0], p[2]]) {
+      const row = await stored(w, pairId);
+      expect(row).toMatchObject({ savedQuantity: 0, savedAt: (await stored(w, p[1])).savedAt });
+      expect(row.savedCopyId).toBeUndefined();
+      expect(row.photos).toBeUndefined();
+    }
+    expect(await linesNamed(w)).toBe(1);
+  });
+
+  test("retrying a save adds nothing, the tile's or the raise's", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry, strawberry]);
+    const first = await save(w, runId, [p[0], p[1]]);
+    expect(await save(w, runId, [p[0], p[1]])).toEqual({ copyId: first.copyId, alreadySaved: true });
+    // One of the other scans, as an old screen would send it.
+    expect(await save(w, runId, [p[1]])).toEqual({ copyId: first.copyId, alreadySaved: true });
+    const raised = await save(w, runId, [p[2], p[3]]);
+    expect(raised).toEqual({ copyId: first.copyId, alreadySaved: false });
+    expect(await save(w, runId, [p[2], p[3]])).toEqual({ copyId: first.copyId, alreadySaved: true });
+    expect(await quantities(w)).toEqual([4]);
+  });
+
+  test("a save is refused whole when a scan was saved, set aside or re-picked since", async () => {
+    const changed = async (change: (w: W, runId: Id<"intakeRuns">, p: Pair[]) => Promise<unknown>) => {
+      const { w, runId, p } = await run([strawberry, strawberry]);
+      await change(w, runId, p);
+      const before = await quantities(w);
+      await expect(save(w, runId, p)).rejects.toThrow(/shuffled/);
+      expect(await quantities(w)).toEqual(before);
+      expect((await stored(w, p[0])).savedAt).toBeUndefined();
+    };
+    await changed((w, runId, p) => save(w, runId, [p[1]]));
+    await changed((w, runId, p) =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: p[1], setAside: true }),
+    );
+    await changed((w, runId, p) =>
+      w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: p[1], cardId: w.fx.gooden1 }),
+    );
+    await changed((w, _runId, p) => w.t.run((ctx) => ctx.db.delete(p[1])));
+  });
+
+  test("the scans sent are distinct, this run's, of one card, holding the lead and no more than a line takes", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, gooden]);
+    const send = (pairId: Pair, pairIds: Pair[]) =>
+      w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, pairIds, quantity: 2 });
+    await expect(send(p[0], [p[0], p[0]])).rejects.toThrow(/shuffled/);
+    await expect(send(p[0], [p[1]])).rejects.toThrow(/shuffled/);
+    await expect(send(p[0], [])).rejects.toThrow(/shuffled/);
+    await expect(send(p[0], [p[0], p[2]])).rejects.toThrow(/shuffled/);
+    await expect(send(p[0], Array<Pair>(INTAKE_TILE_MAX + 1).fill(p[0]))).rejects.toThrow(/more than 999/);
+    // A pair of another run.
+    const foreign = await w.t.run(async (ctx) => {
+      const pairId = await ctx.db.insert("placeholderPairs", {
+        jobId: "job-other",
+        userId: ME.subject,
+        frontIndex: 0,
+        backIndex: 1,
+        confidence: "side-only",
+        mechanism: "manual",
+        score: 0,
+      });
+      const otherRun = await ctx.db.insert("intakeRuns", {
+        userId: ME.subject,
+        jobId: "job-other",
+        homeId: w.boxId,
+        createdAt: 0,
+        lastActivityAt: 0,
+      });
+      const row = (await ctx.db.query("intakeMatches").withIndex("by_pair", (q) => q.eq("pairId", p[1])).first())!;
+      const { _id, _creationTime, ...rest } = row;
+      void _id;
+      void _creationTime;
+      await ctx.db.insert("intakeMatches", { ...rest, runId: otherRun, pairId });
+      return pairId;
+    });
+    await expect(send(p[0], [p[0], foreign])).rejects.toThrow(/shuffled/);
+    expect(await quantities(w)).toEqual([]);
+  });
+
+  test("another collector can't save, split, pick or set aside a tile", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    const tile = { runId, pairId: p[0], pairIds: p };
+    for (const write of [
+      () => w.them.mutation(api.intakeRuns.saveIntakeMatch, { ...tile, quantity: 2 }),
+      () => w.them.mutation(api.intakeRuns.splitIntakeTile, tile),
+      () => w.them.mutation(api.intakeRuns.pickIntakeCard, { ...tile, cardId: w.fx.gooden1 }),
+      () => w.them.mutation(api.intakeRuns.setIntakeMatchAside, { ...tile, setAside: true }),
+    ]) {
+      await expect(write()).rejects.toThrow(/not found/);
+    }
+  });
+
+  test("a saved card scanned again raises its line, and the row that made it counts them", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    const first = await save(w, runId, [p[0]]);
+    await savedLongAgo(w, p[0]);
+    expect((await listed(w, runId, p[1])).tile).toEqual({
+      pairIds: [p[1], p[2]],
+      copies: 2,
+      canSplit: true,
+      bandPairId: p[1],
+    });
+    expect((await listed(w, runId, p[1])).haveHere).toBe(1);
+    const jobs = photoJobs();
+    expect(await save(w, runId, [p[1], p[2]])).toEqual({ copyId: first.copyId, alreadySaved: false });
+    expect(await quantities(w)).toEqual([3]);
+    // No photo job for a raise, though the line's own are still pending.
+    expect(photoJobs()).toBe(jobs);
+    const original = await stored(w, p[0]);
+    expect(original).toMatchObject({ savedQuantity: 3, savedCopyId: first.copyId, photos: "pending" });
+    expect(original.savedAt).toBeGreaterThan(1);
+    for (const pairId of [p[1], p[2]]) {
+      const row = await stored(w, pairId);
+      expect(row).toMatchObject({ savedQuantity: 0, savedAt: original.savedAt });
+      expect(row.savedCopyId).toBeUndefined();
+    }
+    expect(await linesNamed(w)).toBe(1);
+  });
+
+  test("a lone scan of a saved card offers the split, and split it takes its own line", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    await save(w, runId, [p[0]]);
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ pairIds: [p[1], p[2]] });
+    await readsDone(w);
+    expect((await listed(w, runId, p[1])).bulkGroup).toBe("matched");
+    await split(w, runId, [p[1], p[2]]);
+    for (const pairId of [p[1], p[2]]) {
+      expect((await listed(w, runId, pairId)).tile).toMatchObject({ pairIds: [pairId], canSplit: false });
+      expect((await listed(w, runId, pairId)).bulkGroup).toBe("matched");
+    }
+    // Pressed again, nothing changes.
+    await split(w, runId, [p[1]]);
+    await save(w, runId, [p[1]]);
+    await save(w, runId, [p[2]]);
+    expect(await quantities(w)).toEqual([1, 1, 1]);
+    expect(await linesNamed(w)).toBe(3);
+  });
+
+  test("an unmarked scan after a split joins the first tile of that card, and raises nothing", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    await save(w, runId, [p[0]]);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: p[2], setAside: true });
+    await split(w, runId, [p[1]]);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { runId, pairId: p[2], setAside: false });
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ pairIds: [p[1], p[2]], canSplit: true });
+    await save(w, runId, [p[1], p[2]]);
+    expect(await quantities(w)).toEqual([1, 2]);
+  });
+
+  test.each([
+    ["moved", async (w: W, copyId: Id<"collectionCopies">) => {
+      const other = await w.t.run((ctx) =>
+        ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Row 2", lastUpdated: 0 }),
+      );
+      await w.t.run((ctx) => ctx.db.patch(copyId, { homeId: other }));
+    }],
+    ["deleted", async (w: W, copyId: Id<"collectionCopies">) => w.t.run((ctx) => ctx.db.delete(copyId))],
+    ["re-versioned", async (w: W, copyId: Id<"collectionCopies">) =>
+      w.t.run((ctx) => ctx.db.patch(copyId, { cardId: w.fx.gooden1 }))],
+    ["graded", async (w: W, copyId: Id<"collectionCopies">) =>
+      w.t.run((ctx) => ctx.db.patch(copyId, { grading: { grader: "PSA", grade: "10" }, condition: undefined }))],
+    ["edited", async (w: W, copyId: Id<"collectionCopies">) =>
+      w.t.run((ctx) => ctx.db.patch(copyId, { location: "Shelf 9" }))],
+  ] as const)("a line since %s is left alone: the scan takes a new line", async (_name, change) => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    const first = await save(w, runId, [p[0]]);
+    await change(w, first.copyId);
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ canSplit: false });
+    const next = await save(w, runId, [p[1]]);
+    expect(next.copyId).not.toBe(first.copyId);
+    expect(await stored(w, p[1])).toMatchObject({ savedCopyId: next.copyId, savedQuantity: 1, photos: "pending" });
+  });
+
+  test("a line with photos or another row of the box still raises", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    const first = await save(w, runId, [p[0]]);
+    await w.t.run((ctx) => ctx.db.patch(first.copyId, { hasPhotos: true, slot: 3 }));
+    expect(await save(w, runId, [p[1]])).toEqual({ copyId: first.copyId, alreadySaved: false });
+    expect(await w.t.run((ctx) => ctx.db.get(first.copyId))).toMatchObject({ quantity: 2, slot: 3 });
+  });
+
+  test("a raise past 999 is refused and writes nothing", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    await save(w, runId, [p[0]], 999);
+    await expect(save(w, runId, [p[1]])).rejects.toThrow(/999/);
+    expect(await quantities(w)).toEqual([999]);
+    expect((await stored(w, p[1])).savedAt).toBeUndefined();
+  });
+
+  test("the tile prefills the line's price; the same price raises it, another takes a new line", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry, strawberry, strawberry], { minPriceCents: 100 });
+    const price = (pairId: Pair, priceCents: number | null) =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId, priceCents });
+    await price(p[0], 500);
+    const first = await save(w, runId, [p[0]]);
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ linePriceCents: 500, canSplit: true });
+    // Untouched: it goes on the line at the line's price, not the run's.
+    expect((await save(w, runId, [p[1]])).copyId).toBe(first.copyId);
+    // The line's own price, typed: nothing of its own to keep.
+    await price(p[2], 500);
+    expect((await stored(w, p[2])).minPriceCents).toBeUndefined();
+    // The run's Min price, typed over the line's: a different price, so it is kept.
+    await price(p[2], 100);
+    expect((await stored(w, p[2])).minPriceCents).toBe(100);
+    const apart = (await listed(w, runId, p[2])).tile!;
+    expect(apart).toMatchObject({ canSplit: true, pairIds: [p[2], p[3], p[4]] });
+    expect(apart.linePriceCents).toBeUndefined();
+    await savedLongAgo(w, p[0]);
+    const second = await save(w, runId, [p[2]]);
+    expect(second.copyId).not.toBe(first.copyId);
+    await w.t.run(async (ctx) => {
+      const row = (await ctx.db.query("intakeMatches").withIndex("by_pair", (q) => q.eq("pairId", p[2])).first())!;
+      await ctx.db.patch(row._id, { savedAt: 2 });
+    });
+    // A price sent with the save counts the same way.
+    const third = await save(w, runId, [p[3]], 1, { details: { minPriceCents: 700 } });
+    expect(third.copyId).not.toBe(second.copyId);
+    // The newest line now.
+    expect((await listed(w, runId, p[4])).tile).toMatchObject({ linePriceCents: 700 });
+    expect((await copiesOf(w, w.fx.strawberry2)).map((c) => [c.quantity, c.minPriceCents])).toEqual([
+      [2, 500],
+      [1, 100],
+      [1, 700],
+    ]);
+  });
+
+  test("a tile's price is its first scan's that has one", async () => {
+    const { w, runId, p } = await run([gooden, strawberry]);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: p[1], priceCents: 300 });
+    // Picked onto one card, the two tiles become one.
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: p[0], cardId: w.fx.strawberry2 });
+    await save(w, runId, p);
+    expect((await copiesOf(w, w.fx.strawberry2)).map((c) => [c.quantity, c.minPriceCents])).toEqual([[2, 300]]);
+  });
+
+  test("a serial number covers one scan: the others stay, and it saves on its own", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    // Read off the second scan: it leaves the tile.
+    await w.me.mutation(api.intakeRuns.setIntakeMatchSerial, { runId, pairId: p[1], serialNumber: "3/50" });
+    expect((await listed(w, runId, p[0])).tile).toMatchObject({ pairIds: [p[0], p[2]] });
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ pairIds: [p[1]], canSplit: false });
+    await expect(save(w, runId, p)).rejects.toThrow(/one of a kind/);
+    await expect(save(w, runId, [p[0], p[2]], 2, { serialNumber: "1/50" })).rejects.toThrow(/one of a kind/);
+    expect(await quantities(w)).toEqual([]);
+    // Typed on the merged tile: the lead alone, one copy.
+    await save(w, runId, [p[0]], 2, { serialNumber: "1/50" });
+    expect(await quantities(w)).toEqual([1]);
+    expect((await listed(w, runId, p[2])).tile).toMatchObject({ pairIds: [p[2]], canSplit: false });
+    await save(w, runId, [p[1]]);
+    await save(w, runId, [p[2]]);
+    expect(await quantities(w)).toEqual([1, 1, 1]);
+  });
+
+  test("a raw 1 of 1 is a tile a scan and never raised", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    await w.t.run((ctx) => ctx.db.patch(w.fx.strawberry2, { printRun: 1 }));
+    for (const pairId of p) {
+      expect((await listed(w, runId, pairId)).tile).toMatchObject({ pairIds: [pairId], canSplit: false });
+    }
+    await save(w, runId, [p[0]]);
+    expect((await listed(w, runId, p[1])).tile).toMatchObject({ canSplit: false });
+    await save(w, runId, [p[1]]);
+    expect(await quantities(w)).toEqual([1, 1]);
+  });
+
+  test("a Fits tap takes one for the binder and the rest on a new home line; its home line is raised later", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry, strawberry, strawberry]);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }),
+    );
+    const home = await save(w, runId, [p[0]]);
+    await savedLongAgo(w, p[0]);
+    const filed = await save(w, runId, [p[1], p[2]], 2, { homeId: binder });
+    expect(filed.copyId).not.toBe(home.copyId);
+    const row = await stored(w, p[1]);
+    expect(row).toMatchObject({ savedQuantity: 1, savedRestQuantity: 1, savedHomeId: binder });
+    // It never raises: the home has two lines now.
+    expect((await copiesOf(w, w.fx.strawberry2)).filter((c) => c.homeId === w.boxId)).toHaveLength(2);
+    expect((await stored(w, p[2])).savedCopyId).toBeUndefined();
+    expect(await save(w, runId, [p[1], p[2]], 2, { homeId: binder })).toEqual({ copyId: filed.copyId, alreadySaved: true });
+    // The split's home line is the newest: it is the one raised.
+    expect(await save(w, runId, [p[3], p[4]])).toEqual({ copyId: row.savedRestCopyId, alreadySaved: false });
+    expect(await stored(w, p[1])).toMatchObject({ savedQuantity: 1, savedRestQuantity: 3 });
+    expect(await save(w, runId, [p[3], p[4]])).toEqual({ copyId: row.savedRestCopyId, alreadySaved: true });
+  });
+
+  test("a tile shows its least sure scan's band, and is in a bulk save only when every scan is", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    await readsDone(w);
+    expect((await listed(w, runId, p[0])).bulkGroup).toBe("matched");
+    const row = await stored(w, p[1]);
+    await w.t.run((ctx) => ctx.db.patch(row._id, { band: "check" }));
+    const lead = await listed(w, runId, p[0]);
+    expect(lead.tile!.bandPairId).toBe(p[1]);
+    expect(lead.bulkGroup).toBeUndefined();
+    expect((await listed(w, runId, p[1])).bulkGroup).toBeUndefined();
+  });
+
+  test("pick, matcher again and set aside act on every scan of the tile", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    const tile = { runId, pairId: p[0], pairIds: p };
+    await split(w, runId, [p[0]]);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { ...tile, cardId: w.fx.gooden1 });
+    for (const pairId of p) {
+      const row = await stored(w, pairId);
+      expect(row).toMatchObject({ cardId: w.fx.gooden1, byUser: true });
+      // A new card drops the mark: it was about the old one.
+      expect(row.repeatIsSecondCopy).toBeUndefined();
+    }
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { ...tile, cardId: null });
+    await drainScheduled(w.t);
+    for (const pairId of p) expect(await stored(w, pairId)).toMatchObject({ cardId: w.fx.strawberry2 });
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { ...tile, setAside: true });
+    for (const pairId of p) expect((await stored(w, pairId)).setAside).toBe(true);
+    await w.me.mutation(api.intakeRuns.setIntakeMatchAside, { ...tile, setAside: false });
+    expect((await listed(w, runId, p[0])).tile).toMatchObject({ pairIds: p });
+  });
+
+  test("rows answered before this shipped merge, and the old flag is neither read nor listed", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    await w.t.run(async (ctx) => {
+      const rows = await ctx.db.query("intakeMatches").collect();
+      const of = (i: number) => rows.find((r) => r.pairId === p[i])!;
+      // One answered "second copy", one never answered.
+      await ctx.db.patch(of(1)._id, { repeatOfPairId: p[0], repeatIsSecondCopy: true });
+      await ctx.db.patch(of(2)._id, { repeatOfPairId: p[0] });
+    });
+    const lead = await listed(w, runId, p[0]);
+    expect(lead.tile).toMatchObject({ pairIds: p, copies: 3, canSplit: true });
+    expect(lead).not.toHaveProperty("repeatOfPairId");
+    await save(w, runId, p);
+    expect(await quantities(w)).toEqual([3]);
+  });
+
+  test("a tile is on the lead row of the ids-only list too", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry]);
+    await save(w, runId, [p[0]]);
+    const rows = await w.me.query(api.intakeRuns.listIntakeMatchRows, { runId });
+    expect(rows.find((r) => r.pairId === p[1])!.tile).toEqual({ pairIds: [p[1]], copies: 1, canSplit: true, bandPairId: p[1] });
+    expect(rows.find((r) => r.pairId === p[0])!.tile).toBeUndefined();
   });
 });

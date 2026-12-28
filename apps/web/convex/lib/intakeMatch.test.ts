@@ -11,10 +11,10 @@ import {
   INTAKE_NONE_BELOW,
   intakeBandFor,
   intakeBulkGroup,
+  intakeLeastSure,
   intakeNamesFor,
-  intakeRepeatChanges,
-  intakeSavedPairOwns,
   intakeShownCheckState,
+  intakeTiles,
   matchIntakePair,
   normalizeIntakeCardNumber,
   type IntakeCandidate,
@@ -174,10 +174,8 @@ describe("intakeBulkGroup (NEO-939)", () => {
     expect(intakeBulkGroup({ ...open, band: "check", versionBand: "checkThis" })).toBeNull();
   });
 
-  test("no card, an unanswered repeat, set aside or saved is in neither", () => {
+  test("no card, set aside or saved is in neither", () => {
     expect(intakeBulkGroup({ band: "matched" })).toBeNull();
-    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p" })).toBeNull();
-    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p", repeatIsSecondCopy: true })).toBe("matched");
     expect(intakeBulkGroup({ ...open, setAside: true })).toBeNull();
     expect(intakeBulkGroup({ ...open, savedAt: 1 })).toBeNull();
   });
@@ -197,28 +195,64 @@ describe("intakeBulkGroup (NEO-939)", () => {
   });
 });
 
-describe("repeats on a run that is or was wide (NEO-939)", () => {
-  const row = (pairId: string, frontIndex: number, savedAt?: number) => ({
-    pairId,
-    frontIndex,
+describe("intakeTiles (NEO-1073)", () => {
+  type Row = Parameters<typeof intakeTiles>[0][number] & { id: string };
+  const row = (id: string, at: number, over: Partial<Row> = {}): Row => ({
+    id,
+    _creationTime: at,
     cardId: "c1",
-    ...(savedAt ? { savedAt } : {}),
-    repeatOfPairId: undefined as string | undefined,
+    ...over,
   });
-  const flags = (changes: ReturnType<typeof intakeRepeatChanges>) =>
-    Object.fromEntries(changes.map((c) => [c.row.pairId, c.repeatOfPairId]));
-  const rows = [row("early", 4), row("late", 10, 1)];
+  const tiles = (rows: Row[], { wide = false, ownLine = [] as string[] } = {}) =>
+    intakeTiles(rows, { wide, ownLine: (cardId) => ownLine.includes(cardId) }).map((t) => t.map((r) => r.id));
+  const mark = { repeatIsSecondCopy: true };
 
-  test("a wide run and a narrowed one let a saved pair own its card; a never-wide one does not", () => {
-    expect(intakeSavedPairOwns({ scope: { kind: "any" } })).toBe(true);
-    expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
-    expect(intakeSavedPairOwns({ variantId: "v" })).toBe(false);
-    expect(intakeSavedPairOwns({})).toBe(false);
+  test("open rows of one card are one tile, in the order made; another card has its own", () => {
+    expect(tiles([row("b", 2), row("x", 3, { cardId: "c2" }), row("a", 1)])).toEqual([["a", "b"], ["x"]]);
   });
 
-  test("saved first asks about the earlier scan; otherwise scan order stands", () => {
-    expect(flags(intakeRepeatChanges(rows, true))).toEqual({ early: "late" });
-    expect(flags(intakeRepeatChanges(rows))).toEqual({ late: "early" });
+  test("no card, set aside, saved and (wide) still being checked are in no tile", () => {
+    const rows = [
+      row("a", 1, { cardId: undefined }),
+      row("b", 2, { setAside: true }),
+      row("c", 3, { savedAt: 1 }),
+      row("d", 4, { checkState: "pending", versionBand: "matched" }),
+      row("e", 5, { versionBand: "matched" }),
+      // Picked by hand: never checked, so not waiting.
+      row("f", 6, { byUser: true }),
+    ];
+    expect(tiles(rows, { wide: true })).toEqual([["e", "f"]]);
+    // On one checklist a row still being read for its serial is counted.
+    expect(tiles([row("a", 1, { checkState: "pending" }), row("b", 2, { checkAttempt: 0 })])).toEqual([["a", "b"]]);
+  });
+
+  test("a serial number or a card that keeps its own line is a tile each", () => {
+    expect(tiles([row("a", 1), row("b", 2, { serialNumber: "3/50" }), row("c", 3, { serialNumber: "" })])).toEqual([
+      ["b"],
+      ["a", "c"],
+    ]);
+    expect(tiles([row("a", 1), row("b", 2)], { ownLine: ["c1"] })).toEqual([["a"], ["b"]]);
+  });
+
+  test("\"Different Cards\" rows are a tile each; an unmarked scan joins the first of them", () => {
+    expect(tiles([row("a", 1, mark), row("b", 2, mark)])).toEqual([["a"], ["b"]]);
+    expect(tiles([row("a", 1, mark), row("b", 2, mark), row("c", 3)])).toEqual([["a", "c"], ["b"]]);
+    // An answered "second copy" from before: one tile, with its unmarked scan.
+    expect(tiles([row("a", 1), row("b", 2, mark)])).toEqual([["a", "b"]]);
+    // Brought back from set aside, the earlier one counts with the one still marked.
+    expect(tiles([row("a", 1), row("b", 2, mark), row("c", 3, mark)])).toEqual([["a", "b"], ["c"]]);
+  });
+});
+
+describe("intakeLeastSure (NEO-1073)", () => {
+  test("the least sure band wins, the earliest of equals", () => {
+    const matched = { id: "m", band: "matched" as const };
+    const likely = { id: "l", band: "check" as const, versionBand: "likelyBase" as const };
+    const check = { id: "c", band: "check" as const };
+    const checkThis = { id: "t", band: "check" as const, versionBand: "checkThis" as const };
+    expect(intakeLeastSure([matched, likely]).id).toBe("l");
+    expect(intakeLeastSure([likely, checkThis, check]).id).toBe("t");
+    expect(intakeLeastSure([matched, { ...matched, id: "n" }]).id).toBe("m");
   });
 });
 

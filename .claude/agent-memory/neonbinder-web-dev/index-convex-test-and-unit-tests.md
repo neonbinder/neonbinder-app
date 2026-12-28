@@ -93,3 +93,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Seed stored counts before asserting them](reference_seed_stored_counts_or_the_recount_hides_a_dropped_change.md) — absent count/tally is recounted from rows, hiding a dropped CountChange
 - [Card panel test on the demo store](reference_card_panel_test_on_the_demo_store.md) — real fixture card id, listing needs capability + stubListing, inventory side for box homes
 - [convex-test ids fail id-shape regexes](reference_convex_test_ids_fail_real_id_shape_regexes.md) — table name has capitals, so `[0-9a-z]{31,37}` parsers return null; compare built strings
+- [Intake rows stay pending under a stubbed check pool](reference_intake_rows_stay_pending_under_a_stubbed_check_pool.md) — bulkGroup never set; assert it positive before asserting it goes

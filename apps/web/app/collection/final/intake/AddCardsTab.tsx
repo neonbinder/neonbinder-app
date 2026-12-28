@@ -28,14 +28,17 @@ import {
   cardTitle,
   cardVersionLine,
   cardsForPicking,
+  inBand,
   needsDrawer,
   useIntakeSim,
   type Details,
   type HadOf,
   type IntakeSim,
   type Item,
+  type Save,
   type Stage,
 } from "./sim";
+import { sameLineItem } from "../store";
 import {
   AddSources,
   CardPicker,
@@ -52,6 +55,7 @@ import {
   QTY_ATTR,
   QtyField,
   RING,
+  SPLIT_ATTR,
   ScanImage,
   StageCounters,
   effectiveDetails,
@@ -81,6 +85,10 @@ import "./intake.css";
  *   (r R c C s x X u), y for yes, o to open it, e to open its front photo,
  *   j/k and h/l to move. In a quantity field only digits type; a letter is
  *   that card's shortcut.
+ *
+ * NEO-1073: a card scanned more than once is one waiting tile, its count
+ * already-here plus scans; Enter saves it, or raises the line the run already
+ * saved. "Different Cards" splits the scans apart.
  *
  * NEO-481: every scan opens the card photo viewer, as on the signed-in tab.
  * The demo has no backend, so a turn or crop saved there is kept in this
@@ -174,6 +182,42 @@ export default function AddCardsTab() {
   // NEO-939: above a single checklist, results read Matched, Likely Base or Check this.
   const wide = setPick?.wide ?? false;
   const sim = useIntakeSim({ setChosen: setPick !== null, wide, homeId, hadOf });
+  const kind = side === "inventory" ? "box" : "binder";
+
+  /**
+   * NEO-1073 — the saved card whose line a waiting tile's save raises: the
+   * run's newest save of this card here, while a line in the home still takes
+   * these details. A split tile raises nothing.
+   */
+  const earlierSave = (item: Item): Item | null => {
+    const cardId = item.match.cardId;
+    if (item.stage !== "review" || item.split || item.details.serial || !cardId) return null;
+    const earlier = sim.items
+      // Only a save that put copies in: one at 0 has no line.
+      .filter((i) => i.stage === "saved" && i.qty > i.had && i.match.cardId === cardId && i.homeId === item.homeId && !i.details.serial)
+      .sort((a, b) => (b.filed?.at ?? 0) - (a.filed?.at ?? 0))[0];
+    if (!earlier) return null;
+    const details = copyDetails(effectiveDetails(item, setup.defaults), 1, item.homeId);
+    const held = (copies?.[cardId] ?? []).some((c) => sameLineItem(c, { ...details, homeId: item.homeId, slot: c.slot }));
+    return held ? earlier : null;
+  };
+  /** A box tile raising a line starts at that line's price; a different one typed starts a new line. */
+  const withLinePrice = (item: Item): Item => {
+    if (kind !== "box" || item.details.priceCents != null) return item;
+    const price = earlierSave(item)?.filed?.priceCents;
+    return price == null ? item : { ...item, details: { ...item.details, priceCents: price } };
+  };
+  const tiles = sim.items.map(withLinePrice);
+  const raisedBy = (item: Item): Item | null => {
+    const earlier = earlierSave(item);
+    if (!earlier) return null;
+    const samePrice = kind !== "box" || effectiveDetails(item, setup.defaults).priceCents === earlier.filed?.priceCents;
+    return samePrice ? earlier : null;
+  };
+  /** The tile holding this scan. */
+  const find = (id: string) => tiles.find((i) => i.id === id || i.scans?.some((scan) => scan.id === id));
+  /** The scan itself: its own photos, not its tile's lead. */
+  const findScan = (id: string) => tiles.flatMap((i) => i.scans ?? [i]).find((i) => i.id === id);
 
   // NEO-844, NEO-975 — the demo has no server, so the rule is held here: a card goes
   // into a box with a price of its own (the tile's, or the one in Defaults), or with a
@@ -190,55 +234,64 @@ export default function AddCardsTab() {
 
   // --- Saving: a card saves when you say yes, enter a quantity, or save the batch.
   const written = useRef(new Set<string>());
-  const write = (list: Item[]) => {
+  /** Saves tiles as drawn: each one's scans, count and price, writing what it adds. */
+  const save = (list: Item[]) => {
+    const saves: Save[] = [];
     for (const item of list) {
       const card = item.match.cardId ? cardById.get(item.match.cardId) : undefined;
-      const adding = item.qty - item.had;
+      if (item.stage !== "review" || !item.match.cardId) continue;
+      // A serial number is one copy.
+      const qty = item.details.serial ? Math.min(item.qty, item.had + 1) : item.qty;
+      const details = effectiveDetails(item, setup.defaults);
+      saves.push({
+        id: item.id,
+        scanIds: (item.scans ?? [item]).map((scan) => scan.id),
+        had: item.had,
+        qty,
+        priceCents: details.priceCents,
+        raises: raisedBy(item)?.id ?? null,
+      });
+      const adding = qty - item.had;
       if (!card || adding < 1 || written.current.has(item.id)) continue;
       written.current.add(item.id);
-      const details = copyDetails(effectiveDetails(item, setup.defaults), adding, item.homeId);
-      actions.addLineItem(card, details).catch((error: unknown) => notify(writeErrorMessage(error)));
+      actions.addLineItem(card, copyDetails(details, adding, item.homeId)).catch((error: unknown) => notify(writeErrorMessage(error)));
     }
+    sim.actions.save(saves);
   };
-  const find = (id: string) => sim.items.find((i) => i.id === id);
-  /** A bulk save: every waiting card of one band, and only that band. */
+  /** A bulk save: every waiting tile of one band, and only that band. */
   const saveBand = (band: "matched" | "likelyBase") => {
-    const ready = sim.items.filter((i) => i.stage === "review" && bandOf(i, wide) === band);
+    const ready = tiles.filter((i) => inBand(i, band, wide));
+    // NEO-975: the priced cards save; the rest are said once.
     const short = ready.filter(unpriced);
-    if (short.length > 0) {
-      // NEO-975: the priced cards save; the rest are said once.
-      const priced = ready.filter((i) => !unpriced(i));
-      priced.forEach((i) => sim.actions.confirm(i.id));
-      write(priced);
-      return holdPress(unpricedCardsLine(short.length));
-    }
-    if (band === "matched") sim.actions.saveAllConfident();
-    else sim.actions.saveLikelyBase();
-    write(ready);
+    save(ready.filter((i) => !unpriced(i)));
+    if (short.length > 0) holdPress(unpricedCardsLine(short.length));
   };
   const intake: IntakeSim = {
     ...sim,
+    items: tiles,
     actions: {
       ...sim.actions,
       confirm: (id) => {
         const item = find(id);
-        if (item && unpriced(item)) return holdPress();
-        sim.actions.confirm(id);
-        if (item?.stage === "review" && item.match.cardId) write([item]);
+        if (!item) return;
+        if (unpriced(item)) return holdPress();
+        save([item]);
       },
       setQty: (id, qty) => {
         const item = find(id);
-        if (item && unpriced(item) && qty > 0) return holdPress();
-        sim.actions.setQty(id, qty);
-        if (item?.stage === "review" && item.match.cardId) write([{ ...item, qty: Math.max(0, qty) }]);
+        if (!item) return;
+        if (unpriced(item) && qty > 0) return holdPress();
+        save([{ ...item, qty: Math.max(0, qty) }]);
       },
       saveAllConfident: () => saveBand("matched"),
       saveLikelyBase: () => saveBand("likelyBase"),
     },
   };
+  /** "Different Cards" shows only while saving would put scans together. */
+  const merges = (item: Item) => item.stage === "review" && ((item.scans?.length ?? 1) > 1 || raisedBy(item) !== null);
 
   // --- Lanes and selection.
-  const lanes = LANES.map((lane) => sim.items.filter((i) => lane.stages.includes(i.stage)));
+  const lanes = LANES.map((lane) => tiles.filter((i) => lane.stages.includes(i.stage)));
   const selected = selectedId ? (find(selectedId) ?? null) : null;
   const open = openId ? (find(openId) ?? null) : null;
 
@@ -296,9 +349,20 @@ export default function AddCardsTab() {
     if (heldVariant && (priceCents ?? setup.defaults.priceCents) === null) return holdPress();
     const item = find(id);
     sim.actions.setDetails(id, { priceCents });
-    sim.actions.confirm(id);
-    if (item?.stage === "review" && item.match.cardId) write([{ ...item, details: { ...item.details, priceCents } }]);
+    if (item) save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
     nextQty(id);
+  };
+
+  /** NEO-1073: each scan its own card; the count of the one left here takes focus. */
+  const splitTile = (item: Item) => {
+    sim.actions.differentCards((item.scans ?? [item]).map((scan) => scan.id));
+    setSelectedId(item.id);
+    requestAnimationFrame(() => {
+      const scope = open ? document.querySelector('[role="dialog"]') : document.querySelector(`[${TILE_ATTR}="${item.id}"]`);
+      const count = scope?.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+      count?.focus();
+      count?.select();
+    });
   };
 
   // The card whose drawer was just closed: focus coming back to it must not
@@ -307,6 +371,13 @@ export default function AddCardsTab() {
   const closeDrawer = () => {
     shut.current = openId;
     setOpenId(null);
+    // NEO-1073: a pick can merge the open card into another tile; focus follows it there.
+    const tile = openId ? find(openId) : undefined;
+    if (tile && tile.id !== openId) {
+      shut.current = tile.id;
+      setSelectedId(tile.id);
+      focusTile(tile.id, true);
+    }
   };
 
   // --- Keys, on the selected card. The handler reads this render's state
@@ -396,6 +467,11 @@ export default function AddCardsTab() {
     const tool = FIX_TOOLS.find((t) => t.key === key);
     if (tool) {
       e.preventDefault();
+      // NEO-1073: swap and unpair act on one scan, so a tile of several opens to pick it.
+      if ((key === "s" || key === "u") && (selected.scans?.length ?? 1) > 1) {
+        setOpenId(selected.id);
+        return;
+      }
       // Reject and unpair take the card out of its lane: selection moves on.
       if (key === "x" || key === "X" || key === "u" || key === "d") setSelectedId(neighbour(selected.id));
       tool.run(intake, selected);
@@ -410,8 +486,6 @@ export default function AddCardsTab() {
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
   }, []);
-
-  const kind = side === "inventory" ? "box" : "binder";
 
   return (
     <div data-motion="high" className="space-y-4">
@@ -443,7 +517,7 @@ export default function AddCardsTab() {
           {setup.defaults.grading ? `, ${setup.defaults.grading.grader}` : ""}
         </NeonButton>
         <div className="ml-auto min-w-[18rem] flex-1">
-          <StageCounters sim={sim} compact />
+          <StageCounters sim={intake} compact />
         </div>
         {heldVariant && (
           <div ref={holdRef} className="w-full">
@@ -580,20 +654,21 @@ export default function AddCardsTab() {
                       <ReviewTile
                         item={i}
                         sim={intake}
-                        selected={i.id === selectedId}
+                        selected={i.id === selected?.id}
                         onOpen={() => setOpenId(i.id)}
                         onYes={() => yesClicked(i.id)}
                         onEnter={() => nextQty(i.id)}
+                        onSplit={merges(i) ? () => splitTile(i) : undefined}
                         onPriceEnter={kind === "box" ? (cents) => savePriced(i.id, cents) : undefined}
                         defaults={setup.defaults}
                         editOf={editOf}
-                        onOpenPhoto={(side, opener) => openPhoto(i.id, side, opener)}
+                        onOpenPhoto={openPhoto}
                       />
                     ) : (
                       <MiniTile
                         item={i}
                         wide={intake.wide}
-                        selected={i.id === selectedId}
+                        selected={i.id === selected?.id}
                         edit={editOf(i.id, "front")}
                         onOpenPhoto={(opener) => openPhoto(i.id, "front", opener)}
                       />
@@ -616,14 +691,23 @@ export default function AddCardsTab() {
             kind={kind}
             onClose={closeDrawer}
             editOf={editOf}
-            onOpenPhoto={(side, opener) => openPhoto(open.id, side, opener)}
+            onOpenPhoto={openPhoto}
+            onSplit={merges(open) ? () => splitTile(open) : undefined}
+            onTakeOut={(scanId) => {
+              // The drawer stays on the tile when its first scan leaves it.
+              const next = open.scans?.find((scan) => scan.id !== scanId)?.id;
+              if (next && scanId === open.id) {
+                setOpenId(next);
+                setSelectedId(next);
+              }
+            }}
           />
         </Overlay>
       )}
       {/* After the drawer, so it opens over it; Escape closes only the viewer. */}
       {viewing &&
         (() => {
-          const item = find(viewing.itemId);
+          const item = findScan(viewing.itemId);
           if (!item) return null;
           return (
             <DemoPhotoViewer
@@ -671,6 +755,11 @@ function DemoPhotoViewer({
   return <CardPhotoViewer source={source} initialSide={side} onClose={onClose} />;
 }
 
+/** NEO-1073 — "scan 2 of 3" for a tile of several scans; nothing for one. */
+function scanName(index: number, of: number): string | undefined {
+  return of > 1 ? `scan ${index + 1} of ${of}` : undefined;
+}
+
 /** NEO-481 — the key a demo photo button carries in every lane (`photoOpenerProps`). */
 function demoOpenerKey(itemId: string, side: "front" | "back"): string {
   return `demo:${itemId}:${side}`;
@@ -690,11 +779,14 @@ function PhotoButton({
   edit,
   onOpen,
   hideFileName,
+  scan,
 }: {
   item: Item;
   side: "front" | "back";
   size: "sm" | "md" | "lg";
   hideFileName?: boolean;
+  /** NEO-1073: which of a tile's scans this is ("scan 2 of 3"), when it shows several. */
+  scan?: string;
   edit: PhotoEdit | undefined;
   onOpen: (opener: HTMLElement) => void;
 }) {
@@ -702,7 +794,7 @@ function PhotoButton({
   return (
     <button
       type="button"
-      aria-label={`Open ${side} of ${card ?? "this scan"}`}
+      aria-label={`Open ${side} of ${card ?? "this scan"}${scan ? `, ${scan}` : ""}`}
       {...photoOpenerProps(demoOpenerKey(item.id, side))}
       onClick={(e) => onOpen(e.currentTarget)}
       className={`block shrink-0 cursor-zoom-in rounded-md ${RING}`}
@@ -784,6 +876,7 @@ function ReviewTile({
   onOpen,
   onYes,
   onEnter,
+  onSplit,
   onPriceEnter,
   defaults,
   editOf,
@@ -795,18 +888,34 @@ function ReviewTile({
   onOpen: () => void;
   onYes: () => void;
   onEnter: () => void;
+  /** NEO-1073: present only while saving this tile would put scans together. */
+  onSplit: (() => void) | undefined;
   /** NEO-481: a box run's price field; absent for a binder, which never shows a price. */
   onPriceEnter: ((priceCents: number | null) => void) | undefined;
   defaults: Details;
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
-  onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
+  onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
 }) {
   return (
     <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected, sim.wide)}`}>
       <div className="flex flex-wrap gap-2">
-        <div className="flex max-w-full shrink-0 flex-wrap gap-1">
-          <PhotoButton item={item} side="front" size="sm" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
-          <PhotoButton item={item} side="back" size="sm" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
+        {/* Every scan of the card, its front and back kept together. */}
+        <div className="flex max-w-full shrink-0 flex-wrap gap-2">
+          {(item.scans ?? [item]).map((scan, n, all) => (
+            <div key={scan.id} className="flex gap-1">
+              {(["front", "back"] as const).map((s) => (
+                <PhotoButton
+                  key={s}
+                  item={scan}
+                  side={s}
+                  size="sm"
+                  scan={scanName(n, all.length)}
+                  edit={editOf(scan.id, s)}
+                  onOpen={(o) => onOpenPhoto(scan.id, s, o)}
+                />
+              ))}
+            </div>
+          ))}
         </div>
         {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
@@ -837,6 +946,20 @@ function ReviewTile({
         </NeonButton>
         <QtyField item={item} sim={sim} onEnter={onEnter} />
         {onPriceEnter && <PriceField item={item} sim={sim} defaults={defaults} onEnter={onPriceEnter} />}
+        {onSplit && (
+          <NeonButton
+            size="1"
+            variant="secondary"
+            outline
+            className="max-sm:min-h-11"
+            {...{ [SPLIT_ATTR]: item.id }}
+            // A press must not take focus from the count: leaving it would save.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onSplit}
+          >
+            Different Cards
+          </NeonButton>
+        )}
       </div>
     </div>
   );
@@ -851,6 +974,8 @@ function Drawer({
   onClose,
   editOf,
   onOpenPhoto,
+  onSplit,
+  onTakeOut,
 }: {
   item: Item;
   sim: IntakeSim;
@@ -859,8 +984,13 @@ function Drawer({
   kind: "binder" | "box";
   onClose: () => void;
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
-  onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
+  onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
+  onSplit: (() => void) | undefined;
+  /** A tool is about to take this scan off the tile. */
+  onTakeOut: (scanId: string) => void;
 }) {
+  const scans = item.scans ?? [item];
+  const several = scans.length > 1;
   const [picking, setPicking] = useState(false);
   const details = effectiveDetails(item, setup.defaults);
   return (
@@ -877,10 +1007,34 @@ function Drawer({
       <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         <ItemBadge item={item} wide={sim.wide} />
         {/* Two large cards are wider than a phone's drawer; the back then goes under the front. */}
-        <div className="flex flex-wrap gap-3">
-          <PhotoButton item={item} side="front" size="lg" edit={editOf(item.id, "front")} onOpen={(o) => onOpenPhoto("front", o)} />
-          <PhotoButton item={item} side="back" size="lg" edit={editOf(item.id, "back")} onOpen={(o) => onOpenPhoto("back", o)} />
-        </div>
+        {scans.map((scan, n) => (
+          <div key={scan.id} className="space-y-2">
+            <div className="flex flex-wrap gap-3">
+              {(["front", "back"] as const).map((s) => (
+                <PhotoButton
+                  key={s}
+                  item={scan}
+                  side={s}
+                  size="lg"
+                  scan={scanName(n, scans.length)}
+                  edit={editOf(scan.id, s)}
+                  onOpen={(o) => onOpenPhoto(scan.id, s, o)}
+                />
+              ))}
+            </div>
+            {several && (
+              <FixTools
+                item={scan}
+                sim={sim}
+                part="scan"
+                scan={scanName(n, scans.length)}
+                onRun={(key) => {
+                  if (key === "x" || key === "X" || key === "u") onTakeOut(scan.id);
+                }}
+              />
+            )}
+          </div>
+        ))}
         <NeedsYou item={item} sim={sim} onPick={() => setPicking(true)} />
         {picking ? (
           <CardPicker item={item} sim={sim} onDone={() => setPicking(false)} />
@@ -889,7 +1043,7 @@ function Drawer({
             Wrong card? Find it
           </button>
         )}
-        <FixTools item={item} sim={sim} showKeys />
+        <FixTools item={item} sim={sim} showKeys part={several ? "card" : undefined} />
         <HomeSelect
           value={item.homeId}
           homes={homes}
@@ -909,6 +1063,17 @@ function Drawer({
           >
             Save this card
           </NeonButton>
+          {onSplit && (
+            <NeonButton
+              variant="secondary"
+              outline
+              {...{ [SPLIT_ATTR]: item.id }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onSplit}
+            >
+              Different Cards
+            </NeonButton>
+          )}
         </div>
       </div>
     </div>

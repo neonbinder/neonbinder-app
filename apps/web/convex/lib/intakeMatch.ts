@@ -93,61 +93,6 @@ export function intakeBandFor(cardId: string | null, confidence: number): Intake
 }
 
 /**
- * NEO-939 — whether a run's saved pair owns its card over an earlier scan: a
- * run whose pick is wide, or was (`wasWide`). The one test the repeat flags
- * and the save that writes them share.
- */
-export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; wasWide?: boolean }): boolean {
-  return (run.variantId === undefined && run.scope !== undefined) || run.wasWide === true;
-}
-
-/**
- * Repeats: the earliest-scanned pair matched to a card owns it; any later pair
- * matched to the same card points at it. Returns the rows whose flag is not
- * that, with the flag each should carry. `rows` are a whole run's, or (NEO-939)
- * every row of the cards being re-flagged, in the order the run's index gives.
- *
- * NEO-939, `savedOwns` (`intakeSavedPairOwns`): a SAVED pair owns its card
- * before any unsaved one, whatever the scan order, so a re-scan of a saved card
- * is always asked about. A saved pair taking the card over from another pair of
- * that same card leaves an answered "second copy" answered (`keepAnswer`).
- */
-export function intakeRepeatChanges<
-  Row extends {
-    pairId: string;
-    cardId?: string;
-    frontIndex: number;
-    repeatOfPairId?: string;
-    repeatIsSecondCopy?: boolean;
-    savedAt?: number;
-  },
->(
-  rows: ReadonlyArray<Row>,
-  savedOwns = false,
-): Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> {
-  const savedFirst = (row: Row) => (savedOwns && row.savedAt !== undefined ? 0 : 1);
-  const byPair = new Map<string, Row>(rows.map((row) => [row.pairId, row]));
-  const firstFor = new Map<string, Row["pairId"]>();
-  const changes: Array<{ row: Row; repeatOfPairId: Row["pairId"] | undefined; keepAnswer?: true }> = [];
-  for (const row of [...rows].sort((a, b) => savedFirst(a) - savedFirst(b) || a.frontIndex - b.frontIndex)) {
-    let repeatOfPairId: Row["pairId"] | undefined;
-    if (row.cardId) {
-      repeatOfPairId = firstFor.get(row.cardId);
-      if (!repeatOfPairId) firstFor.set(row.cardId, row.pairId);
-    }
-    if (row.repeatOfPairId === repeatOfPairId) continue;
-    const keepAnswer =
-      savedOwns &&
-      !!row.repeatIsSecondCopy &&
-      repeatOfPairId !== undefined &&
-      byPair.get(repeatOfPairId)?.savedAt !== undefined &&
-      byPair.get(row.repeatOfPairId ?? "")?.cardId === row.cardId;
-    changes.push({ row, repeatOfPairId, ...(keepAnswer ? { keepAnswer: true as const } : {}) });
-  }
-  return changes;
-}
-
-/**
  * NEO-939 — a pair's check state as a screen and the bulk saves read it: a pair
  * still waiting for its check is "pending", never answered. On a wide run that
  * is any unanswered pair with no check yet (never one the collector picked: it
@@ -177,19 +122,17 @@ export type IntakeBulkGroup = "matched" | "likelyBase";
 
 /**
  * NEO-939 — which bulk save takes an open pair, or null for neither: it must
- * name a card, a repeat must have been answered "second copy", and it goes by
- * its band. A wide run's Likely Base is its own group, never Matched. A pair
- * still being read, or waiting to be (`intakeShownCheckState`), waits, or its
- * serial number would not be on the copy. On a single checklist
- * (`oneChecklist`), a pair still carrying a wide pick's verdict (a kept Likely
- * Base or Check this) is in neither.
+ * name a card, and it goes by its band. A wide run's Likely Base is its own
+ * group, never Matched. A pair still being read, or waiting to be
+ * (`intakeShownCheckState`), waits, or its serial number would not be on the
+ * copy. On a single checklist (`oneChecklist`), a pair still carrying a wide
+ * pick's verdict (a kept Likely Base or Check this) is in neither. NEO-1073: a
+ * tile of several scans is in one only when every scan is in the same one.
  */
 export function intakeBulkGroup(row: {
   cardId?: string;
   band: IntakeBand;
   versionBand?: "matched" | "likelyBase" | "checkThis";
-  repeatOfPairId?: string;
-  repeatIsSecondCopy?: boolean;
   setAside?: boolean;
   savedAt?: number;
   checkState?: "pending" | "done" | "failed" | "capped";
@@ -197,9 +140,78 @@ export function intakeBulkGroup(row: {
   if (row.checkState === "pending") return null;
   if (oneChecklist && row.versionBand !== undefined) return null;
   if (!row.cardId || row.savedAt !== undefined || row.setAside) return null;
-  if (row.repeatOfPairId && !row.repeatIsSecondCopy) return null;
   if (row.versionBand === "likelyBase") return "likelyBase";
   return row.band === "matched" ? "matched" : null;
+}
+
+/** What tiling reads of a pair's match row. */
+export interface IntakeTileRow {
+  _creationTime: number;
+  cardId?: string;
+  /** "Different Cards" was pressed on the tile this scan was in. */
+  repeatIsSecondCopy?: boolean;
+  serialNumber?: string;
+  setAside?: boolean;
+  savedAt?: number;
+  byUser?: boolean;
+  versionBand?: string;
+  checkState?: "pending" | "done" | "failed" | "capped";
+  checkAttempt?: number;
+}
+
+/**
+ * NEO-1073 — a run's open scans as tiles: one card scanned more than once is one
+ * tile, counted by its scans. Jason: "We should assume it increases the quantity
+ * of the existing scan and provide a button that says "Different Cards" to split
+ * them apart."
+ *
+ * A tile is the open rows naming one card. A row with no card, a saved one, a
+ * set-aside one and (`wide`) one still being checked are in no tile. A row with
+ * a serial number, and every row of a card `ownLine` names (a raw 1 of 1), is a
+ * tile of its own. A row "Different Cards" was pressed on keeps to a tile of its
+ * own too; an unmarked scan of its card joins the first such tile.
+ *
+ * Each tile is in the order its rows were created, so its first is its lead.
+ * `rows` are a whole run's, or every row of the cards asked about.
+ */
+export function intakeTiles<Row extends IntakeTileRow>(
+  rows: ReadonlyArray<Row>,
+  { wide, ownLine }: { wide: boolean; ownLine: (cardId: NonNullable<Row["cardId"]>) => boolean },
+): Row[][] {
+  const tiles: Row[][] = [];
+  const byCard = new Map<string, Row[]>();
+  for (const row of [...rows].sort((a, b) => a._creationTime - b._creationTime)) {
+    if (!row.cardId || row.savedAt !== undefined || row.setAside) continue;
+    if (wide && intakeShownCheckState(row, wide) === "pending") continue;
+    if (row.serialNumber?.trim() || ownLine(row.cardId as NonNullable<Row["cardId"]>)) {
+      tiles.push([row]);
+      continue;
+    }
+    const group = byCard.get(row.cardId);
+    if (group) group.push(row);
+    else byCard.set(row.cardId, [row]);
+  }
+  for (const group of byCard.values()) {
+    const [first, ...apart] = group.filter((row) => row.repeatIsSecondCopy);
+    if (!first) {
+      tiles.push(group);
+      continue;
+    }
+    tiles.push(group.filter((row) => row === first || !row.repeatIsSecondCopy));
+    tiles.push(...apart.map((row) => [row]));
+  }
+  return tiles;
+}
+
+/** The pill a row wears, least sure first. A wide pick's comes from its check. */
+const SURENESS = { none: 0, check: 1, checkThis: 1, likelyBase: 2, matched: 3 } as const;
+
+/** NEO-1073 — the scan whose band a tile shows: its least sure, the earliest of equals. */
+export function intakeLeastSure<
+  Row extends { band: IntakeBand; versionBand?: "matched" | "likelyBase" | "checkThis" },
+>(rows: readonly [Row, ...Row[]]): Row {
+  const sureness = (row: Row) => SURENESS[row.versionBand ?? row.band];
+  return rows.reduce((least, row) => (sureness(row) < sureness(least) ? row : least), rows[0]);
 }
 
 /**

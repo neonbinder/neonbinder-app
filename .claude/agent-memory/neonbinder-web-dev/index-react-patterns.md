@@ -88,3 +88,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Portalled warning over a drawer](reference_portalled_warning_over_a_drawer_must_stop_its_events.md) — stop events in the portal wrapper; blur-commits ignore it
 - [Host focus fallback beats a later focus effect](reference_host_focus_fallback_beats_a_later_focus_effect.md) — a dialog host parks on a heading first; count that as fallen
 - [Done line on a subscribed row](reference_done_line_on_a_subscribed_row.md) — hold the pressed row above the section gate or the subscription unmounts it; sr-only suffix in parentheses, never a leading comma
+- [Button beside a blur-saving field](reference_button_beside_a_blur_saving_field.md) — preventDefault on mousedown + relatedTarget marker = hold, or the press saves first
