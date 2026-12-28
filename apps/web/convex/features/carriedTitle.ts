@@ -57,6 +57,7 @@ import {
 } from "./generateListing";
 import { LISTING_TITLE_MAX } from "./listingLimits";
 import { isGenerationalSuffix } from "../../lib/players/name-fragment";
+import { saysNoNumber } from "../../lib/cards/card-number";
 
 /** A `/N` print-run token ("/25"). */
 const PRINT_RUN_TOKEN = /^\/\d+$/;
@@ -192,7 +193,8 @@ export function carriedTitleRest({
     const surname = surnameOf(name);
     if (surname && !present.has(surname)) return undefined;
   }
-  return rest.join(" ");
+  // NEO-1075: a title never says "NNO", a carried one included.
+  return rest.filter((word) => !saysNoNumber(word)).join(" ");
 }
 
 /** `rest` with its `/N` swapped for `printRun`: in place, dropped when unnumbered, appended when missing. */

@@ -300,7 +300,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
 
     test("Jason's buyback card: the name where Pete Rose goes, Pete Rose not said again", () => {
       const a = assessListingTitle(buyback);
-      expect(a.title).toBe("2026 Topps Base 1963 Topps Pete Rose #537 Graded #NNO Cincinnati Reds Baseball");
+      expect(a.title).toBe("2026 Topps Base 1963 Topps Pete Rose #537 Graded Cincinnati Reds Baseball");
       expect(a.title.match(/Pete Rose/g)).toHaveLength(1);
       expect(a.dropped).toEqual([]);
       expect(leftOutOfTitle(buyback, a.title)).toEqual([]);
@@ -312,16 +312,17 @@ describe("the card name stands where the players go (NEO-742)", () => {
       expect(a.title).toBe(
         "2026 Topps Chrome Update Series Sapphire Edition Gold Refractor 1963 Topps Pete Rose #537 Graded",
       );
-      // The name is the one thing the cut leaves whole; the team and number go.
-      expect(a.dropped).toEqual(["Cincinnati Reds", "#NNO"]);
-      expect(leftOutOfTitle(long, a.title)).toEqual(["Cincinnati Reds", "#NNO"]);
+      // The name is the one thing the cut leaves whole; the team goes. NEO-1075:
+      // an NNO card has no number to leave out.
+      expect(a.dropped).toEqual(["Cincinnati Reds"]);
+      expect(leftOutOfTitle(long, a.title)).toEqual(["Cincinnati Reds"]);
       expect(a.fits).toBe(false);
     });
 
     test("a card with no name is titled by its players, as before (placeholder or blank)", () => {
       for (const subjectName of ["Card #NNO", "Card #1", "  ", undefined]) {
         expect(assessListingTitle({ ...buyback, subjectName }).title).toBe(
-          "2026 Topps Base Pete Rose #NNO Cincinnati Reds Baseball",
+          "2026 Topps Base Pete Rose Cincinnati Reds Baseball",
         );
       }
     });
@@ -358,7 +359,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
         cameoNames: ["Pete Rose", "Johnny Bench"],
         subjectName: "Big Red Machine",
       });
-      expect(a.title).toBe("2026 Topps Base Big Red Machine Johnny Bench #NNO Cincinnati Reds Baseball");
+      expect(a.title).toBe("2026 Topps Base Big Red Machine Johnny Bench Cincinnati Reds Baseball");
     });
   });
 
@@ -456,7 +457,8 @@ describe("the card name stands where the players go (NEO-742)", () => {
         subjectName: "Bartholomew Maximilian",
       };
       const a = assessListingTitle(inputs);
-      expect(a.title).toBe("2026 Topps Chrome Update Series Sapphire Edition Gold Refractor Maximilian #NNO");
+      // NEO-1075: no "#NNO", so "Base" has room to come back.
+      expect(a.title).toBe("2026 Topps Chrome Update Series Sapphire Edition Gold Refractor Base Maximilian");
       expect(a.dropped).toEqual(["Cincinnati Reds", "Bartholomew"]);
       expect(a.tidyUp).toBe(true);
       expect(leftOutOfTitle(inputs, a.title)).toEqual(["Cincinnati Reds", "Bartholomew"]);
@@ -476,7 +478,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
       expect(a.title).toBe(
         "2026 Topps Chrome Update Series Sapphire Edition Gold Refractor Autograph Variation Ronald Acuna",
       );
-      expect(a.dropped).toEqual(["Atlanta Braves", "#NNO"]);
+      expect(a.dropped).toEqual(["Atlanta Braves"]);
       expect(a.fits).toBe(false);
       const exact = assessListingTitle({ ...inputs, subjectName: "Ronald Acuña Jr." });
       expect(exact.title).toBe(
@@ -507,7 +509,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
       };
       // It fits whole: the " & " name is two parts, shown as the card has it.
       const whole = assessListingTitle({ ...inputs, setName: "Topps" });
-      expect(whole.title).toBe("2026 Topps Base Gunnar Henderson & Ken Griffey Jr. #NNO Baseball");
+      expect(whole.title).toBe("2026 Topps Base Gunnar Henderson & Ken Griffey Jr. Baseball");
       const a = assessListingTitle(inputs);
       expect(a.title).toContain("Henderson & Griffey");
       expect(a.title).not.toContain("Gunnar");
@@ -544,7 +546,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
       };
       const a = assessListingTitle(inputs);
       expect(a.title).toBe("2026 Topps Chrome Update Series Sapphire Edition Gold Refractor Xyzzyxy Gooden");
-      expect(a.dropped).toEqual(["New York Mets", "#NNO", "Doc"]);
+      expect(a.dropped).toEqual(["New York Mets", "Doc"]);
       // Without the printed spelling the name is not people-only: it stands whole.
       const without = assessListingTitle({ ...inputs, printedPlayerNames: undefined });
       expect(without.title).toContain("Doc Gooden");
@@ -559,7 +561,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
         cameoNames: ["Mike Trout"],
         subjectName: "Ronald Acuna Jr / Mike Trout",
       });
-      expect(a.title).toBe("2026 Topps Base Ronald Acuna Jr & Mike Trout #NNO Baseball");
+      expect(a.title).toBe("2026 Topps Base Ronald Acuna Jr & Mike Trout Baseball");
     });
   });
 });

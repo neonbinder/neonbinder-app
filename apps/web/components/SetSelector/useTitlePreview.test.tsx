@@ -83,6 +83,12 @@ const FULL_ORDER = [
   "Sport",
 ];
 
+describe("titleSourceChips: a card with no number (NEO-1075)", () => {
+  it.each(["NNO", "#NNO", "nno."])("has no Number chip for %s, as its title has none", (cardNumber) => {
+    expect(labels(fullInputs({ cardNumber }))).toEqual(FULL_ORDER.filter((l) => l !== "Number"));
+  });
+});
+
 describe("titleSourceChips — the Maker chip (NEO-272)", () => {
   it("shows the maker when it is a real manufacturer", () => {
     const chips = titleSourceChips(fullInputs({ manufacturerBrandUnknown: false }));

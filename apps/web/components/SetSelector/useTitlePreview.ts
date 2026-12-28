@@ -16,6 +16,7 @@ import {
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
 import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import { variantTypeKindFromTitle } from "../../convex/variantRole";
+import { isNoNumber } from "../../lib/cards/card-number";
 
 /**
  * NEO-101 — "Regenerate", and the source fields behind a generated title.
@@ -235,7 +236,10 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
       if (name) chips.push({ label: "Player", value: name });
     }
   }
-  if (inputs.cardNumber) chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
+  // NEO-1075: a card with no number has none in its title, so no chip.
+  if (inputs.cardNumber && !isNoNumber(inputs.cardNumber)) {
+    chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
+  }
   push("Reprint", inputs.isReprint);
 
   // Then the card's own tokens, in the order the title says them.

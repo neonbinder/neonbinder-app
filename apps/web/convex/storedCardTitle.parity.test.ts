@@ -769,8 +769,8 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     });
   }
 
-  // "Autographs" trims to "Autograph" and the bare "NNO" stays (NEO-713: the refill re-picks the fewest trims).
-  const WORKED = "2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1";
+  // NEO-1075: the card is NNO, so no number is said and "Autographs" needs no trim.
+  const WORKED = "2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1";
 
   test("the stored card, Regenerate and the chunk-born card all say the worked example", async () => {
     const t = convexTest(schema, modules);

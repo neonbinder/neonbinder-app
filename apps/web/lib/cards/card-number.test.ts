@@ -114,6 +114,7 @@ import {
   cardNumbersAgree,
   exactChecklistNumber,
   isNoNumber,
+  saysNoNumber,
   normalizeChecklistNumber,
   preferCardNumber,
   stripLetterPrefix,
@@ -307,5 +308,15 @@ describe("cardNumbersDifferByEnding (NEO-917)", () => {
   it("is false for a blank or no-number card", () => {
     expect(cardNumbersDifferByEnding("NNO", "NNOA")).toBe(false);
     expect(cardNumbersDifferByEnding("", "A")).toBe(false);
+  });
+});
+
+describe("saysNoNumber (NEO-1075)", () => {
+  it("is true for a word that says NNO, however it is written", () => {
+    for (const word of ["NNO", "nno", "#NNO", "#nno.", "NNO:"]) expect(saysNoNumber(word)).toBe(true);
+  });
+
+  it("is false for a blank word, a number and a word that only holds the letters", () => {
+    for (const word of ["", "#", "12", "NNOX", "Canno", "NNO-1"]) expect(saysNoNumber(word)).toBe(false);
   });
 });

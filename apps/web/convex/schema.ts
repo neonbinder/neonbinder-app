@@ -3213,9 +3213,10 @@ export default defineSchema({
     //
     // NEO-363: REQUIRED, and never blank (Jason: a card's title is required).
     // Every insert writes one: `insertCardRow` and `addCustomCard` generate it
-    // (`assessListingTitle` always ends in `#<cardNumber>`, so it cannot come
-    // out empty) unless the operator's own pre-save title rides on the card.
-    // After insert only `updateCard` writes it, and it refuses a blank one
+    // (`assessListingTitle` always says the year and set words, so it cannot
+    // come out empty, with or without a card number: NEO-1075) unless the
+    // operator's own pre-save title rides on the card. After insert only
+    // `updateCard` writes it, and it refuses a blank one
     // (`BLANK_LISTING_TITLE_REFUSAL`). The NEO-358 backfill filled every
     // older row before this flipped.
     listingTitle: v.string(),
