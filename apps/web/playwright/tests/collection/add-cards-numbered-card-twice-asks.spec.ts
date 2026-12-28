@@ -8,7 +8,7 @@
 //      copy, or the same card scanned twice?". Its Count, Save and Fits button are held;
 //      the first scan's tile is not, and "Save 1 matched" leaves the held one out.
 //   3. "Same card, set it aside" takes it out of the lane. Brought back, it asks again.
-//   4. "Second copy": the question goes and the tile saves, as its own line.
+//   4. "Second copy": the question goes, focus is on its Count, and Enter saves it as its own line.
 //
 // The scans are McFadden's real 2014 Score pair (`playwright/fixtures/intake/`, read
 // only, shared), sent twice.
@@ -228,10 +228,12 @@ test(
       await expect(save(again, AGAIN)).toBeEnabled();
       await expect(save(again, AGAIN)).not.toHaveAccessibleDescription(HELD);
       await expect(fits(again, AGAIN)).toBeEnabled();
+      // Focus goes to its Count, so Enter saves it like any single copy.
       await expect(count(again)).toBeEnabled();
+      await expect(count(again)).toBeFocused();
       await expect(waiting.getByRole("button", { name: "Save 2 matched", exact: true })).toBeEnabled();
       copiesLeft = true;
-      await save(again, AGAIN).click();
+      await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       // Answered once is enough: the first scan is not asked about now that the other is saved.
