@@ -103,6 +103,8 @@
  *     aliases are skipped and reported as `aliasesSkipped` while the rest
  *     land — otherwise an `aliasOwnedBy` row would have no expressible answer
  *     and the run could never converge.
+ *     NEO-991: on a row carrying a source id, a holder in a DIFFERENT known
+ *     league than the row's owns nothing, here or in 4b.
  *  4b. **Our NAME held as an alias (NEO-307).** A row whose composed full name
  *     another row in the sport holds as an ALIAS is never created — not by
  *     the create branch and not by a replayed `create` decision. It comes back
@@ -369,7 +371,7 @@ import {
   type ParentClubEntry,
 } from "./lib/parentClubs";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
-import { erasOverlap } from "../lib/teams/team-era";
+import { erasOverlap, inDifferentLeagues } from "../lib/teams/team-era";
 import {
   longestToken,
   nameTokens,
@@ -2349,11 +2351,15 @@ export async function loadTeams(
       // lookup rather than a single read.
       holdersByAlias.set(alias, await lookupByFullName(alias));
     }
+    // NEO-991 — two clubs in different leagues may share a short name, so a
+    // holder in another known league owns nothing here. `resolvedLeagueId` is
+    // set only for a row carrying a source id; other loads are unchanged.
     const ownersExcept = (self: Id<"teams"> | null): AliasOwner[] => {
       const owners: AliasOwner[] = [];
       for (const [alias, holders] of holdersByAlias) {
         for (const holder of holders) {
           if (holder._id === self) continue;
+          if (inDifferentLeagues(holder.leagueId, resolvedLeagueId)) continue;
           owners.push({ alias, id: holder._id, name: teamFullName(holder) });
         }
       }
@@ -2617,8 +2623,11 @@ export async function loadTeams(
         // One `teamAliases` index read plus one `db.get` per holder resolved.
         ops += 1 + holdersOfName.length;
       }
+      // NEO-991 — nor does a holder in another known league block the name.
       const nameHolders = holdersOfName.filter(
-        (holder) => holder.nameNormalized !== fields.nameNormalized,
+        (holder) =>
+          holder.nameNormalized !== fields.nameNormalized &&
+          !inDifferentLeagues(holder.leagueId, resolvedLeagueId),
       );
       if (nameHolders.length > 0) {
         return {
