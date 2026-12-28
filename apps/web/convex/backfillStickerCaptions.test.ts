@@ -87,6 +87,36 @@ describe("arming", () => {
     expect(page.armed).toBe(false);
     expect(await allCards(t)).toEqual(before);
   });
+
+  test.each([
+    ["the action with no confirm", (t: T) => t.action(internal.backfillStickerCaptions.run, {})],
+    [
+      "the page mutation with no confirm",
+      (t: T) => t.mutation(internal.backfillStickerCaptions.backfillStickerCaptionsPage, { cursor: null }),
+    ],
+    [
+      "the page mutation with a wrong confirm",
+      (t: T) =>
+        t.mutation(internal.backfillStickerCaptions.backfillStickerCaptionsPage, {
+          cursor: null,
+          confirm: "backfill",
+        }),
+    ],
+  ])("an armed deployment still writes nothing: %s", async (_door, call) => {
+    const { t, fx } = await setup();
+    // An old-order caption, which an armed run would rebuild.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(fx.futureStar, { stickerCaption: "Future Star Gooden" });
+    });
+    vi.stubEnv(ENV_FLAG, "1");
+    const before = await allCards(t);
+
+    const result = await call(t);
+
+    expect(result.armed).toBe(false);
+    expect(result.counts.rebuilt).toBe(1);
+    expect(await allCards(t)).toEqual(before);
+  });
 });
 
 describe("an armed run", () => {
@@ -166,6 +196,34 @@ describe("an armed run", () => {
     expect(second.counts).toMatchObject({ filled: 0, rebuilt: 0, kept: 1, current: after.length - 1 });
     expect(second.samples).toEqual([]);
     expect(await allCards(t)).toEqual(after);
+  });
+
+  test("a card the generator has no piece for counts as empty and gets no caption", async () => {
+    const { t, fx } = await setup();
+    // A row with no year, set or variant above it, and a card with no number or player.
+    const bare = await t.run(async (ctx) => {
+      const row = (await ctx.db.get(fx.sportId))!;
+      const { _id, _creationTime, ...fields } = row;
+      const rowId = await ctx.db.insert("selectorOptions", { ...fields, value: "Bare", children: [] });
+      const seeded = (await ctx.db.get(fx.gold1))!;
+      return await ctx.db.insert("cardChecklist", {
+        selectorOptionId: rowId,
+        cardNumber: "NNO",
+        cardName: "",
+        listingTitle: "",
+        sportId: fx.sportId,
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: seeded.lastUpdated,
+      });
+    });
+    vi.stubEnv(ENV_FLAG, "1");
+
+    const result = await t.action(internal.backfillStickerCaptions.run, { confirm: CONFIRM_TOKEN });
+
+    expect(result.counts.empty).toBe(1);
+    const card = (await t.run((ctx) => ctx.db.get(bare)))!;
+    expect(card.stickerCaption).toBeUndefined();
   });
 
   test("pages sum to the same totals and resume from the cursor", async () => {

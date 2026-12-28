@@ -310,6 +310,29 @@ describe("the last name goes before the card number (NEO-1056)", () => {
     const whole = { ...griffey, year: undefined };
     expect(stickerCaptionBeforeNeo1056(whole, TABLE)).toBe(stickerCaptionFor(whole));
   });
+
+  // The expected strings are what origin/main's generator printed for these cards.
+  test.each<[string, ListingCardInputs]>([
+    ["Orange Trout /49", { cardNumber: "BA-AC1", playerNames: ["Mike Trout"], titleLevels: level("Orange"), printRun: 49 }],
+    [
+      "Black Gold Daniels",
+      { cardNumber: "11", playerNames: ["Jayden Daniels"], year: "2024", setName: "Prizm", titleLevels: level("Black", "Gold") },
+    ],
+    [
+      "Blackout Red Lee /9",
+      { cardNumber: "BL-BI", playerNames: ["Brooks Lee"], titleLevels: level("Blackout", "Red"), printRun: 9 },
+    ],
+    [
+      "Orange Colandrea /49",
+      { cardNumber: "BA-AC1", playerNames: ["Anthony Colandrea"], titleLevels: level("Orange"), printRun: 49 },
+    ],
+    [
+      "Base Auto Orange /49",
+      { cardNumber: "BA-AC1", playerNames: ["Anthony Colandrea"], titleLevels: level("Base Auto Orange"), printRun: 49 },
+    ],
+  ])("the old drop order kept the last name at 16 to 20: %s", (old, card) => {
+    expect(stickerCaptionBeforeNeo1056(card, TABLE)).toBe(old);
+  });
 });
 
 describe("the 2-piece floor", () => {
