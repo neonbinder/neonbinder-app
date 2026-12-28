@@ -103,11 +103,11 @@ describe("the worked example, end to end (a non-Insert type)", () => {
     expect(inputs().insertName).toBeUndefined();
   });
 
-  test("the title is cut to the example's: type name, team and first name go; the number comes back bare", () => {
+  test("the title is cut to the example's: type name, team and first name go; NNO is never said", () => {
     const a = assessListingTitle(inputs());
-    // NEO-713: the refill re-picks the fewest trims, so "Autographs" trims to
-    // "Autograph" and the number comes back bare ("NNO", no "#").
-    expect(a.title).toBe("2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1");
+    // NEO-1075: the card is NNO, so there is no number to fit and "Autographs"
+    // stands as it is.
+    expect(a.title).toBe("2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1");
     expect(a.fits).toBe(true);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);

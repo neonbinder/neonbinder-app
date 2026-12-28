@@ -21,6 +21,10 @@
  * It sits where /N sits, right after it when a card has both, is cut at
  * step 12 and is listed as left out when cut. It is never /N.
  *
+ * NEO-1075: a card with no number (blank, or "NNO") has no "#<num>" at all
+ * (Jason: "NNO is never a valuable thing in a title"). It is not cut and not
+ * left out: the other pieces have the room. The description is unchanged.
+ *
  * NEO-693: the traits come from the card's chips (`lib/cardAttributes`), and
  * a variation says "Variation: <name>" (or "Variation"), never "Base".
  *
@@ -88,6 +92,7 @@ import {
   type AttributeTagEntry,
 } from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
+import { isNoNumber } from "../../lib/cards/card-number";
 import type { DescribedFeatureFacts } from "./deriveCardFeatures";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -327,6 +332,13 @@ export type ListingCardInputs = {
    * to recognise text written then as still the builder's own.
    */
   preNeo864?: true;
+  /**
+   * NEO-1075 (existing text is never rewritten): build the title as it was
+   * built before a card with no number stopped saying "#NNO". Set only by
+   * `preNeo1075Inputs`, to recognise a title written then as still the
+   * builder's own.
+   */
+  preNeo1075?: true;
   /**
    * NEO-773 — the physical and event facts that are filled in and not at their
    * default (`describedFeatureFacts`): each gets a line in the description.
@@ -940,6 +952,27 @@ export function preNeo864Inputs(inputs: ListingCardInputs): ListingCardInputs {
 }
 
 /**
+ * NEO-1075 (existing text is never rewritten): `inputs` as the card's title
+ * was built while a card with no number still said "#NNO"
+ * (`ListingCardInputs.preNeo1075`).
+ */
+export function preNeo1075Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...inputs, preNeo1075: true };
+}
+
+/**
+ * NEO-1075: the number a title says: the card's, trimmed. None when the card
+ * has no number (blank, or "NNO"), unless the build predates the rule.
+ */
+function titleNumberOf(
+  inputs: Pick<ListingCardInputs, "cardNumber" | "preNeo1075">,
+): string | undefined {
+  const number = inputs.cardNumber?.trim();
+  if (!number) return undefined;
+  return inputs.preNeo1075 !== true && isNoNumber(number) ? undefined : number;
+}
+
+/**
  * NEO-864 and NEO-904 — do the two rules (the set's last words said once, one
  * autograph word in a title) change the text `inputs` builds: the title's
  * description, the description, or the title?
@@ -1116,15 +1149,20 @@ function olderBuildInputs(
  * change the text at all. NEO-915: and every one of them was built as well with
  * the chips as production read them before a tag had a chip
  * (`preNeo915Inputs`: the build production ran until then, then each older one
- * derived from it); a card with no such chip adds nothing. Today's build is the
- * caller's own `inputs`.
+ * derived from it); a card with no such chip adds nothing. NEO-1075: on a card
+ * numbered "NNO" every one of them said "#NNO", so each is derived with
+ * `preNeo1075`, and one more form is today's inputs with only that. Today's
+ * build is the caller's own `inputs`.
  */
 export function earlierBuildInputs(current: ListingCardInputs): ListingCardInputs[] {
   // NEO-915: every earlier build also predates the name of a tag whose chip is
   // RC being printed; the build with just that left out is one more form.
-  const inputs = preRookieTagNameInputs(current);
+  const number = current.cardNumber?.trim();
+  const printed = number && isNoNumber(number) ? preNeo1075Inputs(current) : current;
+  const inputs = preRookieTagNameInputs(printed);
   const out = olderBuildInputs(inputs);
-  if (inputs !== current) out.push(inputs);
+  if (inputs !== printed) out.push(inputs);
+  if (printed !== current) out.push(printed);
   for (const base of preNeo915Inputs(inputs)) {
     // Its NEO-693 form is the one above (it drops the chips), and its NEO-743
     // form is too unless the chips' own tokens changed (an old alias).
@@ -2187,7 +2225,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
 } {
   const naming = titleNaming(inputs);
   const players = naming.people.map(({ full, short }) => ({ full, short, firstOut: false }));
-  const cardNumber = inputs.cardNumber?.trim();
+  const cardNumber = titleNumberOf(inputs);
   const subject = naming.subject;
   // NEO-742 — before it, a tag the card's name said was still added.
   const legacyNaming = inputs.preNeo742 === true;
@@ -3088,7 +3126,8 @@ export function generateListingTitle(inputs: ListingCardInputs): string {
  *      which stands in for the description. "RC" counts for "Rookie" (step 11);
  *   2. cameos (NEO-528), last first, each whole name;
  *   3. teams, last first;
- *   4. the card number, as `#<number>` (present with or without its "#");
+ *   4. the card number, as `#<number>` (present with or without its "#";
+ *      NEO-1075: never listed for a card with no number);
  *   5. players, last first: the first name when the surname part is there,
  *      the whole name otherwise;
  *   6. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N` and
@@ -3197,7 +3236,7 @@ export function leftOutOfTitle(
     if (!named) add(team);
   }
 
-  const cardNumber = inputs.cardNumber?.trim();
+  const cardNumber = titleNumberOf(inputs);
   if (cardNumber) {
     const numberWords = wordsOf(cardNumber);
     const withHash = [`#${numberWords[0]}`, ...numberWords.slice(1)];
