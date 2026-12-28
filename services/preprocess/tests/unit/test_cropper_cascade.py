@@ -1793,3 +1793,39 @@ class TestFrameContentStage:
 
         assert calls == []
         assert isinstance(result, CropDeclined)
+
+
+class TestReadCard:
+    """NEO-988: `read_card=False` leaves out the classify read and nothing else."""
+
+    def test_classifies_by_default(self, stub_orient, stub_classify, disable_server_strategies):
+        stub_orient()
+        calls = stub_classify(_classify())
+        result = crop(image_bytes=_card_jpeg(size=(1000, 1000)), precropped_bytes=_card_jpeg())
+        assert isinstance(result, CropResult)
+        assert len(calls) == 1
+        assert result.classification.players == ["Ichiro"]
+
+    @pytest.mark.parametrize("text_count", [10, 1])
+    def test_same_winner_without_the_read(
+        self, text_count, stub_orient_by_call, stub_classify, disable_server_strategies
+    ):
+        # The second Vision answer is the crop's: 10 passes the text gate and
+        # wins, 1 fails it and falls through to the passthrough.
+        image, candidate = _card_jpeg(size=(1000, 1000)), _card_jpeg()
+        disable_server_strategies(sam_crop=candidate)
+        results, vision = [], []
+        for read_card in (True, False):
+            vision.append(stub_orient_by_call(_orient(), _orient(text_count=text_count)))
+            classified = stub_classify(_classify())
+            results.append(crop(image_bytes=image, precropped_bytes=None, read_card=read_card))
+            assert len(classified) == (1 if read_card else 0)
+        with_read, without = results
+        assert without.source == with_read.source == ("sam" if text_count == 10 else "passthrough")
+        assert without.image_bytes == with_read.image_bytes
+        assert without.rotated_bytes == with_read.rotated_bytes
+        assert without.orientation == with_read.orientation
+        assert without.crop_box == with_read.crop_box
+        assert vision[0] == vision[1]
+        assert without.classification.players == []
+        assert without.classification.card_number is None
