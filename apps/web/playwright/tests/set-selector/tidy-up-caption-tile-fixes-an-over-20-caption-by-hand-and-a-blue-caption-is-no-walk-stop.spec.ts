@@ -34,7 +34,7 @@
 //      and "Save caption" saves it: the tile shows the caption as text, reads "To check" with the
 //      blue note, and Save & next is usable (blue never holds).
 //   5. Save & next lands on #3-W…: its Caption tile reads "To check", shows "#3-WAVELONG Fab" with
-//      "15/20" and "The full caption didn't fit, so this uses the number and name.".
+//      "15/20" and "The full caption didn't fit, so this is a shorter one.".
 //      "No team on this card" answers the Team tile; Save & next goes on.
 //   6. #5-W…: its Caption tile reads "To check", "#5-WAVELONG", "11/20" and the same note, no box
 //      (NEO-863). AU is turned on under "More about this card", and "On-card auto" on the Autograph
@@ -90,7 +90,7 @@ const DUAL = { number: "5-WAVELONG", unsigned: "#5-WAVELONG", caption: "#5-WAVEL
 const BLUE = { number: "102", name: "Mid" };
 const PINK_NOTE = "Over 20 characters, so it can't print.";
 const BLUE_NOTE = "Over 15 characters, so it prints smaller.";
-const FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
+const FALLBACK_NOTE = "The full caption didn't fit, so this is a shorter one.";
 const CAPTION_REASON = "caption is over the 20-character limit";
 /** 21 characters: one over the cap. */
 const TYPED_OVER = "Wavelength Overlongca";

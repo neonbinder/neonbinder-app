@@ -43,15 +43,22 @@
  * offered back, most valuable first (the reverse of the drop order: the variant
  * levels lowest first, last name, set, year). Each goes back in its place in
  * reading order if the caption then fits the limit it was dropped at (year and
- * set 15; last name 20; a level 20 on a card with a number, else 15), with the
- * "#" going if that is the only way; otherwise it stays out and the next is
- * tried ("Dugout Collection #7 Griffey /25" is "#7 Griffey /25"). As the
- * title's refill does, a piece may come back in a shorter form, the first that
- * fits: the last names, those closed up, the players' short caption names, then
- * "Dual AU" for the last name; in full (or the table's abbreviation), then
- * without the droppable words, for a level. A shorter form is chosen by the
- * rules of the fallback of the same name, below, and makes the caption blue, as
- * a fallback is; a caption of whole pieces is graded by its length.
+ * set 15; last name 20; a level 20 on a card with a number, else 15);
+ * otherwise it stays out and the next is tried ("Dugout Collection #7 Griffey
+ * /25" is "#7 Griffey /25"). The last name and a level may cost the "#" to come
+ * back, when that is the only way. The year and set never do: they come back
+ * only when the "#" can stay (Jason, 2026-12-28, shown "1989 38 Griffey"
+ * against "#38 Griffey": "Keep the #"), so 1989 Topps #38 Griffey is
+ * "#38 Griffey" and 2024 #5 Soto still gets its year. A level may come back
+ * while the one below it stays out, so a card with an insert and a long
+ * parallel can name the insert alone ("DK #BL-BI Lee /9"; Jason, asked:
+ * "Yes, if it fits"). As the title's refill does, a piece may come back in a
+ * shorter form, the first that fits: the last names, those closed up, the
+ * players' short caption names, then "Dual AU" for the last name; in full (or
+ * the table's abbreviation), then without the droppable words, for a level. A
+ * shorter form is chosen by the rules of the fallback of the same name, below,
+ * and makes the caption blue, as a fallback is; a caption of whole pieces is
+ * graded by its length.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
@@ -341,6 +348,12 @@ function fitted(pieces: readonly Piece[], limit: number): string | undefined {
   return [render(pieces, true), render(pieces, false)].find((text) => text.length <= limit);
 }
 
+/** The pieces within `limit` with the "#" kept (a card with no number has none), else undefined. */
+function fittedWithHash(pieces: readonly Piece[], limit: number): string | undefined {
+  const text = render(pieces, true);
+  return text.length <= limit ? text : undefined;
+}
+
 /** A generated caption and the level it is graded at, read live and never stored. */
 export type StickerCaptionResult = { caption: string; level: StickerCaptionLevel };
 
@@ -446,7 +459,8 @@ function formsOf(inputs: ListingCardInputs, words: CaptionWords, piece: Piece): 
  * the last dropped first (the title's refill). `all` is every piece in reading
  * order, `kept` what the drops left, `dropped` the rest in the order they went.
  * A piece comes back in the first of its forms (`formsOf`) that fits the limit
- * it was dropped at. A shorter form makes the caption blue.
+ * it was dropped at; the year and set only with the "#" kept. A shorter form
+ * makes the caption blue.
  */
 function refilled(
   rule: DropRule,
@@ -461,9 +475,11 @@ function refilled(
   let shortened = false;
   for (const piece of [...dropped].reverse()) {
     const limit = rule.heldTo20(piece.kind, all) ? STICKER_CAPTION_MAX : STICKER_CAPTION_FIT;
+    // The year and set never cost the "#"; the other pieces may.
+    const fit = piece.kind === "year" || piece.kind === "set" ? fittedWithHash : fitted;
     for (const form of formsOf(inputs, words, piece)) {
       said.set(piece, form);
-      const fits = fitted(
+      const fits = fit(
         all.flatMap((each) => said.get(each) ?? []),
         limit,
       );

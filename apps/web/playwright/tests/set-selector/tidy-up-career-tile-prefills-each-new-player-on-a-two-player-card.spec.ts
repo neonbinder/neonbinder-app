@@ -166,8 +166,9 @@ test(
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await makeNewPlayer(LONE);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
-    // The answer rewrites the caption to the surnames ("Base Marcano & Trout", 20: blue, a note
-    // only). It was not pink before either: a short card number always leaves one that fits (NEO-863).
+    // The answer rewrites the caption: the surnames don't fit beside the number, so it stays
+    // `${YEAR} Base #2` (NEO-1056). It was not pink before either: a short card number always
+    // leaves one that fits (NEO-863).
     await expect(pinkTile(page, "Caption"), "the linked name's caption fits within 20").toHaveCount(0);
     // R2 positive beside the negative: the card holds both NB teams, and it can save.
     for (const team of TWO_TEAMS) await expect(teamTile.getByRole("button", { name: `Edit ${team}`, exact: true })).toBeVisible();

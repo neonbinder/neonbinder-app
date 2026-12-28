@@ -38,7 +38,8 @@ const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = T
  * insert name"), and past the year and set a caption with its number stands at
  * 20, so that first example is now "Gold #5 Griffey /50". The dropped pieces
  * then come back where they fit (Jason, 2026-12-28: "drop things one at a time
- * but bring back to maximize usage of the 15-20 characters").
+ * but bring back to maximize usage of the 15-20 characters"), the year and set
+ * only when the "#" can stay (Jason: "Keep the #").
  */
 
 const griffey: ListingCardInputs = {
@@ -51,8 +52,9 @@ const griffey: ListingCardInputs = {
 };
 
 describe("Jason's examples", () => {
-  test("a base card keeps its number and last name, and its year comes back at the cost of the #", () => {
-    expect(stickerCaptionFor(griffey)).toBe("1989 38 Griffey");
+  test("a base card keeps its number and last name: the year does not come back at the cost of the #", () => {
+    // "1989 38 Griffey" would be 15 (Jason: "Keep the #").
+    expect(stickerCaptionFor(griffey)).toBe("#38 Griffey");
     expect(stickerCaptionFor({ ...griffey, year: undefined })).toBe("#38 Griffey");
   });
 
@@ -192,8 +194,8 @@ describe("the last name is held to 20, not 15 (NEO-929)", () => {
     expect(named("Hank Abcdefgh")).toEqual({ caption: "Gold #5 Abcdefgh /50", level: "check" });
     // 21 with the "#", 20 without it: the "#" goes and the name stays.
     expect(named("Hank Abcdefghi")).toEqual({ caption: "Gold 5 Abcdefghi /50", level: "check" });
-    // Too long to come back; the year does, without the "#".
-    expect(named("Hank Abcdefghij")).toEqual({ caption: "2024 Gold 5 /50", level: "clean" });
+    // Too long to come back; the year would fit only without the "#", so it stays out too.
+    expect(named("Hank Abcdefghij")).toEqual({ caption: "Gold #5 /50", level: "clean" });
   });
 
   test("the year and set still drop at 15, before the name is weighed", () => {
@@ -300,8 +302,10 @@ describe("the last name goes before the card number (NEO-1056)", () => {
 
   test("the old drop order, for the backfill: the number went first and only the name was held to 20", () => {
     expect(stickerCaptionBeforeNeo1056(daniels, TABLE)).toBe("Black Daniels");
-    // The old order puts nothing back: today's caption has the year again.
-    expect(stickerCaptionBeforeNeo1056(griffey, TABLE)).toBe("#38 Griffey");
+    // The old order puts nothing back: today's caption can have the year or set again.
+    const sapphire = { cardNumber: "5", playerNames: ["Juan Soto"], year: "2024", setName: "Topps Chrome Sapphire" };
+    expect(stickerCaptionBeforeNeo1056(sapphire, TABLE)).toBe("#5 Soto");
+    expect(stickerCaptionFor(sapphire)).toBe("2024 #5 Soto");
     // The same caption either way when nothing was dropped.
     const whole = { ...griffey, year: undefined };
     expect(stickerCaptionBeforeNeo1056(whole, TABLE)).toBe(stickerCaptionFor(whole));
@@ -1165,8 +1169,8 @@ describe("the caption words table (NEO-856)", () => {
 
     test("a serial number still comes last", () => {
       const long = { ...pca, printRun: 10, titleLevels: level("Rookie Variation Autographs", "Black Cracked Ice Shimmer") };
-      // No short name: the year comes back.
-      expect(stickerCaptionResult(long, words())).toEqual({ caption: "2024 RVA-27 /10", level: "clean" });
+      // No short name: the year would fit only without the "#", so the number stands.
+      expect(stickerCaptionResult(long, words())).toEqual({ caption: "#RVA-27 /10", level: "clean" });
       expect(stickerCaptionResult(long, pcaWords())).toEqual(blue("#RVA-27 PCA /10"));
       // With "PR N" the fallbacks run, and the short name goes in ahead of the serial number.
       const pr = { ...long, cardNumber: "RVA-27-BLK", unnumberedPrintRun: 25812 };
@@ -1265,20 +1269,22 @@ describe("the dropped pieces come back where they fit (NEO-1056)", () => {
       // "1996 #7 /25" would fit; "1996 Score #7 /25" is over 15.
       expect(stickerCaptionFor(card)).toBe("Score #7 /25");
       expect(stickerCaptionFor({ ...card, setName: undefined })).toBe("1996 #7 /25");
-      expect(stickerCaptionFor({ ...card, setName: "Pros" })).toBe("1996 Pros 7 /25");
+      // "1996 Pros 7 /25" is 15, but only without the "#".
+      expect(stickerCaptionFor({ ...card, setName: "Pros" })).toBe("Pros #7 /25");
     });
   });
 
   describe("each piece comes back up to the limit it was dropped at", () => {
-    test("the set and year to 15, the # going if that is the only way", () => {
+    test("the set and year to 15 with the #", () => {
       const set = (setName: string) => stickerCaptionFor({ cardNumber: "7", setName, titleLevels: level(long), printRun: 25 });
       expect(set("Abcdefgh")).toBe("Abcdefgh #7 /25");
-      expect(set("Abcdefghi")).toBe("Abcdefghi 7 /25");
-      expect(set("Abcdefghij")).toBe("#7 /25");
+      // "Abcdefghi 7 /25" is 15.
+      expect(set("Abcdefghi")).toBe("#7 /25");
       const year = (cardNumber: string) =>
         stickerCaptionFor({ cardNumber, year: "1996", titleLevels: level(long), printRun: 25 });
-      expect(year("ABCDEF")).toBe("1996 ABCDEF /25");
-      expect(year("ABCDEFG")).toBe("#ABCDEFG /25");
+      expect(year("ABCDE")).toBe("1996 #ABCDE /25");
+      // "1996 ABCDEF /25" is 15.
+      expect(year("ABCDEF")).toBe("#ABCDEF /25");
     });
 
     test("the last name to 20", () => {
@@ -1363,7 +1369,8 @@ describe("the dropped pieces come back where they fit (NEO-1056)", () => {
       ).toBe("#PTP-26 /25");
     });
 
-    test("the table's abbreviation stands for it", () => {
+    // Jason, asked whether the insert may come back while the parallel stays out: "Yes, if it fits".
+    test("the upper level comes back while the one below it stays out, as the table says it", () => {
       const table = words({ abbreviations: [{ key: captionWordKey("Diamond Kings"), short: "DK" }] });
       expect(
         stickerCaptionResult(
@@ -1371,6 +1378,43 @@ describe("the dropped pieces come back where they fit (NEO-1056)", () => {
           table,
         ),
       ).toEqual(blue("DK #BL-BI Lee /9"));
+    });
+  });
+
+  describe('the year and set only come back when the "#" can stay', () => {
+    // Jason, shown "1989 38 Griffey" against "#38 Griffey": "Keep the #".
+    test('1989 Topps #38 Griffey is "#38 Griffey"', () => {
+      expect(
+        stickerCaptionResult({ cardNumber: "38", playerNames: ["Ken Griffey Jr."], year: "1989", setName: "Topps" }),
+      ).toEqual(clean("#38 Griffey"));
+    });
+
+    test("2024 #5 Soto still gets its year", () => {
+      expect(
+        stickerCaptionResult({ cardNumber: "5", playerNames: ["Juan Soto"], year: "2024", setName: "Topps Chrome Sapphire" }),
+      ).toEqual(clean("2024 #5 Soto"));
+    });
+
+    test("the last name and a level may still cost the #", () => {
+      expect(
+        stickerCaptionFor({ cardNumber: "7", playerNames: ["Hank Abcdefghijklmn"], titleLevels: level(long), printRun: 25 }),
+      ).toBe("7 Abcdefghijklmn /25");
+      expect(
+        stickerCaptionFor({ cardNumber: "7", playerNames: [nobody], titleLevels: level("Abcdefghijklmn Refractors"), printRun: 25 }),
+      ).toBe("Abcdefghijklmn 7 /25");
+    });
+
+    test('a card with no number has no "#", so its year comes back up to 15', () => {
+      const card = (surname: string) =>
+        stickerCaptionFor({
+          cardNumber: "NNO",
+          playerNames: [`Ken ${surname}`],
+          year: "1996",
+          setName: "Topps Chrome Sapphire",
+          printRun: 25,
+        });
+      expect(card("Abcdef")).toBe("1996 Abcdef /25");
+      expect(card("Abcdefg")).toBe("Abcdefg /25");
     });
   });
 

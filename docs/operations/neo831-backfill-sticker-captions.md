@@ -10,8 +10,8 @@ before the field existed a caption too.
 
 NEO-1056 changed the drop order (the last name now goes first, then the variant
 levels, and the card number stays) and then puts dropped pieces back where they
-fit (the year and set up to 15 characters, the rest up to 20), so the same
-backfill also rebuilds the stored captions the old order made. Each card is one
+fit (the year and set up to 15 characters and only when the number keeps its
+"#", the rest up to 20), so the same backfill also rebuilds the stored captions the old order made. Each card is one
 of:
 
 - `filled`: it had no caption and gets the generator's;
@@ -32,8 +32,8 @@ retitle.
 `rebuilt` (on a dry run, would write):
 
 - **clean**: 15 characters or fewer.
-- **blue**: 16 to 20 characters, or a number-and-name caption standing in because
-  the rest didn't fit. A note on the Caption field only; the card is not in the
+- **blue**: 16 to 20 characters, or a shorter caption (number and name, say)
+  standing in because the full one didn't fit. A note on the Caption field only; the card is not in the
   Tidy Up walk.
 - **pink**: over 20 characters. These join the Tidy Up walk once stored, hold
   parallel builds and count in BuildDialogs like any pink. **The pink count is
