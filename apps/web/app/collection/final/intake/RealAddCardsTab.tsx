@@ -4949,13 +4949,13 @@ function CardSearch({ row, run, actions, onDone }: { row: IntakeMatchRow; run: R
   const [active, setActive] = useState(0);
   // A wide pick's hits also carry the checklist each card is on.
   const list: (CardSummary & { title?: string })[] = hits ?? [];
-  const results = useResultsInView(list.length);
+  const results = useResultsInView(list.length, active);
   const choose = (cardId: Id<"cardChecklist">) => {
     actions.pick(row, cardId);
     onDone();
   };
   return (
-    <div ref={results} className="space-y-2">
+    <div ref={results} data-clears-foot className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
         Find the card in {runSetName(run) ?? "this set"}
       </label>

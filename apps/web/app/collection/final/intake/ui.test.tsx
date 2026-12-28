@@ -5,6 +5,7 @@
  */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState, type CSSProperties } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
@@ -19,6 +20,7 @@ import {
   StageBadge,
   TwinLine,
   usePinnedFoot,
+  useResultsInView,
 } from "./ui";
 
 const svgOf = (url: string | undefined) => {
@@ -260,7 +262,12 @@ describe("NEO-1073: the drawer's pinned row", () => {
     render(<Scroller position={position} />);
     height.mockRestore();
     vi.unstubAllGlobals();
-    return screen.getByTestId("scroller").style.scrollPaddingBottom;
+    const scroller = screen.getByTestId("scroller");
+    // Never scroll-padding: the row's own fields sit inside it (using one would scroll).
+    expect(scroller.style.scrollPaddingBottom).toBe("");
+    expect(scroller.hasAttribute("data-pinned-scroller")).toBe(true);
+    expect(screen.getByRole("button", { name: "Save" }).parentElement!.hasAttribute("data-pinned-foot")).toBe(true);
+    return scroller.style.getPropertyValue("--pinned-foot-room");
   };
 
   it("keeps the row's own height clear below a focused control while it is pinned", () => {
@@ -269,6 +276,51 @@ describe("NEO-1073: the drawer's pinned row", () => {
 
   it("keeps nothing clear where the row flows with the rest (a short screen)", () => {
     expect(room("static")).toBe("");
+  });
+
+  function Search({ room }: { room: string }) {
+    const [active, setActive] = useState(0);
+    const results = useResultsInView(2, active);
+    return (
+      <div data-testid="scroller" data-pinned-scroller="" style={{ "--pinned-foot-room": room } as CSSProperties}>
+        <div ref={results}>
+          <button type="button" onClick={() => setActive(1)}>
+            Down
+          </button>
+          <ul role="listbox" aria-label="Cards">
+            {[0, 1].map((n) => (
+              <li key={n} role="option" aria-selected={n === active}>
+                Card {n}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+  /** The highlighted option ends 350px down a 400px drawer; where the drawer is scrolled to after. */
+  const arrowedTo = (room: string) => {
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { bottom: this.getAttribute("role") === "option" ? 350 : 400 } as DOMRect;
+    });
+    const into = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    render(<Search room={room} />);
+    const scroller = screen.getByTestId("scroller");
+    scroller.scrollTop = 0;
+    into.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Down" }));
+    const seen = { top: scroller.scrollTop, into: into.mock.contexts.map((el) => (el as HTMLElement).textContent) };
+    box.mockRestore();
+    into.mockRestore();
+    return seen;
+  };
+
+  it("keeps the highlighted search result in view, above the pinned row, as the arrows move", () => {
+    expect(arrowedTo("128px")).toEqual({ top: 78, into: ["Card 1"] });
+  });
+
+  it("only brings the result into view where nothing is pinned", () => {
+    expect(arrowedTo("")).toEqual({ top: 0, into: ["Card 1"] });
   });
 
   it("says nothing for a tile with no twin", () => {

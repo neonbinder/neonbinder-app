@@ -63,17 +63,21 @@ export function TwinLine({ which }: { which: string }) {
 
 /**
  * NEO-1073 — a card drawer's Count and Save row, held at the bottom of its
- * scroller while the scans scroll (as `ChangeVersionDialog` pins its own).
- * Not on a short screen (a phone's keyboard, 400% zoom), where it would take
- * the whole drawer: there it flows with the rest.
+ * scroller while the scans scroll. It flows with the rest instead where it
+ * would take much of the drawer: a short window (400% zoom, a phone on its
+ * side), and a narrow one (320px, where a box run's row is a line per control)
+ * unless it is also tall. A phone's on-screen keyboard doesn't change either
+ * query: it covers the page without resizing it.
  */
 export const PINNED_FOOT =
-  "-mx-5 border-t border-rule bg-raised px-5 py-3 z-10 -bottom-5 [@media(min-height:30rem)]:sticky";
+  "-mx-5 border-t border-rule bg-raised px-5 py-3 z-10 -bottom-5 [@media(min-height:30rem)_and_(min-width:24rem)]:sticky [@media(min-height:40rem)]:sticky";
 
 /**
- * The room the scroller keeps below a focused control: the pinned row's own
- * height, and only while it is pinned, so a control is never scrolled under it
- * (WCAG 2.4.11).
+ * While the row is pinned, what is scrolled to above it stops short of it
+ * (WCAG 2.4.11): its height goes on the scroller as a custom property, which
+ * `intake.css` gives as `scroll-margin-bottom` to everything outside the row.
+ * Never the scroller's `scroll-padding`: the row sits inside that, so using its
+ * own fields would scroll the drawer.
  */
 export function usePinnedFoot() {
   const ref = useRef<HTMLDivElement>(null);
@@ -81,10 +85,13 @@ export function usePinnedFoot() {
     const foot = ref.current;
     const scroller = foot?.parentElement;
     if (!foot || !scroller) return;
+    foot.setAttribute("data-pinned-foot", "");
+    scroller.setAttribute("data-pinned-scroller", "");
     let height = 0;
     const observer = new ResizeObserver(() => {
       const pinned = getComputedStyle(foot).position === "sticky";
-      scroller.style.scrollPaddingBottom = pinned ? `${foot.offsetHeight + 8}px` : "";
+      if (pinned) scroller.style.setProperty("--pinned-foot-room", `${foot.offsetHeight + 8}px`);
+      else scroller.style.removeProperty("--pinned-foot-room");
       const grew = foot.offsetHeight > height;
       height = foot.offsetHeight;
       // A row that grew may now lie over the control in hand.
@@ -102,14 +109,28 @@ export function usePinnedFoot() {
 
 /**
  * NEO-1073 — a card search in the drawer: its results open under the field,
- * where the pinned row would hide them, so the whole search is scrolled into
- * the room above it as they change.
+ * where the pinned row would hide them. The whole search is scrolled into the
+ * room above it as they change, and the highlighted one as the arrows move.
+ * The wrapper carries `data-clears-foot`, for the row's margin.
  */
-export function useResultsInView(count: number) {
+export function useResultsInView(count: number, active: number) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [count]);
+  useLayoutEffect(() => {
+    const option = ref.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+    if (!option) return;
+    // Into its own list and the drawer, then clear of the row. The room is added
+    // here, not as the option's `scroll-margin`: that would count inside the list
+    // too, which is shorter than a box run's row, and push the highlight out of it.
+    option.scrollIntoView?.({ block: "nearest" });
+    const scroller = option.closest<HTMLElement>("[data-pinned-scroller]");
+    const room = Number.parseFloat(scroller?.style.getPropertyValue("--pinned-foot-room") ?? "");
+    if (!scroller || !room) return;
+    const under = option.getBoundingClientRect().bottom - (scroller.getBoundingClientRect().bottom - room);
+    if (under > 0) scroller.scrollTop += under;
+  }, [active]);
   return ref;
 }
 
@@ -787,13 +808,13 @@ export function CardPicker({ item, sim, onDone }: { item: Item; sim: IntakeSim; 
       .slice(0, 8);
   }, [q, all, item.match.candidates]);
   const [active, setActive] = useState(0);
-  const results = useResultsInView(hits.length);
+  const results = useResultsInView(hits.length, active);
   const pick = (cardId: string) => {
     sim.actions.pick(item.id, cardId);
     onDone?.();
   };
   return (
-    <div ref={results} className="space-y-2">
+    <div ref={results} data-clears-foot className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
         Find the card in {SET_LABEL}
       </label>
