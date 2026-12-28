@@ -6170,6 +6170,49 @@ describe("eBay: a \"too many\" flag goes once the seller's own copies match agai
     await keptWarning(listed);
   });
 
+  test("a second live listing offering exactly what NB holds does not keep the warning up", async () => {
+    const { s, card, copy, sync, link, stillUp } = await flagged(2, 1);
+    await andSettle(s, () => addWithPhoto(s, card, { homeId: s.box, ...EX_COPY }, "tokEx"));
+    await sync();
+    const exLink = async () => (await links(s)).find((l) => l.sku === `NB2-${card}-EX`)!;
+    const exBefore = await exLink();
+    expect(exBefore).toMatchObject({ status: "live", pushed: { quantity: 1 } });
+    expect(exBefore.stuck).toBeUndefined();
+    expect(await stillUp()).toHaveLength(1);
+
+    await setLine(s, card, copy, 2);
+
+    expect((await link()).stuck).toBeUndefined();
+    expect(await stillUp()).toEqual([]);
+    expect(await s.me.query(api.stuckListings.forCard, { cardId: card })).toEqual([]);
+    expect(await exLink()).toEqual(exBefore);
+  });
+
+  test("an ended listing that still records a quantity, with no copy behind it, does not keep the warning up", async () => {
+    const { s, card, copy, link, stillUp } = await flagged(2, 1);
+    const { pushed } = await link();
+    const endedId = await s.t.run(async (ctx) => {
+      return await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER,
+        platform: "ebay",
+        cardId: card,
+        conditionCode: "EX",
+        sku: `NB2-${card}-EX`,
+        status: "ended",
+        pushed: { ...pushed!, quantity: 1 },
+        lastUpdated: NOW,
+      });
+    });
+    const ended = () => s.t.run(async (ctx) => await ctx.db.get(endedId));
+    const endedBefore = await ended();
+
+    await setLine(s, card, copy, 2);
+
+    expect((await link()).stuck).toBeUndefined();
+    expect(await stillUp()).toEqual([]);
+    expect(await ended()).toEqual(endedBefore);
+  });
+
   test("a listing a numbered copy has claimed counts that copy only, not the ordinary ones", async () => {
     const listed = await listedCard(1);
     const { s, v, card, copy, sync, sku, link } = listed;
