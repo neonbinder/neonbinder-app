@@ -6,9 +6,10 @@
 //   #1 is on set A only: Matched.
 //   #5 is on both sets, under one number and one name, and the card names neither
 //      set: "More than one set has this card." Its drawer names the two sets, and
-//      "Find it" lists the card twice. That drawer is longer than the screen: its last
-//      button is a scroll away and Close stays put. Set aside from there and brought back,
-//      it is the same card, still undecided; the collector then takes set B's.
+//      "Find it" lists the card twice. That drawer is longer than the screen: "Set
+//      aside" is a scroll away, while Close, Count and Save stay put (NEO-1073). Set aside
+//      from there and brought back, it is the same card, still undecided; the collector
+//      then takes set B's.
 // The pick then moves to set A: "Switch to 2026 <A>?", answered "Keep my matches", so
 // #1 stays on its card. It moves again to set B, answered "Match them again": #1 isn't
 // in set B, so it is not found there (and is set aside at the end), while #5 keeps the
@@ -160,18 +161,32 @@ test(
       const couldBeIn = await findBoth();
       await expectAccessible(page, { within: tiedReview, label: "Add cards, a card two sets hold: its drawer with both" });
 
-      // --- That drawer is longer than the screen: it scrolls, and Close stays put ------------------
+      // --- That drawer is longer than the screen: it scrolls, and Close and Save stay put ---------
       const close = tiedReview.getByRole("button", { name: "Close", exact: true });
-      const last = tiedReview.getByRole("button", { name: "Save this card", exact: true });
+      // NEO-1073: Count and Save are held at the drawer's foot; "Set aside" is the last thing that scrolls.
+      const count = tiedReview.getByRole("textbox", { name: "Count", exact: true });
+      const save = tiedReview.getByRole("button", { name: "Save this card", exact: true });
+      const last = tiedReview.getByRole("button", { name: /Set aside$/ });
+      /** How far "Set aside" reaches past the top of the held row: above 0, the row hides it. */
+      const pastTheRow = async () => {
+        const [button, row] = [await last.boundingBox(), await count.boundingBox()];
+        return button && row ? button.y + button.height - row.y : Number.NaN;
+      };
+      const staysPut = async () => {
+        for (const held of [close, count, save]) await expect(held).toBeInViewport({ ratio: 1 });
+      };
       // On the suite's tall phone it just fits; on a small one (667 px high) it doesn't.
       const viewport = page.viewportSize();
       if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
-      await expect(last, "the drawer is longer than the screen").not.toBeInViewport();
       // By the wheel, as a person scrolls: a click would move a box a person can't.
       await couldBeIn.hover();
+      await page.mouse.wheel(0, -2_000);
+      await expect.poll(pastTheRow, { message: "the drawer is longer than the screen" }).toBeGreaterThan(0);
+      await staysPut();
       await page.mouse.wheel(0, 2_000);
+      await expect.poll(pastTheRow, { message: "Set aside scrolls clear of the held row" }).toBeLessThanOrEqual(0);
       await expect(last).toBeInViewport({ ratio: 1 });
-      await expect(close).toBeInViewport({ ratio: 1 });
+      await staysPut();
 
       // --- Set aside with both cards listed, and brought back: the same card, still undecided -------
       await tiedReview.getByRole("button", { name: /Set aside$/ }).click();
