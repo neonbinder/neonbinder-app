@@ -6511,8 +6511,8 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
       .mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(fitsAnswer({ card1: [] })))));
     // Two tiles of one card, as after "Different Cards".
     const { runId } = show([1, 2], (n) => rowOf(n, { cardId: "card1", card: card(1), repeatIsSecondCopy: true }));
-    // NEO-1073: each says which scan it is.
-    const name = new RegExp(`^Fits: Rookies, file ${label(1)}, scan \\d of 2 here$`);
+    // NEO-1073: each says which card it is.
+    const name = new RegExp(`^Fits: Rookies, file ${label(1)}, card \\d of 2 here$`);
     const buttons = await screen.findAllByRole("button", { name });
     expect(buttons).toHaveLength(2);
     await act(async () => {
@@ -9194,7 +9194,65 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     expect(screen.getByRole("button", { name: "Bring back #3 Player 3" })).toBeTruthy();
   });
 
+  describe("Different Cards on a tile drawn apart from a later scan", () => {
+    const had = { haveHere: 1 };
+    const raising = tileOf([1], { canSplit: true, raises: true });
+    const first = `${LABEL}, card 1 of 2`;
+    /** A count typed on one scan, then a second scan of the card: two tiles here, one on the server. */
+    const carved = async () => {
+      const view = show([scan(1, { ...had, tile: raising })]);
+      act(() => count(1).focus());
+      type(count(1), "4");
+      act(() => count(1).blur());
+      view.serve(merged([1, 2], { 1: had, 2: had }, { raises: true }));
+      expect(tiles()).toHaveLength(2);
+      fireEvent.click(within(screen.getByRole("article", { name: first })).getByRole("button", { name: "Different Cards" }));
+      await frames();
+      return view;
+    };
+    /** The server marks the pressed scan; the other still joins its tile there. */
+    const marked = () => merged([1, 2], { 1: { ...had, repeatIsSecondCopy: true }, 2: had });
+
+    it("splits that tile off alone, drops its typed number and leaves the other to raise the line", async () => {
+      const view = await carved();
+      expect(split()).toHaveBeenCalledExactlyOnceWith({ runId: view.runId, pairId: "pair1" });
+      expect(tiles()).toHaveLength(2);
+      expect(count(1).value).toBe("2");
+      view.serve(marked());
+      expect(tiles()).toHaveLength(2);
+      enter(count(2));
+      expect(save()).toHaveBeenCalledExactlyOnceWith({ runId: view.runId, pairId: "pair2", quantity: 1 });
+    });
+
+    it("keeps them apart through a number typed and undone", async () => {
+      const view = await carved();
+      view.serve(marked());
+      act(() => count(1).focus());
+      type(count(1), "7");
+      fireEvent.keyDown(count(1), { key: "Escape" });
+      expect(tiles()).toHaveLength(2);
+      type(count(1), "");
+      act(() => count(1).blur());
+      expect(tiles()).toHaveLength(2);
+    });
+
+    it("lets go once the split scan is set aside and brought back", async () => {
+      const view = await carved();
+      view.serve([scan(1, { ...had, setAside: true }), scan(2, had)]);
+      fireEvent.click(screen.getByRole("button", { name: `Bring back ${LABEL}` }));
+      view.serve(merged([1, 2], { 1: had, 2: had }));
+      expect(tiles()).toHaveLength(1);
+    });
+  });
+
   describe("several tiles of one card say which", () => {
+    it("a merged tile beside a split one numbers the tile by card and its photos by scan", () => {
+      show([...merged([1, 2]), scan(3, { repeatIsSecondCopy: true })]);
+      expect(screen.getByRole("article", { name: `${LABEL}, card 1 of 2` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Open front of ${LABEL}, card 1 of 2, scan 2 of 2` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Open front of ${LABEL}, card 2 of 2` })).toBeTruthy();
+    });
+
     const described = (el: HTMLElement) =>
       el
         .getAttribute("aria-describedby")!
@@ -9205,31 +9263,31 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     it("numbers each tile's controls and what describes them; a lone or merged tile stays plain", () => {
       const view = show([scan(1, { repeatIsSecondCopy: true }), scan(2, { repeatIsSecondCopy: true })]);
       for (const n of [1, 2]) {
-        const of = `${LABEL}, scan ${n} of 2`;
+        const of = `${LABEL}, card ${n} of 2`;
         expect(screen.getByRole("article", { name: of })).toBeTruthy();
         for (const name of [`Save ${of}`, `Review ${of}`, `Open front of ${of}`, `Open back of ${of}`]) {
           expect(screen.getByRole("button", { name })).toBeTruthy();
         }
         expect(screen.getByRole("textbox", { name: `Serial number, ${of}` })).toBeTruthy();
-        expect(described(count(n))).toContain(`${LABEL}, scan ${n} of 2`);
+        expect(described(count(n))).toContain(`${LABEL}, card ${n} of 2`);
       }
       view.serve(merged([1, 2]));
       expect(screen.getByRole("article", { name: LABEL })).toBeTruthy();
       expect(described(count(1))).toContain(LABEL);
-      expect(described(count(1))).not.toContain(`${LABEL}, scan`);
+      expect(described(count(1))).not.toContain(`${LABEL}, card`);
     });
 
     it("numbers the Price field on a box run", () => {
       mocks.data.common = { v1: 0.25 };
       show([scan(1), scan(2)], { homeKind: "box" });
-      expect(screen.getByRole("textbox", { name: `Price, ${LABEL}, scan 2 of 2` })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: `Price, ${LABEL}, card 2 of 2` })).toBeTruthy();
     });
   });
 
   describe("the repeat still asked about", () => {
     const QUESTION = "This card is already in this run. Is it a second copy, or the same card scanned twice?";
     const repeat = () => scan(2, { tile: tileOf([2], { asksRepeat: true }), bulkGroup: undefined });
-    const second = `${LABEL}, scan 2 of 2`;
+    const second = `${LABEL}, card 2 of 2`;
     const tile = () => screen.getByRole("article", { name: second });
 
     it("holds Count, Save and Fits, says why, and asks", async () => {

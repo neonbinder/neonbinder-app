@@ -2349,6 +2349,7 @@ function RunWorkspace({
   const [drops, setDrops] = useState<Record<string, number>>({});
   const countedTile = (row: IntakeMatchRow, now: CountedTile | undefined): CountedTile => ({
     total: now?.total,
+    apart: now?.apart,
     cardId: row.cardId,
     pairIds: now && now.cardId === row.cardId ? now.pairIds : (row.tile?.pairIds ?? [row.pairId]),
   });
@@ -2483,17 +2484,27 @@ function RunWorkspace({
     typedCount: (row) => counted[row.pairId]?.total,
     holdScans: (row) => setCounted((c) => ({ ...c, [row.pairId]: countedTile(row, c[row.pairId]) })),
     releaseScans: (row) => {
-      if (counted[row.pairId]?.total === undefined) forgetCount(row.pairId);
+      const hold = counted[row.pairId];
+      if (hold?.total === undefined && !hold?.apart) forgetCount(row.pairId);
     },
     drops: (row) => drops[row.pairId] ?? 0,
     split: (row) => {
-      // The number typed was for the tile as it stood: nothing saves it.
-      forgetCount(row.pairId);
+      // The number typed was for the tile as it stood: nothing saves it. A tile
+      // drawn apart keeps its hold, or the scans left out of it would join it.
+      const listed = matches?.find((m) => m.tile?.pairIds.includes(row.pairId))?.tile?.pairIds;
+      const pairIds = row.tile?.pairIds ?? [row.pairId];
+      if (listed && listed.length > pairIds.length) {
+        setCounted((now) => ({ ...now, [row.pairId]: { cardId: row.cardId, pairIds, apart: true } }));
+      } else forgetCount(row.pairId);
       setDrops((d) => ({ ...d, [row.pairId]: (d[row.pairId] ?? 0) + 1 }));
       void splitTile({ runId: run._id, pairId: row.pairId, ...tileIds(row) }).catch(fail);
     },
     pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, ...tileIds(row), cardId }).catch(fail),
-    aside: (row, setAside) => void aside({ runId: run._id, pairId: row.pairId, ...tileIds(row), setAside }).catch(fail),
+    aside: (row, setAside) => {
+      // Brought back, the server counts it with its card's scans again.
+      if (!setAside && counted[row.pairId]?.apart) forgetCount(row.pairId);
+      void aside({ runId: run._id, pairId: row.pairId, ...tileIds(row), setAside }).catch(fail);
+    },
     swap: (row) => void swap({ jobId: run.jobId, frontIndex: row.frontIndex, backIndex: row.backIndex }).catch(fail),
     unpair: (row) => void unpair({ jobId: run.jobId, frontIndex: row.frontIndex, backIndex: row.backIndex }).catch(fail),
     nextVariation: (row) => {
@@ -2592,7 +2603,7 @@ function RunWorkspace({
   /** NEO-1073: several tiles of one card (split, numbered, a 1 of 1) read alike, so each says which. */
   const whichOf = (row: IntakeMatchRow) => {
     const same = row.cardId ? review.filter((other) => other.cardId === row.cardId) : [];
-    return scanName(same.findIndex((other) => other.pairId === row.pairId), same.length);
+    return same.length > 1 ? `, card ${same.findIndex((other) => other.pairId === row.pairId) + 1} of ${same.length}` : "";
   };
   const nameOf = (row: IntakeMatchRow) => `${names?.get(row.pairId) ?? tileLabel(row, readFor(row))}${whichOf(row)}`;
   // NEO-939: "Check this" cards with one set and version list share one question, asked on the first of them.
@@ -3729,8 +3740,12 @@ function BulkPriceAsk({
   );
 }
 
-/** NEO-1073 — a tile with a count typed on it: the scans it had, and the number once typed. */
-type CountedTile = HeldScans & { total?: number };
+/**
+ * NEO-1073 — a tile holding its scans: one with a count typed on it (the scans
+ * it had, and the number once typed), or one "Different Cards" was pressed on
+ * while drawn `apart` from scans the server still lists with it.
+ */
+type CountedTile = HeldScans & { total?: number; apart?: boolean };
 
 /** NEO-481 — a box run's per-card price, handed to its tiles and drawer (absent for a binder). */
 interface TilePrice {
@@ -4424,7 +4439,7 @@ function ReviewTile({
   wide: boolean;
   /** The card's name on its controls, told apart from any other waiting tile that reads the same. */
   name: string;
-  /** NEO-1073: ", scan 2 of 2" where several tiles are this card; "" otherwise. */
+  /** NEO-1073: ", card 2 of 2" where several tiles are this card; "" otherwise. */
   which: string;
   serials: Serials;
   /** NEO-939: the question this tile's group shares, on its first card. */

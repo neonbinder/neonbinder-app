@@ -291,8 +291,7 @@ export default function AddCardsTab() {
   const whichOf = (item: Item) => {
     const cardId = item.match.cardId;
     const same = cardId ? tiles.filter((i) => i.stage === "review" && i.match.cardId === cardId) : [];
-    const of = scanName(same.findIndex((i) => i.id === item.id), same.length);
-    return of ? `, ${of}` : "";
+    return same.length > 1 ? `, card ${same.findIndex((i) => i.id === item.id) + 1} of ${same.length}` : "";
   };
   /** "Different Cards" shows only while saving would put scans together. */
   const merges = (item: Item) => item.stage === "review" && ((item.scans?.length ?? 1) > 1 || raisedBy(item) !== null);
@@ -796,7 +795,7 @@ function PhotoButton({
   hideFileName?: boolean;
   /** NEO-1073: which of a tile's scans this is ("scan 2 of 3"), when it shows several. */
   scan?: string;
-  /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
+  /** NEO-1073: ", card 2 of 2" where several tiles are this card. */
   which?: string;
   edit: PhotoEdit | undefined;
   onOpen: (opener: HTMLElement) => void;
@@ -895,7 +894,7 @@ function ReviewTile({
   onOpenPhoto,
 }: {
   item: Item;
-  /** NEO-1073: ", scan 2 of 2" where several tiles are this card; "" otherwise. */
+  /** NEO-1073: ", card 2 of 2" where several tiles are this card; "" otherwise. */
   which: string;
   sim: IntakeSim;
   selected: boolean;

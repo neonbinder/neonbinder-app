@@ -23,6 +23,7 @@
  * so the screen can switch between them (V in the CLI).
  */
 
+import { parseSerial } from "./intakeVerdict";
 import { playerNamesMatch, teamNamesMatch } from "./pairing/names";
 
 /** What preprocess read off the pair. Any field may be missing. */
@@ -228,7 +229,8 @@ export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; 
  * an earlier scan of the card has too. Every other repeat just counts.
  *
  * `cardRows` is every row of the run naming the row's card. Earlier is scan
- * order, with saved scans first under `savedOwns`. A set-aside scan is not in
+ * order, and a saved scan comes first whatever its order, unless "Second copy"
+ * was answered on it (under `savedOwns` even then). A set-aside scan is not in
  * the run, and "Second copy" (`repeatIsSecondCopy`) answers it.
  */
 export function intakeAsksRepeat(
@@ -243,9 +245,16 @@ export function intakeAsksRepeat(
     (other) =>
       other.pairId !== row.pairId &&
       !other.setAside &&
-      ((savedOwns && other.savedAt !== undefined) || other.frontIndex < row.frontIndex) &&
-      (oneOfOne || other.serialNumber?.trim() === serial),
+      ((other.savedAt !== undefined && (savedOwns || !other.repeatIsSecondCopy)) || other.frontIndex < row.frontIndex) &&
+      (oneOfOne || sameSerial(other.serialNumber, serial)),
   );
+}
+
+/** "03/50" and "3/50" are one serial. Text that doesn't parse is compared trimmed. */
+function sameSerial(a: string | undefined, b: string | undefined): boolean {
+  const [one, other] = [parseSerial(a), parseSerial(b)];
+  if (one && other) return one.copy === other.copy && one.printRun === other.printRun;
+  return a?.trim() === b?.trim();
 }
 
 /** The pill a row wears, least sure first. A wide pick's comes from its check. */

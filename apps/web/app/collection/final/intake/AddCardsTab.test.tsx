@@ -505,7 +505,7 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       expect(screen.queryByRole("button", { name: "Different Cards" })).toBeNull();
       // One scan each: the only numbering left says which tile.
       split.forEach((one, at) =>
-        expect(within(one).getByRole("button", { name: `Open front of #1 Ohtani, scan ${at + 1} of 2` })).toBeTruthy(),
+        expect(within(one).getByRole("button", { name: `Open front of #1 Ohtani, card ${at + 1} of 2` })).toBeTruthy(),
       );
     });
   }, 30_000);
@@ -634,7 +634,7 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       const [one, two, ...rest] = ohtani();
       expect(rest).toHaveLength(0);
       [one, two].forEach((tile, at) => {
-        const of = `#1 Ohtani, scan ${at + 1} of 2`;
+        const of = `#1 Ohtani, card ${at + 1} of 2`;
         expect(within(tile).getByRole("button", { name: `Open front of ${of}` })).toBeTruthy();
         expect(within(tile).getByRole("button", { name: `Open back of ${of}` })).toBeTruthy();
         expect(within(tile).getByRole("textbox", { name: `Price, ${of}` })).toBeTruthy();

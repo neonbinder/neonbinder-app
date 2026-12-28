@@ -294,9 +294,27 @@ describe("intakeAsksRepeat (NEO-1073)", () => {
     expect(asks(scan(2, { repeatIsSecondCopy: true }), [scan(0)], false, true)).toBe(false);
   });
 
+  test("a saved later scan is asked about on any run, raw 1 of 1 included", () => {
+    expect(asks(scan(0, serial), [scan(2, { ...serial, savedAt: 1 })])).toBe(true);
+    expect(asks(scan(0), [scan(2, { savedAt: 1 })], false, true)).toBe(true);
+  });
+
+  test("a saved later scan already answered \"Second copy\" asks again only where saved scans own", () => {
+    const answered = scan(2, { ...serial, savedAt: 1, repeatIsSecondCopy: true });
+    expect(asks(scan(0, serial), [answered])).toBe(false);
+    expect(asks(scan(0, serial), [answered], true)).toBe(true);
+  });
+
+  test("leading zeros don't make another serial; text that doesn't parse is compared trimmed", () => {
+    expect(asks(scan(2, { serialNumber: "3/50" }), [scan(0, { serialNumber: "03/50" })])).toBe(true);
+    expect(asks(scan(2, { serialNumber: " 003/050 " }), [scan(0, serial)])).toBe(true);
+    expect(asks(scan(2, { serialNumber: "3/51" }), [scan(0, serial)])).toBe(false);
+    expect(asks(scan(2, { serialNumber: " A3 " }), [scan(0, { serialNumber: "A3" })])).toBe(true);
+    expect(asks(scan(2, { serialNumber: "A03" }), [scan(0, { serialNumber: "A3" })])).toBe(false);
+  });
+
   test("on a wide or narrowed run a saved scan comes first, whatever the order", () => {
     const later = scan(2, { ...serial, savedAt: 1 });
-    expect(asks(scan(0, serial), [later])).toBe(false);
     expect(asks(scan(0, serial), [later], true)).toBe(true);
     expect(intakeSavedPairOwns({ scope: {} })).toBe(true);
     expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
