@@ -88,9 +88,9 @@ const HELD = "Pick which card this is first.";
 /** How many copies a line holds, said only when it is more than one ("Raw, Excellent ×2"). */
 const MANY = /×\d+$/;
 
-/** Bowe's two scans once "Different Cards" split them: the tile and every control on it say which (NEO-1073). */
-const BOWE_1 = `${BOWE}, scan 1 of 2`;
-const BOWE_2 = `${BOWE}, scan 2 of 2`;
+/** Bowe's two scans once "Different Cards" split them: the tile and every control on it say which card (NEO-1073). */
+const BOWE_1 = `${BOWE}, card 1 of 2`;
+const BOWE_2 = `${BOWE}, card 2 of 2`;
 
 /** A "Fits: <binder>" button: its name leads with the words on it (WCAG 2.5.3), then the card it files. */
 const fitsButton = (scope: Locator, binder: string, card: string) =>
@@ -293,7 +293,7 @@ test(
       await expect(differentCards).toHaveCount(1);
       await bowe.getByRole("button", { name: "Different Cards", exact: true }).click();
       await expect(waiting).toHaveAccessibleName("Needs you, 3");
-      // Neither is the plain "#315 Dwayne Bowe" any more: each says which scan it is.
+      // Neither is the plain "#315 Dwayne Bowe" any more: each says which card it is.
       await expect(rescan).toBeVisible();
       await expect(bowe).toHaveCount(0);
       await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();

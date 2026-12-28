@@ -13,7 +13,9 @@
 //   2. Bowe is scanned twice before either is saved: one tile at 2.
 //      "Different Cards" makes two tiles of 1, focus on a Count.
 //   3. Both set aside (d) and brought back: one tile at 2 again.
-//   4. Split once more and saved with Enter, Enter: two lines of 1.
+//   4. Split once more, from his drawer: u on the tile opens it with each scan's own
+//      Swap sides and Unpair, and "Different Cards" there puts focus on the drawer's
+//      Count. Saved with Enter, Enter: two lines of 1.
 //
 // The scans are real 2014 Score photos (`playwright/fixtures/intake/`, read only,
 // shared): Bell's pair sent twice, and the two different scans of one Bowe card.
@@ -166,7 +168,7 @@ test(
       const boweTile = tile(boweLabel);
       // Every tile of his card, whichever scan it is; split tiles are the same card, so each says which.
       const boweTiles = waiting.getByRole("article", { name: boweLabel });
-      const splitCount = (n: number) => tile(`${boweLabel}, scan ${n} of 2`).getByRole("textbox", { name: "Count", exact: true });
+      const splitCount = (n: number) => tile(`${boweLabel}, card ${n} of 2`).getByRole("textbox", { name: "Count", exact: true });
       const differentCards = waiting.getByRole("button", { name: "Different Cards", exact: true });
       const merged = async () => {
         const count = boweTile.getByRole("textbox", { name: "Count", exact: true });
@@ -219,8 +221,36 @@ test(
       await merged();
       await expect(saved.getByRole("button", { name: /^Bring back / })).toHaveCount(0);
 
-      // --- 4. Split and saved: Enter, Enter, a line each ------------------------------------
-      await splitApart();
+      // --- 4. Split from the drawer, and saved: Enter, Enter, a line each ----------------------
+      // Unpairing takes one scan, and the tile has two: u opens the drawer to pick it, and unpairs nothing.
+      await boweCount.focus();
+      await page.keyboard.press("u");
+      const boweDrawer = page.getByRole("dialog", { name: boweLabel, exact: true });
+      const drawerCount = boweDrawer.getByRole("textbox", { name: "Count", exact: true });
+      const drawerSplit = boweDrawer.getByRole("button", { name: "Different Cards", exact: true });
+      await expect(drawerCount).toHaveValue("2");
+      for (const n of [1, 2]) {
+        const fix = boweDrawer.getByRole("group", { name: `Fix scan ${n} of 2`, exact: true });
+        await expect(fix.getByRole("button")).toHaveCount(2);
+        for (const tool of ["Swap sides", "Unpair"]) {
+          await expect(fix.getByRole("button", { name: `${tool}, scan ${n} of 2`, exact: true })).toBeVisible();
+        }
+      }
+      await expect(drawerSplit).toBeVisible();
+      await expectAccessible(page, { within: boweDrawer, label: "Add cards, the review drawer of two scans of one card" });
+      await drawerSplit.click();
+      // The drawer stays on the first of the two, one copy, ready for Enter.
+      await expect(drawerCount).toHaveValue("1");
+      await expect(drawerCount).toBeFocused();
+      await expect(boweDrawer.getByRole("group", { name: "Fix this scan", exact: true })).toBeVisible();
+      await expect(boweDrawer.getByRole("group", { name: /^Fix scan / })).toHaveCount(0);
+      await expect(drawerSplit).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(boweDrawer).toBeHidden();
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      for (const n of [1, 2]) await expect(splitCount(n)).toHaveValue("1");
+      await expect(differentCards).toHaveCount(0);
+      await expect(splitCount(1)).toBeFocused();
       copiesLeft.add("315");
       await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 2");

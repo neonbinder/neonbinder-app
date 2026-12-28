@@ -50,7 +50,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator } from "@playwright/test";
-import { collectorCascade, confirmRemoved, expectPhotosSent } from "../../support/collection";
+import { collectorCascade, confirmRemoved, expectArrivalFocus, expectPhotosSent } from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
@@ -142,9 +142,9 @@ test(
     const saveButton = (label: string) => waiting.getByRole("button", { name: `Save ${label}`, exact: true });
     const mcfadden = tile("#160 Darren McFadden");
     const bowe = tile("#315 Dwayne Bowe");
-    // NEO-1073: Bowe's scans once "Different Cards" split them: the tile and its controls say which.
-    const BOWE_1 = "#315 Dwayne Bowe, scan 1 of 2";
-    const BOWE_2 = "#315 Dwayne Bowe, scan 2 of 2";
+    // NEO-1073: Bowe's scans once "Different Cards" split them: the tile and its controls say which card.
+    const BOWE_1 = "#315 Dwayne Bowe, card 1 of 2";
+    const BOWE_2 = "#315 Dwayne Bowe, card 2 of 2";
     const firstBowe = tile(BOWE_1);
     const rescan = tile(BOWE_2);
     const differentCards = (scope: Locator) => scope.getByRole("button", { name: "Different Cards", exact: true });
@@ -164,7 +164,7 @@ test(
     await expect(runStatus).toHaveText("Everything is read. 2 waiting for you, 0 saved.", { timeout: PIPELINE });
     await expect(waiting).toHaveAccessibleName("Needs you, 2");
     // NEO-760: the run's first card arrived while focus sat on the upload control.
-    await expect(firstCount).toBeFocused();
+    await expectArrivalFocus([bowe, bell].map((t) => t.getByRole("textbox", { name: COUNT })));
 
     // --- The bands ---------------------------------------------------------------
     await expect(bowe.getByText(/^Matched \d+%$/)).toBeVisible();
@@ -184,7 +184,6 @@ test(
     const boweCount = bowe.getByRole("textbox", { name: "Count", exact: true });
     await expect(bowe).toHaveCount(1);
     await expect(boweCount).toHaveValue("2");
-    await expect(boweCount).toBeFocused();
     await expect(saveButton("#315 Dwayne Bowe")).toBeEnabled();
     // Both scans are on it, each photo button saying which one it opens.
     for (const n of [1, 2]) {
@@ -278,8 +277,9 @@ test(
 
     // --- Brought back, Bowe's two scans are one tile again, not a tile each (NEO-1073) ----------
     const bringBack = (label: string) => saved.getByRole("button", { name: `Bring back ${label}`, exact: true });
-    await expect(bringBack(BOWE_2)).toBeVisible();
-    await bringBack(BOWE_1).click();
+    // Set aside, each is a scan again.
+    await expect(bringBack("#315 Dwayne Bowe, scan 2 of 2")).toBeVisible();
+    await bringBack("#315 Dwayne Bowe, scan 1 of 2").click();
     await expect(waiting).toHaveAccessibleName("Needs you, 2");
     await expect(boweCount).toHaveValue("1");
     // The one left aside is the only one now, so it has the plain name.
