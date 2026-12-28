@@ -45,6 +45,75 @@ import { SerialWarning, useSerialJudge } from "./serialWarning";
 export const RING = "focus-outline";
 
 /* ------------------------------------------------------------------ */
+/* Tiles and drawer                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * NEO-1073 — "Card 2 of 3" under a tile's title, where several tiles are one
+ * card. Hidden from a screen reader: the title already ends with it.
+ */
+export function TwinLine({ which }: { which: string }) {
+  if (!which) return null;
+  return (
+    <p aria-hidden="true" className="m-0 text-xs font-semibold text-ink-2 tabular-nums">
+      {which.replace(", c", "C")}
+    </p>
+  );
+}
+
+/**
+ * NEO-1073 — a card drawer's Count and Save row, held at the bottom of its
+ * scroller while the scans scroll (as `ChangeVersionDialog` pins its own).
+ * Not on a short screen (a phone's keyboard, 400% zoom), where it would take
+ * the whole drawer: there it flows with the rest.
+ */
+export const PINNED_FOOT =
+  "-mx-5 border-t border-rule bg-raised px-5 py-3 z-10 -bottom-5 [@media(min-height:30rem)]:sticky";
+
+/**
+ * The room the scroller keeps below a focused control: the pinned row's own
+ * height, and only while it is pinned, so a control is never scrolled under it
+ * (WCAG 2.4.11).
+ */
+export function usePinnedFoot() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const foot = ref.current;
+    const scroller = foot?.parentElement;
+    if (!foot || !scroller) return;
+    let height = 0;
+    const observer = new ResizeObserver(() => {
+      const pinned = getComputedStyle(foot).position === "sticky";
+      scroller.style.scrollPaddingBottom = pinned ? `${foot.offsetHeight + 8}px` : "";
+      const grew = foot.offsetHeight > height;
+      height = foot.offsetHeight;
+      // A row that grew may now lie over the control in hand.
+      const active = document.activeElement;
+      if (grew && pinned && active instanceof HTMLElement && scroller.contains(active) && !foot.contains(active)) {
+        active.scrollIntoView?.({ block: "nearest" });
+      }
+    });
+    observer.observe(foot);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
+/**
+ * NEO-1073 — a card search in the drawer: its results open under the field,
+ * where the pinned row would hide them, so the whole search is scrolled into
+ * the room above it as they change.
+ */
+export function useResultsInView(count: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [count]);
+  return ref;
+}
+
+/* ------------------------------------------------------------------ */
 /* Scan images                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -718,12 +787,13 @@ export function CardPicker({ item, sim, onDone }: { item: Item; sim: IntakeSim; 
       .slice(0, 8);
   }, [q, all, item.match.candidates]);
   const [active, setActive] = useState(0);
+  const results = useResultsInView(hits.length);
   const pick = (cardId: string) => {
     sim.actions.pick(item.id, cardId);
     onDone?.();
   };
   return (
-    <div className="space-y-2">
+    <div ref={results} className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
         Find the card in {SET_LABEL}
       </label>

@@ -5,11 +5,21 @@
  */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cards } from "../../prototypes/_shared/catalog";
 import { getTeam, leadPlayer, playerInitials } from "../../prototypes/_shared/data";
 import { inBand, viewOf, type Details, type Item } from "./sim";
-import { BandBadge, demoScanUrl, DetailsFields, HomeSelect, ItemBadge, StageBadge } from "./ui";
+import {
+  BandBadge,
+  demoScanUrl,
+  DetailsFields,
+  HomeSelect,
+  ItemBadge,
+  PINNED_FOOT,
+  StageBadge,
+  TwinLine,
+  usePinnedFoot,
+} from "./ui";
 
 const svgOf = (url: string | undefined) => {
   expect(url?.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
@@ -221,5 +231,47 @@ describe("the demo's tiles (NEO-1073)", () => {
   it("takes the price of the first scan that has one of its own", () => {
     const [tile] = viewOf([scan("a", 1), scan("b", 2, { details: { priceCents: 300 } }), scan("c", 3, { details: { priceCents: 500 } })], none);
     expect(tile.details.priceCents).toBe(300);
+  });
+});
+
+describe("NEO-1073: the drawer's pinned row", () => {
+  function Scroller({ position }: { position: "sticky" | "static" }) {
+    const foot = usePinnedFoot();
+    return (
+      <div data-testid="scroller">
+        <div ref={foot} style={{ position }} className={PINNED_FOOT}>
+          <button type="button">Save</button>
+        </div>
+      </div>
+    );
+  }
+  const room = (position: "sticky" | "static") => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly seen: () => void) {}
+        observe() {
+          this.seen();
+        }
+        disconnect() {}
+      },
+    );
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(120);
+    render(<Scroller position={position} />);
+    height.mockRestore();
+    vi.unstubAllGlobals();
+    return screen.getByTestId("scroller").style.scrollPaddingBottom;
+  };
+
+  it("keeps the row's own height clear below a focused control while it is pinned", () => {
+    expect(room("sticky")).toBe("128px");
+  });
+
+  it("keeps nothing clear where the row flows with the rest (a short screen)", () => {
+    expect(room("static")).toBe("");
+  });
+
+  it("says nothing for a tile with no twin", () => {
+    expect(render(<TwinLine which="" />).container.textContent).toBe("");
   });
 });

@@ -501,6 +501,45 @@ export function drawnTiles(
 }
 
 /**
+ * NEO-1073 — the Needs you lane as drawn: several tiles of one card sit side by
+ * side, at the place of the first. `before` is the order last drawn, and a tile
+ * in it keeps its place among the others, so a card's other tiles don't drop
+ * back down the lane when the first one is saved. A lane that never held such
+ * tiles is the server's order.
+ */
+export function besideTwins<Row>(
+  rows: readonly Row[],
+  before: readonly string[],
+  idOf: (row: Row) => string,
+  cardOf: (row: Row) => string | null | undefined,
+): Row[] {
+  const at = new Map(rows.map((row, index) => [idOf(row), index]));
+  const list = before.flatMap((id) => {
+    const index = at.get(id);
+    return index === undefined ? [] : [rows[index]];
+  });
+  const listed = new Set(list.map(idOf));
+  /** Where a card's first tile stands in the server's order. */
+  const place = (row: Row) => {
+    const card = cardOf(row);
+    return Math.min(...(card ? list.filter((other) => cardOf(other) === card) : [row]).map((one) => at.get(idOf(one))!));
+  };
+  rows.forEach((row, index) => {
+    if (listed.has(idOf(row))) return;
+    const next = list.findIndex((other) => place(other) > index);
+    list.splice(next < 0 ? list.length : next, 0, row);
+  });
+  const done = new Set<string>();
+  return list.flatMap((row) => {
+    const card = cardOf(row);
+    if (!card) return [row];
+    if (done.has(card)) return [];
+    done.add(card);
+    return list.filter((other) => cardOf(other) === card);
+  });
+}
+
+/**
  * NEO-411: how many times one photo may be sent again with Try again. The
  * server's cap is PLACEHOLDER_MAX_IMAGE_RETRIES (convex/placeholderStream.ts);
  * this copy only decides whether the button is drawn, the server still refuses.

@@ -507,6 +507,14 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       split.forEach((one, at) =>
         expect(within(one).getByRole("button", { name: `Open front of #1 Ohtani, card ${at + 1} of 2` })).toBeTruthy(),
       );
+      split.forEach((one, at) => expect(within(one).getByText(`Card ${at + 1} of 2`).getAttribute("aria-hidden")).toBe("true"));
+      // Side by side, and Enter on the first goes to the one beside it, which stays first.
+      const lane = () => Array.from(screen.getByRole("region", { name: /^Needs you/ }).querySelectorAll("[data-intake-qty]"));
+      expect(lane().slice(0, 2)).toEqual(split.map(qty));
+      const second = qty(split[1]);
+      await enter(qty(split[0]));
+      expect(document.activeElement).toBe(second);
+      expect(lane()[0]).toBe(second);
     });
   }, 30_000);
 

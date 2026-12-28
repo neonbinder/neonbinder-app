@@ -110,6 +110,7 @@ import {
   photoStates,
   type PhotoChanges,
   type PhotoStates,
+  besideTwins,
   drawnTiles,
   proposedCount,
   readOf,
@@ -134,7 +135,19 @@ import {
   type HeldScans,
   type Lanes,
 } from "./realLanes";
-import { BandBadge, HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
+import {
+  BandBadge,
+  HomeSelect,
+  PINNED_FOOT,
+  PRICE_ATTR,
+  PriceInput,
+  QTY_ATTR,
+  RING,
+  StageBadge,
+  TwinLine,
+  usePinnedFoot,
+  useResultsInView,
+} from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import PricesNeeded from "./PricesNeeded";
 import { goToPricesNeeded } from "./goToPrices";
@@ -2564,7 +2577,13 @@ function RunWorkspace({
     ? { run: runPriceOf, shown: shownPriceOf, keep: keepPrice, enter: savePriced }
     : undefined;
 
-  const review = lanes.review;
+  // NEO-1073: one card's tiles side by side, and none moves as the first of them leaves.
+  const [laneOrder, setLaneOrder] = useState<readonly string[]>([]);
+  const review = besideTwins(lanes.review, laneOrder, (r) => r.pairId, (r) => r.cardId);
+  if (images && pairs && tiled) {
+    const ids = review.map((r) => r.pairId);
+    if (ids.join() !== laneOrder.join()) setLaneOrder(ids);
+  }
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
   const matched = review.filter((r) => r.bulkGroup === "matched" && canSave(r));
   const likelyBase = review.filter((r) => r.bulkGroup === "likelyBase" && canSave(r));
@@ -4501,6 +4520,7 @@ function ReviewTile({
             {/* NEO-1073: what Count and Different Cards are described by. */}
             {which && <span className="sr-only">{which}</span>}
           </p>
+          <TwinLine which={which} />
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
           <RowBand row={bandRow} wide={wide} />
           <p className="m-0 text-xs text-ink-3">{readLine(bandRead)}</p>
@@ -4929,12 +4949,13 @@ function CardSearch({ row, run, actions, onDone }: { row: IntakeMatchRow; run: R
   const [active, setActive] = useState(0);
   // A wide pick's hits also carry the checklist each card is on.
   const list: (CardSummary & { title?: string })[] = hits ?? [];
+  const results = useResultsInView(list.length);
   const choose = (cardId: Id<"cardChecklist">) => {
     actions.pick(row, cardId);
     onDone();
   };
   return (
-    <div className="space-y-2">
+    <div ref={results} className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
         Find the card in {runSetName(run) ?? "this set"}
       </label>
@@ -5044,6 +5065,7 @@ function Drawer({
 }) {
   const [searching, setSearching] = useState(false);
   const pendingId = useId();
+  const foot = usePinnedFoot();
   /** NEO-939: Count and Save are heard with why, as the tile's are, while the card loads. */
   const pendingDescribedBy = !canSave && row.cardPending ? pendingId : undefined;
   const band = bandOfRow(bandRow);
@@ -5198,7 +5220,7 @@ function Drawer({
             <kbd className="mr-1 font-mono">d</kbd>Set aside
           </NeonButton>
         </div>
-        <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
+        <div ref={foot} className={`flex flex-wrap items-center gap-3 ${PINNED_FOOT}`}>
           <CountField
             row={row}
             actions={actions}

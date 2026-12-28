@@ -9284,6 +9284,80 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     });
   });
 
+  describe("several tiles of one card sit side by side", () => {
+    const apart = { repeatIsSecondCopy: true };
+    const other = (n: number) => scan(n, { cardId: `card${n}`, card: card(n) });
+    /** The lane's tiles as drawn, by their Count fields. */
+    const order = () => Array.from(document.querySelectorAll("[data-intake-qty]"), (el) => el.getAttribute("data-intake-qty"));
+    const serverOrder = () => [scan(1, apart), other(3), scan(2, apart), other(4)];
+
+    it("draws them at the place of the first, each saying Card N of M once to a screen reader", async () => {
+      const view = show(serverOrder());
+      expect(order()).toEqual(["pair1", "pair2", "pair3", "pair4"]);
+      for (const n of [1, 2]) {
+        const tile = screen.getByRole("article", { name: `${LABEL}, card ${n} of 2` });
+        expect(within(tile).getByText(`Card ${n} of 2`).getAttribute("aria-hidden")).toBe("true");
+      }
+      expect(screen.getAllByText(/^Card \d of \d$/)).toHaveLength(2);
+      await expectAccessibleInBothModes(view.container, { label: "Intake, two tiles of one card", rerender: view.again });
+    });
+
+    it("leaves a lane with no such tiles in the server's order, with no line", () => {
+      show([other(5), scan(1), other(3)]);
+      expect(order()).toEqual(["pair5", "pair1", "pair3"]);
+      expect(screen.queryByText(/^Card \d of \d$/)).toBeNull();
+    });
+
+    it("a split leaves another tile's focus and typed number on the same field", () => {
+      const view = show([...merged([1]), other(3), other(4)]);
+      const field = count(3);
+      act(() => field.focus());
+      type(field, "6");
+      view.serve([scan(1, apart), other(3), scan(2, apart), other(4)]);
+      expect(order()).toEqual(["pair1", "pair2", "pair3", "pair4"]);
+      expect(count(3)).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("6");
+    });
+
+    it("a tile that moves up to its twin keeps its field, focus and typed number", () => {
+      const view = show([scan(1, apart), other(3), other(2)]);
+      const field = count(2);
+      act(() => field.focus());
+      type(field, "6");
+      view.serve([scan(1, apart), other(3), scan(2, apart)]);
+      expect(order()).toEqual(["pair1", "pair2", "pair3"]);
+      expect(count(2)).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("6");
+    });
+
+    it("the keys step through the drawn order", async () => {
+      show(serverOrder());
+      act(() => count(1).focus());
+      fireEvent.keyDown(count(1), { key: "j" });
+      await frames();
+      expect(document.activeElement).toBe(count(2));
+      fireEvent.keyDown(count(2), { key: "j" });
+      await frames();
+      expect(document.activeElement).toBe(count(3));
+    });
+
+    it("saving the first lands on the one beside it, which stays where it was", async () => {
+      const view = show([other(5), ...serverOrder().slice(0, 3)]);
+      expect(order()).toEqual(["pair5", "pair1", "pair2", "pair3"]);
+      view.serve(serverOrder().slice(0, 3));
+      act(() => count(1).focus());
+      enter(count(1));
+      await frames();
+      expect(document.activeElement).toBe(count(2));
+      view.serve([scan(1, { ...apart, savedAt: 1, savedCopyId: "c1", savedQuantity: 1 }), other(3), scan(2, apart)]);
+      expect(order()).toEqual(["pair2", "pair3"]);
+      expect(document.activeElement).toBe(count(2));
+      expect(screen.queryByText(/^Card \d of \d$/)).toBeNull();
+    });
+  });
+
   describe("the repeat still asked about", () => {
     const QUESTION = "This card is already in this run. Is it a second copy, or the same card scanned twice?";
     const repeat = () => scan(2, { tile: tileOf([2], { asksRepeat: true }), bulkGroup: undefined });

@@ -20,7 +20,7 @@ import { CommonPriceChoices } from "../inventory/CommonPrice";
 import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
 import LoosePile from "./loose";
-import { pressEnterIn } from "./realLanes";
+import { besideTwins, pressEnterIn } from "./realLanes";
 import SetButton, { type SetPick } from "./SetButton";
 import {
   STAGE_LABEL,
@@ -50,6 +50,7 @@ import {
   ItemBadge,
   NeedsYou,
   demoScanUrl,
+  PINNED_FOOT,
   PRICE_ATTR,
   PriceField,
   QTY_ATTR,
@@ -58,8 +59,10 @@ import {
   SPLIT_ATTR,
   ScanImage,
   StageCounters,
+  TwinLine,
   effectiveDetails,
   initialSetup,
+  usePinnedFoot,
   type Setup,
 } from "./ui";
 import "./intake.css";
@@ -287,17 +290,22 @@ export default function AddCardsTab() {
       saveLikelyBase: () => saveBand("likelyBase"),
     },
   };
+  // --- Lanes and selection.
+  const lanes = LANES.map((lane) => tiles.filter((i) => lane.stages.includes(i.stage)));
+  // NEO-1073: one card's tiles side by side, and none moves as the first of them leaves.
+  const [laneOrder, setLaneOrder] = useState<readonly string[]>([]);
+  lanes[REVIEW_LANE] = besideTwins(lanes[REVIEW_LANE], laneOrder, (i) => i.id, (i) => i.match.cardId);
+  const reviewIds = lanes[REVIEW_LANE].map((i) => i.id);
+  if (reviewIds.join() !== laneOrder.join()) setLaneOrder(reviewIds);
   /** NEO-1073: several tiles of one card (split, numbered, a 1 of 1) read alike, so each says which. */
   const whichOf = (item: Item) => {
     const cardId = item.match.cardId;
-    const same = cardId ? tiles.filter((i) => i.stage === "review" && i.match.cardId === cardId) : [];
+    const same = cardId ? lanes[REVIEW_LANE].filter((i) => i.match.cardId === cardId) : [];
     return same.length > 1 ? `, card ${same.findIndex((i) => i.id === item.id) + 1} of ${same.length}` : "";
   };
   /** "Different Cards" shows only while saving would put scans together. */
   const merges = (item: Item) => item.stage === "review" && ((item.scans?.length ?? 1) > 1 || raisedBy(item) !== null);
 
-  // --- Lanes and selection.
-  const lanes = LANES.map((lane) => tiles.filter((i) => lane.stages.includes(i.stage)));
   const selected = selectedId ? (find(selectedId) ?? null) : null;
   const open = openId ? (find(openId) ?? null) : null;
 
@@ -938,6 +946,7 @@ function ReviewTile({
             {cardTitle(item.match.cardId)}
             {which && <span className="sr-only">{which}</span>}
           </p>
+          <TwinLine which={which} />
           {sim.wide && item.match.cardId && (
             <p className="m-0 text-xs text-ink-2 wrap-anywhere">{cardVersionLine(item.match.cardId)}</p>
           )}
@@ -1011,6 +1020,7 @@ function Drawer({
   const scans = item.scans ?? [item];
   const several = scans.length > 1;
   const [picking, setPicking] = useState(false);
+  const foot = usePinnedFoot();
   const details = effectiveDetails(item, setup.defaults);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1073,7 +1083,7 @@ function Drawer({
           onChange={(id) => sim.actions.moveHome(item.id, id)}
         />
         <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
-        <div className="flex flex-wrap items-center gap-3 border-t border-rule pt-3">
+        <div ref={foot} className={`flex flex-wrap items-center gap-3 ${PINNED_FOOT}`}>
           <QtyField item={item} sim={sim} onEnter={onClose} />
           <NeonButton
             variant="primary"

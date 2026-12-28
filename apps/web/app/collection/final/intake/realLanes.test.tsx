@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  besideTwins,
   canRetryPhoto,
   cardLabel,
   columnsClear,
@@ -1022,5 +1023,38 @@ describe("NEO-1073: repeat scans of one card", () => {
   test("a hold is over once its tile names another card", () => {
     const held = { p0: { cardId: "c0", pairIds: ["p0"] } };
     expect(tiles(three(), { held })[0]).toMatchObject({ lead: "p0", scans: ["p0", "p2", "p4"] });
+  });
+});
+
+describe("NEO-1073: the Needs you draw order", () => {
+  /** Each row is "<id>:<card>", or "<id>" for one with no card. */
+  const draw = (rows: string[], before: string[] = []) =>
+    besideTwins(
+      rows,
+      before,
+      (row) => row.split(":")[0],
+      (row) => row.split(":")[1],
+    ).map((row) => row.split(":")[0]);
+
+  test("with no two tiles of one card it is the server's order, rows with no card included", () => {
+    expect(draw(["a:1", "b", "c:2", "d"])).toEqual(["a", "b", "c", "d"]);
+    expect(draw(["a:1", "n:9", "b:2"], ["a", "b"])).toEqual(["a", "n", "b"]);
+  });
+
+  test("one card's tiles sit side by side at the place of the first", () => {
+    expect(draw(["a:1", "x:2", "b:1", "y:3", "c:1"])).toEqual(["a", "b", "c", "x", "y"]);
+  });
+
+  test("the rest keep their place when the first leaves", () => {
+    expect(draw(["x:2", "b:1", "y:3", "c:1"], ["a", "b", "c", "x", "y"])).toEqual(["b", "c", "x", "y"]);
+    expect(draw(["x:2", "c:1", "y:3"], ["b", "c", "x", "y"])).toEqual(["c", "x", "y"]);
+  });
+
+  test("a later arrival goes to its server place, or beside its card", () => {
+    const before = ["a", "b", "x"];
+    expect(draw(["a:1", "x:2", "b:1", "n:3"], before)).toEqual(["a", "b", "x", "n"]);
+    expect(draw(["a:1", "x:2", "b:1", "n:2"], before)).toEqual(["a", "b", "x", "n"]);
+    expect(draw(["a:1", "x:2", "b:1", "n:1"], before)).toEqual(["a", "b", "n", "x"]);
+    expect(draw(["n:3", "a:1", "x:2", "b:1"], before)).toEqual(["n", "a", "b", "x"]);
   });
 });
