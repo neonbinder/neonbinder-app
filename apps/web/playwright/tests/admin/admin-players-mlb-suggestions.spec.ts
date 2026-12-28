@@ -16,6 +16,9 @@
 //     player" (no "A new player"), and Link puts him in baseball;
 //   - a birth date: "Approve" writes MLB's date (and its year); "Dismiss"
 //     leaves the stored date as it was;
+//   - (NEO-989) a birth date on a player with a full one: still asked while he is
+//     linked to one source; once a second source is linked the open question
+//     leaves his panel and the review list by itself, and his date stays;
 //   - (NEO-678) a club's manager ("MLB lists {name} (born {date}) as the
 //     {season} manager of the {club}. Who is this?"): Link on "this player"
 //     adds a one-season MANAGER stint, its own Career history row
@@ -71,8 +74,11 @@
 // either, so `seedMlbFields` plants those first. Every MLB person id is minted
 // per attempt in the synthetic range (>= 900000), so "A new player" never
 // meets an earlier attempt's holder of it, and each holder is the only one of
-// his. Every suggestion planted here is settled here (approved, kept or
-// dismissed), and nothing is deleted (R7).
+// his. NEO-989's second link (an npb.jp id, in the seeds' synthetic range) has no
+// UI writer either, so `seedFootballLinks` plants it, after the question: a
+// question planted after both links would never be raised and would prove nothing.
+// Every suggestion planted here is settled here (approved, kept, dismissed, or
+// no longer asked), and nothing is deleted (R7).
 //
 // Counts are never asserted: every E2E account is an admin and other workers'
 // suggestions share the deployment, so the toggle is matched by its words and
@@ -92,6 +98,7 @@ import {
   expectPlayersLoaded,
 } from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
+import { seedFootballLinks, syntheticNpbPlayerId } from "../../support/football-suggestions";
 import { seedMlbFields, seedMlbSuggestion, syntheticMlbamId } from "../../support/mlb-suggestions";
 
 /** A synthetic MLB person id (>= 900000) for this attempt: FNV-1a of the token. */
@@ -145,7 +152,7 @@ async function sitsUnder(above: Locator, below: Locator): Promise<boolean> {
 }
 
 test(
-  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, a manager is linked with a manager stint and a draft pick with none, a playing stint beside a manager stint is removed or both kept, a coach is asked about and given a coach stint the same way, and a birth date is approved or dismissed",
+  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, a manager is linked with a manager stint and a draft pick with none, a playing stint beside a manager stint is removed or both kept, a coach is asked about and given a coach stint the same way, and a birth date is approved or dismissed, or no longer asked once a second source is linked",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -164,6 +171,8 @@ test(
     const born = `Bo Bdt${T}`;
     // The same, but MLB's date is dismissed.
     const dismissedDate = `Di Bdt${T}`;
+    // NEO-989: a full birth date and one source (MLB), which has another date; then a second source.
+    const twoSources = `Sy Bdt${T}`;
     // Holds MLB's id here, but only in the custom sport, not baseball.
     const holder = `Hal Out${T}`;
     const holderMlb = `Harold Out${T}`;
@@ -221,6 +230,7 @@ test(
     await expect(page.getByText(`Added ${other}`)).toBeVisible();
     await addPlayerByHand(page, born, sport);
     await addPlayerByHand(page, dismissedDate, sport);
+    await addPlayerByHand(page, twoSources, sport);
     await addPlayerByHand(page, holder, sport);
     await addPlayerByHand(page, twice, sport);
     await addPlayerByHand(page, twiceOther, sport);
@@ -281,6 +291,14 @@ test(
     const twiceId = mlbamIdFor(`${T}Twc`);
     await seedMlbFields(page, { player: { name: born, birthDate: "1994-05-04", birthYear: 1993 } });
     await seedMlbFields(page, { player: { name: dismissedDate, birthDate: "1980-01-01", birthYear: 1979 } });
+    await seedMlbFields(page, {
+      player: {
+        name: twoSources,
+        birthDate: "1991-05-05",
+        birthYear: 1991,
+        mlbamId: syntheticMlbamId(`${T}Two`),
+      },
+    });
     await seedMlbFields(page, { player: { name: holder, mlbamId: holderId } });
     await seedMlbFields(page, { player: { name: twice, birthYear: 1988, mlbamId: twiceId } });
     await seedMlbFields(page, { player: { name: twiceOther, mlbamId: twiceId } });
@@ -303,6 +321,13 @@ test(
       targetName: dismissedDate,
       season,
       mlbBirthDate: "1981-02-02",
+    });
+    // NEO-989: asked while MLB is his only source; the second link comes later, on the open question.
+    await seedMlbSuggestion(page, {
+      kind: "playerBirthDate",
+      targetName: twoSources,
+      season,
+      mlbBirthDate: "1990-05-05",
     });
     await seedMlbSuggestion(page, {
       kind: "playerIdentity",
@@ -555,6 +580,27 @@ test(
     await expect(page.getByText("Our birth year doesn't match our stored birth date (1980)", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Use 1980", exact: true })).toBeVisible();
     await expect(reviewRow(page, dismissedDate)).toHaveCount(0);
+
+    // ── NEO-989: a full birth date and a second linked source: the open question is no longer asked ──
+    // The control: linked to MLB alone, he is still asked.
+    await expect(reviewRow(page, twoSources)).toHaveAccessibleDescription(/Birth date/);
+    await reviewRow(page, twoSources).click();
+    await expect(page.getByRole("heading", { name: twoSources, exact: true })).toBeVisible();
+    const settledBlock = page.getByRole("group", { name: "MLB suggestion: birth date" });
+    await expect(settledBlock.getByText("Birth date: ours May 5, 1991, MLB May 5, 1990", { exact: true })).toBeVisible();
+    // The second source, linked while the question is open on this page.
+    await seedFootballLinks(page, {
+      player: { name: twoSources, npbPlayerId: syntheticNpbPlayerId(`${T}Two`) },
+    });
+    // Nobody answered it: it leaves his panel and the review list, and our date stays.
+    await expect(settledBlock).toHaveCount(0);
+    await expect(reviewRow(page, twoSources)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: twoSources, exact: true })).toBeVisible();
+    await expect(page.getByText("Birth date: May 5, 1991", { exact: true })).toBeVisible();
+    await expect(page.getByRole("spinbutton", { name: "Birth year", exact: true })).toHaveValue("1991");
+    // The list is still the review list: a player with an open question is on it.
+    await expect(reviewRow(page, holder)).toBeVisible();
+    await expectAccessible(page, { label: "Player Management, a birth date two linked sources settle" });
 
     // ── An MLB id held outside baseball: "this player" is the only choice ──
     await reviewRow(page, holder).click();

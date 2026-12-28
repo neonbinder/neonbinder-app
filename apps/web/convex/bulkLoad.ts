@@ -156,6 +156,9 @@
  *    contradicting an id match, a tie, a team found only under another label,
  *    a probable duplicate) holds the whole row: `ambiguous`, nothing written.
  *    `{ adopt }` and `{ create: true }` decisions settle them as before.
+ *    NEO-989: for a player whose birth date is settled
+ *    (`lib/settledBirthDate.ts`), a birth year contradicting the id match is a
+ *    FIELD conflict: reported, and the rest of the row lands.
  *  - **Leagues and teams are created** when nothing matches, with the id
  *    attached. The player leg can create too, but the link pass sends only
  *    `{ adopt }` answers: players are created in a later ticket.
@@ -344,6 +347,7 @@ import { nflStintsFitCareer } from "./lib/footballSync/nflWorld";
 // NEO-834 — the same team test for an ESPN basketball person, keyed on the league's team id.
 import { basketballStintsFitCareer, type BasketballTeamSlot } from "./lib/basketballSync/proWorld";
 import { isBirthDate } from "./lib/birthDate";
+import { isBirthDateSettled } from "./lib/settledBirthDate";
 import {
   MAX_MINOR_LEAGUE_CLASSES,
   minorLeagueClassesValidator,
@@ -4874,12 +4878,17 @@ export async function loadRosterPlayers(
     } else if (!decision && idRow) {
       // NEO-676 — found by MLB id: the link vouches for the person, so the
       // name and the held/twin rules do not apply. A birth year that
-      // contradicts the id is an identity conflict, held.
-      if (
+      // contradicts the id is an identity conflict, held. NEO-989: unless his
+      // birth date is settled (two linked sources and a full date); then his
+      // stints are written, his stored date and year stay as they are, and the
+      // difference is only reported.
+      const yearDiffers =
         idRow.birthYear !== undefined &&
         row.birthYear !== undefined &&
-        idRow.birthYear !== row.birthYear
-      ) {
+        idRow.birthYear !== row.birthYear;
+      // The link read, only when the years differ.
+      if (yearDiffers) ops += 1;
+      if (yearDiffers && !(await isBirthDateSettled(ctx, idRow))) {
         dis.push({
           field: "birthYear",
           nb: String(idRow.birthYear),
@@ -4887,6 +4896,16 @@ export async function loadRosterPlayers(
         });
         hold([idRow]);
         continue;
+      }
+      // NEO-989: reported, not held. A row with a birth date is reported by the
+      // birth date check in the adopt write below, so only a year-only row is
+      // reported here.
+      if (yearDiffers && birthDate === undefined) {
+        dis.push({
+          field: "birthYear",
+          nb: String(idRow.birthYear),
+          mlb: String(row.birthYear),
+        });
       }
       player = idRow;
       matchedBy = idLink!.slot;

@@ -23,6 +23,18 @@ public MLB Stats API host, `statsapi.mlb.com`.
   NB has none; end an OPEN stint on a release (at the last season he was on that
   club's roster); fill a birth date NB has none of; and turn every difference
   into a suggestion in Team and Player Management.
+- **A settled birth date is not asked about (NEO-989).** Jason: "if a player is
+  linked to two or more sources and already has a full birth date, no sync asks
+  about it again. This covers every sport." Sources are counted, not ids
+  (`lib/settledBirthDate.ts`, `PLAYER_SLOT_PROVIDER`): MLB, nflverse, CFBD,
+  npb.jp, ESPN basketball (hoopR, wehoop and ESPN's coaches together) and the
+  NHL; a Wikidata id is not one. For such a player no dated `playerBirthDate`
+  question is raised, an open one leaves the list and the count and the next
+  sweep of its source deletes it, and a birth year that differs no longer holds
+  a roster row found by the source's own id, so his stints are written. His
+  stored birth date and year do not change. A name match, an operator's answer
+  and an id another player holds behave as before, and so does the question
+  about NB's own birth year against NB's own birth date.
 - **Club years and same-name clubs.** A club NB holds under MLB's id and MLB's
   own name, whose years ended before this season while no other NB row of that
   id covers it, is the same club still playing: its years are opened
@@ -157,7 +169,7 @@ suggestion sweep). For each:
   an id held outside baseball (asked about as a `playerIdentity` row with the
   reason `holderOutsideSport`), an id held by a player whose birth year
   contradicts MLB's (asked about as a `playerBirthDate` row carrying MLB's
-  date), or a person asked about as a `playerIdentity` suggestion.
+  date; not a player with a settled birth date, who is not held), or a person asked about as a `playerIdentity` suggestion.
   In a plan, every person on an NB player that two or more people would be
   linked to is counted in `suggestionsRaised` (a ceiling: the apply phase asks
   about each of them), so the safety stop and a dry run see them.

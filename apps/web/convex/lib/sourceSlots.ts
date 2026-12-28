@@ -67,6 +67,35 @@ export const PLAYER_SOURCE_SLOTS = [
   "nhlCoachId",
 ] as const;
 
+/** NEO-989: who a player's link comes from. `mlb` is `externalIds.mlbamId`, not a slot. */
+export type LinkProvider = "mlb" | "nflverse" | "cfbd" | "npb" | "espn" | "nhl";
+
+/**
+ * NEO-989: the provider of each slot; several slots of one provider are one
+ * source (`lib/settledBirthDate.ts`). A new slot fails to compile until it is
+ * placed here. Every basketball slot is one ESPN id: hoopR and wehoop
+ * republish ESPN's records, so ESPN's coach ids are no second source (and the
+ * basketball coach passes send no birth date, though the adapter reads one).
+ */
+export const PLAYER_SLOT_PROVIDER: Record<PlayerSourceSlot, Exclude<LinkProvider, "mlb">> = {
+  gsisId: "nflverse",
+  espnAthleteId: "nflverse", // written by the nflverse night from its own file
+  nflverseCoach: "nflverse",
+  cfbdAthleteId: "cfbd",
+  cfbdCoachId: "cfbd",
+  npbPlayerId: "npb",
+  espnNbaAthleteId: "espn",
+  espnWnbaAthleteId: "espn",
+  espnNbaCoachId: "espn",
+  espnWnbaCoachId: "espn",
+  espnMcbbAthleteId: "espn",
+  espnWcbbAthleteId: "espn",
+  espnMcbbCoachId: "espn",
+  espnWcbbCoachId: "espn",
+  nhlPlayerId: "nhl",
+  nhlCoachId: "nhl",
+};
+
 /**
  * NEO-822: the slots a player may hold several values in. CFBD gives one
  * person more than one athlete id, and (NEO-835) ESPN renumbered college
