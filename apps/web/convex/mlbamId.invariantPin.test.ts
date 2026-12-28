@@ -11,6 +11,7 @@
  * NEO-772: and the CFBD athlete, coach and team ids.
  * NEO-835: and ESPN's college basketball athlete, coach and team ids.
  * NEO-907: and the NHL's player, coach and team ids.
+ * NEO-956: and ESPN's soccer player and team ids.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -94,7 +95,10 @@ describe("NEO-676 invariant 4: no client code reads mlbamId", () => {
     ["nhlPlayerId", "const n = ids.nhlPlayerId;"],
     ["nhlCoachId", "slot === 'NHLCOACHID'"],
     ["nhlTeamId", "team.externalIds?.nhlTeamId"],
-  ])("NEO-771/772/827/834/835/907: the walk flags a planted file naming %s", (_name, content) => {
+    ["espnSoccerAthleteId", "const s = ids.espnSoccerAthleteId;"],
+    ["espnWomensSoccerAthleteId", "slot === 'ESPNWOMENSSOCCERATHLETEID'"],
+    ["espnSoccerTeamId", "team.externalIds?.espnSoccerTeamId"],
+  ])("NEO-771/772/827/834/835/907/956: the walk flags a planted file naming %s", (_name, content) => {
     const fs = fakeFs({
       "components/Clean.tsx": "export const credit = 'Data: nflverse, CollegeFootballData.com'; const label = 'CFBD:'; const labels = ['hoopR:', 'wehoop:', 'ESPN:']; const keys = ['hooprCollege', 'wehoopCollege', 'espnCollegeBasketball', 'nhl']; const hockey = 'NHL:';",
       "app/route/page.tsx": content,

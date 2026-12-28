@@ -276,7 +276,8 @@ const rosterRowValidator = v.object({
  *  2. who he is: the loader's preview, the link rule, questions, the write;
  *  3. a season that continues a stint extends it;
  *  4. D6: a birth date that disagrees and a name NB does not know are questions
- *     for a person NB already held by id.
+ *     for a person NB already held by id (NEO-989: no birth date question for a
+ *     settled player, `lib/settledBirthDate.ts`).
  * `plannedKeys`, `plannedAdoptedKeys` and `plannedAskedKeys` are the night's
  * slot-scoped carry; only the player slot's keys are read from them.
  */

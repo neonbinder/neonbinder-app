@@ -8,7 +8,9 @@
  *    `playerBirthDate` suggestion. A value already on the row is never replaced.
  *    The fill rule is bulkLoad.ts's (the NEO-676 link fields, "gap-fill only",
  *    ~3959-3985), whose body is inline in `loadRosterPlayers` and so is copied
- *    here. KEEP IN STEP with it.
+ *    here. KEEP IN STEP with it. NEO-989: the draft is planned as ever, but
+ *    `upsertSuggestion` raises none for a player whose birth date is settled
+ *    (`lib/settledBirthDate.ts`).
  *  - name: MLB's `fullName` (the use-name) differing from the player's name key,
  *    and from every alias, is a `playerName` suggestion (D6). An alias that
  *    normalizes equal means the name is already known: no suggestion.

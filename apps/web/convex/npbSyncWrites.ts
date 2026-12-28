@@ -187,7 +187,8 @@ type CorePlan = {
  *  3. a season that continues a stint extends it;
  *  4. for a person NB already held by his npb.jp id, a birth date that
  *     disagrees and a name NB does not know are suggestions (the missing birth
- *     date is the loader's gap-fill in step 2, the same rule).
+ *     date is the loader's gap-fill in step 2, the same rule). NEO-989: no
+ *     birth date question for a settled player (`lib/settledBirthDate.ts`).
  * There is no cut: a player missing from a roster closes nothing.
  */
 export const applyNpbRoster = internalMutation({

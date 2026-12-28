@@ -302,7 +302,8 @@ const rosterRowValidator = v.object({
  *     proof (`nameMatchMayLink`), else asked about;
  *  3. a season that continues a stint extends it;
  *  4. D6: a birth date that disagrees and a name NB does not know are
- *     questions for a person NB already held by id.
+ *     questions for a person NB already held by id (NEO-989: no birth date
+ *     question for a settled player, `lib/settledBirthDate.ts`).
  * `plannedKeys`, `plannedAdoptedKeys` and `plannedAskedKeys` are the night's
  * slot-scoped carry; only this league's athlete keys are read from them.
  */

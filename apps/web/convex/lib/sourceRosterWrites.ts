@@ -337,7 +337,8 @@ type CorePlan = {
  *     attached to the player as a link in the first bridge slot;
  *  3. a season that continues a stint extends it;
  *  4. D6: for a person NB already held by the slot, a birth date that
- *     disagrees and a name NB does not know are questions.
+ *     disagrees and a name NB does not know are questions (NEO-989: no birth
+ *     date question for a settled player, `lib/settledBirthDate.ts`).
  */
 export async function applyRosterRows(
   ctx: MutationCtx,

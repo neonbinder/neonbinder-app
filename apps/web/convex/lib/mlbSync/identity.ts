@@ -172,7 +172,9 @@ export type IdentityFacts = {
  *    birth year contradicts MLB's, a `playerBirthDate` row on him carrying the
  *    roster row's birth date (the existing kind, upserted by target and kind).
  *    Both facts are read independently, so both rows are raised when both hold.
- *    Either way the person stays counted as held;
+ *    Either way the person stays counted as held. NEO-989: the loader does not
+ *    hold a settled player (`lib/settledBirthDate.ts`) for his birth year, and
+ *    `upsertSuggestion` raises no birth date row for him;
  *  - nobody holds it and the only candidate is linked to a different MLB
  *    person: `holdsOtherId`;
  *  - otherwise `nameTie` (nobody holds the incoming id yet).

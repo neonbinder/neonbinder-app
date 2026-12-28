@@ -418,6 +418,7 @@ import type * as lib_setUpFetchRun from "../lib/setUpFetchRun.js";
 import type * as lib_setUpLinkable from "../lib/setUpLinkable.js";
 import type * as lib_setUpRunState from "../lib/setUpRunState.js";
 import type * as lib_settleWaiting from "../lib/settleWaiting.js";
+import type * as lib_settledBirthDate from "../lib/settledBirthDate.js";
 import type * as lib_slChecklistRequests from "../lib/slChecklistRequests.js";
 import type * as lib_sourceCollegeWrites from "../lib/sourceCollegeWrites.js";
 import type * as lib_sourceRosterWrites from "../lib/sourceRosterWrites.js";
@@ -1018,6 +1019,7 @@ declare const fullApi: ApiFromModules<{
   "lib/setUpLinkable": typeof lib_setUpLinkable;
   "lib/setUpRunState": typeof lib_setUpRunState;
   "lib/settleWaiting": typeof lib_settleWaiting;
+  "lib/settledBirthDate": typeof lib_settledBirthDate;
   "lib/slChecklistRequests": typeof lib_slChecklistRequests;
   "lib/sourceCollegeWrites": typeof lib_sourceCollegeWrites;
   "lib/sourceRosterWrites": typeof lib_sourceRosterWrites;
