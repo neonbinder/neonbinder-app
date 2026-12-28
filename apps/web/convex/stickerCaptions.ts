@@ -64,9 +64,12 @@ export async function stickerCaptionOf(
  * NEO-1056 made, and one made before the card had its print run); a
  * hand-edited one only has its "/200" filled in. The
  * dealer's own caption is printed as typed. When the one made again is over 20
- * the shown caption's "/200" is filled in instead ("#NNO 4/10"), and when that
- * does not fit 20 either the caption stays as it was: a sticker is never
- * refused for it.
+ * the shown caption's "/200" is filled in instead ("#NNO 4/10"). When that
+ * does not fit 20, or a generated caption has no "/200" to fill (stored before
+ * the print run was typed), a generated caption gives way to the card's as
+ * today's rule makes it, with the serial number filled in, else as it is
+ * ("Crow-Armstrong /200"). When none of these fits 20 the caption stays as it
+ * was: a sticker is never refused for it.
  */
 export async function copyStickerCaption(
   ctx: Pick<QueryCtx, "db">,
@@ -81,13 +84,20 @@ export async function copyStickerCaption(
   if (serial === undefined) return shown.caption;
   const words = await captionWordsForStoredCard(ctx, card, cache);
   const generated = isGeneratedStickerCaption(shown.caption, inputs, words);
-  // The shown caption with its "/200" filled in.
-  const filled = shown.caption
-    .split(" ")
-    .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
-    .join(" ");
-  const candidates = generated ? [stickerCaptionResult(inputs, words, serial).caption, filled] : [filled];
-  return candidates.find((caption) => captionLevel(caption) !== "fix") ?? shown.caption;
+  // A caption with its "/200" filled in.
+  const fill = (caption: string) =>
+    caption
+      .split(" ")
+      .map((word) => (inputs.printRun && word === `/${inputs.printRun}` ? serial : word))
+      .join(" ");
+  let candidates = [fill(shown.caption)];
+  if (generated) {
+    const current = stickerCaptionFor(inputs, words);
+    candidates = [stickerCaptionResult(inputs, words, serial).caption, ...candidates, fill(current), current];
+  }
+  // The shown caption unchanged is what is left when no other one fits.
+  const other = candidates.find((caption) => caption !== shown.caption && captionLevel(caption) !== "fix");
+  return other ?? shown.caption;
 }
 
 /**

@@ -42,7 +42,8 @@ const stickerCaptionResult = (inputs: ListingCardInputs, words: CaptionWords = T
  * but bring back to maximize usage of the 15-20 characters"), the year and set
  * only when the "#" can stay (Jason: "Keep the #"). The serial number outlasts
  * the card number (Jason: "Serial Number should always stay"; "PR N": "Keep it
- * to the end"), so a number too long to sit beside the print run is left out.
+ * to the end"), so a number too long to sit beside the print run is left out;
+ * the year and set do not take its place.
  */
 
 const griffey: ListingCardInputs = {
@@ -981,7 +982,8 @@ describe("more fallbacks inside the over-20 branch (NEO-863)", () => {
       const only = (cardNumber: string) => numbered(level(long), { cardNumber });
       expect(only("A".repeat(10))).toEqual(clean(`#${"A".repeat(10)} /10`));
       expect(only("A".repeat(16))).toEqual(blue(`${"A".repeat(16)} /10`));
-      expect(only("A".repeat(17))).toEqual(clean("2025 /10"));
+      // The year is not put in the number's place.
+      expect(only("A".repeat(17))).toEqual({ caption: `${"A".repeat(17)} /10`, level: "fix" });
     });
 
     test("an unnumbered print run that fits stands, and the levels go first", () => {
@@ -1503,6 +1505,40 @@ describe("the card number gives way to the print run (NEO-1056)", () => {
   test("a level comes back without the number up to 20, the limit it was dropped at", () => {
     const card = { cardNumber: "A".repeat(19), titleLevels: level("Abcdefghijklmnop"), printRun: 99 };
     expect(stickerCaptionResult(card)).toEqual(blue("Abcdefghijklmnop /99"));
+  });
+
+  test("the year and set don't stand in the number's place beside a print run", () => {
+    const pr: ListingCardInputs = {
+      cardNumber: "ABCD-EFGH-12",
+      playerNames: ["Pete Crow-Armstrong"],
+      year: "2024",
+      unnumberedPrintRun: 25812,
+    };
+    expect(stickerCaptionResult(pr)).toEqual(blue("#ABCD-EFGH-12"));
+    expect(stickerCaptionResult({ ...pr, setName: "Topps", titleLevels: level("Dugout Collection") })).toEqual(
+      blue("#ABCD-EFGH-12"),
+    );
+  });
+
+  test("with a long insert and name too, nothing comes back beside /99: pink, not the year and set", () => {
+    const card: ListingCardInputs = {
+      ...daniels,
+      playerNames: ["Hank Schlegelsteinhaus"],
+      titleLevels: level("Dugout Collection"),
+    };
+    expect(stickerCaptionResult(card)).toEqual({ caption: "CPA-ABCD-EFGH-1234 /99", level: "fix" });
+    expect(stickerCaptionBeforeNeo1056(card, TABLE)).toBe("Dugout Collection /99");
+  });
+
+  test("the level comes back without the number, the set in front of it does not", () => {
+    const card: ListingCardInputs = {
+      cardNumber: "CPA-ABCD-EFGH-1234",
+      playerNames: ["Pete Crow-Armstrong"],
+      setName: "Topps",
+      titleLevels: level("Gold"),
+      printRun: 99,
+    };
+    expect(stickerCaptionResult(card)).toEqual(clean("Gold /99"));
   });
 
   test("with nothing to say beside the print run the number is not dropped: pink", () => {

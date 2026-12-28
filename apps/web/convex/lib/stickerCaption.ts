@@ -37,8 +37,9 @@
  * outlasts it (Jason: "Serial Number should always stay"; "PR N": "Keep it to
  * the end"): when the drops end on the number and print run and those are over
  * 20, the number goes too and the rest is refilled round the print run ("Black
- * Daniels /99" for a number too long to sit beside "/99"). That stands only
- * when at least 2 pieces are said; otherwise the fallbacks run, as below. A
+ * Daniels /99" for a number too long to sit beside "/99"), all but the year and
+ * set: they never stand in the number's place. That stands only when at least 2
+ * pieces are said; otherwise the fallbacks run, as below. A
  * card with no number (NNO or blank) holds only its
  * last name to 20 (NEO-929; Jason, 2026-12-21: "we should drop name but at 20
  * not 15 character limits"), and its levels and print run drop to fit 15.
@@ -394,9 +395,10 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
  * pieces drop until it fits 15 or 2 are left; past the year and set, a caption
  * with its number stops at 20 (blue). The 2 left stand at 16 to 20 too. The
  * dropped pieces that then fit are put back (`refilled`). Over 20 on the number
- * and print run, the number goes and the rest is refilled. Else the fallbacks
- * listed in the file header are tried in order (`fallbackCaption`) and the first
- * that fits 20 stands, refilled, always graded blue (`check`) so the operator is
+ * and print run, the number goes and the rest but the year and set is refilled.
+ * Else the fallbacks listed in the file header are tried in order
+ * (`fallbackCaption`) and the first that fits 20 stands, refilled, always graded
+ * blue (`check`) so the operator is
  * told the rest was left out; a card none of them fits keeps the dropped
  * caption, pink. Empty only when the card has no piece
  * at all. The level is derived here every time; no flag is stored.
@@ -472,7 +474,8 @@ function captionUnder(
     const without = refilled(rule, inputs, words, {
       all,
       said: new Map([[run, run]]),
-      dropped: [...dropped, number],
+      // Not the year or set: beside the print run alone they would leave a caption that does not name the card.
+      dropped: [...dropped.filter(({ kind }) => kind !== "year" && kind !== "set"), number],
       caption: run.text,
     });
     // At least 2 pieces; each one that came back fitted a limit of 20 or less.

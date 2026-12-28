@@ -12,8 +12,8 @@ NEO-1056 changed the drop order (the last name now goes first, then the variant
 levels, then the card number) and then puts dropped pieces back where they fit
 (the year and set up to 15 characters and only when the number keeps its "#",
 the rest up to 20). The serial number always stays: a card number too long to
-sit beside it is left out. So the same backfill also rebuilds the stored
-captions the old order made. Each card is one of:
+sit beside it is left out, and the year and set do not take its place. So the
+same backfill also rebuilds the stored captions the old order made. Each card is one of:
 
 - `filled`: it had no caption and gets the generator's;
 - `current`: it already holds the generator's caption;

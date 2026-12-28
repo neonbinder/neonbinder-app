@@ -638,6 +638,32 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
       expect(minted(out, 1).caption).toBe("Soto 146/200");
     });
 
+    test("a generated caption with no /N to fill gives way to the card's, which says the print run", async () => {
+      const s = await setup();
+      // An NNO insert, its print run typed after the caption was stored.
+      await s.t.run(async (ctx) => {
+        const variant = (await ctx.db.get(s.variant))!;
+        const row = (level: string, value: string, parentId: Id<"selectorOptions">) =>
+          ctx.db.insert("selectorOptions", {
+            level,
+            value,
+            platformData: {},
+            isCustom: false,
+            children: [],
+            parentId,
+            lastUpdated: NOW,
+          } as never);
+        const inserts = await row("variantType", "Insert", variant.parentId!);
+        const dugout = await row("insert", "Dugout Collection", inserts);
+        await ctx.db.patch(s.cardA, { selectorOptionId: dugout, cardNumber: "NNO", cardName: "Crow-Armstrong" });
+      });
+      const born = minted(await mint(s, [await addCopy(s, { homeId: s.box, minPriceCents: 300 })])).caption;
+      expect(born).toBe("Crow-Armstrong");
+      await numbered(s, { printRun: 200, stickerCaption: born });
+      // "Crow-Armstrong 146/200" is 22.
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("Crow-Armstrong /200");
+    });
+
     test("leaves the caption alone when it would pass 20, and never refuses the sticker", async () => {
       const s = await setup();
       await numbered(s, { printRun: 200, stickerCaption: "Junior Griffey /200" });
