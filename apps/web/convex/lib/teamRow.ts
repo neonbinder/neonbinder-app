@@ -67,9 +67,14 @@ import { placeTextOrNull, teamLocationIs } from "./placeTeam";
 import { stintCountsForYear } from "./careerCoverage";
 import {
   erasOverlap,
+  inDifferentLeagues,
   pickCardTeam,
   pickTeamForYear,
+  pickTeamInLeague,
   stintOverlapsEra,
+  teamOptionLabel,
+  teamOptionLabels,
+  teamsActiveInYear,
   type CardTeamPick,
   type Stint,
   type TeamEra,
@@ -302,6 +307,65 @@ export type TeamNameResolution = {
   candidates: Doc<"teams">[];
 };
 
+/** NEO-991 — how a choice list names a league: its short form, else its name. */
+export function leagueLabel(league: { name: string; abbreviation?: string }): string {
+  return league.abbreviation ?? league.name;
+}
+
+/** NEO-991 — each row's league label; a row with no league is left out. */
+export async function leagueNamesOf(
+  ctx: QueryCtx | MutationCtx,
+  rows: readonly Doc<"teams">[],
+): Promise<Map<Id<"teams">, string>> {
+  const out = new Map<Id<"teams">, string>();
+  for (const row of rows) {
+    if (!row.leagueId) continue;
+    const league = await ctx.db.get(row.leagueId);
+    if (league) out.set(row._id, leagueLabel(league));
+  }
+  return out;
+}
+
+/**
+ * NEO-991 — one label per row of a list of choices, in order: the full name,
+ * the years where the caller shows them, and the league where two rows would
+ * otherwise read the same (`teamOptionLabels`). Leagues are read only then.
+ */
+export async function teamChoiceLabels(
+  ctx: QueryCtx | MutationCtx,
+  rows: readonly Doc<"teams">[],
+  { years }: { years: boolean },
+): Promise<string[]> {
+  const choices = rows.map((row) => ({
+    name: teamFullName(row),
+    yearsActive: years ? row.yearsActive : undefined,
+  }));
+  const plain = choices.map((c) => teamOptionLabel(c.name, c.yearsActive));
+  const leagues = await leagueNamesOf(
+    ctx,
+    rows.filter((_, i) => plain.indexOf(plain[i]) !== plain.lastIndexOf(plain[i])),
+  );
+  return teamOptionLabels(
+    choices.map((c, i) => ({ ...c, league: leagues.get(rows[i]._id) })),
+  );
+}
+
+/**
+ * NEO-991 — the set's league ids, for a printed name that several rows answer
+ * to. Lazy: read only when two or more of them survive the set year.
+ */
+export type SetLeagueLoader = () => Promise<ReadonlySet<string>>;
+
+/** NEO-991 — `pickTeamInLeague`, loading the set's leagues only when it can matter. */
+async function pickBySetLeague(
+  candidates: readonly Doc<"teams">[],
+  setYear: number | undefined,
+  loadLeagueIds: SetLeagueLoader | undefined,
+): Promise<Doc<"teams"> | null> {
+  if (!loadLeagueIds || teamsActiveInYear(candidates, setYear).length < 2) return null;
+  return pickTeamInLeague(candidates, setYear, await loadLeagueIds());
+}
+
 /**
  * NEO-254 — the ONE place a team name off a card or a career stint becomes a
  * team id.
@@ -356,11 +420,16 @@ export async function resolveTeamForSetYear(
   /**
    * NEO-307 — `{ allowPastEra: true }` ONLY when `setYear` is a card's set
    * year. Omitted for a career stint's year. See rule 1 above.
+   *
+   * NEO-991 — `setLeagueIds`, also for a card only: among several rows, the one
+   * that alone is in the set's league (`pickTeamInLeague`).
    */
-  options: TeamEraPickOptions = {},
+  options: TeamEraPickOptions & { setLeagueIds?: SetLeagueLoader } = {},
 ): Promise<TeamNameResolution> {
   const candidates = await findTeamsByFullName(ctx, sportId, fullName);
   if (candidates.length === 0) return { teamId: null, candidates };
+  const inLeague = await pickBySetLeague(candidates, setYear, options.setLeagueIds);
+  if (inLeague) return { teamId: inLeague._id, candidates };
   // Rules 1-4 — all of them in `pickTeamForYear`, which reads the eras and
   // nothing else. Running it over a single candidate rather than
   // short-circuiting is what makes a lone dated row obey its era: covered
@@ -429,9 +498,10 @@ function toStint(stint: { teamId: Id<"teams">; fromYear?: number; toYear?: numbe
 export type CardTeamResolution = TeamNameResolution & {
   /**
    * `"year"` — the set year settled it. `"players"` — the cards' players'
-   * stints did. `null` exactly when `teamId` is null.
+   * stints did. `"league"` (NEO-991) — the set's league did, before any player
+   * was read. `null` exactly when `teamId` is null.
    */
-  via: CardTeamPick<Doc<"teams">>["via"] | null;
+  via: CardTeamPick<Doc<"teams">>["via"] | "league" | null;
   /**
    * Whether the set year alone lands on the row the players chose. `false`
    * when `teamId` is null.
@@ -538,6 +608,13 @@ export async function resolveCardTeamName(
      * since a new row can change who is located at a place.
      */
     placeCache?: Map<string, Promise<Doc<"teams">[]>>;
+    /**
+     * NEO-991 — when two or more rows answer to the name and exactly one of
+     * them is in the set's league, that one is the answer, before any player is
+     * read (`pickTeamInLeague`). Separate from `placeLeagueIds`, which also
+     * switches the place reading on.
+     */
+    setLeagueIds?: SetLeagueLoader;
   } = {},
 ): Promise<CardTeamResolution> {
   let candidates = await findTeamsByFullName(ctx, sportId, fullName);
@@ -558,6 +635,10 @@ export async function resolveCardTeamName(
   }
   if (candidates.length === 0) {
     return { teamId: null, candidates, via: null, agreesWithYear: false };
+  }
+  const inLeague = await pickBySetLeague(candidates, setYear, options.setLeagueIds);
+  if (inLeague) {
+    return { teamId: inLeague._id, candidates, via: "league", agreesWithYear: true };
   }
   const key = normalizeEntityName(fullName);
   // The name leg is `nameNormalized === key`; a row in the union that does not
@@ -747,7 +828,8 @@ export async function narrowTeamRowsByCardPlayers(
 }
 
 /**
- * The rows this one would collide with — same name, overlapping era.
+ * The rows this one would collide with — same name, overlapping era, and not in
+ * a different known league (NEO-991).
  *
  * The identity check for a WRITE, as opposed to `resolveTeamForSetYear`'s check
  * for a read. Two rows may share a name as long as their eras are disjoint;
@@ -762,10 +844,14 @@ export async function findCollidingTeams(
   fullName: string,
   yearsActive: TeamEra | undefined,
   excludeId?: Id<"teams">,
+  /** The league of the row being written; omitted, every league collides. */
+  leagueId?: Id<"leagues">,
 ): Promise<Doc<"teams">[]> {
   const rows = await findTeamsByFullName(ctx, sportId, fullName);
   return rows.filter(
     (row) =>
-      row._id !== excludeId && erasOverlap(row.yearsActive, yearsActive),
+      row._id !== excludeId &&
+      erasOverlap(row.yearsActive, yearsActive) &&
+      !inDifferentLeagues(row.leagueId, leagueId),
   );
 }

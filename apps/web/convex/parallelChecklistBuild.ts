@@ -3173,16 +3173,20 @@ async function insertOneBorn(
   const resolvedTeamNames: string[] = [];
   const resolvedTeamSplits: ListingTeamSplit[] = [];
   const pendingTeamNames: string[] = [];
+  // NEO-591 / NEO-991 — the set's leagues, read once per page and only when a
+  // name needs them.
+  const setLeagueIds = () =>
+    (env.setLeagueIds ??= effectiveSetLeagueIds(ctx, parallelId).then(
+      (ids) => new Set<string>(ids),
+    ));
   for (const name of printedTeamNames) {
     const setYear = await bornSetYear(ctx, env);
     const pick = await resolveCardTeamName(ctx, sportId, name, setYear, {
       // The players the commit hands over are every one the card names; a card
       // with a name still pending has no complete evidence, so none is given.
       ...(unresolved.length === 0 ? { cardPlayerIds: [playerIds] } : {}),
-      placeLeagueIds: () =>
-        (env.setLeagueIds ??= effectiveSetLeagueIds(ctx, parallelId).then(
-          (ids) => new Set<string>(ids),
-        )),
+      placeLeagueIds: setLeagueIds,
+      setLeagueIds,
       placeCache: env.placeCache,
     });
     const teamId =

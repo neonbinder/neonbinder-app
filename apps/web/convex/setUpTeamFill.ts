@@ -88,7 +88,8 @@ export async function fillSetTeamFromNameOnce(
   const season = set.features?.season?.trim();
   if (season) tokens.add(season);
   const scope: BrandScope = { ...brandScope, year, yearTokens: [...tokens] };
-  const { fill, ops: nameOps } = await teamFillForSetName(ctx, scope, set.value);
+  // A setName row's leagues are its own: the walk stops there.
+  const { fill, ops: nameOps } = await teamFillForSetName(ctx, scope, set.value, set.leagueIds);
   ops += nameOps;
   if (!fill || scope.sportId === undefined) return { ops };
 

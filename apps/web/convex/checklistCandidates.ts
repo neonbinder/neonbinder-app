@@ -24,7 +24,7 @@ import { MAX_CLAIMED_CHIPS, claimedChipTokens } from "./lib/cardAttributes";
 import { mergeBscAttributeFill } from "./lib/bscAttributeFill";
 // NEO-333 — the whole-name-first team match, through the one resolution the
 // review gate and the commit prelude also use.
-import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { effectiveSetLeagueIds, setLeagueLoader } from "./lib/selectorLeagues";
 import {
   findTeamsByFullName,
   findTeamsByLocation,
@@ -1195,11 +1195,14 @@ async function settleOneTeam(
   sportId: Id<"selectorOptions">,
   setYear: number | undefined,
   qualifying: readonly Doc<"teams">[],
+  setLeagues: ReadonlySet<string>,
 ): Promise<string | null> {
   const picked = pickPlaceTeam(qualifying, setYear);
   if (!picked) return null;
   const name = teamFullName(picked);
-  const back = await resolveCardTeamName(ctx, sportId, name, setYear);
+  const back = await resolveCardTeamName(ctx, sportId, name, setYear, {
+    setLeagueIds: async () => setLeagues,
+  });
   return back.teamId === picked._id ? name : null;
 }
 
@@ -1254,7 +1257,11 @@ export const resolveChecklistPlaceTeams = internalQuery({
     for (const [i, raw] of args.texts.entries()) {
       const x = i >= MAX_PLACE_TEXTS_PER_QUERY ? null : placeTextOrNull(raw);
       const inLeague = x ? await inLeagueTeamsAtPlace(ctx, scope, x) : null;
-      out.push(inLeague ? await settleOneTeam(ctx, scope.sportId, setYear, inLeague) : null);
+      out.push(
+        inLeague
+          ? await settleOneTeam(ctx, scope.sportId, setYear, inLeague, scope.leagues)
+          : null,
+      );
     }
     return out;
   },
@@ -1330,6 +1337,7 @@ export const resolveTeamIdentities = internalQuery({
     const sportId = await findSportForSelectorOption(ctx, args.selectorOptionId);
     if (!sportId) return none;
     const setYear = await findSetYearForSelectorOption(ctx, args.selectorOptionId);
+    const setLeagueIds = setLeagueLoader(ctx, args.selectorOptionId);
     const out: Array<Id<"teams"> | null> = [];
     for (const [i, raw] of args.names.entries()) {
       const name = raw.trim();
@@ -1337,7 +1345,9 @@ export const resolveTeamIdentities = internalQuery({
         out.push(null);
         continue;
       }
-      const { teamId } = await resolveCardTeamName(ctx, sportId, name, setYear);
+      const { teamId } = await resolveCardTeamName(ctx, sportId, name, setYear, {
+        setLeagueIds,
+      });
       out.push(teamId ?? null);
     }
     return out;

@@ -53,6 +53,7 @@ import {
   type CoveragePairInput,
 } from "./lib/careerCoverageFacts";
 import { cardTeamNamesOf } from "./lib/cardTeamNames";
+import { setLeagueLoader } from "./lib/selectorLeagues";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { stampNoTeam } from "./lib/selectorTeams";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
@@ -289,6 +290,8 @@ export async function resolveName(
   } else {
     const found = await resolveTeamForSetYear(ctx, card.sportId, name, setYear, {
       allowPastEra: true,
+      // NEO-991 — among several same-name rows, the card's set league picks.
+      setLeagueIds: setLeagueLoader(ctx, card.selectorOptionId),
     });
     if (found.teamId) return { state: "teamLink", teamId: found.teamId };
   }

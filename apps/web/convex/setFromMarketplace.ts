@@ -435,7 +435,7 @@ export async function insertSetWithBaseFromSl(
   const born = await bornSetTeamAndLeague(ctx, brand);
   if (args.readNameAtBirth && born.readName) {
     const { scope } = await scopeOfBrand(ctx, brand);
-    const { fill } = await teamFillForSetName(ctx, scope, value);
+    const { fill } = await teamFillForSetName(ctx, scope, value, born.leagueIds);
     if (fill) {
       born.teamDefault = { teamIds: [fill.team._id] };
       if (fill.leagueId) born.leagueIds = [fill.leagueId];

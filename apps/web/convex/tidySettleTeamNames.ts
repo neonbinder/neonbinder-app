@@ -37,6 +37,7 @@ import type { Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { findSportForSelectorOption } from "./cardChecklist";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { setLeagueLoader } from "./lib/selectorLeagues";
 import { resolveCardTeamName } from "./lib/teamRow";
 import { linkWaitingPlayerNames } from "./tidyPickSource";
 import { newNameWriteCache } from "./tidyCardWrites";
@@ -124,6 +125,8 @@ export const settleTeamNamesPage = internalMutation({
     // NEO-873: `deferred` is set by `linkWaitingPlayerNames` when a name's
     // card-team read did not fit in what the page's `teamCache` has left.
     const meter: { reads: number; deferred?: boolean } = { reads: 0 };
+    // NEO-991 — the set's leagues, for a name several teams answer to.
+    const setLeagueIds = setLeagueLoader(ctx, args.leafId);
     for (const [at, cardId] of args.cardIds.entries()) {
       // End the page, never the answer: a card that is reached is settled in
       // full. The first card always runs, so every page makes progress.
@@ -138,6 +141,7 @@ export const settleTeamNamesPage = internalMutation({
         if (!key || answersNothing.has(key)) continue;
         const resolution = await resolveCardTeamName(ctx, sportId, name, setYear, {
           cardPlayerIds: [card.playerIds ?? []],
+          setLeagueIds,
         });
         // The commit prelude's and the review gate's own condition for a silent link.
         if (!resolution.teamId || !(resolution.via === "year" || resolution.agreesWithYear)) {
