@@ -6,7 +6,8 @@
  *   output's shape, so it sizes like the `<img>` it stands in for.
  * - `CardPhoto` is what a tile shows: the file, or while an edit renders the
  *   remembered preview (`./previewStore.ts`), with a "Touching it up…" chip;
- *   a failed edit gets its own chip and the old photo.
+ *   a failed edit gets its own chip and the old photo (a failed Auto crop,
+ *   NEO-988, says "Not cropped": no edit of the collector's was lost).
  */
 
 import { useEffect, useState } from "react";
@@ -119,7 +120,7 @@ export function CardPhoto({
     <img src={src} alt={alt} className={className} decoding="async" loading={loading} draggable={false} onError={onError} />
   );
   if (!pending) return picture;
-  const words = pending.status === "rendering" ? "Touching it up…" : "Edit didn\u2019t save";
+  const words = pending.status === "rendering" ? "Touching it up…" : pending.auto ? "Not cropped" : "Edit didn\u2019t save";
   if (!chip) {
     if (!chipId) return picture;
     return (

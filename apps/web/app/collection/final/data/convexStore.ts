@@ -3179,7 +3179,7 @@ function photoSideOf(row: RawCopyPhotos, side: PhotoSide): PhotoUrls | undefined
   const urls = row[side];
   if (!urls) return undefined;
   const pending = asPendingPhotoEdit(row.edits?.find((e) => e.side === side));
-  return { imageUrl: urls.imageUrl, thumbUrl: urls.thumbUrl, ...(pending ? { pending } : {}) };
+  return { imageUrl: urls.imageUrl, thumbUrl: urls.thumbUrl, photoId: urls.photoId, ...(pending ? { pending } : {}) };
 }
 
 /** NEO-377, NEO-481 — a `photosOf` row as the line's photos (a side with none is absent). */
@@ -3331,6 +3331,8 @@ function useConvexCopyPhotos(prompt: () => TakeDownPrompt): CopyPhotosExtension 
   const remove = useMutation(api.copyPhotos.remove);
   const swap = useMutation(api.copyPhotos.swap);
   const submitSuggestion = useMutation(api.catalogPhotos.submit);
+  const autoCrop = useAction(api.photoEdits.autoCropCopyPhotos);
+  const undoEdit = useAction(api.photoEdits.undoCopyPhotoEdit);
   return useMemo<CopyPhotosExtension>(
     () => ({
       usePhotos: useLinePhotos,
@@ -3340,6 +3342,15 @@ function useConvexCopyPhotos(prompt: () => TakeDownPrompt): CopyPhotosExtension 
       async suggestPhotos(drawn) {
         const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
         await submitSuggestion({ copyId: copy.id as RawCopy["_id"] });
+      },
+      async autoCropPhotos(drawn) {
+        const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
+        const { edits } = await autoCrop({ copyId: copy.id as RawCopy["_id"] });
+        return edits;
+      },
+      async undoPhotoEdit(drawn, photoId) {
+        const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
+        await undoEdit({ copyId: copy.id as RawCopy["_id"], photoId: photoId as Id<"collectionCopyPhotos"> });
       },
       preparePhoto: prepareCopyPhoto,
       async addPhoto(copy, side, file, context) {
@@ -3415,7 +3426,7 @@ function useConvexCopyPhotos(prompt: () => TakeDownPrompt): CopyPhotosExtension 
         await swap({ copyId: copy.id as RawCopy["_id"] });
       },
     }),
-    [startUpload, finishUpload, remove, swap, submitSuggestion, prompt],
+    [startUpload, finishUpload, remove, swap, submitSuggestion, autoCrop, undoEdit, prompt],
   );
 }
 
