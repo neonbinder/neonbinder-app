@@ -13,7 +13,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import schema from "../schema";
-import { internal } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { MAX_TEAM_NAME_LENGTH, normalizeTeamName } from "../teams";
 import {
@@ -616,4 +616,246 @@ describe("NEO-574 adversarial: narrowTeamRowsByCardPlayers year rule", () => {
     expect(await narrow(t, [w.early, w.late], [[p]], 1930)).toBe(w.early);
     expect(await narrow(t, [w.early, w.late], [[p]], 1963)).toBeNull();
   });
+});
+
+/**
+ * NEO-991 — two clubs of one name in two leagues. The set's league picks before
+ * any player is read; where it does not say, the year and the players decide as
+ * before. Asked through the review gate (`resolveGateTeamNames`), the gate's
+ * own action (`resolveChecklistEntities`) and `resolveCardTeamName`.
+ */
+describe("NEO-991: the set's league picks between same-name clubs", () => {
+  type Set_ = "men" | "women" | "both" | "cup" | "none";
+
+  async function seedClubs(t: T, setLeagues: Set_ = "women") {
+    return t.run(async (ctx) => {
+      const row = (
+        level: "sport" | "year" | "setName" | "variantType",
+        value: string,
+        parentId?: Id<"selectorOptions">,
+        extra: Record<string, unknown> = {},
+      ) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1,
+          ...extra,
+        });
+      const sportId = await row("sport", "Soccer");
+      const league = (name: string) =>
+        ctx.db.insert("leagues", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId,
+          level: "major",
+          lastUpdated: 1,
+        });
+      const menLeague = await league("Premier League");
+      const womenLeague = await league("Womens Super League");
+      const cupLeague = await league("Champions League");
+      const leagueIds = {
+        men: [menLeague],
+        women: [womenLeague],
+        both: [menLeague, womenLeague],
+        cup: [cupLeague],
+        none: undefined,
+      }[setLeagues];
+      const year = await row("year", "2026", sportId);
+      const set = await row("setName", "Chrome", year, leagueIds ? { leagueIds } : {});
+      const leaf = await row("variantType", "Base", set);
+      const club = (
+        leagueId: Id<"leagues"> | undefined,
+        extra: { name?: string; aliases?: string[]; yearsActive?: { from: number; to?: number } } = {},
+      ) =>
+        ctx.db.insert("teams", {
+          name: extra.name ?? "Arsenal",
+          nameNormalized: normalizeTeamName(extra.name ?? "Arsenal"),
+          sportId,
+          ...(leagueId ? { leagueId } : {}),
+          ...(extra.aliases ? { aliases: extra.aliases } : {}),
+          ...(extra.yearsActive ? { yearsActive: extra.yearsActive } : {}),
+          lastUpdated: 1,
+        });
+      const men = await club(menLeague);
+      const women = await club(womenLeague);
+      return { sportId, leaf, set, men, women, menLeague, womenLeague, cupLeague };
+    });
+  }
+
+  const ask = async (
+    t: T,
+    w: { sportId: Id<"selectorOptions">; leaf: Id<"selectorOptions"> },
+    cardPlayerIds?: Id<"players">[][],
+    name = "Arsenal",
+  ) => {
+    const [answer] = await t.query(internal.selectorOptions.resolveGateTeamNames, {
+      sportId: w.sportId,
+      selectorOptionId: w.leaf,
+      setYear: 2026,
+      asks: [{ name, ...(cardPlayerIds ? { cardPlayerIds } : {}) }],
+    });
+    return answer;
+  };
+
+  test.each(["men", "women"] as const)(
+    "a %s's set takes its own league's club, though the card's player only played for the other",
+    async (gender) => {
+      const t = convexTest(schema, modules);
+      const w = await seedClubs(t, gender);
+      const other = gender === "men" ? w.women : w.men;
+      const player = await insertPlayer(t, w.sportId, "Alex Morgan", [other]);
+
+      expect((await ask(t, w, [[player]])).answer).toMatchObject({
+        teamId: w[gender],
+        via: "league",
+        agreesWithYear: true,
+      });
+    },
+  );
+
+  test("players with no career on file do not stop the set's league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t);
+    const silent = await insertPlayer(t, w.sportId, "Alex Morgan", []);
+
+    expect((await ask(t, w, [[silent]])).answer?.teamId).toBe(w.women);
+    expect((await ask(t, w)).answer?.teamId).toBe(w.women);
+  });
+
+  test("a name on 17 cards, too many for the players to decide, is still settled by the league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t);
+    const player = await insertPlayer(t, w.sportId, "Alex Morgan", [w.women]);
+    const cards = Array.from({ length: CARD_PLAYER_TEAM_MAX_CARDS + 1 }, () => [player]);
+    const resolve = (setLeague: Id<"leagues">) =>
+      t.run((ctx) =>
+        resolveCardTeamName(ctx, w.sportId, "Arsenal", 2026, {
+          cardPlayerIds: cards,
+          setLeagueIds: async () => new Set<string>([setLeague]),
+        }),
+      );
+
+    expect((await resolve(w.womenLeague)).teamId).toBe(w.women);
+    // Control: the same 17 cards are a question when the league says nothing.
+    expect((await resolve(w.cupLeague)).teamId).toBeNull();
+  });
+
+  test.each(["both", "cup", "none"] as const)(
+    "a set whose leagues are '%s' does not say: the players decide, else the operator",
+    async (setLeagues) => {
+      const t = convexTest(schema, modules);
+      const w = await seedClubs(t, setLeagues);
+      const player = await insertPlayer(t, w.sportId, "Alex Morgan", [w.men]);
+
+      const unanswered = await ask(t, w);
+      expect(unanswered.answer).toBeNull();
+      expect(unanswered.ambiguous).toBe(true);
+      expect((await ask(t, w, [[player]])).answer).toMatchObject({ teamId: w.men, via: "players" });
+    },
+  );
+
+  test("a row with no league is never the set's league: beside the set's club it loses", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t);
+    await t.run((ctx) => ctx.db.patch(w.men, { leagueId: undefined }));
+
+    expect((await ask(t, w)).answer).toMatchObject({ teamId: w.women, via: "league" });
+  });
+
+  test("when the only other row is the unleagued one, a set in neither league asks", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t, "women");
+    await t.run((ctx) => ctx.db.patch(w.women, { leagueId: undefined }));
+
+    expect((await ask(t, w)).answer).toBeNull();
+  });
+
+  test("years that already separate the two keep deciding, even against the league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t, "women");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.women, { yearsActive: { from: 1987, to: 1999 } });
+      await ctx.db.patch(w.men, { yearsActive: { from: 2000 } });
+    });
+
+    expect((await ask(t, w)).answer).toMatchObject({ teamId: w.men, via: "year" });
+  });
+
+  test.each(["men", "women"] as const)(
+    "a short name both clubs answer to as an alias goes to the %s's club on that set",
+    async (gender) => {
+      const t = convexTest(schema, modules);
+      const w = await seedClubs(t, gender);
+      await t.run(async (ctx) => {
+        for (const teamId of [w.men, w.women]) {
+          await ctx.db.patch(teamId, {
+            name: "FC Barcelona",
+            nameNormalized: normalizeTeamName("FC Barcelona"),
+            aliases: ["Barcelona"],
+          });
+          await ctx.db.insert("teamAliases", {
+            teamId,
+            sportId: w.sportId,
+            aliasNormalized: normalizeTeamName("Barcelona"),
+          });
+        }
+      });
+
+      expect((await ask(t, w, undefined, "Barcelona")).answer?.teamId).toBe(w[gender]);
+    },
+  );
+
+  test("the set's leagues are not read for a name one row answers to, or one the years settle", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedClubs(t);
+    let reads = 0;
+    const setLeagueIds = async () => {
+      reads++;
+      return new Set<string>([w.womenLeague]);
+    };
+    const resolve = () =>
+      t.run((ctx) => resolveCardTeamName(ctx, w.sportId, "Arsenal", 2026, { setLeagueIds }));
+
+    await resolve();
+    expect(reads).toBe(1);
+    await t.run((ctx) => ctx.db.patch(w.women, { yearsActive: { from: 1987, to: 1999 } }));
+    await resolve();
+    await t.run((ctx) => ctx.db.delete(w.women));
+    await resolve();
+    expect(reads).toBe(1);
+  });
+
+  test.each([
+    ["women", false],
+    ["none", true],
+  ] as const)(
+    "the review gate on a set with league '%s' raises the name as a question: %s",
+    async (setLeagues, asked) => {
+      const t = convexTest(schema, modules);
+      const w = await seedClubs(t, setLeagues);
+      const out = await t
+        .withIdentity({ subject: "admin", role: "admin" })
+        .action(api.selectorOptions.resolveChecklistEntities, {
+          selectorOptionId: w.leaf,
+          sportId: w.sportId,
+          cards: [
+            {
+              cardNumber: "1",
+              cardName: "Card",
+              teams: ["Arsenal"],
+              players: [],
+              attributes: [],
+              isRookie: false,
+              isRelic: false,
+              platformData: {},
+            },
+          ] as never,
+        });
+
+      expect(out.unknownTeams).toEqual(asked ? ["Arsenal"] : []);
+    },
+  );
 });

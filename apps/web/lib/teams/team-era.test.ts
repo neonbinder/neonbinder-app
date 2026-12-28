@@ -809,6 +809,14 @@ describe("pickTeamInLeague (NEO-991)", () => {
     expect(pickTeamInLeague([men, women], 2026, set("women"))).toBe(women);
   });
 
+  test("a set with no year keeps every row, so the league still picks", () => {
+    expect(pickTeamInLeague([men, women], undefined, set("men"))).toBe(men);
+  });
+
+  test("two rows in the set's league are no answer, even beside a third outside it", () => {
+    expect(pickTeamInLeague([women, { ...women }, men], 2026, set("women"))).toBeNull();
+  });
+
   test("an unleagued row is never in the league", () => {
     expect(pickTeamInLeague([UNDATED, women], 2026, set("women"))).toBe(women);
     expect(pickTeamInLeague([UNDATED, {}], 2026, set("women"))).toBeNull();

@@ -488,3 +488,94 @@ describe("NEO-873: resolveName reads up to 32 namesakes, and more than 32 are ne
     expect(fewerThanTwo.size).toBe(0);
   });
 });
+
+describe("NEO-991: a team name two leagues hold is the set's league's club", () => {
+  /** The 2024 Tidy world with the set in one league (or none) and "Arsenal" in two. */
+  async function twoArsenals(t: T, setLeague: "men" | "women" | "none") {
+    return t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx, { sportValue: "Soccer" });
+      const league = (name: string) =>
+        ctx.db.insert("leagues", {
+          level: "major",
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId: w.sport,
+          lastUpdated: WORLD_NOW,
+        });
+      const menLeague = await league("Premier League");
+      const womenLeague = await league("Womens Super League");
+      if (setLeague !== "none") {
+        await ctx.db.patch(w.set, { leagueIds: [setLeague === "men" ? menLeague : womenLeague] });
+      }
+      const club = (leagueId: Id<"leagues">) =>
+        ctx.db.insert("teams", {
+          name: "Arsenal",
+          nameNormalized: normalizeEntityName("Arsenal"),
+          sportId: w.sport,
+          leagueId,
+          lastUpdated: WORLD_NOW,
+        });
+      return { w, men: await club(menLeague), women: await club(womenLeague) };
+    });
+  }
+
+  test.each(["men", "women"] as const)("Tidy Up's settle links a %s's set card", async (gender) => {
+    const t = newT();
+    const seeded = await twoArsenals(t, gender);
+    const id = await t.run((ctx) =>
+      printCard(ctx, seeded.w, { number: "1", pendingTeamNames: ["Arsenal"] }),
+    );
+
+    await settle(t, seeded.w.base);
+
+    const card = (await get(t, id))!;
+    expect(card.teamOnCardIds).toEqual([seeded[gender]]);
+    expect(card.pendingTeamNames ?? []).toEqual([]);
+  });
+
+  test("Tidy Up's settle leaves the name waiting on a set with no league", async () => {
+    const t = newT();
+    const { w } = await twoArsenals(t, "none");
+    const id = await t.run((ctx) => printCard(ctx, w, { number: "1", pendingTeamNames: ["Arsenal"] }));
+
+    await settle(t, w.base);
+
+    const card = (await get(t, id))!;
+    expect(card.teamOnCardIds ?? []).toEqual([]);
+    expect(card.pendingTeamNames).toEqual(["Arsenal"]);
+  });
+
+  test.each([
+    ["women", true],
+    ["none", false],
+  ] as const)("use-this-source on a set with league '%s' links the club: %s", async (setLeague, linked) => {
+    const t = newT();
+    const { w, women } = await twoArsenals(t, setLeague);
+    const id = await t.run((ctx) =>
+      printCard(ctx, w, {
+        number: "1",
+        extra: {
+          sourceDisagreements: [
+            {
+              field: "teams",
+              values: [
+                { value: ["Arsenal"], sources: ["bsc"] },
+                { value: ["Chelsea"], sources: ["sportlots"] },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+
+    await t.withIdentity(ADMIN).mutation(api.tidyCards.pickSourceValue, {
+      cardId: id,
+      field: "teams",
+      value: ["Arsenal"],
+    });
+
+    const card = (await get(t, id))!;
+    expect(card.teamOnCardIds ?? []).toEqual(linked ? [women] : []);
+    expect(card.pendingTeamNames ?? []).toEqual(linked ? [] : ["Arsenal"]);
+  });
+});
