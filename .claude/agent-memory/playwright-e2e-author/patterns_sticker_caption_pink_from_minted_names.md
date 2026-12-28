@@ -9,14 +9,16 @@ metadata:
 NEO-1056): pieces year, set, variant levels, number, last name (card name for a no-player card), print
 run. While >15 they drop year, set, last name, levels from the top, number, run; past year and set a
 caption with its number stands at 20, and dropped pieces come back where they fit (year and set only
-up to 15 and only with the "#"). Over 20 at 2 pieces, fallbacks run, so only a number that is itself
-over 20 (or none) leaves a generated caption pink. <=15 clean, 16-20 blue (a tile note only: no mark,
+up to 15 and only with the "#"). Over 20 at 2 pieces: number + print run drops the number if anything
+else fits beside the run; else fallbacks run, and they are refilled too (a number-only fallback reads
+"2026 #12" on a set with a year). So a generated pink caption needs a number over 20 with no print
+run (or no number). <=15 clean, 16-20 blue (a tile note only: no mark,
 no pill, no walk stop), >20 pink (`captionOverLimit`, mark reason "caption is over the 20-character
 limit"). Don't work a caption out by hand: run `stickerCaptionResult` over the fixture's inputs.
 
 **Fixture trap (mostly gone, NEO-1056):** a long minted name is now left out before the number, so
 it no longer makes a caption pink, but it changes what the caption SAYS. A spec that needs a pink
-caption mints a card number over 20. Pick a minted prefix that is not the tail of another:
+caption mints a card number over 20 on a card with no print run. Pick a minted prefix that is not the tail of another:
 `getByText` is a case-insensitive substring, so `Na<token>` would match team `SNA<token>`.
 
 **Caption tile handles:** group "Caption" (after "Listing title"; prove order with `.or()` + nth

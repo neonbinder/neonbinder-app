@@ -607,6 +607,37 @@ describe("saleStickers.mint: the caption each sticker prints", () => {
       expect(minted(await mint(s, [await serial(s, "146")])).caption).not.toContain("146");
     });
 
+    // NEO-1056 — a stored caption the old drop order made is generated text, not a hand edit.
+    test.each([
+      ["with the print run", { cardNumber: "1234" }, "Daniels /200", "1234 Daniels 146/200"],
+      // The old rule dropped the number here, today's keeps it ("#1234567 Ng PR 25812").
+      ["without the print run", { cardNumber: "1234567", cardName: "Ng", unnumberedPrintRun: 25812 }, "Ng PR 25812", "Ng 146/200 PR 25812"],
+    ])("an old-order caption made %s is made again with the serial number", async (_, card, stored, printed) => {
+      const s = await setup();
+      // A card name is said whole, so a short one.
+      const cardName = "Daniels";
+      await s.t.run((ctx) => ctx.db.patch(s.cardA, { cardName, ...card, printRun: 200, stickerCaption: stored }));
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe(printed);
+    });
+
+    test("a hand edit one character off the old-order caption only has its print run filled in", async () => {
+      const s = await setup();
+      await s.t.run((ctx) =>
+        ctx.db.patch(s.cardA, { cardNumber: "11", cardName: "Daniels", printRun: 200, stickerCaption: "Daniels! /200" }),
+      );
+      expect(minted(await mint(s, [await serial(s, "146/200")])).caption).toBe("Daniels! 146/200");
+    });
+
+    test("a number that can't sit beside the copy's serial number is left off that copy's sticker", async () => {
+      const s = await setup();
+      // "ABCDEFGHIJKLM /200" is 18; with "146/200" it is 21.
+      await s.t.run((ctx) => ctx.db.patch(s.cardA, { cardNumber: "ABCDEFGHIJKLM", cardName: "Soto", printRun: 200 }));
+      const plain = await addCopy(s, { homeId: s.box, minPriceCents: 300 });
+      const out = await mint(s, [plain, await serial(s, "146/200")]);
+      expect(minted(out, 0).caption).toBe("ABCDEFGHIJKLM /200");
+      expect(minted(out, 1).caption).toBe("Soto 146/200");
+    });
+
     test("leaves the caption alone when it would pass 20, and never refuses the sticker", async () => {
       const s = await setup();
       await numbered(s, { printRun: 200, stickerCaption: "Junior Griffey /200" });

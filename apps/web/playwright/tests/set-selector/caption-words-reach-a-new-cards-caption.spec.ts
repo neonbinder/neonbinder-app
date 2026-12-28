@@ -5,21 +5,22 @@
 //        `Q<token>` #512-AB `Pikeman`: the name doesn't fit 20 beside the insert and number, so it
 //             goes first (NEO-1056), "Q<token> 512-AB" (15 to 20).
 //        `Showstopper D<token>` #514, linked to `Bo Montgomeryshire<token>`: the insert and number
-//             are over 20 and so are the number and his last name, so it is the number, "#514".
+//             are over 20 and so are the number and his last name, so it is the number, and the year
+//             comes back beside it, "2026 #514" (NEO-1056).
 //   2. On Bo's record (Catalog -> Players), "Short caption name": 16 characters is refused in the
 //      rule's own words under the field, which is marked invalid, keeps what was typed and takes
 //      focus; typing clears the refusal, and nothing was stored. BoM saves ("Saved <name>.") and is
 //      still there when the record is loaded again. Then, on Caption Words: `Q<token>` -> QX and
 //      the droppable word `D<token>`.
 //   3. Back to the set (the drill is in the URL), the twins of the first two:
-//        `Showstopper D<token>` #515, the same player: "#515 BoM", his short name because his last
-//             name is too long.
+//        `Showstopper D<token>` #515, the same player: "Showstopper #515 BoM" (20), his short name
+//             because his last name is too long, and the insert back without the droppable word.
 //        `Q<token>` #513-AB `Pikeman`: "QX #513-AB Pikeman" (18). The abbreviation comes BEFORE the
 //             drops (Jason, 2026-12-18), so the name #512-AB lost stays.
 //      And #514 and #512-AB still read exactly what they read in step 1 (Jason, 2026-12-18: saved
 //      captions are left alone).
 //   4. Beside #515, #516 whose card name is over 20: "Showstopper #516", without the droppable
-//      word (the number alone before NEO-856's word).
+//      word (the year and number before NEO-856's word).
 //   5. Bo's field emptied and saved: the record, loaded again, has no short caption name.
 //
 // R2: the twins differ only in number and in being made after the words, so a new caption can only
@@ -107,7 +108,7 @@ test(
       await expectCaptions(INSERT, [["512-AB", saved512]]);
       await drillToCustomSet(page, env, { set: SET, variant: LONG_INSERT });
       await addCardViaForm(page, { cardNumber: "514", playerName: "", beforeSubmit: addPlayer(`Create player ${PLAYER}`) });
-      await expectCaptions(LONG_INSERT, [["514", "#514"]]);
+      await expectCaptions(LONG_INSERT, [["514", "2026 #514"]]);
 
       // ── 2. BO'S SHORT CAPTION NAME, ON HIS RECORD, AND THE WORDS ──
       const drill = page.url();
@@ -145,8 +146,8 @@ test(
       await addCardViaForm(page, { cardNumber: "515", playerName: "", beforeSubmit: addPlayer(`Add ${PLAYER}`) });
       await addCardViaForm(page, { cardNumber: "516", playerName: LONG_NAME });
       await expectCaptions(LONG_INSERT, [
-        ["514", "#514"],
-        ["515", "#515 BoM"],
+        ["514", "2026 #514"],
+        ["515", "Showstopper #515 BoM"],
         ["516", "Showstopper #516"],
       ]);
       await drillToCustomSet(page, env, { set: SET, variant: INSERT });

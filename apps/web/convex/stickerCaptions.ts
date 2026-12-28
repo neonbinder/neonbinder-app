@@ -16,6 +16,7 @@ import { requireSignedIn } from "./auth";
 import {
   captionLevel,
   copySerialText,
+  isGeneratedStickerCaption,
   normalizeStickerCaption,
   stickerCaptionFor,
   stickerCaptionResult,
@@ -58,9 +59,9 @@ export async function stickerCaptionOf(
 /**
  * NEO-929 — the caption for one copy whose serial number is known: "146/200"
  * where the card's says "/200". `shown` is what `stickerCaptionOf` answered.
- * A caption the generator makes is made again with the serial number, so it is
- * fitted the same way (so is one made before the card had its print run: a
- * print run set in the card drawer does not rebuild the stored caption); a
+ * A caption the generator made is made again with the serial number, so it is
+ * fitted the same way (`isGeneratedStickerCaption`: also one the rule before
+ * NEO-1056 made, and one made before the card had its print run); a
  * hand-edited one only has its "/200" filled in. The
  * dealer's own caption is printed as typed. When the one made again is over 20
  * the shown caption's "/200" is filled in instead ("#NNO 4/10"), and when that
@@ -79,9 +80,7 @@ export async function copyStickerCaption(
   const serial = copySerialText(serialNumber, inputs.printRun);
   if (serial === undefined) return shown.caption;
   const words = await captionWordsForStoredCard(ctx, card, cache);
-  const generated =
-    stickerCaptionFor(inputs, words) === shown.caption ||
-    stickerCaptionFor({ ...inputs, printRun: undefined }, words) === shown.caption;
+  const generated = isGeneratedStickerCaption(shown.caption, inputs, words);
   // The shown caption with its "/200" filled in.
   const filled = shown.caption
     .split(" ")

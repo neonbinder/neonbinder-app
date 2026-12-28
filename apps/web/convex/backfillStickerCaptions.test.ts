@@ -2,7 +2,8 @@
  * NEO-831 — `backfillStickerCaptions`: dry run by default, both arms required,
  * counts by level, and nothing on the card but `stickerCaption` (never
  * `lastUpdated`, the title or the outbox). It fills a card with no caption and,
- * since NEO-1056, rebuilds one the old drop order made; any other stored
+ * since NEO-1056, rebuilds one the generator made under the old drop order, or
+ * under either order before the card had its print run; any other stored
  * caption is kept.
  */
 import { convexTest } from "convex-test";
@@ -10,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc } from "./_generated/dataModel";
-import { CONFIRM_TOKEN, ENV_FLAG } from "./backfillStickerCaptions";
+import { CONFIRM_TOKEN, ENV_FLAG, planCaption } from "./backfillStickerCaptions";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { stickerCaptionBeforeNeo1056, stickerCaptionResult } from "./lib/stickerCaption";
 import {
@@ -196,6 +197,33 @@ describe("an armed run", () => {
     expect(second.counts).toMatchObject({ filled: 0, rebuilt: 0, kept: 1, current: after.length - 1 });
     expect(second.samples).toEqual([]);
     expect(await allCards(t)).toEqual(after);
+  });
+
+  // A print run typed in the card drawer doesn't rebuild the stored caption.
+  test("rebuilds a caption either rule made before the card had its print run", async () => {
+    const { t, fx } = await setup();
+    const made = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(fx.gold1))!;
+      const cache = newStoredCardReadCache();
+      const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+      const words = await captionWordsForStoredCard(ctx, card, cache);
+      const noRun = { ...inputs, printRun: undefined };
+      return {
+        today: stickerCaptionResult(inputs, words).caption,
+        noRun: stickerCaptionResult(noRun, words).caption,
+        oldNoRun: stickerCaptionBeforeNeo1056(noRun, words),
+      };
+    });
+    const planned = (stored: string) =>
+      t.run(async (ctx) => {
+        await ctx.db.patch(fx.gold1, { stickerCaption: stored });
+        return planCaption(ctx, (await ctx.db.get(fx.gold1))!, newStoredCardReadCache());
+      });
+    for (const stored of [made.noRun, made.oldNoRun]) {
+      expect(stored).not.toContain("/50");
+      expect(await planned(stored), stored).toMatchObject({ action: "rebuilt", was: stored, next: made.today });
+    }
+    expect(await planned(`${made.noRun}!`)).toMatchObject({ action: "kept", next: `${made.noRun}!` });
   });
 
   test("a card the generator has no piece for counts as empty and gets no caption", async () => {

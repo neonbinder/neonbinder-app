@@ -228,14 +228,15 @@ describe("a stored card reads the table", () => {
     const w = await world(t);
     const empty = await captionOf(t, w.cardOf);
     expect(empty).toBe(await captionOf(t, w.namesakeCard));
-    expect(empty).toBe("#RVA-27");
+    // No name fits, so the set comes back beside the number (NEO-1056).
+    expect(empty).toBe("Chrome #RVA-27");
   });
 
   test("the player's short caption name is found by the player id: a namesake with none is never shortened", async () => {
     const t = newT();
     const w = await world(t, "PCA");
     expect(await captionOf(t, w.cardOf)).toBe("#RVA-27 PCA");
-    expect(await captionOf(t, w.namesakeCard)).toBe("#RVA-27");
+    expect(await captionOf(t, w.namesakeCard)).toBe("Chrome #RVA-27");
   });
 
   test("a name the card's other player carries too is never shortened, even when that player has no short name", async () => {
@@ -274,7 +275,7 @@ describe("a stored card reads the table", () => {
       expect((await planCaption(ctx, card, newStoredCardReadCache())).next).toBe("#RVA-27 PCA");
       // The namesake's card, with no short name, is never shortened.
       const other = (await ctx.db.get(w.namesakeCard))!;
-      expect((await planCaption(ctx, other, newStoredCardReadCache())).next).toBe("#RVA-27");
+      expect((await planCaption(ctx, other, newStoredCardReadCache())).next).toBe("Chrome #RVA-27");
     });
     const dealer = t.withIdentity({ subject: "dealer" });
     expect(await dealer.query(api.stickerCaptions.forCard, { cardId: w.cardOf })).toMatchObject({

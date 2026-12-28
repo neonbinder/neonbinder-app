@@ -9,14 +9,17 @@ one and every Tidy Up write rebuilds it. This backfill gives the cards built
 before the field existed a caption too.
 
 NEO-1056 changed the drop order (the last name now goes first, then the variant
-levels, and the card number stays) and then puts dropped pieces back where they
-fit (the year and set up to 15 characters and only when the number keeps its
-"#", the rest up to 20), so the same backfill also rebuilds the stored captions the old order made. Each card is one
-of:
+levels, then the card number) and then puts dropped pieces back where they fit
+(the year and set up to 15 characters and only when the number keeps its "#",
+the rest up to 20). The serial number always stays: a card number too long to
+sit beside it is left out. So the same backfill also rebuilds the stored
+captions the old order made. Each card is one of:
 
 - `filled`: it had no caption and gets the generator's;
 - `current`: it already holds the generator's caption;
-- `rebuilt`: it held exactly the old order's caption, and gets today's;
+- `rebuilt`: it held exactly the old order's caption, or either order's caption
+  for the card without its print run (a run typed in the card drawer does not
+  rebuild the stored caption), and gets today's;
 - `kept`: it holds anything else, so it is left alone. That is a typed caption,
   or a generated one that no longer matches either order (the card or the
   caption words changed since it was written, or an earlier generator wrote it);

@@ -5,8 +5,12 @@ metadata:
   type: reference
 ---
 
-`stickerCaption.ts` drops pieces, puts back what fits (NEO-1056), and runs its
-fallbacks only when the 2-piece floor is over 20 (a fallback is not refilled).
+`stickerCaption.ts` drops pieces and puts back what fits (NEO-1056). When the
+2-piece floor is over 20: with number + print run it drops the number and
+refills (needs 2 pieces), else the fallbacks run, and those are refilled too
+(so a short number-only caption usually gets the year or set back; "#NNO" is
+left alone). `isGeneratedStickerCaption` is the one "was this generated or
+typed" test (both rules, with and without the print run).
 
 The year and set come back only when the "#" can stay; name and levels may
 cost it. The drops themselves may still give up the "#" to keep the year or set,
@@ -26,5 +30,6 @@ the born caption from a throwaway `convex/*.test.ts` that builds the chain with
 ATTEMPT_TOKEN length (7 to 12). E2E resets empty the `captionWords` table, so
 no word is droppable there unless the spec adds it. Grepping specs for
 "caption" also misses `printed.captions.filter(...)`. A fallback fixture needs
-a floor over 20; with a serial number only an unnumbered "PR N" beside a long
-number gets there.
+a floor over 20; with a print run it gets there only when no level or name fits
+beside the print run alone, so the "all levels + number" steps are all but
+unreachable.

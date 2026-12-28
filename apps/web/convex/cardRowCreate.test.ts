@@ -605,7 +605,8 @@ describe("insertCardRow — the sticker caption reads the player's own short cap
   });
 
   test("a player without one is born with the caption as before", async () => {
-    expect(await insertWith(convexTest(schema, modules), undefined)).toBe("#RVA-27");
+    // No short name, so the set comes back beside the number (NEO-1056).
+    expect(await insertWith(convexTest(schema, modules), undefined)).toBe("Chrome #RVA-27");
   });
 
   test("a page's cache reads each player once for every card it inserts", async () => {

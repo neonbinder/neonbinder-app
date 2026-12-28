@@ -22,10 +22,10 @@
 //     from the player's career", the commit-free live career check.
 //   * Nothing on the card is pink, so the pill reads "1 needs you" with no
 //     ", N to fix". The sticker caption is no reason either: the level and the
-//     surname don't fit it, so it falls back to the number and is never pink
-//     (NEO-863). What a numbered card's fallback says is
+//     surname don't fit it, so it falls back to the number (with the year, NEO-1056)
+//     and is never pink (NEO-863). What a numbered card's caption says is
 //     `tidy-up-print-run-tile-flags-a-card-off-its-rows-print-run-and-uses-the-rows`'s;
-//     the number alone is `every-card-player-before-fetch-leaves-named-cards-blank`'s.
+//     the other fallback read on a real set is `every-card-player-before-fetch-leaves-named-cards-blank`'s.
 //   * The pill opens the walk on that card. Its Listing title tile is "To
 //     check" (blue, not pink): the title is shown as text with its meter and the
 //     same "Left out to fit" pills, it does not open for editing, and Save &
@@ -234,9 +234,10 @@ test(
     await expect(careerTile.getByRole("group", { name: `Career ${player}`, exact: true })).toBeVisible();
     await expect(careerTile.getByText("Save & next adds it to the career.", { exact: true })).toBeVisible();
     // The sticker caption: neither the surname nor the level fits 20, so it falls back to the number,
-    // never pink (NEO-863). Only its number is read: the print run was typed after the card was born.
+    // never pink (NEO-863), and the year comes back beside it (NEO-1056). The stored one is the born
+    // caption (the print run was typed after), or "#<n> /<run>" once a write rebuilds it.
     const captionTile = tidyTile(page, "Caption");
-    await expect(captionTile.getByText(new RegExp(`^#${NUMBER}( /${PRINT_RUN})?$`))).toBeVisible();
+    await expect(captionTile.getByText(new RegExp(`^(2026 #${NUMBER}|#${NUMBER} /${PRINT_RUN})$`))).toBeVisible();
     await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Nothing on the card is pink: Save & next is usable and no "to fix" line shows.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();

@@ -18,8 +18,10 @@
  *
  *  - no caption: it gets the generator's caption (`filled`);
  *  - the caption the generator writes today: left as it is (`current`);
- *  - exactly the old drop order's caption, where today's differs: replaced with
- *    today's (`rebuilt`);
+ *  - any other caption the generator made (`isGeneratedStickerCaption`), where
+ *    today's differs: replaced with today's (`rebuilt`). That is exactly the old
+ *    drop order's, or either rule's for the card without its print run (a run
+ *    typed in the card drawer does not rebuild the stored caption);
  *  - anything else: left as it is (`kept`). A stored caption may be an
  *    operator's own words, and nothing here rewrites those. A generated caption
  *    that no longer matches either rule (the card or the caption words changed
@@ -91,7 +93,7 @@ import {
 } from "./storedCardTitle";
 import {
   captionLevel,
-  stickerCaptionBeforeNeo1056,
+  isGeneratedStickerCaption,
   stickerCaptionResult,
   type StickerCaptionLevel,
 } from "./lib/stickerCaption";
@@ -161,7 +163,7 @@ export async function planCaption(
     return generated.caption ? { action: "filled", ...today } : { action: "empty", next: "", level: "clean" };
   }
   if (stored === generated.caption) return { action: "current", ...today };
-  if (stored === stickerCaptionBeforeNeo1056(inputs, words)) return { action: "rebuilt", was: stored, ...today };
+  if (isGeneratedStickerCaption(stored, inputs, words)) return { action: "rebuilt", was: stored, ...today };
   return { action: "kept", next: stored, level: captionLevel(stored) };
 }
 
