@@ -8,9 +8,9 @@ on a price sticker, generated like the listing title
 one and every Tidy Up write rebuilds it. This backfill gives the cards built
 before the field existed a caption too.
 
-NEO-1056 changed the drop order (the last name now goes before the card
-number), so the same backfill also rebuilds the stored captions the old order
-made. Each card is one of:
+NEO-1056 changed the drop order (the last name now goes first, then the variant
+levels, and the card number stays), so the same backfill also rebuilds the
+stored captions the old order made. Each card is one of:
 
 - `filled`: it had no caption and gets the generator's;
 - `current`: it already holds the generator's caption;

@@ -23,20 +23,19 @@
  *    print run is 200 we should print "Name 146/200""). See `copySerialText`.
  *
  * Fit to 15 (Jason): while the caption is over 15 characters a piece drops, in
- * this order: year, set, last name, card number, the variant levels from the
- * top one down, print run. It never drops below 2 pieces. Before each drop the
+ * this order: year, set, last name, the variant levels from the top one down,
+ * card number, print run. It never drops below 2 pieces. Before each drop the
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
- * The last name goes before the card number (NEO-1056; Jason, 2026-12-28:
- * "card number is more valuable than name. Most names are printed on the
- * card."), and after the name the number goes, before any variant level.
- * Those two are the exception to 15: they are held to 20. The name since
- * NEO-929 (Jason, 2026-12-21: "we should drop name but at 20 not 15 character
- * limits"), and the number since NEO-1056, so the more valuable piece has no
- * tighter limit than the name. With the year and set gone, a caption of 16 to
- * 20 stands as it is, blue ("Black #11 Daniels"). Over 20 the name goes; still
- * over 20, the number goes; the levels and print run then go on dropping to fit
- * 15.
+ * The year and set go to reach 15. After them, a caption that still has its
+ * card number stands at 20 or less, blue ("Black #11 Daniels", "Orange #BA-AC1
+ * /49"): the last name and then the variant levels are given up only over 20
+ * ("Red #BL-BI /9"). The number goes last but one, so a caption always keeps it
+ * (NEO-1056; Jason, 2026-12-28: "card number is more valuable than name. Most
+ * names are printed on the card.", and, on a long insert name leaving neither,
+ * "Drop the insert name"). A card with no number (NNO or blank) holds only its
+ * last name to 20 (NEO-929; Jason, 2026-12-21: "we should drop name but at 20
+ * not 15 character limits"), and its levels and print run drop to fit 15.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
@@ -48,8 +47,8 @@
  * and the fallbacks below go on from the shortened levels.
  *
  * The fallbacks (Jason, 2026-12-16: "if those drops all fail the last option
- * was # Name"): when the drops leave a caption over 20, these are tried in
- * order and the first that comes to 20 or less stands, always blue:
+ * was # Name"): when the 2 pieces left are over 20, these are tried in order
+ * and the first that comes to 20 or less stands, always blue:
  *  1. the card number and last name;
  *  2. the same with the spaces inside each last name closed up
  *     ("MontesDeOca"); a card name is never closed up, so that card skips it;
@@ -138,20 +137,26 @@ type PieceKind = "year" | "set" | "level" | "number" | "name" | "run";
 type Piece = { kind: PieceKind; text: string };
 
 /**
- * The order pieces are given up while the caption is over 15, and the pieces
- * only given up when it is over 20. Levels go top one first.
+ * The order pieces are given up while the caption is over 15, and whether the
+ * next one, `next`, is given up only when what is held is over 20. Levels go top
+ * one first.
  */
-type DropRule = { order: readonly PieceKind[]; heldTo20: ReadonlySet<PieceKind> };
+type DropRule = {
+  order: readonly PieceKind[];
+  heldTo20: (next: PieceKind, held: readonly Piece[]) => boolean;
+};
 
 const DROP_RULE: DropRule = {
-  order: ["year", "set", "name", "number", "level", "run"],
-  heldTo20: new Set(["name", "number"]),
+  order: ["year", "set", "name", "level", "number", "run"],
+  // Past the year and set, a caption with its number stands at 20; without one, only the name is held to 20.
+  heldTo20: (next, held) =>
+    next !== "year" && next !== "set" && (next === "name" || held.some(({ kind }) => kind === "number")),
 };
 
 /** The rule before NEO-1056. Read only by `stickerCaptionBeforeNeo1056`. */
 const DROP_RULE_BEFORE_NEO_1056: DropRule = {
   order: ["year", "set", "number", "name", "level", "run"],
-  heldTo20: new Set(["name"]),
+  heldTo20: (next) => next === "name",
 };
 
 /** A caption's level, read live from its text. */
@@ -336,9 +341,9 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
 /**
  * The caption a card prints under its code, and its level. When the full
  * caption is over 15 the table's abbreviations are said first (`words`), then
- * pieces drop until it fits 15 or 2 are left, the name and the number only when
- * what is left with them is over 20. Those 2 stand at 16 to 20
- * (blue). Over 20, the fallbacks listed in the file header are tried in order
+ * pieces drop until it fits 15 or 2 are left; past the year and set, a caption
+ * with its number stops at 20 (blue). The 2 left stand at 16 to 20 too. Over
+ * 20, the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
  * (`check`) so the operator is told the rest was left out; a card none of them
  * fits keeps the dropped caption, pink. Empty only when the card has no piece
@@ -381,7 +386,7 @@ function captionUnder(
     if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
     const held = kept;
     const next = rule.order.find((kind) => held.some((piece) => piece.kind === kind));
-    if (next !== undefined && rule.heldTo20.has(next)) {
+    if (next !== undefined && rule.heldTo20(next, held)) {
       // Given up only past 20, not 15.
       const stands = fitted(held, STICKER_CAPTION_MAX);
       if (stands !== undefined) return { caption: stands, level: captionLevel(stands) };

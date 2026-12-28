@@ -562,7 +562,8 @@ describe("insertCardRow — the sticker caption reads the player's own short cap
     year: "2024",
     manufacturer: "Topps",
     setNameValue: "Chrome",
-    titleLevels: [{ name: "Rookie Variation Autographs" }, { name: "Black" }],
+    // NEO-1056: too long for the number beside it, so the fallbacks run and the short name is tried.
+    titleLevels: [{ name: "Rookie Variation Autographs" }],
   } as Partial<CardRowSetContext>);
 
   async function insertWith(
@@ -600,11 +601,11 @@ describe("insertCardRow — the sticker caption reads the player's own short cap
   }
 
   test("a player with a short caption name is born with it, found by id", async () => {
-    expect(await insertWith(convexTest(schema, modules), "PCA")).toBe("Black #RVA-27 PCA");
+    expect(await insertWith(convexTest(schema, modules), "PCA")).toBe("#RVA-27 PCA");
   });
 
   test("a player without one is born with the caption as before", async () => {
-    expect(await insertWith(convexTest(schema, modules), undefined)).toBe("Black #RVA-27");
+    expect(await insertWith(convexTest(schema, modules), undefined)).toBe("#RVA-27");
   });
 
   test("a page's cache reads each player once for every card it inserts", async () => {
@@ -641,7 +642,7 @@ describe("insertCardRow — the sticker caption reads the player's own short cap
       }
       return out;
     });
-    expect(captions).toEqual(["Black #RVA-27 PCA", "Black #RVA-28 PCA"]);
+    expect(captions).toEqual(["#RVA-27 PCA", "#RVA-28 PCA"]);
     expect([...cache.shortNames]).toEqual([[pca as string, "PCA"]]);
   });
 });
