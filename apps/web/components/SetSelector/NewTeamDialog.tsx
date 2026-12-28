@@ -72,20 +72,31 @@ import NewTeamForm, {
  * and a client that destructured it blindly would turn a malformed payload into
  * a render crash on the one screen an operator is already being refused on.
  */
-export function teamEraRefusal(err: unknown): Array<{ years: string }> | null {
+export function teamEraRefusal(
+  err: unknown,
+): Array<{ years: string; league?: string }> | null {
   if (!(err instanceof ConvexError)) return null;
   const data = err.data as { code?: unknown; eras?: unknown } | null;
   if (!data || typeof data !== "object" || data.code !== "TEAM_ERA_EXISTS") {
     return null;
   }
   if (!Array.isArray(data.eras)) return null;
-  return data.eras.flatMap((era: unknown) =>
-    era &&
-    typeof era === "object" &&
-    typeof (era as { years?: unknown }).years === "string"
-      ? [{ years: (era as { years: string }).years }]
-      : [],
-  );
+  return data.eras.flatMap((era: unknown) => {
+    if (!era || typeof era !== "object") return [];
+    const { years, league } = era as { years?: unknown; league?: unknown };
+    if (typeof years !== "string") return [];
+    return [{ years, ...(typeof league === "string" && league ? { league } : {}) }];
+  });
+}
+
+/**
+ * "1972–1996, no years yet (WSL)" — the eras a refusal names, the league beside
+ * a row the server says is in another one (NEO-991).
+ */
+export function teamEraList(eras: ReadonlyArray<{ years: string; league?: string }>): string {
+  return eras
+    .map((era) => `${era.years || "no years yet"}${era.league ? ` (${era.league})` : ""}`)
+    .join(", ");
 }
 
 /**
@@ -363,9 +374,9 @@ export default function NewTeamDialog({
       } else if (existing) {
         setConfirmNewEra(true);
         setError(
-          `${fullName || draft.name.trim()} already exists for ${existing
-            .map((era) => era.years || "no years yet")
-            .join(", ")}. Create again to add this as a second era.`,
+          `${fullName || draft.name.trim()} already exists for ${teamEraList(
+            existing,
+          )}. Create again to add this as a second era.`,
         );
       } else {
         setError(userFacingMessage(err, "Could not create team."));

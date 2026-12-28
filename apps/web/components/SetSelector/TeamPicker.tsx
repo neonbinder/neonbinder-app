@@ -4,7 +4,7 @@ import { CheckIcon, NoSymbolIcon } from "@heroicons/react/16/solid";
 import { Input } from "../primitives/Input";
 import { api } from "../../convex/_generated/api";
 import { teamFullName } from "../../lib/teams/team-name";
-import { eraLabel, teamOptionLabel } from "../../lib/teams/team-era";
+import { eraLabel, teamOptionLabel, teamOptionLabels } from "../../lib/teams/team-era";
 import type { Id } from "../../convex/_generated/dataModel";
 import { nameMatchesQuery } from "../../lib/entities/name-search";
 import { normalizeEntityName } from "../../lib/entities/normalize-name";
@@ -533,6 +533,31 @@ export default function TeamPicker({
     return filtered;
   }, [candidates, query, value, showingHeld]);
 
+  /**
+   * NEO-991 — one label per row on offer: name and years, and the league only
+   * on rows that would otherwise read the same (a men's and a women's club of
+   * one name).
+   */
+  const optionLabels = useMemo(() => {
+    const leagueById = new Map(
+      (shownRanked ?? []).map((r) => [r.team._id, r.leagueName] as const),
+    );
+    return teamOptionLabels(
+      matches.map((m) => ({
+        name: teamFullName(m),
+        yearsActive: m.yearsActive,
+        league: leagueById.get(m._id),
+      })),
+    ).map((label, i) => ({
+      label,
+      // The part added past "name · years", shown on the row too.
+      league:
+        label === teamOptionLabel(teamFullName(matches[i]), matches[i].yearsActive)
+          ? undefined
+          : leagueById.get(matches[i]._id),
+    }));
+  }, [matches, shownRanked]);
+
   // An exact match already exists — no "create" offer, it'd just be a
   // confusing duplicate-name affordance.
   //
@@ -922,8 +947,10 @@ export default function TeamPicker({
                  * two different franchises, both to a screen reader and to a
                  * Maestro `tapOn`. `teamOptionLabel` leaves an undated row as
                  * its plain name, so nothing changes for the 99% case.
+                 * NEO-991 adds the league when the years cannot tell them apart.
                  */
-                const optionLabel = teamOptionLabel(fullName, m.yearsActive);
+                const { label: optionLabel, league: toldApartBy } = optionLabels[idx];
+                const rowLeague = m.league || toldApartBy;
                 return (
                   <button
                     key={m._id}
@@ -958,11 +985,11 @@ export default function TeamPicker({
                         about the row — it is the first half of the name printed
                         immediately to the left, and repeating it read as a
                         stutter ("San Diego Padres · San Diego"). */}
-                    {m.league && (
+                    {rowLeague && (
                       <span
                         className={`ml-2 text-[10px] ${secondaryTone(idx === highlightIdx)}`}
                       >
-                        {m.league}
+                        {rowLeague}
                       </span>
                     )}
                     {/* NEO-313 — only after the operator switched sports. */}

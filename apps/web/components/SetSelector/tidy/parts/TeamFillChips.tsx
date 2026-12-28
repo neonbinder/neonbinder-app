@@ -4,7 +4,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
 import { buildTeamLine, teamPrefillInputs, type PlayerEvidence } from "../../../../convex/lib/teamPrefill";
-import { teamOptionLabel } from "../../../../lib/teams/team-era";
+import { teamOptionLabels } from "../../../../lib/teams/team-era";
 import { teamFullName } from "../../../../lib/teams/team-name";
 import NeonButton from "../../../modules/NeonButton";
 import EntityLinkSearch from "../../EntityLinkSearch";
@@ -168,9 +168,9 @@ export default function TeamFillChips({
     () => new Map(players.map((p) => [p.playerId as string, p.name] as const)),
     [players],
   );
-  const careerChips = useMemo<TeamChip[]>(() => {
+  const careerTeams = useMemo(() => {
     const rows = new Map((optionRows ?? []).map((t) => [t._id as string, t] as const));
-    const chips = line.options
+    return line.options
       .filter((o) => !marketplaceIds.has(o.teamId as string))
       .map((o) => {
         const row = rows.get(o.teamId as string);
@@ -178,17 +178,33 @@ export default function TeamFillChips({
           teamId: o.teamId,
           name: o.name ?? (row ? teamFullName(row) : "Team"),
           era: row?.yearsActive,
+          leagueId: row?.leagueId,
           playerNames: o.playerIds.flatMap((id) => playerNameById.get(id) ?? []),
         };
       });
+  }, [line.options, optionRows, marketplaceIds, playerNameById]);
+  // NEO-991 — leagues are asked for only when two chips share a name.
+  const sharedName = new Set(careerTeams.map((c) => c.name)).size < careerTeams.length;
+  const leagues = useQuery(api.leagues.list, sportId && sharedName ? { sportId } : "skip");
+  const careerChips = useMemo<TeamChip[]>(() => {
+    const leagueById = new Map(
+      (leagues ?? []).map((l) => [l._id as string, l.abbreviation ?? l.name] as const),
+    );
     const count = new Map<string, number>();
-    for (const c of chips) count.set(c.name, (count.get(c.name) ?? 0) + 1);
-    return chips.map((c) => ({
+    for (const c of careerTeams) count.set(c.name, (count.get(c.name) ?? 0) + 1);
+    const labels = teamOptionLabels(
+      careerTeams.map((c) => ({
+        name: c.name,
+        yearsActive: c.era,
+        league: c.leagueId ? leagueById.get(c.leagueId) : undefined,
+      })),
+    );
+    return careerTeams.map((c, i) => ({
       teamId: c.teamId,
-      label: (count.get(c.name) ?? 0) > 1 ? teamOptionLabel(c.name, c.era) : c.name,
+      label: (count.get(c.name) ?? 0) > 1 ? labels[i] : c.name,
       playerNames: c.playerNames,
     }));
-  }, [line.options, optionRows, marketplaceIds, playerNameById]);
+  }, [careerTeams, leagues]);
 
   // The pre-fill. Only what the tiers give, never against a standing claim.
   const preselect = useMemo(

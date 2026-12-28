@@ -7,6 +7,7 @@ import {
   aliasHolderStatement,
   eraLabel,
   erasOverlap,
+  inDifferentLeagues,
 } from "../../lib/teams/team-era";
 import {
   entityNameCompareReadings,
@@ -741,8 +742,15 @@ export default function NewTeamForm({
     () =>
       (existingEras ?? [])
         .filter((row) => !row.viaAlias)
-        .map((row) => eraLabel(row.yearsActive) || "no years yet"),
-    [existingEras],
+        .map((row) => {
+          const years = eraLabel(row.yearsActive) || "no years yet";
+          // NEO-991 — a row outside the league picked here is named with its own.
+          const league = inDifferentLeagues(row.leagueId, draft.leagueId)
+            ? (leagues ?? []).find((l) => l._id === row.leagueId)
+            : undefined;
+          return league ? `${years} (${league.abbreviation ?? league.name})` : years;
+        }),
+    [existingEras, leagues, draft.leagueId],
   );
   const aliasHolderRows = useMemo(
     () => (existingEras ?? []).filter((row) => row.viaAlias),

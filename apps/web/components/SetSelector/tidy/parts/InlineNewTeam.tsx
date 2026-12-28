@@ -10,7 +10,7 @@ import {
 } from "../../../../lib/teams/team-era";
 import { useStaleWhileLoading } from "../../../../src/hooks/useStaleWhileLoading";
 import NeonButton from "../../../modules/NeonButton";
-import { aliasHolderRefusal, teamEraRefusal } from "../../NewTeamDialog";
+import { aliasHolderRefusal, teamEraList, teamEraRefusal } from "../../NewTeamDialog";
 import { parseAliases } from "../../NewLeagueForm";
 import NewTeamForm, {
   draftFullName,
@@ -265,9 +265,9 @@ export default function InlineNewTeam({
       } else if (existing) {
         setConfirmNewEra(true);
         setError(
-          `${fullName || draft.name.trim()} already exists for ${existing
-            .map((era) => era.years || "no years yet")
-            .join(", ")}. Create again to add this as a second era.`,
+          `${fullName || draft.name.trim()} already exists for ${teamEraList(
+            existing,
+          )}. Create again to add this as a second era.`,
         );
       } else {
         setError(userFacingMessage(err, "Could not create team."));
