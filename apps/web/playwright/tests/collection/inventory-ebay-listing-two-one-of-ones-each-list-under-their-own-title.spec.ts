@@ -25,7 +25,11 @@
 //      take-down with a 400: the set reads "2 listed, 1 error" (both are still up), and the dashboard's Needs
 //      a Look says the card is still up on eBay and can still sell there. Its links open the card's panel on the
 //      same words, eBay's own reason, "Open on eBay" to the listing, and "I took it down on eBay", which clears
-//      the panel and the dashboard. The next Sync, with eBay still refusing, sends no take-down for it: "1
+//      the panel and the dashboard. First, though, the other copy's only photo goes too and eBay refuses that
+//      take-down as well: two listings of one card, under one title, told apart as "Listing 1 of 2" and "Listing 2 of
+//      2" on the dashboard and in the panel. The seller says number 2 (the first copy's: it was refused second)
+//      is down and puts its photo back, so it goes up again; number 1 is still flagged, alone, and is the one
+//      fixed as above. The next Sync, with eBay still refusing, sends no take-down for it: "1
 //      listed", no error, nothing stuck. (The fake has no way to end a listing by hand, so on the fake the
 //      offer stays live; NB takes the seller's word, and going up again reuses it.) NB then holds
 //      exactly one live listing of the card. It is the first copy's: removing ITS photo still asks (Cancel),
@@ -56,7 +60,8 @@
 // the other copy's price or at the $1 common price; a last photo removed with no warning, or saved on Cancel;
 // a copy with no photo kept up on its twin's; the wrong listing taken down, or both; the photo tile opening
 // the card's first copy when it is the second that waits; a refused take-down that says nothing on the
-// dashboard or the card, or keeps saying it once the seller has fixed it.
+// dashboard or the card, or keeps saying it once the seller has fixed it; two of them that read the same, or a
+// press that ends the other one.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -115,7 +120,7 @@ import {
   sharedTitleOnDashboard,
   titleAddOn,
 } from "./one-of-one-copies";
-import { expectNotStuck, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
+import { expectNotStuck, fixOneOfTwo, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
 
 const EBAY = "eBay";
 const SPORT = "Baseball";
@@ -372,6 +377,31 @@ test(
       url: /^https:\/\/www\.(sandbox\.)?ebay\.com\/itm\/\d+$/,
       cardId,
     };
+    // The first copy's only photo goes as well: two of the card's listings eBay will not take down.
+    checklist = await openChecklist();
+    await openCard();
+    await editPicturedCopy(panel, "Raw, Excellent", COPY_A);
+    await photos.removeFront.click();
+    await expect(warning.dialog).toBeVisible();
+    await warning.yes.click();
+    await expect(warning.dialog).toBeHidden();
+    await expect(photos.said).toHaveText("Front photo removed.");
+    await panel.close();
+    const bothRefused = await pressSyncAndFollow(checklist);
+    // Errors are counted by card.
+    await expect(bothRefused.line).toHaveText(new RegExp(`^${EBAY}2 listed, 1 error(?!s)`));
+    await fixOneOfTwo(page, panel, stuck);
+    // Number 2 was the first copy's, so with its photo back it goes up again; the second copy's is still stuck.
+    checklist = await openChecklist();
+    await openCard();
+    await expect(panel.lines(2)).toBeVisible();
+    await panel.yourCopies.getByRole("button", { name: `Edit ${short}, Raw, Excellent`, exact: true }).click();
+    await expect(panel.editForm.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue(NOTE_A);
+    await photos.file.setInputFiles(COPY_A.photo);
+    await expect(photos.said).toHaveText("Front photo saved.");
+    await panel.close();
+    const firstBack = await pressSyncAndFollow(checklist);
+    await expect(firstBack.line).toHaveText(new RegExp(`^${EBAY}2 listed, 1 error(?!s)`));
     await fixStuckListing(page, panel, stuck, { wholePage: false });
 
     // eBay still refuses take-downs: a listing marked fixed is not sent one, so nothing comes back.

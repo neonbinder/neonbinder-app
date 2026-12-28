@@ -1,5 +1,6 @@
 // NEO-982 (R1): when MySlabs refuses to take a slab down, the seller is told on the dashboard and on the
-// card that it can still sell there, and "I took it down on MySlabs" clears both for good.
+// card that it can still sell there, and "I took it down on MySlabs" clears both for good. A card that has left NeonBinder since
+// has no panel, so the dashboard alone tells its listing and takes the word for it.
 //
 // The flow, on the stand-in MySlabs (`myslabsFake`: one fake seller per test user):
 //   0. Profile -> Credentials -> MySlabs: wired to the stand-in, not connected. Not wired FAILS loudly; paused
@@ -20,20 +21,25 @@
 //   4. Sync again with MySlabs STILL refusing take-downs: "Synced, 0 listed". A listing NB still thought was
 //      up would be sent a take-down here and be flagged again. Then the refusal is dropped and the set synced
 //      once more: still nothing listed, no slab on MySlabs, and nothing stuck on a fresh dashboard.
-//   5. Tidy up: the common price cleared, the box deleted, MySlabs disconnected (the afterEach drops the
+//   5. A copy goes back in the box, lists again and comes out again, refused as before; then the card is deleted in
+//      the Set Builder. Needs a Look: "Still up on MySlabs: a card that's no longer in NeonBinder.", with
+//      MySlabs' reason, what to do, "Open on MySlabs" to the slab and the button right there (no card to open).
+//      Pressed: the done line in the item's place; a fresh dashboard has nothing of it.
+//   6. Tidy up (the common price and the box go in step 5): MySlabs disconnected (the afterEach drops the
 //      refusal and disconnects on a failure).
 //
 // What would turn this red: a refused take-down that only shows as an error on Sync status, or shows on the
 // dashboard twice; a link to the wrong card or slab; MySlabs' reason lost; a press that does not clear the
-// panel or the dashboard, or loses the keyboard; a later Sync that flags the slab again or lists the card.
+// panel or the dashboard, or loses the keyboard; a later Sync that flags the slab again or lists the card; a gone
+// card whose slab is not told, or told with no way to fix it.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
 // R7/R7a. Writes NO real set: a per-attempt hand-made one (`msk<token>`, SET-REGISTRY.md) under
 // `E2E Test Sport <w>` > 2026 > Topps, no marketplace ids. Its MySlabs writes land on the worker's own fake
-// seller, which ends with no slab of it. The set and its card stand.
+// seller, which ends with no slab of it. The set stands; its card is deleted by the flow.
 import type { Page } from "@playwright/test";
-import { addCustomCard } from "../../support/cards";
+import { addCustomCard, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import {
   type CollectorSet,
   type SyncRun,
@@ -69,9 +75,9 @@ import {
   myslabsCredentials,
 } from "../../support/myslabs-credentials";
 import { MYSLABS_PATH, myslabsFault } from "../../support/myslabsFake";
-import { customSport, escapeRe } from "../../support/set-builder";
+import { customSport, drillToCustomSet, escapeRe } from "../../support/set-builder";
 import { type CopyInput, PHOTO_A, boxFirstCopy, cardPanel, onlyCard, sharedTitleOnDashboard } from "./one-of-one-copies";
-import { expectNotStuck, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
+import { expectNotStuck, fixGoneListing, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
 
 const MYSLABS = "MySlabs";
 const YEAR = "2026";
@@ -115,7 +121,7 @@ test.afterEach(async ({ context, myslabsFake }) => {
 });
 
 test(
-  "Inventory: a slab MySlabs won't take down is flagged on the dashboard and the card, and marking it fixed clears it for good",
+  "Inventory: a slab MySlabs won't take down is flagged on the dashboard and the card, and marking it fixed clears it for good, even for a card no longer in NeonBinder",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, myslabsFake }) => {
     written.connected = false;
@@ -261,7 +267,21 @@ test(
     expect(await slabsOfSet(), "the card is not on MySlabs again").toEqual([]);
     await expectNotStuck(page, stuck);
 
-    // --- 5. Tidy up through the product: the price, the box, MySlabs ---------------------------------------
+    // --- 5. Stuck again, and then the card itself leaves NeonBinder ------------------------------------------
+    checklist = await openChecklist();
+    await boxFirstCopy(page, checklist, quantityList(checklist), panel, COPY, { isMobile, onForm: () => Promise.resolve() });
+    const upAgain = await pressSyncAndFollow(checklist);
+    await expect(upAgain.listed(1)).toBeVisible();
+    const [second, ...others] = await slabsOfSet();
+    expect(others, "one slab for the card").toEqual([]);
+    expect(second?.status, "the card's slab is for sale on MySlabs again").toBe("ON_SALE");
+    await refuseTakeDowns();
+    checklist = await openChecklist();
+    await removeEveryCopy(page, checklist, TITLE, short);
+    const refusedAgain = await pressSyncAndFollow(checklist);
+    await expect(refusedAgain.line).toHaveText(new RegExp(`^${MYSLABS}1 listed, 1 error(?!s)`));
+
+    // The price and the box are tidied up now: a checklist with no card is not offered on Inventory.
     checklist = await openChecklist();
     await clearChecklistCommonPrice(page, checklist, TITLE, COMMON_PRICE);
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
@@ -270,6 +290,21 @@ test(
     await deleteOpenBox(page, boxName);
     await expect(boxes.getByRole("button", { name: new RegExp(`^${escapeRe(boxName)},`) })).toHaveCount(0);
 
+    // No collector holds the card any more, so the Set Builder lets it go.
+    await drillToCustomSet(page, env, { set, variantType: "Insert", variant: INSERT });
+    await deleteCardButton(page, NUM).click();
+    await confirmDeleteCardButton(page, NUM).click();
+    await expect(editCardButton(page, NUM)).toBeHidden();
+    await expect(page.getByRole("button", { name: "Open add card form" })).toBeVisible();
+    await fixGoneListing(page, { platform: MYSLABS, reason: REFUSED_WORDS, url: `https://myslabs.com/slab/view/${second.id}/` }, {
+      // Taken down on MySlabs itself, as in step 3.
+      beforePress: async () => {
+        await myslabsFake.setFaults([]);
+        await myslabsFake.end(second.id);
+      },
+    });
+
+    // --- 6. Tidy up through the product: MySlabs -----------------------------------------------------------
     await page.goto(MYSLABS_CREDENTIALS);
     await expect(c.heading).toBeVisible({ timeout: LAUNCH_GATE });
     await disconnectMyslabs(page);

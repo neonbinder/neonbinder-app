@@ -1,6 +1,6 @@
 // NEO-982 (R1): when eBay refuses to lower a listing's quantity, the seller is told on the dashboard and on
 // the card that there are too many on eBay, with how many NeonBinder has to sell, and "It's at 2 on eBay now"
-// clears both for good while the listing stays up.
+// clears both for good while the listing stays up. A count put right in NeonBinder instead clears them by itself.
 //
 // The flow, on the stand-in eBay (NEO-555: the worker's own fake seller):
 //   0. Profile -> Credentials -> eBay: wired to the stand-in, not connected. Not wired FAILS loudly; paused
@@ -18,9 +18,12 @@
 //      done line, and Back finds the dashboard without the item.
 //   4. Sync again with eBay STILL refusing: "Synced, 1 listed", no error, nothing on a fresh dashboard. NB
 //      takes the seller's word, so no quantity goes out: one that did would be refused and flagged again. The
-//      listing is still live: the card's panel reads "eBay, on", and eBay holds its item. Then the refusal is
-//      dropped and the set synced once more: the same.
-//   5. Tidy up: the box emptied and deleted, the common price cleared, eBay disconnected (the afterEach drops
+//      listing is still live: the card's panel reads "eBay, on", and eBay holds its item.
+//   5. Lowered again, to 1, and refused again: "NeonBinder has 1 to sell there". This time eBay's count is the
+//      right one: from the dashboard's item, a copy is added in the card's panel, so NB has the 2 eBay
+//      offers. The notice goes by itself (no press, no Sync), and Back finds the dashboard without the item.
+//      Then the refusal is dropped and the set synced once more: "Synced, 1 listed", nothing flagged.
+//   6. Tidy up: the box emptied and deleted, the common price cleared, eBay disconnected (the afterEach drops
 //      the refusal and disconnects on a failure).
 //
 // The fake has no way to change a listing by hand, so on the fake the offer still says 3 after the press; what
@@ -28,7 +31,8 @@
 //
 // What would turn this red: a refused lowering that only shows as an error on Sync status, or shows twice; the
 // wrong count; the "still up" words for a listing that should stay up; a press that ends
-// the listing in NB's books, or clears only one of the two places; a later Sync that sends the count again.
+// the listing in NB's books, or clears only one of the two places; a later Sync that sends the count again; a
+// warning that stays once NB has as many copies as eBay offers, or needs a Sync or a reload to go.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -65,7 +69,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { drillToCustom, escapeRe } from "../../support/set-builder";
 import { addCardEbayCanList } from "./ebay-listable-card";
 import { PHOTO_A, cardPanel, onlyCard, photoBox, sharedTitleOnDashboard } from "./one-of-one-copies";
-import { expectNotStuck, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
+import { expectClearsByItself, expectNotStuck, fixStuckListing, type StuckListingFacts } from "./stuck-listing";
 
 const EBAY = "eBay";
 const SPORT = "Baseball";
@@ -79,6 +83,8 @@ const COMMON_PRICE = "2.00";
 /** Copies listed, and copies left once the quantity is lowered. */
 const LISTED = 3;
 const LEFT = 2;
+/** Copies left once it is lowered again (step 5), one short of what eBay is taken to offer by then (`LEFT`). */
+const SHORT = 1;
 /** The refusal eBay answers with, and its own words for it (the fake's text for 25002). */
 const REFUSED_ID = 25002;
 const REFUSED_WORDS = "A user error has occurred.";
@@ -106,7 +112,7 @@ test.afterEach(async ({ context, ebayFake }) => {
 });
 
 test(
-  "Inventory: an eBay listing eBay won't lower is flagged on the dashboard and the card as too many, and saying it's at the right count clears it for good",
+  "Inventory: an eBay listing eBay won't lower is flagged on the dashboard and the card as too many, and saying it's at the right count clears it for good; putting the copies right clears it by itself",
   { tag: ["@collection"] },
   async ({ page, signIn, env, isMobile, ebayFake }) => {
     written.connected = false;
@@ -259,13 +265,29 @@ test(
     await expectNotStuck(page, stuck);
     await stillUp();
 
+    // --- 5. Too many again, and this time the copies are put right: the warning goes by itself ------------------
+    checklist = await openChecklist();
+    await setQuantity(SHORT, `Pulled ${LEFT - SHORT} of ${short} from ${boxName}. ${SHORT} left.`);
+    const again = await pressSyncAndFollow(checklist);
+    await expect(again.line).toHaveText(new RegExp(`^${EBAY}1 listed, 1 error(?!s)`));
+    const stuckAgain: StuckListingFacts = { ...stuck, over: { wanted: SHORT } };
+    await expectClearsByItself(page, panel, stuckAgain, async () => {
+      await panel.drawer.getByRole("button", { name: `Add another copy of ${short}`, exact: true }).click();
+      const home = panel.addForm.getByRole("combobox", { name: "Where it lives", exact: true });
+      await home.selectOption({ label: `${boxName} (box, for sale)` });
+      await panel.addForm.getByRole("button", { name: "Add to inventory", exact: true }).click();
+      await expect(panel.said(new RegExp(`^Added ${escapeRe(short)}, Raw, Excellent`))).toBeVisible();
+    });
+
     // And with eBay back to normal.
     await ebayFake.setFaults([]);
+    checklist = await openChecklist();
+    await expect(quantityField(quantityList(checklist), short)).toHaveValue(String(LEFT));
     const last = await pressSyncAndFollow(checklist);
     await expect(last.listed(1)).toBeVisible();
-    await expectNotStuck(page, stuck);
+    await expectNotStuck(page, stuckAgain);
 
-    // --- 5. Tidy up through the product: the copies, the price, the box, eBay ---------------------------------
+    // --- 6. Tidy up through the product: the copies, the price, the box, eBay ---------------------------------
     // eBay first: Disconnect takes the listing down, so removing the listed copies asks nothing.
     await removeEbayConnection(page, { gate: LAUNCH_GATE });
     written.disconnected = true;

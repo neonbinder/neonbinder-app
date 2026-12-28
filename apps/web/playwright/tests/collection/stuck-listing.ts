@@ -2,9 +2,10 @@
 // not): a listing a marketplace refused to take down (or, on eBay, to lower), said on the dashboard's
 // Needs a Look and on the card's panel, and the seller's word that it is done there, which clears both.
 //
-//   inventory-myslabs-stuck-listing-is-flagged-and-marked-fixed.spec.ts
-//   inventory-ebay-listing-two-one-of-ones-each-list-under-their-own-title.spec.ts (step 4b)
-//   inventory-ebay-listing-lowered-quantity-refused-is-flagged-and-marked-fixed.spec.ts (too many on eBay)
+//   inventory-myslabs-stuck-listing-is-flagged-and-marked-fixed.spec.ts (and `fixGoneListing`, its step 5)
+//   inventory-ebay-listing-two-one-of-ones-each-list-under-their-own-title.spec.ts (step 4b, and `fixOneOfTwo`)
+//   inventory-ebay-listing-lowered-quantity-refused-is-flagged-and-marked-fixed.spec.ts (too many on eBay, and
+//     `expectClearsByItself`, its step 5)
 //
 // Everything here is found as a user finds it (GUIDE hard rule 2). The words are typed out: they are what
 // the seller reads, so the specs import no app copy.
@@ -173,4 +174,149 @@ export async function fixStuckListing(
   await expect(items).toHaveCount(others);
   // Its only item gone, the section goes too.
   if (others === 0) await expect(region).toHaveCount(0);
+}
+
+/**
+ * Two listings of ONE card stuck at once, under one title: only "Listing 1 of 2" and "Listing 2 of 2" (the first
+ * one refused is 1) tell them apart, on the dashboard and in the panel both open, and in every control's name.
+ * The seller says number 2 is down: number 1 stays in the panel, still "1 of 2" beside the done line, and Back
+ * finds it alone on the dashboard, numbered no more.
+ *
+ * Contract: ENTRY signed in, exactly these two of the card's listings are stuck, no sync is running. EXIT the
+ * panel is closed, the dashboard is on screen, listing 2 is marked fixed and listing 1 is still stuck.
+ */
+export async function fixOneOfTwo(page: Page, panel: CardPanel, stuck: StuckListingFacts): Promise<void> {
+  const { sentence, button } = words(stuck);
+  const which = (n: number) => `(listing ${n} of 2)`;
+  await page.goto("/dashboard");
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+  const { region, item } = stuckOnDashboard(page, stuck);
+  await expect(item).toHaveText([1, 2].map((n) => new RegExp(`^Listing ${n} of 2\\s*${escapeRe(sentence)}\\s*${escapeRe(OPEN_CARD)}$`)));
+  for (const n of [1, 2]) {
+    const one = item.filter({ hasText: `Listing ${n} of 2` });
+    await expect(one.getByRole("link")).toHaveCount(2);
+    await expect(one.getByRole("link", { name: `${stuck.title} ${which(n)}`, exact: true })).toBeVisible();
+    await expect(one.getByRole("link", { name: `${OPEN_CARD}: ${stuck.title} ${which(n)}`, exact: true })).toBeVisible();
+  }
+  await expectAccessible(page, { within: region, label: `Dashboard, two listings of one card ${stuck.platform} would not take down` });
+
+  await region.getByRole("link", { name: `${OPEN_CARD}: ${stuck.title} ${which(2)}`, exact: true }).click();
+  await expect(panel.drawer).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/dashboard\\?(.*&)?detail=${stuck.cardId}(&|$)`));
+  const notice = stuckInPanel(panel.drawer, stuck);
+  const numbers = panel.drawer.getByText(/^Listing \d of \d$/);
+  const open = (n: number) =>
+    panel.drawer.getByRole("link", { name: `Open on ${stuck.platform} ${which(n)} (opens in a new tab)`, exact: true });
+  const down = (n: number) => panel.drawer.getByRole("button", { name: `${button} ${which(n)}`, exact: true });
+  await expect(numbers).toHaveText(["Listing 1 of 2", "Listing 2 of 2"]);
+  await expect(notice.says).toHaveCount(2);
+  const urls: (string | null)[] = [];
+  for (const n of [1, 2]) {
+    await expect(open(n)).toHaveAttribute("href", stuck.url);
+    urls.push(await open(n).getAttribute("href"));
+    await expect(down(n)).toBeVisible();
+  }
+  expect(urls[0], "each opens its own listing").not.toBe(urls[1]);
+  await expectAccessible(page, { within: panel.drawer, label: `Card panel, two listings ${stuck.platform} would not take down` });
+
+  await down(2).click();
+  await expect(notice.done).toBeVisible();
+  await expect(notice.done).toBeFocused();
+  await expect(down(2)).toHaveCount(0);
+  await expect(open(2)).toHaveCount(0);
+  await expect(numbers).toHaveText(["Listing 1 of 2"]);
+  await expect(notice.says).toHaveCount(1);
+  await expect(down(1)).toBeVisible();
+
+  await page.goBack();
+  await expect(panel.drawer).toBeHidden();
+  await expectDashboardLoaded(page);
+  await expect(item).toHaveText([new RegExp(`^${escapeRe(sentence)}\\s*${escapeRe(OPEN_CARD)}$`)]);
+}
+
+/**
+ * A stuck listing whose card is no longer in NeonBinder: there is no panel to open, so its item on the
+ * dashboard holds everything itself: that it is still up, the marketplace's reason, what to do, "Open on ..."
+ * and the button. Pressed, the item becomes the done line; a fresh dashboard has nothing of it.
+ *
+ * `beforePress` runs with the item read, before the press (the seller taking it down on the marketplace).
+ *
+ * Contract: ENTRY signed in, one listing of a card that is gone is stuck, no sync is running. EXIT the
+ * dashboard is on screen, loaded fresh, and the listing is marked fixed.
+ */
+export async function fixGoneListing(
+  page: Page,
+  { platform, reason, url }: Pick<StuckListingFacts, "platform" | "reason" | "url">,
+  { beforePress }: { beforePress: () => Promise<void> },
+): Promise<void> {
+  const { instruction, button } = words({ platform, title: "", reason, url, cardId: "" });
+  const region = page.getByRole("region", { name: "Needs a Look", exact: true });
+  const item = region.getByRole("listitem").filter({ hasText: `Still up on ${platform}: a card that's no longer in NeonBinder.` });
+  const open = item.getByRole("link", { name: `Open on ${platform} (opens in a new tab)`, exact: true });
+  const fixed = item.getByRole("button", { name: button, exact: true });
+
+  await page.goto("/dashboard");
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+  await expect(item).toHaveCount(1);
+  await expect(item.getByText(`${platform} said: ${reason}`, { exact: true })).toBeVisible();
+  await expect(item.getByText(instruction, { exact: true })).toBeVisible();
+  // The listing is the only way out: no card is left to open.
+  await expect(item.getByRole("link")).toHaveCount(1);
+  await expect(open).toHaveAttribute("href", url);
+  await expect(open).toHaveAttribute("target", "_blank");
+  await expect(fixed).toBeVisible();
+  await expectAccessible(page, { within: region, label: `Dashboard, a listing still up on ${platform} for a card that's gone` });
+  await beforePress();
+
+  await fixed.click();
+  // No "next Sync double-checks your copies": there are none.
+  const done = region.getByRole("paragraph").filter({ hasText: new RegExp(`^${escapeRe(`Got it. NeonBinder has it down on ${platform}.`)}$`) });
+  await expect(done).toBeVisible();
+  await expect(done).toBeFocused();
+  await expect(item).toHaveCount(0);
+  await expect(region.getByRole("button", { name: button, exact: true })).toHaveCount(0);
+  await expectAccessible(page, { within: region, label: `Dashboard, a gone card's listing marked fixed on ${platform}` });
+
+  await page.goto("/dashboard");
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+  await expect(item).toHaveCount(0);
+  await expect(done).toHaveCount(0);
+}
+
+/**
+ * "Too many" put right on NB's side: with the card's panel open on the notice, `raise` gives the card the copies
+ * the marketplace already offers. The notice goes by itself, with no button pressed, no done line and no Sync,
+ * and Back finds the dashboard, never reloaded, without the item.
+ *
+ * Contract: ENTRY signed in, the listing is stuck as `over`, no sync is running. EXIT the panel is closed and
+ * the dashboard is on screen with nothing about the listing.
+ */
+export async function expectClearsByItself(
+  page: Page,
+  panel: CardPanel,
+  stuck: StuckListingFacts,
+  raise: () => Promise<void>,
+): Promise<void> {
+  await page.goto("/dashboard");
+  await expectDashboardLoaded(page, { gate: LAUNCH_GATE });
+  const { item, open } = stuckOnDashboard(page, stuck);
+  await expect(item).toHaveCount(1);
+  await open.click();
+  await expect(panel.drawer).toBeVisible();
+  const notice = stuckInPanel(panel.drawer, stuck);
+  await expect(notice.says).toBeVisible();
+  await expect(notice.instruction).toBeVisible();
+  await expect(notice.fixed).toBeVisible();
+
+  await raise();
+  await expect(notice.says).toHaveCount(0);
+  await expect(notice.fixed).toHaveCount(0);
+  await expect(notice.open).toHaveCount(0);
+  await expect(notice.done).toHaveCount(0);
+  await expect(panel.yourCopies).toBeVisible();
+
+  await page.goBack();
+  await expect(panel.drawer).toBeHidden();
+  await expectDashboardLoaded(page);
+  await expect(item).toHaveCount(0);
 }
