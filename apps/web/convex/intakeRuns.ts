@@ -1699,8 +1699,8 @@ function intakeSavedLine(
  * defaults, overridden by `details`.
  *
  * NEO-1073 — `pairIds` is every scan the tile showed (`pairId` alone when left
- * out), saved in this one write or not at all: a scan saved, set aside or
- * picked anew since refuses the lot. `pairId` is the lead: its row holds the
+ * out), saved in this one write or not at all: a scan saved, set aside,
+ * picked anew or split off ("Different Cards") since refuses the lot. `pairId` is the lead: its row holds the
  * line, the whole count and the photos. The others are saved at 0 with no line
  * of their own, and their scans go nowhere (one photo set, with a quantity).
  *
@@ -1775,6 +1775,9 @@ export const saveIntakeMatch = mutation({
       return { copyId, alreadySaved: true };
     }
     if (saved.length > 0) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+    // NEO-1073: no tile holds two scans marked "Different Cards", so a save
+    // sending two is a screen from before the split. It would merge them.
+    if (tile.members.filter((m) => m.repeatIsSecondCopy).length > 1) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
     if (tile.members.some((m) => m.setAside)) {
       if (several) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
       throw new Error("That card was set aside. Bring it back to save it.");

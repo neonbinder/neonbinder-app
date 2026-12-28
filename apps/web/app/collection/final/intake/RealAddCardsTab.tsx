@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  Fragment,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -109,6 +110,7 @@ import {
   photoStates,
   type PhotoChanges,
   type PhotoStates,
+  drawnTiles,
   proposedCount,
   readOf,
   rowReason,
@@ -129,6 +131,7 @@ import {
   type WideMatchRow,
   zipOverLimitLine,
   type CardSummary,
+  type HeldScans,
   type Lanes,
 } from "./realLanes";
 import { BandBadge, HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
@@ -2125,10 +2128,52 @@ function RunWorkspace({
   const wide = !!run.scope && !run.variantId;
   const images = useQuery(api.placeholderPipeline.listPlaceholderImages, { jobId: run.jobId });
   const pairs = useQuery(api.placeholderPipeline.listPlaceholderPairs, { jobId: run.jobId });
-  const lanes = useMemo(
-    () => (images && pairs && matches ? laneOf(images, pairs, matches, wide) : EMPTY_LANES),
-    [images, pairs, matches, wide],
+  const [selected, setSelected] = useState<Id<"placeholderPairs"> | null>(null);
+  const [openId, setOpenId] = useState<Id<"placeholderPairs"> | null>(null);
+  /**
+   * NEO-1073 — counts typed but not saved yet, by a tile's lead, each with the
+   * scans the tile had: it takes no more while the number stands. `total` is
+   * absent while the number is still being typed.
+   */
+  const [counted, setCounted] = useState<Record<string, CountedTile>>({});
+  /** NEO-1073: the open drawer moved to another scan of its tile. */
+  const drawerMoved = useRef(false);
+  /** NEO-1073: the leads of the tiles as last drawn, so each stays where it is. */
+  const [drawn, setDrawn] = useState<readonly Id<"placeholderPairs">[]>([]);
+  const oneChecklist = !!run.variantId;
+  const tiled = useMemo(
+    () =>
+      matches &&
+      drawnTiles(matches, {
+        held: counted,
+        prefer: [openId, selected, ...Object.keys(counted)],
+        drawn,
+        oneChecklist,
+      }),
+    [matches, counted, openId, selected, drawn, oneChecklist],
   );
+  if (tiled) {
+    const leads = tiled.flatMap((r) => (r.tile ? [r.pairId] : []));
+    if (leads.join() !== drawn.join()) setDrawn(leads);
+    // A typed count whose tile changed card keeps the scans it has now.
+    const moved = tiled.find((r) => r.tile && counted[r.pairId]?.total !== undefined && counted[r.pairId].cardId !== r.cardId);
+    if (moved?.tile) {
+      const next = { total: counted[moved.pairId].total, cardId: moved.cardId, pairIds: moved.tile.pairIds };
+      setCounted((now) => ({ ...now, [moved.pairId]: next }));
+    }
+  }
+  const lanes = useMemo(
+    () => (images && pairs && tiled ? laneOf(images, pairs, tiled, wide) : EMPTY_LANES),
+    [images, pairs, tiled, wide],
+  );
+  const rowById = useMemo(() => new Map((matches ?? []).map((m) => [m.pairId, m])), [matches]);
+  /** NEO-1073: the scans a tile shows, the server's earliest first. */
+  const scansOf = (row: IntakeMatchRow): IntakeMatchRow[] =>
+    row.tile ? row.tile.pairIds.flatMap((id) => (id === row.pairId ? row : (rowById.get(id) ?? []))) : [row];
+  /** NEO-1073: the scan whose band and reason a tile shows. */
+  const bandRowOf = (row: IntakeMatchRow) => scansOf(row).find((scan) => scan.pairId === row.tile?.bandPairId) ?? row;
+  /** NEO-1073: a tile's scans for a write that acts on them all; absent for one scan. */
+  const tileIds = (row: IntakeMatchRow) => (row.tile && row.tile.pairIds.length > 1 ? { pairIds: [...row.tile.pairIds] } : {});
   const byIndex = useMemo(() => new Map((images ?? []).map((i) => [i.entryIndex, i])), [images]);
   const labels = useMemo(() => photoLabels(images ?? []), [images]);
   const returning = useRef<ReturningPhoto | null>(null);
@@ -2141,7 +2186,7 @@ function RunWorkspace({
   const save = useMutation(api.intakeRuns.saveIntakeMatch);
   const setMatchPrice = useMutation(api.intakeRuns.setIntakeMatchPrice);
   const pick = useMutation(api.intakeRuns.pickIntakeCard);
-  const answerRepeat = useMutation(api.intakeRuns.answerIntakeRepeat);
+  const splitTile = useMutation(api.intakeRuns.splitIntakeTile);
   const aside = useMutation(api.intakeRuns.setIntakeMatchAside);
   const photoAside = useMutation(api.intakeRuns.setIntakePhotoAside);
   const swap = useMutation(api.placeholderPairing.swapPairSides);
@@ -2181,8 +2226,6 @@ function RunWorkspace({
   // NEO-370: after Done, a run into a box that syncs links to Sync status.
   const syncsHere = useListingGate(run.homeId, null)?.applies === true;
 
-  const [selected, setSelected] = useState<Id<"placeholderPairs"> | null>(null);
-  const [openId, setOpenId] = useState<Id<"placeholderPairs"> | null>(null);
   /**
    * NEO-481 — the photos open in the viewer (a dialog: in-view state, never
    * the URL). `viewer` puts focus back on the photo that opened it.
@@ -2253,10 +2296,13 @@ function RunWorkspace({
           ? [run.variantId]
           : null,
   );
-  const prefillOf = (row: IntakeMatchRow) => {
+  /** The run's price for a row: its Min price, else the checklist's common price. */
+  const runPriceOf = (row: IntakeMatchRow) => {
     const checklist = checklistOf(row);
     return pricePrefill(run.defaults?.minPriceCents, checklist ? commonPrices?.[checklist] : undefined);
   };
+  /** NEO-1073: a save that raises a line starts at that line's price, else the run's. */
+  const prefillOf = (row: IntakeMatchRow) => row.tile?.linePriceCents ?? runPriceOf(row);
   /**
    * NEO-481 — a price a tile just kept (`keepPrice`) that the row has not come
    * back with yet, so a price typed and then Save clicked is in that save
@@ -2266,11 +2312,19 @@ function RunWorkspace({
    */
   const kept = useRef(new Map<string, number | null>());
   const keptKey = (row: IntakeMatchRow) => `${row.pairId}:${row.cardId ?? ""}`;
-  /** The card's own price as this screen has it: the one just kept, else the row's. */
-  const ownPriceOf = (row: IntakeMatchRow) => {
+  /** One scan's own price as this screen has it: the one just kept, else the row's. */
+  const scanPriceOf = (row: IntakeMatchRow) => {
     const key = keptKey(row);
     return kept.current.has(key) ? (kept.current.get(key) ?? undefined) : row.minPriceCents;
   };
+  /** The card's own price: NEO-1073, its tile's first scan that has one. */
+  const ownPriceOf = (row: IntakeMatchRow) =>
+    scansOf(row)
+      .map(scanPriceOf)
+      .find((price) => price !== undefined);
+  /** What a tile's price field shows: its own price, else the default. */
+  const shownPriceOf = (row: IntakeMatchRow) =>
+    scansOf(row).find((scan) => scan.minPriceCents !== undefined)?.minPriceCents ?? prefillOf(row);
   /**
    * NEO-844, NEO-975 — a save into a box with no price of the card's own needs
    * the common price of the card's checklist. For the run's own set the note
@@ -2285,8 +2339,21 @@ function RunWorkspace({
       if (focusFell()) focusTile(ask.pairId, true);
     });
   };
-  /** Counts typed but not saved yet, per pair. */
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  /** NEO-1073: presses of "Different Cards" by lead; a press drops the count being typed there. */
+  const [drops, setDrops] = useState<Record<string, number>>({});
+  const countedTile = (row: IntakeMatchRow, now: CountedTile | undefined): CountedTile => ({
+    total: now?.total,
+    cardId: row.cardId,
+    pairIds: now && now.cardId === row.cardId ? now.pairIds : (row.tile?.pairIds ?? [row.pairId]),
+  });
+  /** The count typed on a tile goes, and with it the hold on its scans. */
+  const forgetCount = (pairId: Id<"placeholderPairs">) =>
+    setCounted((now) => {
+      if (!(pairId in now)) return now;
+      const rest = { ...now };
+      delete rest[pairId];
+      return rest;
+    });
   const saving = useRef(new Set<string>());
 
   const fail = (e: unknown) => notify(writeErrorMessage(e));
@@ -2308,7 +2375,7 @@ function RunWorkspace({
   };
   const photoLiveLine = usePhotoNews(matches);
   const splitNews = useSplitNews(matches);
-  const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending && !(row.repeatOfPairId && !row.repeatIsSecondCopy);
+  const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending;
 
   /**
    * NEO-925 — the smart binders each open card fits ("Fits: <binder>"), read
@@ -2344,7 +2411,8 @@ function RunWorkspace({
     if (saving.current.has(row.pairId)) return true;
     // A card with a serial number is one of a kind: one copy, whatever the count said.
     const typedSerial = serials.typed(row.pairId);
-    const quantity = (typedSerial ?? row.serialNumber) ? 1 : (total ?? counts[row.pairId] ?? proposedCount(row)) - row.haveHere;
+    const numbered = typedSerial ?? row.serialNumber;
+    const quantity = numbered ? 1 : (total ?? counted[row.pairId]?.total ?? proposedCount(row)) - row.haveHere;
     if (quantity < 1) {
       notify("The count must go up by at least one to save.");
       return true;
@@ -2354,7 +2422,9 @@ function RunWorkspace({
     // NEO-481: a price typed on the tile wins at the save (the server's own
     // order: this, then the row's kept price, then the run's Min price). It is
     // the card's own price only, and enough to get it into a box (NEO-975).
-    const args: Parameters<typeof save>[0] = { runId: run._id, pairId: row.pairId, quantity };
+    // NEO-1073: exactly the scans the tile shows. A numbered card is one of a
+    // kind, so it goes alone and the rest stay in the lane.
+    const args: Parameters<typeof save>[0] = { runId: run._id, pairId: row.pairId, ...(numbered ? {} : tileIds(row)), quantity };
     if (typedSerial !== undefined) args.serialNumber = typedSerial;
     const own = priced ? ownPriceOf(row) : undefined;
     // NEO-974: a Fits tap sends it too, for the copies left to the run's home;
@@ -2398,18 +2468,28 @@ function RunWorkspace({
     fileIn: (row, binder) => saveRow(row, undefined, binder),
     fitsOf: (row) => fits.fitsOf(row.cardId),
     fitsPending: (row) => fits.pendingOf(row.cardId),
-    setCount: (row, total) => setCounts((c) => ({ ...c, [row.pairId]: total })),
-    count: (row) => counts[row.pairId] ?? proposedCount(row),
-    pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, cardId }).catch(fail),
-    repeat: (row, secondCopy) => void answerRepeat({ runId: run._id, pairId: row.pairId, secondCopy }).catch(fail),
-    aside: (row, setAside) => void aside({ runId: run._id, pairId: row.pairId, setAside }).catch(fail),
+    setCount: (row, total) => setCounted((c) => ({ ...c, [row.pairId]: { ...countedTile(row, c[row.pairId]), total } })),
+    typedCount: (row) => counted[row.pairId]?.total,
+    holdScans: (row) => setCounted((c) => ({ ...c, [row.pairId]: countedTile(row, c[row.pairId]) })),
+    releaseScans: (row) => {
+      if (counted[row.pairId]?.total === undefined) forgetCount(row.pairId);
+    },
+    drops: (row) => drops[row.pairId] ?? 0,
+    split: (row) => {
+      // The number typed was for the tile as it stood: nothing saves it.
+      forgetCount(row.pairId);
+      setDrops((d) => ({ ...d, [row.pairId]: (d[row.pairId] ?? 0) + 1 }));
+      void splitTile({ runId: run._id, pairId: row.pairId, ...tileIds(row) }).catch(fail);
+    },
+    pick: (row, cardId) => void pick({ runId: run._id, pairId: row.pairId, ...tileIds(row), cardId }).catch(fail),
+    aside: (row, setAside) => void aside({ runId: run._id, pairId: row.pairId, ...tileIds(row), setAside }).catch(fail),
     swap: (row) => void swap({ jobId: run.jobId, frontIndex: row.frontIndex, backIndex: row.backIndex }).catch(fail),
     unpair: (row) => void unpair({ jobId: run.jobId, frontIndex: row.frontIndex, backIndex: row.backIndex }).catch(fail),
     nextVariation: (row) => {
       const ring = [...new Set([row.card?._id, ...row.variations.map((v) => v._id)].filter(Boolean))] as Id<"cardChecklist">[];
       if (ring.length < 2 || !row.cardId) return;
       const at = ring.indexOf(row.cardId);
-      void pick({ runId: run._id, pairId: row.pairId, cardId: ring[(at + 1) % ring.length] }).catch(fail);
+      void pick({ runId: run._id, pairId: row.pairId, ...tileIds(row), cardId: ring[(at + 1) % ring.length] }).catch(fail);
     },
   };
   const readFor = (row: IntakeMatchRow) => readOf(byIndex, row.frontIndex, row.backIndex);
@@ -2430,15 +2510,21 @@ function RunWorkspace({
       return null;
     }
     if (typed.own !== ownPriceOf(row)) {
-      const key = keptKey(row);
       const next = typed.own ?? null;
-      kept.current.set(key, next);
-      // Once the write lands the row has it (or the server's own reading of it).
-      void setMatchPrice({ runId: run._id, pairId: row.pairId, priceCents: next })
-        .then(() => {
-          if (kept.current.get(key) === next) kept.current.delete(key);
-        })
-        .catch(fail);
+      // NEO-1073: a price goes on the tile's first scan; back to the default
+      // clears every scan that has one of its own.
+      const scans = scansOf(row);
+      const targets = next === null ? scans.filter((scan) => scanPriceOf(scan) !== undefined) : scans.slice(0, 1);
+      for (const scan of targets) {
+        const key = keptKey(scan);
+        kept.current.set(key, next);
+        // Once the write lands the row has it (or the server's own reading of it).
+        void setMatchPrice({ runId: run._id, pairId: scan.pairId, priceCents: next })
+          .then(() => {
+            if (kept.current.get(key) === next) kept.current.delete(key);
+          })
+          .catch(fail);
+      }
     }
     return typed;
   };
@@ -2451,7 +2537,9 @@ function RunWorkspace({
     if (!keepPrice(row, text)) return false;
     return actions.save(row);
   };
-  const price: TilePrice | undefined = priced ? { prefill: prefillOf, keep: keepPrice, enter: savePriced } : undefined;
+  const price: TilePrice | undefined = priced
+    ? { run: runPriceOf, shown: shownPriceOf, keep: keepPrice, enter: savePriced }
+    : undefined;
 
   const review = lanes.review;
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
@@ -2495,22 +2583,24 @@ function RunWorkspace({
   const groups = new Map<string, IntakeMatchRow[]>();
   if (wide) {
     for (const r of review) {
-      if (!r.groupKey || r.byUser || bandOfRow(r) !== "check") continue;
-      const group = groups.get(r.groupKey);
+      const shown = bandRowOf(r);
+      if (!shown.groupKey || shown.byUser || bandOfRow(shown) !== "check") continue;
+      const group = groups.get(shown.groupKey);
       if (group) group.push(r);
-      else groups.set(r.groupKey, [r]);
+      else groups.set(shown.groupKey, [r]);
     }
   }
   const [answering, setAnswering] = useState<readonly string[]>([]);
   const groupQuestion = (row: IntakeMatchRow) => {
-    const key = row.groupKey;
+    const shown = bandRowOf(row);
+    const key = shown.groupKey;
     const group = key ? groups.get(key) : undefined;
     if (!key || !group || group.length < 2 || group[0].pairId !== row.pairId || answering.includes(key)) return null;
     return (
       <GroupQuestion
         key={key}
         runId={run._id}
-        row={{ ...row, groupKey: key }}
+        row={{ ...shown, groupKey: key }}
         label={nameOf(row)}
         more={group.length - 1}
         onStart={() => {
@@ -2583,6 +2673,43 @@ function RunWorkspace({
     focusTile(pairId, true);
     return true;
   };
+  /** NEO-1073: "Different Cards" pressed; the Count of the card left here takes focus. */
+  const splitFrom = (row: IntakeMatchRow, inDrawer: boolean) => {
+    actions.split(row);
+    setSelected(row.pairId);
+    requestAnimationFrame(() => {
+      const scope = document.querySelector(
+        inDrawer ? `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]` : `[${TILE_ATTR}="${row.pairId}"]`,
+      );
+      const count = scope?.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+      count?.focus();
+      count?.select();
+    });
+  };
+  /**
+   * NEO-1073: one scan of an open tile is being unpaired. When it is the one the
+   * tile sits on, the drawer and the typed count move to the next scan.
+   */
+  const takeOut = (row: IntakeMatchRow, scan: IntakeMatchRow) => {
+    const next = scan.pairId === row.pairId ? row.tile?.pairIds.find((id) => id !== scan.pairId) : undefined;
+    if (next) {
+      drawerMoved.current = true;
+      setOpenId(next);
+      setSelected(next);
+      setCounted((now) => {
+        const { [row.pairId]: was, ...rest } = now;
+        return was ? { ...rest, [next]: was } : now;
+      });
+    }
+    actions.unpair(scan);
+  };
+  const closeDrawer = () => {
+    const on = openId;
+    setOpenId(null);
+    // The photo or button that opened it left with the unpaired scan.
+    if (drawerMoved.current) requestAnimationFrame(() => focusFell() && focusTile(on, true));
+    drawerMoved.current = false;
+  };
   /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
   const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
   /**
@@ -2639,6 +2766,8 @@ function RunWorkspace({
     };
     if (openId) {
       if (!open || !dialog) return;
+      // NEO-1073: swap and unpair act on one scan, so a tile of several picks it in the drawer.
+      if ((e.key === "s" || e.key === "u") && (open.tile?.pairIds.length ?? 1) > 1) return;
       if (e.key === "s") run1(() => actions.swap(open));
       else if (e.key === "e") run1(() => openFront(open));
       else if (e.key === "p" && priced) {
@@ -2674,6 +2803,7 @@ function RunWorkspace({
       if (field) run1(() => field.focus());
     }
     else if (key === "v") run1(() => actions.nextVariation(row));
+    else if ((key === "s" || key === "u") && (row.tile?.pairIds.length ?? 1) > 1) run1(() => setOpenId(row.pairId));
     else if (key === "s") run1(() => actions.swap(row));
     else if (key === "u") run1(() => { landOnFirst(row.pairId); actions.unpair(row); });
     else if (key === "d") run1(() => { landOnFirst(row.pairId); actions.aside(row, true); });
@@ -2944,13 +3074,16 @@ function RunWorkspace({
             >
               <ReviewTile
                 row={row}
+                scans={scansOf(row)}
+                bandRow={bandRowOf(row)}
+                bandRead={readFor(bandRowOf(row))}
                 jobId={run.jobId}
-                images={[byIndex.get(row.frontIndex), byIndex.get(row.backIndex)]}
-                onOpenPhoto={(side, opener) =>
+                byIndex={byIndex}
+                onOpenPhoto={(scan, side, opener) =>
                   openPhoto(
-                    pairTarget(row, nameOf(row), side),
+                    pairTarget(scan, nameOf(row), side),
                     opener,
-                    side === "back" ? row.backIndex : row.frontIndex,
+                    side === "back" ? scan.backIndex : scan.frontIndex,
                     row.frontIndex,
                   )
                 }
@@ -2961,6 +3094,7 @@ function RunWorkspace({
                 canSave={canSave(row)}
                 onOpen={() => setOpenId(row.pairId)}
                 onSaved={() => landOnFirst(row.pairId)}
+                onSplit={row.tile?.canSplit ? () => splitFrom(row, false) : undefined}
                 onAnswered={(movesOn) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, false))}
                 onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
@@ -3043,25 +3177,29 @@ function RunWorkspace({
       </div>
 
       {open && (
-        <Overlay labelledBy={DRAWER_TITLE_ID} onClose={() => setOpenId(null)}>
+        <Overlay labelledBy={DRAWER_TITLE_ID} onClose={closeDrawer}>
           <Drawer
             row={open}
             run={run}
-            images={[byIndex.get(open.frontIndex), byIndex.get(open.backIndex)]}
-            onOpenPhoto={(side, opener) =>
+            scans={scansOf(open)}
+            bandRow={bandRowOf(open)}
+            byIndex={byIndex}
+            onOpenPhoto={(scan, side, opener) =>
               openPhoto(
-                pairTarget(open, cardLabel(open.card), side),
+                pairTarget(scan, cardLabel(open.card), side),
                 opener,
-                side === "back" ? open.backIndex : open.frontIndex,
+                side === "back" ? scan.backIndex : scan.frontIndex,
                 open.frontIndex,
               )
             }
+            onSplit={open.tile?.canSplit ? () => splitFrom(open, true) : undefined}
+            onTakeOut={(scan) => takeOut(open, scan)}
             price={price}
             ask={priceAsk && priceAsk.pairId === open.pairId ? priceAskNode : null}
-            read={readFor(open)}
+            read={readFor(bandRowOf(open))}
             actions={actions}
             canSave={canSave(open)}
-            onClose={() => setOpenId(null)}
+            onClose={closeDrawer}
             onMoveOn={(act) => closeAndMoveOn(open, act)}
             wide={wide}
             name={names?.get(open.pairId)}
@@ -3414,9 +3552,17 @@ interface RowActions {
   /** NEO-925 — the card's Fits answer is on its way (the tile says it is checking). */
   fitsPending: (row: IntakeMatchRow) => boolean;
   setCount: (row: IntakeMatchRow, total: number) => void;
-  count: (row: IntakeMatchRow) => number;
+  /** NEO-1073 — the count typed and not yet saved, if any. */
+  typedCount: (row: IntakeMatchRow) => number | undefined;
+  /** NEO-1073 — a count is being typed: the tile takes no more scans. */
+  holdScans: (row: IntakeMatchRow) => void;
+  /** NEO-1073 — the typing was dropped. */
+  releaseScans: (row: IntakeMatchRow) => void;
+  /** NEO-1073 — times "Different Cards" was pressed on this tile. */
+  drops: (row: IntakeMatchRow) => number;
+  /** NEO-1073 — "Different Cards": each scan of the tile is its own card. */
+  split: (row: IntakeMatchRow) => void;
   pick: (row: IntakeMatchRow, cardId: Id<"cardChecklist"> | null) => void;
-  repeat: (row: IntakeMatchRow, secondCopy: boolean) => void;
   aside: (row: IntakeMatchRow, setAside: boolean) => void;
   swap: (row: IntakeMatchRow) => void;
   unpair: (row: IntakeMatchRow) => void;
@@ -3541,10 +3687,15 @@ function BulkPriceAsk({
   );
 }
 
+/** NEO-1073 — a tile with a count typed on it: the scans it had, and the number once typed. */
+type CountedTile = HeldScans & { total?: number };
+
 /** NEO-481 — a box run's per-card price, handed to its tiles and drawer (absent for a binder). */
 interface TilePrice {
-  /** What a row's field starts at: the run's Min price, else its checklist's common price. */
-  prefill: (row: IntakeMatchRow) => number | null;
+  /** The run's Min price, else the row's checklist's common price: what the quick prices go by. */
+  run: (row: IntakeMatchRow) => number | null;
+  /** What the field shows: the tile's own price, else the line it would raise, else the run's. */
+  shown: (row: IntakeMatchRow) => number | null;
   /** Focus left the field with a change: keep it on the row. */
   keep: (row: IntakeMatchRow, text: string) => void;
   /** Enter: keep it and save the card. True when it saved. */
@@ -4181,8 +4332,11 @@ function readLine(read: PairRead): string {
  */
 function ReviewTile({
   row,
+  scans,
+  bandRow,
+  bandRead,
   jobId,
-  images,
+  byIndex,
   onOpenPhoto,
   price,
   read,
@@ -4191,6 +4345,7 @@ function ReviewTile({
   canSave,
   onOpen,
   onSaved,
+  onSplit,
   onAnswered,
   onCheckGone,
   runId,
@@ -4200,10 +4355,14 @@ function ReviewTile({
   group,
 }: {
   row: IntakeMatchRow;
+  /** NEO-1073 — every scan of the card here. */
+  scans: IntakeMatchRow[];
+  /** NEO-1073 — the scan whose band and reason show (the least sure), and what was read off it. */
+  bandRow: IntakeMatchRow;
+  bandRead: PairRead;
   jobId: string;
-  /** The pair's two photos, front first (NEO-481: their edit state). */
-  images: [IntakeImage | undefined, IntakeImage | undefined];
-  onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
+  byIndex: Map<number, IntakeImage>;
+  onOpenPhoto: (scan: IntakeMatchRow, side: "front" | "back", opener: HTMLElement) => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
   read: PairRead;
@@ -4212,6 +4371,8 @@ function ReviewTile({
   canSave: boolean;
   onOpen: () => void;
   onSaved: () => void;
+  /** NEO-1073: present only while saving this tile would put scans together. */
+  onSplit: (() => void) | undefined;
   onAnswered: (movesOn: boolean) => void;
   /** NEO-939: a focused Try again or Look in all went. */
   onCheckGone: () => void;
@@ -4225,33 +4386,41 @@ function ReviewTile({
   group: ReactNode;
 }) {
   const label = name ?? tileLabel(row, read);
-  const band = bandOfRow(row);
-  const why = rowReason(row, read, wide);
+  const band = bandOfRow(bandRow);
+  const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
   const titleId = useId();
   return (
-    <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
+    <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(bandRow, selected)}`}>
       <div className="flex flex-wrap gap-2">
-        {/* Two sideways cards can be wider than the lane; the back then goes under the front. */}
-        <div className="flex max-w-full shrink-0 flex-wrap gap-1">
-          <ScanThumb
-            jobId={jobId}
-            entryIndex={row.frontIndex}
-            image={images[0]}
-            name={`Open front of ${label}`}
-            alt={`Front of ${label}`}
-            className="h-24 w-auto rounded md:h-[7.5rem]"
-            onOpen={(opener) => onOpenPhoto("front", opener)}
-          />
-          <ScanThumb
-            jobId={jobId}
-            entryIndex={row.backIndex}
-            image={images[1]}
-            name={`Open back of ${label}`}
-            alt={`Back of ${label}`}
-            className="h-24 w-auto rounded md:h-[7.5rem]"
-            onOpen={(opener) => onOpenPhoto("back", opener)}
-          />
+        {/* NEO-1073: every scan of the card, its front and back kept together. */}
+        <div className="flex max-w-full shrink-0 flex-wrap gap-2">
+          {scans.map((scan, n) => {
+            const of = scanName(n, scans.length);
+            return (
+              // Two sideways cards can be wider than the lane; the back then goes under the front.
+              <div key={scan.pairId} className="flex max-w-full flex-wrap gap-1">
+                <ScanThumb
+                  jobId={jobId}
+                  entryIndex={scan.frontIndex}
+                  image={byIndex.get(scan.frontIndex)}
+                  name={`Open front of ${label}${of}`}
+                  alt={`Front of ${label}${of}`}
+                  className="h-24 w-auto rounded md:h-[7.5rem]"
+                  onOpen={(opener) => onOpenPhoto(scan, "front", opener)}
+                />
+                <ScanThumb
+                  jobId={jobId}
+                  entryIndex={scan.backIndex}
+                  image={byIndex.get(scan.backIndex)}
+                  name={`Open back of ${label}${of}`}
+                  alt={`Back of ${label}${of}`}
+                  className="h-24 w-auto rounded md:h-[7.5rem]"
+                  onOpen={(opener) => onOpenPhoto(scan, "back", opener)}
+                />
+              </div>
+            );
+          })}
         </div>
         {/* Under the scans when the lane is too narrow for both (tablets and small laptops). */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
@@ -4259,12 +4428,16 @@ function ReviewTile({
             {cardLabel(row.card)}
           </p>
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
-          <RowBand row={row} wide={wide} />
-          <p className="m-0 text-xs text-ink-3">{readLine(read)}</p>
-          {!row.byUser && band !== "matched" && why && <p className="m-0 text-xs text-ink-3">{why}</p>}
+          <RowBand row={bandRow} wide={wide} />
+          <p className="m-0 text-xs text-ink-3">{readLine(bandRead)}</p>
+          {!bandRow.byUser && band !== "matched" && why && <p className="m-0 text-xs text-ink-3">{why}</p>}
           <div className="text-xs empty:hidden">
-            <EditLine jobId={jobId} image={images[0]} label={`the front of ${label}`} />
-            <EditLine jobId={jobId} image={images[1]} label={`the back of ${label}`} />
+            {scans.map((scan, n) => (
+              <Fragment key={scan.pairId}>
+                <EditLine jobId={jobId} image={byIndex.get(scan.frontIndex)} label={`the front of ${label}${scanName(n, scans.length)}`} />
+                <EditLine jobId={jobId} image={byIndex.get(scan.backIndex)} label={`the back of ${label}${scanName(n, scans.length)}`} />
+              </Fragment>
+            ))}
           </div>
           {!canSave && (
             <p id={reasonId} className="sr-only">
@@ -4274,10 +4447,11 @@ function ReviewTile({
         </div>
       </div>
       {group && <div className="mt-2">{group}</div>}
-      <Prompts row={row} wide={wide} actions={actions} onAnswered={onAnswered} />
-      {wide && !row.byUser && band === "check" && (
+      <Prompts row={row} shown={bandRow} wide={wide} actions={actions} onAnswered={() => onAnswered(false)} />
+      {wide && !bandRow.byUser && band === "check" && (
         <div className="mt-2 empty:hidden">
-          <CheckActions runId={runId} row={row} label={label} onQueued={() => onAnswered(true)} onGone={onCheckGone} />
+          {/* NEO-1073: a later scan checked again leaves; the card stays here. */}
+          <CheckActions runId={runId} row={bandRow} label={label} onQueued={() => onAnswered(bandRow.pairId === row.pairId)} onGone={onCheckGone} />
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -4307,6 +4481,7 @@ function ReviewTile({
           onEnter={onSaved}
           describedBy={row.cardPending ? `${titleId} ${reasonId}` : titleId}
         />
+        {onSplit && <SplitButton size="1" describedBy={titleId} onSplit={onSplit} />}
       </div>
       {/* Under Save, so the top card's Save stays put when the answer lands. */}
       <FitsRow
@@ -4326,9 +4501,9 @@ function ReviewTile({
           <PriceInput
             owner={row.pairId}
             cardLabel={label}
-            cents={row.minPriceCents ?? price.prefill(row)}
+            cents={price.shown(row)}
             disabled={!row.cardId}
-            shortcuts={{ runCents: price.prefill(row) }}
+            shortcuts={{ runCents: price.run(row) }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onSaved();
@@ -4446,42 +4621,67 @@ function FitsButton({
   );
 }
 
+/** NEO-1073 — which of a tile's scans a control shows (", scan 2 of 3"); nothing for a tile of one. */
+function scanName(index: number, of: number): string {
+  return of > 1 ? `, scan ${index + 1} of ${of}` : "";
+}
+
+/**
+ * NEO-1073 — keeps the scans of a tile apart. A press must not take focus from
+ * the count being typed, and nothing saves that number.
+ */
+function SplitButton({
+  size,
+  describedBy,
+  onSplit,
+}: {
+  size?: "1";
+  /** The id of the card's title, so the button is heard with its card. */
+  describedBy: string;
+  onSplit: () => void;
+}) {
+  return (
+    <NeonButton
+      size={size}
+      variant="secondary"
+      outline
+      className={size ? "max-sm:min-h-11" : "max-sm:min-h-11 sm:min-h-8"}
+      aria-describedby={describedBy}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onSplit}
+    >
+      Different Cards
+    </NeonButton>
+  );
+}
+
 /** The questions only the collector can answer, with one-click answers. */
 function Prompts({
   row,
+  shown,
   wide,
   actions,
   onAnswered,
 }: {
   row: IntakeMatchRow;
+  /** NEO-1073 — the tile's least sure scan: its candidates and variations are the ones asked about. */
+  shown: IntakeMatchRow;
   wide: boolean;
   actions: RowActions;
-  /** The answer's button is gone; where focus goes. True when the card leaves the lane. */
-  onAnswered: (movesOn: boolean) => void;
+  /** The answer's button is gone; where focus goes. */
+  onAnswered: () => void;
 }) {
-  const answer = (act: () => void, movesOn = false) => {
+  const answer = (act: () => void) => {
     act();
-    onAnswered(movesOn);
+    onAnswered();
   };
   const parts: ReactNode[] = [];
-  if (row.repeatOfPairId && !row.repeatIsSecondCopy) {
-    parts.push(
-      <Prompt key="repeat" text="This card is already in this run. Is it a second copy, or the same card scanned twice?">
-        <NeonButton size="1" variant="secondary" onClick={() => answer(() => actions.repeat(row, true))}>
-          Second copy
-        </NeonButton>
-        <NeonButton size="1" variant="negative" outline onClick={() => answer(() => actions.repeat(row, false), true)}>
-          Same card, set it aside
-        </NeonButton>
-      </Prompt>,
-    );
-  }
-  const others = row.candidates.filter((c) => c._id !== row.cardId);
+  const others = shown.candidates.filter((c) => c._id !== row.cardId);
   // NEO-939: a wide pick's candidates can be one card in several sets, and their names don't say which.
   // Buttons that read alike are no choice: the version picker (which names the sets) asks instead.
   const named = [...(row.card ? [row.card] : []), ...others];
   const readsAlike = wide && new Set(named.map(cardLabel)).size < named.length;
-  if (!row.byUser && others.length > 0 && !readsAlike) {
+  if (!shown.byUser && others.length > 0 && !readsAlike) {
     parts.push(
       <Prompt key="cands" text={row.cardId ? "Or is it:" : "Which card is it?"}>
         {others.map((c) => (
@@ -4492,10 +4692,10 @@ function Prompts({
       </Prompt>,
     );
   }
-  if (row.variations.length > 0) {
+  if (shown.variations.length > 0) {
     parts.push(
       <Prompt key="vars" text="This card has other pictures (variations). Is it one of these?">
-        {[row.card, ...row.variations]
+        {[row.card, ...shown.variations]
           .filter((c): c is NonNullable<typeof c> => !!c && c._id !== row.cardId)
           .map((c) => (
             <NeonButton key={c._id} size="1" variant="secondary" outline onClick={() => answer(() => actions.pick(row, c._id))}>
@@ -4531,8 +4731,32 @@ function CountField({
   describedBy?: string;
 }) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const grown = useRef<HTMLSpanElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const shown = held ? String(row.haveHere + 1) : (draft ?? String(actions.count(row)));
+  // NEO-1073: "Different Cards" makes the typed number another tile's: it goes.
+  const drops = actions.drops(row);
+  const [seenDrops, setSeenDrops] = useState(drops);
+  if (seenDrops !== drops) {
+    setSeenDrops(drops);
+    setDraft(null);
+  }
+  const typed = actions.typedCount(row);
+  const count = held ? row.haveHere + 1 : (typed ?? proposedCount(row));
+  const shown = held ? String(count) : (draft ?? String(count));
+  /**
+   * NEO-1073 — a tile's count grows as the same card is scanned again. With
+   * nothing typed, the new number is selected (or typing 3 over 2 would read
+   * 23) and said.
+   */
+  const drawn = useRef(count);
+  useLayoutEffect(() => {
+    if (drawn.current === count) return;
+    drawn.current = count;
+    if (draft !== null || typed !== undefined || document.activeElement !== field.current) return;
+    field.current?.select();
+    if (grown.current) grown.current.textContent = `Count is now ${count}.`;
+  }, [count, draft, typed]);
   /** NEO-939: the card is still loading. Held with aria-disabled, as Save is, so focus stays. */
   const pending = !!row.cardPending;
   return (
@@ -4542,6 +4766,7 @@ function CountField({
       </label>
       <Input
         bare
+        ref={field}
         id={id}
         {...{ [QTY_ATTR]: row.pairId }}
         inputMode="numeric"
@@ -4549,7 +4774,10 @@ function CountField({
         disabled={disabled && !pending}
         readOnly={held || pending}
         aria-disabled={pending || undefined}
-        onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
+        onChange={(e) => {
+          if (draft === null) actions.holdScans(row);
+          setDraft(e.target.value.replace(/\D/g, ""));
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -4560,15 +4788,21 @@ function CountField({
             if (held) {
               went = actions.save(row);
             } else if (Number.isFinite(n)) {
-              actions.setCount(row, n);
+              // NEO-1073: only a number that was typed is kept; the default follows the scans.
+              if (draft !== null) actions.setCount(row, n);
               went = actions.save(row, n);
+            } else {
+              actions.releaseScans(row);
             }
             setDraft(null);
             // A card waiting for a price keeps it: focus went to the card's Price field.
             if (went) onEnter?.();
           } else if (e.key === "Escape") {
             // Undo the typing only; inside the drawer this must not close it too.
-            if (draft !== null) e.stopPropagation();
+            if (draft !== null) {
+              e.stopPropagation();
+              actions.releaseScans(row);
+            }
             setDraft(null);
           } else if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
@@ -4576,9 +4810,11 @@ function CountField({
         }}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={() => {
+          if (grown.current) grown.current.textContent = "";
           if (draft === null) return;
           const n = Number.parseInt(draft, 10);
           if (Number.isFinite(n)) actions.setCount(row, n);
+          else actions.releaseScans(row);
           setDraft(null);
         }}
         className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
@@ -4588,6 +4824,7 @@ function CountField({
       <span id={`${id}-hint`} className="sr-only">
         Enter saves and moves to the next card.
       </span>
+      <span ref={grown} aria-live="polite" className="sr-only" />
       {held && (
         <span id={`${id}-one`} className="sr-only">
           A card with a serial number is one copy.
@@ -4674,8 +4911,12 @@ function CardSearch({ row, run, actions, onDone }: { row: IntakeMatchRow; run: R
 function Drawer({
   row,
   run,
-  images,
+  scans,
+  bandRow,
+  byIndex,
   onOpenPhoto,
+  onSplit,
+  onTakeOut,
   price,
   ask,
   read,
@@ -4689,9 +4930,15 @@ function Drawer({
 }: {
   row: IntakeMatchRow;
   run: RunSummary;
-  /** The pair's two photos, front first (NEO-481: their edit state). */
-  images: [IntakeImage | undefined, IntakeImage | undefined];
-  onOpenPhoto: (side: "front" | "back", opener: HTMLElement) => void;
+  /** NEO-1073 — every scan of the card here. */
+  scans: IntakeMatchRow[];
+  /** NEO-1073 — the scan whose band and reason show; `read` is what was read off it. */
+  bandRow: IntakeMatchRow;
+  byIndex: Map<number, IntakeImage>;
+  onOpenPhoto: (scan: IntakeMatchRow, side: "front" | "back", opener: HTMLElement) => void;
+  onSplit: (() => void) | undefined;
+  /** NEO-1073 — unpair one scan of several. */
+  onTakeOut: (scan: IntakeMatchRow) => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
   /** NEO-844: this card's save was refused for its checklist's common price; the note that sets it. */
@@ -4710,10 +4957,13 @@ function Drawer({
   const pendingId = useId();
   /** NEO-939: Count and Save are heard with why, as the tile's are, while the card loads. */
   const pendingDescribedBy = !canSave && row.cardPending ? pendingId : undefined;
-  const band = bandOfRow(row);
-  const why = rowReason(row, read, wide);
-  const checking = wide && !row.byUser && band === "check";
+  const band = bandOfRow(bandRow);
+  const why = rowReason(bandRow, read, wide);
+  const checking = wide && !bandRow.byUser && band === "check";
   const label = name ?? tileLabel(row, read);
+  const several = scans.length > 1;
+  // NEO-1073: the matcher answers again for every scan, so any picked one offers it.
+  const picked = scans.some((scan) => scan.byUser);
   // A control that took focus with it (a prompt answer, the search): focus goes back to the title.
   const toTitle = () => requestAnimationFrame(() => document.getElementById(DRAWER_TITLE_ID)?.focus());
   const tool = `min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`;
@@ -4730,44 +4980,80 @@ function Drawer({
       {/* Only this part scrolls, so Close is always in reach (as the card drawer does). */}
       <div className="@container relative min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {wide && row.cardTitle && <p className="m-0 text-sm text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
-        <RowBand row={row} wide={wide} />
+        <RowBand row={bandRow} wide={wide} />
         <p className="m-0 text-sm text-ink-2">{readLine(read)}</p>
         {why && <p className="m-0 text-sm text-ink-3">{why}</p>}
-        <div className="@container flex gap-3">
-          <ScanThumb
-            jobId={run.jobId}
-            entryIndex={row.frontIndex}
-            image={images[0]}
-            name={`Open front of ${cardLabel(row.card)}`}
-            alt={`Front of ${cardLabel(row.card)}`}
-            className={DRAWER_THUMB}
-            loadingClassName={DRAWER_THUMB_LOADING}
-            onOpen={(opener) => onOpenPhoto("front", opener)}
+        {scans.map((scan, n) => {
+          const of = scanName(n, scans.length);
+          const front = byIndex.get(scan.frontIndex);
+          const back = byIndex.get(scan.backIndex);
+          return (
+            <div key={scan.pairId} className="space-y-2">
+              <div className="@container flex gap-3">
+                <ScanThumb
+                  jobId={run.jobId}
+                  entryIndex={scan.frontIndex}
+                  image={front}
+                  name={`Open front of ${cardLabel(row.card)}${of}`}
+                  alt={`Front of ${cardLabel(row.card)}${of}`}
+                  className={DRAWER_THUMB}
+                  loadingClassName={DRAWER_THUMB_LOADING}
+                  onOpen={(opener) => onOpenPhoto(scan, "front", opener)}
+                />
+                <ScanThumb
+                  jobId={run.jobId}
+                  entryIndex={scan.backIndex}
+                  image={back}
+                  name={`Open back of ${cardLabel(row.card)}${of}`}
+                  alt={`Back of ${cardLabel(row.card)}${of}`}
+                  className={DRAWER_THUMB}
+                  loadingClassName={DRAWER_THUMB_LOADING}
+                  onOpen={(opener) => onOpenPhoto(scan, "back", opener)}
+                />
+              </div>
+              <div className="text-sm empty:hidden">
+                <EditLine jobId={run.jobId} image={front} label={`the front of ${cardLabel(row.card)}${of}`} />
+                <EditLine jobId={run.jobId} image={back} label={`the back of ${cardLabel(row.card)}${of}`} />
+              </div>
+              {/* NEO-1073: swap and unpair act on one scan, so each scan has its own. */}
+              {several && (
+                <div role="group" aria-label={`Fix scan ${n + 1} of ${scans.length}`} className="flex flex-wrap gap-1.5">
+                  <button type="button" className={tool} aria-label={`Swap sides${of}`} onClick={() => actions.swap(scan)}>
+                    Swap sides
+                  </button>
+                  <button
+                    type="button"
+                    className={tool}
+                    aria-label={`Unpair${of}`}
+                    onClick={() => {
+                      onTakeOut(scan);
+                      toTitle();
+                    }}
+                  >
+                    Unpair
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <Prompts row={row} shown={bandRow} wide={wide} actions={actions} onAnswered={toTitle} />
+        {checking && (
+          <CheckActions
+            runId={run._id}
+            row={bandRow}
+            label={label}
+            onQueued={() => (bandRow.pairId === row.pairId ? onMoveOn(() => {}) : toTitle())}
+            onGone={toTitle}
           />
-          <ScanThumb
-            jobId={run.jobId}
-            entryIndex={row.backIndex}
-            image={images[1]}
-            name={`Open back of ${cardLabel(row.card)}`}
-            alt={`Back of ${cardLabel(row.card)}`}
-            className={DRAWER_THUMB}
-            loadingClassName={DRAWER_THUMB_LOADING}
-            onOpen={(opener) => onOpenPhoto("back", opener)}
-          />
-        </div>
-        <div className="text-sm empty:hidden">
-          <EditLine jobId={run.jobId} image={images[0]} label={`the front of ${cardLabel(row.card)}`} />
-          <EditLine jobId={run.jobId} image={images[1]} label={`the back of ${cardLabel(row.card)}`} />
-        </div>
-        <Prompts row={row} wide={wide} actions={actions} onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())} />
-        {checking && <CheckActions runId={run._id} row={row} label={label} onQueued={() => onMoveOn(() => {})} onGone={toTitle} />}
+        )}
         {/* NEO-939: every waiting card of a wide pick, so a wrong one can be put right.
             A card nothing was found for has no versions to offer. */}
-        {wide && row.versionReason !== "notFound" && row.versionReason !== "lookupFailed" && (
+        {wide && bandRow.versionReason !== "notFound" && bandRow.versionReason !== "lookupFailed" && (
           <DrawerVersions
-            key={row.pairId}
+            key={bandRow.pairId}
             runId={run._id}
-            row={row}
+            row={bandRow}
             checking={checking}
             onPickCard={(cardId) => {
               actions.pick(row, cardId);
@@ -4790,14 +5076,18 @@ function Drawer({
             Wrong card? Find it
           </button>
         )}
-        <div role="group" aria-label="Fix this scan" className="flex flex-wrap gap-1.5">
-          <button type="button" className={tool} aria-keyshortcuts="s" onClick={() => actions.swap(row)}>
-            <kbd className="mr-1 font-mono">s</kbd>Swap sides
-          </button>
-          <button type="button" className={tool} aria-keyshortcuts="u" onClick={() => onMoveOn(() => actions.unpair(row))}>
-            <kbd className="mr-1 font-mono">u</kbd>Unpair
-          </button>
-          {row.byUser && (
+        <div role="group" aria-label={several ? "Fix this card" : "Fix this scan"} className="flex flex-wrap gap-1.5">
+          {!several && (
+            <>
+              <button type="button" className={tool} aria-keyshortcuts="s" onClick={() => actions.swap(row)}>
+                <kbd className="mr-1 font-mono">s</kbd>Swap sides
+              </button>
+              <button type="button" className={tool} aria-keyshortcuts="u" onClick={() => onMoveOn(() => actions.unpair(row))}>
+                <kbd className="mr-1 font-mono">u</kbd>Unpair
+              </button>
+            </>
+          )}
+          {picked && (
             <button
               type="button"
               className={tool}
@@ -4826,9 +5116,9 @@ function Drawer({
             <PriceInput
               owner={row.pairId}
               cardLabel={cardLabel(row.card)}
-              cents={row.minPriceCents ?? price.prefill(row)}
+              cents={price.shown(row)}
               disabled={!row.cardId}
-              shortcuts={{ runCents: price.prefill(row) }}
+              shortcuts={{ runCents: price.run(row) }}
               onCommit={(text) => price.keep(row, text)}
               onEnter={(text) => {
                 if (price.enter(row, text)) onMoveOn(() => {});
@@ -4857,6 +5147,7 @@ function Drawer({
           >
             Save this card
           </NeonButton>
+          {onSplit && <SplitButton describedBy={DRAWER_TITLE_ID} onSplit={onSplit} />}
           {pendingDescribedBy && (
             <span id={pendingId} className="sr-only">
               {whyNotSave(row)}

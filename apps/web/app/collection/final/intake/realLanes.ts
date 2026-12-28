@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import type { IntakeReason } from "@/convex/lib/intakeMatch";
+import { intakeBulkGroup, intakeLeastSure, type IntakeReason } from "@/convex/lib/intakeMatch";
 import {
   ENTRY_TOO_MANY_PIXELS,
   ENTRY_UNDECODABLE,
@@ -158,8 +158,10 @@ export function laneOf(images: IntakeImage[], pairs: IntakePair[], matches: Inta
     matching: pairs
       .filter((p) => !answered.has(pairKey(p.frontIndex, p.backIndex)))
       .sort((a, b) => a.frontIndex - b.frontIndex),
-    review: matches.filter((m) => m.savedAt === undefined && !m.setAside && !checking(m)),
-    saved: matches.filter((m) => m.savedAt !== undefined).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)),
+    // NEO-1073: a card with no `tile` is one of another tile's scans.
+    review: matches.filter((m) => m.savedAt === undefined && !m.setAside && !checking(m) && !(m.cardId && !m.tile)),
+    // NEO-1073: only the row that holds a line; the others of its tile have none.
+    saved: matches.filter((m) => m.savedAt !== undefined && m.savedCopyId).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0)),
     setAside: matches.filter((m) => m.savedAt === undefined && m.setAside),
   };
 }
@@ -224,12 +226,9 @@ export function tileLabel(row: Pick<IntakeMatchRow, "card" | "frontIndex">, read
 }
 
 /** Why a card can't be saved yet; empty when it can. */
-export function whyNotSave(
-  row: Pick<IntakeMatchRow, "cardId" | "cardPending" | "repeatOfPairId" | "repeatIsSecondCopy">,
-): string {
+export function whyNotSave(row: Pick<IntakeMatchRow, "cardId" | "cardPending">): string {
   if (!row.cardId) return "Pick which card this is first.";
   if (row.cardPending) return "Still loading this card.";
-  if (row.repeatOfPairId && !row.repeatIsSecondCopy) return "Say whether this is a second copy first.";
   return "";
 }
 
@@ -415,9 +414,88 @@ export function photoNews(before: PhotoStates, rows: readonly IntakeMatchRow[]):
   return photoNewsOf(photoChanges(before, rows));
 }
 
-/** The line's count once saved: what is already here, plus this scan. */
-export function proposedCount(row: Pick<IntakeMatchRow, "haveHere">): number {
-  return row.haveHere + 1;
+/** The line's count once saved: what is already here, plus this tile's scans (NEO-1073). */
+export function proposedCount(row: Pick<IntakeMatchRow, "haveHere" | "tile">): number {
+  return row.haveHere + (row.tile?.copies ?? 1);
+}
+
+/** NEO-1073 — the scans a tile had when a count was typed on it, and the card they named. */
+export interface HeldScans {
+  cardId?: string;
+  pairIds: readonly string[];
+}
+
+/**
+ * NEO-1073 — the server's tiles as this screen draws them. The server puts a
+ * tile on its earliest scan; the screen keeps it on the scan it already drew,
+ * so a tile never remounts under the collector: the open or focused one first
+ * (`prefer`), then one drawn before (`drawn`). A tile with a typed count
+ * (`held`, by its lead) keeps the scans it had, and any that joined since are a
+ * tile of their own. Which scans share a tile is the server's answer.
+ */
+export function drawnTiles(
+  rows: readonly IntakeMatchRow[],
+  {
+    held,
+    prefer,
+    drawn,
+    oneChecklist,
+  }: {
+    held: Readonly<Record<string, HeldScans>>;
+    prefer: readonly (string | null)[];
+    drawn: readonly string[];
+    oneChecklist: boolean;
+  },
+): IntakeMatchRow[] {
+  type PairId = IntakeMatchRow["pairId"];
+  const byId = new Map(rows.map((row) => [row.pairId, row]));
+  const tiles = new Map<PairId, Pick<IntakeMatchRow, "tile" | "bulkGroup">>();
+  for (const row of rows) {
+    const tile = row.tile;
+    if (!tile) continue;
+    const groups: { lead: PairId; ids: PairId[] }[] = [];
+    let rest = tile.pairIds;
+    for (const lead of tile.pairIds) {
+      const hold = held[lead];
+      if (!rest.includes(lead) || !hold || hold.cardId !== byId.get(lead)?.cardId) continue;
+      const ids = rest.filter((id) => id === lead || hold.pairIds.includes(id));
+      groups.push({ lead, ids });
+      rest = rest.filter((id) => !ids.includes(id));
+    }
+    const here = rest.filter((id) => byId.has(id));
+    const own = here.find((id) => id === row.pairId);
+    const lead =
+      prefer.map((wanted) => here.find((id) => id === wanted)).find(Boolean) ??
+      (own && drawn.includes(own) ? own : here.find((id) => drawn.includes(id))) ??
+      own ??
+      here[0];
+    if (lead) groups.push({ lead, ids: rest });
+    for (const group of groups) {
+      if (group.ids.length === tile.pairIds.length) {
+        tiles.set(group.lead, { tile, bulkGroup: row.bulkGroup });
+        continue;
+      }
+      // Part of a tile: its band and bulk save are its own scans', by the server's rules.
+      const scans = group.ids.flatMap((id) => byId.get(id) ?? []) as [IntakeMatchRow, ...IntakeMatchRow[]];
+      const bulk = scans.map((scan) => intakeBulkGroup(scan, oneChecklist));
+      tiles.set(group.lead, {
+        tile: {
+          pairIds: group.ids,
+          copies: group.ids.length,
+          canSplit: group.ids.length > 1,
+          bandPairId: intakeLeastSure(scans).pairId,
+          linePriceCents: tile.linePriceCents,
+        },
+        bulkGroup: bulk.every((one) => one === bulk[0]) ? (bulk[0] ?? undefined) : undefined,
+      });
+    }
+  }
+  return rows.map((row) => {
+    const next = tiles.get(row.pairId);
+    if (!next && !row.tile) return row;
+    const { tile: _tile, bulkGroup: _bulkGroup, ...state } = row;
+    return { ...state, ...next };
+  });
 }
 
 /**

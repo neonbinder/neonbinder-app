@@ -4264,6 +4264,18 @@ describe("NEO-1073 — repeat scans raise the count", () => {
     await changed((w, _runId, p) => w.t.run((ctx) => ctx.db.delete(p[1])));
   });
 
+  test("a stale save just after \"Different Cards\" is refused, not merged", async () => {
+    const { w, runId, p } = await run([strawberry, strawberry, strawberry]);
+    await split(w, runId, p);
+    await expect(save(w, runId, p)).rejects.toThrow(/shuffled/);
+    await expect(save(w, runId, [p[0], p[1]])).rejects.toThrow(/shuffled/);
+    expect(await quantities(w)).toEqual([]);
+    for (const pairId of p) expect((await stored(w, pairId)).savedAt).toBeUndefined();
+    // Each scan still saves on its own.
+    await save(w, runId, [p[0]]);
+    expect(await quantities(w)).toEqual([1]);
+  });
+
   test("the scans sent are distinct, this run's, of one card, holding the lead and no more than a line takes", async () => {
     const { w, runId, p } = await run([strawberry, strawberry, gooden]);
     const send = (pairId: Pair, pairIds: Pair[]) =>

@@ -16,6 +16,7 @@ import {
   photoStates,
   runSummary,
   laneOf,
+  drawnTiles,
   proposedCount,
   readOf,
   reasonText,
@@ -90,7 +91,7 @@ describe("laneOf", () => {
     const pairs = [pair(0, 1), pair(2, 3), pair(4, 5), pair(6, 7)];
     const matches = [
       match(2, 3),
-      match(4, 5, { savedAt: 5, savedQuantity: 1 }),
+      match(4, 5, { savedAt: 5, savedQuantity: 1, savedCopyId: "copy" as never }),
       match(6, 7, { setAside: true }),
     ];
     const lanes = laneOf(images, pairs, matches);
@@ -133,8 +134,8 @@ describe("words", () => {
 
   test("why a card can't be saved yet", () => {
     expect(whyNotSave({ cardId: undefined })).toBe("Pick which card this is first.");
-    expect(whyNotSave({ cardId: "c" as never, repeatOfPairId: "p" as never })).toMatch(/second copy/);
-    expect(whyNotSave({ cardId: "c" as never, repeatOfPairId: "p" as never, repeatIsSecondCopy: true })).toBe("");
+    expect(whyNotSave({ cardId: "c" as never, cardPending: true })).toBe("Still loading this card.");
+    expect(whyNotSave({ cardId: "c" as never })).toBe("");
   });
 
   test("every reason has words, and the conflict and shared-number ones name the number", () => {
@@ -891,7 +892,10 @@ describe("NEO-939: a wide pick's rows", () => {
   });
 
   test("a saved or set-aside card never goes back to matching", () => {
-    const matches = [match(0, 1, { checkState: "pending", savedAt: 1 }), match(2, 3, { checkState: "pending", setAside: true })];
+    const matches = [
+      match(0, 1, { checkState: "pending", savedAt: 1, savedCopyId: "copy" as never }),
+      match(2, 3, { checkState: "pending", setAside: true }),
+    ];
     const lanes = laneOf([], [pair(0, 1), pair(2, 3)], matches, true);
     expect(lanes.matching).toEqual([]);
     expect(lanes.saved).toHaveLength(1);
@@ -936,5 +940,73 @@ describe("NEO-939: a wide pick's rows", () => {
     ]);
     // A second copy of one card is the same card: nothing to tell apart.
     expect(wideNames([rows[0], { ...rows[0], pairId: rows[1].pairId }], new Map()).size).toBe(0);
+  });
+});
+
+describe("NEO-1073: repeat scans of one card", () => {
+  const tileOf = (pairIds: string[], extra: Partial<NonNullable<IntakeMatchRow["tile"]>> = {}) =>
+    ({
+      pairIds,
+      copies: pairIds.length,
+      canSplit: pairIds.length > 1,
+      bandPairId: pairIds[0],
+      ...extra,
+    }) as NonNullable<IntakeMatchRow["tile"]>;
+  const scan = (frontIndex: number, extra: Partial<IntakeMatchRow> = {}) =>
+    match(frontIndex, frontIndex + 1, { cardId: "c1" as never, checkState: "done", ...extra });
+  /** Three scans as the server lists them: the tile on the earliest, p0. */
+  const three = () => [
+    scan(0, { tile: tileOf(["p0", "p2", "p4"], { linePriceCents: 300 }), bulkGroup: undefined }),
+    scan(2),
+    scan(4, { band: "check" }),
+  ];
+  const tiles = (
+    rows: IntakeMatchRow[],
+    { held = {}, prefer = [], drawn = [] }: Partial<Parameters<typeof drawnTiles>[1]> = {},
+  ) =>
+    drawnTiles(rows, { held, prefer, drawn, oneChecklist: true })
+      .filter((row) => row.tile)
+      .map((row) => ({ lead: row.pairId as string, scans: row.tile!.pairIds as string[], bulkGroup: row.bulkGroup }));
+
+  test("the count to add is one a scan, on top of what is here", () => {
+    expect(proposedCount({ haveHere: 1, tile: tileOf(["a", "b"]) })).toBe(3);
+    expect(proposedCount({ haveHere: 0 })).toBe(1);
+  });
+
+  test("only the row with the tile is in Needs you, and only the row with a line in Saved", () => {
+    const rows = [scan(0, { tile: tileOf(["p0", "p2"]) }), scan(2)];
+    expect(laneOf([], [], rows).review.map((m) => m.pairId)).toEqual(["p0"]);
+    const saved = [
+      scan(0, { savedAt: 1, savedCopyId: "copy" as never, savedQuantity: 2 }),
+      scan(2, { savedAt: 1, savedQuantity: 0 }),
+    ];
+    expect(laneOf([], [], saved).saved.map((m) => m.pairId)).toEqual(["p0"]);
+  });
+
+  test("a tile stays on the scan already drawn, the open or focused one first", () => {
+    expect(tiles(three())[0].lead).toBe("p0");
+    expect(tiles(three(), { drawn: ["p2" as never] })[0]).toMatchObject({ lead: "p2", scans: ["p0", "p2", "p4"] });
+    expect(tiles(three(), { drawn: ["p0" as never, "p2" as never] })[0].lead).toBe("p0");
+    expect(tiles(three(), { drawn: ["p0" as never], prefer: [null, "p4"] })[0].lead).toBe("p4");
+  });
+
+  test("a tile with a typed count keeps its scans; the rest are a tile of their own", () => {
+    const held = { p0: { cardId: "c1", pairIds: ["p0"] } };
+    expect(tiles(three(), { held })).toEqual([
+      { lead: "p0", scans: ["p0"], bulkGroup: "matched" },
+      // One scan less sure than the other: in no bulk save.
+      { lead: "p2", scans: ["p2", "p4"], bulkGroup: undefined },
+    ]);
+    const carved = drawnTiles(three(), { held, prefer: [], drawn: [], oneChecklist: true })[1].tile!;
+    // The server's rule for the band, the server's price for the line.
+    expect(carved).toMatchObject({ copies: 2, canSplit: true, bandPairId: "p4", linePriceCents: 300 });
+    // A scan that has left the tile leaves the held one too.
+    const left = [scan(0, { tile: tileOf(["p0"]) })];
+    expect(tiles(left, { held: { p0: { cardId: "c1", pairIds: ["p0", "p2"] } } })[0].scans).toEqual(["p0"]);
+  });
+
+  test("a hold is over once its tile names another card", () => {
+    const held = { p0: { cardId: "c0", pairIds: ["p0"] } };
+    expect(tiles(three(), { held })[0]).toMatchObject({ lead: "p0", scans: ["p0", "p2", "p4"] });
   });
 });
