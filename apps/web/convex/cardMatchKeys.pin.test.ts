@@ -225,6 +225,7 @@ const EXPECTED: Record<string, string[]> = {
   "cardFeaturesResolve.ts#runUpdateCardsPage patch maybe": [],
   "selectorOptions.ts#setCardFeatureImpl patch maybe": [],
   "backfillAutographChips.ts#backfillAutographChipsPage patch maybe": [],
+  "backfillNoNumberTitles.ts#writeCard patch maybe": [],
   "tidyCards.ts#usePrintRunImpl patch maybe": [],
   "tidyCards.ts#writeVariation patch maybe": [],
   "tidyCards.ts#retitleCardForSetName patch maybe": [],
