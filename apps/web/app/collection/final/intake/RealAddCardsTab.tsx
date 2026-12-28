@@ -3139,22 +3139,26 @@ function RunWorkspace({
             <li className="list-none border-t border-rule pt-2">
               <h3 className="m-0 mb-1 text-xs font-semibold text-ink-2">Set aside</h3>
               <ul className="m-0 list-none space-y-1 p-0">
-                {lanes.setAside.map((row) => (
-                  <li key={row.pairId} className="flex flex-col items-start text-xs text-ink-3">
-                    <span className="max-w-full wrap-anywhere">{tileLabel(row, readFor(row))}</span>
-                    <button
-                      type="button"
-                      className={`py-1.5 text-neon-blue-text underline ${RING}`}
-                      onClick={() => {
-                        actions.aside(row, false);
-                        focusTile(null, false);
-                      }}
-                      aria-label={`Bring back ${tileLabel(row, readFor(row))}`}
-                    >
-                      Bring back
-                    </button>
-                  </li>
-                ))}
+                {lanes.setAside.map((row) => {
+                  // NEO-1073: two scans of one card read alike, so each button says which.
+                  const same = row.cardId ? lanes.setAside.filter((other) => other.cardId === row.cardId) : [row];
+                  return (
+                    <li key={row.pairId} className="flex flex-col items-start text-xs text-ink-3">
+                      <span className="max-w-full wrap-anywhere">{tileLabel(row, readFor(row))}</span>
+                      <button
+                        type="button"
+                        className={`py-1.5 text-neon-blue-text underline ${RING}`}
+                        onClick={() => {
+                          actions.aside(row, false);
+                          focusTile(null, false);
+                        }}
+                        aria-label={`Bring back ${tileLabel(row, readFor(row))}${scanName(same.indexOf(row), same.length)}`}
+                      >
+                        Bring back
+                      </button>
+                    </li>
+                  );
+                })}
                 {lanes.looseAside.map((image) => (
                   <li key={image.entryIndex} className="flex flex-col items-start text-xs text-ink-3">
                     <span className="max-w-full wrap-anywhere" title={image.originalName}>

@@ -9024,6 +9024,18 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
       expect(priceField().value).toBe("0.25");
     });
 
+    it.each([
+      ["the run's price typed over its own is written, not read as the default", "0.25", 25],
+      ["its own price cleared goes back to the line's", "", null],
+    ])("%s", (_label, typed, priceCents) => {
+      const view = show(merged([1, 2], { 1: { minPriceCents: 50 } }, { linePriceCents: 100 }), { homeKind: "box" });
+      expect(priceField().value).toBe("0.50");
+      commit(typed);
+      expect(setPrice()).toHaveBeenCalledExactlyOnceWith({ runId: view.runId, pairId: "pair1", priceCents });
+      view.serve(merged([1, 2], priceCents === null ? {} : { 1: { minPriceCents: priceCents } }, { linePriceCents: 100 }));
+      expect(priceField().value).toBe(priceCents === null ? "1.00" : "0.25");
+    });
+
     it("the quick prices still go by the run's price, not the line's", () => {
       show(merged([1, 2], {}, { linePriceCents: 1200 }), { homeKind: "box" });
       expect(screen.getByRole("button", { name: `$1 quick price, fills 0.99, for ${LABEL}` })).toBeTruthy();
@@ -9146,6 +9158,19 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
       await frames();
       expect(document.activeElement).toBe(within(drawer()).getByRole("textbox", { name: "Count" }));
     });
+  });
+
+  it("set-aside scans of one card each have their own Bring back name", () => {
+    const aside = { setAside: true };
+    const { runId } = show([scan(1, aside), scan(2, aside), scan(3, { ...aside, cardId: "card3", card: card(3) })]);
+    fireEvent.click(screen.getByRole("button", { name: `Bring back ${LABEL}, scan 2 of 2` }));
+    expect(mocks.mutation("intakeRuns.setIntakeMatchAside")).toHaveBeenCalledExactlyOnceWith({
+      runId,
+      pairId: "pair2",
+      setAside: false,
+    });
+    expect(screen.getByRole("button", { name: `Bring back ${LABEL}, scan 1 of 2` }).textContent).toBe("Bring back");
+    expect(screen.getByRole("button", { name: "Bring back #3 Player 3" })).toBeTruthy();
   });
 
   it("a saved tile is one line: the scans saved with it show nowhere", () => {

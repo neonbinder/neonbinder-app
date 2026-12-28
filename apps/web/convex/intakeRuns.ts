@@ -874,8 +874,9 @@ const tileValidator = v.object({
   /** The least sure scan, whose band and reason the tile shows. */
   bandPairId: v.id("placeholderPairs"),
   /**
-   * The price of the saved line a save would raise, when it has one: what the
-   * tile prefills, unless a scan of it has a price of its own.
+   * The price of the saved line a save would raise with no price typed, when it
+   * has one: what the tile prefills and a typed price is compared with. Given
+   * even while a scan's own price would take a new line instead.
    */
   linePriceCents: v.optional(v.number()),
 });
@@ -1171,6 +1172,10 @@ async function intakeRaiseTarget(
   return null;
 }
 
+/** A tile's scans as if none had a price of its own: what its line's price is asked with. */
+const unpriced = (members: ReadonlyArray<Doc<"intakeMatches">>) =>
+  members.map((member) => ({ ...member, minPriceCents: undefined }));
+
 /**
  * NEO-1073 — `tile` and `bulkGroup` for each row that is in a tile, by pair id;
  * a tile's other scans map to neither. Reads a card only when it could change
@@ -1208,13 +1213,19 @@ async function intakeTileFields(
   const defaultCondition = await defaultConditionOf(ctx, run.userId);
   for (const members of tiles) {
     const [lead, ...others] = members;
-    const raise = await intakeRaiseTarget(ctx, run, {
+    const target = {
       home,
       defaultCondition,
       members,
       cardRows: byCard.get(lead.cardId!) ?? [],
       serialNumber: lead.serialNumber,
-    });
+    };
+    const raise = await intakeRaiseTarget(ctx, run, target);
+    // A typed price of its own can't hide the line's: clearing it goes back there.
+    const line =
+      tileOwnPrice(members) === undefined
+        ? raise
+        : await intakeRaiseTarget(ctx, run, { ...target, members: unpriced(members) });
     const groups = members.map((row) =>
       intakeBulkGroup({ ...row, checkState: intakeShownCheckState(row, wide) }, run.variantId !== undefined),
     );
@@ -1225,7 +1236,7 @@ async function intakeTileFields(
         copies: members.length,
         canSplit: members.length > 1 || raise !== null,
         bandPairId: intakeLeastSure([lead, ...others]).pairId,
-        ...(raise?.copy.minPriceCents !== undefined ? { linePriceCents: raise.copy.minPriceCents } : {}),
+        ...(line?.copy.minPriceCents !== undefined ? { linePriceCents: line.copy.minPriceCents } : {}),
       },
       bulkGroup,
     });
@@ -2020,7 +2031,7 @@ async function intakeLinePrice(
   const raise = await intakeRaiseTarget(ctx, run, {
     home: await ctx.db.get(run.homeId),
     defaultCondition: await defaultConditionOf(ctx, run.userId),
-    members: members.map((member) => ({ ...member, minPriceCents: undefined })),
+    members: unpriced(members),
     cardRows,
     serialNumber: row.serialNumber,
   });

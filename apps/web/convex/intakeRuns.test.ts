@@ -4439,9 +4439,12 @@ describe("NEO-1073 — repeat scans raise the count", () => {
     // The run's Min price, typed over the line's: a different price, so it is kept.
     await price(p[2], 100);
     expect((await stored(w, p[2])).minPriceCents).toBe(100);
-    const apart = (await listed(w, runId, p[2])).tile!;
-    expect(apart).toMatchObject({ canSplit: true, pairIds: [p[2], p[3], p[4]] });
-    expect(apart.linePriceCents).toBeUndefined();
+    // Its own price takes a new line, and the line's price is still given.
+    expect((await listed(w, runId, p[2])).tile).toMatchObject({
+      canSplit: true,
+      pairIds: [p[2], p[3], p[4]],
+      linePriceCents: 500,
+    });
     await savedLongAgo(w, p[0]);
     const second = await save(w, runId, [p[2]]);
     expect(second.copyId).not.toBe(first.copyId);
@@ -4459,6 +4462,42 @@ describe("NEO-1073 — repeat scans raise the count", () => {
       [1, 100],
       [1, 700],
     ]);
+  });
+
+  /** A $1.00 line, a $0.25 run Min price, and the card scanned again at its own $0.50. */
+  async function ownOverALine() {
+    const made = await run([strawberry, strawberry], { minPriceCents: 25 });
+    const { w, runId, p } = made;
+    const price = (priceCents: number | null) =>
+      w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: p[1], priceCents });
+    await w.me.mutation(api.intakeRuns.setIntakeMatchPrice, { runId, pairId: p[0], priceCents: 100 });
+    await save(w, runId, [p[0]]);
+    await price(50);
+    const tile = async () => (await listed(w, runId, p[1])).tile!;
+    expect(await tile()).toMatchObject({ canSplit: false, linePriceCents: 100 });
+    const lines = async () => (await copiesOf(w, w.fx.strawberry2)).map((c) => [c.quantity, c.minPriceCents]);
+    return { ...made, price, tile, lines };
+  }
+
+  test("the run's price typed over its own is kept, and saves a new line at it", async () => {
+    const { w, runId, p, price, tile, lines } = await ownOverALine();
+    await price(25);
+    expect((await stored(w, p[1])).minPriceCents).toBe(25);
+    expect(await tile()).toMatchObject({ canSplit: false, linePriceCents: 100 });
+    await save(w, runId, [p[1]]);
+    expect(await lines()).toEqual([
+      [1, 100],
+      [1, 25],
+    ]);
+  });
+
+  test("its own price cleared goes back to the line's, and raises it", async () => {
+    const { w, runId, p, price, tile, lines } = await ownOverALine();
+    await price(null);
+    expect((await stored(w, p[1])).minPriceCents).toBeUndefined();
+    expect(await tile()).toMatchObject({ canSplit: true, linePriceCents: 100 });
+    await save(w, runId, [p[1]]);
+    expect(await lines()).toEqual([[2, 100]]);
   });
 
   test("a tile's price is its first scan's that has one", async () => {

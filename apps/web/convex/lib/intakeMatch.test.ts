@@ -246,10 +246,11 @@ describe("intakeTiles (NEO-1073)", () => {
 
 describe("intakeLeastSure (NEO-1073)", () => {
   test("the least sure band wins, the earliest of equals", () => {
-    const matched = { id: "m", band: "matched" as const };
-    const likely = { id: "l", band: "check" as const, versionBand: "likelyBase" as const };
-    const check = { id: "c", band: "check" as const };
-    const checkThis = { id: "t", band: "check" as const, versionBand: "checkThis" as const };
+    type Scan = { id: string; band: "matched" | "check"; versionBand?: "likelyBase" | "checkThis" };
+    const matched: Scan = { id: "m", band: "matched" };
+    const likely: Scan = { id: "l", band: "check", versionBand: "likelyBase" };
+    const check: Scan = { id: "c", band: "check" };
+    const checkThis: Scan = { id: "t", band: "check", versionBand: "checkThis" };
     expect(intakeLeastSure([matched, likely]).id).toBe("l");
     expect(intakeLeastSure([likely, checkThis, check]).id).toBe("t");
     expect(intakeLeastSure([matched, { ...matched, id: "n" }]).id).toBe("m");
