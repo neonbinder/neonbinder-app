@@ -9,7 +9,9 @@ metadata:
 2-piece floor is over 20: with number + print run it drops the number and
 refills (needs 2 pieces), else the fallbacks run, and those are refilled too
 (so a short number-only caption usually gets the year or set back; "#NNO" is
-left alone). `isGeneratedStickerCaption` is the one "was this generated or
+left alone). A number over 20 on its own (no fallback fits) goes the same way,
+print run or not. A "number outlasts X" rule needs that exit for a number that
+can never fit, or cards main prints turn pink. `isGeneratedStickerCaption` is the one "was this generated or
 typed" test (both rules, with and without the print run).
 
 The year and set come back only when the "#" can stay; name and levels may
@@ -24,7 +26,9 @@ year back on ordinary short cards (a hand-made 2024 set's "Base #1" becomes
 quick-added card's "Card name" is a subject, kept whole, never cut to a surname.
 
 **How to apply:** keep the old rule exported beside the new one and compare it
-with `git show origin/main:` of the module over a generated set. For specs, read
+with `git show origin/main:` of the module over a generated set (count cards
+non-pink on main, pink on the branch; the card-name input is `subjectName`, and
+a generator passing `cardName` is silently nameless). For specs, read
 the born caption from a throwaway `convex/*.test.ts` that builds the chain with
 `addCustomSelectorOption` + `addCustomCard` (delete it after); vary
 ATTEMPT_TOKEN length (7 to 12). E2E resets empty the `captionWords` table, so

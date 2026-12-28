@@ -39,7 +39,13 @@
  * 20, the number goes too and the rest is refilled round the print run ("Black
  * Daniels /99" for a number too long to sit beside "/99"), all but the year and
  * set: they never stand in the number's place. That stands only when at least 2
- * pieces are said; otherwise the fallbacks run, as below. A
+ * pieces are said; otherwise the fallbacks run, as below. A number over 20 on
+ * its own, which no fallback can say, goes the same way, print run or not, when
+ * the card would otherwise be pink (level "Wide", a 15-letter last name and a
+ * 26-character number are "Wide <name>"; NEO-1056; Jason, 2026-12-28: "we can
+ * use 20 as our threshold for number as well"): the rest but the year and set is
+ * refilled, and it stands only when at least 2 pieces are said, else the caption
+ * stays pink. A
  * card with no number (NNO or blank) holds only its
  * last name to 20 (NEO-929; Jason, 2026-12-21: "we should drop name but at 20
  * not 15 character limits"), and its levels and print run drop to fit 15.
@@ -399,8 +405,10 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
  * Else the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, refilled, always graded
  * blue (`check`) so the operator is
- * told the rest was left out; a card none of them fits keeps the dropped
- * caption, pink. Empty only when the card has no piece
+ * told the rest was left out. On a card none of them fits, the number (over 20
+ * on its own) goes and the rest but the year and set is refilled, when that says
+ * at least 2 pieces; else the card keeps the dropped caption, pink. Empty only
+ * when the card has no piece
  * at all. The level is derived here every time; no flag is stored.
  * `copySerial` (`copySerialText`) is one copy's own serial number, for its sticker.
  */
@@ -468,28 +476,40 @@ function captionUnder(
     const said = new Map(kept.map((piece) => [piece, piece]));
     return refilled(rule, inputs, words, { all, said, dropped, caption }).result;
   }
-  // NEO-1056 — the number and print run are over 20 together: the number goes, the print run stays.
-  const [number, run] = kept;
-  if (rule.refills && number?.kind === "number" && run?.kind === "run") {
+  // What a caption saying `said` leaves out, in the order the drops would have given it up.
+  const leftOut = (said: ReadonlyMap<Piece, Piece>) =>
+    all
+      .filter((piece) => !said.has(piece))
+      .sort((a, b) => rule.order.indexOf(a.kind) - rule.order.indexOf(b.kind));
+  // NEO-1056 — the number goes and the rest is refilled, round the print run if the card has one.
+  // Not the year or set: without the number they would leave a caption that does not name the card.
+  const withoutNumber = (): StickerCaptionResult | undefined => {
+    const run = all.find(({ kind }) => kind === "run");
+    const said = new Map<Piece, Piece>(run ? [[run, run]] : []);
     const without = refilled(rule, inputs, words, {
       all,
-      said: new Map([[run, run]]),
-      // Not the year or set: beside the print run alone they would leave a caption that does not name the card.
-      dropped: [...dropped.filter(({ kind }) => kind !== "year" && kind !== "set"), number],
-      caption: run.text,
+      said,
+      dropped: leftOut(said).filter(({ kind }) => kind !== "year" && kind !== "set"),
+      caption: run?.text ?? "",
     });
     // At least 2 pieces; each one that came back fitted a limit of 20 or less.
-    if (without.pieces >= STICKER_CAPTION_MIN_PIECES) return without.result;
+    return without.pieces >= STICKER_CAPTION_MIN_PIECES ? without.result : undefined;
+  };
+  // The number and print run are over 20 together: the number goes, the print run stays.
+  const [number, run] = kept;
+  if (rule.refills && number?.kind === "number" && run?.kind === "run") {
+    const result = withoutNumber();
+    if (result) return result;
   }
   const fallback = fallbackCaption(inputs, all, words, copySerial);
-  if (fallback === undefined) return { caption, level: captionLevel(caption) };
+  if (fallback === undefined) {
+    // No step fits: a number over 20 on its own goes too.
+    const result = rule.refills && all.some(({ kind }) => kind === "number") ? withoutNumber() : undefined;
+    return result ?? { caption, level: captionLevel(caption) };
+  }
   if (!rule.refills || !fallback.refill) return { caption: fallback.caption, level: "check" };
   const said = new Map(fallback.pieces.map((piece) => [piece.of ?? piece, piece]));
-  // What the fallback left out, in the order the drops would have given it up.
-  const leftOut = all
-    .filter((piece) => !said.has(piece))
-    .sort((a, b) => rule.order.indexOf(a.kind) - rule.order.indexOf(b.kind));
-  const { result } = refilled(rule, inputs, words, { all, said, dropped: leftOut, caption: fallback.caption });
+  const { result } = refilled(rule, inputs, words, { all, said, dropped: leftOut(said), caption: fallback.caption });
   return { caption: result.caption, level: "check" };
 }
 

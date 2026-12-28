@@ -1552,6 +1552,57 @@ describe("the card number gives way to the print run (NEO-1056)", () => {
     expect(stickerCaptionResult({ ...daniels, printRun: undefined })).toEqual(blue("#CPA-ABCD-EFGH-1234"));
   });
 
+  test("a number over 20 on its own is left out with no print run too: Wide <name>, as the spec's cards", () => {
+    // The E2E spec's N1: a 26-character number, level "Wide", a 15-character card name, no print run.
+    const name = "Kcxxxxxxxxxxxxx";
+    const card: ListingCardInputs = {
+      cardNumber: "Nxxxxxxxxxxx00000000000000",
+      subjectName: name,
+      year: "2024",
+      setName: "Topps",
+      titleLevels: level("Wide"),
+    };
+    expect([name.length, card.cardNumber!.length]).toEqual([15, 26]);
+    expect(stickerCaptionResult(card)).toEqual(blue(`Wide ${name}`));
+    // The old drop order gave the number up first and said the same.
+    expect(stickerCaptionBeforeNeo1056(card, TABLE)).toBe(`Wide ${name}`);
+  });
+
+  test("a number is left out only over 20: 20 characters stand alone, 21 do not", () => {
+    const card = { playerNames: ["Jayden Daniels"], titleLevels: level("Black") };
+    expect(stickerCaptionResult({ ...card, cardNumber: "A".repeat(20) })).toEqual(blue("A".repeat(20)));
+    expect(stickerCaptionResult({ ...card, cardNumber: "A".repeat(21) })).toEqual(clean("Black Daniels"));
+  });
+
+  test("a number over 20 with nothing else to say stays, pink", () => {
+    const number = "A".repeat(21);
+    // At the floor, pink, the "#" is gone already.
+    expect(stickerCaptionResult({ cardNumber: number })).toEqual({ caption: number, level: "fix" });
+    // One other piece is not the 2 a caption keeps.
+    expect(stickerCaptionResult({ cardNumber: number, titleLevels: level("Black") })).toEqual({
+      caption: `Black ${number}`,
+      level: "fix",
+    });
+    expect(stickerCaptionResult({ cardNumber: number, playerNames: ["Jayden Daniels"] })).toEqual({
+      caption: `${number} Daniels`,
+      level: "fix",
+    });
+  });
+
+  test("the year and set don't stand in an oversized number's place", () => {
+    const card = { cardNumber: "A".repeat(21), playerNames: ["Jayden Daniels"], year: "2024", setName: "Topps" };
+    expect(stickerCaptionResult(card)).toEqual({ caption: `${"A".repeat(21)} Daniels`, level: "fix" });
+    expect(stickerCaptionBeforeNeo1056(card, TABLE)).toBe(`${"A".repeat(21)} Daniels`);
+  });
+
+  test("the old drop order's oversized number is as before", () => {
+    const number = "A".repeat(21);
+    // Number and name are all that card has: pink under both rules.
+    expect(stickerCaptionBeforeNeo1056({ cardNumber: number, playerNames: ["Juan Soto"] }, TABLE)).toBe(
+      `${number} Soto`,
+    );
+  });
+
   test("the old drop order never leaves a number out for the print run", () => {
     expect(stickerCaptionBeforeNeo1056(daniels, TABLE)).toBe("Black Daniels /99");
     const long = { cardNumber: "A".repeat(17), titleLevels: level("Gold"), printRun: 99 };
