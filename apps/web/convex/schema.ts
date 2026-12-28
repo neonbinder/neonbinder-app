@@ -5311,8 +5311,9 @@ export default defineSchema({
     repeatOfPairId: v.optional(v.id("placeholderPairs")),
     // NEO-382 — the collector's answers on the intake screen: "Different
     // Cards" (NEO-1073: on every scan of the tile it was pressed on, so each
-    // saves on its own line; cleared when the row's card changes or it is
-    // brought back), a pair set aside ("Reject card"), and the save: the line
+    // saves on its own line; on a numbered card or a raw 1 of 1 it answers
+    // "Second copy"; cleared when the row's card changes or it is brought
+    // back), a pair set aside ("Reject card"), and the save: the line
     // the copies went on, how many were added, and when. A saved or set-aside
     // row is never re-matched. NEO-1073: of the scans saved together only the
     // lead has `savedCopyId`; the others have `savedAt` and `savedQuantity` 0,

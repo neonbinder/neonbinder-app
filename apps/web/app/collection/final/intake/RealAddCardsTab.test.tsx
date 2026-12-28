@@ -195,7 +195,7 @@ const listed = vi.hoisted(() => {
           return folded;
         }
         if (!row.cardId || row.savedAt !== undefined || row.setAside) return row;
-        return { ...row, tile: { pairIds: [row.pairId], copies: 1, canSplit: false, bandPairId: row.pairId } };
+        return { ...row, tile: { pairIds: [row.pairId], copies: 1, canSplit: false, raises: false, bandPairId: row.pairId } };
       });
       answers.set(matches, rows);
     }
@@ -291,8 +291,8 @@ vi.mock("./AddCardsChecklist", () => ({
 }));
 // NEO-939 — a wide pick's checklist and Prices needed list have their own tests.
 vi.mock("./WidePickChecklist", () => ({
-  default: ({ title, homeKind }: { title: string | null; homeKind: string }) => (
-    <section aria-label="Wide checklist stand-in" data-kind={homeKind}>
+  default: ({ title, homeKind, savedRows }: { title: string | null; homeKind: string; savedRows: unknown[] }) => (
+    <section aria-label="Wide checklist stand-in" data-kind={homeKind} data-saved={JSON.stringify(savedRows)}>
       {title}
     </section>
   ),
@@ -6511,7 +6511,8 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
       .mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(fitsAnswer({ card1: [] })))));
     // Two tiles of one card, as after "Different Cards".
     const { runId } = show([1, 2], (n) => rowOf(n, { cardId: "card1", card: card(1), repeatIsSecondCopy: true }));
-    const name = `Fits: Rookies, file ${label(1)} here`;
+    // NEO-1073: each says which scan it is.
+    const name = new RegExp(`^Fits: Rookies, file ${label(1)}, scan \\d of 2 here$`);
     const buttons = await screen.findAllByRole("button", { name });
     expect(buttons).toHaveLength(2);
     await act(async () => {
@@ -8039,6 +8040,25 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     expect(panel()).not.toBeNull();
   });
 
+  it("NEO-1073: hands the wide checklist only the rows that hold a line, with when", () => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(2), photo(3), photo(4), photo(5)], homeKind: "binder", variantId: null });
+    mocks.data.run = { ...(mocks.data.run as object), scope: { kind: "any" }, pickTitle: "Any sport" };
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }, { frontIndex: 4, backIndex: 5 }];
+    const rows = (savedAt: number) => [
+      rowOf(1, { savedAt, savedCopyId: "copy1", savedQuantity: 2 }),
+      rowOf(2, { cardId: "card1", card: card(1), savedAt, savedQuantity: 0 }),
+    ];
+    mocks.data.matches = rows(1);
+    const view = render(<Tab runId={runId} />);
+    const handed = () =>
+      JSON.parse(screen.getByRole("region", { name: "Wide checklist stand-in" }).getAttribute("data-saved")!);
+    expect(handed()).toEqual([{ pairId: "pair1", cardId: "card1", checklistId: "list1", savedAt: 1 }]);
+    mocks.data.matches = rows(7);
+    view.rerender(<Tab runId={runId} />);
+    expect(handed()).toEqual([{ pairId: "pair1", cardId: "card1", checklistId: "list1", savedAt: 7 }]);
+  });
+
   it("sends a serial number typed just before Save, as one copy", () => {
     show([rowOf(1, { haveHere: 2 })]);
     const serial = screen.getByRole("textbox", { name: "Serial number, #1 Player 1" });
@@ -8771,6 +8791,7 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     pairIds: ns.map((n) => `pair${n}`),
     copies: ns.length,
     canSplit: ns.length > 1,
+    raises: false,
     bandPairId: `pair${ns[0]}`,
     ...extra,
   });
@@ -9171,6 +9192,140 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     });
     expect(screen.getByRole("button", { name: `Bring back ${LABEL}, scan 1 of 2` }).textContent).toBe("Bring back");
     expect(screen.getByRole("button", { name: "Bring back #3 Player 3" })).toBeTruthy();
+  });
+
+  describe("several tiles of one card say which", () => {
+    const described = (el: HTMLElement) =>
+      el
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)!.textContent)
+        .join(" ");
+
+    it("numbers each tile's controls and what describes them; a lone or merged tile stays plain", () => {
+      const view = show([scan(1, { repeatIsSecondCopy: true }), scan(2, { repeatIsSecondCopy: true })]);
+      for (const n of [1, 2]) {
+        const of = `${LABEL}, scan ${n} of 2`;
+        expect(screen.getByRole("article", { name: of })).toBeTruthy();
+        for (const name of [`Save ${of}`, `Review ${of}`, `Open front of ${of}`, `Open back of ${of}`]) {
+          expect(screen.getByRole("button", { name })).toBeTruthy();
+        }
+        expect(screen.getByRole("textbox", { name: `Serial number, ${of}` })).toBeTruthy();
+        expect(described(count(n))).toContain(`${LABEL}, scan ${n} of 2`);
+      }
+      view.serve(merged([1, 2]));
+      expect(screen.getByRole("article", { name: LABEL })).toBeTruthy();
+      expect(described(count(1))).toContain(LABEL);
+      expect(described(count(1))).not.toContain(`${LABEL}, scan`);
+    });
+
+    it("numbers the Price field on a box run", () => {
+      mocks.data.common = { v1: 0.25 };
+      show([scan(1), scan(2)], { homeKind: "box" });
+      expect(screen.getByRole("textbox", { name: `Price, ${LABEL}, scan 2 of 2` })).toBeTruthy();
+    });
+  });
+
+  describe("the repeat still asked about", () => {
+    const QUESTION = "This card is already in this run. Is it a second copy, or the same card scanned twice?";
+    const repeat = () => scan(2, { tile: tileOf([2], { asksRepeat: true }), bulkGroup: undefined });
+    const second = `${LABEL}, scan 2 of 2`;
+    const tile = () => screen.getByRole("article", { name: second });
+
+    it("holds Count, Save and Fits, says why, and asks", async () => {
+      mocks.data.containers = [{ id: "b1", kind: "binder", name: "Rookies", smartRule: { combine: "all", terms: [] }, count: null }];
+      mocks.oneOff.mockResolvedValue([{ cardId: "card1", binders: [{ id: "b1", name: "Rookies" }] }]);
+      const view = show([scan(1), repeat()]);
+      expect(within(tile()).getByText(QUESTION)).toBeTruthy();
+      expect(count(2).disabled).toBe(true);
+      expect(count(1).disabled).toBe(false);
+      const saveIt = screen.getByRole("button", { name: `Save ${second}` });
+      expect(saveIt.getAttribute("aria-disabled")).toBe("true");
+      expect(document.getElementById(saveIt.getAttribute("aria-describedby")!)!.textContent).toBe(
+        "Say whether this is a second copy first.",
+      );
+      const fit = await screen.findByRole("button", { name: `Fits: Rookies, file ${second} here` });
+      expect(fit.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(saveIt);
+      expect(mocks.data.worded).toEqual([]);
+      expect(save()).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Save 1 matched" })).toBeTruthy();
+      await expectAccessibleInBothModes(view.container, { label: "Intake, a repeat asked about", rerender: view.again });
+    });
+
+    it("\"Second copy\" splits that scan; \"Same card, set it aside\" sets it aside", () => {
+      const { runId } = show([scan(1), repeat()]);
+      fireEvent.click(within(tile()).getByRole("button", { name: "Second copy" }));
+      expect(split()).toHaveBeenCalledExactlyOnceWith({ runId, pairId: "pair2" });
+      fireEvent.click(within(tile()).getByRole("button", { name: "Same card, set it aside" }));
+      expect(mocks.mutation("intakeRuns.setIntakeMatchAside")).toHaveBeenCalledExactlyOnceWith({
+        runId,
+        pairId: "pair2",
+        setAside: true,
+      });
+    });
+
+    it("the drawer asks too, and setting it aside there closes it", async () => {
+      const { runId } = show([scan(1), repeat()]);
+      fireEvent.click(screen.getByRole("button", { name: `Review ${second}` }));
+      const drawer = within(screen.getByRole("dialog"));
+      expect(drawer.getByText(QUESTION)).toBeTruthy();
+      fireEvent.click(drawer.getByRole("button", { name: "Same card, set it aside" }));
+      expect(mocks.mutation("intakeRuns.setIntakeMatchAside")).toHaveBeenCalledWith({ runId, pairId: "pair2", setAside: true });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("a typed serial is kept on the row before the save, and the question shows when the server flags it", () => {
+      const view = show([scan(1)]);
+      const serial = screen.getByRole("textbox", { name: `Serial number, ${LABEL}` });
+      type(serial as HTMLInputElement, "3/50");
+      enter(serial);
+      const kept = mocks.mutation("intakeRuns.setIntakeMatchSerial");
+      expect(kept.mock.invocationCallOrder[0]).toBeLessThan(save().mock.invocationCallOrder[0]);
+      view.serve([scan(1, { serialNumber: "3/50", tile: tileOf([1], { asksRepeat: true }) })]);
+      expect(screen.getByText(QUESTION)).toBeTruthy();
+    });
+  });
+
+  describe("a serial typed on the only tile, which holds several scans", () => {
+    const numbered = { serialNumber: "3/99", tile: tileOf([1]) };
+    const saved = { serialNumber: "3/99", savedAt: 5, savedCopyId: "copy1", savedQuantity: 1 };
+    const enterSerial = () => {
+      const serial = screen.getByRole<HTMLInputElement>("textbox", { name: `Serial number, ${LABEL}` });
+      act(() => serial.focus());
+      type(serial, "3/99");
+      enter(serial);
+    };
+
+    it.each([
+      ["the serial lands, then the save", true],
+      ["both land at once", false],
+    ])("leaves focus on the other scans' Count: %s", async (_label, twoSteps) => {
+      // A frame an earlier test asked for runs first, not over this one's focus.
+      await frames();
+      const view = show(merged([1, 2, 3]));
+      enterSerial();
+      await frames();
+      if (twoSteps) view.serve([scan(1, numbered), ...merged([2, 3])]);
+      view.serve([scan(1, saved), ...merged([2, 3])]);
+      await frames();
+      expect(document.activeElement).toBe(count(2));
+    });
+
+    it("the same from the drawer, which closes onto it", async () => {
+      await frames();
+      const view = show(merged([1, 2]));
+      fireEvent.click(screen.getByRole("button", { name: `Review ${LABEL}` }));
+      const serial = within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("textbox", { name: `Serial number, ${LABEL}` });
+      act(() => serial.focus());
+      type(serial, "3/99");
+      enter(serial);
+      view.serve([scan(1, numbered), scan(2)]);
+      view.serve([scan(1, saved), scan(2)]);
+      await frames();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(count(2));
+    });
   });
 
   it("a saved tile is one line: the scans saved with it show nowhere", () => {

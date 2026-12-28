@@ -203,6 +203,51 @@ export function intakeTiles<Row extends IntakeTileRow>(
   return tiles;
 }
 
+/** What `intakeAsksRepeat` reads of a pair's match row. */
+export interface IntakeRepeatRow {
+  pairId: string;
+  frontIndex: number;
+  serialNumber?: string;
+  repeatIsSecondCopy?: boolean;
+  setAside?: boolean;
+  savedAt?: number;
+}
+
+/**
+ * NEO-939 — a wide run, or one narrowed from wide: a SAVED scan comes before
+ * any unsaved one, whatever the scan order, so a re-scan of a saved card is
+ * always asked about.
+ */
+export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; wasWide?: boolean }): boolean {
+  return (run.variantId === undefined && run.scope !== undefined) || run.wasWide === true;
+}
+
+/**
+ * NEO-1073 — "This card is already in this run", asked for the two repeats that
+ * can't be taken as two copies: a raw 1 of 1 (`oneOfOne`), and a serial number
+ * an earlier scan of the card has too. Every other repeat just counts.
+ *
+ * `cardRows` is every row of the run naming the row's card. Earlier is scan
+ * order, with saved scans first under `savedOwns`. A set-aside scan is not in
+ * the run, and "Second copy" (`repeatIsSecondCopy`) answers it.
+ */
+export function intakeAsksRepeat(
+  row: IntakeRepeatRow,
+  cardRows: ReadonlyArray<IntakeRepeatRow>,
+  { oneOfOne, savedOwns, serialNumber = row.serialNumber }: { oneOfOne: boolean; savedOwns: boolean; serialNumber?: string },
+): boolean {
+  if (row.repeatIsSecondCopy || row.setAside || row.savedAt !== undefined) return false;
+  const serial = serialNumber?.trim();
+  if (!serial && !oneOfOne) return false;
+  return cardRows.some(
+    (other) =>
+      other.pairId !== row.pairId &&
+      !other.setAside &&
+      ((savedOwns && other.savedAt !== undefined) || other.frontIndex < row.frontIndex) &&
+      (oneOfOne || other.serialNumber?.trim() === serial),
+  );
+}
+
 /** The pill a row wears, least sure first. A wide pick's comes from its check. */
 const SURENESS = { none: 0, check: 1, checkThis: 1, likelyBase: 2, matched: 3 } as const;
 

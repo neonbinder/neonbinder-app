@@ -287,6 +287,13 @@ export default function AddCardsTab() {
       saveLikelyBase: () => saveBand("likelyBase"),
     },
   };
+  /** NEO-1073: several tiles of one card (split, numbered, a 1 of 1) read alike, so each says which. */
+  const whichOf = (item: Item) => {
+    const cardId = item.match.cardId;
+    const same = cardId ? tiles.filter((i) => i.stage === "review" && i.match.cardId === cardId) : [];
+    const of = scanName(same.findIndex((i) => i.id === item.id), same.length);
+    return of ? `, ${of}` : "";
+  };
   /** "Different Cards" shows only while saving would put scans together. */
   const merges = (item: Item) => item.stage === "review" && ((item.scans?.length ?? 1) > 1 || raisedBy(item) !== null);
 
@@ -653,6 +660,7 @@ export default function AddCardsTab() {
                     {isReview ? (
                       <ReviewTile
                         item={i}
+                        which={whichOf(i)}
                         sim={intake}
                         selected={i.id === selected?.id}
                         onOpen={() => setOpenId(i.id)}
@@ -780,6 +788,7 @@ function PhotoButton({
   onOpen,
   hideFileName,
   scan,
+  which = "",
 }: {
   item: Item;
   side: "front" | "back";
@@ -787,6 +796,8 @@ function PhotoButton({
   hideFileName?: boolean;
   /** NEO-1073: which of a tile's scans this is ("scan 2 of 3"), when it shows several. */
   scan?: string;
+  /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
+  which?: string;
   edit: PhotoEdit | undefined;
   onOpen: (opener: HTMLElement) => void;
 }) {
@@ -794,7 +805,7 @@ function PhotoButton({
   return (
     <button
       type="button"
-      aria-label={`Open ${side} of ${card ?? "this scan"}${scan ? `, ${scan}` : ""}`}
+      aria-label={`Open ${side} of ${card ?? "this scan"}${which}${scan ? `, ${scan}` : ""}`}
       {...photoOpenerProps(demoOpenerKey(item.id, side))}
       onClick={(e) => onOpen(e.currentTarget)}
       className={`block shrink-0 cursor-zoom-in rounded-md ${RING}`}
@@ -871,6 +882,7 @@ function MiniTile({
  */
 function ReviewTile({
   item,
+  which,
   sim,
   selected,
   onOpen,
@@ -883,6 +895,8 @@ function ReviewTile({
   onOpenPhoto,
 }: {
   item: Item;
+  /** NEO-1073: ", scan 2 of 2" where several tiles are this card; "" otherwise. */
+  which: string;
   sim: IntakeSim;
   selected: boolean;
   onOpen: () => void;
@@ -896,19 +910,21 @@ function ReviewTile({
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
   onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
 }) {
+  const titleId = useId();
   return (
     <div className={`rounded-md border-2 bg-surface p-2 ${edge(item, selected, sim.wide)}`}>
       <div className="flex flex-wrap gap-2">
         {/* Every scan of the card, its front and back kept together. */}
         <div className="flex max-w-full shrink-0 flex-wrap gap-2">
           {(item.scans ?? [item]).map((scan, n, all) => (
-            <div key={scan.id} className="flex gap-1">
+            <div key={scan.id} className="flex max-w-full flex-wrap gap-1">
               {(["front", "back"] as const).map((s) => (
                 <PhotoButton
                   key={s}
                   item={scan}
                   side={s}
                   size="sm"
+                  which={which}
                   scan={scanName(n, all.length)}
                   edit={editOf(scan.id, s)}
                   onOpen={(o) => onOpenPhoto(scan.id, s, o)}
@@ -919,7 +935,10 @@ function ReviewTile({
         </div>
         {/* Under the scans when the lane is too narrow for both, as on the signed-in screen. */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
-          <p className="m-0 truncate text-sm font-semibold text-ink">{cardTitle(item.match.cardId)}</p>
+          <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
+            {cardTitle(item.match.cardId)}
+            {which && <span className="sr-only">{which}</span>}
+          </p>
           {sim.wide && item.match.cardId && (
             <p className="m-0 text-xs text-ink-2 wrap-anywhere">{cardVersionLine(item.match.cardId)}</p>
           )}
@@ -944,8 +963,8 @@ function ReviewTile({
         <NeonButton size="1" variant="secondary" outline onClick={onOpen} aria-keyshortcuts="o">
           Review
         </NeonButton>
-        <QtyField item={item} sim={sim} onEnter={onEnter} />
-        {onPriceEnter && <PriceField item={item} sim={sim} defaults={defaults} onEnter={onPriceEnter} />}
+        <QtyField item={item} sim={sim} onEnter={onEnter} describedBy={titleId} />
+        {onPriceEnter && <PriceField item={item} sim={sim} defaults={defaults} which={which} onEnter={onPriceEnter} />}
         {onSplit && (
           <NeonButton
             size="1"
@@ -953,6 +972,7 @@ function ReviewTile({
             outline
             className="max-sm:min-h-11"
             {...{ [SPLIT_ATTR]: item.id }}
+            aria-describedby={titleId}
             // A press must not take focus from the count: leaving it would save.
             onMouseDown={(e) => e.preventDefault()}
             onClick={onSplit}
@@ -1029,7 +1049,10 @@ function Drawer({
                 part="scan"
                 scan={scanName(n, scans.length)}
                 onRun={(key) => {
-                  if (key === "x" || key === "X" || key === "u") onTakeOut(scan.id);
+                  if (key !== "x" && key !== "X" && key !== "u") return;
+                  onTakeOut(scan.id);
+                  // The button leaves with the scan: focus goes back to the title.
+                  requestAnimationFrame(() => document.getElementById("intake-drawer-title")?.focus());
                 }}
               />
             )}
@@ -1067,6 +1090,8 @@ function Drawer({
             <NeonButton
               variant="secondary"
               outline
+              className="max-sm:min-h-11"
+              aria-describedby="intake-drawer-title"
               {...{ [SPLIT_ATTR]: item.id }}
               onMouseDown={(e) => e.preventDefault()}
               onClick={onSplit}

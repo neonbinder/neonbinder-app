@@ -21,7 +21,8 @@
  * (`intakeTiles`, derived when listed, nothing stored). A save takes a tile's
  * scans at once; one of a card the run already saved raises that line
  * (`intakeRaiseTarget`). "Different Cards" (`splitIntakeTile`) keeps the scans
- * apart.
+ * apart. A numbered card or a raw 1 of 1 scanned twice is still asked about
+ * (`intakeAsksRepeat`): "Second copy" or set it aside.
  *
  * NEO-370: a run that saves into a listed box syncs to the collector's
  * listing platforms once the collector pressed "Done adding photos" (the
@@ -120,6 +121,8 @@ import {
   intakeLeastSure,
   intakeNamesFor,
   intakeShownCheckState,
+  intakeAsksRepeat,
+  intakeSavedPairOwns,
   intakeTiles,
   matchIntakePair,
   normalizeIntakeCardNumber,
@@ -871,6 +874,13 @@ const tileValidator = v.object({
   copies: v.number(),
   /** Saving would put two scans on one line: offer "Different Cards". */
   canSplit: v.boolean(),
+  /** Saving would raise a line the run already saved. */
+  raises: v.boolean(),
+  /**
+   * The one repeat still asked about (`intakeAsksRepeat`): "Second copy" or set
+   * it aside. The save is refused until then.
+   */
+  asksRepeat: v.optional(v.boolean()),
   /** The least sure scan, whose band and reason the tile shows. */
   bandPairId: v.id("placeholderPairs"),
   /**
@@ -1112,12 +1122,14 @@ function intakeCopyDetails(
  * home (a split "Fits" save's line is its home one), and only if a copy saved
  * now would fold into it (`foldsInto`), photos and pocket aside. With no price
  * of the collector's own, a box run takes the line's. A tile "Different Cards"
- * was pressed on raises nothing, and neither does a raw 1 of 1.
+ * was pressed on raises nothing, and neither does a numbered card or a raw 1 of
+ * 1. A line that `adding` more copies would take past `MAX_COPY_QUANTITY` is
+ * left alone.
  *
  * `members` are the tile's scans in the order they were made; `cardRows` every
  * row of the run naming their card.
  */
-async function intakeRaiseTarget(
+export async function intakeRaiseTarget(
   ctx: Pick<QueryCtx, "db">,
   run: Doc<"intakeRuns">,
   tile: {
@@ -1125,6 +1137,8 @@ async function intakeRaiseTarget(
     defaultCondition: Awaited<ReturnType<typeof defaultConditionOf>>;
     members: ReadonlyArray<Doc<"intakeMatches">>;
     cardRows: ReadonlyArray<Doc<"intakeMatches">>;
+    /** The copies the save would add. */
+    adding: number;
     serialNumber?: string;
     overrides?: Partial<NonNullable<Doc<"intakeRuns">["defaults"]>>;
   },
@@ -1132,6 +1146,8 @@ async function intakeRaiseTarget(
   const { home, members } = tile;
   const cardId = members[0]?.cardId;
   if (!cardId || !home || members.some((row) => row.repeatIsSecondCopy)) return null;
+  // One of a kind: no line it could go on, so none is read.
+  if (tile.serialNumber?.trim()) return null;
   const saved = tile.cardRows
     .filter((row) => row.savedAt !== undefined && row.savedCopyId !== undefined)
     .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
@@ -1167,7 +1183,7 @@ async function intakeRaiseTarget(
       { ...detailsOf(copy), slot: undefined },
       { ...next, minPriceCents, homeId: run.homeId, slot: undefined },
     );
-    return fits ? { row, copy, minPriceCents } : null;
+    return fits && copy.quantity + tile.adding <= MAX_COPY_QUANTITY ? { row, copy, minPriceCents } : null;
   }
   return null;
 }
@@ -1196,12 +1212,15 @@ async function intakeTileFields(
     else byCard.set(row.cardId, [row]);
     if (row.savedAt === undefined && !row.setAside) open.set(row.cardId, (open.get(row.cardId) ?? 0) + 1);
   }
+  /** Raw 1 of 1s scanned more than once: a tile a scan, and asked about. */
   const ownLine = new Set<Id<"cardChecklist">>();
   if (run.defaults?.grading === undefined) {
-    for (const [cardId, count] of open) {
-      if (count > 1 && (await ctx.db.get(cardId))?.printRun === 1) ownLine.add(cardId);
+    for (const cardId of open.keys()) {
+      const scans = byCard.get(cardId)!.filter((row) => !row.setAside).length;
+      if (scans > 1 && (await ctx.db.get(cardId))?.printRun === 1) ownLine.add(cardId);
     }
   }
+  const savedOwns = intakeSavedPairOwns(run);
 
   const fields = new Map<
     Id<"placeholderPairs">,
@@ -1218,6 +1237,7 @@ async function intakeTileFields(
       defaultCondition,
       members,
       cardRows: byCard.get(lead.cardId!) ?? [],
+      adding: members.length,
       serialNumber: lead.serialNumber,
     };
     const raise = await intakeRaiseTarget(ctx, run, target);
@@ -1229,12 +1249,19 @@ async function intakeTileFields(
     const groups = members.map((row) =>
       intakeBulkGroup({ ...row, checkState: intakeShownCheckState(row, wide) }, run.variantId !== undefined),
     );
-    const bulkGroup = groups.every((group) => group === groups[0]) ? (groups[0] ?? undefined) : undefined;
+    // A scan asked about is always a tile of its own (numbered, or a 1 of 1).
+    const asksRepeat =
+      members.length === 1 &&
+      intakeAsksRepeat(lead, target.cardRows, { oneOfOne: ownLine.has(lead.cardId!), savedOwns });
+    const bulkGroup =
+      !asksRepeat && groups.every((group) => group === groups[0]) ? (groups[0] ?? undefined) : undefined;
     fields.set(lead.pairId, {
       tile: {
         pairIds: members.map((row) => row.pairId),
         copies: members.length,
         canSplit: members.length > 1 || raise !== null,
+        raises: raise !== null,
+        ...(asksRepeat ? { asksRepeat } : {}),
         bandPairId: intakeLeastSure([lead, ...others]).pairId,
         ...(line?.copy.minPriceCents !== undefined ? { linePriceCents: line.copy.minPriceCents } : {}),
       },
@@ -1516,6 +1543,9 @@ async function requireTileRows(
   return { lead, members, cardRows };
 }
 
+/** NEO-1073 — a save of a repeat not answered yet (`intakeAsksRepeat`). */
+const REPEAT_UNANSWERED = "This card is already in this run. Say whether it's a second copy first.";
+
 /** NEO-1073 — a tile's scans are no longer the ones the screen showed. */
 const TILE_CHANGED = "Those scans got shuffled! Take another look and try again.";
 
@@ -1756,6 +1786,10 @@ function intakeSavedLine(
  * NEO-939 — the copy's scans are the pair's two sides as they stand now,
  * swapped or not, whatever the sync has got to.
  *
+ * NEO-1073 — a repeat still to be answered (`intakeAsksRepeat`: a serial number
+ * an earlier scan of the card has too, sent or on the row, or a raw 1 of 1) is
+ * refused.
+ *
  * NEO-939 — a serial number (blank = none) goes on the copy. It is one of a
  * kind, so with one, one copy is saved, whatever `quantity` was sent, and it is
  * saved on its own: with several `pairIds` it is refused (NEO-1073).
@@ -1858,6 +1892,19 @@ export const saveIntakeMatch = mutation({
     const overrides = Object.fromEntries(
       Object.entries(args.details ?? {}).filter(([, value]) => value !== undefined),
     );
+    // NEO-1073: the screen holds such a card; a number typed just now is caught here.
+    const oneOfOne =
+      (overrides.grading ?? run.defaults?.grading) === undefined && (await ctx.db.get(cardId))?.printRun === 1;
+    const savedOwns = intakeSavedPairOwns(run);
+    const unanswered = members.some((m) =>
+      intakeAsksRepeat(m, tile.cardRows, {
+        oneOfOne,
+        savedOwns,
+        serialNumber: m._id === row._id ? serialNumber : m.serialNumber,
+      }),
+    );
+    if (unanswered) refuse(COLLECTION_ERRORS.invalid, REPEAT_UNANSWERED);
+
     const home = await ctx.db.get(run.homeId);
     const defaultCondition = await defaultConditionOf(ctx, run.userId);
     const gate = new ListingGate(ctx, run.userId);
@@ -1868,11 +1915,16 @@ export const saveIntakeMatch = mutation({
     // included) gets it into a box by itself. With none, `addOne` refuses a save
     // into a box with no common price for the card's variant, and the throw
     // undoes anything this save wrote before it (`listingGate.ts`).
-    const addLine = (homeId: Id<"collectionContainers">, copies: number) =>
-      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, {
-        keepsOwnLine: true,
-        ownPriceStands: true,
-      });
+    const addLine = (homeId: Id<"collectionContainers">, copies: number, minPriceCents?: number) =>
+      addOne(
+        ctx,
+        run.userId,
+        cardId,
+        { ...detailsFor(homeId, copies), ...(minPriceCents !== undefined ? { minPriceCents } : {}) },
+        defaultCondition,
+        gate,
+        { keepsOwnLine: true, ownPriceStands: true },
+      );
 
     const now = Date.now();
     // What saving settles on every scan of the tile.
@@ -1893,16 +1945,8 @@ export const saveIntakeMatch = mutation({
       await touchRun(ctx, run);
     };
 
-    const raise = elsewhere
-      ? null
-      : await intakeRaiseTarget(ctx, run, {
-          home,
-          defaultCondition,
-          members,
-          cardRows: tile.cardRows,
-          serialNumber,
-          overrides,
-        });
+    const target = { home, defaultCondition, cardRows: tile.cardRows, serialNumber, overrides };
+    const raise = elsewhere ? null : await intakeRaiseTarget(ctx, run, { ...target, members, adding: quantity });
     if (raise) {
       const { change } = await addOne(
         ctx,
@@ -1934,12 +1978,21 @@ export const saveIntakeMatch = mutation({
       return { copyId: raise.copy._id, alreadySaved: false };
     }
 
+    // NEO-1073: copies going on a new line in a box with no price of the card's
+    // own take the line's price the tile showed: the rest of a Fits tap, and a
+    // typed count too big for that line.
+    const shown =
+      home?.kind === "box" && (overrides.minPriceCents ?? rowPriceCents) === undefined
+        ? await intakeRaiseTarget(ctx, run, { ...target, members: unpriced(members), adding: members.length })
+        : null;
+    const shownPrice = shown?.copy.minPriceCents;
+
     // NEO-974: a cert is one of a kind, and a split would hand it to two lines
     // that each pass on their own. The whole count is checked first, as one
     // line of it would be.
     if (restQuantity > 0) cleanDetails(detailsFor(targetId, quantity), defaultCondition);
-    const { result, change } = await addLine(targetId, binderQuantity);
-    const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity) : null;
+    const { result, change } = await addLine(targetId, binderQuantity, elsewhere ? undefined : shownPrice);
+    const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity, shownPrice) : null;
     const changes = rest ? [change, rest.change] : [change];
     await applyCopyChanges(ctx, run.userId, changes);
     await cardAddedEvents(ctx, run.userId, changes, "intake");
@@ -2033,6 +2086,7 @@ async function intakeLinePrice(
     defaultCondition: await defaultConditionOf(ctx, run.userId),
     members: unpriced(members),
     cardRows,
+    adding: members.length,
     serialNumber: row.serialNumber,
   });
   return raise?.copy.minPriceCents;

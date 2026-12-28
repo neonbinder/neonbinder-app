@@ -226,9 +226,10 @@ export function tileLabel(row: Pick<IntakeMatchRow, "card" | "frontIndex">, read
 }
 
 /** Why a card can't be saved yet; empty when it can. */
-export function whyNotSave(row: Pick<IntakeMatchRow, "cardId" | "cardPending">): string {
+export function whyNotSave(row: Pick<IntakeMatchRow, "cardId" | "cardPending" | "tile">): string {
   if (!row.cardId) return "Pick which card this is first.";
   if (row.cardPending) return "Still loading this card.";
+  if (row.tile?.asksRepeat) return "Say whether this is a second copy first.";
   return "";
 }
 
@@ -482,7 +483,8 @@ export function drawnTiles(
         tile: {
           pairIds: group.ids,
           copies: group.ids.length,
-          canSplit: group.ids.length > 1,
+          canSplit: group.ids.length > 1 || tile.raises,
+          raises: tile.raises,
           bandPairId: intakeLeastSure(scans).pairId,
           linePriceCents: tile.linePriceCents,
         },

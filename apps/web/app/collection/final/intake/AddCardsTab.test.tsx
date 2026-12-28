@@ -503,7 +503,10 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       expect(split[0]).toBe(tile);
       expect(document.activeElement).toBe(qty(tile));
       expect(screen.queryByRole("button", { name: "Different Cards" })).toBeNull();
-      expect(screen.queryByRole("button", { name: /scan 1 of/ })).toBeNull();
+      // One scan each: the only numbering left says which tile.
+      split.forEach((one, at) =>
+        expect(within(one).getByRole("button", { name: `Open front of #1 Ohtani, scan ${at + 1} of 2` })).toBeTruthy(),
+      );
     });
   }, 30_000);
 
@@ -615,6 +618,56 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       expect(dialog.getByRole("group", { name: "Fix this scan" })).toBeTruthy();
       expect(dialog.queryByRole("button", { name: "Different Cards" })).toBeNull();
       expect(ohtani()).toHaveLength(2);
+    });
+  }, 30_000);
+
+  const description = (el: HTMLElement) =>
+    el
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)!.textContent)
+      .join(" ");
+
+  it("tiles of one card each say which, on their controls and what describes them", async () => {
+    await at(45_000, async () => {
+      await press(within(ohtani()[0]).getByRole("button", { name: "Different Cards" }));
+      const [one, two, ...rest] = ohtani();
+      expect(rest).toHaveLength(0);
+      [one, two].forEach((tile, at) => {
+        const of = `#1 Ohtani, scan ${at + 1} of 2`;
+        expect(within(tile).getByRole("button", { name: `Open front of ${of}` })).toBeTruthy();
+        expect(within(tile).getByRole("button", { name: `Open back of ${of}` })).toBeTruthy();
+        expect(within(tile).getByRole("textbox", { name: `Price, ${of}` })).toBeTruthy();
+        expect(description(qty(tile))).toContain(of);
+      });
+    }, "inventory");
+  }, 30_000);
+
+  it("Different Cards is described by the card's title, on the tile and in the drawer", async () => {
+    await at(45_000, async () => {
+      const [tile] = ohtani();
+      const split = within(tile).getByRole("button", { name: "Different Cards" });
+      expect(description(split)).toBe("#1 Ohtani");
+      expect(split.className).toContain("max-sm:min-h-11");
+      // Front and back wrap, as on the signed-in screen.
+      const front = within(tile).getByRole("button", { name: "Open front of #1 Ohtani, scan 1 of 2" });
+      expect(front.parentElement!.className).toContain("flex-wrap");
+      await press(within(tile).getByRole("button", { name: "Review" }));
+      const inside = within(screen.getByRole("dialog")).getByRole("button", { name: "Different Cards" });
+      expect(description(inside)).toBe("#1 Ohtani");
+      expect(inside.className).toContain("max-sm:min-h-11");
+    });
+  }, 30_000);
+
+  it.each(["Unpair, scan 1 of 2", "Reject front"])("%s in the drawer puts focus on its title", async (name) => {
+    await at(45_000, async () => {
+      await press(within(ohtani()[0]).getByRole("button", { name: "Review" }));
+      const dialog = screen.getByRole("dialog");
+      const tools = within(within(dialog).getByRole("group", { name: "Fix scan 1 of 2" }));
+      const button = tools.getByRole("button", { name: new RegExp(`^${name}`) });
+      await act(async () => button.focus());
+      await press(button);
+      expect(document.activeElement).toBe(within(screen.getByRole("dialog")).getByRole("heading", { level: 2 }));
     });
   }, 30_000);
 });

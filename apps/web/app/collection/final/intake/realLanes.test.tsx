@@ -136,6 +136,9 @@ describe("words", () => {
     expect(whyNotSave({ cardId: undefined })).toBe("Pick which card this is first.");
     expect(whyNotSave({ cardId: "c" as never, cardPending: true })).toBe("Still loading this card.");
     expect(whyNotSave({ cardId: "c" as never })).toBe("");
+    expect(whyNotSave({ cardId: "c" as never, tile: { asksRepeat: true } as never })).toBe(
+      "Say whether this is a second copy first.",
+    );
   });
 
   test("every reason has words, and the conflict and shared-number ones name the number", () => {
@@ -949,6 +952,7 @@ describe("NEO-1073: repeat scans of one card", () => {
       pairIds,
       copies: pairIds.length,
       canSplit: pairIds.length > 1,
+      raises: false,
       bandPairId: pairIds[0],
       ...extra,
     }) as NonNullable<IntakeMatchRow["tile"]>;
@@ -1003,6 +1007,16 @@ describe("NEO-1073: repeat scans of one card", () => {
     // A scan that has left the tile leaves the held one too.
     const left = [scan(0, { tile: tileOf(["p0"]) })];
     expect(tiles(left, { held: { p0: { cardId: "c1", pairIds: ["p0", "p2"] } } })[0].scans).toEqual(["p0"]);
+  });
+
+  test("a held tile of one scan that would raise a line still offers the split, and so does the newcomer's", () => {
+    const rows = [scan(0, { tile: tileOf(["p0", "p2"], { raises: true }) }), scan(2)];
+    const held = { p0: { cardId: "c1", pairIds: ["p0"] } };
+    const carved = drawnTiles(rows, { held, prefer: [], drawn: [], oneChecklist: true });
+    expect(carved.map((row) => row.tile)).toEqual([
+      expect.objectContaining({ pairIds: ["p0"], canSplit: true, raises: true }),
+      expect.objectContaining({ pairIds: ["p2"], canSplit: true, raises: true }),
+    ]);
   });
 
   test("a hold is over once its tile names another card", () => {

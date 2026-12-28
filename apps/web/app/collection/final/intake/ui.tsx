@@ -273,7 +273,18 @@ export const SPLIT_ATTR = "data-intake-split";
  * nothing is typed the new number is selected and said; once something is
  * typed, the tile keeps the scans it had and the number stays.
  */
-export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; onEnter?: () => void }) {
+export function QtyField({
+  item,
+  sim,
+  onEnter,
+  describedBy,
+}: {
+  item: Item;
+  sim: IntakeSim;
+  onEnter?: () => void;
+  /** NEO-1073: the id of the card's title, so the field is heard with the card it counts. */
+  describedBy?: string;
+}) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const grown = useRef<HTMLSpanElement>(null);
@@ -345,7 +356,7 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
           } else save(draft);
         }}
         className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
       <span id={`${id}-hint`} className="sr-only">
@@ -552,18 +563,21 @@ export function PriceField({
   sim,
   defaults,
   onEnter,
+  which = "",
 }: {
   item: Item;
   sim: IntakeSim;
   defaults: Details;
   onEnter?: (priceCents: number | null) => void;
+  /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
+  which?: string;
 }) {
   // PriceInput hands over only a price or a blank (`priceProblem`).
   const parse = (text: string): number | null => (text ? Math.round(Number(text) * 100) : null);
   return (
     <PriceInput
       owner={item.id}
-      cardLabel={cardTitle(item.match.cardId)}
+      cardLabel={`${cardTitle(item.match.cardId)}${which}`}
       cents={effectiveDetails(item, defaults).priceCents}
       disabled={!item.match.cardId}
       onCommit={(text) => sim.actions.setDetails(item.id, { priceCents: parse(text) })}

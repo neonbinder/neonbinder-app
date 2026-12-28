@@ -9,10 +9,12 @@ import { describe, expect, test } from "vitest";
 import {
   INTAKE_MATCHED_MIN,
   INTAKE_NONE_BELOW,
+  intakeAsksRepeat,
   intakeBandFor,
   intakeBulkGroup,
   intakeLeastSure,
   intakeNamesFor,
+  intakeSavedPairOwns,
   intakeShownCheckState,
   intakeTiles,
   matchIntakePair,
@@ -269,5 +271,35 @@ describe("intakeShownCheckState on one checklist (NEO-939)", () => {
     expect(intakeShownCheckState({ checkAttempt: 2, checkState: "done" }, false)).toBe("done");
     expect(intakeShownCheckState({ checkAttempt: 2, savedAt: 1 }, false)).toBeUndefined();
     expect(intakeShownCheckState({ checkAttempt: 2, setAside: true }, false)).toBeUndefined();
+  });
+});
+
+describe("intakeAsksRepeat (NEO-1073)", () => {
+  const scan = (frontIndex: number, extra: Record<string, unknown> = {}) => ({
+    pairId: `p${frontIndex}`,
+    frontIndex,
+    ...extra,
+  });
+  const serial = { serialNumber: "3/50" };
+  const asks = (row: ReturnType<typeof scan>, others: ReturnType<typeof scan>[], savedOwns = false, oneOfOne = false) =>
+    intakeAsksRepeat(row, [row, ...others], { oneOfOne, savedOwns });
+
+  test("only a later scan of the same serial, or of a raw 1 of 1", () => {
+    expect(asks(scan(2, serial), [scan(0, serial)])).toBe(true);
+    expect(asks(scan(0, serial), [scan(2, serial)])).toBe(false);
+    expect(asks(scan(2, serial), [scan(0, { serialNumber: "4/50" })])).toBe(false);
+    expect(asks(scan(2), [scan(0)])).toBe(false);
+    expect(asks(scan(2), [scan(0)], false, true)).toBe(true);
+    expect(asks(scan(2), [scan(0, { setAside: true })], false, true)).toBe(false);
+    expect(asks(scan(2, { repeatIsSecondCopy: true }), [scan(0)], false, true)).toBe(false);
+  });
+
+  test("on a wide or narrowed run a saved scan comes first, whatever the order", () => {
+    const later = scan(2, { ...serial, savedAt: 1 });
+    expect(asks(scan(0, serial), [later])).toBe(false);
+    expect(asks(scan(0, serial), [later], true)).toBe(true);
+    expect(intakeSavedPairOwns({ scope: {} })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v" })).toBe(false);
   });
 });

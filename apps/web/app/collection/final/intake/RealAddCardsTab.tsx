@@ -2088,12 +2088,18 @@ function useRunMatches(run: RunSummary | null): { matches: IntakeMatchRow[] | un
   return { matches: list, savedArrived: arrived };
 }
 
-/** NEO-939 — the run's saved rows for the wide checklist panel: the same array until one of them changes. */
+/**
+ * NEO-939 — the run's saved rows for the wide checklist panel: the same array
+ * until one of them changes. NEO-1073: only a row that holds a line, and
+ * `savedAt` moves when that line is raised.
+ */
 function useSavedRows(matches: IntakeMatchRow[] | undefined) {
   const saved = (matches ?? []).flatMap((r) =>
-    r.savedAt !== undefined && r.cardId && r.checklistId ? [{ pairId: r.pairId, cardId: r.cardId, checklistId: r.checklistId }] : [],
+    r.savedAt !== undefined && r.savedCopyId && r.cardId && r.checklistId
+      ? [{ pairId: r.pairId, cardId: r.cardId, checklistId: r.checklistId, savedAt: r.savedAt }]
+      : [],
   );
-  const key = saved.map((r) => `${r.pairId}:${r.cardId}:${r.checklistId}`).join();
+  const key = saved.map((r) => `${r.pairId}:${r.cardId}:${r.checklistId}:${r.savedAt}`).join();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `saved`, spelled stably
   return useMemo(() => saved, [key]);
 }
@@ -2355,6 +2361,8 @@ function RunWorkspace({
       return rest;
     });
   const saving = useRef(new Set<string>());
+  /** NEO-1073: the scans a numbered save leaves behind, and the tile they were in. */
+  const leftBehind = useRef<{ from: Id<"placeholderPairs">; pairId: Id<"placeholderPairs"> } | null>(null);
 
   const fail = (e: unknown) => notify(writeErrorMessage(e));
   const markSent = useTypedSince();
@@ -2375,7 +2383,8 @@ function RunWorkspace({
   };
   const photoLiveLine = usePhotoNews(matches);
   const splitNews = useSplitNews(matches);
-  const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending;
+  // NEO-1073: a numbered card or a raw 1 of 1 scanned twice waits for its answer (the server says which).
+  const canSave = (row: IntakeMatchRow) => !!row.cardId && !row.cardPending && !row.tile?.asksRepeat;
 
   /**
    * NEO-925 — the smart binders each open card fits ("Fits: <binder>"), read
@@ -2419,6 +2428,8 @@ function RunWorkspace({
     }
     saving.current.add(row.pairId);
     const cardId = row.cardId;
+    const rest = numbered ? row.tile?.pairIds.find((id) => id !== row.pairId) : undefined;
+    leftBehind.current = rest ? { from: row.pairId, pairId: rest } : null;
     // NEO-481: a price typed on the tile wins at the save (the server's own
     // order: this, then the row's kept price, then the run's Min price). It is
     // the card's own price only, and enough to get it into a box (NEO-975).
@@ -2578,7 +2589,12 @@ function RunWorkspace({
   };
   // NEO-939: two waiting cards of a wide pick can read the same; those also say which checklist.
   const names = wide ? wideNames(review, byIndex) : undefined;
-  const nameOf = (row: IntakeMatchRow) => names?.get(row.pairId) ?? tileLabel(row, readFor(row));
+  /** NEO-1073: several tiles of one card (split, numbered, a 1 of 1) read alike, so each says which. */
+  const whichOf = (row: IntakeMatchRow) => {
+    const same = row.cardId ? review.filter((other) => other.cardId === row.cardId) : [];
+    return scanName(same.findIndex((other) => other.pairId === row.pairId), same.length);
+  };
+  const nameOf = (row: IntakeMatchRow) => `${names?.get(row.pairId) ?? tileLabel(row, readFor(row))}${whichOf(row)}`;
   // NEO-939: "Check this" cards with one set and version list share one question, asked on the first of them.
   const groups = new Map<string, IntakeMatchRow[]>();
   if (wide) {
@@ -2710,8 +2726,29 @@ function RunWorkspace({
     if (drawerMoved.current) requestAnimationFrame(() => focusFell() && focusTile(on, true));
     drawerMoved.current = false;
   };
-  /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
-  const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
+  /**
+   * A card off the lane: focus the first card left on its Count, else the lane's
+   * heading. NEO-1073: a numbered save from a tile of several leaves the other
+   * scans, whose tile isn't drawn yet: focus waits for it (`awaitRest`).
+   */
+  const awaitRest = useRef<typeof leftBehind.current>(null);
+  const landOnFirst = (leaving: Id<"placeholderPairs">) => {
+    const next = firstLeft(leaving);
+    const rest = leftBehind.current;
+    leftBehind.current = null;
+    if (!next && rest?.from === leaving) awaitRest.current = rest;
+    else focusTile(next, true);
+  };
+  useEffect(() => {
+    const waiting = awaitRest.current;
+    if (!waiting) return;
+    const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}="${waiting.pairId}"]`);
+    if (!tile) return;
+    awaitRest.current = null;
+    // Only from the card just saved, or from nowhere: focus anywhere else is the collector's.
+    const at = document.activeElement;
+    if (focusFell() || at?.closest(`[${TILE_ATTR}="${waiting.from}"]`)) landOnTile(tile, waiting.pairId, true);
+  });
   /**
    * NEO-939: the open card left the lane to be checked again ("Let the matcher
    * pick again"). Its drawer is closed for good, not held to reopen when the
@@ -3099,7 +3136,8 @@ function RunWorkspace({
                 onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
                 wide={wide}
-                name={names?.get(row.pairId)}
+                name={nameOf(row)}
+                which={whichOf(row)}
                 serials={serials}
                 group={groupQuestion(row)}
               />
@@ -4355,6 +4393,7 @@ function ReviewTile({
   runId,
   wide,
   name,
+  which,
   serials,
   group,
 }: {
@@ -4383,13 +4422,15 @@ function ReviewTile({
   runId: Id<"intakeRuns">;
   /** NEO-939: the run's pick reaches wider than one checklist. */
   wide: boolean;
-  /** NEO-939: the card's name where another waiting card reads the same. */
-  name: string | undefined;
+  /** The card's name on its controls, told apart from any other waiting tile that reads the same. */
+  name: string;
+  /** NEO-1073: ", scan 2 of 2" where several tiles are this card; "" otherwise. */
+  which: string;
   serials: Serials;
   /** NEO-939: the question this tile's group shares, on its first card. */
   group: ReactNode;
 }) {
-  const label = name ?? tileLabel(row, read);
+  const label = name;
   const band = bandOfRow(bandRow);
   const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
@@ -4430,6 +4471,8 @@ function ReviewTile({
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
           <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
             {cardLabel(row.card)}
+            {/* NEO-1073: what Count and Different Cards are described by. */}
+            {which && <span className="sr-only">{which}</span>}
           </p>
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
           <RowBand row={bandRow} wide={wide} />
@@ -4451,7 +4494,7 @@ function ReviewTile({
         </div>
       </div>
       {group && <div className="mt-2">{group}</div>}
-      <Prompts row={row} shown={bandRow} wide={wide} actions={actions} onAnswered={() => onAnswered(false)} />
+      <Prompts row={row} shown={bandRow} wide={wide} actions={actions} onAnswered={onAnswered} />
       {wide && !bandRow.byUser && band === "check" && (
         <div className="mt-2 empty:hidden">
           {/* NEO-1073: a later scan checked again leaves; the card stays here. */}
@@ -4672,14 +4715,26 @@ function Prompts({
   shown: IntakeMatchRow;
   wide: boolean;
   actions: RowActions;
-  /** The answer's button is gone; where focus goes. */
-  onAnswered: () => void;
+  /** The answer's button is gone; where focus goes. True when the card leaves the lane. */
+  onAnswered: (movesOn: boolean) => void;
 }) {
-  const answer = (act: () => void) => {
+  const answer = (act: () => void, movesOn = false) => {
     act();
-    onAnswered();
+    onAnswered(movesOn);
   };
   const parts: ReactNode[] = [];
+  if (row.tile?.asksRepeat) {
+    parts.push(
+      <Prompt key="repeat" text="This card is already in this run. Is it a second copy, or the same card scanned twice?">
+        <NeonButton size="1" variant="secondary" onClick={() => answer(() => actions.split(row))}>
+          Second copy
+        </NeonButton>
+        <NeonButton size="1" variant="negative" outline onClick={() => answer(() => actions.aside(row, true), true)}>
+          Same card, set it aside
+        </NeonButton>
+      </Prompt>,
+    );
+  }
   const others = shown.candidates.filter((c) => c._id !== row.cardId);
   // NEO-939: a wide pick's candidates can be one card in several sets, and their names don't say which.
   // Buttons that read alike are no choice: the version picker (which names the sets) asks instead.
@@ -5041,7 +5096,13 @@ function Drawer({
             </div>
           );
         })}
-        <Prompts row={row} shown={bandRow} wide={wide} actions={actions} onAnswered={toTitle} />
+        <Prompts
+          row={row}
+          shown={bandRow}
+          wide={wide}
+          actions={actions}
+          onAnswered={(movesOn) => (movesOn ? onMoveOn(() => {}) : toTitle())}
+        />
         {checking && (
           <CheckActions
             runId={run._id}
