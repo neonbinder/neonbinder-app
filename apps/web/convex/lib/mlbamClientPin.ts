@@ -41,7 +41,7 @@ export function walkSourceFiles(fs: PinFs, dir: string, out: string[] = []): str
 
 /** The names no client file may carry, in any case: every source id slot and its table. */
 export const SOURCE_ID_NAMES =
-  /mlbam|gsisId|espnAthleteId|nflverseCoach|nflverseTeam|cfbdAthleteId|cfbdCoachId|cfbdTeamId|npbPlayerId|npbTeamCode|espnNbaAthleteId|espnWnbaAthleteId|espnNbaCoachId|espnWnbaCoachId|espnNbaTeamId|espnWnbaTeamId|espnMcbbAthleteId|espnWcbbAthleteId|espnMcbbCoachId|espnWcbbCoachId|espnCollegeBasketballTeamId|nhlPlayerId|nhlCoachId|nhlTeamId|playerSourceIds/i;
+  /mlbam|gsisId|espnAthleteId|nflverseCoach|nflverseTeam|cfbdAthleteId|cfbdCoachId|cfbdTeamId|npbPlayerId|npbTeamCode|espnNbaAthleteId|espnWnbaAthleteId|espnNbaCoachId|espnWnbaCoachId|espnNbaTeamId|espnWnbaTeamId|espnMcbbAthleteId|espnWcbbAthleteId|espnMcbbCoachId|espnWcbbCoachId|espnCollegeBasketballTeamId|nhlPlayerId|nhlCoachId|nhlTeamId|espnSoccerAthleteId|espnWomensSoccerAthleteId|espnSoccerTeamId|playerSourceIds/i;
 
 /** The files among `files` that name a source id (MLB's or another's), in any case. */
 export function filesNamingMlbam(fs: PinFs, files: ReadonlyArray<string>): string[] {

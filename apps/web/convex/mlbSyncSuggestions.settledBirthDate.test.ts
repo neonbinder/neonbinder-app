@@ -674,6 +674,8 @@ describe("NEO-989: which links are one source", () => {
       espnWcbbCoachId: "espn",
       nhlPlayerId: "nhl",
       nhlCoachId: "nhl",
+      espnSoccerAthleteId: "espn",
+      espnWomensSoccerAthleteId: "espn",
     });
   });
 

@@ -3983,6 +3983,11 @@ export default defineSchema({
       // and the caller picks by season. The NHL only: another hockey league's
       // ids never go here.
       nhlTeamId: v.optional(v.string()),
+      // NEO-956: ESPN's soccer team id, text, a link only (guard: isEspnTeamId).
+      // One slot for men's and women's clubs: ESPN's soccer team ids are one id
+      // space, and each club is its own row. NOT unique: a club spans NB era
+      // rows, so the index can return several and the caller picks by year.
+      espnSoccerTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -4024,6 +4029,10 @@ export default defineSchema({
     // histories find their team by id + season; the link script fills it).
     // Never query with `undefined`: every unlinked row sits there.
     .index("by_nhl_team_id", ["externalIds.nhlTeamId"])
+    // NEO-956: every NB era row carrying one ESPN soccer team id (the load finds
+    // its club by id + season). Never query with `undefined`: every unlinked row
+    // sits there.
+    .index("by_espn_soccer_team_id", ["externalIds.espnSoccerTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —

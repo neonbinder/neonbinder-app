@@ -197,6 +197,20 @@ describe("linkPlayerSourceId", () => {
     expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "nhlPlayerId", "901"))).toBe("invalid");
   });
 
+  test("NEO-956: the men's and women's soccer slots are apart, and each keeps one id per person", async () => {
+    const { t, a, b } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnSoccerAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnWomensSoccerAthleteId", "91"))).toBe("linked");
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnSoccerAthleteId", "91"))).toEqual([a]);
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "espnWomensSoccerAthleteId", "91"))).toEqual([b]);
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ espnSoccerAthleteId: "91" });
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnSoccerAthleteId", "91"))).toBe("heldByOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnSoccerAthleteId", "92"))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnWomensSoccerAthleteId", "92"))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "espnSoccerAthleteId", "092"))).toBe("invalid");
+    expect(await allRows(t)).toHaveLength(2);
+  });
+
   test("a row whose player is gone is skipped by reads and deleted in passing by a link", async () => {
     const { t, a, b } = await world();
     await t.run((ctx) => linkPlayerSourceId(ctx, a, "gsisId", GSIS_A));
