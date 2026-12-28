@@ -7,12 +7,19 @@
  * nothing about a listing but its state leaves the server.
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { DUPLICATE_SHEET_ROW_DETAIL } from "./listingDrain";
+
+// eBay's fold builds a SKU, whose check of the card id refuses convex-test's ids
+// (`listingDrainEbay.test.ts` relaxes it the same way).
+vi.mock("./lib/convexIdCodec", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/convexIdCodec")>();
+  return { ...actual, tableNumberOf: (id: string) => (/^\d+[A-Za-z]+$/.test(id) ? 1 : null) };
+});
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -156,6 +163,7 @@ describe("cardListedOn.forCard (NEO-793)", () => {
 
   test("eBay: a live link is listed, an ended one is off, a pending row is queued", async () => {
     const s = await setup();
+    await copyIn(s, await box(s));
     const link = await ebayLink(s, "ended");
     expect((await read(s, s.fx.gooden1)).ebay).toBe("off");
     await outbox(s, "ebay");
@@ -169,6 +177,7 @@ describe("cardListedOn.forCard (NEO-793)", () => {
 
   test("eBay: a draft left by a refused publish (no pending row) is off; with a pending row it is queued", async () => {
     const s = await setup();
+    await copyIn(s, await box(s));
     await ebayLink(s, "draft");
     expect((await read(s, s.fx.gooden1)).ebay).toBe("off");
     await outbox(s, "ebay");
@@ -196,6 +205,7 @@ describe("cardListedOn.forCard (NEO-793)", () => {
 
   test("MySlabs: a pending row with nothing live is queued; with a live slab it stays listed", async () => {
     const s = await setup();
+    await copyIn(s, await box(s));
     const link = await myslabsLink(s, "sold");
     await outbox(s, "myslabs");
     expect((await read(s, s.fx.gooden1)).myslabs).toBe("queued");
@@ -458,6 +468,7 @@ describe("cardListedOn.forCard (NEO-793)", () => {
 
   test("eBay and MySlabs: a live link stays listed, and a pending row stays queued, while that site's syncing is off", async () => {
     const s = await setup();
+    await copyIn(s, await box(s));
     await s.t.run(async (ctx) => {
       for (const platform of ["ebay", "myslabs"] as const) {
         await ctx.db.insert("marketplaceListingStates", {
@@ -478,6 +489,74 @@ describe("cardListedOn.forCard (NEO-793)", () => {
     await outbox(s, "ebay");
     await outbox(s, "myslabs");
     expect(await read(s, s.fx.gooden1)).toEqual({ bsc: "off", ebay: "queued", myslabs: "queued" });
+  });
+
+  describe("NEO-982: a pending row with no copy left to list reads off on eBay and MySlabs", () => {
+    /** As "I took it down" leaves a card: the link ended, the card queued for the next Sync. */
+    async function takenDown() {
+      const s = await setup();
+      await ebayLink(s, "ended");
+      await myslabsLink(s, "ended");
+      await outbox(s, "ebay");
+      await outbox(s, "myslabs");
+      return s;
+    }
+    const sites = async (s: S) => {
+      const { ebay, myslabs } = await read(s, s.fx.gooden1);
+      return { ebay, myslabs };
+    };
+    const OFF = { ebay: "off", myslabs: "off" };
+    const QUEUED = { ebay: "queued", myslabs: "queued" };
+
+    test("no copies at all", async () => {
+      const s = await takenDown();
+      expect(await sites(s)).toEqual(OFF);
+    });
+
+    test("copies only in a binder, in an in-person box, or counted 0", async () => {
+      const s = await takenDown();
+      await copyIn(
+        s,
+        await s.t.run((ctx) =>
+          ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "Binder", lastUpdated: 0 }),
+        ),
+      );
+      await copyIn(s, await box(s, false));
+      await copyIn(s, await box(s), { quantity: 0 });
+      expect(await sites(s)).toEqual(OFF);
+    });
+
+    test("a copy waiting in a listed box is queued on both, price and photo or not", async () => {
+      const s = await takenDown();
+      await copyIn(s, await box(s));
+      expect(await sites(s)).toEqual(QUEUED);
+    });
+
+    test("a graded copy waits for MySlabs only: eBay lists no graded copy", async () => {
+      const s = await takenDown();
+      await copyIn(s, await box(s), { graded: true });
+      expect(await sites(s)).toEqual({ ebay: "off", myslabs: "queued" });
+    });
+
+    test("a raw copy with no condition is listed by neither", async () => {
+      const s = await takenDown();
+      await copyIn(s, await box(s), { condition: null });
+      expect(await sites(s)).toEqual(OFF);
+    });
+
+    test("more lines than are read: NB cannot say there is none, so it stays queued", async () => {
+      const s = await takenDown();
+      const inPerson = await box(s, false);
+      for (let i = 0; i < 40; i += 1) await copyIn(s, inPerson);
+      expect(await sites(s)).toEqual(QUEUED);
+    });
+
+    test("a listing still up says listed with nothing left to list", async () => {
+      const s = await takenDown();
+      await ebayLink(s, "live", { conditionCode: "EX" });
+      await myslabsLink(s, "live", { listingKey: "R-B" });
+      expect(await sites(s)).toEqual({ ebay: "listed", myslabs: "listed" });
+    });
   });
 
   test("only the three states come back, never an id, SKU or listing id", async () => {

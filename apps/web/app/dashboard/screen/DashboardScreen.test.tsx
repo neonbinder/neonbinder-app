@@ -114,6 +114,54 @@ describe("DashboardScreen: one screen, sections by data", () => {
   });
 });
 
+describe("NEO-982: Needs a Look is its own full-width section", () => {
+  const BOX = { unlistedBoxes: [{ id: "box-show", name: "Show box", unlisted: 5 }] };
+  const look = () => screen.queryByRole("region", { name: "Needs a Look" });
+  const zero = { cents: 0, orders: 0, more: false };
+  /** Nothing to ship, nothing open and nothing sold or sorted: the boards lead with nothing beside them. */
+  const boardsAlone = (): DashboardData => ({
+    ...getDashboard(),
+    sales: { unshipped: [] },
+    intake: NO_INTAKE,
+    salesTotals: { today: zero, week: zero },
+    unlistedBoxes: [],
+  });
+
+  it("comes first after the greeting, outside the top band", () => {
+    const { container } = draw(getDashboard());
+    expect(container.querySelector("header")!.nextElementSibling).toBe(look());
+    expect(before(look()!, heading("Sync status")!)).toBe(true);
+    for (const name of ["Out the Door", "In the Hopper"]) {
+      const band = screen.getByRole("region", { name }).parentElement!.parentElement!;
+      expect(band.contains(look()), name).toBe(false);
+    }
+  });
+
+  it("draws nothing when there is nothing to look at", () => {
+    const { container } = draw(boardsAlone());
+    expect(look()).toBeNull();
+    expect(container.querySelector("header")!.nextElementSibling?.getAttribute("aria-labelledby")).toBe("cb-sync-heading");
+  });
+
+  it("with only Needs a Look to show, the band is the same as without it: no side column", () => {
+    const bandClass = () => screen.getByRole("region", { name: "On the Bubble" }).parentElement!.parentElement!.className;
+    const { rerender } = draw(boardsAlone());
+    const without = bandClass();
+    expect(without).not.toContain("grid-cols");
+    rerender(<DashboardScreen data={{ ...boardsAlone(), ...BOX }} />);
+    expect(look()).not.toBeNull();
+    expect(bandClass()).toBe(without);
+  });
+
+  it("New on NeonBinder does not lead while Needs a Look shows", () => {
+    const data = getDashboard();
+    const plain = bindersOf(data).filter((b) => !b.checklist);
+    draw({ ...data, ...BOX, binders: plain, sales: null, intake: NO_INTAKE, building: [], syncStatus: null });
+    expect(look()).not.toBeNull();
+    expect(before(heading("Your binders and boxes")!, heading("New on NeonBinder")!)).toBe(true);
+  });
+});
+
 describe("New on NeonBinder", () => {
   it("shows every collector the newest sets, each opening its checklist; below their own sections when they have some", () => {
     const data = getDashboard();
@@ -933,12 +981,13 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
   });
 
-  it("the side column's order: Needs a Look, then the hopper, then the widgets; Out the Door leads", () => {
+  it("the side column's order: the hopper, then the widgets; Out the Door leads, Needs a Look stands above", () => {
     draw({ ...getDashboard(), salesTotals: totals() });
     const list = screen.getByRole("list", { name: "Totals" });
-    expect(before(look(), hopperRegion())).toBe(true);
+    const door = screen.getByRole("region", { name: "Out the Door" });
+    expect(before(look(), door)).toBe(true);
+    expect(before(door, hopperRegion())).toBe(true);
     expect(before(hopperRegion(), list)).toBe(true);
-    expect(before(screen.getByRole("region", { name: "Out the Door" }), look())).toBe(true);
   });
 
   it("the hopper does not repeat the week's score the widget shows", () => {
@@ -976,14 +1025,14 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(sold.week.cents).toBeGreaterThanOrEqual(sold.today.cents);
   });
 
-  it("with no order to ship the boards lead and the widgets fill beside them, the actions first", () => {
+  it("with no order to ship the boards lead and the widgets fill beside them, the hopper first", () => {
     const data = getDashboard();
     draw({ ...data, ...BOX, sales: { ...data.sales!, unshipped: [] }, salesTotals: totals() });
     expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "3 runs sorted this week", "1 run sorted today"]);
     const list = screen.getByRole("list", { name: "Totals" });
     const board = screen.getByRole("region", { name: "On the Bubble" });
-    expect(before(board, look())).toBe(true);
-    expect(before(look(), hopperRegion())).toBe(true);
+    expect(before(look(), board)).toBe(true);
+    expect(before(board, hopperRegion())).toBe(true);
     expect(before(hopperRegion(), list)).toBe(true);
     expect(screen.getByText("All shipped. Nice!")).toBeTruthy();
     // The hopper keeps no score of its own, with or without an order to ship.
@@ -997,8 +1046,8 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     const tile = screen.getByRole("region", { name: "Out the Door" });
     expect(within(tile).getByText("All shipped. Nice!")).toBeTruthy();
     expect(widgets()).toEqual(["$42.50 3 orders sold today", "$310.00 11 orders sold this week", "3 runs sorted this week", "1 run sorted today"]);
-    expect(before(tile, look())).toBe(true);
-    expect(before(look(), screen.getByRole("list", { name: "Totals" }))).toBe(true);
+    expect(before(look(), tile)).toBe(true);
+    expect(before(tile, screen.getByRole("list", { name: "Totals" }))).toBe(true);
     // The band's columns are the all-shipped lead's: the same split as Out the Door's.
     expect(tile.parentElement?.parentElement?.className).toContain("lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]");
   });
@@ -1017,7 +1066,7 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(widgets()).toEqual(["3 runs sorted this week", "1 run sorted today"]);
   });
 
-  it("an account with no sales and no runs sorted draws no widgets, and only its actions", () => {
+  it("an account with no sales and no runs sorted draws no widgets, only what it has to do", () => {
     const data = getDashboard();
     draw({ ...data, ...BOX, sales: null, salesTotals: { today: zero, week: zero }, intake: { ...data.intake, sortedThisWeek: 0, sortedToday: 0 } });
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
@@ -1025,18 +1074,19 @@ describe("NEO-853, NEO-912: the stat widgets beside the lead", () => {
     expect(hopperRegion()).toBeTruthy();
   });
 
-  it("with no lead at all (no sales, no board) there is nothing to match: only the actions, narrow, and no widgets", () => {
+  it("with no lead at all (no sales, no board) there is nothing to match: only the hopper, narrow, and no widgets", () => {
     const data = noBoards();
     draw({ ...data, ...BOX, sales: null, salesTotals: totals() });
     expect(screen.queryByRole("list", { name: "Totals" })).toBeNull();
     expect(screen.queryByText(/sorted this week/)).toBeNull();
     expect(before(look(), hopperRegion())).toBe(true);
-    const band = look().closest(".grid")!;
+    const band = hopperRegion().closest(".grid")!;
+    expect(band.contains(look())).toBe(false);
     expect(band.className).toContain("max-w-2xl");
     expect(band.className).not.toContain("grid-cols");
   });
 
-  it("a lead that settles on none leaves the actions where they are: the same elements, so a focused link keeps its focus", () => {
+  it("a lead that settles on none leaves Needs a Look and the hopper where they are: the same elements, so a focused link keeps its focus", () => {
     const data = noBoards();
     const { rerender } = render(<DashboardScreen data={{ ...data, ...BOX, sales: { unshipped: [] }, salesTotals: totals() }} />, { wrapper });
     const lookBefore = look();

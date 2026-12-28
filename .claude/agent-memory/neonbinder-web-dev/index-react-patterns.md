@@ -87,3 +87,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Add Cards parks focus in the Count](reference_add_cards_parks_focus_in_the_count.md) — a 'wait while typing' check ignores an untouched Count; settle before a modal, focus its title
 - [Portalled warning over a drawer](reference_portalled_warning_over_a_drawer_must_stop_its_events.md) — stop events in the portal wrapper; blur-commits ignore it
 - [Host focus fallback beats a later focus effect](reference_host_focus_fallback_beats_a_later_focus_effect.md) — a dialog host parks on a heading first; count that as fallen
+- [Done line on a subscribed row](reference_done_line_on_a_subscribed_row.md) — hold the pressed row above the section gate or the subscription unmounts it; sr-only suffix in parentheses, never a leading comma

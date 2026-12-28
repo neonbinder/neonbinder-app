@@ -18,6 +18,8 @@
  * which draws a card from its variant's title and drives nothing else.
  */
 
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@/convex/_generated/api";
 import type { RuleFeature, StoredRule, StoredRuleLeaf, StoredRuleTerm } from "@/lib/collection/binder-rule";
 import type { PendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import type { BigBoxModel } from "../binders/bigBoxTypes";
@@ -1091,6 +1093,22 @@ export interface ShareLinkParts {
  * convex/schema.ts.
  */
 export type ListingPlatform = "bsc" | "ebay" | "myslabs";
+
+/**
+ * NEO-982 — a listing a marketplace refused to take down (`kind: "up"`) or to
+ * lower (`"over"`, eBay only), so the card can still sell there, as
+ * `convex/stuckListings.ts` answers it: the server decides what is stuck and
+ * builds `url`. `cardId` null: the card is no longer in NeonBinder.
+ */
+export type StuckListing = Omit<FunctionReturnType<typeof api.stuckListings.forCard>[number], "cardId"> & {
+  cardId: CardId | null;
+};
+
+/** `stuckListings.markFixed`: the collector says they fixed it on the marketplace. */
+export type MarkStuckFixed = (
+  platform: StuckListing["platform"],
+  linkId: string,
+) => Promise<FunctionReturnType<typeof api.stuckListings.markFixed>>;
 
 /**
  * Where the collector stands with one listing platform (NEO-370 Rev 5).

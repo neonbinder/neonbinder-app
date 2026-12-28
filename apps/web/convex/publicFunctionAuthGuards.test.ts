@@ -3006,6 +3006,93 @@ describe("NEO-774 — a refused MySlabs release leaves the link posting, the hol
   });
 });
 
+// NEO-982 — `markFixed` writes only the caller's own stuck link. An anonymous
+// call and another signed-in collector's call, for either site, leave the link,
+// the sync record, the outbox and the scheduler as they were.
+describe("NEO-982 — a refused markFixed writes nothing", () => {
+  const OWNER_ID = "stuck_owner_982";
+  const OTHER = { subject: "stuck_other_982", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|stuck_other_982" };
+
+  test("anonymous and another collector are refused on eBay and MySlabs, and nothing changes", async () => {
+    const t = convexTest(schema, modules);
+    const linkIds = await t.run(async (ctx) => {
+      const sport = await ctx.db.insert("selectorOptions", { level: "sport", value: "Baseball", platformData: {}, children: [], lastUpdated: 1 });
+      const variant = await ctx.db.insert("selectorOptions", { level: "variantType", value: "Base", platformData: {}, children: [], lastUpdated: 1 });
+      const cardId = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: variant,
+        cardNumber: "1",
+        cardName: "Player 1",
+        listingTitle: "2021 Topps #1",
+        features: { season: "2021" },
+        sportId: sport,
+        platformData: {},
+        isCustom: false,
+        sortOrder: 0,
+        lastUpdated: 1,
+      } as never);
+      const stuck = { kind: "up" as const, at: 1 };
+      const ebay = await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER_ID,
+        platform: "ebay",
+        cardId,
+        conditionCode: "NM",
+        sku: "NB2-card-NM",
+        offerId: "O1",
+        listingId: "110123456789",
+        status: "live",
+        stuck,
+        lastUpdated: 1,
+      } as never);
+      const myslabs = await ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER_ID,
+        cardId,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: "NB3-owner-card-R-A",
+        slabId: "8675309",
+        status: "live",
+        stuck,
+        lastUpdated: 1,
+      } as never);
+      for (const platform of ["ebay", "myslabs"] as const) {
+        await ctx.db.insert("marketplaceListingStates", { ownerId: OWNER_ID, platform, listingStartedAt: 1, lastUpdated: 1 });
+        await ctx.db.insert("marketplaceListingSyncs", {
+          ownerId: OWNER_ID,
+          variantId: variant,
+          platform,
+          status: "idle",
+          conditionsPushed: [],
+          problems: [{ cardId, reason: "rejected", detail: "no", stillUp: true }],
+          problemsTotal: 1,
+          counts: { listed: 1, pushed: 0, zeroed: 0, skipped: 1 },
+          lastUpdated: 1,
+        } as never);
+      }
+      return { ebay, myslabs };
+    });
+    const snapshot = () =>
+      t.run(async (ctx) => ({
+        ebayLinks: await ctx.db.query("marketplaceListingLinks").collect(),
+        myslabsLinks: await ctx.db.query("myslabsListingLinks").collect(),
+        syncs: await ctx.db.query("marketplaceListingSyncs").collect(),
+        outbox: await ctx.db.query("listingOutbox").collect(),
+        scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+      }));
+    const before = await snapshot();
+    expect(before.ebayLinks[0].stuck).toBeDefined();
+    expect(before.myslabsLinks[0].stuck).toBeDefined();
+
+    for (const platform of ["ebay", "myslabs"] as const) {
+      const args = { platform, linkId: linkIds[platform] };
+      expect(await t.mutation(api.stuckListings.markFixed, args)).toMatchObject({ ok: false });
+      expect(await t.withIdentity(OTHER).mutation(api.stuckListings.markFixed, args)).toMatchObject({ ok: false });
+    }
+
+    await drainScheduled(t);
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
 // NEO-819 — the fake MySlabs vacation control acts on the CALLER's own namespace
 // only. An anonymous call, a deployment with the testing gate unset, a
 // deployment whose MySlabs is not the fake and a non-boolean `on` are each

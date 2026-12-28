@@ -114,6 +114,7 @@ const server = vi.hoisted(() => ({
   listings: undefined as NewListingsRaw | undefined,
   listingsAsked: [] as number[],
   sync: undefined as SyncAlertsRaw | undefined,
+  stuck: undefined as DashboardData["stuckListings"],
 }));
 
 vi.mock("./useDashboardServer", () => ({
@@ -147,6 +148,7 @@ vi.mock("./useDashboardServer", () => ({
   },
   useSyncAlertsRaw: () => server.sync,
   useSetProblemsReader: () => async () => ({ problems: [], problemsTotal: 0 }),
+  useStuckListings: () => server.stuck,
 }));
 
 vi.mock("@/app/collection/final/data/store", async (importOriginal) => {
@@ -217,6 +219,13 @@ const NO_INTAKE_ANSWER: IntakeRaw = { needsYou: 0, unidentified: 0, runs: [], so
 
 const NOTHING_TO_SYNC: SyncAlertsRaw = { pending: [], sets: [], more: false };
 
+/** NEO-982: the stuck listings' read, answered with none. One object, as the hook memoizes it. */
+const NOTHING_STUCK: NonNullable<DashboardData["stuckListings"]> = {
+  items: [],
+  more: false,
+  markFixed: async () => ({ ok: true }),
+};
+
 function wrapper(url: string) {
   return function Wrapper({ children }: { children: ReactNode }) {
     return <MemoryRouter initialEntries={[url]}>{children}</MemoryRouter>;
@@ -247,6 +256,7 @@ beforeEach(() => {
   server.sales = NOT_A_DEALER;
   server.salesTotals = undefined;
   server.inPerson = 0;
+  server.stuck = NOTHING_STUCK;
   server.pulls = { lines: [], truncated: false };
   server.pullsAsked = [];
   server.newSets = [];
@@ -344,6 +354,7 @@ describe("useRealDashboard", () => {
     server.smart = undefined;
     server.couldFit = undefined;
     server.inPerson = undefined;
+    server.stuck = undefined;
     const { result } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
     expect(result.current.binders).toEqual([]);
     expect([...result.current.loading!].sort()).toEqual(
@@ -901,7 +912,7 @@ describe("useRealDashboard: set boards, the finished-set cheer, smart binders an
     expect(data.justCompleted).toBeNull();
     expect(data.smartBinders).toEqual([]);
     expect(data.binders!.every((b) => b.newCards.length === 0)).toBe(true);
-    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], loading: new Set() }));
+    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], stuckListings: NOTHING_STUCK, loading: new Set() }));
   });
 
   it("draws the board with the full need count, the set's own wall and the cheer", () => {
@@ -1402,6 +1413,20 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     expect([...result.current.loading!]).toEqual([]);
   });
 
+  it("NEO-982: passes the stuck listings through; only Needs a Look waits for them", () => {
+    store.containers = smartShelf();
+    store.summary = SUMMARY;
+    server.stuck = undefined;
+    const { result, rerender } = renderHook(() => useRealDashboard(), { wrapper: wrapper("/dashboard") });
+    expect([...result.current.loading!]).toEqual(["look"]);
+    expect(result.current!.stuckListings).toBeUndefined();
+    const stuck = { ...NOTHING_STUCK, more: true };
+    server.stuck = stuck;
+    rerender();
+    expect(result.current!.stuckListings).toBe(stuck);
+    expect([...result.current.loading!]).toEqual([]);
+  });
+
   it("asks could-fit for the smart binders only, and draws the strip", () => {
     store.containers = smartShelf();
     store.summary = SUMMARY;
@@ -1509,7 +1534,7 @@ describe("useRealDashboard: sales to ship, the hopper and what could fit", () =>
     const data = result.current!;
     expect(data.sales).toBeNull();
     expect(data.intake.total).toBe(0);
-    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], loading: new Set() }));
+    expect(data).toEqual(realDashboardData({ binders: data.binders!, summary: SUMMARY, wantList: [], unlistedBoxes: [], stuckListings: NOTHING_STUCK, loading: new Set() }));
     render(<DashboardScreen data={data} />, { wrapper: wrapper("/dashboard") });
     expect(screen.queryByRole("heading", { name: "In the Hopper" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Could fit your smart binders" })).toBeNull();

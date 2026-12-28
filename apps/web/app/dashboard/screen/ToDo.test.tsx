@@ -226,24 +226,27 @@ describe("Needs a Look", () => {
   });
 });
 
-describe("NEO-912: Needs a Look is a panel like the hopper's", () => {
-  it("a rail panel with a rail heading, its snags parted by rules and never a card inside the card", () => {
+describe("NEO-982: Needs a Look is a full-width section of tiles", () => {
+  const look = () => screen.getByRole("region", { name: "Needs a Look" });
+  const tiles = () => within(look()).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === look());
+
+  it("Sync status's shell and heading, edged pink for something wrong, a tile per snag tinted for its kind", () => {
     const over = order("o2", "11-7", [{ card: someCard, quantity: 2, problem: { kind: "oversold", sold: 2, inBoxes: 1 } }]);
     render(<DashboardScreen data={{ ...dataWith([over]), inPersonToConfirm: 2, unlistedBoxes: [{ id: "box-show", name: "Show box", unlisted: 5 }] }} />, { wrapper });
-    const look = screen.getByRole("region", { name: "Needs a Look" });
-    expect(look.className).toContain("rounded-2xl");
-    expect(look.className).toContain("bg-raised");
-    expect(look.className).toContain("p-4");
-    const title = within(look).getByRole("heading", { level: 2, name: "Needs a Look" });
+    for (const name of ["rounded-2xl", "bg-raised", "p-4", "shadow-offset", "border-notice-danger-rule"]) {
+      expect(look().className, name).toContain(name);
+    }
+    const title = within(look()).getByRole("heading", { level: 2, name: "Needs a Look" });
     expect(title.id).toBe("cb-look-heading");
     expect(title.className).toContain("text-lg");
-    const rows = within(look).getAllByRole("listitem").filter((li) => li.parentElement?.parentElement === look);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].parentElement?.className).toContain("divide-y");
-    for (const row of rows) {
-      expect(row.className).not.toContain("border");
-      expect(row.className).not.toContain("bg-raised");
-    }
+    // In order: the sales to confirm (waiting), the oversold order (wrong), the boxes (waiting).
+    expect(tiles().map((li) => li.className.match(/bg-notice-(\w+)-bg/)?.[1])).toEqual(["warn", "danger", "warn"]);
+  });
+
+  it("with only things waiting, the edge is yellow", () => {
+    render(<DashboardScreen data={{ ...dataWith([]), inPersonToConfirm: 1 }} />, { wrapper });
+    expect(look().className).toContain("border-notice-warn-rule");
+    expect(look().className).not.toContain("border-notice-danger-rule");
   });
 });
 

@@ -3713,6 +3713,7 @@ describe("NEO-415: eBay connection surface", () => {
     ["listingDrainEbay.ts", "ebayLinksForSkus", "internalQuery"],
     ["listingDrainEbay.ts", "ebayCopyListingsToKeep", "internalQuery"],
     ["listingDrainEbay.ts", "ebayPhotoOwners", "internalQuery"],
+    ["listingDrainEbay.ts", "recheckOverListings", "internalMutation"],
     ["listingDrainMyslabs.ts", "claimMyslabsLinkCopies", "internalMutation"],
     ["listingDrain.ts", "recordConditionsPushed", "internalMutation"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
@@ -3770,6 +3771,67 @@ describe("NEO-774: listingDrainMyslabs' one public function", () => {
     const refusalAt = body.indexOf("if (!ownerId) return");
     expect(refusalAt).toBeGreaterThan(gateAt);
     expect(body.slice(gateAt, refusalAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+});
+
+describe("NEO-982: the stuck listings are the signed-in seller's own", () => {
+  const src = readFileSync(join(__dirname, "stuckListings.ts"), "utf8");
+
+  test("the public surface of stuckListings.ts is exactly mine, forCard and markFixed", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => [m[1], m[2]]);
+    expect(publicFns).toEqual([
+      ["mine", "query"],
+      ["forCard", "query"],
+      ["markFixed", "mutation"],
+    ]);
+    expect(src).toContain("export const record = internalMutation({");
+  });
+
+  test("markFixed resolves the caller before any read, write or schedule", () => {
+    const at = src.indexOf("export const markFixed = ");
+    const handler = src.indexOf("handler: async (ctx", at);
+    const body = src.slice(handler, src.indexOf("\n});\n", handler));
+    const gateAt = body.indexOf("await getCurrentUserId(ctx)");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(body.slice(0, gateAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+    const refusalAt = body.indexOf("if (!ownerId) return");
+    expect(refusalAt).toBeGreaterThan(gateAt);
+    expect(body.slice(gateAt, refusalAt)).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+
+  test("an anonymous caller reads nothing and fixes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { cardId, linkId } = await t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", { level: "sport", value: "Baseball", platformData: {}, lastUpdated: 0 });
+      const cardId = await ctx.db.insert("cardChecklist", {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "Player 1",
+        listingTitle: "2021 Topps #1",
+        sportId,
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 0,
+      } as never);
+      const linkId = await ctx.db.insert("myslabsListingLinks", {
+        ownerId: "someone",
+        cardId,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: "NB3-x",
+        status: "live",
+        stuck: { kind: "up", at: 1 },
+        lastUpdated: 0,
+      });
+      return { cardId, linkId };
+    });
+    await expect(t.query(api.stuckListings.mine, {})).rejects.toThrow(/Not authenticated/);
+    await expect(t.query(api.stuckListings.forCard, { cardId })).rejects.toThrow(/Not authenticated/);
+    expect(await t.mutation(api.stuckListings.markFixed, { platform: "myslabs", linkId })).toEqual({
+      ok: false,
+      error: "Sign in to do that.",
+    });
+    expect((await t.run((ctx) => ctx.db.get(linkId)))?.status).toBe("live");
   });
 });
 
