@@ -21,6 +21,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
 import { EBAY_SETUP_INCOMPLETE_ERROR } from "./listingDrain";
+import { scheduleOverRecheck } from "./listingOutbox";
 import { MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import {
   EBAY_CARD_REJECTED,
@@ -6097,5 +6098,138 @@ describe("eBay: a \"too many\" flag goes once the seller's own copies match agai
     expect((await link()).stuck).toBeUndefined();
     expect((await exLink()).stuck?.kind).toBe("over");
     expect(await stillUp()).toHaveLength(lines);
+  });
+
+  const EX_COPY = { condition: "Excellent", minPriceCents: 500 } as const;
+
+  /** The flag and the set's stored line are both still there. */
+  async function keptWarning({ link, stillUp }: Pick<Awaited<ReturnType<typeof flagged>>, "link" | "stillUp">) {
+    expect((await link()).stuck?.kind).toBe("over");
+    expect((await stillUp()).length).toBeGreaterThan(0);
+  }
+
+  test("a copy whose condition changed, its old listing still live, keeps the flag", async () => {
+    const listed = await flagged(2, 1);
+    const { s, v, card, sync } = listed;
+    const ex = await andSettle(s, () => addWithPhoto(s, card, { homeId: s.box, ...EX_COPY }, "tokEx"));
+    await sync();
+    const exSku = `NB2-${card}-EX`;
+    const exLink = async () => (await links(s)).find((l) => l.sku === exSku)!;
+    expect(await exLink()).toMatchObject({ status: "live", pushed: { quantity: 1 } });
+    expect((await exLink()).stuck).toBeUndefined();
+    expect((await record(s, v.variantId))?.problems.filter((p) => p.stillUp)).toHaveLength(1);
+
+    await setLine(s, card, ex, 1, NM_COPY);
+
+    await keptWarning(listed);
+  });
+
+  test("a numbered copy folded into the shared listing, its own listing still live, keeps the flag", async () => {
+    const listed = await listedCard(2);
+    const { s, card, copy, sync, sku, link, stillUp } = listed;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+    });
+    const numbered = await andSettle(s, () =>
+      addWithPhoto(s, card, { homeId: s.box, ...NM_COPY, serialNumber: "2/50" }, "tokSerial"),
+    );
+    await sync();
+    const ownSku = `NB3-${numbered.copyId}-NM`;
+    const ownLink = async () => (await links(s)).find((l) => l.sku === ownSku)!;
+    expect(await ownLink()).toMatchObject({ status: "live", pushed: { quantity: 1 } });
+    await setLine(s, card, copy, 1);
+    ebay.rejectQuantitySkus = new Set([sku]);
+    await sync();
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+    expect((await ownLink()).stuck).toBeUndefined();
+    expect((await stillUp()).length).toBeGreaterThan(0);
+
+    // The serial number goes: the copy is an ordinary one now.
+    await setLine(s, card, numbered, 1);
+
+    await keptWarning(listed);
+  });
+
+  test("another live listing with no record of what it offers keeps the flag", async () => {
+    const listed = await flagged(2, 1);
+    const { s, card, copy } = listed;
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingLinks", {
+        ownerId: OWNER,
+        platform: "ebay",
+        cardId: card,
+        conditionCode: "EX",
+        sku: `NB2-${card}-EX`,
+        status: "live",
+        lastUpdated: NOW,
+      });
+    });
+
+    await setLine(s, card, copy, 2);
+
+    await keptWarning(listed);
+  });
+
+  test("a listing a numbered copy has claimed counts that copy only, not the ordinary ones", async () => {
+    const listed = await listedCard(1);
+    const { s, v, card, copy, sync, sku, link } = listed;
+    const second = await andSettle(s, () => addWithPhoto(s, card, { homeId: s.box, ...NM_COPY }, "tokB"));
+    await sync();
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 } });
+    // Both turn out to be numbered, and eBay takes neither the revision nor the drop.
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(card, { printRun: 50 } as never);
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { serialNumber: "1/50", listingLabel: "silver" });
+      await ctx.db.patch(second.copyId as Id<"collectionCopies">, { serialNumber: "2/50", listingLabel: "gold" });
+    });
+    ebay.rejectItemSkus = new Set([sku]);
+    ebay.rejectQuantitySkus = new Set([sku]);
+    await sync();
+    expect(await link()).toMatchObject({ pushed: { quantity: 2 }, stuck: { kind: "over", quantity: 1 } });
+    expect([copy.copyId, second.copyId]).toContain((await link()).copyId);
+    expect((await links(s)).filter((l) => l.status === "live").map((l) => l.sku)).toEqual([sku]);
+
+    // Two ordinary copies now: they belong on a listing of their own, not on this one.
+    await andSettle(s, () => addWithPhoto(s, card, { homeId: s.box, ...NM_COPY, quantity: 2 }, "tokC"));
+
+    expect(await scheduled(s)).not.toEqual([]);
+    expect((await link()).stuck?.kind).toBe("over");
+    expect((await record(s, v.variantId))?.problems.filter((p) => p.stillUp).length).toBeGreaterThan(0);
+  });
+
+  test("more flagged cards in one write than one recount takes are all recounted", async () => {
+    const s = await setup();
+    const numbers = Array.from({ length: 30 }, (_, i) => ({ number: String(i + 1) }));
+    const { cardIds } = await seedVariant(s.t, { cards: numbers });
+    await listOnEbay(s);
+    for (const card of cardIds) await addWithPhoto(s, card, { homeId: s.box, ...NM_COPY });
+    await s.t.run(async (ctx) => {
+      for (const card of cardIds) {
+        await ctx.db.insert("marketplaceListingLinks", {
+          ownerId: OWNER,
+          platform: "ebay",
+          cardId: card,
+          conditionCode: "NM",
+          sku: `NB2-${card}-NM`,
+          status: "live",
+          pushed: {
+            quantity: 1,
+            priceCents: 500,
+            fulfillmentPolicyId: "FP-ESE",
+            paymentPolicyId: "PP-1",
+            returnPolicyId: "RP-1",
+            bestOffer: false,
+            contentHash: "h",
+          },
+          stuck: { kind: "over", quantity: 1, at: NOW },
+          lastUpdated: NOW,
+        });
+      }
+    });
+
+    await andSettle(s, () => s.t.run(async (ctx) => await scheduleOverRecheck(ctx, OWNER, cardIds)));
+
+    expect(await scheduled(s)).toHaveLength(2);
+    expect((await links(s)).filter((l) => l.stuck !== undefined)).toEqual([]);
   });
 });

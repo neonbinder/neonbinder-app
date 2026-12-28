@@ -682,6 +682,17 @@ export const recheckOverListings = internalMutation({
       const links = new Map(rows.map((r): [string, LinkOut] => [r.sku, linkOutOf(r)]));
       await handOutEbaySkus(ctx, { ownerId, targets, copies: now.copies, links, photosByCopy, readPhotos });
       const counts = new Map(targets.filter(ebayCanList).map((t) => [t.sku, t.quantity]));
+      // An unflagged live listing offering more than its own count may still be offering the
+      // copy that made a flagged one's count up (its condition changed, or its serial number
+      // was cleared), so the warning stays until that one is sent. What a live listing with no
+      // `pushed` offers is unknown: it keeps the warning too.
+      const stillOffered = rows.some(
+        (r) =>
+          r.status === "live" &&
+          r.stuck === undefined &&
+          (r.pushed === undefined || r.pushed.quantity > (counts.get(r.sku) ?? 0)),
+      );
+      if (stillOffered) continue;
       const cleared = over.filter((row) => {
         const count = counts.get(row.sku);
         return count !== undefined && row.pushed !== undefined && row.pushed.quantity <= count;

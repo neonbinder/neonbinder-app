@@ -3713,6 +3713,7 @@ describe("NEO-415: eBay connection surface", () => {
     ["listingDrainEbay.ts", "ebayLinksForSkus", "internalQuery"],
     ["listingDrainEbay.ts", "ebayCopyListingsToKeep", "internalQuery"],
     ["listingDrainEbay.ts", "ebayPhotoOwners", "internalQuery"],
+    ["listingDrainEbay.ts", "recheckOverListings", "internalMutation"],
     ["listingDrainMyslabs.ts", "claimMyslabsLinkCopies", "internalMutation"],
     ["listingDrain.ts", "recordConditionsPushed", "internalMutation"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {

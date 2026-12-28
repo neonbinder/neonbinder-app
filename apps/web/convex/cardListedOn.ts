@@ -1,6 +1,8 @@
 /**
  * NEO-793 — which sites one card is listed on, for the Inventory screen's card
- * panel. One small read, subscribed by the panel: at most about 60 documents.
+ * panel. One small read, subscribed by the panel: a handful of documents for
+ * most cards, at most about 300 (100 links per site, 40 copy lines and their
+ * boxes).
  *
  * Returns three states per site (`lib/collection/listed-on.ts` holds the
  * rules): `listed`, `queued` (NB sends it on the next sync) or `off` (not
