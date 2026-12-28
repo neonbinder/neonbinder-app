@@ -24,6 +24,7 @@
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
 // reload keeps it, and the batch then holds #2 to #NNO to it: #1's 2 stickers are all that print, and
 // with every other card under the minimum (#4-W… too, whose caption is no longer the reason) there is no "Left out".
+// At 4 nothing prints: "No stickers to print", no "Left out", and Print is off.
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -354,9 +355,28 @@ test(
     await expect(dialog).toHaveCount(0);
     await expect(batchButton).toBeFocused();
 
-    // "Save minimum" puts 0.90 back (the iPhone decimal pad has no Return); focus stays on the field.
+    // At 4 every card is under the minimum: nothing to print, nothing listed, and Print is off.
     await page.goto("/profile/settings");
     await expect(minimum).toHaveValue("3.00", { timeout: LAUNCH_GATE });
+    await minimum.fill("4");
+    await minimum.press("Enter");
+    await expect(minimumSaved).toBeVisible();
+    await expect(minimum).toHaveValue("4.00");
+    await page.goBack();
+    await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
+    await inStock.click();
+    await expect(inStock).toBeChecked();
+    await batchButton.click();
+    await expect(dialog.getByRole("status")).toHaveText("No stickers to print");
+    await expect(leftOut).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Print", exact: true })).toBeDisabled();
+    await expectAccessible(page, { within: dialog, label: "Inventory checklist, Print price stickers with every card under the minimum" });
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // "Save minimum" puts 0.90 back (the iPhone decimal pad has no Return); focus stays on the field.
+    await page.goto("/profile/settings");
+    await expect(minimum).toHaveValue("4.00", { timeout: LAUNCH_GATE });
     await minimum.fill("0.90");
     await saveMinimum.click();
     await expect(minimumSaved).toBeVisible();
