@@ -177,6 +177,20 @@ describe("the dialog", () => {
     expect(within(left).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["No price yet: #12 Jones"]);
   });
 
+  it("with every card under the minimum, says there is nothing to print and prints nothing (NEO-1074)", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [no("c1", "under_minimum"), no("c2", "under_minimum")] });
+    show({ applyMinimum: true });
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("No stickers to print"));
+    expect(within(dialog).queryByRole("region", { name: "Left out" })).toBeNull();
+    const print = within(dialog).getByRole("button", { name: "Print" });
+    expect(print.getAttribute("aria-disabled")).toBe("true");
+    await expectAccessibleInBothModes(dialog, { label: "price stickers dialog, nothing to print" });
+    fireEvent.click(print);
+    expect(printPriceStickers).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+  });
+
   it("a single print sends no minimum", async () => {
     show();
     const dialog = await open();
