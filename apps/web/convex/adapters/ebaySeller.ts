@@ -1202,13 +1202,9 @@ export async function bulkUpdatePriceQuantity(
   );
 }
 
-/** `GET /sell/inventory/v1/offer?sku=…&marketplace_id=EBAY_US` → the FIXED_PRICE offer for a SKU, if any. */
-export async function getOfferBySku(
-  ctx: SessionCtx,
-  session: EbaySellerSession,
-  sku: string,
-): Promise<EbayResult<{ offerId: string; listingId: string | null; published: boolean; unpublished: boolean } | null>> {
-  const r = await send(ctx, session, {
+/** `GET /sell/inventory/v1/offer?sku=…&marketplace_id=EBAY_US`: the SKU's FIXED_PRICE offers. */
+async function sendGetOffers(ctx: SessionCtx, session: EbaySellerSession, sku: string): Promise<EbayResult<SendValue>> {
+  return await send(ctx, session, {
     operation: "getOffers",
     method: "GET",
     path: "/sell/inventory/v1/offer",
@@ -1216,6 +1212,15 @@ export async function getOfferBySku(
     timeoutMs: EBAY_TIMEOUTS_MS.read,
     maxBytes: EBAY_MAX_BYTES.small,
   });
+}
+
+/** The FIXED_PRICE offer for a SKU, if any. */
+export async function getOfferBySku(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  sku: string,
+): Promise<EbayResult<{ offerId: string; listingId: string | null; published: boolean; unpublished: boolean } | null>> {
+  const r = await sendGetOffers(ctx, session, sku);
   if (!r.ok) {
     // No offer for the SKU answers 404 (eBay's spec lists it).
     if (r.failure.httpStatus === 404) return { ok: true, value: null };
@@ -1237,6 +1242,51 @@ export async function getOfferBySku(
     };
   }
   return { ok: true, value: null };
+}
+
+/** `ListingStatusEnum` values that mean the listing is over. */
+const ENDED_LISTING_STATUSES: ReadonlySet<string> = new Set(["ENDED", "EBAY_ENDED"]);
+
+/**
+ * NEO-982: whether eBay positively shows nothing up for a SKU. True only when
+ * it has no offer (404, or an empty list), or every offer it names for the SKU
+ * has an ended listing, or is `UNPUBLISHED` with no listing status. Anything
+ * else is false: an active listing, one out of stock or inactive (still a
+ * listing), a listing status that is not an ended one on any offer, a published
+ * offer with no listing status, a `total` above the offers this answer names,
+ * or an answer this cannot read. (The contract returns no `listing` for an
+ * unpublished offer, so one with a status is not taken as down.)
+ *
+ * eBay's Inventory API contract
+ * (https://developer.ebay.com/api-docs/master/sell/inventory/openapi/3/sell_inventory_v1_oas3.json):
+ * `offers[].status` is `PUBLISHED` or `UNPUBLISHED`, and
+ * `offers[].listing.listingStatus` (published offers only) is a
+ * `ListingStatusEnum`
+ * (https://developer.ebay.com/api-docs/sell/inventory/types/slr:ListingStatusEnum):
+ * `ACTIVE`, `OUT_OF_STOCK` ("still active", out of stock), `INACTIVE`, `ENDED`,
+ * `EBAY_ENDED`, `NOT_LISTED`.
+ */
+export async function isSkuListingDown(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  sku: string,
+): Promise<EbayResult<boolean>> {
+  const r = await sendGetOffers(ctx, session, sku);
+  if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: true } : r;
+  const body = r.value.body;
+  if (!isRecord(body) || !Array.isArray(body.offers)) {
+    logFailure("getOffers", r.value.status, { reason: "body_without_offers" });
+    return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable, { httpStatus: r.value.status }) };
+  }
+  // A `total` above what came back: there are offers this answer does not show.
+  if (typeof body.total === "number" && body.total > body.offers.length) return { ok: true, value: false };
+  const down = body.offers.every((o) => {
+    if (!isRecord(o) || o.sku !== sku) return false;
+    const status = isRecord(o.listing) ? o.listing.listingStatus : undefined;
+    if (status === undefined) return o.status === "UNPUBLISHED";
+    return typeof status === "string" && ENDED_LISTING_STATUSES.has(status);
+  });
+  return { ok: true, value: down };
 }
 
 /** `PUT /sell/inventory/v1/offer/{offerId}`: a FULL replacement of the offer. */

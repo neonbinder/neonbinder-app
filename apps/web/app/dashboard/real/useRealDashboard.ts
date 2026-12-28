@@ -121,6 +121,7 @@ import {
   usePendingInPersonCount,
   useSalesRaw,
   useSetProblemsReader,
+  useStuckListings,
   useSyncAlertsRaw,
   useSetBoards,
   useSmartChecklists,
@@ -981,6 +982,8 @@ export interface DashboardExtras {
   shelfBoxes?: ShelfBox[];
   /** NEO-831: in-person sales waiting for the seller to confirm; absent or 0 draws no action. */
   inPersonToConfirm?: number;
+  /** NEO-982: listings a marketplace refused to take down or lower; absent until its read answers. */
+  stuckListings?: DashboardData["stuckListings"];
   newSets?: NewSet[];
   /** How many boxes the collector has (Unsorted counts once it exists); absent reads as none. */
   boxes?: number;
@@ -994,6 +997,7 @@ export function realDashboardData(input: { binders: ShelfBinder[]; summary: Coll
   return {
     sales: input.sales ?? null,
     ...(input.salesTotals ? { salesTotals: input.salesTotals } : {}),
+    ...(input.stuckListings ? { stuckListings: input.stuckListings } : {}),
     additions: input.additions ?? [],
     newListings: input.newListings ?? [],
     syncStatus: input.syncStatus ?? null,
@@ -1050,10 +1054,11 @@ function useHeld<T>(value: T | undefined): T | undefined {
  *   (it stars the Want List's cards);
  * - `couldFit`, `hopper`, `chase`, `pulls`, `listings`, `news`: their own read
  *   and the cards it names (the hopper, could fit and the rail also star the chase);
- * - `look`: the sales and the shelf; `rail`: the binders, the chase and the trade pile;
+ * - `look`: the sales, the shelf, the in-person count and the stuck listings; `rail`: the binders, the chase and the trade pile;
  * - `summary`: the sales, the binders and the boards (the line says all three).
  *
- * Every read here is bounded. Subscribed: the shelf, the summary, the wants
+ * Every read here is bounded. Subscribed: the stuck listings (NEO-982, at
+ * most 20), the shelf, the summary, the wants
  * (the Want List's own cap), the building sets, at most `CHASE_CAP` want
  * cards, the first `TRADE_PREVIEW` trade copies and their cards, the open
  * binder's copies, the lines new since the last visit (at most 100), and
@@ -1147,6 +1152,8 @@ export function useRealDashboard(): DashboardData {
   const salesTotalsRaw = useSalesTotalsRaw(dayStartMs);
   // NEO-831: the in-person sales to confirm. Needs a Look draws from it, so only that section waits for it.
   const inPersonToConfirm = usePendingInPersonCount();
+  // NEO-982: listings a marketplace refused to take down, subscribed. Needs a Look draws them too.
+  const stuckListings = useStuckListings();
   const saleIds = useMemo(() => saleCardIdsOf(salesRaw), [salesRaw]);
   const saleCards = useCardMap(saleIds);
 
@@ -1279,7 +1286,7 @@ export function useRealDashboard(): DashboardData {
     wait("binders", !bindersOut);
     wait("boards", !boardsOut || !bindersOut || !smartOut || !wantOut);
     wait("hopper", !intakeOut || !wantOut);
-    wait("look", salesOut === undefined || !containers || inPersonToConfirm === undefined);
+    wait("look", salesOut === undefined || !containers || inPersonToConfirm === undefined || !stuckListings);
     wait("couldFit", !bindersOut || !fitOut || !wantOut);
     wait("chase", !wantOut);
     wait("pulls", !pullsOut);
@@ -1308,10 +1315,12 @@ export function useRealDashboard(): DashboardData {
       syncStatus: syncOut ?? null,
       shelfBoxes: containers ? shelfBoxesOf(containers) : [],
       inPersonToConfirm: inPersonToConfirm ?? 0,
+      stuckListings,
       loading,
     });
   }, [
     inPersonToConfirm,
+    stuckListings,
     syncOut,
     salesOut,
     salesTotalsRaw,

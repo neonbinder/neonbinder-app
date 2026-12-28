@@ -476,7 +476,7 @@ export const markMyslabsLinksEnded = internalMutation({
     for (const linkId of args.linkIds.slice(0, PURGE_PAGE)) {
       const row = await ctx.db.get(linkId);
       if (!row || row.ownerId !== args.ownerId || row.status !== "live") continue;
-      await ctx.db.patch(row._id, { status: "ended", lastUpdated: now });
+      await ctx.db.patch(row._id, { status: "ended", stuck: undefined, lastUpdated: now });
     }
     return null;
   },

@@ -1519,6 +1519,21 @@ export const cardRequestKindValidator = v.union(v.literal("card"), v.literal("se
 export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"), v.literal("myslabs"));
 
 /**
+ * NEO-982 — a listing the marketplace would not take down (`up`) or, on eBay,
+ * would not lower (`over`), kept on its link row until a later write lands or
+ * the seller says they fixed it by hand (`stuckListings`). Set only for a
+ * refusal that will stand (`lib/listingStuck`). `at` is the first refusal and
+ * stays on repeats; `quantity` is what NB asked for (`over`); `reason` is the
+ * marketplace's own sanitised line, never NB's words.
+ */
+export const listingStuckValidator = v.object({
+  kind: v.union(v.literal("up"), v.literal("over")),
+  at: v.number(),
+  quantity: v.optional(v.number()),
+  reason: v.optional(v.string()),
+});
+
+/**
  * NEO-831 — where a stored sale happened: a listing platform, or in person (a
  * buyer at the seller's table, through a sticker). Only `marketplaceSales`
  * uses it. `listingOutbox`, `marketplaceListing*`, `requests.subject` and
@@ -3992,6 +4007,11 @@ export default defineSchema({
       // and the caller picks by season. The NHL only: another hockey league's
       // ids never go here.
       nhlTeamId: v.optional(v.string()),
+      // NEO-956: ESPN's soccer team id, text, a link only (guard: isEspnTeamId).
+      // One slot for men's and women's clubs: ESPN's soccer team ids are one id
+      // space, and each club is its own row. NOT unique: a club spans NB era
+      // rows, so the index can return several and the caller picks by year.
+      espnSoccerTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -4033,6 +4053,10 @@ export default defineSchema({
     // histories find their team by id + season; the link script fills it).
     // Never query with `undefined`: every unlinked row sits there.
     .index("by_nhl_team_id", ["externalIds.nhlTeamId"])
+    // NEO-956: every NB era row carrying one ESPN soccer team id (the load finds
+    // its club by id + season). Never query with `undefined`: every unlinked row
+    // sits there.
+    .index("by_espn_soccer_team_id", ["externalIds.espnSoccerTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -6705,6 +6729,12 @@ export default defineSchema({
         detail: v.optional(v.string()),
         /** NEO-979 — the copy a `sharedTitle`, `noPrice` or `noPhoto` (NEO-973) hold is about (`cardListedOn.sharedTitleCopy`). */
         copyId: v.optional(v.id("collectionCopies")),
+        /**
+         * NEO-982 — this refusal left a listing offering more than NB holds, so
+         * it is flagged on its link row (`stuck`). The dashboard shows it there
+         * (`stuckListings.mine`), and `syncAlerts` leaves this line out.
+         */
+        stillUp: v.optional(v.literal(true)),
       }),
     ),
     problemsTotal: v.optional(v.number()),
@@ -7402,6 +7432,12 @@ export default defineSchema({
      * owns it takes the pictured one. Absent on a row pushed before it.
      */
     photoCopyId: v.optional(v.id("collectionCopies")),
+    /**
+     * NEO-982 — the photo tokens NB last sent with this slab, so a slab whose
+     * copy is gone holds back a new post that shows the same photos. Absent on
+     * a row pushed before it (`pushed.contentHash` is compared instead).
+     */
+    photoTokens: v.optional(v.array(v.string())),
     previousSlabIds: v.optional(v.array(v.string())),
     status: v.union(
       v.literal("posting"),
@@ -7421,6 +7457,8 @@ export default defineSchema({
       }),
     ),
     checkRequestedAt: v.optional(v.number()),
+    /** NEO-982 — MySlabs refused to take this slab down (`stuckListings`). */
+    stuck: v.optional(listingStuckValidator),
     lastPushedAt: v.optional(v.number()),
     lastUpdated: v.number(),
   })
@@ -7431,7 +7469,9 @@ export default defineSchema({
     // Sale routing by the slab id MySlabs holds.
     .index("by_owner_slab", ["ownerId", "slabId"])
     // Connect's "does NB still have a slab out on this account" check (live, posting or pending).
-    .index("by_owner_status", ["ownerId", "status"]),
+    .index("by_owner_status", ["ownerId", "status"])
+    // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
+    .index("by_owner_stuck", ["ownerId", "stuck.at"]),
 
   /**
    * ── NEO-415: NB's link to one listing it made on a card-level platform ──
@@ -7515,6 +7555,8 @@ export default defineSchema({
         }),
       ),
     ),
+    /** NEO-982 — eBay refused to take this listing down, or to lower it (`stuckListings`). */
+    stuck: v.optional(listingStuckValidator),
     lastPushedAt: v.optional(v.number()),
     lastUpdated: v.number(),
   })
@@ -7525,7 +7567,9 @@ export default defineSchema({
     // A sale line's exactly-one guard: the link whose SKU the order names
     // (all three), then its `listingId` must equal the line's. The drainer's
     // upsert too (`.unique()`).
-    .index("by_owner_platform_sku", ["ownerId", "platform", "sku"]),
+    .index("by_owner_platform_sku", ["ownerId", "platform", "sku"])
+    // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
+    .index("by_owner_platform_stuck", ["ownerId", "platform", "stuck.at"]),
 
   // ── NEO-496: the set's publisher checklist ───────────────────────────────
   // One READY checklist per set (the header), its sections in file order,

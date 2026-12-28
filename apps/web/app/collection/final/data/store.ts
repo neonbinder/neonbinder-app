@@ -96,6 +96,8 @@ import type {
   ListingPlatform,
   CardListedOnView,
   StickerCaptionView,
+  StuckListing,
+  MarkStuckFixed,
   EbaySetupView,
   ListingGateView,
   ListingSettings,
@@ -744,6 +746,15 @@ export interface ListingExtension {
    */
   useHeldCopy?(cardId: CardId | null, platform: "ebay" | "myslabs", reason: HeldCopyReason): CopyId | null | undefined;
   /**
+   * NEO-982 — the card's listings a marketplace refused to take down or lower
+   * (`stuckListings.forCard`), subscribed. `null` skips the read; `undefined`
+   * while loading. Call it every render, like a hook. Optional, with
+   * `markStuckListingFixed`: a store without them shows no notice.
+   */
+  useStuckListings?(cardId: CardId | null): readonly StuckListing[] | undefined;
+  /** NEO-982 — the collector says they fixed one on the marketplace. */
+  markStuckListingFixed?: MarkStuckFixed;
+  /**
    * NEO-831 — save the dealer's own caption for a card (blank goes back to the
    * card's own). Rejects with the server's words (over 20 characters, no
    * copy held). Optional: a store without it shows no Sticker caption field.
@@ -922,6 +933,22 @@ const noStickerCaption = (): undefined => undefined;
 export function useStickerCaption(cardId: CardId | null): StickerCaptionView | null | undefined {
   const ext = useListing();
   return (ext?.useStickerCaption ?? noStickerCaption)(cardId);
+}
+
+const noStuckListings = (): undefined => undefined;
+
+/**
+ * NEO-982 — this card's stuck listings and the way to say one is fixed: pass
+ * `null` to skip the read. `markFixed` is absent in a store with no listing
+ * (the demo, a test's). Call it every render, like a hook.
+ */
+export function useCardStuckListings(cardId: CardId | null): {
+  listings: readonly StuckListing[] | undefined;
+  markFixed: MarkStuckFixed | undefined;
+} {
+  const ext = useListing();
+  const listings = (ext?.useStuckListings ?? noStuckListings)(cardId);
+  return { listings, markFixed: ext?.markStuckListingFixed };
 }
 
 /** A store that lists nowhere (the demo, a test's): never syncing, never gated. */

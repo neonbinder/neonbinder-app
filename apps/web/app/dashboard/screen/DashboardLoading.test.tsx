@@ -228,18 +228,30 @@ describe("NEO-912: the side column while its parts load", () => {
   const band = (container: HTMLElement, columns: string) => container.querySelector(`.relative.grid[class*='${columns}']`);
   const totalsList = () => screen.queryByRole("list", { name: "Totals" });
 
-  it("the stat widgets draw once both actions have answered, and not before", () => {
+  it("the stat widgets draw once the hopper has answered, and not before", () => {
     draw([]);
     expect(totalsList()).not.toBeNull();
     cleanup();
     draw(["hopper"]);
     expect(totalsList()).toBeNull();
     cleanup();
+    // NEO-982: Needs a Look is above the band, so it can push no widget out and holds none back.
     draw(["look"]);
-    expect(totalsList()).toBeNull();
+    expect(totalsList()).not.toBeNull();
     cleanup();
     draw(["hopper", "look"]);
     expect(totalsList()).toBeNull();
+  });
+
+  it("NEO-982: Needs a Look holds no place while it loads, then arrives first after the greeting with the band untouched", () => {
+    const data = { ...getDashboard(), loading: new Set<DashSection>(["look"]) };
+    const { rerender, container } = render(<DashboardScreen data={data} />, { wrapper });
+    expect(screen.queryByRole("region", { name: "Needs a Look" })).toBeNull();
+    expect(container.querySelector("[aria-hidden='true'].bg-raised")).toBeNull();
+    const door = screen.getByRole("region", { name: "Out the Door" });
+    rerender(<DashboardScreen data={{ ...data, loading: new Set<DashSection>() }} />);
+    expect(container.querySelector("header")!.nextElementSibling).toBe(screen.getByRole("region", { name: "Needs a Look" }));
+    expect(screen.getByRole("region", { name: "Out the Door" })).toBe(door);
   });
 
   it("a hopper that answers last brings its runs without pushing a drawn widget out: the widgets wait for it", () => {

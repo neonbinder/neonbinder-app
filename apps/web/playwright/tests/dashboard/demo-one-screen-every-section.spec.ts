@@ -123,9 +123,11 @@ test(
     const order = await sections.allInnerTexts();
     expect(order.indexOf("Out the Door")).toBeGreaterThanOrEqual(0);
     expect(order.indexOf("Out the Door")).toBeLessThan(order.indexOf("On the Bubble"));
-    // NEO-912: the column beside Out the Door is Needs a Look, then the hopper, read in that order too.
-    expect(order.indexOf("Needs a Look")).toBe(order.indexOf("Out the Door") + 1);
-    expect(order.indexOf("In the Hopper")).toBe(order.indexOf("Needs a Look") + 1);
+    // NEO-982: Needs a Look is its own section ahead of everything, Sync status next. The column beside
+    // Out the Door starts with the hopper.
+    expect(order.indexOf("Needs a Look")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("Sync status")).toBe(order.indexOf("Needs a Look") + 1);
+    expect(order.indexOf("In the Hopper")).toBe(order.indexOf("Out the Door") + 1);
 
     // The hopper leads with what waits on the collector, then one block per run still open (NEO-539).
     // The fake collector's two runs: Show pickups (into a box: Inventory) and Garage shoebox (a binder:
@@ -159,14 +161,19 @@ test(
     await expect(hopper.getByText(/scans? processing/)).toHaveCount(0);
 
     // NEO-853: under the actions, the totals that fit beside Out the Door, in order (numbers in step with the
-    // demo's orders: two sold today). Out the Door is tall, so beside it the first three fit; stacked on a
-    // phone all four draw, two across.
+    // demo's orders: two sold today). With Needs a Look out of that column (NEO-982) all four fit beside
+    // Out the Door, as they all draw on a phone, two across. `real-sections-fill-in` has one that does not fit.
     const totals = page.getByRole("list", { name: "Totals", exact: true });
     await expect(totals).toBeVisible();
-    // NEO-912: top to bottom, Needs a Look, the hopper, the totals.
+    // Top to bottom, Needs a Look (NEO-982: full width, over the band), the hopper, the totals (NEO-912).
     const needsALook = page.getByRole("region", { name: "Needs a Look" });
     const [lookBox, hopperBox, totalsBox] = [await needsALook.boundingBox(), await hopper.boundingBox(), await totals.boundingBox()];
+    const doorBox = await page.getByRole("region", { name: "Out the Door" }).boundingBox();
+    expect(lookBox!.y + lookBox!.height, "Out the Door under Needs a Look").toBeLessThanOrEqual(doorBox!.y);
     expect(lookBox!.y + lookBox!.height, "the hopper under Needs a Look").toBeLessThanOrEqual(hopperBox!.y);
+    expect(lookBox!.x + lookBox!.width, "Needs a Look spans the column beside Out the Door too").toBeGreaterThanOrEqual(
+      hopperBox!.x + hopperBox!.width - 1,
+    );
     expect(hopperBox!.y + hopperBox!.height, "the totals under the hopper").toBeLessThanOrEqual(totalsBox!.y);
     const widgets = totals.getByRole("listitem");
     await expect(widgets.nth(0)).toContainText("$38.50");
@@ -175,13 +182,8 @@ test(
     await expect(widgets.nth(1)).toContainText("9 orders sold this week");
     await expect(widgets.nth(2)).toContainText("3");
     await expect(widgets.nth(2)).toContainText("runs sorted this week");
-    if (isMobile) {
-      await expect(widgets).toHaveCount(4);
-      await expect(widgets.nth(3)).toContainText("run sorted today");
-    } else {
-      await expect(widgets).toHaveCount(3);
-      await expect(page.getByText("run sorted today", { exact: true })).toHaveCount(0);
-    }
+    await expect(widgets).toHaveCount(4);
+    await expect(widgets.nth(3)).toContainText("run sorted today");
 
     // The demo's Want List guess waits in Show pickups: the block says so, and the guess opens its card panel.
     // The flag's star is a hidden span inside it, so its text reads "★ On your Want List": one pattern
@@ -277,19 +279,16 @@ test(
     await expect(mixed.getByRole("button", { name: /^Hide the cards/, expanded: true })).toBeVisible();
     await expect(mixed.getByText("2024 Score #333 Rome Odunze RC", { exact: true })).toBeVisible();
 
-    // NEO-853: beside Out the Door the totals follow its height. This opened order makes room for the fourth;
-    // closing it drops that one again, off the page and not just out of sight. Stacked on a phone, all four
-    // stand either way. The order is opened again for the check of the opened list below.
-    const sortedToday = page.getByText("run sorted today", { exact: true });
+    // NEO-853: beside Out the Door the totals never run below it, with this order open or closed, and all four
+    // stand either way (NEO-982). The order is opened again for the check of the opened list below.
     const hideCards = mixed.getByRole("button", { name: "Hide the cards in BuySportsCards order DEMO-1003", exact: true });
     await expect(widgets).toHaveCount(4);
     await expect(widgets.nth(3)).toContainText("run sorted today");
     if (!isMobile) await expectTotalsWithinLead(totals, orders);
     await hideCards.click();
     await expect(showCards).toBeVisible();
-    await expect(widgets).toHaveCount(isMobile ? 4 : 3);
-    await expect(sortedToday).toHaveCount(isMobile ? 1 : 0);
-    await expect(widgets.nth(2)).toContainText("runs sorted this week");
+    await expect(widgets).toHaveCount(4);
+    await expect(widgets.nth(3)).toContainText("run sorted today");
     if (!isMobile) await expectTotalsWithinLead(totals, orders);
     await showCards.click();
     await expect(hideCards).toBeVisible();

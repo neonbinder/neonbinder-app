@@ -41,6 +41,7 @@ import {
   useCollectionActions,
   useCommonPrices,
   useContainers,
+  useCardStuckListings,
   useCopiesOf,
   useCopyPhotos,
   useCopyTitleFacts,
@@ -79,6 +80,7 @@ import { binderText, lineNames, lineSummary, lineWhat, type NamedBinder } from "
 import { isOptimisticId, useLineKeys } from "./lineKeys";
 import OwnCardNote from "./OwnCardNote";
 import ReleaseMyslabsHold from "./ReleaseMyslabsHold";
+import StuckListingNotices from "./StuckListingNotice";
 import CopyPhotosField, { HeldPhotosField, LineThumb, PHOTO_SIDES, type HeldPhotos } from "./CopyPhotosField";
 import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
@@ -350,6 +352,8 @@ export default function CardDetail({
   const onInventorySurface = useCollectionMode().surface === "inventory";
   const listsHere = useListing() !== undefined;
   const listedOn = useCardListedOn(onInventorySurface && listsHere ? card.id : null);
+  // NEO-982 — a marketplace refused to take this card down (or lower it): said on every surface.
+  const stuck = useCardStuckListings(card.own ? null : card.id);
   // Where an add lands unless the collector picks otherwise: the opener's
   // home (on this side), else the collection's scope, else the side's
   // catch-all (Main, or Unsorted).
@@ -934,6 +938,11 @@ export default function CardDetail({
             />
           )}
         </div>
+      )}
+
+      {/* NEO-982: above the copies, and mounted while there is nothing to say so a fixed line stays put. */}
+      {stuck.markFixed && (
+        <StuckListingNotices key={`stuck-${card.id}`} listings={stuck.listings} markFixed={stuck.markFixed} cardName={name} />
       )}
 
       {/* NEO-831: the line the dealer's price stickers print for this card, wherever a box line offers "Print price sticker". */}

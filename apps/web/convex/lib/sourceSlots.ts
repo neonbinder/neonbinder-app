@@ -46,6 +46,10 @@ export const playerSourceSlotValidator = v.union(
   // the NHL numbers its players and its coaches separately.
   v.literal("nhlPlayerId"),
   v.literal("nhlCoachId"),
+  // NEO-956: ESPN's soccer athlete ids, one id per person. The men's and the
+  // women's slot are apart so a row can set the other gender aside (`candidateDrop`).
+  v.literal("espnSoccerAthleteId"),
+  v.literal("espnWomensSoccerAthleteId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = [
@@ -65,7 +69,40 @@ export const PLAYER_SOURCE_SLOTS = [
   "espnWcbbCoachId",
   "nhlPlayerId",
   "nhlCoachId",
+  "espnSoccerAthleteId",
+  "espnWomensSoccerAthleteId",
 ] as const;
+
+/** NEO-989: who a player's link comes from. `mlb` is `externalIds.mlbamId`, not a slot. */
+export type LinkProvider = "mlb" | "nflverse" | "cfbd" | "npb" | "espn" | "nhl";
+
+/**
+ * NEO-989: the provider of each slot; several slots of one provider are one
+ * source (`lib/settledBirthDate.ts`). A new slot fails to compile until it is
+ * placed here. Every basketball slot is one ESPN id: hoopR and wehoop
+ * republish ESPN's records, so ESPN's coach ids are no second source (and the
+ * basketball coach passes send no birth date, though the adapter reads one).
+ */
+export const PLAYER_SLOT_PROVIDER: Record<PlayerSourceSlot, Exclude<LinkProvider, "mlb">> = {
+  gsisId: "nflverse",
+  espnAthleteId: "nflverse", // written by the nflverse night from its own file
+  nflverseCoach: "nflverse",
+  cfbdAthleteId: "cfbd",
+  cfbdCoachId: "cfbd",
+  npbPlayerId: "npb",
+  espnNbaAthleteId: "espn",
+  espnWnbaAthleteId: "espn",
+  espnNbaCoachId: "espn",
+  espnWnbaCoachId: "espn",
+  espnMcbbAthleteId: "espn",
+  espnWcbbAthleteId: "espn",
+  espnMcbbCoachId: "espn",
+  espnWcbbCoachId: "espn",
+  nhlPlayerId: "nhl",
+  nhlCoachId: "nhl",
+  espnSoccerAthleteId: "espn",
+  espnWomensSoccerAthleteId: "espn",
+};
 
 /**
  * NEO-822: the slots a player may hold several values in. CFBD gives one
@@ -109,6 +146,8 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   espnWcbbCoachId: "women's college basketball coach link",
   nhlPlayerId: "NHL player id",
   nhlCoachId: "NHL coach link",
+  espnSoccerAthleteId: "men's soccer player id",
+  espnWomensSoccerAthleteId: "women's soccer player id",
 };
 
 /**
@@ -220,17 +259,18 @@ export function isNpbTeamCode(x: unknown): x is string {
 
 /**
  * An ESPN basketball player or coach id (NBA, WNBA, or men's or women's
- * college) as canonical decimal text. One guard for all eight slots: same id
- * shape, scoped by slot not by shape.
+ * college), or a soccer player id (NEO-956), as canonical decimal text. One
+ * guard for all those slots: same id shape, scoped by slot not by shape.
  */
 export function isEspnLeagueId(x: unknown): x is string {
   return isEspnAthleteId(x);
 }
 
 /**
- * An ESPN basketball team id (NBA, WNBA or college), a link only, stored as
- * text on `teams.externalIds.espnNbaTeamId` / `espnWnbaTeamId` /
- * `espnCollegeBasketballTeamId`. Never used in arithmetic.
+ * An ESPN basketball team id (NBA, WNBA or college) or soccer team id
+ * (NEO-956), a link only, stored as text on `teams.externalIds.espnNbaTeamId` /
+ * `espnWnbaTeamId` / `espnCollegeBasketballTeamId` / `espnSoccerTeamId`. Never
+ * used in arithmetic.
  */
 export function isEspnTeamId(x: unknown): x is string {
   return isEspnAthleteId(x);
@@ -285,6 +325,8 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
     case "espnWcbbAthleteId":
     case "espnMcbbCoachId":
     case "espnWcbbCoachId":
+    case "espnSoccerAthleteId":
+    case "espnWomensSoccerAthleteId":
       return isEspnLeagueId(x);
     case "nhlPlayerId":
       return isNhlPlayerId(x);

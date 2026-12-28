@@ -166,6 +166,7 @@ import {
   type SmartRule,
   type CardListedOnView,
   type StickerCaptionView,
+  type StuckListing,
   type EbaySetupView,
   type ListingGateView,
   type ListingSettings,
@@ -3565,6 +3566,11 @@ function useStickerCaptionQuery(cardId: CardId | null): StickerCaptionView | nul
   return useQuery(api.stickerCaptions.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
 }
 
+/** NEO-982 — one card's stuck listings (`stuckListings.forCard`): a few link rows, safe to subscribe. */
+function useStuckListingsQuery(cardId: CardId | null): readonly StuckListing[] | undefined {
+  return useQuery(api.stuckListings.forCard, cardId ? { cardId: cardId as Id<"cardChecklist"> } : "skip");
+}
+
 /**
  * NEO-415 — the eBay connection as the inventory says it: one small read
  * (`ebayConnect.connectionState`, the collector's own settings row and
@@ -3646,6 +3652,7 @@ function useConvexListing(): ListingExtension {
   const confirmInPerson = useMutation(api.inPersonSales.confirm);
   const cancelInPerson = useMutation(api.inPersonSales.cancel);
   const setCaption = useMutation(api.stickerCaptions.set);
+  const markStuck = useMutation(api.stuckListings.markFixed);
   // The box's setting flips on the shelf at once; the server's answer settles it.
   const setListed = useMemo(
     () =>
@@ -3675,6 +3682,8 @@ function useConvexListing(): ListingExtension {
       useEbaySetup: useEbaySetupQuery,
       useCardListedOn: useCardListedOnQuery,
       useStickerCaption: useStickerCaptionQuery,
+      useStuckListings: useStuckListingsQuery,
+      markStuckListingFixed: (platform, linkId) => markStuck({ platform, linkId }),
       useCopyTitleFacts: useCopyTitleFactsQuery,
       useHeldCopy: useHeldCopyQuery,
       setStickerCaption: async (cardId, caption) => {
@@ -3705,7 +3714,7 @@ function useConvexListing(): ListingExtension {
         return toSetProblems(raw);
       },
     }),
-    [convex, sync, setListed, setCaption, orderSticker, confirmInPerson, cancelInPerson],
+    [convex, sync, setListed, setCaption, markStuck, orderSticker, confirmInPerson, cancelInPerson],
   );
 }
 

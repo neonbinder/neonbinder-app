@@ -45,3 +45,4 @@
 - [Browser-action hold goes stale on server move](browser-action-hold-spec-goes-stale-on-server-move.md) — grep holdConvexAction on moved udfPaths; ported worker needs own tests
 - [Guard test stops at an earlier check](guard-test-inputs-rejected-by-an-earlier-check.md) — wrong-level inputs never reach the set/owner comparison; want a same-kind foreign row
 - [Follow-by-id test stops before landing](follow-by-id-test-stops-before-landing.md) — moved-mid-job tests must resolve the job; done branch reads the old slot
+- [New field + legacy fallback](new-field-with-legacy-fallback-vacuous.md) — identical fixtures let the fallback pass both variants; make them disagree

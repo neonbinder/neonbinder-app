@@ -70,6 +70,10 @@ const MAX_ACCOUNT_ROWS = 50;
 /** Cards of a variant looked through for one that can wake its sync. */
 export const WAKE_SCAN_CARDS = 50;
 
+/** NEO-982: stuck eBay links a copy write looks through, and cards one recheck takes. */
+const STUCK_LINKS_CHECKED = 200;
+const RECHECK_CARDS = 25;
+
 /** Outbox rows one page of the stop-listing sweep deletes. */
 export const CLEAR_PAGE_ROWS = 500;
 
@@ -278,6 +282,35 @@ export async function enqueueListingCards(
     }
   }
   return written;
+}
+
+/**
+ * NEO-982 — a copy write touched these cards: any of them with an eBay listing
+ * flagged as offering too many is counted again, and its warning goes if NB now
+ * has that many (`listingDrainEbay.recheckOverListings`). One indexed read when
+ * nothing is flagged; the counting runs after the write, so it can never fail
+ * or slow it.
+ */
+export async function scheduleOverRecheck(
+  ctx: MutationCtx,
+  ownerId: string,
+  cardIds: ReadonlyArray<string>,
+): Promise<void> {
+  if (cardIds.length === 0) return;
+  const stuck = await ctx.db
+    .query("marketplaceListingLinks")
+    .withIndex("by_owner_platform_stuck", (q) => q.eq("ownerId", ownerId).eq("platform", "ebay").gt("stuck.at", 0))
+    .take(STUCK_LINKS_CHECKED);
+  const wrote = new Set(cardIds);
+  const over = [
+    ...new Set(stuck.flatMap((r) => (r.status === "live" && r.stuck?.kind === "over" && wrote.has(r.cardId) ? [r.cardId] : []))),
+  ];
+  for (let i = 0; i < over.length; i += RECHECK_CARDS) {
+    await ctx.scheduler.runAfter(0, internal.listingDrainEbay.recheckOverListings, {
+      ownerId,
+      cardIds: over.slice(i, i + RECHECK_CARDS),
+    });
+  }
 }
 
 /**

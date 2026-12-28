@@ -43,7 +43,9 @@ Nothing in this document names a deployment, an account or a URL.
   written): a different id already on the row, the id held by another row (only when
   that other row answers to the incoming name; a holder that does not is ignored,
   and the loader adopts or creates the row of the incoming name), a
-  birth year that contradicts an id match, two rows answering to one league
+  birth year that contradicts an id match (not for a player with a full birth
+  date who is linked to two or more sources: NEO-989, reported and the rest of
+  the row lands, `neo677-mlb-nightly.md`), two rows answering to one league
   name, a league found only by name whose level differs from MLB's or whose
   span never overlaps it (MLB's three "American Association"s are different
   leagues: the one that matches adopts, the others are held with the `level` /

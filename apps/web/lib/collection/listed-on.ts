@@ -15,7 +15,9 @@
  *
  * The one rule every site shares: a pending `listingOutbox` row means queued,
  * unless the card is already live there (a live eBay or MySlabs listing with a
- * pending row is an edit to a listing that is up, so it stays listed). Only a
+ * pending row is an edit to a listing that is up, so it stays listed) or NB has
+ * no copy left to list there (NEO-982: the row then only takes something down,
+ * and the card reads off). Only a
  * `live` link counts as listed: an eBay `draft` is what is left after eBay
  * refused the publish, and a MySlabs `pending` is also set for a sold slab.
  * BSC has no per-card record of its own: its listed state is derived, and a
@@ -37,7 +39,9 @@ export type EbayLinkStatus = "draft" | "live" | "ended";
 export type MyslabsLinkStatus = "posting" | "live" | "pending" | "ended" | "sold";
 
 /**
- * eBay: a `live` link is listed; else a pending outbox row is queued; else off.
+ * eBay: a `live` link is listed; else a pending outbox row with a copy to list
+ * is queued; else off. `copyToList` (NEO-982): the card has a copy eBay's fold
+ * makes a listing of (`cardListedOn`), priced and photographed or not.
  * A `draft` link alone is off: the drain clears the outbox row and stores a
  * `rejected` problem when eBay refuses the publish, which leaves the draft
  * behind, so a draft is queued only through its pending row.
@@ -45,23 +49,26 @@ export type MyslabsLinkStatus = "posting" | "live" | "pending" | "ended" | "sold
 export function ebayListedOn(input: {
   linkStatuses: readonly EbayLinkStatus[];
   outboxPending: boolean;
+  copyToList: boolean;
 }): ListedOn {
   if (input.linkStatuses.includes("live")) return "listed";
-  return input.outboxPending ? "queued" : "off";
+  return input.outboxPending && input.copyToList ? "queued" : "off";
 }
 
 /**
  * MySlabs: only a `live` slab is listed (`pending` is also set for a sold
- * slab, so it does not count). Else a pending outbox row is queued. Else off:
- * that covers `pending`, `ended`, `sold`, and a `posting` link with no slab (the
+ * slab, so it does not count). Else a pending outbox row with a copy to list
+ * (`copyToList`, as eBay's) is queued. Else off: that covers `pending`,
+ * `ended`, `sold`, and a `posting` link with no slab (the
  * lost-create hold, `mayBeListed`: the drain does not post it again).
  */
 export function myslabsListedOn(input: {
   linkStatuses: readonly MyslabsLinkStatus[];
   outboxPending: boolean;
+  copyToList: boolean;
 }): ListedOn {
   if (input.linkStatuses.includes("live")) return "listed";
-  return input.outboxPending ? "queued" : "off";
+  return input.outboxPending && input.copyToList ? "queued" : "off";
 }
 
 /**

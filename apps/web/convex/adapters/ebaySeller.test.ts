@@ -16,6 +16,7 @@ import {
   getCardCategoryAspects,
   getInventoryItem,
   getOfferBySku,
+  isSkuListingDown,
   getOptedInPrograms,
   deleteOffer,
   getOrdersPage,
@@ -641,6 +642,54 @@ describe("request shapes and headers", () => {
     answers.push(json({ errors: [{ errorId: 25713 }] }, 404), json({ offers: [] }));
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: null });
     expect(await getOfferBySku(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: null });
+  });
+
+  test.each([
+    ["unpublished", [{ offerId: "O1", sku: "S", status: "UNPUBLISHED" }], true],
+    ["ended", [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingStatus: "ENDED" } }], true],
+    ["ended by eBay", [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingStatus: "EBAY_ENDED" } }], true],
+    ["no offer", [], true],
+    ["active", [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingStatus: "ACTIVE" } }], false],
+    ["out of stock", [{ offerId: "O1", sku: "S", status: "PUBLISHED", listing: { listingStatus: "OUT_OF_STOCK" } }], false],
+    ["published with no listing", [{ offerId: "O1", sku: "S", status: "PUBLISHED" }], false],
+    ["no status at all", [{ offerId: "O1", sku: "S" }], false],
+    ["unpublished but its listing ACTIVE", [{ offerId: "O1", sku: "S", status: "UNPUBLISHED", listing: { listingStatus: "ACTIVE" } }], false],
+    ["another SKU's offer", [{ offerId: "O1", sku: "OTHER", status: "UNPUBLISHED" }], false],
+    ["not an offer", ["UNPUBLISHED"], false],
+    [
+      "one down and one up",
+      [
+        { offerId: "O1", sku: "S", status: "UNPUBLISHED" },
+        { offerId: "O2", sku: "S", status: "PUBLISHED", listing: { listingStatus: "ACTIVE" } },
+      ],
+      false,
+    ],
+  ])("isSkuListingDown: %s", async (_name, offers, down) => {
+    answers.push(json({ offers }));
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: down });
+    expect(seen[0].url.searchParams.get("sku")).toBe("S");
+    expect(seen[0].url.searchParams.get("format")).toBe("FIXED_PRICE");
+  });
+
+  test("isSkuListingDown: a total above the offers named is not down", async () => {
+    answers.push(json({ total: 2, offers: [{ offerId: "O1", sku: "S", status: "UNPUBLISHED" }] }));
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: false });
+  });
+
+  test("isSkuListingDown: a 401 the refresh cannot fix is signed out, not down", async () => {
+    answers.push(json({}, 401));
+    const runAction = vi.fn().mockResolvedValueOnce({ refreshed: false });
+    expect(await isSkuListingDown({ runAction } as never, session(), "S")).toMatchObject({
+      ok: false,
+      failure: { kind: "signed_out" },
+    });
+  });
+
+  test("isSkuListingDown: a 404 is no offer; a body with no list, or a failed read, is no answer", async () => {
+    answers.push(json({ errors: [{ errorId: 25713 }] }, 404), json({ total: 1 }), json({ errors: [{ errorId: 25001 }] }, 500));
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toEqual({ ok: true, value: true });
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+    expect(await isSkuListingDown(noCredentialCalls, session(), "S")).toMatchObject({ ok: false, failure: { kind: "http" } });
   });
 
   test("getInventoryItem GETs the SKU's item (URL-encoded) and narrows package, weight and aspects", async () => {

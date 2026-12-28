@@ -46,7 +46,15 @@ import { demoCard } from "@/app/collection/final/data/demoStore";
 import { initialCollectionState, MAIN_BINDER_ID } from "@/app/collection/final/store";
 import { problemSentence } from "@/app/collection/final/inventory/listing/copy";
 import { compareCardNumbers } from "@/app/collection/final/data/labels";
-import type { CardId, CardImage, ListingProblemReason, SetId, VariantKind } from "@/app/collection/final/data/types";
+import type {
+  CardId,
+  CardImage,
+  ListingProblemReason,
+  MarkStuckFixed,
+  SetId,
+  StuckListing,
+  VariantKind,
+} from "@/app/collection/final/data/types";
 import { dashSetLabel, setRefLabel, toDash, type DashCard } from "./dash-card";
 import type { Marketplace } from "./dash-labels";
 import { DEFAULT_SPINE_FONT_ID } from "@/lib/print/spine-fonts";
@@ -976,6 +984,17 @@ export interface DashboardData {
    * loading (the demo, whose data is all here), so every section draws as it is.
    */
   loading?: ReadonlySet<DashSection>;
+  /**
+   * NEO-982 — listings a marketplace refused to take down or lower, subscribed
+   * (`stuckListings.mine`): Needs a Look names each. Absent until it answers,
+   * and always in the demo.
+   */
+  stuckListings?: {
+    items: StuckListing[];
+    /** The server answers the oldest twenty: there are others. */
+    more: boolean;
+    markFixed: MarkStuckFixed;
+  };
   /** null when the account has no order stored: no sales section at all. */
   sales: SalesData | null;
   /**

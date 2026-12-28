@@ -847,6 +847,26 @@ describe("NEO-979: a copy's title add-on between the view and the server", () =>
     expect(isPlainRow(fox as never, "Near Mint")).toBe(false);
   });
 
+  it("NEO-982: a card's stuck listings are read for that card, and 'fixed' sends the link", async () => {
+    const stuck = [{ linkId: "link1" }];
+    loaded.set("stuckListings:forCard", stuck);
+    const ext = renderHook(() => useCollectionStore().listing!, { wrapper }).result.current;
+    queried.length = 0;
+    const read = renderHook(({ id }: { id: string | null }) => ext.useStuckListings!(id), {
+      initialProps: { id: "card1" as string | null },
+      wrapper,
+    });
+    expect(read.result.current).toBe(stuck);
+    expect(queried.filter((q) => q.name === "stuckListings:forCard")).toEqual([
+      { name: "stuckListings:forCard", args: { cardId: "card1" } },
+    ]);
+    read.rerender({ id: null });
+    expect(read.result.current).toBeUndefined();
+    calls.list.length = 0;
+    await ext.markStuckListingFixed!("myslabs", "link1");
+    expect(calls.list).toEqual([{ name: "stuckListings:markFixed", args: { platform: "myslabs", linkId: "link1" } }]);
+  });
+
   it("the card panel's two reads ask for this card, and nothing for none", () => {
     loaded.set("cardListedOn:titleFacts", { listingTitle: "T" });
     loaded.set("cardListedOn:sharedTitleCopy", "copy9");

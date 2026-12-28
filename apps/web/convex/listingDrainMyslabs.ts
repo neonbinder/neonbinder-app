@@ -91,6 +91,8 @@ import { storedProblems } from "../lib/collection/sync-report";
 import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { dropMyslabsHold, hasMyslabsHold } from "./lib/myslabsHold";
 import { refusalDetail } from "./lib/refusalDetail";
+import { isStandingRefusal, refusedStatusOf } from "./lib/listingStuck";
+import type { StuckSet } from "./stuckListings";
 import {
   createSlab,
   deleteSlab,
@@ -199,6 +201,10 @@ const linkOutValidator = v.object({
   photoCopyId: v.union(v.id("collectionCopies"), v.null()),
   status: statusValidator,
   pushed: v.union(pushedValidator, v.null()),
+  /** NEO-982: the photo tokens last sent; null on a row from before they were recorded. */
+  photoTokens: v.union(v.array(v.string()), v.null()),
+  /** NEO-982: flagged as stuck (`stuckListings`). */
+  stuck: v.boolean(),
 });
 type LinkOut = typeof linkOutValidator.type;
 
@@ -225,6 +231,8 @@ export const myslabsLinksForCards = internalQuery({
           photoCopyId: row.photoCopyId ?? null,
           status: row.status,
           pushed: row.pushed ?? null,
+          photoTokens: row.photoTokens ?? null,
+          stuck: row.stuck !== undefined,
         });
       }
     }
@@ -290,6 +298,8 @@ const linkWriteValidator = v.object({
   copyId: v.optional(v.id("collectionCopies")),
   /** NEO-979: the copy whose photos this POST or PUT sends. Absent keeps the stored value. */
   photoCopyId: v.optional(v.id("collectionCopies")),
+  /** NEO-982: the photo tokens it sends. Absent keeps the stored value. */
+  photoTokens: v.optional(v.array(v.string())),
   /** The id MySlabs gave the slab. Absent keeps the stored one, except on `posting` (see below). */
   slabId: v.optional(v.string()),
   /** What NB just sent. Absent keeps the stored value. */
@@ -340,6 +350,7 @@ export const recordMyslabsLinks = internalMutation({
         status: link.status,
         ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
         ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
+        ...(link.photoTokens !== undefined ? { photoTokens: link.photoTokens } : {}),
         ...remembered,
         ...(link.status === "posting" ? { slabId: undefined } : link.slabId !== undefined ? { slabId: link.slabId } : {}),
         ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
@@ -347,7 +358,9 @@ export const recordMyslabsLinks = internalMutation({
         lastUpdated: now,
       };
       if (existing) {
-        await ctx.db.patch(existing._id, fields);
+        // NEO-982: a push, a take-down or the sale path taking over ends the "stuck" mark.
+        const landed = link.status !== "live" || link.pushed !== undefined;
+        await ctx.db.patch(existing._id, { ...fields, ...(landed ? { stuck: undefined } : {}) });
       } else if (leaseHeld || link.slabId !== undefined) {
         await ctx.db.insert("myslabsListingLinks", {
           ownerId: args.ownerId,
@@ -358,6 +371,7 @@ export const recordMyslabsLinks = internalMutation({
           status: link.status,
           ...(link.copyId !== undefined ? { copyId: link.copyId } : {}),
           ...(link.photoCopyId !== undefined ? { photoCopyId: link.photoCopyId } : {}),
+          ...(link.photoTokens !== undefined ? { photoTokens: link.photoTokens } : {}),
           ...(link.slabId !== undefined && link.status !== "posting" ? { slabId: link.slabId } : {}),
           ...(link.pushed !== undefined ? { pushed: link.pushed } : {}),
           lastPushedAt: now,
@@ -668,8 +682,28 @@ interface Plan {
   /** A `posting` intent is already on the row: look for the SKU on MySlabs before posting again. */
   adoptFirst: boolean;
   pushed: PushedValues;
+  /** NEO-982: the photo tokens the body sends. */
+  photoTokens: string[];
   /** The slab body: the same for a POST and a PUT but for the raw PUT's `card_type` (`lib/myslabsListing`). */
   bodyFor: (method: "POST" | "PUT") => Record<string, unknown>;
+}
+
+/** NEO-982: MySlabs' own sanitised line for a flagged slab; nothing when it gave none (never NB's sentence). */
+function stuckReasonOf(failure: MyslabsFailure): { reason?: string } {
+  const reason = refusalDetail(failure.detail, MAX_DETAIL);
+  return reason === null ? {} : { reason };
+}
+
+/** NEO-982: writes and takes off `stuck`, 100 links a call. */
+export async function recordStuck(ctx: DrainCtx, ownerId: string, set: StuckSet[], clear: string[] = []): Promise<void> {
+  for (let i = 0; i < Math.max(set.length, clear.length); i += 100) {
+    await ctx.runMutation(internal.stuckListings.record, {
+      ownerId,
+      platform: "myslabs",
+      set: set.slice(i, i + 100),
+      clear: clear.slice(i, i + 100),
+    });
+  }
 }
 
 /**
@@ -729,7 +763,12 @@ async function withdrawLiveForCards(
           leaseToken: args.leaseToken,
           links: [linkWriteOf(link, "pending")],
         });
-      } else failedCards.add(link.cardId);
+      } else {
+        failedCards.add(link.cardId);
+        if (isStandingRefusal(refusedStatusOf(r.failure))) {
+          await recordStuck(ctx, args.ownerId, [{ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure) }]);
+        }
+      }
       continue;
     }
     await ctx.runMutation(internal.listingDrainMyslabs.recordMyslabsLinks, {
@@ -1017,9 +1056,21 @@ async function syncMyslabsVariant(
       slabId: live ? (link.slabId as string) : null,
       adoptFirst: link?.status === "posting",
       pushed,
+      photoTokens: tokens,
       bodyFor: (method) => buildMyslabsSlabBody(bodyInput, method),
     });
   }
+
+  // NEO-982: NB wants the slab again (a slab offers one, which NB holds): not stuck any more.
+  await recordStuck(
+    ctx,
+    ownerId,
+    [],
+    fold.ready.flatMap((t) => {
+      const link = links.get(t.sku);
+      return link?.status === "live" && link.stuck ? [link.linkId] : [];
+    }),
+  );
 
   if (plans.length === 0 && toWithdraw.length === 0) {
     await finish(
@@ -1108,7 +1159,13 @@ async function syncMyslabsVariant(
         ...(failure.detail ? { detail: failure.detail } : {}),
       }),
     );
-    problems.push({ cardId, reason: "rejected", detail: refusalDetail(failure.detail, MAX_DETAIL) ?? MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL) });
+    const problem: StoredProblem = {
+      cardId,
+      reason: "rejected",
+      detail: refusalDetail(failure.detail, MAX_DETAIL) ?? MYSLABS_CARD_REJECTED[step].slice(0, MAX_DETAIL),
+    };
+    problems.push(problem);
+    return problem;
   };
   /** A refusal (4xx) of one card's call; everything else (busy, unreadable, unknown outcome) ends the variant. */
   const isRefusal = (f: MyslabsFailure): boolean =>
@@ -1134,9 +1191,11 @@ async function syncMyslabsVariant(
     slabId,
     pushed: plan.pushed,
   });
-  /** NEO-979: whose photos the plan's body carries, as the link records it. */
-  const sentPhotosOf = (plan: Plan) =>
-    plan.target.photoCopyId === null ? {} : { photoCopyId: plan.target.photoCopyId };
+  /** NEO-979: whose photos the plan's body carries, as the link records it; NEO-982: and which. */
+  const sentPhotosOf = (plan: Plan) => ({
+    ...(plan.target.photoCopyId === null ? {} : { photoCopyId: plan.target.photoCopyId }),
+    photoTokens: plan.photoTokens,
+  });
 
   const puts = plans.filter((p) => p.action === "put");
   const posts = plans.filter((p) => p.action === "post");
@@ -1145,29 +1204,35 @@ async function syncMyslabsVariant(
   // that post: a copy is never up twice. A claimed slab holds its own copy's
   // post, shared key or its own (NEO-973). One no copy owns holds the card's
   // copy slabs: those of its key, or all of them when nothing folds to it. A
-  // graded one holds only the card that was in it, taken out of its slab; one
-  // that records no such copy holds as any other does.
+  // graded one is its pictured copy's (NEO-982); one that records no such copy
+  // holds the card's shared post too. A slab whose copy is gone holds a post
+  // showing its photos: an Undo gives the line a new id (NEO-982).
   const distinctKeys = new Set(
     fold.targets.flatMap((t) => (t.copy ? [`${t.cardId}|${myslabsListingKey(t.target)}`] : [])),
   );
   // The ordinary copies' second key (`R-A-S`) is beside the copy slabs of `R-A` too.
   const cardKeyOf = (listingKey: string): string => listingKey.replace(/^(R-[A-E])-S$/, "$1");
   const copyById = new Map(copies.map((c) => [c.copyId as string, c]));
+  /** NEO-982: whether the post shows what the slab does: a photo of it, else (a row from before NB recorded them) the same content. */
+  const showsSame = (link: LinkOut, plan: Plan): boolean => {
+    const tokens = link.photoTokens;
+    if (tokens !== null) return plan.photoTokens.some((t) => tokens.includes(t));
+    return link.pushed !== null && plan.pushed.contentHash === link.pushed.contentHash;
+  };
   const postsBehind = (link: LinkOut): Plan[] => {
-    if (link.copyId === null) {
+    const graded = link.listingKey.startsWith("G-");
+    const ownerCopyId = link.copyId ?? (graded ? link.photoCopyId : null);
+    if (ownerCopyId === null) {
       const nothingFolds = !targetSkus.has(link.sku);
-      if (nothingFolds && link.listingKey.startsWith("G-") && link.photoCopyId !== null) {
-        return posts.filter((p) => p.target.copy !== undefined && p.target.copy.copyId === link.photoCopyId);
-      }
       return posts.filter(
         (p) =>
-          p.target.copy !== undefined &&
+          (graded || p.target.copy !== undefined) &&
           p.target.cardId === link.cardId &&
           (nothingFolds || myslabsListingKey(p.target.target) === cardKeyOf(link.listingKey)),
       );
     }
-    const owner = copyById.get(link.copyId);
-    if (!owner) return [];
+    const owner = copyById.get(ownerCopyId);
+    if (!owner) return posts.filter((p) => p.target.cardId === link.cardId && showsSame(link, p));
     // The key the copy folds into now; none outside a listed box.
     const key = foldMyslabsTargets({ skuOwnerPart, copies: [owner], minimumCents: settings.minimumCents }).targets[0]?.listingKey;
     return posts.filter((p) =>
@@ -1311,7 +1376,11 @@ async function syncMyslabsVariant(
     }
     if (!r.ok) {
       if (isRefusal(r.failure)) {
-        reject(link.cardId, "withdraw", r.failure);
+        const problem = reject(link.cardId, "withdraw", r.failure);
+        if (isStandingRefusal(refusedStatusOf(r.failure))) {
+          problem.stillUp = true;
+          await recordStuck(ctx, ownerId, [{ linkId: link.linkId, kind: "up", ...stuckReasonOf(r.failure) }]);
+        }
         // A gone card has no other way back to this slab: keep its row queued.
         if (goneCardIds.has(link.cardId)) keepQueued.add(link.cardId);
         return { stillUp: true };

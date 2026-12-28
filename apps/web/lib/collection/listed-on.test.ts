@@ -3,56 +3,68 @@ import { bscListedOn, ebayListedOn, myslabsListedOn, type BscSyncFacts } from ".
 
 describe("ebayListedOn (NEO-793)", () => {
   it("a live link is listed, with or without a pending row", () => {
-    expect(ebayListedOn({ linkStatuses: ["live"], outboxPending: false })).toBe("listed");
-    expect(ebayListedOn({ linkStatuses: ["live"], outboxPending: true })).toBe("listed");
+    expect(ebayListedOn({ linkStatuses: ["live"], outboxPending: false, copyToList: true })).toBe("listed");
+    expect(ebayListedOn({ linkStatuses: ["live"], outboxPending: true, copyToList: true })).toBe("listed");
   });
 
   it("one live bucket wins over an ended or draft one", () => {
-    expect(ebayListedOn({ linkStatuses: ["ended", "draft", "live"], outboxPending: false })).toBe("listed");
+    expect(ebayListedOn({ linkStatuses: ["ended", "draft", "live"], outboxPending: false, copyToList: true })).toBe("listed");
   });
 
   it("a draft (what is left after eBay refused the publish) is off without a pending row, queued with one", () => {
-    expect(ebayListedOn({ linkStatuses: ["draft"], outboxPending: false })).toBe("off");
-    expect(ebayListedOn({ linkStatuses: ["ended", "draft"], outboxPending: false })).toBe("off");
-    expect(ebayListedOn({ linkStatuses: ["draft"], outboxPending: true })).toBe("queued");
-    expect(ebayListedOn({ linkStatuses: ["ended", "draft"], outboxPending: true })).toBe("queued");
+    expect(ebayListedOn({ linkStatuses: ["draft"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(ebayListedOn({ linkStatuses: ["ended", "draft"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(ebayListedOn({ linkStatuses: ["draft"], outboxPending: true, copyToList: true })).toBe("queued");
+    expect(ebayListedOn({ linkStatuses: ["ended", "draft"], outboxPending: true, copyToList: true })).toBe("queued");
   });
 
   it("a pending row with no live link is queued", () => {
-    expect(ebayListedOn({ linkStatuses: [], outboxPending: true })).toBe("queued");
-    expect(ebayListedOn({ linkStatuses: ["ended"], outboxPending: true })).toBe("queued");
+    expect(ebayListedOn({ linkStatuses: [], outboxPending: true, copyToList: true })).toBe("queued");
+    expect(ebayListedOn({ linkStatuses: ["ended"], outboxPending: true, copyToList: true })).toBe("queued");
   });
 
   it("an ended link or none, and nothing pending, is off", () => {
-    expect(ebayListedOn({ linkStatuses: [], outboxPending: false })).toBe("off");
-    expect(ebayListedOn({ linkStatuses: ["ended"], outboxPending: false })).toBe("off");
+    expect(ebayListedOn({ linkStatuses: [], outboxPending: false, copyToList: true })).toBe("off");
+    expect(ebayListedOn({ linkStatuses: ["ended"], outboxPending: false, copyToList: true })).toBe("off");
   });
 });
 
 describe("myslabsListedOn (NEO-793)", () => {
   it("a live slab is listed, pending row or not", () => {
-    expect(myslabsListedOn({ linkStatuses: ["live"], outboxPending: false })).toBe("listed");
-    expect(myslabsListedOn({ linkStatuses: ["live"], outboxPending: true })).toBe("listed");
+    expect(myslabsListedOn({ linkStatuses: ["live"], outboxPending: false, copyToList: true })).toBe("listed");
+    expect(myslabsListedOn({ linkStatuses: ["live"], outboxPending: true, copyToList: true })).toBe("listed");
   });
 
   it("a pending link (also set for a sold slab) is not listed: off, or queued with a pending row", () => {
-    expect(myslabsListedOn({ linkStatuses: ["pending"], outboxPending: false })).toBe("off");
-    expect(myslabsListedOn({ linkStatuses: ["sold", "pending"], outboxPending: false })).toBe("off");
-    expect(myslabsListedOn({ linkStatuses: ["pending"], outboxPending: true })).toBe("queued");
-    expect(myslabsListedOn({ linkStatuses: ["pending", "live"], outboxPending: false })).toBe("listed");
+    expect(myslabsListedOn({ linkStatuses: ["pending"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: ["sold", "pending"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: ["pending"], outboxPending: true, copyToList: true })).toBe("queued");
+    expect(myslabsListedOn({ linkStatuses: ["pending", "live"], outboxPending: false, copyToList: true })).toBe("listed");
   });
 
   it("a pending row with nothing live is queued, ended and sold links included", () => {
-    expect(myslabsListedOn({ linkStatuses: [], outboxPending: true })).toBe("queued");
-    expect(myslabsListedOn({ linkStatuses: ["ended"], outboxPending: true })).toBe("queued");
-    expect(myslabsListedOn({ linkStatuses: ["sold"], outboxPending: true })).toBe("queued");
+    expect(myslabsListedOn({ linkStatuses: [], outboxPending: true, copyToList: true })).toBe("queued");
+    expect(myslabsListedOn({ linkStatuses: ["ended"], outboxPending: true, copyToList: true })).toBe("queued");
+    expect(myslabsListedOn({ linkStatuses: ["sold"], outboxPending: true, copyToList: true })).toBe("queued");
   });
 
   it("a posting link with no row (the mayBeListed hold), ended and sold are off", () => {
-    expect(myslabsListedOn({ linkStatuses: ["posting"], outboxPending: false })).toBe("off");
-    expect(myslabsListedOn({ linkStatuses: ["ended"], outboxPending: false })).toBe("off");
-    expect(myslabsListedOn({ linkStatuses: ["sold", "ended"], outboxPending: false })).toBe("off");
-    expect(myslabsListedOn({ linkStatuses: [], outboxPending: false })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: ["posting"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: ["ended"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: ["sold", "ended"], outboxPending: false, copyToList: true })).toBe("off");
+    expect(myslabsListedOn({ linkStatuses: [], outboxPending: false, copyToList: true })).toBe("off");
+  });
+});
+
+describe("nothing left to list (NEO-982)", () => {
+  it.each([
+    ["eBay", ebayListedOn],
+    ["MySlabs", myslabsListedOn],
+  ] as const)("%s: a pending row with no copy to list is off; a live listing stays listed", (_site, listedOn) => {
+    expect(listedOn({ linkStatuses: [], outboxPending: true, copyToList: false })).toBe("off");
+    expect(listedOn({ linkStatuses: ["ended"], outboxPending: true, copyToList: false })).toBe("off");
+    expect(listedOn({ linkStatuses: ["live"], outboxPending: true, copyToList: false })).toBe("listed");
+    expect(listedOn({ linkStatuses: ["live"], outboxPending: false, copyToList: false })).toBe("listed");
   });
 });
 

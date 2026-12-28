@@ -67,8 +67,8 @@ function Stat({ label, stat }: { label: string; stat: UsageStat }) {
 }
 
 /**
- * NEO-787 — an admin's usage counts, right below the dashboard's tiles that need
- * action (Out the Door, Needs a Look, In the Hopper): how
+ * NEO-787 — an admin's usage counts, below the dashboard's tiles that need
+ * action (Needs a Look, Out the Door, In the Hopper): how
  * many users, cards in collections (binders) and cards in inventory (boxes)
  * there are, each with what was added in the last 7 days and, below, a 7-bar chart
  * of the new ones per day (`UsageDailyBars`, only when the row carries them). The numbers are the
