@@ -30,9 +30,9 @@
 //
 // Why a hand-made set: the caption generator leaves a caption over 20 characters only when the
 // card's number is itself over 20 (every fallback says the number, the last one nothing else,
-// NEO-863), and no seeded card has one. #4-W…'s number is 21 characters and its card name one long
-// token, so neither the dropped caption nor any fallback fits (the pink note on its panel says so
-// before the print is asked).
+// NEO-863), and no seeded card has one. #4-W…'s number is 21 characters, so neither the dropped
+// caption ("Base" and the number, the name given up first, NEO-1056) nor any fallback fits (the pink
+// note on its panel says so before the print is asked).
 //
 // R7/R7a: writes a hand-made, per-attempt set (`stkb<ATTEMPT_TOKEN>`, SET-REGISTRY.md) under the
 // REAL Baseball > 2024 > Topps with `Insert` > `Base` and five hand-added cards, no marketplace
@@ -211,9 +211,8 @@ test(
       const drawer = await openPanel(cards.long.n);
       await priceLine(drawer, cards.long.n, cards.long.price);
       const box = captionBox(drawer);
-      await expect(box).toHaveValue(new RegExp(escapeRe(cards.long.name)));
-      const caption = await box.inputValue();
-      expect(caption.length, `#${cards.long.n}'s catalog caption is over 20 (read: ${caption})`).toBeGreaterThan(20);
+      // Over 20, so the last name is given up before the number (NEO-1056).
+      await expect(box).toHaveValue(`Base ${cards.long.n}`);
       // The pink note is the field's own description (a live sr-only copy says it too, so not by text).
       await expect(box).toHaveAccessibleDescription("Over 20 characters, so it can't print.");
       await expect(box).toHaveAttribute("aria-invalid", "true");

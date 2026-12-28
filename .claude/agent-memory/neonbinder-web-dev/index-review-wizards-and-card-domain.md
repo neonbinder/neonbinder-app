@@ -79,3 +79,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Second-chance link tiers share one candidate list](reference_second_chance_link_tiers_share_one_candidate_list.md) — prefix+ending tiers tie together; ending ties are `tied`, never born; born-card shaping shared by add-new and rebuild
 - [Drawer chip toggles: one per chip text](reference_drawer_chip_toggles_one_per_chip_text.md) — drawerChips(tags); undefined list = held starting chips; RC skipped; wizard preview needs teamCard
 - [Tiny checklist piece reads columns differently](reference_checklist_parse_of_a_tiny_piece_reads_columns_differently.md) — pasted-text parse infers layout from the whole text; a ≤4-line piece keeps the team in the player cell; piece fixtures need 5+ lines
+- [Caption drop order moves the fallbacks](reference_caption_drop_order_change_moves_which_cards_reach_fallbacks.md) — reorder = fallback tests/specs red or vacuous; run both rules over each spec's inputs

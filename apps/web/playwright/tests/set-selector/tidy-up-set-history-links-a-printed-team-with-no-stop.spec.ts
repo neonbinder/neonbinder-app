@@ -43,11 +43,10 @@
 //   `2` printing `Nic<token>`, both naming the player.
 // Every name carries the attempt token, so the spec re-runs on the same seed.
 //
-// NEO-831: a sticker caption over 20 is pink, so it would be a walk stop of its own. An insert card's
-// caption keeps the insert and the surname (two tokens, over 20) unless "<number> <surname>" fits 15;
-// with a one-letter surname prefix it does ("1 H<token>", 15 at the longest token of 12): blue, a note
-// on its field only, never a stop. The Base card is named by the surname alone for the same reason (a
-// card name stands whole in the caption); set history reads that card's team links, not its name.
+// NEO-831: a sticker caption over 20 is pink, so it would be a walk stop of its own. None of these
+// cards has one: a surname that doesn't fit 20 is left out and the number stays (NEO-1056). The Base
+// card is named by the surname alone, which keeps its title short; set history reads that card's team
+// links, not its name.
 //
 // Back (house rule): the set builder -> Players is a navigation; Back returns to the set builder
 // with the drill and the empty Base checklist restored.
@@ -98,7 +97,7 @@ test(
     const SPORT = `aeh${T}`;
     const SET = `aeg${T}`;
     const INSERT = `aei${T}`;
-    const SURNAME = `H${T}`; // one letter: every caption is "<number> <surname>", 15 at most (NEO-831)
+    const SURNAME = `H${T}`; // one letter, so every title stays short
     const PLAYER = `Sol ${SURNAME}`;
     const FUTURE = `Fut${T}`; // active from 2026; the set is 2025
     const NICK = `Nic${T}`; // printed bare

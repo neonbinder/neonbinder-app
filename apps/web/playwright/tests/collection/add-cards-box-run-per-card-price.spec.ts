@@ -475,12 +475,13 @@ test(
       await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
       const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => printIt.click());
       // One copy of each card that prints: two pages, two stickers, each under its own card's caption.
+      // The card name doesn't fit 20 beside "Base" and the number, so the number is what stays (NEO-1056).
       expect(printed.pages, "one page per copy over the minimum").toHaveLength(2);
       expect(new Set(printed.tokens).size, "two cards, two stickers").toBe(2);
-      for (const surname of ["McFadden", "Bowe"]) {
+      for (const caption of [`Base #${mcfadden.cardNumber}`, `Base #${bowe.cardNumber}`]) {
         expect(
-          printed.captions.filter((c) => c?.includes(surname) === true),
-          `one page prints ${surname}'s caption (printed: ${JSON.stringify(printed.captions)})`,
+          printed.captions.filter((c) => c === caption),
+          `one page prints "${caption}" (printed: ${JSON.stringify(printed.captions)})`,
         ).toHaveLength(1);
       }
 

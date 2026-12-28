@@ -191,9 +191,11 @@ describe("a stored card reads the table", () => {
       const w = await seedTidyWorld(ctx);
       const real = await addPlayer(ctx, w, "Pete Crow-Armstrong", undefined, shortCaptionName ? { shortCaptionName } : {});
       const namesake = await addPlayer(ctx, w, "Pete Crow-Armstrong");
+      // NEO-1056: long enough that the level and number don't fit 20 once the name goes, so the
+      // fallbacks run and the short caption name is tried.
       const diamond = await ctx.db.insert("selectorOptions", {
         level: "insert",
-        value: "Diamond Kings",
+        value: "Diamond Kings Premium",
         parentId: w.insert,
         platformData: {},
         children: [],
@@ -226,14 +228,14 @@ describe("a stored card reads the table", () => {
     const w = await world(t);
     const empty = await captionOf(t, w.cardOf);
     expect(empty).toBe(await captionOf(t, w.namesakeCard));
-    expect(empty).toBe("Diamond King #RVA-27");
+    expect(empty).toBe("#RVA-27");
   });
 
   test("the player's short caption name is found by the player id: a namesake with none is never shortened", async () => {
     const t = newT();
     const w = await world(t, "PCA");
     expect(await captionOf(t, w.cardOf)).toBe("#RVA-27 PCA");
-    expect(await captionOf(t, w.namesakeCard)).toBe("Diamond King #RVA-27");
+    expect(await captionOf(t, w.namesakeCard)).toBe("#RVA-27");
   });
 
   test("a name the card's other player carries too is never shortened, even when that player has no short name", async () => {
@@ -272,7 +274,7 @@ describe("a stored card reads the table", () => {
       expect((await planCaption(ctx, card, newStoredCardReadCache())).next).toBe("#RVA-27 PCA");
       // The namesake's card, with no short name, is never shortened.
       const other = (await ctx.db.get(w.namesakeCard))!;
-      expect((await planCaption(ctx, other, newStoredCardReadCache())).next).toBe("Diamond King #RVA-27");
+      expect((await planCaption(ctx, other, newStoredCardReadCache())).next).toBe("#RVA-27");
     });
     const dealer = t.withIdentity({ subject: "dealer" });
     expect(await dealer.query(api.stickerCaptions.forCard, { cardId: w.cardOf })).toMatchObject({

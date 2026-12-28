@@ -8,16 +8,26 @@ on a price sticker, generated like the listing title
 one and every Tidy Up write rebuilds it. This backfill gives the cards built
 before the field existed a caption too.
 
-It is **fill-only**. A card with a caption keeps it (`unchanged`); a card with
-none gets the generator's caption (`filled`). A card the generator has no piece
-for at all is left alone (`empty`). It writes `stickerCaption` and nothing
-else: never `lastUpdated`, the title or description, and nothing in the listing
-outbox. A caption is never a retitle.
+NEO-1056 changed the drop order (the last name now goes before the card
+number), so the same backfill also rebuilds the stored captions the old order
+made. Each card is one of:
+
+- `filled`: it had no caption and gets the generator's;
+- `current`: it already holds the generator's caption;
+- `rebuilt`: it held exactly the old order's caption, and gets today's;
+- `kept`: it holds anything else, so it is left alone. That is a typed caption,
+  or a generated one that no longer matches either order (the card or the
+  caption words changed since it was written, or an earlier generator wrote it);
+- `empty`: it had no caption and the generator has no piece for it.
+
+It writes `stickerCaption` and nothing else: never `lastUpdated`, the title or
+description, a dealer's own caption, or the listing outbox. A caption is never a
+retitle.
 
 ## Reading the dry run
 
-`clean`, `blue` and `pink` count the captions the run fills (on a dry run,
-would fill):
+`clean`, `blue` and `pink` count the captions the run writes, `filled` and
+`rebuilt` (on a dry run, would write):
 
 - **clean**: 15 characters or fewer.
 - **blue**: 16 to 20 characters, or a number-and-name caption standing in because
@@ -25,9 +35,10 @@ would fill):
   Tidy Up walk.
 - **pink**: over 20 characters. These join the Tidy Up walk once stored, hold
   parallel builds and count in BuildDialogs like any pink. **The pink count is
-  how much walk volume the captions add**; read it before the apply.
+  how many of the written captions are on that walk**; read it before the apply.
 
-`samples` shows up to five of the captions the run would write.
+`samples` shows up to five of the captions the run would write, with
+`oldCaption` beside each one it would replace.
 
 ## Arming
 
@@ -54,7 +65,7 @@ Internal functions: **no `--identity`**. Run from `apps/web`; production takes
     npx convex run backfillStickerCaptions:run '{"confirm":"BACKFILL","cursor":"<continueCursor>","numItems":50}'
     npx convex env remove ALLOW_STICKER_CAPTION_BACKFILL
 
-    # 3. verify: the dry run reports filled 0
+    # 3. verify: the dry run reports filled 0 and rebuilt 0
     npx convex run backfillStickerCaptions:run
 
-Idempotent: a second run fills nothing.
+Idempotent: a second run fills and rebuilds nothing.

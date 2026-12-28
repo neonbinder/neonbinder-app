@@ -80,11 +80,11 @@ describe("buildCardRowForInsert — the sticker caption's words (NEO-856)", () =
     ).row.stickerCaption;
 
   test("born with the table's abbreviation, before any piece drops", () => {
-    expect(donruss({ ...NO_CAPTION_WORDS, abbreviations: [{ key: "diamond king", short: "DK" }] })).toBe("DK Gold Griffey");
+    expect(donruss({ ...NO_CAPTION_WORDS, abbreviations: [{ key: "diamond king", short: "DK" }] })).toBe("DK Gold #5 Griffey");
   });
 
   test("an empty table says the full names", () => {
-    expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold");
+    expect(donruss(NO_CAPTION_WORDS)).toBe("Diamond King Gold #5");
   });
 });
 

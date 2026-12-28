@@ -23,20 +23,25 @@
  *    print run is 200 we should print "Name 146/200""). See `copySerialText`.
  *
  * Fit to 15 (Jason): while the caption is over 15 characters a piece drops, in
- * this order: year, set, card number, last name, the variant levels from the
+ * this order: year, set, last name, card number, the variant levels from the
  * top one down, print run. It never drops below 2 pieces. Before each drop the
  * "#" goes on its own when that brings the caption to 15 or less, and at the
  * 2-piece floor a caption still over 15 loses its "#".
- * The last name is the exception: it is held to 20, not 15 (NEO-929; Jason,
- * 2026-12-21: "we should drop name but at 20 not 15 character limits"). With
- * the year, set and number gone, a caption of 16 to 20 stands with its name,
- * blue ("Gold Soto 146/250"); only one over 20 loses the name, and the levels
- * and print run then go on dropping to fit 15.
+ * The last name goes before the card number (NEO-1056; Jason, 2026-12-28:
+ * "card number is more valuable than name. Most names are printed on the
+ * card."), and after the name the number goes, before any variant level.
+ * Those two are the exception to 15: they are held to 20. The name since
+ * NEO-929 (Jason, 2026-12-21: "we should drop name but at 20 not 15 character
+ * limits"), and the number since NEO-1056, so the more valuable piece has no
+ * tighter limit than the name. With the year and set gone, a caption of 16 to
+ * 20 stands as it is, blue ("Black #11 Daniels"). Over 20 the name goes; still
+ * over 20, the number goes; the levels and print run then go on dropping to fit
+ * 15.
  *
  * Abbreviations first (NEO-856; Jason: "build a table in the admin section that
  * holds these accepted abbreviations for captions and only use those"; chosen
- * 2026-12-18: used before any piece drops, "Diamond King Gold #5 Griffey" is
- * "DK Gold Griffey"): when the full caption does not fit 15, every variant
+ * 2026-12-18: used before any piece drops, "Diamond King Gold #5 Griffey" says
+ * "DK Gold #5 Griffey"): when the full caption does not fit 15, every variant
  * level says the table's short text for each name it holds (`CaptionWords`,
  * whole words, singular or plural, any case, longest name first; never the set,
  * the number or a name). If a level changed, the fit test, the drops, the floor
@@ -132,8 +137,22 @@ type PieceKind = "year" | "set" | "level" | "number" | "name" | "run";
 /** One piece of the caption. A card has one "level" piece per variant level it names. */
 type Piece = { kind: PieceKind; text: string };
 
-/** The order pieces are given up while the caption is over 15 (the name: over 20); levels go top one first. */
-const DROP_ORDER: readonly PieceKind[] = ["year", "set", "number", "name", "level", "run"];
+/**
+ * The order pieces are given up while the caption is over 15, and the pieces
+ * only given up when it is over 20. Levels go top one first.
+ */
+type DropRule = { order: readonly PieceKind[]; heldTo20: ReadonlySet<PieceKind> };
+
+const DROP_RULE: DropRule = {
+  order: ["year", "set", "name", "number", "level", "run"],
+  heldTo20: new Set(["name", "number"]),
+};
+
+/** The rule before NEO-1056. Read only by `stickerCaptionBeforeNeo1056`. */
+const DROP_RULE_BEFORE_NEO_1056: DropRule = {
+  order: ["year", "set", "number", "name", "level", "run"],
+  heldTo20: new Set(["name"]),
+};
 
 /** A caption's level, read live from its text. */
 export function captionLevel(text: string): StickerCaptionLevel {
@@ -317,8 +336,8 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
 /**
  * The caption a card prints under its code, and its level. When the full
  * caption is over 15 the table's abbreviations are said first (`words`), then
- * pieces drop until it fits 15 or 2 are left, the name only when what is left
- * with it is over 20. Those 2 stand at 16 to 20
+ * pieces drop until it fits 15 or 2 are left, the name and the number only when
+ * what is left with them is over 20. Those 2 stand at 16 to 20
  * (blue). Over 20, the fallbacks listed in the file header are tried in order
  * (`fallbackCaption`) and the first that fits 20 stands, always graded blue
  * (`check`) so the operator is told the rest was left out; a card none of them
@@ -327,6 +346,26 @@ function withAbbreviations(pieces: readonly Piece[], words: CaptionWords): reado
  * `copySerial` (`copySerialText`) is one copy's own serial number, for its sticker.
  */
 export function stickerCaptionResult(
+  inputs: ListingCardInputs,
+  words: CaptionWords,
+  copySerial?: string,
+): StickerCaptionResult {
+  return captionUnder(DROP_RULE, inputs, words, copySerial);
+}
+
+/**
+ * NEO-1056 — the caption the old drop order (number before last name, only the
+ * name held to 20) made. Only for `backfillStickerCaptions`, which compares a
+ * stored caption with it to tell a generated one from a hand edit; never a
+ * caption to show, print or store.
+ */
+export function stickerCaptionBeforeNeo1056(inputs: ListingCardInputs, words: CaptionWords): string {
+  return captionUnder(DROP_RULE_BEFORE_NEO_1056, inputs, words).caption;
+}
+
+/** `stickerCaptionResult` under one drop rule. */
+function captionUnder(
+  rule: DropRule,
   inputs: ListingCardInputs,
   words: CaptionWords,
   copySerial?: string,
@@ -341,11 +380,11 @@ export function stickerCaptionResult(
     if (caption !== undefined) return { caption, level: captionLevel(caption) };
     if (kept.length <= STICKER_CAPTION_MIN_PIECES) break;
     const held = kept;
-    const next = DROP_ORDER.find((kind) => held.some((piece) => piece.kind === kind));
-    if (next === "name") {
-      // The name is given up only past 20, not 15.
-      const named = fitted(held, STICKER_CAPTION_MAX);
-      if (named !== undefined) return { caption: named, level: captionLevel(named) };
+    const next = rule.order.find((kind) => held.some((piece) => piece.kind === kind));
+    if (next !== undefined && rule.heldTo20.has(next)) {
+      // Given up only past 20, not 15.
+      const stands = fitted(held, STICKER_CAPTION_MAX);
+      if (stands !== undefined) return { caption: stands, level: captionLevel(stands) };
     }
     const at = held.findIndex((piece) => piece.kind === next);
     kept = held.filter((_, index) => index !== at);

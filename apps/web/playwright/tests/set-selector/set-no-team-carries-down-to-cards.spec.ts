@@ -31,8 +31,8 @@ test(
       set: SET,
     };
     const NUMBERS = { bare: `781-${A}`, teamed: `782-${A}`, born: `783-${A}`, optedOut: `784-${A}` };
-    // NEO-831: each card's sticker caption is "Base <name>"; 3 letters + a token of at most 12
-    // keeps it <= 20, so never pink, and No Team is the badge's only reason. The prefix is not
+    // NEO-831: each card's sticker caption is its long number ("#<number>", at most 19; the name is
+    // left out first, NEO-1056), so never pink, and No Team is the badge's only reason. The prefix is not
     // the tail of TEAM's ("SNA"), so a name's text never matches inside the team's.
     const NAME = (who: "a" | "b" | "c" | "d") => `Nt${who}${T}`;
 
