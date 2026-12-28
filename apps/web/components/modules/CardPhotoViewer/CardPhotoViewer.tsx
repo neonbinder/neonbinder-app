@@ -7,7 +7,8 @@
  * The save is asynchronous. Save photo hands the edit over and is accepted at
  * once; the picture shows the edit straight away from the source the tools
  * drew on (`./previewStore.ts`), with "Touching it up…" until the new file
- * lands. A render that fails leaves the old photo live and offers Try again.
+ * lands. A render that fails leaves the old photo live and offers Try again
+ * (a failed Auto crop, NEO-988, only dismisses).
  *
  * A dialog, so it stays out of the URL: Escape closes it (and only it, never
  * the card drawer under it) and focus goes back to the photo that opened it
@@ -221,6 +222,10 @@ export default function CardPhotoViewer({
   // (the photo is still the one from before). Per side, so switching sides
   // never reads as a landing.
   const status = pending?.status;
+  // NEO-988: a side opened during an Auto crop opened view-only; once that crop
+  // fails there is nothing left to wait for, so where an edit starts is read again.
+  const autoFailed = status === "failed" && pending?.auto === true;
+  const openedEditable = !!editable;
   const lastStatus = useRef<Partial<Record<ViewerSide, "rendering" | "failed" | undefined>>>({});
   useEffect(() => {
     const was = lastStatus.current[side];
@@ -232,7 +237,11 @@ export default function CardPhotoViewer({
       setSaid("");
       setSaves((s) => (s[side] ? { ...s, [side]: undefined } : s));
     }
-  }, [status, saves, side, setSaid]);
+    if (was === "rendering" && autoFailed && !openedEditable) {
+      loadFor.current[side] = undefined;
+      setReloads((n) => n + 1);
+    }
+  }, [status, saves, side, setSaid, autoFailed, openedEditable]);
 
   // Read the box out once it holds still.
   const description = cropping && editable && draft ? describeCrop(draft, editable.srcW, editable.srcH) : "";
@@ -443,7 +452,8 @@ export default function CardPhotoViewer({
           editsLeft={editable?.editsLeft}
           pending={pending}
           busy={busy}
-          onTryAgain={editable && current?.save ? tryAgain : undefined}
+          // NEO-988: saving a failed Auto crop's edit again would change nothing; it only dismisses.
+          onTryAgain={editable && current?.save && !pending?.auto ? tryAgain : undefined}
           onKeepOld={current?.dismissFailure ? keepOld : undefined}
           parkRef={parkOnHeading}
         />

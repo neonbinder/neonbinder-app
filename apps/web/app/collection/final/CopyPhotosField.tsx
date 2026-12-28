@@ -20,6 +20,9 @@
  *
  * NEO-381 — the live box also offers Suggest for the catalog: a catalog card's
  * copy with a photo can send it to the crew as the card's stock photo.
+ *
+ * NEO-988 — and Auto crop: the server finds the card's edges on every side
+ * with a photo, in the background.
  */
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -32,9 +35,15 @@ import { heldPhotoSource, viewOnlySource } from "@/components/modules/CardPhotoV
 import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import PhotoPairBox, { NOT_A_PHOTO, PHOTO_SIDES, SIDE_WORD, sidesForDrop } from "@/components/modules/PhotoPairField/PhotoPairBox";
-import LivePhotoPairField, { type PhotoPairRun } from "@/components/modules/PhotoPairField/LivePhotoPairField";
+import LivePhotoPairField, {
+  PhotoPairPartlyUndone,
+  type PhotoPairRevise,
+  type PhotoPairRun,
+  type PhotoPairTell,
+  type PhotoPairUndoable,
+} from "@/components/modules/PhotoPairField/LivePhotoPairField";
 import { QUIET_BUTTON } from "../prototypes/p1/ui";
-import { useCopyPhotos, type CopyPhotosExtension } from "./data/store";
+import { useCopyPhotos, type AutoCropEdit, type CopyPhotosExtension } from "./data/store";
 import type { CardId, Copy, CopyPhotos, PhotoSide, PhotoSuggestion } from "./data/types";
 
 export { PHOTO_SIDES, sidesForDrop };
@@ -154,6 +163,7 @@ export default function CopyPhotosField({
   const canSuggest = !!ext.suggestPhotos && copy.variantId !== undefined && hasPhoto;
   const useSuggestionOf = ext.useSuggestion ?? noSuggestion;
   const suggestion = useSuggestionOf(canSuggest ? copy.cardId : null);
+  const canAutoCrop = !!ext.autoCropPhotos && !!ext.undoPhotoEdit && hasPhoto;
 
   return (
     <>
@@ -174,15 +184,30 @@ export default function CopyPhotosField({
         swap: () => ext.swapPhotos(copy),
       }}
       extra={
-        canSuggest && ext.suggestPhotos && suggestion !== undefined
-          ? ({ busy, run }) => (
-              <SuggestForCatalog
-                suggestion={suggestion}
-                sides={(photos?.front ? 1 : 0) + (photos?.back ? 1 : 0)}
-                busy={busy}
-                run={run}
-                suggest={() => ext.suggestPhotos!(copy)}
-              />
+        canAutoCrop || (canSuggest && suggestion !== undefined)
+          ? ({ busy, run, tell, revise }) => (
+              <>
+                {canAutoCrop && (
+                  <AutoCrop
+                    photos={photos}
+                    busy={busy}
+                    run={run}
+                    tell={tell}
+                    revise={revise}
+                    crop={() => ext.autoCropPhotos!(copy)}
+                    undo={(photoId) => ext.undoPhotoEdit!(copy, photoId)}
+                  />
+                )}
+                {canSuggest && ext.suggestPhotos && suggestion !== undefined && (
+                  <SuggestForCatalog
+                    suggestion={suggestion}
+                    sides={(photos?.front ? 1 : 0) + (photos?.back ? 1 : 0)}
+                    busy={busy}
+                    run={run}
+                    suggest={() => ext.suggestPhotos!(copy)}
+                  />
+                )}
+              </>
             )
           : undefined
       }
@@ -190,6 +215,168 @@ export default function CopyPhotosField({
     {viewer.side && (
       <LinePhotoViewer copy={copy} label={card ?? line} photos={photos} ext={ext} side={viewer.side} onClose={viewer.close} />
     )}
+    </>
+  );
+}
+
+/** One side's Auto crop this box started and is following. */
+type CropWatch = AutoCropEdit & {
+  /** The side's saved photo at the press: still live, with nothing said of the edit, the photos haven't caught up. */
+  idAtPress: string | undefined;
+  /** Its pending edit has shown in `photos`, so its going without landing means it was let go. */
+  seen: boolean;
+  state: "waiting" | "cropped" | "failed" | "gone";
+  /** A landing or failure not said yet; "after": another write was busy, whose closing words are kept. */
+  unsaid?: "now" | "after";
+};
+
+/** Where a followed crop stands, going by the photos as they are now. `side` moves with the photo (a swap). */
+function follow(watch: CropWatch, photos: CopyPhotos, settling: "now" | "after"): CropWatch {
+  if (watch.state === "failed" || watch.state === "gone") return watch;
+  // Landed: the edit's row is the live photo, on whichever side it is now.
+  const liveSide = PHOTO_SIDES.find((side) => photos[side]?.photoId === watch.photoId);
+  if (liveSide) {
+    if (watch.state === "waiting") return { ...watch, side: liveSide, state: "cropped", unsaid: settling };
+    return watch.side === liveSide ? watch : { ...watch, side: liveSide };
+  }
+  // It landed and has since been replaced or removed.
+  if (watch.state === "cropped") return { ...watch, state: "gone", unsaid: undefined };
+  const pendingSide = PHOTO_SIDES.find((side) => photos[side]?.pending?.photoId === watch.photoId);
+  if (pendingSide) {
+    if (photos[pendingSide]!.pending!.status === "failed") {
+      return { ...watch, side: pendingSide, seen: true, state: "failed", unsaid: settling };
+    }
+    return watch.seen && watch.side === pendingSide ? watch : { ...watch, side: pendingSide, seen: true };
+  }
+  // Neither: gone, unless the press answered before the photos did.
+  const notShownYet =
+    !watch.seen &&
+    (watch.idAtPress === undefined
+      ? !photos[watch.side]
+      : PHOTO_SIDES.some((side) => photos[side]?.photoId === watch.idAtPress));
+  return notShownYet ? watch : { ...watch, state: "gone" };
+}
+
+const sidesSaid = (crops: readonly CropWatch[]) =>
+  crops.length > 1 ? "front and back photos" : `${crops[0].side} photo`;
+
+/**
+ * NEO-988 — the quiet Auto crop button: one press crops every side that has a
+ * photo. The press only starts it; the box stays usable, the tiles show
+ * "Touching it up…", and the status line says when each side lands, with Undo.
+ * A side that fails says why in the status line (from its `pending`). While
+ * any side is rendering the button holds.
+ */
+function AutoCrop({
+  photos,
+  busy,
+  run,
+  tell,
+  revise,
+  crop,
+  undo,
+}: {
+  photos: CopyPhotos | undefined;
+  busy: boolean;
+  run: PhotoPairRun;
+  tell: PhotoPairTell;
+  revise: PhotoPairRevise;
+  crop: () => Promise<AutoCropEdit[]>;
+  undo: (photoId: string) => Promise<void>;
+}) {
+  const reasonId = useId();
+  const [watched, setWatched] = useState<CropWatch[]>([]);
+  /** The box is busy with this button's own press, not another write. */
+  const pressing = useRef(false);
+  /** The Undo the box was last given, so it can be taken back when its photos move on. */
+  const offered = useRef<PhotoPairUndoable | null>(null);
+  const inFlight = PHOTO_SIDES.filter((side) => photos?.[side]?.pending?.status === "rendering");
+  const rendering = inFlight.length > 0;
+  const cropping = inFlight.some((side) => photos?.[side]?.pending?.auto);
+  const held = busy || rendering || watched.some((w) => w.state === "waiting");
+
+  useEffect(() => {
+    /** Undo for these landed crops; one that stops part way offers the rest again. */
+    const undoOf = (crops: readonly CropWatch[]): PhotoPairUndoable | null => {
+      if (crops.length === 0) return null;
+      return {
+        side: crops[0].side,
+        both: crops.length > 1,
+        undo: async () => {
+          for (const [i, w] of crops.entries()) {
+            try {
+              await undo(w.photoId);
+            } catch (e) {
+              if (i === 0) throw e;
+              offered.current = undoOf(crops.slice(i));
+              const said = `${SIDE_WORD[crops[0].side]} photo is back. The ${w.side} photo is still cropped.`;
+              throw new PhotoPairPartlyUndone(said, offered.current, e);
+            }
+            setWatched((all) => all.filter((x) => x.photoId !== w.photoId));
+          }
+        },
+      };
+    };
+    const settling = busy && !pressing.current ? "after" : "now";
+    if (!busy) pressing.current = false;
+    if (!photos || watched.length === 0) return;
+    const next = watched.map((w) => follow(w, photos, settling));
+    const cropped = next.filter((w) => w.state === "cropped");
+    // Recorded as they settle; said once no write of the box's own would cover them.
+    const say = !busy && next.some((w) => w.unsaid);
+    if (!say) {
+      if (next.every((w, i) => w === watched[i])) return;
+      setWatched(next);
+      // A crop whose photo moved on takes its Undo with it.
+      const moved = watched.some(
+        (w, i) => w.state === "cropped" && (next[i].state !== "cropped" || next[i].side !== w.side),
+      );
+      if (moved && offered.current) {
+        const fresh = undoOf(cropped);
+        revise(offered.current, fresh);
+        offered.current = fresh;
+      }
+      return;
+    }
+    setWatched(next.map((w) => (w.unsaid ? { ...w, unsaid: undefined } : w)));
+    const waiting = next.filter((w) => w.state === "waiting");
+    const words = [
+      cropped.length > 0 ? `${sidesSaid(cropped).replace(/^./, (c) => c.toUpperCase())} cropped.` : "",
+      waiting.length > 0 ? `${cropped.length > 0 ? "Still cropping" : "Cropping"} the ${sidesSaid(waiting)}…` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    offered.current = undoOf(cropped);
+    tell(words, offered.current, next.some((w) => w.unsaid === "after"));
+  }, [watched, photos, busy, undo, tell, revise]);
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`${QUIET_BUTTON} ${DIMMED} max-sm:min-h-11`}
+        aria-disabled={held || undefined}
+        aria-describedby={rendering ? reasonId : undefined}
+        onClick={() => {
+          if (held) return;
+          const sides = PHOTO_SIDES.filter((side) => photos?.[side]);
+          const doing = `Cropping the ${sides.length > 1 ? "photos" : "photo"}…`;
+          const ids = { front: photos?.front?.photoId, back: photos?.back?.photoId };
+          pressing.current = true;
+          offered.current = null;
+          run(doing, doing, async () => {
+            const edits = await crop();
+            setWatched(edits.map((e) => ({ ...e, idAtPress: ids[e.side], seen: false, state: "waiting" })));
+          });
+        }}
+      >
+        Auto crop
+      </button>
+      {rendering && (
+        <span id={reasonId} className="sr-only">
+          {cropping ? "Still cropping." : "Still touching it up."}
+        </span>
+      )}
     </>
   );
 }

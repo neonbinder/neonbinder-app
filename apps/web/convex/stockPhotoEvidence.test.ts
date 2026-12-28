@@ -221,6 +221,31 @@ describe("what a stock photo keeps from the photo it was made from", () => {
     expect(await said(w, await made(w, edited, w.fx.gooden1))).toEqual({ fromScan: true, evidence: T.singleChecklist });
   });
 
+  test("an auto-cropped scan keeps its tier too, not the numbers measured before the crop", async () => {
+    const w = await world();
+    const pair = await scanned(w, w.fx.gooden1, {}, { border: BORDER });
+    const edited = await w.t.run(async (ctx) => {
+      const { token } = (await ctx.db.get(pair.front))!;
+      const { photoId } = await reserveEditPhoto(ctx, {
+        ownerId: ME.subject,
+        copyId: pair.copyId,
+        side: "front",
+        expectToken: token,
+        pendingEdit: { auto: true, turns: 0, crop: null, version: 0, requestedAt: Date.now(), status: "rendering" },
+      });
+      await commitEditedPhoto(ctx, {
+        ownerId: ME.subject,
+        photoId,
+        expectToken: token,
+        contentType: "image/jpeg",
+        imageBytes: 100,
+        thumbBytes: 10,
+      });
+      return photoId;
+    });
+    expect(await said(w, await made(w, edited, w.fx.gooden1))).toEqual({ fromScan: true, evidence: T.singleChecklist });
+  });
+
   test("a sold copy's scan still earns its tier; one put back by Undo finds its pair by the scan", async () => {
     const w = await world();
     const sold = await scanned(w, w.fx.gooden1, { versionBand: "matched", decidedBy: "printedName" });

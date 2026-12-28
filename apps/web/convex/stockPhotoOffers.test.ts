@@ -332,6 +332,37 @@ describe("the daily cap", () => {
     return { ...w, items, photos };
   }
 
+  test("an auto-cropped scan is still the scan: the crop is what's offered", async () => {
+    const w = await world();
+    const pair = await savedPair(w, w.runId, w.fx.gooden1);
+    const scan = await landScan(w, pair.matchId, pair.copyId, "front");
+    const cropped = await w.t.run(async (ctx) => {
+      const { token } = (await ctx.db.get(scan))!;
+      const { photoId } = await reserveEditPhoto(ctx, {
+        ownerId: ME.subject,
+        copyId: pair.copyId,
+        side: "front",
+        expectToken: token,
+        pendingEdit: { auto: true, turns: 0, crop: null, version: 0, requestedAt: Date.now(), status: "rendering" },
+      });
+      await commitEditedPhoto(ctx, {
+        ownerId: ME.subject,
+        photoId,
+        expectToken: token,
+        contentType: "image/jpeg",
+        imageBytes: 100,
+        thumbBytes: 10,
+      });
+      return photoId;
+    });
+    vi.mocked(stockPhotoPool.enqueueAction).mockClear();
+    await w.t.mutation(internal.stockPhotoOffers.offerScanSides, {
+      items: [{ matchId: pair.matchId, side: "front" }],
+      offeredAt: Date.now(),
+    });
+    expect(offered()).toEqual([{ copyPhotoId: cropped, cardId: w.fx.gooden1, source: "scan", goesLive: true }]);
+  });
+
   test("a run past the cap goes up over the days, each side offered once and none lost", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.UTC(2026, 11, 26, 23, 59) });
     const w = await longRun(3);

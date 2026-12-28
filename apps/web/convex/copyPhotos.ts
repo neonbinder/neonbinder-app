@@ -75,7 +75,7 @@ import { refuseTakeDown, watchListings } from "./listingTakeDown";
 import { enqueueListingCards, listsAnywhere, listsOnMarketplaces } from "./listingOutbox";
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
-import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
+import { MAX_COPY_PHOTO_EDITS_PER_HOUR, renderStaleMs } from "./lib/photoEdit";
 import { CARD_ROWS_CAP, liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { sharesPhotos } from "./stockPhotoConsent";
 import { lenderReachesListing, pickPhotoHeir, type LenderCopy } from "./lib/listingPhotoLender";
@@ -142,9 +142,11 @@ export const copyPhotoEditStateValidator = v.object({
   turns: v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3)),
   crop: v.union(v.null(), photoEditCropValidator),
   requestedAt: v.number(),
+  /** NEO-988 — an Auto crop: a failed one has no Try again, only dismiss. */
+  auto: v.optional(v.boolean()),
 });
 
-/** A line's photos as its owner reads them. A side with no photo is absent. */
+/** A line's photos' URLs, with any edits (`photosOf`'s shape without the row ids). A side with no photo is absent. */
 export const copyPhotosValidator = v.object({
   copyId: v.id("collectionCopies"),
   front: v.optional(photoUrlsValidator),
@@ -152,6 +154,21 @@ export const copyPhotosValidator = v.object({
   /** NEO-481 — edits in flight or failed, newest per side. Absent when none. */
   edits: v.optional(v.array(copyPhotoEditStateValidator)),
 });
+
+/** NEO-988 — one side as its owner reads it: the URLs, and the live row's id (an edit that landed is that row). */
+const ownerPhotoValidator = v.object({ ...photoUrlsValidator.fields, photoId: v.id("collectionCopyPhotos") });
+type OwnerPhoto = typeof ownerPhotoValidator.type;
+
+/** `photosOf`'s line. Owner only: the public and lender reads stay URLs alone. */
+const ownerLinePhotosValidator = v.object({
+  ...copyPhotosValidator.fields,
+  front: v.optional(ownerPhotoValidator),
+  back: v.optional(ownerPhotoValidator),
+});
+
+/** The words for a render whose photo was removed or replaced under it. */
+export const PHOTO_CHANGED_MID_RENDER =
+  "This photo changed while it was being touched up. Open it again to edit the new one.";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Keys, URLs and the shared pieces (also used by collection.ts,
@@ -195,6 +212,15 @@ async function livePhotosOf(ctx: Pick<QueryCtx, "db">, copyId: Id<"collectionCop
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "live"))
     .take(2);
+}
+
+/** Whether a live photo of this line still carries `token`. */
+export async function holdsLivePhoto(
+  ctx: Pick<QueryCtx, "db">,
+  copyId: Id<"collectionCopies">,
+  token: string,
+): Promise<boolean> {
+  return (await livePhotosOf(ctx, copyId)).some((row) => row.token === token);
 }
 
 /** The rows that name one stored picture (NEO-973: more than one can). */
@@ -817,6 +843,7 @@ export const commitUpload = internalMutation({
     }
     for (const row of old) await ctx.db.patch(row._id, { status: "replaced", since: now });
     await ctx.db.patch(photo._id, { status: "live", since: now });
+    await dropAutoCrops(ctx, copy._id, photo.side);
     if (!copy.hasPhotos) await ctx.db.patch(copy._id, { hasPhotos: true });
     // NEO-415: a card-level listing shows the copy's photos, so a photo
     // change queues the card on every listing platform, but only when the
@@ -891,6 +918,7 @@ export const remove = mutation({
     const gone = photos.filter((photo) => photo.side === args.side);
     const watch = gone.length > 0 ? await watchListings(ctx, ownerId, [row.cardId], args.takeDown) : null;
     await deletePhotoRows(ctx, gone);
+    if (gone.length > 0) await dropAutoCrops(ctx, row._id, args.side);
     if (photos.length === gone.length && row.hasPhotos) {
       await ctx.db.patch(row._id, { hasPhotos: undefined });
     }
@@ -916,6 +944,10 @@ export const swap = mutation({
     for (const photo of photos) {
       await ctx.db.patch(photo._id, { side: photo.side === "front" ? "back" : "front" });
     }
+    // NEO-988: an Auto crop's chip and note travel with the photo they are about.
+    for (const edit of await pendingAutoCropsOf(ctx, row._id)) {
+      await ctx.db.patch(edit._id, { side: edit.side === "front" ? "back" : "front" });
+    }
     if (photos.length > 0) {
       await queueIfHomeLists(ctx, ownerId, row);
     }
@@ -932,23 +964,49 @@ export const swap = mutation({
 // background by the render, and made live by `commitEditedPhoto`, which
 // retires the row it was made from to `replaced`: the hour the sweep gives a
 // replaced row is Undo's window (`undoEditedPhoto`). `scan` is carried onto
-// every edit row, and (NEO-976) a landed edit takes `stockRejected` from the
-// photo it replaces.
+// every edit's row (an Auto crop marks it `storedOnly`, NEO-988), and (NEO-976)
+// a landed edit takes `stockRejected` from the photo it replaces.
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Pending edit rows of one line, oldest first (bounded: a few per side at most). */
+/** Pending edit rows of one line, oldest first; the newest 20 pending rows are read. */
 async function pendingEditRowsOf(ctx: Pick<QueryCtx, "db">, copyId: Id<"collectionCopies">): Promise<PhotoRow[]> {
   const rows = await ctx.db
     .query("collectionCopyPhotos")
     .withIndex("by_copy_and_status", (q) => q.eq("copyId", copyId).eq("status", "pending"))
+    // Newest first, so failed rows waiting for the sweep never hide a newer one.
+    .order("desc")
     .take(20);
-  return rows.filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
+  return rows.reverse().filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
+}
+
+/** NEO-988 — this line's Auto crops not yet landed, rendering and failed. */
+async function pendingAutoCropsOf(
+  ctx: Pick<QueryCtx, "db">,
+  copyId: Id<"collectionCopies">,
+): Promise<PhotoRow[]> {
+  return (await pendingEditRowsOf(ctx, copyId)).filter((row) => row.pendingEdit?.auto);
+}
+
+/**
+ * NEO-988 — a side's photo was replaced or removed: its Auto crop's note goes,
+ * and one still rendering is let go (`photoEditRows.autoCropWanted` finds it
+ * so, pays for nothing more and settles its ticket), so neither holds the new
+ * photo.
+ */
+async function dropAutoCrops(
+  ctx: MutationCtx,
+  copyId: Id<"collectionCopies">,
+  side: Side,
+): Promise<void> {
+  for (const row of await pendingAutoCropsOf(ctx, copyId)) {
+    if (row.side === side) await ctx.db.patch(row._id, { pendingEdit: undefined });
+  }
 }
 
 /** An edit whose render is still on its way (not failed, not stale). */
 function isRendering(row: PhotoRow, now: number): boolean {
   return (
-    row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS
+    row.pendingEdit?.status === "rendering" && now - row.pendingEdit.requestedAt < renderStaleMs(row.pendingEdit)
   );
 }
 
@@ -969,8 +1027,22 @@ async function editStatesOf(
       turns: edit.turns,
       crop: edit.crop,
       requestedAt: edit.requestedAt,
+      ...(edit.auto ? { auto: true } : {}),
     };
   });
+}
+
+/** NEO-988 — the caller's live photos of a line, front first: at least one, or a refusal. */
+export async function requireLivePhotos(
+  ctx: Pick<QueryCtx, "db">,
+  ownerId: string,
+  copyId: Id<"collectionCopies">,
+): Promise<PhotoRow[]> {
+  const copy = await ctx.db.get(copyId);
+  if (!copy || copy.ownerId !== ownerId) refuse(COLLECTION_ERRORS.notFound, "That copy isn't in your collection.");
+  const photos = await livePhotosOf(ctx, copyId);
+  if (photos.length === 0) refuse(COLLECTION_ERRORS.notFound, "There's no photo on this copy to crop.");
+  return [...photos].sort((a, b) => Number(a.side === "back") - Number(b.side === "back"));
 }
 
 /** The caller's live photo on one side of a line, or a refusal in the collector's words. */
@@ -1011,8 +1083,14 @@ export async function reserveEditPhoto(
   }
   const now = Date.now();
   for (const row of await pendingEditRowsOf(ctx, args.copyId)) {
-    if (row.side === args.side && isRendering(row, now)) {
+    if (row.side !== args.side) continue;
+    if (isRendering(row, now)) {
       refuse(COLLECTION_ERRORS.invalid, "Your last change to this photo is still being made. Give it a moment.");
+    }
+    // NEO-988: a newer edit supersedes a failed Auto crop, so its note can't
+    // come back once this one lands (Auto crop again is the retry).
+    if (row.pendingEdit?.auto && row.pendingEdit.status === "failed") {
+      await ctx.db.patch(row._id, { pendingEdit: undefined });
     }
   }
   const recent = await ctx.db
@@ -1037,7 +1115,9 @@ export async function reserveEditPhoto(
     status: "pending",
     since: now,
     source: "edit",
-    ...(live.scan ? { scan: live.scan } : {}),
+    // NEO-988: an Auto crop is made from the stored photo, so it and the hand
+    // edits after it start from that, never from the scan's original.
+    ...(live.scan ? { scan: args.pendingEdit.auto ? { ...live.scan, storedOnly: true as const } : live.scan } : {}),
     pendingEdit: args.pendingEdit,
   });
   return { photoId, token, live };
@@ -1083,7 +1163,7 @@ export async function commitEditedPhoto(
     (row) => row.copyId === photo.copyId && row.status === "live",
   );
   if (!copy || copy.ownerId !== args.ownerId || !live) {
-    return { ok: false, error: "This photo changed while it was being touched up. Open it again to edit the new one." };
+    return { ok: false, error: PHOTO_CHANGED_MID_RENDER };
   }
   const now = Date.now();
   await ctx.db.patch(live._id, { status: "replaced", since: now });
@@ -1209,19 +1289,21 @@ export async function dismissFailedEdits(
  */
 export const photosOf = query({
   args: { copyIds: v.array(v.id("collectionCopies")) },
-  returns: v.array(copyPhotosValidator),
+  returns: v.array(ownerLinePhotosValidator),
   handler: async (ctx, args) => {
     const ownerId = await getCurrentUserId(ctx);
     if (!ownerId) return [];
     if (args.copyIds.length > MAX_PHOTOS_OF) {
       refuse(COLLECTION_ERRORS.limit, `Ask for at most ${MAX_PHOTOS_OF} lines at once.`);
     }
-    const out: Array<typeof copyPhotosValidator.type> = [];
+    const out: Array<typeof ownerLinePhotosValidator.type> = [];
     for (const copyId of new Set(args.copyIds)) {
       const row = await ctx.db.get(copyId);
       if (!row || row.ownerId !== ownerId || !row.hasPhotos) continue;
       const edits = await editStatesOf(ctx, copyId);
-      out.push({ copyId, ...(await photoUrlsOf(ctx, row)), ...(edits.length > 0 ? { edits } : {}) });
+      const sides: { front?: OwnerPhoto; back?: OwnerPhoto } = {};
+      for (const photo of await livePhotosOf(ctx, copyId)) sides[photo.side] = { ...urlsOf(photo), photoId: photo._id };
+      out.push({ copyId, ...sides, ...(edits.length > 0 ? { edits } : {}) });
     }
     return out;
   },

@@ -1,6 +1,6 @@
-"""Per-request stage timings for `/process-entry` (NEO-315).
+"""Per-request stage timings for `/process-entry` (NEO-315) and `/auto-crop` (NEO-988).
 
-One `Timings` object is created per `/process-entry` request and threaded
+One `Timings` object is created per request to either route and threaded
 explicitly through the route and `cropper.crop()`. It is never a module
 global: the FAST role runs several requests concurrently in one process, so a
 shared accumulator would mix their numbers.
@@ -44,6 +44,9 @@ from dataclasses import dataclass, field
 
 TIMING_LOGGER_NAME = "timing"
 TIMING_MSG = "process_entry_timing"
+# The same line for `/auto-crop` (NEO-988), told apart so its requests are not
+# counted as entries.
+AUTO_CROP_TIMING_MSG = "auto_crop_timing"
 
 # Fields that accumulate milliseconds. Kept as a tuple so `measure` can reject
 # a typo'd field name instead of silently creating a new attribute.
@@ -168,6 +171,8 @@ class Timings:
     # did the cascade reach that strategy at all, and did it win.
     haiku_bbox_reached: bool = False
     haiku_bbox_won: bool = False
+    # Which route's line this is.
+    msg: str = TIMING_MSG
     started: float = field(default_factory=time.perf_counter)
 
     @contextmanager
@@ -184,7 +189,7 @@ class Timings:
     def payload(self) -> dict[str, object]:
         """The JSON-line body. Millisecond fields are rounded to whole ms."""
         body: dict[str, object] = {
-            "msg": TIMING_MSG,
+            "msg": self.msg,
             "role": self.role,
             "index": self.index,
         }

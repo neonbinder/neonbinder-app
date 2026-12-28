@@ -94,7 +94,7 @@ from app.jobs import layout, zipsafe
 from app.jobs.gcs import ObjectAlreadyExistsError, ObjectRef, ObjectStore
 from app.jobs.layout import InvalidJobIdentifierError
 from app.orient import OrientationResult
-from app.timing import IdentifyTimings, Timings, timing_logger
+from app.timing import AUTO_CROP_TIMING_MSG, IdentifyTimings, Timings, timing_logger
 
 # ── Logging (NEO-191) ───────────────────────────────────────────────────────
 # Nothing in this service used to configure logging, and uvicorn only ever
@@ -2408,6 +2408,273 @@ def _reread(response: RenderEditResponse, original: bytes, crop: bytes) -> Rende
             "orient_confidence": orientation.confidence,
             "dhash": dhash_hex,
         }
+    )
+
+
+# ── /auto-crop (NEO-988) ────────────────────────────────────────────────────
+# The Add Cards crop cascade for a photo a copy already holds. Bytes in, the
+# two stored sizes out: like the bytes form of /render-edit it reads and writes
+# no object. The role rules are /process-entry's: FAST runs the classical fast
+# path and answers `needs_escalation` when that does not settle the photo, and
+# the caller sends the same photo to HEAVY with the `baseline` it got back.
+
+_AUTO_CROP_REQUEST_BODY = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["image"],
+                "properties": {
+                    "image": {"type": "string", "format": "binary"},
+                    "baseline": {
+                        "type": "string",
+                        "contentMediaType": "application/json",
+                        "contentSchema": {"$ref": "#/components/schemas/BaselineOrientation"},
+                        "description": "The `baseline` a FAST decline of this photo returned.",
+                    },
+                },
+            },
+        },
+    },
+}
+
+AutoCropOutcome = Literal["cropped", "already_cropped", "not_found"]
+
+
+class AutoCropResponse(BaseModel):
+    """Response body for POST /auto-crop.
+
+    `needs_escalation: true` is a FAST decline: only `baseline` is filled (it
+    can be null too), and the caller repeats the request on the HEAVY service
+    with it. Otherwise `outcome` and `source` are set:
+
+    - `cropped`: a new photo, in `image` (long edge at most 1600) and `thumb`
+      (at most 360), JPEG, already upright, each carrying `data_b64`. A photo
+      that only needed a turn is `cropped` too.
+    - `already_cropped`: the photo is the card, the right way up. No images.
+    - `not_found`: no card was found to crop to. No images.
+
+    `source` is the winning stage, as `/process-entry`'s `cropped_source`.
+    """
+
+    needs_escalation: bool = False
+    baseline: BaselineOrientation | None = None
+    outcome: AutoCropOutcome | None = None
+    source: str | None = None
+    content_type: str | None = None
+    image: RenderedPhoto | None = None
+    thumb: RenderedPhoto | None = None
+
+
+def _auto_crop_error(
+    timings: Timings, status_code: int, error_code: str, detail: str
+) -> JSONResponse:
+    timings.error_code = error_code
+    return _error(status_code, error_code, detail)
+
+
+@app.post(
+    "/auto-crop",
+    response_model=AutoCropResponse,
+    openapi_extra={"requestBody": _AUTO_CROP_REQUEST_BODY},
+)
+async def auto_crop(
+    request: Request,
+    x_internal_key: Annotated[str | None, Header()] = None,
+) -> AutoCropResponse | JSONResponse:
+    """Crop one stored photo with the Add Cards cascade (NEO-988).
+
+    Writes nothing and never classifies, so it is safe to repeat.
+
+    Failure codes, all terminal: `MISSING_IMAGE` (400), `IMAGE_TOO_LARGE`
+    (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID_REQUEST` (a malformed
+    form), `INVALID_BASELINE`, `IMAGE_UNDECODABLE` and `PHOTO_TOO_LARGE` (422).
+    A Vision or cascade failure is a 502 with only a `detail`, exactly as on
+    `/process-entry`, and is worth a retry.
+
+    Every authenticated request emits one `auto_crop_timing` JSON line.
+    """
+    # The form is read by hand so the key is checked before the upload is.
+    _verify_internal_key(x_internal_key)
+
+    timings = Timings(msg=AUTO_CROP_TIMING_MSG, role=_preprocess_role())
+    try:
+        return await _auto_crop_form(request, timings)
+    except Exception:
+        # A 502 set its own label before raising.
+        if timings.error_code is None:
+            timings.error_code = "INTERNAL_ERROR"
+        raise
+    finally:
+        timings.emit()
+
+
+async def _auto_crop_form(request: Request, timings: Timings) -> AutoCropResponse | JSONResponse:
+    """Read and check the form, then crop off the event loop."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type != "multipart/form-data":
+        return _auto_crop_error(
+            timings,
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "send multipart/form-data",
+        )
+    try:
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:  # the form parser's own, not FastAPI's subclass
+        return _auto_crop_error(
+            timings,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "INVALID_REQUEST",
+            "malformed form, or too many parts",
+        )
+    try:
+        upload = form.get("image")
+        raw_baseline = form.get("baseline")
+        if not isinstance(upload, FormFile):
+            return _auto_crop_error(
+                timings, status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required"
+            )
+        baseline: BaselineOrientation | None = None
+        if raw_baseline is not None:
+            try:
+                baseline = BaselineOrientation.model_validate_json(raw_baseline)
+            except ValidationError as exc:
+                return _auto_crop_error(
+                    timings,
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "INVALID_BASELINE",
+                    _validation_summary(exc),
+                )
+        try:
+            image_bytes = await _read_upload(upload, field="image", formats=identify.IMAGE_FORMATS)
+        except HTTPException as exc:
+            code = {
+                status.HTTP_400_BAD_REQUEST: "MISSING_IMAGE",
+                status.HTTP_413_CONTENT_TOO_LARGE: "IMAGE_TOO_LARGE",
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
+            }.get(exc.status_code, "INVALID_IMAGE")
+            return _auto_crop_error(timings, exc.status_code, code, str(exc.detail))
+    finally:
+        await form.close()
+    timings.baseline_supplied = baseline is not None
+    return await run_in_threadpool(_auto_crop, image_bytes, baseline, timings)
+
+
+def _auto_crop(
+    image_bytes: bytes, baseline: BaselineOrientation | None, timings: Timings
+) -> AutoCropResponse | JSONResponse:
+    """The body of `auto_crop`, run off the event loop."""
+    # `_read_upload` already refused a photo over the pixel limit, so this only
+    # measures. None is bytes with no image header: refused before Vision.
+    size = read_raster_size(image_bytes, identify.IMAGE_FORMATS)
+    if size is not None and max(size) > RENDER_EDIT_BYTES_MAX_EDGE:
+        return _auto_crop_error(
+            timings,
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "IMAGE_TOO_LARGE",
+            "the image is larger than a stored photo can be",
+        )
+    try:
+        with timings.measure("exif_ms"):
+            # A full decode, so a cut-off file ends here and not in a Vision
+            # call and a 502 the caller would retry.
+            with Image.open(BytesIO(image_bytes), formats=identify.IMAGE_FORMATS) as source:
+                source.load()
+                # Off the upload: the upright re-encode does not keep it.
+                icc_profile = usable_icc_profile(source)
+            upright, _orientation = apply_exif_orientation(image_bytes)
+            with Image.open(BytesIO(upright)) as source:
+                dpi = read_dpi(source)
+    except Exception:
+        logger.warning("auto_crop: photo undecodable")
+        return _auto_crop_error(
+            timings,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "IMAGE_UNDECODABLE",
+            "the image could not be decoded",
+        )
+
+    # The role rules of `_process_entry`.
+    crop_kwargs: dict[str, object] = {}
+    if _preprocess_role() == ROLE_FAST:
+        crop_kwargs["escalate_only"] = True
+    if baseline is not None:
+        crop_kwargs["baseline"] = baseline.to_result()
+        if _preprocess_role() == ROLE_HEAVY:
+            # FAST already ran the fast path on this photo and declined.
+            crop_kwargs["skip_fast_path"] = True
+    try:
+        result = cropper.crop(
+            image_bytes=upright,
+            precropped_bytes=None,
+            crop_quality=CROP_QUALITY_FAST,
+            timings=timings,
+            read_card=False,
+            **crop_kwargs,
+        )
+    except Exception:
+        logger.exception("auto_crop: cascade failed")
+        raise _upstream_failure(
+            timings, "PIPELINE_UPSTREAM_FAILURE", "preprocess pipeline upstream failure"
+        ) from None
+
+    if isinstance(result, CropDeclined):
+        logger.info("auto_crop: fast role declined (%s), needs_escalation", result.reason)
+        timings.escalated = True
+        return AutoCropResponse(
+            needs_escalation=True,
+            baseline=(
+                BaselineOrientation.from_result(result.baseline)
+                if result.baseline is not None
+                else None
+            ),
+        )
+    if isinstance(result, CropRejected):  # pragma: no cover - image_bytes was provided
+        raise _upstream_failure(timings, "NO_CROP_RESULT", "cascade returned no result")
+
+    timings.source = result.source
+    rotation = result.orientation.rotation_degrees
+    outcome: AutoCropOutcome
+    if result.source == "passthrough":
+        outcome = "not_found"
+    elif not result.returned_bytes_differ and rotation % 360 == 0:
+        outcome = "already_cropped"
+    else:
+        outcome = "cropped"
+    logger.info("auto_crop: outcome=%s source=%s rotation=%d", outcome, result.source, rotation)
+    if outcome != "cropped":
+        return AutoCropResponse(outcome=outcome, source=result.source)
+
+    # The cascade's own pixels, already turned upright, never a re-render from
+    # `crop_box`: a quad crop is perspective-corrected and a box is not.
+    rotated = result.rotated_bytes
+    if rotated is None:
+        with timings.measure("rotate_ms"):
+            rotated = rotate_image_bytes(result.image_bytes, rotation)
+    if dpi is not None and rotation % 180 != 0:
+        dpi = (dpi[1], dpi[0])
+    try:
+        with timings.measure("copy_photos_ms"):
+            with Image.open(BytesIO(rotated)) as winner:
+                winner.load()
+                rgb = to_plain_rgb(winner)
+            # No stage converts colours and none keeps the profile or density,
+            # so the photo's own go on the sizes, as /render-edit does.
+            sizes = derive_copy_photos_from_image(
+                rgb, icc_profile=icc_profile, dpi=dpi, long_edge=COPY_PHOTO_LONG_EDGE
+            )
+    except CopyPhotoTooLargeError as exc:
+        return _auto_crop_error(
+            timings, status.HTTP_422_UNPROCESSABLE_CONTENT, "PHOTO_TOO_LARGE", str(exc)
+        )
+    return AutoCropResponse(
+        outcome=outcome,
+        source=result.source,
+        content_type=sizes.content_type,
+        image=_photo(sizes.image, include_data=True),
+        thumb=_photo(sizes.thumb, include_data=True),
     )
 
 

@@ -324,7 +324,14 @@ def _rotate(candidate_bytes: bytes, degrees: int, timings: Timings) -> bytes:
         return rotate_image_bytes(candidate_bytes, degrees)
 
 
-def _classify(rotated: bytes, timings: Timings) -> ClassifyResult:
+def _classify(rotated: bytes, timings: Timings, *, read_card: bool = True) -> ClassifyResult:
+    """One timed classify call, or an empty result when the caller wants none.
+
+    `read_card=False` (NEO-988) makes no Anthropic call. No gate reads the
+    classification, so leaving it out changes no gate.
+    """
+    if not read_card:
+        return ClassifyResult(players=[], team=None, card_number=None, side=None, raw_text="")
     with timings.measure("classify_ms"):
         result = classify_card(rotated)
     if getattr(result, "retried", False):
@@ -362,6 +369,7 @@ def _try_stage(
     returned_bytes_differ: bool,
     baseline_orient: OrientationResult | None = None,
     timings: Timings | None = None,
+    read_card: bool = True,
 ) -> CropResult | None:
     """Apply the uniform two-gate check to a candidate crop.
 
@@ -375,6 +383,8 @@ def _try_stage(
     the baseline is reused instead of sending byte-identical bytes to Vision a
     second time. `source_area_bytes` is always the original image here, so the
     identity check is `candidate_bytes is source_area_bytes`.
+
+    `read_card` (NEO-988): see `crop()`. Both gates run either way.
     """
     if timings is None:
         timings = Timings()
@@ -397,7 +407,7 @@ def _try_stage(
         return None
 
     rotated = _rotate(candidate_bytes, orient.rotation_degrees, timings)
-    classification = _classify(rotated, timings)
+    classification = _classify(rotated, timings, read_card=read_card)
 
     return CropResult(
         image_bytes=candidate_bytes,
@@ -460,6 +470,7 @@ def crop(
     baseline: OrientationResult | None = None,
     skip_fast_path: bool = False,
     timings: Timings | None = None,
+    read_card: bool = True,
 ) -> CropResult | CropRejected | CropDeclined:
     """Run the crop cascade and return the winning result.
 
@@ -486,6 +497,14 @@ def crop(
     `timings` (NEO-315) is the caller's per-request accumulator; stage times
     and the Vision call count are added to it. Omitted, a throwaway one is
     used, so `/process` and the unit tests are unaffected.
+
+    `read_card` (NEO-988), on by default, is whether the winner is classified
+    (one paid Anthropic call). A caller that wants only the crop passes False
+    and gets an empty `classification`. Every stage, gate and Vision call is
+    the same. The one place the read can reach the choice of winner is the quad
+    stage, where a classify call that RAISES declines the quad along with any
+    other gate error; with no call there is nothing to raise. Ignored in
+    crop-only mode.
 
     `escalate_only` (NEO-175) is the FAST preprocess role's no-fallthrough
     switch. When set, `crop()` runs the classical fast path (`crop_quality`
@@ -552,6 +571,7 @@ def crop(
             baseline=baseline,
             skip_fast_path=skip_fast_path,
             timings=timings,
+            read_card=read_card,
         )
 
 
@@ -564,6 +584,7 @@ def _crop(
     baseline: OrientationResult | None,
     skip_fast_path: bool,
     timings: Timings,
+    read_card: bool,
 ) -> CropResult | CropRejected | CropDeclined:
     """The body of `crop()`, run with `timings` bound. See `crop()`."""
     # ── Crop-only mode ─────────────────────────────────────────────────
@@ -633,6 +654,7 @@ def _crop(
             text_threshold=text_threshold,
             returned_bytes_differ=False,
             timings=timings,
+            read_card=read_card,
         )
         if result is not None:
             return result
@@ -680,6 +702,7 @@ def _crop(
                 returned_bytes_differ=False,
                 baseline_orient=baseline_orient,
                 timings=timings,
+                read_card=read_card,
             )
             if result is not None:
                 return _boxed(result, _whole_frame())
@@ -708,6 +731,7 @@ def _crop(
                 returned_bytes_differ=fast_bytes != image_bytes,
                 baseline_orient=baseline_orient,
                 timings=timings,
+                read_card=read_card,
             )
             if result is not None:
                 # It only ever returns the input untouched; anything else
@@ -745,6 +769,7 @@ def _crop(
                     returned_bytes_differ=True,
                     baseline_orient=baseline_orient,
                     timings=timings,
+                    read_card=read_card,
                 )
             except Exception:
                 logger.exception("fast: quad declined reason=gates_error")
@@ -787,6 +812,7 @@ def _crop(
                     returned_bytes_differ=False,
                     baseline_orient=baseline_orient,
                     timings=timings,
+                    read_card=read_card,
                 )
                 if result is not None:
                     logger.info("fast: frame content accepted")
@@ -829,6 +855,7 @@ def _crop(
             returned_bytes_differ=produced != image_bytes,
             baseline_orient=baseline_orient,
             timings=timings,
+            read_card=read_card,
         )
         if result is not None:
             if source == "haiku_bbox":
@@ -842,7 +869,7 @@ def _crop(
     # honest "preprocess couldn't identify this card" signal.
     logger.info("cascade: falling through to passthrough")
     rotated = _rotate(image_bytes, baseline_orient.rotation_degrees, timings)
-    passthrough_classification = _classify(rotated, timings)
+    passthrough_classification = _classify(rotated, timings, read_card=read_card)
     return CropResult(
         image_bytes=image_bytes,
         source="passthrough",
