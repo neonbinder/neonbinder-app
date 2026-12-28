@@ -72,6 +72,7 @@ let currentEras: Array<{
   yearsActive?: { from: number; to?: number };
   label: string;
   viaAlias?: boolean;
+  leagueId?: string;
 }> = [];
 let queryCalls: Array<{ ref: string; args: unknown }>;
 
@@ -1686,5 +1687,56 @@ describe("NewTeamForm — active years", () => {
   it("says nothing when the name is free", () => {
     renderForm({ initial: { ...EMPTY, location: "Winnipeg", name: "Jets" } });
     expect(screen.queryByText(/already exists for/)).toBeNull();
+  });
+});
+
+/**
+ * NEO-991 — the hints follow the league picked on the form: a same-name team in
+ * another one is not an era of this team, and its alias cannot clash.
+ */
+describe("NewTeamForm — a same-name team in another league", () => {
+  const LEAGUES = [
+    { _id: "l-men", name: "Premier League", abbreviation: "EPL" },
+    { _id: "l-women", name: "Women's Super League", abbreviation: "WSL" },
+  ];
+  const arsenal = {
+    _id: "t1",
+    name: "Arsenal",
+    label: "Arsenal",
+    leagueId: "l-men",
+  };
+  const hint = () => {
+    const ids = (nameField().getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    return ids.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+  };
+
+  it("says which league has the name, with no era advice", () => {
+    currentLeagues = LEAGUES;
+    currentEras = [arsenal];
+    renderForm({ initial: { ...EMPTY, name: "Arsenal", leagueId: lid("l-women") } });
+
+    expect(hint()).toBe("Arsenal is already a team in EPL. This one is in a different league.");
+  });
+
+  it("keeps the era hint with the same league, or none, picked", () => {
+    currentLeagues = LEAGUES;
+    currentEras = [arsenal];
+    const era =
+      "Arsenal already exists for no years yet. Give this one its own years if it is a different era of the club.";
+
+    const same = renderForm({ initial: { ...EMPTY, name: "Arsenal", leagueId: lid("l-men") } });
+    expect(hint()).toBe(era);
+    same.unmount();
+
+    renderForm({ initial: { ...EMPTY, name: "Arsenal" } });
+    expect(hint()).toBe(era);
+  });
+
+  it("drops the years advice for an alias holder in another league", () => {
+    currentLeagues = LEAGUES;
+    currentEras = [{ ...arsenal, name: "Arsenal FC", label: "Arsenal FC", viaAlias: true }];
+    renderForm({ initial: { ...EMPTY, name: "Arsenal", leagueId: lid("l-women") } });
+
+    expect(hint()).toBe("Arsenal FC already answers to this name as an alias.");
   });
 });

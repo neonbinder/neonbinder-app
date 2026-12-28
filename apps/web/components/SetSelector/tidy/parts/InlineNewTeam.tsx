@@ -3,14 +3,15 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { userFacingMessage } from "../../../../lib/errors/user-facing-message";
-import {
-  aliasHolderStatement,
-  teamEraProblem,
-  teamOptionLabel,
-} from "../../../../lib/teams/team-era";
+import { teamEraProblem, teamOptionLabel } from "../../../../lib/teams/team-era";
 import { useStaleWhileLoading } from "../../../../src/hooks/useStaleWhileLoading";
 import NeonButton from "../../../modules/NeonButton";
-import { aliasHolderRefusal, teamEraList, teamEraRefusal } from "../../NewTeamDialog";
+import {
+  aliasHolderQuestion,
+  aliasHolderRefusal,
+  teamEraQuestion,
+  teamEraRefusal,
+} from "../../NewTeamDialog";
 import { parseAliases } from "../../NewLeagueForm";
 import NewTeamForm, {
   draftFullName,
@@ -187,6 +188,7 @@ export default function InlineNewTeam({
 
   // NEO-307 / NEO-602: the teams that already answer to the composed name as an
   // ALIAS with overlapping years. Only a valid era is sent while typing.
+  // NEO-991: the picked league goes too, so a holder elsewhere does not block.
   const aliasCheckName = fullName.trim();
   const aliasCheckYears =
     draft.yearsActive && teamEraProblem(draft.yearsActive) === null ? draft.yearsActive : undefined;
@@ -197,6 +199,7 @@ export default function InlineNewTeam({
           sportId,
           name: aliasCheckName,
           ...(aliasCheckYears ? { yearsActive: aliasCheckYears } : {}),
+          ...(draft.leagueId ? { leagueId: draft.leagueId } : {}),
         }
       : "skip",
   );
@@ -257,18 +260,10 @@ export default function InlineNewTeam({
       const aliasHolders = existing ? null : aliasHolderRefusal(err);
       if (aliasHolders) {
         setConfirmNewEra(true);
-        setError(
-          `${aliasHolders
-            .map((holder) => aliasHolderStatement(teamOptionLabel(holder.name, holder.yearsActive)))
-            .join(" ")} This team's years don't overlap, so Create again to add it as its own team.`,
-        );
+        setError(aliasHolderQuestion(aliasHolders));
       } else if (existing) {
         setConfirmNewEra(true);
-        setError(
-          `${fullName || draft.name.trim()} already exists for ${teamEraList(
-            existing,
-          )}. Create again to add this as a second era.`,
-        );
+        setError(teamEraQuestion(fullName || draft.name.trim(), existing));
       } else {
         setError(userFacingMessage(err, "Could not create team."));
       }

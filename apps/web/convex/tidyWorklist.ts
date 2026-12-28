@@ -611,6 +611,17 @@ export const worklistTeamEvidence = internalQuery({
         const team = await ctx.db.get(id as Id<"teams">);
         names.set(id, team ? teamFullName(team) : "Team");
       }
+      // NEO-991 — two teams of one name are told apart by league.
+      const count = new Map<string, number>();
+      for (const name of names.values()) count.set(name, (count.get(name) ?? 0) + 1);
+      const shared: Array<Doc<"teams">> = [];
+      for (const [id, name] of names) {
+        if ((count.get(name) ?? 0) < 2) continue;
+        const team = await ctx.db.get(id as Id<"teams">);
+        if (team) shared.push(team);
+      }
+      const labels = await teamChoiceLabels(ctx, shared, { years: false });
+      shared.forEach((team, i) => names.set(team._id, labels[i]));
       const players: Array<{ playerId: string; name: string }> = [];
       for (const id of playerIds) {
         const player = await ctx.db.get(id as Id<"players">);

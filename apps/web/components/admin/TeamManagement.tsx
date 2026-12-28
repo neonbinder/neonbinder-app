@@ -27,7 +27,7 @@ import {
   parseShortNames,
   shortNamesRefusalText,
 } from "@/lib/teams/team-short-names";
-import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
+import { eraLabel, teamOptionLabels } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
 import {
   MlbPendingGlyph,
@@ -1876,6 +1876,22 @@ export default function TeamManagement() {
     );
   }, [base, searchAnswer, filterReadings, storedFilterReadings]);
 
+  // NEO-991 — each row's accessible name: the full name and years, plus the
+  // league where two listed teams would otherwise read the same.
+  const rowNames = useMemo(() => {
+    const labels = teamOptionLabels(
+      visible.map((team) => {
+        const league = team.leagueId ? leagueById.get(team.leagueId) : undefined;
+        return {
+          name: teamFullName(team),
+          yearsActive: team.yearsActive,
+          league: league ? (league.abbreviation ?? league.name) : undefined,
+        };
+      }),
+    );
+    return new Map(visible.map((team, i) => [team._id, labels[i]]));
+  }, [visible, leagueById]);
+
   /**
    * NEO-330 — the open team, read by id.
    *
@@ -2200,8 +2216,11 @@ export default function TeamManagement() {
                         flow working — the E2E author audited that none taps a
                         DATED row by its full name. Same helper, same string,
                         as the TeamPicker option rows.
+
+                        NEO-991 — and the league, only when two listed rows
+                        would still read the same without it.
                       */
-                      aria-label={teamOptionLabel(teamFullName(team), team.yearsActive)}
+                      aria-label={rowNames.get(team._id)}
                       /*
                         a11y (SC 4.1.2) — an `aria-label` REPLACES the accessible
                         name, so the league tag and the attention glyph below

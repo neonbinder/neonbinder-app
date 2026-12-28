@@ -538,15 +538,16 @@ export default function TeamPicker({
    * on rows that would otherwise read the same (a men's and a women's club of
    * one name).
    */
+  const leagueNameById = useMemo(
+    () => new Map((shownRanked ?? []).map((r) => [r.team._id, r.leagueName] as const)),
+    [shownRanked],
+  );
   const optionLabels = useMemo(() => {
-    const leagueById = new Map(
-      (shownRanked ?? []).map((r) => [r.team._id, r.leagueName] as const),
-    );
     return teamOptionLabels(
       matches.map((m) => ({
         name: teamFullName(m),
         yearsActive: m.yearsActive,
-        league: leagueById.get(m._id),
+        league: leagueNameById.get(m._id),
       })),
     ).map((label, i) => ({
       label,
@@ -554,9 +555,9 @@ export default function TeamPicker({
       league:
         label === teamOptionLabel(teamFullName(matches[i]), matches[i].yearsActive)
           ? undefined
-          : leagueById.get(matches[i]._id),
+          : leagueNameById.get(matches[i]._id),
     }));
-  }, [matches, shownRanked]);
+  }, [matches, leagueNameById]);
 
   // An exact match already exists — no "create" offer, it'd just be a
   // confusing duplicate-name affordance.
@@ -588,6 +589,14 @@ export default function TeamPicker({
     if (!q || !candidates) return [];
     return candidates.filter((c) => normalizeEntityName(teamFullName(c)) === q);
   }, [query, candidates]);
+  // NEO-991 — the create row's "Already here" list: each team's years, and its
+  // league where two would otherwise read the same.
+  const alreadyHere = teamOptionLabels(
+    sameNameTeams.map((t) => ({
+      name: eraLabel(t.yearsActive) || "no years",
+      league: leagueNameById.get(t._id),
+    })),
+  );
 
   // NEO-96: no sport row → no create. A team must reference a real sport; the
   // old `sport ?? ""` fallback produced orphaned rows.
@@ -1050,9 +1059,7 @@ export default function TeamPicker({
                   >
                     Already here:{" "}
                     <span className="font-mono tabular-nums">
-                      {sameNameTeams
-                        .map((t) => eraLabel(t.yearsActive) || "no years")
-                        .join(", ")}
+                      {alreadyHere.join(", ")}
                     </span>
                   </span>
                 )}

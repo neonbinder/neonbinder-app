@@ -3227,3 +3227,26 @@ describe("TeamManagement — Add team (NEO-709)", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
   });
 });
+
+/** NEO-991 — a men's and a women's club of one name, both undated. */
+describe("TeamManagement — same-name teams in two leagues", () => {
+  const twin = (id: string, leagueId: string) => ({
+    _id: id,
+    _creationTime: 0,
+    name: "Arsenal",
+    nameNormalized: "arsenal",
+    sportId: "sport-baseball",
+    leagueId,
+  });
+
+  it("names the league on the rows that would read the same, and on no other", () => {
+    currentTeams = [...TEAMS, twin("t-men", "l-mlb"), twin("t-women", "l-npb")];
+    renderAt("/catalog/teams");
+
+    expect(screen.getByRole("button", { name: "Arsenal · MLB" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Arsenal · NPB" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Arsenal" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New York Yankees" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Seattle Mariners · 1977–present" })).toBeTruthy();
+  });
+});

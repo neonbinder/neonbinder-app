@@ -90,6 +90,8 @@ let currentCandidates: unknown;
 // NEO-331: the server's exact-alias leg, keyed by the query sent. A row here
 // comes back for that query although its full name does not contain the text.
 let currentAliasHits: Record<string, unknown[]> = {};
+/** NEO-991 — league label by team id; none unless a test names one. */
+let currentLeagueNames: Record<string, string> = {};
 let currentLeagues: unknown;
 // NEO-313: backs SportTagById and the popover's SportSwitch. Most tests never
 // open the switch's list, so an empty pool by default is enough — the
@@ -119,7 +121,12 @@ vi.mock("convex/react", () => ({
       const byAlias = (currentAliasHits[q] ?? []).filter(
         (team) => !byName.includes(team),
       );
-      return [...byName, ...byAlias].map((team) => ({ team, tier: 1 }));
+      return [...byName, ...byAlias].map((team) => ({
+        team,
+        tier: 1,
+        // NEO-991 — the server sends each row's league label beside it.
+        leagueName: currentLeagueNames[(team as { _id: string })._id],
+      }));
     }
     if (ref === "leagues.list") return currentLeagues;
     if (ref === "selectorOptions.getSelectorOptions") return currentSports;
@@ -209,6 +216,7 @@ beforeEach(() => {
   currentSelectedRows = [];
   currentCandidates = [];
   currentAliasHits = {};
+  currentLeagueNames = {};
   currentLeagues = [];
   currentSports = [];
   queryCalls = [];
@@ -2270,5 +2278,34 @@ describe("TeamPicker — single mode (NEO-617)", () => {
     });
 
     expect(screen.getByRole("button", { name: "Change team" })).toBeTruthy();
+  });
+});
+
+/** NEO-991 — a men's and a women's club of one name. */
+describe("TeamPicker — same-name teams in two leagues", () => {
+  const typeName = (query: string) => {
+    renderPicker();
+    openPopover();
+    fireEvent.change(screen.getByLabelText("Search teams"), { target: { value: query } });
+  };
+
+  it('adds the league to the "Already here" line where two would read the same', () => {
+    currentCandidates = [makeTeam("t1", "Arsenal"), makeTeam("t2", "Arsenal")];
+    currentLeagueNames = { t1: "EPL", t2: "WSL" };
+    typeName("Arsenal");
+
+    expect(createRow()!.textContent).toContain("Already here: no years · EPL, no years · WSL");
+  });
+
+  it("shows no league when the years already differ", () => {
+    currentCandidates = [
+      makeTeam("t1", "Winnipeg Jets", undefined, { from: 1972, to: 1996 }),
+      makeTeam("t2", "Winnipeg Jets", undefined, { from: 2011 }),
+    ];
+    currentLeagueNames = { t1: "WHA", t2: "NHL" };
+    typeName("Winnipeg Jets");
+
+    expect(createRow()!.textContent).toContain("Already here: 1972–1996, 2011–present");
+    expect(createRow()!.textContent).not.toContain("NHL");
   });
 });

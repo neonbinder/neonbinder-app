@@ -561,9 +561,15 @@ export function teamOptionLabels(
   rows: ReadonlyArray<{ name: string; yearsActive?: TeamEra; league?: string }>,
 ): string[] {
   const base = rows.map((row) => teamOptionLabel(row.name, row.yearsActive));
+  // The leagues under each label, gathered once: Team Management labels a list
+  // of thousands.
+  const leagues = new Map<string, Set<string | undefined>>();
+  base.forEach((label, i) => {
+    const seen = leagues.get(label) ?? new Set<string | undefined>();
+    leagues.set(label, seen.add(rows[i].league));
+  });
   return base.map((label, i) => {
     const league = rows[i].league;
-    const toldApart = rows.some((row, j) => base[j] === label && row.league !== league);
-    return league && toldApart ? `${label} · ${league}` : label;
+    return league && (leagues.get(label)?.size ?? 0) > 1 ? `${label} · ${league}` : label;
   });
 }

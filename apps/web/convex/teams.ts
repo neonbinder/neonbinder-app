@@ -1054,6 +1054,10 @@ export const aliasesInUse = query({
  * stops warning the moment the operator dates the new team clear of the
  * holder; omitted, the draft is undated and every holder counts.
  *
+ * NEO-991 — `leagueId` is the league picked on the form: a holder in a
+ * different known league does not block, exactly as `findOrCreate` decides.
+ * Omitted, or not a league of this sport, every holder counts.
+ *
  * `name` is the FULL name the step would create (Location + Name, composed by
  * the client with `teamFullName`). One indexed read plus a `db.get` per
  * holder, capped like every alias lookup; an over-long name can never be a
@@ -1067,6 +1071,7 @@ export const nameHeldAsAliasBy = query({
     yearsActive: v.optional(
       v.object({ from: v.number(), to: v.optional(v.number()) }),
     ),
+    leagueId: v.optional(v.id("leagues")),
   },
   returns: v.array(
     v.object({
@@ -1085,10 +1090,12 @@ export const nameHeldAsAliasBy = query({
     if (args.yearsActive) requireTeamEra(args.yearsActive);
     const name = args.name.trim();
     if (!name || name.length > MAX_TEAM_ALIAS_LENGTH) return [];
+    const picked = args.leagueId ? await ctx.db.get(args.leagueId) : null;
     const holders = await findAliasHoldersOfName(ctx, {
       sportId: args.sportId,
       fullName: name,
       ...(args.yearsActive ? { selfYears: args.yearsActive } : {}),
+      ...(picked && picked.sportId === args.sportId ? { selfLeagueId: picked._id } : {}),
     });
     return holders.map((team) => ({
       id: team._id,
@@ -1380,13 +1387,27 @@ export const findOrCreate = mutation({
          */
         const key = normalizeTeamName(fullName);
         if (sameName.every((t) => t.nameNormalized !== key)) {
+          // NEO-991 — a holder whose years DO overlap is allowed only by its
+          // league, and is named with it so the question can say so.
+          const byLeague = await leagueNamesOf(
+            ctx,
+            sameName.filter(
+              (t) =>
+                inDifferentLeagues(t.leagueId, pickedLeagueId) &&
+                erasOverlap(t.yearsActive, args.yearsActive),
+            ),
+          );
           throw new ConvexError({
             code: "TEAM_NAME_IS_ALIAS" as const,
-            holders: sameName.map((t) => ({
-              id: t._id,
-              name: teamFullName(t),
-              ...(t.yearsActive ? { yearsActive: t.yearsActive } : {}),
-            })),
+            holders: sameName.map((t) => {
+              const league = byLeague.get(t._id);
+              return {
+                id: t._id,
+                name: teamFullName(t),
+                ...(t.yearsActive ? { yearsActive: t.yearsActive } : {}),
+                ...(league ? { league } : {}),
+              };
+            }),
           });
         }
         /**

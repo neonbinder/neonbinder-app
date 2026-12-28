@@ -738,7 +738,7 @@ export default function NewTeamForm({
   );
   // NEO-602 — a row that only ANSWERS to the name (an alias) is not an era of
   // it: nothing is called this. Told apart so the hint below can say which.
-  const sameNameEras = useMemo(
+  const sameNameRows = useMemo(
     () =>
       (existingEras ?? [])
         .filter((row) => !row.viaAlias)
@@ -748,10 +748,19 @@ export default function NewTeamForm({
           const league = inDifferentLeagues(row.leagueId, draft.leagueId)
             ? (leagues ?? []).find((l) => l._id === row.leagueId)
             : undefined;
-          return league ? `${years} (${league.abbreviation ?? league.name})` : years;
+          return { years, league: league ? (league.abbreviation ?? league.name) : undefined };
         }),
     [existingEras, leagues, draft.leagueId],
   );
+  const sameNameEras = sameNameRows.map((row) =>
+    row.league ? `${row.years} (${row.league})` : row.years,
+  );
+  // NEO-991 — every team of the name is in another league: none of them is an
+  // era of this one, so the hint says where they play and offers no years.
+  const otherLeagues =
+    sameNameRows.length > 0 && sameNameRows.every((row) => row.league)
+      ? [...new Set(sameNameRows.map((row) => row.league))].join(", ")
+      : null;
   const aliasHolderRows = useMemo(
     () => (existingEras ?? []).filter((row) => row.viaAlias),
     [existingEras],
@@ -766,8 +775,11 @@ export default function NewTeamForm({
   // a holder's, or one side is undated (`erasOverlap` counts a missing or
   // malformed era as overlapping). Once the draft's years are already clear of
   // every holder the statement stands alone.
-  const aliasHolderNeedsAdvice = aliasHolderRows.some((row) =>
-    erasOverlap(draft.yearsActive, row.yearsActive),
+  // NEO-991 — and a holder in a different league cannot clash at all.
+  const aliasHolderNeedsAdvice = aliasHolderRows.some(
+    (row) =>
+      erasOverlap(draft.yearsActive, row.yearsActive) &&
+      !inDifferentLeagues(row.leagueId, draft.leagueId),
   );
   // Linked from the Team name box only while shown, merged with the host's own
   // reason. No live region: the description is read when the field is
@@ -905,11 +917,17 @@ export default function NewTeamForm({
            operator decide, instead of blocking with a colour that says
            "mistake". `neon-yellow` would claim to know; gray states. */
         <p id={sameNameHintId} className="text-xs text-ink-3">
-          {draftFullName(draft)} already exists for{" "}
-          <span className="font-mono tabular-nums">
-            {sameNameEras.join(", ")}
-          </span>
-          . Give this one its own years if it is a different era of the club.
+          {otherLeagues !== null ? (
+            `${draftFullName(draft)} is already a team in ${otherLeagues}. This one is in a different league.`
+          ) : (
+            <>
+              {draftFullName(draft)} already exists for{" "}
+              <span className="font-mono tabular-nums">
+                {sameNameEras.join(", ")}
+              </span>
+              . Give this one its own years if it is a different era of the club.
+            </>
+          )}
         </p>
       )}
 

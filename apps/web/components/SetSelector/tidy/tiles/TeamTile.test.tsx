@@ -6,6 +6,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConvexError } from "convex/values";
 
 vi.mock("../../../../convex/_generated/api", () => ({
   api: new Proxy(
@@ -28,6 +29,8 @@ vi.mock("../../../../convex/_generated/api", () => ({
 }));
 
 const queryResults: Record<string, unknown> = {};
+// The arguments each query was last asked with.
+const queryArgs: Record<string, unknown> = {};
 // What `tidyLookups.nameLookup` answers for a question, keyed `cardId|kind|name|sportId` (NEO-694).
 const nameLookups = new Map<string, unknown>();
 const mutations: Record<string, ReturnType<typeof vi.fn>> = {};
@@ -38,6 +41,7 @@ const action = (ref: string) => (actions[ref] ??= vi.fn(() => new Promise(() => 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === "skip") return undefined;
+    queryArgs[ref] = args;
     if (ref === "tidyLookups.nameLookup") {
       const a = args as { cardId: string; kind: string; name: string; sportId: string };
       return nameLookups.get(`${a.cardId}|${a.kind}|${a.name}|${a.sportId}`) ?? { status: "pending" };
@@ -90,8 +94,17 @@ vi.mock("../../../entities/TeamMatchSearch", () => ({
 
 vi.mock("../../NewTeamForm", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../NewTeamForm")>()),
-  default: ({ onSubmit, onChange }: { onSubmit?: () => void; onChange?: (patch: { name: string }) => void }) => (
+  default: ({
+    onSubmit,
+    onChange,
+  }: {
+    onSubmit?: () => void;
+    onChange?: (patch: { name?: string; leagueId?: string }) => void;
+  }) => (
     <>
+      <button type="button" onClick={() => onChange?.({ leagueId: "league-9" })}>
+        Pick a league
+      </button>
       <button type="button" onClick={() => onChange?.({ name: "Mariners" })}>
         Type a team name
       </button>
@@ -513,6 +526,34 @@ describe("TeamTile", () => {
         expect.objectContaining({ answer: expect.objectContaining({ kind: "linkTeam", teamId: "team-holder" }) }),
       );
       expect(mutation("teams.findOrCreate")).not.toHaveBeenCalled();
+    });
+
+    it("NEO-991: the alias pre-check is asked with the league picked on the form", async () => {
+      queryResults["teams.nearMatches"] = [];
+      queryResults["teams.nameHeldAsAliasBy"] = [];
+      renderTile();
+      await click(screen.getByRole("button", { name: "+ New team" }));
+      expect(queryArgs["teams.nameHeldAsAliasBy"]).not.toHaveProperty("leagueId");
+      await click(screen.getByRole("button", { name: "Pick a league" }));
+      expect(queryArgs["teams.nameHeldAsAliasBy"]).toMatchObject({ name: "Padres", leagueId: "league-9" });
+    });
+
+    it.each([
+      [
+        { code: "TEAM_ERA_EXISTS", eras: [{ id: "t1", years: "", league: "EPL" }] },
+        "Padres is already a team in EPL. This one is in a different league, so Create again to add it as its own team.",
+      ],
+      [
+        { code: "TEAM_NAME_IS_ALIAS", holders: [{ id: "t1", name: "San Diego Padres", league: "MLB" }] },
+        "San Diego Padres (MLB) already answers to this name as an alias. This team is in a different league, so Create again to add it as its own team.",
+      ],
+    ])("NEO-991: names the other league when asking about $code", async (data, question) => {
+      queryResults["teams.nearMatches"] = [];
+      mutation("teams.findOrCreate").mockRejectedValueOnce(new ConvexError(data));
+      renderTile();
+      await click(screen.getByRole("button", { name: "+ New team" }));
+      await click(screen.getByRole("button", { name: "Submit new team form" }));
+      expect(screen.getByRole("alert").textContent).toBe(question);
     });
 
     it("two names on one card carry the printed name in every control", () => {

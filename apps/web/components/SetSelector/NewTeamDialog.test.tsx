@@ -1221,3 +1221,80 @@ describe("NewTeamDialog — initialLeagueId (NEO-709)", () => {
     expect(Object.keys(mockFindOrCreate.mock.calls[0][0])).not.toContain("leagueId");
   });
 });
+
+/**
+ * NEO-991 — two teams of one name may sit in different leagues. The server
+ * names the league on a row or a holder that is in another one, and the
+ * question says the league, not a second era or the years.
+ */
+describe("NewTeamDialog — a same-name team in another league", () => {
+  const ask = async (data: Record<string, unknown>) => {
+    mockFindOrCreate.mockRejectedValueOnce(new ConvexError(data as never));
+    renderDialog({ initialName: "Arsenal" });
+    fireEvent.click(screen.getByRole("button", { name: /^Create team/ }));
+    return (await screen.findByRole("alert")).textContent;
+  };
+
+  it("says it is a different league's team, and the next press confirms", async () => {
+    const text = await ask({
+      code: "TEAM_ERA_EXISTS",
+      eras: [{ id: "t1", years: "", league: "EPL" }],
+    });
+    expect(text).toBe(
+      "Arsenal is already a team in EPL. This one is in a different league, so Create again to add it as its own team.",
+    );
+
+    mockFindOrCreate.mockResolvedValueOnce("t-new");
+    fireEvent.click(screen.getByRole("button", { name: /^Create team/ }));
+    await waitFor(() => expect(mockFindOrCreate).toHaveBeenCalledTimes(2));
+    expect(mockFindOrCreate.mock.calls[1][0].newEra).toBe(true);
+  });
+
+  it("names each league once", async () => {
+    const text = await ask({
+      code: "TEAM_ERA_EXISTS",
+      eras: [
+        { id: "t1", years: "1990–1996", league: "EPL" },
+        { id: "t2", years: "2011–present", league: "EPL" },
+        { id: "t3", years: "", league: "MLS" },
+      ],
+    });
+    expect(text).toContain("Arsenal is already a team in EPL, MLS. ");
+  });
+
+  it("keeps the era question when one of the teams is not in another league", async () => {
+    const text = await ask({
+      code: "TEAM_ERA_EXISTS",
+      eras: [
+        { id: "t1", years: "1990–1996" },
+        { id: "t2", years: "", league: "EPL" },
+      ],
+    });
+    expect(text).toBe(
+      "Arsenal already exists for 1990–1996, no years yet (EPL). Create again to add this as a second era.",
+    );
+  });
+
+  it("gives the league as the reason for an alias holder in another league", async () => {
+    const text = await ask({
+      code: "TEAM_NAME_IS_ALIAS",
+      holders: [{ id: "t1", name: "FC Barcelona", league: "La Liga" }],
+    });
+    expect(text).toBe(
+      "FC Barcelona (La Liga) already answers to this name as an alias. This team is in a different league, so Create again to add it as its own team.",
+    );
+  });
+
+  it("gives both reasons when the holders differ in why they are clear", async () => {
+    const text = await ask({
+      code: "TEAM_NAME_IS_ALIAS",
+      holders: [
+        { id: "t1", name: "Old Arsenal", yearsActive: { from: 1900, to: 1910 } },
+        { id: "t2", name: "Arsenal FC", league: "EPL" },
+      ],
+    });
+    expect(text).toContain(
+      "This team's league or years set it apart, so Create again to add it as its own team.",
+    );
+  });
+});
