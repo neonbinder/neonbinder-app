@@ -2499,8 +2499,12 @@ export async function loadTeams(
       const skipped = [...skippedIn];
       const canonicalIsNew = existing.nameNormalized !== fields.nameNormalized;
       if (canonicalIsNew) {
+        // NEO-991 — as in `ownersExcept`: a holder in another known league
+        // owns nothing here.
         const owners = (await lookupByFullName(fullName)).filter(
-          (holder) => holder._id !== existing._id,
+          (holder) =>
+            holder._id !== existing._id &&
+            !inDifferentLeagues(holder.leagueId, resolvedLeagueId),
         );
         for (const holder of owners) {
           skipped.push({ alias: fullName, id: holder._id, name: teamFullName(holder) });

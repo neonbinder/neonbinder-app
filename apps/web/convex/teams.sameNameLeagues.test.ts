@@ -11,6 +11,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { normalizeTeamName } from "./teams";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -160,5 +161,91 @@ describe("tidyWorklist.worklistTeamEvidence: team names", () => {
     const names = ["Arsenal · LaLiga", "Arsenal · LigaF", "Chelsea"];
     expect(evidence.options.map((o: { name: string }) => o.name)).toEqual(names);
     expect(evidence.suggestion.map((s: { name: string }) => s.name)).toEqual(names);
+  });
+});
+
+describe("teams.saveTeamFields: a league move re-checks the aliases", () => {
+  const move = async (
+    w: Awaited<ReturnType<typeof world>>,
+    id: Id<"teams">,
+    leagueId: Id<"leagues"> | null,
+  ) => {
+    await w.asAdmin.mutation(api.teams.saveTeamFields, { id, leagueId });
+    await drainScheduled(w.t);
+  };
+  const leagueOf = (w: Awaited<ReturnType<typeof world>>, id: Id<"teams">) =>
+    w.t.run(async (ctx) => (await ctx.db.get(id))?.leagueId);
+
+  test("refuses a team whose alias is another team's name in the league it moves to", async () => {
+    const w = await world();
+    await w.team({ name: "FC Barcelona", leagueId: w.women });
+    const femeni = await w.team({ name: "Femeni", leagueId: w.men, aliases: ["FC Barcelona"] });
+
+    for (const to of [w.women, null]) {
+      await expect(move(w, femeni, to)).rejects.toThrow(
+        'The alias "FC Barcelona" is another team\'s name',
+      );
+    }
+    expect(await leagueOf(w, femeni)).toBe(w.men);
+  });
+
+  test("refuses a team whose name is another team's alias in the league it moves to", async () => {
+    const w = await world();
+    const femeni = await w.team({ name: "Femeni", leagueId: w.men });
+    await w.team({ name: "FC Barcelona", leagueId: w.women, aliases: ["Femeni"] });
+
+    for (const to of [w.women, null]) {
+      await expect(move(w, femeni, to)).rejects.toThrow("already answers to this name as an alias");
+    }
+    expect(await leagueOf(w, femeni)).toBe(w.men);
+  });
+
+  test("allows a move to a league where neither check clashes", async () => {
+    const w = await world();
+    await w.team({ name: "FC Barcelona", leagueId: w.women });
+    const femeni = await w.team({ name: "Femeni", leagueId: w.men, aliases: ["FC Barcelona"] });
+    const third = await w.t.run(async (ctx) =>
+      ctx.db.insert("leagues", {
+        name: "Segunda",
+        nameNormalized: "segunda",
+        sportId: w.sportId,
+        level: "minor",
+        lastUpdated: 0,
+      }),
+    );
+
+    await move(w, femeni, third);
+
+    expect(await leagueOf(w, femeni)).toBe(third);
+  });
+
+  test("leaves a pair that already exists alone while the league stays", async () => {
+    const w = await world();
+    // Written around the refusals, as a row older than the rule would be.
+    const femeni = await w.t.run(async (ctx) => {
+      const row = (name: string, aliases?: string[]) =>
+        ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId: w.sportId,
+          leagueId: w.men,
+          ...(aliases ? { aliases } : {}),
+          lastUpdated: 0,
+        });
+      await row("FC Barcelona");
+      // A second row of the same name in the same league.
+      await row("Femeni");
+      const id = await row("Femeni", ["FC Barcelona"]);
+      await ctx.db.insert("teamAliases", {
+        teamId: id,
+        sportId: w.sportId,
+        aliasNormalized: normalizeTeamName("FC Barcelona"),
+      });
+      return id;
+    });
+
+    await move(w, femeni, w.men);
+
+    expect(await leagueOf(w, femeni)).toBe(w.men);
   });
 });

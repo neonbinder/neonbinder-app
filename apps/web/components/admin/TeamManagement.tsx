@@ -618,7 +618,7 @@ function TeamDetail({
   const aliasNote = (sharedAliases ?? [])
     .map(
       (hit) =>
-        `${hit.name} also answers to “${hit.alias}”. Cards will ask which one when the years don't decide.`,
+        `${hit.name} also answers to “${hit.alias}”. Cards will ask which one when the years and the set's league don't decide.`,
     )
     .join(" ");
   // The announced copy of the note, one debounce behind the visible one. See

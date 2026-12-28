@@ -240,6 +240,7 @@ beforeEach(() => {
   nameLookups.clear();
   for (const k of Object.keys(actions)) delete actions[k];
   for (const k of Object.keys(queryResults)) delete queryResults[k];
+  for (const k of Object.keys(queryArgs)) delete queryArgs[k];
   for (const k of Object.keys(mutations)) delete mutations[k];
 });
 
@@ -1464,6 +1465,41 @@ describe("TeamTile", () => {
           "Swap San Diego Padres for Pittsburgh Pirates · 2026–",
           "Swap San Diego Padres for Boston Red Sox · 2025–",
         ]);
+      });
+
+      it("adds the league to both names when the swap reads like the team on the card (NEO-991)", async () => {
+        queryResults["teams.getManyByIds"] = [
+          { _id: "team-men", leagueId: "league-men" },
+          { _id: "team-women", leagueId: "league-women" },
+        ];
+        queryResults["leagues.list"] = [
+          { _id: "league-men", name: "Premier League", abbreviation: "PL" },
+          { _id: "league-women", name: "Women's Super League" },
+        ];
+        render2026({
+          row: card({ playerIds: ["player-1"], teamOnCardIds: ["team-men"] }),
+          ctx: gapCtx({
+            players: [merrill([{ teamId: "team-women", teamName: "Arsenal", fromYear: 2025 }])],
+            teams: [{ teamId: "team-men", name: "Arsenal", onCard: true, candidate: false }],
+          }),
+          items: [gap("team-men")],
+        });
+
+        expect(queryArgs["teams.getManyByIds"]).toEqual({ ids: ["team-men", "team-women"] });
+        const group = screen.getByRole("group", { name: "Team Arsenal · PL" });
+        expect(within(group).getByRole("button", { name: "Edit Arsenal · PL" })).toBeTruthy();
+        expect(within(group).getByRole("list", { name: "Swap Arsenal · PL for" })).toBeTruthy();
+        const pill = within(group).getByRole("button", {
+          name: "Swap Arsenal · PL for Arsenal · Women's Super League · 2025–",
+        });
+        await click(pill);
+        expect(screen.getByText("Swapped Arsenal · PL for Arsenal · Women's Super League.")).toBeTruthy();
+      });
+
+      it("asks for no league while the names already differ (NEO-991)", () => {
+        render2026();
+        expect(queryArgs["teams.getManyByIds"]).toBeUndefined();
+        expect(queryArgs["leagues.list"]).toBeUndefined();
       });
 
       it("writes the years the way the Career tile's chips do: an open stint is '2026–', never '2026–present'", () => {

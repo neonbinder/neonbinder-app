@@ -879,7 +879,7 @@ describe("TeamManagement — team aliases (NEO-284)", () => {
       within(panel()).getByRole("status", { name: "" }) as HTMLElement;
     const hit = (alias: string, name: string) => ({ alias, name });
     const sentence = (name: string, alias: string) =>
-      `${name} also answers to “${alias}”. Cards will ask which one when the years don't decide.`;
+      `${name} also answers to “${alias}”. Cards will ask which one when the years and the set's league don't decide.`;
 
     beforeEach(() => {
       vi.useFakeTimers();
