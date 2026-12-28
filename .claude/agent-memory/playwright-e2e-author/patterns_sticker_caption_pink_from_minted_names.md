@@ -45,3 +45,11 @@ known-pink caption a hard expectation. See [[patterns_title_fixture_arithmetic]]
   caption-only skip reports `pink: []`.
 - `addCardViaForm({ playerName })` only types the Card name: no player is linked, so "First Last<token>"
   is whole on that card's caption while the same player on a checklist row gives the surname.
+
+**A blue caption of 15 or fewer in the collection drawer:** the shorter-one note shows only while the
+stored caption is still what the generator makes today, and a set-builder drawer edit (AU, print run)
+does not rebuild it. So the card must be BORN with the facts: set the row's Autographed on the
+attributes panel after the other cards stand, then quick-add the card with two catalogue players
+("Base #5 Dual AU"). To check such a caption without a deployment, run `addCustomCard` and
+`stickerCaptions.forCard` under convex-test. A card with players is named "#5 A / B" in inventory rows,
+and "#5 <first last name>" in the sticker dialog's "Left out" lines.

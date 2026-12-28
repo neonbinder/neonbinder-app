@@ -1,11 +1,11 @@
 // NEO-831 (R1): the inventory checklist prints a price sticker for every priced copy group in the
 // box, and leaves each card it can't print out of the run with its reason.
 //
-// The seller has a public name (the sticker link needs it). A box holds five cards of a hand-made
+// The seller has a public name (the sticker link needs it). A box holds six cards of a hand-made
 // set: #1 x2 at $3 (with the dealer's own caption, "Sticker caption" on the card panel), #2 at the
 // set's 25¢ common price (no card is boxed without one, NEO-844), #3 at $0.50 (under the default $0.90 minimum),
-// #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, and #NNO at $1. On the checklist's "In stock" chip, "Print price stickers" says
-// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
+// #4-WAVELENGTH-MATERIAL ("#4-W…" below) at $2 whose catalog caption is over 20 characters, #NNO at $1, and #5 (two signers) at the common price. On the checklist's "In stock" chip, "Print price stickers" says
+// 3 stickers to print and lists, under "Left out", "Under your $0.90 minimum: #2, #3, #5 Brett" and "Caption too long. Shorten it on the card: #4-W…". The print is one page per copy held
 // (#1 twice, #NNO once): two copy groups, two stickers, #1's two pages the same link. Each page's
 // caption is what prints: #1's is the dealer's override, #NNO's the card's own. #NNO is numbered to 200
 // and its copy is number 146, so its page says "Base Dart 146/200" where the card's caption says "2024 Base
@@ -15,12 +15,17 @@
 // back only a batch: #3 prints from its own panel. A buyer scanning #1's decoded link gets #1 at
 // $3, and #NNO's gets #NNO at $1.
 //
+// #5's own caption is a shorter one that fits 15 (NEO-1056): the two last names don't fit 20 beside
+// "Base #5", so they are given up and come back as "Dual AU", "Base #5 Dual AU" (15). Its field on the
+// card panel says why it is blue, "The full caption didn't fit, so this is a shorter one."; #NNO's whole
+// caption of 14 says nothing.
+//
 // The dealer's caption is held to 20 characters: a 21-character draft says why (the field's
 // description), Enter keeps nothing ("Not saved. ..."), and Escape puts the saved one back (the
 // print then proves the override still stands). The batch's minimum is the seller's own, in
 // Settings -> Price stickers ("Minimum price to print a QR", default 0.90): a negative or a
 // non-amount is refused on Enter, Escape puts the saved one back, Enter saves 3 ("Saved."), a
-// reload keeps it, and the batch then holds #2 to #NNO to it: "Under your $3.00 minimum: #2, #3, #4-W…, #NNO".
+// reload keeps it, and the batch then holds all but #1 to it: "Under your $3.00 minimum: #2, #3, #4-W…, #NNO, #5 Brett".
 // "Save minimum" (shown while the draft differs) puts 0.90 back.
 //
 // Scanning is simulated by URL (support/price-stickers.ts): the print is captured
@@ -36,8 +41,10 @@
 // note on its panel says so before the print is asked).
 //
 // R7/R7a: writes a hand-made, per-attempt set (`stkb<ATTEMPT_TOKEN>`, SET-REGISTRY.md) under the
-// REAL Baseball > 2024 > Topps with `Insert` > `Base` and five hand-added cards, no marketplace
-// id beneath it; and the worker's own rows: its public profile's username (a fresh one per test,
+// REAL Baseball > 2024 > Topps with `Insert` > `Base` and six hand-added cards, no marketplace
+// id beneath it (#5 is linked to two catalogue players, read only, and is born signed from the
+// insert's Autographed, set once the other five stand; the drawer's AU would not rebuild a stored
+// caption); and the worker's own rows: its public profile's username (a fresh one per test,
 // `env.TEST_USERNAME`), a minted box, the copies, one sticker caption override and the sticker
 // tokens, and its sticker minimum. Self-cleaning: the minimum and the override are put back, the
 // copies pulled (quantity 0) and the box deleted through the UI (the set's common price stands); a red is reset by the harness
@@ -64,7 +71,7 @@ import {
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { stubPrintDialog } from "../../support/print-capture";
 import { buyerContext, buyerStack, printPriceStickers, rowPrice, scanSticker } from "../../support/price-stickers";
-import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
+import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, openAttributesPanel, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
 /** #NNO is serial numbered: the card's print run, and the number of the copy in the box (NEO-929). */
 const DART_RUN = "200";
@@ -72,6 +79,21 @@ const DART_SERIAL = `146/${DART_RUN}`;
 
 /** The dealer's own caption for #1 (15 or fewer: no note). */
 const OVERRIDE = "Ace Show Deal";
+
+/**
+ * Two signers whose last names don't fit beside "Base #5": the caption says "Dual AU" for them (NEO-1056).
+ * `said` is how the inventory names a card with players ("#5 George Brett / Jackie Robinson"); a
+ * left-out line names the first one's last name.
+ */
+const SIGNED = {
+  n: "5",
+  players: ["George Brett", "Jackie Robinson"],
+  said: "5 George Brett / Jackie Robinson",
+  leftOut: "#5 Brett",
+  caption: "Base #5 Dual AU",
+} as const;
+/** The blue note of a caption of 15 or fewer that is not the card's full one. */
+const SHORTER_NOTE = "The full caption didn't fit, so this is a shorter one.";
 
 test(
   "Inventory: the checklist prints a price sticker per priced copy group and leaves out the under-minimum and the over-long caption",
@@ -94,6 +116,9 @@ test(
 
     expect(cards.long.n, "the number alone is over 20 even without the #").toHaveLength(21);
 
+    expect(SIGNED.caption, "within 15, so its note is not the over-15 one").toHaveLength(15);
+    expect("Base 5 Brett & Robinson".length, "the last names don't fit 20, even without the #").toBeGreaterThan(20);
+
     // --- The seller's public name: the sticker link carries it ------------------------------
     await stubPrintDialog(page);
     await signIn("/profile/public");
@@ -102,7 +127,7 @@ test(
     await page.getByRole("button", { name: "Save Public Profile" }).click();
     await expect(page.getByText(/^Profile saved/)).toBeVisible();
 
-    // --- A set of our own, holding the five cards ---------------------------------------------
+    // --- A set of our own, holding the six cards ----------------------------------------------
     await page.goto("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
     await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName });
@@ -125,6 +150,32 @@ test(
       await page.getByRole("button", { name: "Done editing card" }).click();
       await expect(printRun).toBeHidden();
     }
+    // #5, last: the insert's cards are signed from here on, so it is born with AU and its caption says so.
+    {
+      await openAttributesPanel(page);
+      const sticker = page
+        .getByLabel("Set feature Autographed", { exact: true })
+        .getByRole("button", { name: "Value for Autographed: Sticker", exact: true });
+      await sticker.click();
+      await expect(sticker).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("status").getByText("Saved Autographed", { exact: true })).toBeVisible();
+      await addCardViaForm(page, {
+        cardNumber: SIGNED.n,
+        playerName: "",
+        beforeSubmit: async () => {
+          const find = page.getByRole("textbox", { name: "Find a player for the new card", exact: true });
+          for (const player of SIGNED.players) {
+            await page.getByRole("button", { name: "Add a player to the new card", exact: true }).click();
+            await find.fill(player);
+            await page.getByRole("option", { name: `Add ${player}`, exact: true }).click();
+            await expect(page.getByRole("button", { name: `Remove player ${player}`, exact: true })).toBeVisible();
+            // The results hang over the form: leaving the picker closes them.
+            await page.getByRole("textbox", { name: "Card name", exact: true }).click();
+            await expect(find).toBeHidden();
+          }
+        },
+      });
+    }
 
     // --- A box, and the copies in it ------------------------------------------------------------
     await page.goto("/inventory?tab=boxes");
@@ -146,6 +197,7 @@ test(
     for (const card of Object.values(cards)) {
       await setQuantity(card.n, card.copies, `Boxed ${card.copies} more of #${card.n}. ${card.copies} in ${boxName}.`);
     }
+    await setQuantity(SIGNED.said, 1, `Boxed 1 more of #${SIGNED.said}. 1 in ${boxName}.`);
 
     // --- Each card's own price, on its panel (Details opens the box line's edit form) -----------
     const drawerOf = (n: string) => page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRe(setName)}.*#${n}\\b`) });
@@ -226,9 +278,26 @@ test(
       const drawer = await openPanel(cards.dart.n);
       await priceLine(drawer, cards.dart.n, cards.dart.price, DART_SERIAL);
       await expect(captionBox(drawer), "#NNO's own caption skips the number").toHaveValue(`2024 Base ${cards.dart.name}`);
+      await expect(captionBox(drawer), "a whole caption of 15 or fewer has no note").not.toHaveAccessibleDescription(SHORTER_NOTE);
       await page.goBack();
       await expect(drawer).toBeHidden();
       await expect(checklist.getByRole("button", { name: `Details for #${cards.dart.n}`, exact: true })).toBeVisible();
+    }
+    // #5: no price of its own. Its caption fits 15 but is a shorter one, and the field says so.
+    {
+      const drawer = await openPanel(SIGNED.said);
+      const copies = copiesOf(drawer, SIGNED.said);
+      await expect(copies.getByRole("form", { name: /^Edit / }), "Details opens the line's edit form").toBeVisible();
+      await copies.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(copies.getByRole("form", { name: /^Edit / })).toHaveCount(0);
+      const box = captionBox(drawer);
+      await expect(box, "the two last names come back as Dual AU").toHaveValue(SIGNED.caption);
+      await expect(box).toHaveAccessibleDescription(SHORTER_NOTE);
+      await expect(drawer.getByText(SHORTER_NOTE, { exact: true })).toBeVisible();
+      await expect(box, "blue, not refused").not.toHaveAttribute("aria-invalid", "true");
+      await expect(drawer.getByRole("button", { name: "Use the card's caption" }), "the card's own, not an override").toHaveCount(0);
+      await expectAccessible(page, { within: drawer, label: "Card panel, a shortened sticker caption of 15 or fewer" });
+      await closePanel(drawer);
     }
     // #3: $0.50, under the minimum, still prints from its own panel (only a batch holds to it).
     let coveToken = "";
@@ -254,12 +323,12 @@ test(
     await expect(inStock).toBeChecked();
     await checklist.getByRole("button", { name: "Print price stickers", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Print price stickers", exact: true });
-    // #1's two copies and #NNO's one; #2, #3 and #4-W… are left out, each in its line.
+    // #1's two copies and #NNO's one; #2, #3, #5 and #4-W… are left out, each in its line.
     await expect(dialog.getByRole("status")).toHaveText("3 stickers to print");
     await expect(dialog.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
     const leftOut = dialog.getByRole("region", { name: "Left out" });
     await expect(leftOut.getByRole("listitem")).toHaveText([
-      `Under your $0.90 minimum: #${cards.bolt.n}, #${cards.cove.n}`,
+      `Under your $0.90 minimum: #${cards.bolt.n}, #${cards.cove.n}, ${SIGNED.leftOut}`,
       `Caption too long. Shorten it on the card: #${cards.long.n}`,
     ]);
     const print = dialog.getByRole("button", { name: "Print", exact: true });
@@ -342,7 +411,7 @@ test(
     await batchButton.click();
     await expect(dialog.getByRole("status")).toHaveText("2 stickers to print");
     await expect(leftOut.getByRole("listitem")).toHaveText([
-      `Under your $3.00 minimum: #${cards.bolt.n}, #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}`,
+      `Under your $3.00 minimum: #${cards.bolt.n}, #${cards.cove.n}, #${cards.long.n}, #${cards.dart.n}, ${SIGNED.leftOut}`,
     ]);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -361,7 +430,7 @@ test(
     // --- Cleanup (R7): the override, the copies, the box --------------------------------------------
     await page.goBack();
     await expect(checklist.getByRole("heading", { level: 3 })).toBeVisible({ timeout: LAUNCH_GATE });
-    // The priced lines go from their panels; #2 goes by the row's count, 0.
+    // The priced lines go from their panels; #2 and #5 go by the row's count, 0.
     const removeLine = async (n: string) => {
       const drawer = await openPanel(n);
       const copies = copiesOf(drawer, n);
@@ -376,6 +445,7 @@ test(
     };
     for (const card of [cards.ace, cards.cove, cards.long, cards.dart]) await removeLine(card.n);
     await setQuantity(cards.bolt.n, 0, `Pulled 1 of #${cards.bolt.n} from ${boxName}. 0 left.`);
+    await setQuantity(SIGNED.said, 0, `Pulled 1 of #${SIGNED.said} from ${boxName}. 0 left.`);
     await page.goto("/inventory?tab=boxes");
     await page
       .getByRole("list", { name: "Your boxes" })
