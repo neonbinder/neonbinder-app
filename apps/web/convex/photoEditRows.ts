@@ -36,7 +36,10 @@ import {
   commitEditedPhoto,
   dismissFailedEdits,
   failEditedPhoto,
+  holdsLivePhoto,
+  PHOTO_CHANGED_MID_RENDER,
   requireLivePhoto,
+  requireLivePhotos,
   reserveEditPhoto,
   undoEditedPhoto,
 } from "./copyPhotos";
@@ -49,16 +52,19 @@ import {
 } from "./catalogPhotos";
 import { noteIntakePairsChanged } from "./intakeRuns";
 import { ENTRY_TOO_MANY_PIXELS } from "./lib/extractRejections";
+import { heavyPreprocessPool } from "./placeholderHeavyPool";
 import {
   EDIT_WARMUP_WINDOW_MS,
   MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT,
   MAX_PHOTO_EDIT_RENDERS_PER_HOUR,
   openingTurns,
+  PHOTO_AUTO_CROP_STALE_MS,
   PHOTO_EDIT_RENDER_STALE_MS,
   PHOTO_EDIT_TICKET_WINDOW_MS,
   photoEditOf,
   photoEditProblem,
   PLACEHOLDER_MAX_IMAGE_EDITS,
+  renderStaleMs,
   type PhotoEdit,
 } from "./lib/photoEdit";
 import { PLACEHOLDER_JOB_ID_RE, PLACEHOLDER_MAX_ENTRY_INDEX } from "./lib/placeholderObjects";
@@ -100,6 +106,10 @@ export const PHOTO_EDIT_COPY = {
   unusable: "We couldn't make a photo from that crop. Try a different crop.",
   tooManyRenders: "Whoa, that's a lot of photo edits for one hour. Take a breather and try again in a bit.",
   tooManyInFlight: "Hang tight, a few of your edits are still being made. Try again once they land.",
+  alreadyCropped: "This photo is already cropped.",
+  edgesNotFound: "We couldn't find the card's edges. You can crop it by hand.",
+  autoCropFailed: "We couldn't crop this photo just now. Try again.",
+  autoCropUnusable: "We couldn't auto crop this photo. You can crop it by hand.",
 } as const;
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -124,15 +134,17 @@ export async function takeRenderTicket(
   now: number,
   /** The refusal sentences; a photo edit's by default, a stock-photo suggestion passes its own. */
   copy: { tooManyRenders: string; tooManyInFlight: string } = PHOTO_EDIT_COPY,
+  /** NEO-988: an Auto crop's render, in flight for longer. */
+  auto = false,
 ): Promise<Id<"photoEditTickets">> {
   const recent = await ctx.db
     .query("photoEditTickets")
     .withIndex("by_owner_and_created", (q) => q.eq("ownerId", ownerId).gt("createdAt", now - PHOTO_EDIT_TICKET_WINDOW_MS))
     .take(MAX_PHOTO_EDIT_RENDERS_PER_HOUR);
   if (recent.length >= MAX_PHOTO_EDIT_RENDERS_PER_HOUR) refuse(COLLECTION_ERRORS.limit, copy.tooManyRenders);
-  const inFlight = recent.filter((t) => t.settledAt === undefined && now - t.createdAt < PHOTO_EDIT_RENDER_STALE_MS);
+  const inFlight = recent.filter((t) => t.settledAt === undefined && now - t.createdAt < renderStaleMs(t));
   if (inFlight.length >= MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT) refuse(COLLECTION_ERRORS.limit, copy.tooManyInFlight);
-  return await ctx.db.insert("photoEditTickets", { ownerId, createdAt: now });
+  return await ctx.db.insert("photoEditTickets", { ownerId, createdAt: now, ...(auto ? { auto: true } : {}) });
 }
 
 /** The render this ticket stood for has committed or failed. */
@@ -302,8 +314,9 @@ export const scanSourceFacts = internalQuery({
 
 /**
  * What opening a copy's photo needs to know: its live row, its newest edit
- * in flight, and (when it was made from a scan the caller still owns) that
- * scan's facts. Null when the copy is not the caller's or has no photo there.
+ * in flight, and (when it was made from a scan the caller still owns, and is
+ * not `storedOnly`) that scan's facts. Null when the copy is not the caller's
+ * or has no photo there.
  */
 export const copySourceFacts = internalQuery({
   args: { userId: v.string(), copyId: v.id("collectionCopies"), side: sideValidator },
@@ -328,9 +341,13 @@ export const copySourceFacts = internalQuery({
     const pending = await ctx.db
       .query("collectionCopyPhotos")
       .withIndex("by_copy_and_status", (q) => q.eq("copyId", args.copyId).eq("status", "pending"))
+      .order("desc")
       .take(20);
-    const newest = pending.filter((row) => row.source === "edit" && row.side === args.side && row.pendingEdit).at(-1);
-    const scan = live.scan ? await scanFacts(ctx, args.userId, live.scan.jobId, live.scan.entryIndex) : null;
+    const newest = pending.find((row) => row.source === "edit" && row.side === args.side && row.pendingEdit);
+    const scan =
+      live.scan && !live.scan.storedOnly
+        ? await scanFacts(ctx, args.userId, live.scan.jobId, live.scan.entryIndex)
+        : null;
     return {
       token: live.token,
       contentType: live.contentType,
@@ -538,9 +555,9 @@ export const failScanEdit = internalMutation({
 /**
  * Reserve an edit of a saved copy's photo. `original` renders from the scan
  * the photo was made from (still the caller's, still editable, under its own
- * cap; the scan's version is allocated here) and `stored` from the stored
- * photo itself. Either way a pending `source: "edit"` row holds the edit
- * until its render lands.
+ * cap; the scan's version is allocated here; refused for a `storedOnly` photo)
+ * and `stored` from the stored photo itself. Either way a pending
+ * `source: "edit"` row holds the edit until its render lands.
  */
 export const reserveCopyEdit = internalMutation({
   args: {
@@ -560,17 +577,19 @@ export const reserveCopyEdit = internalMutation({
       | undefined;
     if (args.mode === "original") {
       const { photo: live } = await requireLivePhoto(ctx, args.userId, args.copyId, args.side);
-      const job = live.scan ? await ownedJob(ctx, live.scan.jobId, args.userId) : null;
-      const image = job && live.scan ? await imageAt(ctx, live.scan.jobId, live.scan.entryIndex) : null;
-      if (!job || !image || !live.scan) refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
+      // NEO-988: a `storedOnly` photo has no original left to edit from.
+      const from = live.scan?.storedOnly ? undefined : live.scan;
+      const job = from ? await ownedJob(ctx, from.jobId, args.userId) : null;
+      const image = job && from ? await imageAt(ctx, from.jobId, from.entryIndex) : null;
+      if (!job || !image || !from) refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
       if (!EDITABLE_JOB_STATUSES.has(job.status) || image.status !== "done") refuse(COLLECTION_ERRORS.invalid, PHOTO_EDIT_COPY.scanGone);
       const version = (image.edits ?? 0) + 1;
       if (version > PLACEHOLDER_MAX_IMAGE_EDITS) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyEdits);
       await ctx.db.patch(image._id, { edits: version });
       scan = {
         imageId: image._id,
-        jobId: live.scan.jobId,
-        entryIndex: live.scan.entryIndex,
+        jobId: from.jobId,
+        entryIndex: from.entryIndex,
         version,
         expectVersion: image.edit?.version ?? 0,
         imageStatus: image.status,
@@ -631,6 +650,11 @@ export const commitCopyEdit = internalMutation({
     await settleTicket(ctx, args.ticketId);
     const photo = await ctx.db.get(args.photoId);
     if (!photo?.pendingEdit) return PHOTO_EDIT_COPY.changedElsewhere;
+    // NEO-988: an Auto crop told it failed (its deadline) while its files went
+    // up stays failed: the late crop never replaces the photo.
+    if (photo.pendingEdit.auto && photo.pendingEdit.status !== "rendering") {
+      return photo.pendingEdit.error ?? PHOTO_EDIT_COPY.changedElsewhere;
+    }
     const image = args.scan ? await ctx.db.get(args.scan.imageId) : null;
     if (args.scan) {
       const blocked = await scanCommitBlock(ctx, image, args.scan);
@@ -672,6 +696,152 @@ export const failCopyEdit = internalMutation({
   handler: async (ctx, args) => {
     await settleTicket(ctx, args.ticketId);
     await failEditedPhoto(ctx, args.photoId, args.error);
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-988: Auto crop of a saved copy's photos. A hand edit's rows, with the
+// identity edit marked `auto`: the service finds the box. FAST first
+// (`photoEdits.autoCropCopyFast`), then, when it declines, HEAVY on the same
+// pool the pipeline's escalated scans use (`photoEdits.autoCropCopyHeavy`).
+// A cropped result lands through `commitCopyEdit`, like a hand edit.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** What an Auto crop's background steps carry, for one side. */
+export const autoCropArgs = {
+  ownerId: v.string(),
+  photoId: v.id("collectionCopyPhotos"),
+  /** The pending row's token: where the cropped files go. */
+  token: v.string(),
+  /** The live photo's token: what is cropped, and what the commit replaces. */
+  expectToken: v.string(),
+  liveContentType: v.union(v.literal("image/jpeg"), v.literal("image/webp")),
+  ticketId: v.id("photoEditTickets"),
+  /** The FAST service's `baseline`, as JSON, handed to HEAVY. */
+  baseline: v.optional(v.string()),
+};
+
+/**
+ * Reserve an Auto crop of every side of a copy that has a photo, in one
+ * mutation: a render ticket, a pending row, the FAST render and its deadline
+ * per side. A refusal on either side rolls back both.
+ */
+export const reserveAutoCrop = internalMutation({
+  args: { userId: v.string(), copyId: v.id("collectionCopies") },
+  returns: v.object({
+    edits: v.array(v.object({ side: sideValidator, photoId: v.id("collectionCopyPhotos") })),
+  }),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const edits: Array<{ side: Side; photoId: Id<"collectionCopyPhotos"> }> = [];
+    for (const live of await requireLivePhotos(ctx, args.userId, args.copyId)) {
+      const ticketId = await takeRenderTicket(ctx, args.userId, now, PHOTO_EDIT_COPY, true);
+      const { photoId, token } = await reserveEditPhoto(ctx, {
+        ownerId: args.userId,
+        copyId: args.copyId,
+        side: live.side,
+        expectToken: live.token,
+        pendingEdit: { turns: 0, crop: null, version: 0, requestedAt: now, status: "rendering", auto: true },
+      });
+      await ctx.scheduler.runAfter(0, internal.photoEdits.autoCropCopyFast, {
+        ownerId: args.userId,
+        photoId,
+        token,
+        expectToken: live.token,
+        liveContentType: live.contentType,
+        ticketId,
+      });
+      await ctx.scheduler.runAfter(PHOTO_AUTO_CROP_STALE_MS, internal.photoEditRows.expireAutoCrop, {
+        photoId,
+        ticketId,
+      });
+      edits.push({ side: live.side, photoId });
+    }
+    return { edits };
+  },
+});
+
+/** Is this Auto crop's row still waiting for its render? */
+async function autoCropRendering(
+  ctx: Pick<QueryCtx, "db">,
+  photoId: Id<"collectionCopyPhotos">,
+): Promise<boolean> {
+  const row = await ctx.db.get(photoId);
+  return row?.status === "pending" && row.pendingEdit?.status === "rendering";
+}
+
+const autoCropWantedArgs = {
+  photoId: v.id("collectionCopyPhotos"),
+  expectToken: v.string(),
+  ticketId: v.id("photoEditTickets"),
+};
+
+/**
+ * Is there anything left to crop: the row still rendering, and the photo it is
+ * cropping still live on its line? If not, the ticket is settled at once, and a
+ * row whose photo went is failed with why.
+ */
+async function autoCropStillWanted(
+  ctx: MutationCtx,
+  args: { photoId: Id<"collectionCopyPhotos">; expectToken: string; ticketId: Id<"photoEditTickets"> },
+): Promise<boolean> {
+  const row = await ctx.db.get(args.photoId);
+  if (row && (await autoCropRendering(ctx, args.photoId))) {
+    if (await holdsLivePhoto(ctx, row.copyId, args.expectToken)) return true;
+    await failEditedPhoto(ctx, row._id, PHOTO_CHANGED_MID_RENDER);
+  }
+  await settleTicket(ctx, args.ticketId);
+  return false;
+}
+
+/**
+ * Asked before each paid call and before the files are written. False once it
+ * landed, failed, ran out of time, was let go or swept, or its photo went.
+ */
+export const autoCropWanted = internalMutation({
+  args: autoCropWantedArgs,
+  returns: v.boolean(),
+  handler: async (ctx, args) => await autoCropStillWanted(ctx, args),
+});
+
+/** FAST declined: queue the HEAVY call behind the pool that guards the heavy service's capacity. */
+export const enqueueHeavyAutoCrop = internalMutation({
+  args: autoCropArgs,
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!(await autoCropStillWanted(ctx, args))) return null;
+    await heavyPreprocessPool.enqueueAction(ctx, internal.photoEdits.autoCropCopyHeavy, args, {
+      onComplete: internal.photoEditRows.onHeavyAutoCropComplete,
+      context: { photoId: args.photoId, ticketId: args.ticketId },
+    });
+    return null;
+  },
+});
+
+/**
+ * The heavy item is done with. On success the action has committed or failed
+ * the row itself; a failure (retries spent) or a cancel is recorded here.
+ */
+export const onHeavyAutoCropComplete = heavyPreprocessPool.defineOnComplete({
+  context: v.object({ photoId: v.id("collectionCopyPhotos"), ticketId: v.id("photoEditTickets") }),
+  handler: async (ctx: MutationCtx, { context, result }) => {
+    await settleTicket(ctx, context.ticketId);
+    if (result.kind !== "success" && (await autoCropRendering(ctx, context.photoId))) {
+      await failEditedPhoto(ctx, context.photoId, PHOTO_EDIT_COPY.autoCropFailed);
+    }
+  },
+});
+
+/** An Auto crop's deadline: a lost or stuck job must not hold the button. */
+export const expireAutoCrop = internalMutation({
+  args: { photoId: v.id("collectionCopyPhotos"), ticketId: v.id("photoEditTickets") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
+    if (await autoCropRendering(ctx, args.photoId)) {
+      await failEditedPhoto(ctx, args.photoId, PHOTO_EDIT_COPY.autoCropFailed);
+    }
     return null;
   },
 });

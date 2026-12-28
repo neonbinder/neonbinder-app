@@ -23,6 +23,18 @@ export const MAX_COPY_PHOTO_EDITS_PER_HOUR = 60;
  */
 export const PHOTO_EDIT_RENDER_STALE_MS = 3 * 60 * 1000;
 /**
+ * NEO-988 — the same window for an auto crop, which may escalate to the heavy
+ * service: a cold heavy call takes over 5 minutes and may queue on the heavy
+ * pool first. Also its deadline (`photoEditRows.expireAutoCrop`). Kept well
+ * under `copyPhotos.PHOTO_HOLD_MS`, the age at which the sweep deletes a
+ * pending row.
+ */
+export const PHOTO_AUTO_CROP_STALE_MS = 15 * 60 * 1000;
+/** How long this edit (or its render ticket) may be in flight before it is taken as lost. */
+export function renderStaleMs(edit: { auto?: boolean }): number {
+  return edit.auto ? PHOTO_AUTO_CROP_STALE_MS : PHOTO_EDIT_RENDER_STALE_MS;
+}
+/**
  * Renders one collector may send the preprocess service in an hour, scans and
  * copies together (`photoEditTickets`). Renders run outside the
  * capacity-pinned pipeline pool, so this is what keeps one account from

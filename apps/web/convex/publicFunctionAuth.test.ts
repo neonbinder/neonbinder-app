@@ -2746,6 +2746,14 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["photoEditRows.ts", "dismissFailure", "internalMutation"],
     ["photoEditRows.ts", "sweepPhotoEditTickets", "internalMutation"],
     ["photoEditRows.ts", "claimEditWarmup", "internalMutation"],
+    // NEO-988 — Auto crop: the rows take a userId/ownerId, the renders a key token.
+    ["photoEditRows.ts", "reserveAutoCrop", "internalMutation"],
+    ["photoEditRows.ts", "autoCropWanted", "internalMutation"],
+    ["photoEditRows.ts", "enqueueHeavyAutoCrop", "internalMutation"],
+    ["photoEditRows.ts", "expireAutoCrop", "internalMutation"],
+    ["photoEdits.ts", "autoCropCopyFast", "internalAction"],
+    ["photoEdits.ts", "autoCropCopyHeavy", "internalAction"],
+    ["photoEdits.ts", "autoCropCopyPhotos", "action"],
     ["photoEdits.ts", "renderScanEdit", "internalAction"],
     ["photoEdits.ts", "renderCopyEdit", "internalAction"],
     ["photoEdits.ts", "warmEditRenderer", "internalAction"],
@@ -3383,6 +3391,7 @@ describe("NEO-481: the hand photo edit functions are signed-in", () => {
           mode: "stored",
         }),
       () => t.action(api.photoEdits.undoCopyPhotoEdit, { copyId, photoId }),
+      () => t.action(api.photoEdits.autoCropCopyPhotos, { copyId }),
       () => t.action(api.photoEdits.dismissPhotoEditFailure, { ref: { kind: "copy", copyId, side: "front" } }),
     ];
     for (const call of calls) await expect(call()).rejects.toThrow(/Not authenticated/);
