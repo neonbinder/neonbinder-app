@@ -15,7 +15,7 @@
  *    singular (`captionSingular`; caption only, never the set).
  *  - Number: "#" + the card number, the title's number token. A card whose
  *    number is NNO has no number piece (NEO-929; Jason, 2026-12-21: "if the
- *    number is NNO skip it"); the title still says it.
+ *    number is NNO skip it"); the title does not say it either (NEO-1075).
  *  - Last Name: `titleSurnames` joined with the title's " & ".
  *  - Print Run: the title's tokens, "/N" and/or "PR N". On a sticker for a copy
  *    whose serial number is known, "146/200" stands in for the "/200"

@@ -10,8 +10,8 @@
  *   - the owner's own words for it at the end (`collectionCopies.listingLabel`,
  *     "FOX silver dress").
  *
- * A copy's own title never says "NNO" or "#NNO" as a whole word, in any case,
- * whatever its length (NEO-986, NEO-1075). When it is still over the platform's limit, the sport at the
+ * A copy's own title never says "NNO" or "#NNO" as a whole word, whatever its
+ * length (NEO-986). When it is still over the platform's limit, the sport at the
  * end ("Non Sport") goes too. Nothing else is ever cut (NEO-535): a title with a
  * label that is still too long is returned with the sport on, and the platform's
  * own length check holds the copy back. With no label, a serial number that does
@@ -21,7 +21,6 @@
  *
  * Pure and env-free.
  */
-import { saysNoNumber } from "../../lib/cards/card-number";
 import { copySerialText } from "./stickerCaption";
 
 /** Longest `collectionCopies.listingLabel`. */
@@ -78,7 +77,7 @@ export function copyListingTitle(input: {
   };
   // A copy's own title never says "NNO", whatever its length. Only the card's words are
   // filtered: the owner's label is added after and is never altered.
-  const stem = base.split(" ").filter((word) => !saysNoNumber(word)).join(" ");
+  const stem = base.split(" ").filter((word) => word !== "NNO" && word !== "#NNO").join(" ");
   let title = compose(stem);
   // Over the limit, the sport at the end goes. Nothing else is cut.
   if (title.length > input.max) title = compose(withoutSport(stem, input.sport));

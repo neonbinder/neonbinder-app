@@ -7435,7 +7435,9 @@ export default defineSchema({
     // Connect's "does NB still have a slab out on this account" check (live, posting or pending).
     .index("by_owner_status", ["ownerId", "status"])
     // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
-    .index("by_owner_stuck", ["ownerId", "stuck.at"]),
+    .index("by_owner_stuck", ["ownerId", "stuck.at"])
+    // NEO-1075 — whether any owner has a slab of this card up (`backfillNoNumberTitles`).
+    .index("by_card", ["cardId"]),
 
   /**
    * ── NEO-415: NB's link to one listing it made on a card-level platform ──
@@ -7533,7 +7535,9 @@ export default defineSchema({
     // upsert too (`.unique()`).
     .index("by_owner_platform_sku", ["ownerId", "platform", "sku"])
     // NEO-982 — the dashboard's stuck listings, oldest first (`stuck.at > 0`).
-    .index("by_owner_platform_stuck", ["ownerId", "platform", "stuck.at"]),
+    .index("by_owner_platform_stuck", ["ownerId", "platform", "stuck.at"])
+    // NEO-1075 — whether any owner has a listing of this card up (`backfillNoNumberTitles`).
+    .index("by_card", ["cardId"]),
 
   // ── NEO-496: the set's publisher checklist ───────────────────────────────
   // One READY checklist per set (the header), its sections in file order,

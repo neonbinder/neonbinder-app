@@ -2,21 +2,32 @@
  * NEO-1075 — repair: take "NNO" out of titles saved before a listing title
  * stopped saying it (Jason: "the NNO drop should be global").
  *
- * Only a card with no number (`isNoNumber`: blank or "NNO") is looked at, and
+ * Only a card with no number (`isNoNumber`: blank or "NNO") is changed, and
  * only one whose stored title says NNO, or whose stored cut facts were made by
- * counting "#NNO" as a piece that did not fit. Each gets one of:
+ * counting "#NNO" as a piece that did not fit. A card that has a number now and
+ * whose title still says NNO is left alone and counted (`skippedNumbered`).
+ * Each changing card gets one of:
  *
- *   - `rebuilt`: the stored title is the builder's own (`generatedTextForms`,
- *     every id resolves): today's title and its cut facts.
+ *   - `rebuilt`: the stored title is the one the builder wrote just before
+ *     NEO-1075 (every id resolves): today's title and its cut facts.
+ *   - `rebuiltOlderRule`: the builder's own title under an earlier rule
+ *     (`earlierBuildInputs`), so the rebuild brings the later rules too.
+ *   - `rebuiltNoWord`: the builder's own title that never said NNO, rebuilt
+ *     because its cut facts counted the number.
  *   - `wordRemoved`: any other title that says NNO (typed, or an id no longer
  *     resolves): the same title minus those words. Its cut facts stay as they
  *     are, and the stored reason follows the new text.
- *   - `wordRemoved` with `forCopyTitle`: the builder's own title, but a copy
- *     that lists under its own title with a Title add-on would go over eBay's
- *     80 with the rebuilt one and not with the word-removed one. Counted as
- *     `wordRemovedForCopyTitle`, not in `wordRemoved`.
+ *   - `wordRemoved` with `forCopyTitle`: the builder's own title, but with the
+ *     rebuilt one a copy that lists under its own title would go over eBay's
+ *     80 with its Title add-on, or lose its serial number, and with the
+ *     word-removed one it would not. Counted as `wordRemovedForCopyTitle`, not
+ *     in `wordRemoved`.
  *   - `flagOnly`: the title is already today's; only the cut facts are written,
  *     and nothing is queued.
+ *
+ * A rebuild never brings back a cut flag an operator cleared: when the stored
+ * title was cut and the card's flag is off, the new title is written with
+ * `NO_TITLE_CUT`.
  *
  * A changed title is queued for eBay for the owners who list the card
  * (`listingTitleRequeue`). Number, description, caption and `lastUpdated` are
@@ -26,15 +37,19 @@
  *
  * `run` with no `confirm` writes nothing. `counts` is what an apply would do to
  * the pages this call read. `rows` holds EVERY changing card that is live on
- * eBay or MySlabs (`live` names which), every `wordRemoved` card, and a few
- * samples of the rest, each with its title `before` and `after`. A card with
- * copies that list on their own also shows each copy's title before and after
- * (`copies`). "Live" reads the links of the owners who hold a copy of the card:
- * an eBay link that is not ended (a draft may be up), or a MySlabs slab that is
- * posting, live or pending. A call stops after about 150 s, or once `rows`
- * reaches `MAX_ROWS`: resume with `continueCursor` until `isDone`.
+ * eBay or MySlabs (`live` names which), every `wordRemoved`,
+ * `rebuiltOlderRule` and `rebuiltNoWord` card, and a few samples of the rest,
+ * each with its title `before` and `after`. A card with copies that list on
+ * their own also shows each copy's title before and after (`copies`). "Live" is
+ * any link filed under the card, whether or not anyone holds a copy, and a
+ * distinct copy's own eBay link (still filed under the old card for a while
+ * after Change version): an eBay link that is not ended (a draft may be up), or
+ * a MySlabs slab that is posting, live or pending. A call stops after about
+ * 150 s, or once `rows` reaches `MAX_ROWS`: resume with `continueCursor` until
+ * `isDone`.
  *
- * The rows hold owners' own add-on words: keep the output private.
+ * The rows hold owners' own add-on words and serial numbers: keep the output
+ * private.
  *
  * ## Applying
  *
@@ -43,7 +58,8 @@
  *   - `applyApproved` takes `[{cardId, before, after}]` from the dry run, at
  *     most `MAX_APPROVED_ROWS` a call. Each card is planned again and written
  *     only when it still comes to the same `before` and `after`; otherwise it
- *     is listed in `changedSince` and left alone.
+ *     is listed in `changedSince` and left alone. A call that fails part way
+ *     returns what it wrote and says so.
  *   - `run` with `confirm` walks every card and writes only those that are not
  *     live anywhere, counting the live ones in `skippedLive`.
  *
@@ -66,21 +82,28 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { assessListingTitle, preNeo1075Inputs } from "./features/generateListing";
-import { sameTitleCutReason, titleCutFields, type TitleCutFields } from "./features/listingInputs";
-import { copyListingTitle } from "./lib/copyListingTitle";
-import { EBAY_TITLE_MAX, foldEbayTargets } from "./lib/ebayListing";
+import { assessListingTitle, earlierBuildInputs, preNeo1075Inputs } from "./features/generateListing";
+import {
+  generatedTitleTruncatedFlag,
+  NO_TITLE_CUT,
+  sameTitleCutReason,
+  titleCutFields,
+  type TitleCutFields,
+} from "./features/listingInputs";
+import { copyListingTitle, HIDDEN_CHARS } from "./lib/copyListingTitle";
+import { isDistinctCopy } from "./lib/distinctCopies";
+import { EBAY_COPY_SKU_PREFIX, EBAY_TITLE_MAX, foldEbayTargets } from "./lib/ebayListing";
 import { listingCopyOf } from "./lib/listingCopyRow";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { listsOnMarketplaces } from "./listingOutbox";
 import { queueRetitledCardLater } from "./listingTitleRequeue";
 import {
-  generatedTextForms,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
 } from "./storedCardTitle";
 import { isNoNumber, saysNoNumber } from "../lib/cards/card-number";
+import { copySerialText } from "./lib/stickerCaption";
 
 /** The string an armed call must carry. */
 export const CONFIRM_TOKEN = "BACKFILL";
@@ -109,8 +132,11 @@ export const APPROVED_PER_MUTATION = 25;
 /** Copies of one card read; a card with more is skipped and counted. */
 export const COPIES_PER_CARD = 100;
 
-/** Link rows of one owner for one card (`cardListedOn` reads the same). */
-const LINKS_PER_CARD = 100;
+/** Link rows read for one card, per platform. A full read counts as live. */
+export const LINKS_PER_CARD = 100;
+
+/** eBay link rows read for one copy's own SKUs (one per condition bucket). */
+const LINKS_PER_COPY = 10;
 
 function deploymentIsArmed(): boolean {
   const value = process.env[ENV_FLAG];
@@ -134,7 +160,13 @@ const UNFINISHED_NOTE =
 const platformValidator = v.union(v.literal("ebay"), v.literal("myslabs"));
 type Platform = typeof platformValidator.type;
 
-const kindValidator = v.union(v.literal("rebuilt"), v.literal("wordRemoved"), v.literal("flagOnly"));
+const kindValidator = v.union(
+  v.literal("rebuilt"),
+  v.literal("rebuiltOlderRule"),
+  v.literal("rebuiltNoWord"),
+  v.literal("wordRemoved"),
+  v.literal("flagOnly"),
+);
 type Kind = typeof kindValidator.type;
 
 const titlePairValidator = v.object({ before: v.string(), after: v.string() });
@@ -156,6 +188,8 @@ type Row = typeof rowValidator.type;
 const countsValidator = v.object({
   scanned: v.number(),
   rebuilt: v.number(),
+  rebuiltOlderRule: v.number(),
+  rebuiltNoWord: v.number(),
   wordRemoved: v.number(),
   wordRemovedForCopyTitle: v.number(),
   flagOnly: v.number(),
@@ -171,6 +205,8 @@ const countsValidator = v.object({
   skippedBlank: v.number(),
   /** More copies than `COPIES_PER_CARD`: not checked, never written. */
   skippedTooManyCopies: v.number(),
+  /** The card has a number now; its title still says NNO. Never written. */
+  skippedNumbered: v.number(),
 });
 type Counts = typeof countsValidator.type;
 
@@ -178,6 +214,8 @@ function emptyCounts(): Counts {
   return {
     scanned: 0,
     rebuilt: 0,
+    rebuiltOlderRule: 0,
+    rebuiltNoWord: 0,
     wordRemoved: 0,
     wordRemovedForCopyTitle: 0,
     flagOnly: 0,
@@ -187,10 +225,13 @@ function emptyCounts(): Counts {
     skippedLive: 0,
     skippedBlank: 0,
     skippedTooManyCopies: 0,
+    skippedNumbered: 0,
   };
 }
 
 type Card = Doc<"cardChecklist">;
+
+const EVERY_HIDDEN_CHAR = new RegExp(HIDDEN_CHARS.source, "gu");
 
 /** What one card comes to. */
 type Plan = {
@@ -202,7 +243,7 @@ type Plan = {
   live: Platform[];
   copies: Array<{ before: string; after: string }>;
 };
-type Planned = Plan | { skip: "blank" | "tooManyCopies" } | null;
+type Planned = Plan | { skip: "blank" | "tooManyCopies" | "numbered" } | null;
 
 /** What one transaction reads once. */
 type PageCache = {
@@ -260,13 +301,12 @@ function wordRemovedPlan(card: Card): TitlePlan {
   return { kind: "wordRemoved", after, patch };
 }
 
-/** What the card's title calls for, or null when NNO has nothing to do with it. */
+/** What a no-number card's title calls for, or null when NNO has nothing to do with it. */
 async function planTitle(
   ctx: MutationCtx,
   card: Card,
   cache: PageCache,
 ): Promise<TitlePlan | null> {
-  if (!isNoNumber(card.cardNumber)) return null;
   const says = saysIt(card.listingTitle);
   // Only a stored cut fact can be stale on a title that does not say NNO.
   if (!says && card.listingTitleTruncated !== true && card.listingTitleCutReason === undefined) return null;
@@ -283,10 +323,24 @@ async function planTitle(
   }
   const resolved =
     unresolved.players === 0 && unresolved.teams === 0 && unresolved.cameos === 0 && !unresolved.parent;
-  const own = resolved && generatedTextForms(inputs).titles.includes(card.listingTitle);
-  if (!own) return says ? wordRemovedPlan(card) : null;
+  // The builds, today's or earlier, that write the stored title: any makes it the builder's own.
+  const matching = resolved
+    ? [inputs, ...earlierBuildInputs(inputs)]
+        .map((build) => assessListingTitle(build))
+        .filter((assessment) => assessment.title === card.listingTitle)
+    : [];
+  if (matching.length === 0) return says ? wordRemovedPlan(card) : null;
   if (built.title === card.listingTitle) return { kind: "flagOnly", after: built.title, patch: { ...cut } };
-  return { kind: "rebuilt", after: built.title, patch: { listingTitle: built.title, ...cut } };
+  // The stored title was cut and its flag is off: the operator cleared it (`titleReviewed`).
+  const cleared =
+    card.listingTitleTruncated !== true &&
+    matching.some((assessment) => generatedTitleTruncatedFlag(assessment) === true);
+  const kind: Kind = !says
+    ? "rebuiltNoWord"
+    : card.listingTitle === assessListingTitle(preNeo1075Inputs(inputs)).title
+      ? "rebuilt"
+      : "rebuiltOlderRule";
+  return { kind, after: built.title, patch: { listingTitle: built.title, ...(cleared ? NO_TITLE_CUT : cut) } };
 }
 
 async function homeOf(ctx: MutationCtx, id: Id<"collectionContainers">, cache: PageCache) {
@@ -298,36 +352,45 @@ async function homeOf(ctx: MutationCtx, id: Id<"collectionContainers">, cache: P
   return home;
 }
 
-/** Which platforms have a listing of this card up for one of `owners`. */
+/** A draft may be up all the same (a run that died before it recorded the publish). */
+const upOnEbay = (links: ReadonlyArray<Doc<"marketplaceListingLinks">>, bound: number) =>
+  links.length === bound || links.some((l) => l.status !== "ended");
+
+/**
+ * Which platforms have a listing up that would take the card's title: any link
+ * filed under the card, and a distinct copy's own eBay link wherever it is
+ * filed (Change version leaves it under the old card until the next drain).
+ */
 async function livePlatforms(
   ctx: MutationCtx,
-  cardId: Id<"cardChecklist">,
-  owners: Iterable<string>,
+  card: Card,
+  rows: ReadonlyArray<Doc<"collectionCopies">>,
 ): Promise<Platform[]> {
-  let ebay = false;
-  let myslabs = false;
-  for (const ownerId of owners) {
-    if (!ebay) {
-      const links = await ctx.db
-        .query("marketplaceListingLinks")
-        .withIndex("by_owner_platform_card_condition", (q) =>
-          q.eq("ownerId", ownerId).eq("platform", "ebay").eq("cardId", cardId),
-        )
-        .take(LINKS_PER_CARD);
-      // A draft may be up all the same (a run that died before it recorded the publish).
-      // A full read cannot say there is none.
-      ebay = links.some((l) => l.status !== "ended") || links.length === LINKS_PER_CARD;
-    }
-    if (!myslabs) {
-      const links = await ctx.db
-        .query("myslabsListingLinks")
-        .withIndex("by_owner_card_key", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
-        .take(LINKS_PER_CARD);
-      myslabs =
-        links.some((l) => l.status === "posting" || l.status === "live" || l.status === "pending") ||
-        links.length === LINKS_PER_CARD;
-    }
+  const filed = await ctx.db
+    .query("marketplaceListingLinks")
+    .withIndex("by_card", (q) => q.eq("cardId", card._id))
+    .take(LINKS_PER_CARD);
+  let ebay = upOnEbay(filed, LINKS_PER_CARD);
+  for (const row of rows) {
+    if (ebay) break;
+    const graded = row.grading !== undefined;
+    if (!isDistinctCopy({ graded, serialNumber: row.serialNumber, printRun: card.printRun })) continue;
+    const prefix = `${EBAY_COPY_SKU_PREFIX}-${row._id}-`;
+    const own = await ctx.db
+      .query("marketplaceListingLinks")
+      .withIndex("by_owner_platform_sku", (q) =>
+        q.eq("ownerId", row.ownerId).eq("platform", "ebay").gte("sku", prefix).lt("sku", `${prefix}~`),
+      )
+      .take(LINKS_PER_COPY);
+    ebay = upOnEbay(own, LINKS_PER_COPY);
   }
+  const slabs = await ctx.db
+    .query("myslabsListingLinks")
+    .withIndex("by_card", (q) => q.eq("cardId", card._id))
+    .take(LINKS_PER_CARD);
+  const myslabs =
+    slabs.length === LINKS_PER_CARD ||
+    slabs.some((l) => l.status === "posting" || l.status === "live" || l.status === "pending");
   return [...(ebay ? (["ebay"] as const) : []), ...(myslabs ? (["myslabs"] as const) : [])];
 }
 
@@ -373,6 +436,7 @@ async function ownTitleCopies(
 }
 
 async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise<Planned> {
+  if (!isNoNumber(card.cardNumber)) return saysIt(card.listingTitle) ? { skip: "numbered" } : null;
   let title = await planTitle(ctx, card, cache);
   if (title === null) return null;
 
@@ -397,15 +461,23 @@ async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise
       max: EBAY_TITLE_MAX,
     });
 
+  /** The serial number `stored` says in the copy's own title, when it says one. */
+  const serialIn = (stored: string, copy: OwnTitleCopy): boolean => {
+    if (!copy.hasOtherListing) return false;
+    const serial = copySerialText(copy.serialNumber?.replace(EVERY_HIDDEN_CHAR, ""), card.printRun);
+    return serial !== undefined && copyTitle(stored, copy).split(" ").includes(serial);
+  };
+
   let forCopyTitle = false;
-  if (title.kind === "rebuilt") {
+  if (title.kind !== "wordRemoved" && title.kind !== "flagOnly") {
     const rebuilt = title.after;
     const removed = withoutNoNumber(card.listingTitle);
     forCopyTitle = copies.some(
       (copy) =>
-        Boolean(copy.listingLabel?.trim()) &&
-        copyTitle(rebuilt, copy).length > EBAY_TITLE_MAX &&
-        copyTitle(removed, copy).length <= EBAY_TITLE_MAX,
+        (Boolean(copy.listingLabel?.trim()) &&
+          copyTitle(rebuilt, copy).length > EBAY_TITLE_MAX &&
+          copyTitle(removed, copy).length <= EBAY_TITLE_MAX) ||
+        (serialIn(removed, copy) && !serialIn(rebuilt, copy)),
     );
     if (forCopyTitle) title = wordRemovedPlan(card);
   }
@@ -420,7 +492,7 @@ async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise
     before: card.listingTitle,
     after: title.after,
     patch: title.patch,
-    live: await livePlatforms(ctx, card._id, new Set(rows.map((r) => r.ownerId))),
+    live: await livePlatforms(ctx, card, rows),
     copies: copies.map((copy) => ({
       before: copyTitle(card.listingTitle, copy),
       after: copyTitle(title.after, copy),
@@ -465,7 +537,9 @@ async function reportRow(ctx: MutationCtx, card: Card, plan: Plan): Promise<Row>
   };
 }
 
-const isSample = (row: Row) => row.live.length === 0 && row.kind !== "wordRemoved";
+/** A row that is only a sample: not live, and no kind the report lists in full. */
+const isSample = (row: Pick<Row, "live" | "kind">) =>
+  row.live.length === 0 && (row.kind === "rebuilt" || row.kind === "flagOnly");
 
 /** What one page reports. */
 type PageReport = {
@@ -512,11 +586,12 @@ export const backfillNoNumberTitlesPage = internalMutation({
       if (plan === null) continue;
       if ("skip" in plan) {
         if (plan.skip === "blank") counts.skippedBlank += 1;
+        else if (plan.skip === "numbered") counts.skippedNumbered += 1;
         else counts.skippedTooManyCopies += 1;
         continue;
       }
       countPlan(counts, plan);
-      const sample = plan.live.length === 0 && plan.kind !== "wordRemoved";
+      const sample = isSample(plan);
       if (!sample || samples < MAX_SAMPLES) {
         if (sample) samples += 1;
         rows.push(await reportRow(ctx, card, plan));
@@ -547,7 +622,7 @@ export const run = internalAction({
     isDone: v.boolean(),
     continueCursor: v.optional(v.string()),
     counts: countsValidator,
-    /** Every live and every `wordRemoved` card, and up to `MAX_SAMPLES` others. */
+    /** Every live, `wordRemoved`, `rebuiltOlderRule` and `rebuiltNoWord` card, and up to `MAX_SAMPLES` others. */
     rows: v.array(rowValidator),
   }),
   handler: async (ctx, args) => {
@@ -713,11 +788,23 @@ export const applyApproved = internalAction({
       alreadyDone: 0,
       changedSince: [] as ChangedSince[],
     };
+    let processed = 0;
+    let failure: string | null = null;
     for (let i = 0; i < args.rows.length; i += APPROVED_PER_MUTATION) {
-      const part: typeof total = await ctx.runMutation(internal.backfillNoNumberTitles.applyApprovedRows, {
-        ...(intendsToWrite && !refusedForFlag ? { confirm: CONFIRM_TOKEN } : {}),
-        rows: args.rows.slice(i, i + APPROVED_PER_MUTATION),
-      });
+      const rows = args.rows.slice(i, i + APPROVED_PER_MUTATION);
+      let part: typeof total;
+      try {
+        part = await ctx.runMutation(internal.backfillNoNumberTitles.applyApprovedRows, {
+          ...(intendsToWrite && !refusedForFlag ? { confirm: CONFIRM_TOKEN } : {}),
+          rows,
+        });
+      } catch (error) {
+        // The rows before this part are already saved: report them.
+        if (processed === 0) throw error;
+        failure = error instanceof Error ? error.message : String(error);
+        break;
+      }
+      processed += rows.length;
       total.armed = total.armed || part.armed;
       total.matched += part.matched;
       total.written += part.written;
@@ -731,6 +818,8 @@ export const applyApproved = internalAction({
         armed: total.armed,
         refusedForFlag,
         received: args.rows.length,
+        processed,
+        failed: failure !== null,
         matched: total.matched,
         written: total.written,
         queued: total.queued,
@@ -738,10 +827,15 @@ export const applyApproved = internalAction({
         changedSince: total.changedSince.length,
       }),
     );
+    const base = refusedForFlag ? NOT_ARMED_MESSAGE : total.armed ? APPROVED_MESSAGE : DRY_RUN_MESSAGE;
     return {
       ...total,
       received: args.rows.length,
-      message: refusedForFlag ? NOT_ARMED_MESSAGE : total.armed ? APPROVED_MESSAGE : DRY_RUN_MESSAGE,
+      message:
+        failure !== null
+          ? `Stopped on an error after the first ${processed} of ${args.rows.length} rows: ${failure}. ` +
+            `The totals count those rows only. Send the same rows again, fewer at a time.`
+          : base,
     };
   },
 });
