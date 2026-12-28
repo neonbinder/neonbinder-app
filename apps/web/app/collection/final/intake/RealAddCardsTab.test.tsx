@@ -9431,6 +9431,20 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
       expect(document.activeElement).toBe(drawer.getByRole("textbox", { name: "Count" }));
     });
 
+    it("\"Second copy\" in the drawer scrolls to a Count that is already enabled", async () => {
+      const view = show([scan(1), repeat()]);
+      fireEvent.click(review());
+      const drawer = within(screen.getByRole("dialog"));
+      fireEvent.click(drawer.getByRole("button", { name: "Second copy" }));
+      // The answer lands before focus is placed. On a short screen the row flows, so focus must scroll to it.
+      view.serve(answered());
+      const qty = drawer.getByRole("textbox", { name: "Count" });
+      const focus = vi.spyOn(qty, "focus");
+      await frames();
+      expect(document.activeElement).toBe(qty);
+      expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: false });
+    });
+
     it.each(["tile", "drawer"])("\"Second copy\" on the %s leaves focus where the collector has since put it", async (from) => {
       const view = show([scan(1), repeat()]);
       if (from === "drawer") fireEvent.click(review());

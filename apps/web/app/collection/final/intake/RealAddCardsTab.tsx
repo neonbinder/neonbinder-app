@@ -2679,7 +2679,8 @@ function RunWorkspace({
     awaitCount.current = null;
     tile.scrollIntoView({ block: "nearest" });
     const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
-    if (preferCount && qty) return qty.focus({ preventScroll: true });
+    // The drawer scrolls to its Count; a tile was just brought into view.
+    if (preferCount && qty) return qty.focus({ preventScroll: scope !== DRAWER });
     const review = preferCount ? tile.querySelector<HTMLElement>(`${REVIEW_BUTTON}, [id="${DRAWER_TITLE_ID}"]`) : null;
     const to = review ?? tile.querySelector<HTMLElement>("button:not(:disabled)");
     to?.focus({ preventScroll: true });
