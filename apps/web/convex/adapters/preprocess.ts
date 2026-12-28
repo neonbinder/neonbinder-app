@@ -1033,8 +1033,8 @@ type AutoCropInput = {
 /**
  * `/auto-crop`: one photo up as multipart, the box found by the service. A
  * cropped answer carries the 1600/360 sizes. Writes nothing on the service.
- * Errors are thrown as every call here throws them; a 200 out of shape is
- * thrown plain.
+ * Errors are thrown as every call here throws them, except a 200 we can't use:
+ * the crop is paid for by then, so it is terminal.
  */
 async function callAutoCrop(
   ctx: ActionCtx,
@@ -1046,7 +1046,23 @@ async function callAutoCrop(
   const form = new FormData();
   form.append("image", new Blob([args.image], { type: args.contentType }), "photo");
   if (args.baseline !== undefined) form.append("baseline", args.baseline);
-  const wire = await preprocessPost<AutoCropWire>(ctx, service, "/auto-crop", form, operation, timeoutMs);
+  let wire: AutoCropWire;
+  try {
+    wire = await preprocessPost<AutoCropWire>(ctx, service, "/auto-crop", form, operation, timeoutMs);
+  } catch (err) {
+    if (err instanceof NotJsonResponseError) throw new NonRetryableError(err.message);
+    throw err;
+  }
+  try {
+    return autoCropAnswerOf(wire);
+  } catch (err) {
+    throw new NonRetryableError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** The wire answer read, or a throw when it is out of shape. */
+function autoCropAnswerOf(wire: AutoCropWire): AutoCropAnswer {
+  if (!wire || typeof wire !== "object") throw new Error("preprocess returned an empty answer from /auto-crop");
   if (wire.needs_escalation === true) {
     const baseline = wire.baseline;
     return {
@@ -1060,7 +1076,7 @@ async function callAutoCrop(
     return { needsEscalation: false, outcome: wire.outcome };
   }
   if (wire.outcome !== "cropped") throw new Error("preprocess returned an unknown outcome from /auto-crop");
-  if (wire.content_type !== "image/jpeg" && wire.content_type !== "image/webp") {
+  if (wire.content_type !== "image/jpeg") {
     throw new Error("preprocess returned an unknown content type from /auto-crop");
   }
   return {

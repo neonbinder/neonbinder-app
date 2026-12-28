@@ -1230,6 +1230,40 @@ describe("a write on a line drawn ahead of the server waits for its real id", ()
       await failed;
     });
 
+    it("autoCropPhotos and undoPhotoEdit wait for the add, then send the real id (NEO-988)", async () => {
+      const seen: Array<{ name: string; args: unknown }> = [];
+      const edits = [{ side: "front", photoId: "edit1" }];
+      actionAnswers.set("photoEdits:autoCropCopyPhotos", (args: unknown) => {
+        seen.push({ name: "crop", args });
+        return { edits };
+      });
+      actionAnswers.set("photoEdits:undoCopyPhotoEdit", (args: unknown) => {
+        seen.push({ name: "undo", args });
+        return null;
+      });
+      const { photos, pressed, line, land } = addDrawn();
+      const cropping = photos.autoCropPhotos!(line);
+      const undoing = photos.undoPhotoEdit!(line, "edit1");
+      await act(async () => {});
+      expect(seen).toEqual([]);
+
+      land({ copyId: "new1", merged: false });
+      let answered: unknown;
+      await act(async () => {
+        await pressed;
+        answered = await cropping;
+        await undoing;
+      });
+      expect(answered).toEqual(edits);
+      expect(seen).toEqual(
+        expect.arrayContaining([
+          { name: "crop", args: { copyId: "new1" } },
+          { name: "undo", args: { copyId: "new1", photoId: "edit1" } },
+        ]),
+      );
+      expect(seen).toHaveLength(2);
+    });
+
     it("removePhoto and swapPhotos wait for the add, then send the real id", async () => {
       const { photos, pressed, line, land } = addDrawn();
       const removing = photos.removePhoto!(line, "front");

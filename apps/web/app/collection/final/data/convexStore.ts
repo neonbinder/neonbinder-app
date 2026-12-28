@@ -3178,7 +3178,7 @@ function photoSideOf(row: RawCopyPhotos, side: PhotoSide): PhotoUrls | undefined
   const urls = row[side];
   if (!urls) return undefined;
   const pending = asPendingPhotoEdit(row.edits?.find((e) => e.side === side));
-  return { imageUrl: urls.imageUrl, thumbUrl: urls.thumbUrl, ...(pending ? { pending } : {}) };
+  return { imageUrl: urls.imageUrl, thumbUrl: urls.thumbUrl, photoId: urls.photoId, ...(pending ? { pending } : {}) };
 }
 
 /** NEO-377, NEO-481 — a `photosOf` row as the line's photos (a side with none is absent). */

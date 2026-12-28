@@ -27,7 +27,7 @@
  * (`pendingEdit`) and `copyPhotos.photosOf` (`edits`).
  */
 
-import { isNonRetryableError } from "@convex-dev/workpool";
+import { isNonRetryableError, NonRetryableError } from "@convex-dev/workpool";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
@@ -677,15 +677,42 @@ function autoCropFailureWords(err: unknown): string {
     : PHOTO_EDIT_COPY.autoCropFailed;
 }
 
+/**
+ * All a log says of an auto crop failure: the service's code and the HTTP
+ * status. Never the message, which may carry a URL or a response body.
+ */
+function autoCropLogWords(err: unknown): string {
+  const message = messageOf(err);
+  const status = /\(HTTP (\d{3})\)|R2 PUT failed: (\d{3})/.exec(message);
+  return `${parsePreprocessErrorCode(message) ?? "no code"} (HTTP ${status?.[1] ?? status?.[2] ?? "none"})`;
+}
+
+/** Write why onto the row. Never throws: a heavy action that threw here would be retried, paying again. */
 async function failAutoCrop(ctx: ActionCtx, job: AutoCropJob, error: string): Promise<void> {
-  await ctx.runMutation(internal.photoEditRows.failCopyEdit, {
+  try {
+    await ctx.runMutation(internal.photoEditRows.failCopyEdit, {
+      photoId: job.photoId,
+      error,
+      ticketId: job.ticketId,
+    });
+  } catch (err) {
+    console.warn(`[failAutoCrop] ${job.photoId}: ${autoCropLogWords(err)}`);
+  }
+}
+
+async function autoCropWanted(ctx: ActionCtx, job: AutoCropJob): Promise<boolean> {
+  return await ctx.runMutation(internal.photoEditRows.autoCropWanted, {
     photoId: job.photoId,
-    error,
+    expectToken: job.expectToken,
     ticketId: job.ticketId,
   });
 }
 
-/** A final answer: fail the row with why, or put both files in R2 and commit like a hand edit. */
+/**
+ * A final answer: fail the row with why, or put both files in R2 and commit
+ * like a hand edit. Never throws: the answer is paid for, so only the writes
+ * are tried again, never the crop.
+ */
 async function landAutoCrop(
   ctx: ActionCtx,
   config: R2Config,
@@ -697,23 +724,30 @@ async function landAutoCrop(
     await failAutoCrop(ctx, job, why);
     return;
   }
-  // Told it failed (its deadline passed) or swept meanwhile: a late crop is dropped.
-  if (!(await ctx.runQuery(internal.photoEditRows.autoCropWanted, { photoId: job.photoId }))) return;
-  const sent = await Promise.allSettled(
-    (["image", "thumb"] as const).map((size) =>
-      putObject(config, copyPhotoObjectKey(job.token, size, answer.contentType), answer[size], answer.contentType, R2_PUT_TIMEOUT_MS),
-    ),
-  );
-  for (const put of sent) if (put.status === "rejected") throw put.reason;
-  await ctx.runMutation(internal.photoEditRows.commitCopyEdit, {
-    ownerId: job.ownerId,
-    photoId: job.photoId,
-    expectToken: job.expectToken,
-    contentType: answer.contentType,
-    imageBytes: answer.image.byteLength,
-    thumbBytes: answer.thumb.byteLength,
-    ticketId: job.ticketId,
-  });
+  try {
+    // Told it failed (its deadline passed), let go or swept meanwhile: a late crop is dropped.
+    if (!(await autoCropWanted(ctx, job))) return;
+    const sent = await Promise.allSettled(
+      (["image", "thumb"] as const).map((size) =>
+        withRetry(() =>
+          putObject(config, copyPhotoObjectKey(job.token, size, answer.contentType), answer[size], answer.contentType, R2_PUT_TIMEOUT_MS),
+        ),
+      ),
+    );
+    for (const put of sent) if (put.status === "rejected") throw put.reason;
+    await ctx.runMutation(internal.photoEditRows.commitCopyEdit, {
+      ownerId: job.ownerId,
+      photoId: job.photoId,
+      expectToken: job.expectToken,
+      contentType: answer.contentType,
+      imageBytes: answer.image.byteLength,
+      thumbBytes: answer.thumb.byteLength,
+      ticketId: job.ticketId,
+    });
+  } catch (err) {
+    console.warn(`[landAutoCrop] ${job.photoId}: ${autoCropLogWords(err)}`);
+    await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
+  }
 }
 
 /**
@@ -725,12 +759,14 @@ export const autoCropCopyFast = internalAction({
   args: autoCropArgs,
   returns: v.null(),
   handler: async (ctx, job): Promise<null> => {
-    const config = r2Config();
-    if (!config) {
-      await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
-      return null;
-    }
     try {
+      // Before any paid call.
+      if (!(await autoCropWanted(ctx, job))) return null;
+      const config = r2Config();
+      if (!config) {
+        await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
+        return null;
+      }
       const stored = await readStoredPhoto(config, job.expectToken, job.liveContentType);
       const answer = await withRetry(() =>
         callAutoCropFast(ctx, { image: stored, contentType: job.liveContentType }),
@@ -744,7 +780,7 @@ export const autoCropCopyFast = internalAction({
       }
       await landAutoCrop(ctx, config, job, answer);
     } catch (err) {
-      console.warn(`[autoCropCopyFast] ${job.photoId}: ${messageOf(err)}`);
+      console.warn(`[autoCropCopyFast] ${job.photoId}: ${autoCropLogWords(err)}`);
       await failAutoCrop(ctx, job, autoCropFailureWords(err));
     }
     return null;
@@ -760,25 +796,30 @@ export const autoCropCopyHeavy = internalAction({
   args: autoCropArgs,
   returns: v.null(),
   handler: async (ctx, job): Promise<null> => {
-    // A retry past the deadline, or of a row since gone, calls nothing.
-    if (!(await ctx.runQuery(internal.photoEditRows.autoCropWanted, { photoId: job.photoId }))) return null;
-    const config = r2Config();
-    if (!config) {
-      await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
-      return null;
-    }
     try {
+      // A retry past the deadline, or of a row or photo since gone, calls nothing.
+      if (!(await autoCropWanted(ctx, job))) return null;
+      const config = r2Config();
+      if (!config) {
+        await failAutoCrop(ctx, job, PHOTO_EDIT_COPY.autoCropFailed);
+        return null;
+      }
       const stored = await readStoredPhoto(config, job.expectToken, job.liveContentType);
       const answer = await callAutoCropHeavy(ctx, {
         image: stored,
         contentType: job.liveContentType,
         ...(job.baseline ? { baseline: job.baseline } : {}),
       });
-      if (answer.needsEscalation) throw new Error("preprocess heavy auto crop declined");
+      // Heavy is the last word: asking again would only pay again.
+      if (answer.needsEscalation) throw new NonRetryableError("preprocess heavy auto crop declined");
       await landAutoCrop(ctx, config, job, answer);
     } catch (err) {
-      console.warn(`[autoCropCopyHeavy] ${job.photoId}: ${messageOf(err)}`);
-      if (!isNonRetryableError(err)) throw err;
+      console.warn(`[autoCropCopyHeavy] ${job.photoId}: ${autoCropLogWords(err)}`);
+      if (!isNonRetryableError(err)) {
+        // The service's own errors keep their shape; anything else may carry a signed URL.
+        if (messageOf(err).startsWith("preprocess ")) throw err;
+        throw new Error(`auto crop: ${autoCropLogWords(err)}`);
+      }
       await failAutoCrop(ctx, job, autoCropFailureWords(err));
     }
     return null;

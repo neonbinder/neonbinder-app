@@ -446,6 +446,8 @@ export type PhotoSide = "front" | "back";
 export interface PhotoUrls {
   imageUrl: string;
   thumbUrl: string;
+  /** NEO-988 — the saved photo's row id, where the owner reads it: a landed Auto crop is followed by it. */
+  photoId?: string;
   /**
    * NEO-481 — a turn or crop saved and still rendering, or one whose render
    * failed. `imageUrl` is still the old photo until the new file lands.

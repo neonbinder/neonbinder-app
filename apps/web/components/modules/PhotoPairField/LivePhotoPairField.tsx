@@ -55,8 +55,26 @@ export interface PhotoPairUndoable {
   undo: PhotoPairUndoFn;
 }
 
-/** Says what a background job did, once it lands (NEO-988: Auto crop), with its Undo. */
-export type PhotoPairTell = (status: string, undo: PhotoPairUndoable | null) => void;
+/**
+ * Says what a background job did, once it lands (NEO-988: Auto crop), with its
+ * Undo. `keep`: another write ran meanwhile, so its closing words stay and
+ * these follow them.
+ */
+export type PhotoPairTell = (status: string, undo: PhotoPairUndoable | null, keep?: boolean) => void;
+
+/** Puts `next` in place of `given`, only while the box still offers `given`: a write since has taken it. */
+export type PhotoPairRevise = (given: PhotoPairUndoable, next: PhotoPairUndoable | null) => void;
+
+/** An Undo that put back only part: what came back, the Undo for the rest, and why it stopped. */
+export class PhotoPairPartlyUndone extends Error {
+  constructor(
+    readonly said: string,
+    readonly rest: PhotoPairUndoable | null,
+    readonly why: unknown,
+  ) {
+    super(said);
+  }
+}
 
 export default function LivePhotoPairField({
   boxId,
@@ -92,16 +110,17 @@ export default function LivePhotoPairField({
   previewKeyOf?: (side: PhotoPairSide) => string;
   className?: string;
   /** The host's own buttons after Swap, sharing the box's busy state, status line and alert. */
-  extra?: (box: { busy: boolean; run: PhotoPairRun; tell: PhotoPairTell }) => ReactNode;
+  extra?: (box: { busy: boolean; run: PhotoPairRun; tell: PhotoPairTell; revise: PhotoPairRevise }) => ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [undo, setUndo] = useState<PhotoPairUndoable | null>(null);
-  const tell: PhotoPairTell = (words, undoable) => {
-    setStatus(words);
+  const tell: PhotoPairTell = (words, undoable, keep) => {
+    setStatus((said) => (keep ? [said, words].filter(Boolean).join(" ") : words));
     setUndo(undoable);
   };
+  const revise: PhotoPairRevise = (given, next) => setUndo((offered) => (offered === given ? next : offered));
 
   /** `done` may be read after the work, when what happened decides the words. */
   const run = async (doing: string, done: string | (() => string), work: () => Promise<void>, after?: () => void) => {
@@ -124,8 +143,14 @@ export default function LivePhotoPairField({
         setBusy(false);
         return;
       }
-      setStatus("");
-      setError(writeErrorMessage(e));
+      if (e instanceof PhotoPairPartlyUndone) {
+        setStatus(e.said);
+        setUndo(e.rest);
+        setError(writeErrorMessage(e.why));
+      } else {
+        setStatus("");
+        setError(writeErrorMessage(e));
+      }
     }
     setBusy(false);
     after?.();
@@ -147,7 +172,7 @@ export default function LivePhotoPairField({
       onOpen={onOpen}
       previewKeyOf={previewKeyOf}
       className={className}
-      extra={extra?.({ busy, run: (doing, done, work) => void run(doing, done, work), tell })}
+      extra={extra?.({ busy, run: (doing, done, work) => void run(doing, done, work), tell, revise })}
       undo={
         undo
           ? {

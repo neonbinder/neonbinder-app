@@ -2748,7 +2748,7 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["photoEditRows.ts", "claimEditWarmup", "internalMutation"],
     // NEO-988 — Auto crop: the rows take a userId/ownerId, the renders a key token.
     ["photoEditRows.ts", "reserveAutoCrop", "internalMutation"],
-    ["photoEditRows.ts", "autoCropWanted", "internalQuery"],
+    ["photoEditRows.ts", "autoCropWanted", "internalMutation"],
     ["photoEditRows.ts", "enqueueHeavyAutoCrop", "internalMutation"],
     ["photoEditRows.ts", "expireAutoCrop", "internalMutation"],
     ["photoEdits.ts", "autoCropCopyFast", "internalAction"],

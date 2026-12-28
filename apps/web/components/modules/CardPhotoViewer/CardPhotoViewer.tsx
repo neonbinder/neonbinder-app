@@ -222,6 +222,10 @@ export default function CardPhotoViewer({
   // (the photo is still the one from before). Per side, so switching sides
   // never reads as a landing.
   const status = pending?.status;
+  // NEO-988: a side opened during an Auto crop opened view-only; once that crop
+  // fails there is nothing left to wait for, so where an edit starts is read again.
+  const autoFailed = status === "failed" && pending?.auto === true;
+  const openedEditable = !!editable;
   const lastStatus = useRef<Partial<Record<ViewerSide, "rendering" | "failed" | undefined>>>({});
   useEffect(() => {
     const was = lastStatus.current[side];
@@ -233,7 +237,11 @@ export default function CardPhotoViewer({
       setSaid("");
       setSaves((s) => (s[side] ? { ...s, [side]: undefined } : s));
     }
-  }, [status, saves, side, setSaid]);
+    if (was === "rendering" && autoFailed && !openedEditable) {
+      loadFor.current[side] = undefined;
+      setReloads((n) => n + 1);
+    }
+  }, [status, saves, side, setSaid, autoFailed, openedEditable]);
 
   // Read the box out once it holds still.
   const description = cropping && editable && draft ? describeCrop(draft, editable.srcW, editable.srcH) : "";

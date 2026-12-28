@@ -1242,11 +1242,26 @@ describe("auto crop (NEO-988)", () => {
     timeoutSpy.mockRestore();
   });
 
-  test("a 200 out of shape is a retryable error", async () => {
-    stubFetch(async () => answer({ needs_escalation: false, outcome: "sideways" }));
-    const err = await callAutoCropFast(stubCtx(), photo).catch((e: unknown) => e);
-    expect(isNonRetryableError(err)).toBe(false);
-    expect((err as Error).message).toMatch(/unknown outcome/);
+  const cropped = {
+    needs_escalation: false,
+    outcome: "cropped",
+    content_type: "image/jpeg",
+    image: { data_b64: b64("full") },
+    thumb: { data_b64: b64("small") },
+  };
+
+  // The service has answered, so the crop is paid for: asking again pays again.
+  test.each([
+    ["an unknown outcome", () => answer({ needs_escalation: false, outcome: "sideways" }), /unknown outcome/],
+    ["a WebP answer", () => answer({ ...cropped, content_type: "image/webp" }), /unknown content type/],
+    ["unreadable bytes", () => answer({ ...cropped, image: { data_b64: "%%%" } }), /unreadable image/],
+    ["a null body", () => new Response("null", { status: 200 }), /empty answer/],
+    ["a body that is not JSON", () => new Response("<html>", { status: 200 }), /non-JSON 200/],
+  ])("a malformed 200 (%s) is terminal", async (_what, respond, words) => {
+    stubFetch(async () => respond());
+    const err = await callAutoCropHeavy(stubCtx(), photo).catch((e: unknown) => e);
+    expect(isNonRetryableError(err)).toBe(true);
+    expect((err as Error).message).toMatch(words);
   });
 
   test.each([

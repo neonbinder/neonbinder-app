@@ -51,7 +51,7 @@ export interface PendingPhotoEdit {
   error?: string;
   /** NEO-988 — an Auto crop: no Try again when it fails, only dismiss. */
   auto?: boolean;
-  /** The row this edit is, where it has one (a saved photo's, not a scan's). */
+  /** The row this edit is, where it has one (a saved photo's, not a scan's); once landed, the live photo's id. */
   photoId?: string;
 }
 

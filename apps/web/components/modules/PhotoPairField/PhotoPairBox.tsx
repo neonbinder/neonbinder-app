@@ -27,6 +27,8 @@ export type PhotoPairSide = ViewerSide;
 export interface PhotoPairPhoto {
   imageUrl: string;
   thumbUrl: string;
+  /** NEO-988 — the saved photo's row id, where the host reads it. */
+  photoId?: string;
   pending?: PendingPhotoEdit;
 }
 

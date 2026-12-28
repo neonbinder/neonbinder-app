@@ -515,6 +515,35 @@ describe("pending, failure and Undo", () => {
     expect(dismissFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("opened during an auto crop that then fails: the source is read again, so Crop by hand is there (NEO-988)", async () => {
+    const rendering = { status: "rendering" as const, edit: { turns: 0 as const, crop: null }, auto: true };
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce({ mode: "viewOnly" as const, reason: "Still being made." })
+      .mockResolvedValue(STORED);
+    let fail!: () => void;
+    function Live() {
+      const [pending, setPending] = useState<PhotoSideSource["pending"]>(rendering);
+      fail = () => setPending({ ...rendering, status: "failed", error: "No edges." });
+      return (
+        <CardPhotoViewer source={{ label: "a card", front: side({ load, pending }) }} initialSide="front" onClose={vi.fn()} />
+      );
+    }
+    render(
+      <Theme>
+        <Live />
+      </Theme>,
+    );
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByText("Still being made.");
+    expect(within(dialog).queryByRole("button", { name: "Crop by hand" })).toBeNull();
+    await act(async () => fail());
+    await within(dialog).findByRole("button", { name: "Crop by hand" });
+    expect(within(dialog).queryByText("Still being made.")).toBeNull();
+    expect(within(dialog).getByText("No edges.")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("a save whose render then fails: Saved. goes, the failure is the only word, and Undo goes; a retry that lands says so", async () => {
     const save = vi.fn(async () => undefined);
     const undo = vi.fn(async () => undefined);
