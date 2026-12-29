@@ -146,10 +146,13 @@ test(
         });
       });
       await matched.getByRole("button", { name: `Copy ${label}`, exact: true }).click();
-      await expect(
-        matched.getByText(`Copy failed — select and copy: ${setTitle} Base ${card.playerName} #${card.cardNumber}`, { exact: true }),
-      ).toBeVisible();
-      await expectAccessible(page, { label: "Add cards on one checklist, a refused copy" });
+      const refused = matched.getByText(`Copy failed — select and copy: ${setTitle} Base ${card.playerName} #${card.cardNumber}`, {
+        exact: true,
+      });
+      await expect(refused).toBeVisible();
+      await expectAccessible(page, { label: "Add cards on one checklist, a refused copy", within: matched });
+      // The line clears by itself: still here, so both checks above saw it.
+      await expect(refused).toBeVisible();
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await saveMatched.click();
       copyLeft = true;

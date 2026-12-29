@@ -9583,6 +9583,9 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     button.focus();
     fireEvent.click(button.parentElement!.querySelector('[role="status"]')!);
     expect(document.activeElement).toBe(button);
+    // The title beside it still does.
+    fireEvent.click(screen.getByText(CARD, { selector: "p" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Count" }));
   });
 
   it("sits beside the title, outside the text that describes Count", async () => {

@@ -2330,6 +2330,12 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     expect(rows.get(w.pairIds[0])?.checklistId).toBeUndefined();
     expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
     expect(rows.get(w.pairIds[1])?.cardTitle).toBeUndefined();
+
+    // Saved, it has no copy button, so its set isn't read.
+    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
+    const savedRow = (await byPair(w, runId)).get(w.pairIds[0]);
+    expect(savedRow).toMatchObject({ cardId: w.fx.gold1 });
+    expect(savedRow?.cardTitle).toBeUndefined();
   });
 
   test("keep: a pair added afterwards is matched in the new set", async () => {
