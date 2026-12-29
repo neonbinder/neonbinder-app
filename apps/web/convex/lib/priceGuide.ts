@@ -1,0 +1,99 @@
+/**
+ * NEO-1098 — price guidance, the pure half: what one condition sheet says about
+ * a checklist's cards, the suggested common price, and the one log line a save
+ * writes.
+ *
+ * Pure and env-free. A sheet row is matched to an NB card ONLY through the
+ * card's own `platformData.bsc.ref`, exactly one (product invariant: never by
+ * name or number), the same guards `planBscSheet` puts on a push. These values
+ * are guidance to show their owner, never a price NB sets.
+ */
+import type { Id } from "../_generated/dataModel";
+import type { BscSheetRow, NbVariantCard } from "./bscSheetPlan";
+
+/** A checklist suggests no common price with fewer cards than this holding a last sold. */
+export const PRICE_SUGGESTION_MIN_CARDS = 10;
+
+/**
+ * The median of the cards' last sold prices, cents, or undefined under
+ * `PRICE_SUGGESTION_MIN_CARDS`. An even count averages the middle two, rounded.
+ */
+export function suggestedPriceCents(lastSoldCents: readonly number[]): number | undefined {
+  if (lastSoldCents.length < PRICE_SUGGESTION_MIN_CARDS) return undefined;
+  const sorted = [...lastSoldCents].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+/** What the sheet says about one card. An absent key = BSC sent no value. */
+export interface SheetPriceValue {
+  cardId: Id<"cardChecklist">;
+  lastSoldCents?: number;
+  lowestListedCents?: number;
+}
+
+/** Counts only: the drift check cannot see an optional field go away, a log can. */
+export interface SheetPriceCounts {
+  rows: number;
+  withLastSold: number;
+  withLowestListed: number;
+}
+
+/**
+ * One condition's values from a sheet: a value for every NB card whose ref has
+ * exactly one row there. A ref two NB cards share, and a ref with two rows, are
+ * left out (their stored values stay as they are), as is a card not on the
+ * sheet. A row that is not a raw one is never read.
+ */
+export function sheetPriceValues(input: {
+  rows: readonly BscSheetRow[];
+  cards: readonly NbVariantCard[];
+  condition: string;
+}): { values: SheetPriceValue[]; counts: SheetPriceCounts } {
+  const counts: SheetPriceCounts = { rows: 0, withLastSold: 0, withLowestListed: 0 };
+  const rowByRef = new Map<string, BscSheetRow | null>();
+  for (const row of input.rows) {
+    if (row.condition !== input.condition) continue;
+    if (row.productType !== null && row.productType !== "raw") continue;
+    counts.rows += 1;
+    if (row.lastSoldCents !== null && row.lastSoldCents > 0) counts.withLastSold += 1;
+    if (row.lowestListedCents !== null) counts.withLowestListed += 1;
+    rowByRef.set(row.bscCardId, rowByRef.has(row.bscCardId) ? null : row);
+  }
+
+  const holders = new Map<string, number>();
+  for (const card of input.cards) {
+    if (card.bscRef) holders.set(card.bscRef, (holders.get(card.bscRef) ?? 0) + 1);
+  }
+
+  const values: SheetPriceValue[] = [];
+  for (const card of input.cards) {
+    if (!card.bscRef || holders.get(card.bscRef) !== 1) continue;
+    const row = rowByRef.get(card.bscRef);
+    if (!row) continue;
+    values.push({
+      cardId: card.cardId,
+      ...(row.lastSoldCents !== null ? { lastSoldCents: row.lastSoldCents } : {}),
+      ...(row.lowestListedCents !== null ? { lowestListedCents: row.lowestListedCents } : {}),
+    });
+  }
+  return { values, counts };
+}
+
+/** Which of the two readers saved the sheet's prices. */
+export type SheetPricePath = "priceRead" | "drain";
+
+/** One line per sheet whose prices are saved: counts only, no ids and no prices. */
+export function logSheetPrices(path: SheetPricePath, counts: SheetPriceCounts): void {
+  console.log(
+    JSON.stringify({
+      msg: "price_guide_sheet",
+      platform: "bsc",
+      operation: "saveSheetPrices",
+      path,
+      rows: counts.rows,
+      withLastSold: counts.withLastSold,
+      withLowestListed: counts.withLowestListed,
+    }),
+  );
+}

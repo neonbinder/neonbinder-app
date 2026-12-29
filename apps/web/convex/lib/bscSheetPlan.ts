@@ -222,6 +222,21 @@ export interface BscSheetRow {
   sellerSku: string | null;
   sellerImgFront: string | null;
   sellerImgBack: string | null;
+  /**
+   * NEO-1098: BSC's last sale of the card and its lowest listing, cents. Null
+   * when BSC sent none, or one NB cannot read: never an unreadable row.
+   */
+  lastSoldCents: number | null;
+  lowestListedCents: number | null;
+}
+
+/**
+ * A market price on a sheet row (dollars, a number on real BSC) as cents, or
+ * null for an absent, negative or unreadable one.
+ */
+function marketCents(value: unknown): number | null {
+  const cents = bscDollarsToCents(value);
+  return cents !== null && Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -276,6 +291,8 @@ export function narrowBscSheetRow(value: unknown): BscSheetRow | null {
     sellerSku,
     sellerImgFront: optionalString(value.sellerImgFront),
     sellerImgBack: optionalString(value.sellerImgBack),
+    lastSoldCents: marketCents(value.lastSoldPrice),
+    lowestListedCents: marketCents(value.leastPriceForType),
   };
 }
 
