@@ -129,6 +129,21 @@ describe("crons: soccer nightly sync", () => {
   });
 });
 
+// NEO-1033: the nightly CFL sync is a no-op unless CFL_SYNC_ENABLED (and outside
+// June to October), but it must stay registered, daily at 13:37 UTC, or
+// production never runs it.
+describe("crons: CFL nightly sync", () => {
+  test("runs daily at 13:37 UTC through cflSync.nightly", () => {
+    const job = crons.crons["sync cfl rosters"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 13, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.cflSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.

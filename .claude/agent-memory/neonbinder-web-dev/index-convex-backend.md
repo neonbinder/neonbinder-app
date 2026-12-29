@@ -133,3 +133,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Commit lease check is mandatory when live](reference_commit_lease_check_is_mandatory_when_live.md) — an opt-in token check lets non-opting callers write through a live lease; refuse an absent token, bind it to the leaf
 - [Undo of a running background pass](reference_undo_of_a_running_background_pass.md) — stamp unreached rows past `at`, stop the chain by re-reading its first row
 - [Loader team fit runs before the name-match hook](reference_loader_team_fit_runs_before_name_match_hook.md) — prove a nameMatchMayLink rule with no stints or a non-world-league team, then break it
+- [New sync source slot: silent edits](pattern_new_sync_source_slot_silent_edits.md) — teams validator, stint-facts copy, world condition, sweep flag, held/take-back/raise: no compiler, test each

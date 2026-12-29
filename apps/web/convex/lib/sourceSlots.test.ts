@@ -8,6 +8,8 @@ import {
   isCfbdAthleteId,
   isCfbdCoachId,
   isCfbdTeamId,
+  isCflPlayerId,
+  isCflTeamId,
   isEspnAthleteId,
   isEspnLeagueId,
   isEspnTeamId,
@@ -228,6 +230,7 @@ describe("isPlayerSourceValue", () => {
     expect([...PLAYER_SOURCE_SLOTS].sort()).toEqual([
       "cfbdAthleteId",
       "cfbdCoachId",
+      "cflPlayerId",
       "espnAthleteId",
       "espnMcbbAthleteId",
       "espnMcbbCoachId",
@@ -263,7 +266,30 @@ describe("isPlayerSourceValue", () => {
     expect(SOURCE_SLOT_WORDS.nhlCoachId).toBe("NHL coach link");
     expect(SOURCE_SLOT_WORDS.espnSoccerAthleteId).toBe("men's soccer player id");
     expect(SOURCE_SLOT_WORDS.espnWomensSoccerAthleteId).toBe("women's soccer player id");
+    expect(SOURCE_SLOT_WORDS.cflPlayerId).toBe("CFL player id");
     expect(Object.keys(SOURCE_SLOT_WORDS).sort()).toEqual([...PLAYER_SOURCE_SLOTS].sort());
+  });
+});
+
+describe("NEO-1033: cfl.ca ids", () => {
+  test("a player id is one to eight plain digits with no leading zero, as text", () => {
+    for (const ok of ["1", "4021", "990042", "99000001"]) {
+      expect(isCflPlayerId(ok)).toBe(true);
+      expect(isPlayerSourceValue("cflPlayerId", ok)).toBe(true);
+    }
+    for (const bad of ["", "0", "0990042", "-1000", "990000011", "990042.0", " 990042", "18a", 990042]) {
+      expect(isCflPlayerId(bad)).toBe(false);
+      expect(isPlayerSourceValue("cflPlayerId", bad)).toBe(false);
+    }
+  });
+
+  test("a team id is one to six plain digits with no leading zero, as text", () => {
+    for (const ok of ["1", "7", "20", "990001"]) expect(isCflTeamId(ok)).toBe(true);
+    for (const bad of ["", "0", "07", "-1", "9900011", "7.0", " 7", 7]) expect(isCflTeamId(bad)).toBe(false);
+  });
+
+  test("the source's season is the one its label says", () => {
+    expect(seasonSpanOfSource("cfl")).toBe(0);
   });
 });
 
@@ -278,7 +304,7 @@ describe("playerSlotHoldsMany", () => {
 });
 
 describe("SYNC_SOURCES", () => {
-  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys; NEO-835: the three college ones; NEO-907: nhl; NEO-956: espnSoccer", () => {
+  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys; NEO-835: the three college ones; NEO-907: nhl; NEO-956: espnSoccer; NEO-1033: cfl", () => {
     expect([...SYNC_SOURCES]).toEqual([
       "nflverse",
       "cfbd",
@@ -291,6 +317,7 @@ describe("SYNC_SOURCES", () => {
       "espnCollegeBasketball",
       "nhl",
       "espnSoccer",
+      "cfl",
     ]);
   });
 

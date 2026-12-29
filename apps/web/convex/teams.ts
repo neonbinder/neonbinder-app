@@ -185,6 +185,8 @@ const teamDocValidator = v.object({
     nhlTeamId: v.optional(v.string()),
     // NEO-956: ESPN's soccer team id; linkage only.
     espnSoccerTeamId: v.optional(v.string()),
+    // NEO-1033: cfl.ca's team id; linkage only.
+    cflTeamId: v.optional(v.string()),
   })),
   lastUpdated: v.number(),
 });

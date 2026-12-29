@@ -1,7 +1,8 @@
 /**
  * NEO-771: plant one nflverse (football sync) suggestion (NEO-772: or, with
  * `syncSource: "cfbd"`, the college nightly's; NEO-827: with `syncSource:
- * "npb"`, the npb.jp nightly's, a baseball source on the same hop) on a player the spec
+ * "npb"`, the npb.jp nightly's, a baseball source on the same hop; NEO-1033: with
+ * `syncSource: "cfl"`, the cfl.ca nightly's) on a player the spec
  * made through the UI, the football twin of `seedMlbSuggestion`
  * (`support/mlb-suggestions.ts`), so Player Management has an nflverse
  * question to review without fetching nflverse.
@@ -90,6 +91,23 @@ export function syntheticNpbTeamCode(token: string): string {
 }
 
 /**
+ * NEO-1033: a synthetic cfl.ca player id, "99" and six digits (the only range
+ * the seeds accept), for `token`: mint it from `env.ATTEMPT_TOKEN` plus a suffix
+ * per id.
+ */
+export function syntheticCflPlayerId(token: string): string {
+  return `99${String(fnv1a(token) % 1_000_000).padStart(6, "0")}`;
+}
+
+/**
+ * NEO-1033: a synthetic cfl.ca team id, "99" and four digits (the only range the
+ * seeds accept), for `token`: mint it from `env.ATTEMPT_TOKEN` plus a suffix per id.
+ */
+export function syntheticCflTeamId(token: string): string {
+  return `99${String(fnv1a(token) % 10_000).padStart(4, "0")}`;
+}
+
+/**
  * NEO-834: a synthetic ESPN basketball id (an NBA or WNBA athlete, coach or
  * team), decimal text of 9000000 or more (the only range the seeds accept), for
  * `token`: mint it from `env.ATTEMPT_TOKEN`, which carries the worker, the
@@ -145,8 +163,13 @@ export type FootballSuggestionSeed = {
   source?: "manager";
   /** A coach question: the first and last week he led the team (nflverse only; a CFBD row has none). */
   weeks?: { first: number; last: number };
-  /** NEO-772: the college nightly's row instead of nflverse's (absent = nflverse); NEO-827: "npb", the npb.jp nightly's. */
-  syncSource?: "cfbd" | "npb";
+  /**
+   * NEO-772: the college nightly's row instead of nflverse's (absent = nflverse); NEO-827: "npb",
+   * the npb.jp nightly's; NEO-1033: "cfl", the cfl.ca nightly's.
+   */
+  syncSource?: "cfbd" | "npb" | "cfl";
+  /** `syncSource: "cfl"`, `playerIdentity`: "99" and six digits (`syntheticCflPlayerId`); no weeks, no coach. */
+  cflPlayerId?: string;
   /** `syncSource: "npb"`, `playerIdentity`: eight digits starting "99" (`syntheticNpbPlayerId`); no weeks, no coach. */
   npbPlayerId?: string;
   /** `syncSource: "cfbd"`, `playerIdentity`, a roster person: decimal text, 9000000 or more (`syntheticCfbdId`). */
@@ -362,6 +385,8 @@ export type FootballLinksSeed = {
     cfbdCoachId?: string;
     /** NEO-827: npb.jp player id, eight digits starting "99" (`syntheticNpbPlayerId`). */
     npbPlayerId?: string;
+    /** NEO-1033: cfl.ca player id, "99" and six digits (`syntheticCflPlayerId`). */
+    cflPlayerId?: string;
     /** NEO-834: ESPN basketball ids, per league (`syntheticEspnBasketballId`). */
     espnNbaAthleteId?: string;
     espnWnbaAthleteId?: string;
@@ -382,7 +407,8 @@ export type FootballLinksSeed = {
   /**
    * A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD
    * team id of 9000000 or more and/or (NEO-827) an npb.jp team code, seven digits starting "99"
-   * (`syntheticNpbTeamCode`) and/or (NEO-834) an ESPN team id per league
+   * (`syntheticNpbTeamCode`) and/or (NEO-1033) a cfl.ca team id, "99" and four digits
+   * (`syntheticCflTeamId`) and/or (NEO-834) an ESPN team id per league
    * (`syntheticEspnBasketballId`).
    */
   team?: {
@@ -390,6 +416,7 @@ export type FootballLinksSeed = {
     nflverseTeam?: string;
     cfbdTeamId?: number;
     npbTeamCode?: string;
+    cflTeamId?: string;
     espnNbaTeamId?: string;
     espnWnbaTeamId?: string;
     /** NEO-835: one id for the school's men's and women's teams both. */

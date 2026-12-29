@@ -19,6 +19,7 @@ export const SOURCE_WORDS = {
   espnCollegeBasketball: { name: "ESPN", sport: "basketball" },
   nhl: { name: "NHL", sport: "hockey" },
   espnSoccer: { name: "ESPN", sport: "soccer" },
+  cfl: { name: "CFL", sport: "football" },
 } as const satisfies Record<string, SourceWords>;
 
 /** A source's display words; a key with none reads as itself. */
