@@ -106,6 +106,7 @@ describe("POST /__fake/sheet-prices", () => {
       body: { sellerId, listings: [{ cardId: "c1", condition: "near_mint", availableQuantity: 1, price: 2 }] },
     });
     assert.equal(put.status, 200);
+    assert.deepEqual(put.body.listings.map(market), [{}]);
     const [listed] = await sheet("near_mint");
     assert.equal(listed.price, "2.00");
     assert.deepEqual(market(listed), { leastPriceForType: 0.25 });
@@ -158,32 +159,41 @@ describe("POST /__fake/sheet-prices", () => {
   it("refuses a bad body with nothing applied", async () => {
     await set([{ cardId: "c1", lastSoldPrice: 1 }]);
     const good = { cardId: "c2", lastSoldPrice: 2 };
-    for (const prices of [
-      undefined,
-      {},
-      [good, null],
-      [good, { lastSoldPrice: 1 }],
-      [good, { cardId: "a|b", lastSoldPrice: 1 }],
-      [good, { cardId: "c3" }],
-      [good, { cardId: "c3", condition: "", lastSoldPrice: 1 }],
-      [good, { cardId: "c3", condition: "all", lastSoldPrice: 1 }],
-      [good, { cardId: "c3", condition: 1, lastSoldPrice: 1 }],
-      [good, { cardId: "c3", condition: "x".repeat(33), lastSoldPrice: 1 }],
-      [good, { cardId: "c3", lastSoldPrice: "1.00" }],
-      [good, { cardId: "c3", lastSoldPrice: -0.01 }],
-      [good, { cardId: "c3", leastPriceForType: MAX_SHEET_PRICE + 1 }],
-      [good, { cardId: "c3", lastSoldPrice: 1, leastPriceForType: null }],
-      [good, { cardId: "c2", lastSoldPrice: 3 }],
-      Array.from({ length: MAX_SHEET_PRICES + 1 }, (_, i) => ({ cardId: `n${i}`, lastSoldPrice: 1 })),
+    for (const [prices, error] of [
+      [undefined, "prices must be an array"],
+      [{}, "prices must be an array"],
+      [[good, null], "prices[1]: not an object"],
+      [[good, { lastSoldPrice: 1 }], "prices[1]: cardId"],
+      [[good, { cardId: "a|b", lastSoldPrice: 1 }], "prices[1]: cardId"],
+      [[good, { cardId: "c3" }], "prices[1]: needs lastSoldPrice or leastPriceForType"],
+      [[good, { cardId: "c3", condition: "", lastSoldPrice: 1 }], "prices[1]: condition"],
+      [[good, { cardId: "c3", condition: "all", lastSoldPrice: 1 }], "prices[1]: condition"],
+      [[good, { cardId: "c3", condition: 1, lastSoldPrice: 1 }], "prices[1]: condition"],
+      [[good, { cardId: "c3", condition: "x".repeat(33), lastSoldPrice: 1 }], "prices[1]: condition"],
+      [[good, { cardId: "c3", lastSoldPrice: "1.00" }], "prices[1]: lastSoldPrice"],
+      [[good, { cardId: "c3", lastSoldPrice: -0.01 }], "prices[1]: lastSoldPrice"],
+      [[good, { cardId: "c3", leastPriceForType: MAX_SHEET_PRICE + 1 }], "prices[1]: leastPriceForType"],
+      [[good, { cardId: "c3", lastSoldPrice: 1, leastPriceForType: null }], "prices[1]: leastPriceForType"],
+      [[good, { cardId: "c2", lastSoldPrice: 3 }], "prices[1]: repeats a cardId and condition"],
+      [Array.from({ length: MAX_SHEET_PRICES + 1 }, (_, i) => ({ cardId: `n${i}`, lastSoldPrice: 1 })), `at most ${MAX_SHEET_PRICES} prices`],
     ]) {
       const r = await set(prices);
-      assert.equal(r.status, 400, JSON.stringify(prices)?.slice(0, 200));
+      assert.equal(r.status, 400, error);
+      assert.deepEqual(r.body, { error }, JSON.stringify(prices)?.slice(0, 200));
     }
     assert.equal((await set([good], "Bad NS")).status, 400);
     assert.deepEqual(await marketOf("near_mint"), [{ lastSoldPrice: 1 }, {}, {}]);
   });
 
-  it("takes a full sheet page of entries in one call", async () => {
+  it("takes a 64-character cardId with a 32-character condition, and refuses a 65-character cardId", async () => {
+    const condition = "x".repeat(32);
+    assert.deepEqual((await set([{ cardId: "a".repeat(64), condition, lastSoldPrice: 1 }])).body, { ok: true, prices: 1 });
+    const r = await set([{ cardId: "a".repeat(65), condition, lastSoldPrice: 1 }]);
+    assert.equal(r.status, 400);
+    assert.deepEqual(r.body, { error: "prices[0]: cardId" });
+  });
+
+  it("takes the most entries one call allows", async () => {
     const prices = Array.from({ length: MAX_SHEET_PRICES }, (_, i) => ({ cardId: `${"a".repeat(24)}${i}`, condition: "near_mint", lastSoldPrice: 1234.56, leastPriceForType: 1234.56 }));
     assert.deepEqual((await set(prices)).body, { ok: true, prices: MAX_SHEET_PRICES });
   });

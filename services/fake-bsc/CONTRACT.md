@@ -172,7 +172,7 @@ rows. Run-scoped (rules 1 and 2), like `/__fake/faults`.
 // POST /__fake/sheet-prices {ns, prices}
 {
   ns: string;
-  prices: Array<{            // 0-5000 entries
+  prices: Array<{            // 0-500 entries
     cardId: string;          // BSC's card id (the sheet row's `cardId`)
     condition?: string;      // 1-32 characters, not "all"; absent = every condition
     lastSoldPrice?: number;      // dollars, 0 to 100000, rounded to cents

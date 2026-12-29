@@ -12,10 +12,12 @@
  *
  * Recorded endpoints compare only allowlisted paths (the fake holds nothing
  * else), against the recording for the pinned request when one is given.
- * Synthesised endpoints compare only the paths NeonBinder's parsers read. A
- * path missing from the probe is drift only when its parent is present (a
- * facet absent from one answer is not drift; a facet item that lost its
- * `slug` is), and never for an array's items (an empty list says nothing).
+ * Synthesised endpoints compare only the paths NeonBinder's parsers read,
+ * plus the seller sheet's two market prices (`lastSoldPrice`,
+ * `leastPriceForType`, NEO-1098). A path missing from the probe is drift only
+ * when its parent is present (a facet absent from one answer is not drift; a
+ * facet item that lost its `slug` is), and never for an array's items (an
+ * empty list says nothing).
  */
 import type { Catalogue } from "./catalogue";
 import { canonicalRequest, normalisePath, requestKey, type QueryPairs } from "./requestKey";

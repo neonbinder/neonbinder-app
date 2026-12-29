@@ -182,8 +182,8 @@ export function sheetAnswer(rows: Record<string, unknown>[]): { results: Record<
 
 // ── POST /__fake/sheet-prices ──────────────────────────────────────────────
 
-/** One sheet page is 5,000 rows, so one call can price every row of a read. */
-export const MAX_SHEET_PRICES = 5000;
+/** The most entries one call takes: a test prices the cards it looks at, not a whole sheet. */
+export const MAX_SHEET_PRICES = 500;
 /** The orders control's price ceiling, in dollars. */
 export const MAX_SHEET_PRICE = 100_000;
 
