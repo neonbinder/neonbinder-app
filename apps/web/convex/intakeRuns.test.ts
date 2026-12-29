@@ -5007,6 +5007,71 @@ describe("NEO-1102 — the stickers a run has printed", () => {
     expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
   });
 
+  const move = (w: W, copyId: Id<"collectionCopies">, toHomeId: Id<"collectionContainers">) =>
+    w.me.mutation(api.collection.moveCopy, { copyId, toHomeId });
+
+  test("a line moved to a binder after saving is not new, and is again once it is back in a box", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 2, PRICED);
+    const box = (await w.t.run((ctx) => ctx.db.get(runId)))!.homeId;
+    const inBinder = await move(w, copyId, binder);
+    // The same line, now in the binder.
+    expect(inBinder.copyId).toBe(copyId);
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+    await w.me.mutation(api.collection.moveCopy, { copyId, toHomeId: box, minPriceCents: 500 });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 2, saved: 2 }]);
+  });
+
+  test("a Fits copy moved into a box is new", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, { homeId: binder, ...PRICED });
+    const otherBox = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Table", lastUpdated: 0 }),
+    );
+    expect((await left(w, runId)).lines).toEqual([]);
+    await w.me.mutation(api.collection.moveCopy, { copyId, toHomeId: otherBox, minPriceCents: 500 });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+  });
+
+  test("a split save's two lines are each judged by where they are now", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3, { homeId: binder, ...PRICED });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    await price(w, restId, 500);
+    const box = (await w.t.run((ctx) => ctx.db.get(runId)))!.homeId;
+    // They swap places: the Fits copy into the box, the box line into the binder.
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(copyId, { homeId: box, minPriceCents: 500 });
+      await ctx.db.patch(restId, { homeId: binder });
+    });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+  });
+
+  test("a line that is gone is not new", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.me.mutation(api.collection.removeCopy, { copyId });
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+  });
+
+  test("a slab with no cert in a box is still listed, and not from a binder", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.t.run((ctx) => ctx.db.patch(copyId, { grading: { grader: "PSA", grade: "10" } }));
+    expect((await left(w, runId)).lines.map((l) => l.copyId)).toEqual([copyId]);
+    await w.t.run((ctx) => ctx.db.patch(copyId, { homeId: binder }));
+    expect((await left(w, runId)).lines).toEqual([]);
+  });
+
   test("a binder run, another collector and nobody get nothing", async () => {
     const { w, runId, p } = await run(1);
     vi.useFakeTimers({ toFake: ["setTimeout"] });

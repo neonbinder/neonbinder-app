@@ -3163,7 +3163,8 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     await answer([]);
     expect(newButton()).toBeNull();
     expect(allButton()).toBeNull();
-    const counts = screen.getByText("Needs you", { selector: "dt" }).closest("dl")!;
+    const counts = screen.getByRole("group", { name: "Run counts" });
+    expect(within(counts).getByText("Needs you", { selector: "dt" })).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(counts));
   });
 
@@ -3215,6 +3216,46 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     expect(document.activeElement).toBe(newButton());
     await answer([saved(1, { savedPrintedQuantity: 1 }), saved(2, { savedPrintedQuantity: 1 })]);
     await waitFor(() => expect(document.activeElement).toBe(allButton()));
+  });
+
+  // The frames a browser can give after Print: before React has committed the close, or right after it.
+  it.each(["before the closing commit", "right after the closing commit"])("hands focus on only once the page behind the dialog is live again, on a frame %s", async (when) => {
+    show([saved(1, { savedPrintedQuantity: 1 }), saved(2)], { open: false });
+    await screen.findByRole("button", { name: ALL });
+    // The button goes in the same commit as the dialog, as the optimistic count makes it.
+    record().mockImplementation(async () => {
+      mocks.data.toPrint = { anyPrinted: true, lines: [] };
+      return null;
+    });
+    const dialog = await openDialog(NEW, "1 sticker to print");
+    const target = allButton()!;
+    expect(target.closest("[inert]")).not.toBeNull();
+    // happy-dom lets an inert element take focus, a browser doesn't: check the page at the moment of the call.
+    const inertAtFocus: boolean[] = [];
+    const focus = target.focus.bind(target);
+    target.focus = (options) => {
+      inertAtFocus.push(target.closest("[inert]") !== null);
+      focus(options);
+    };
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+      const go = () => run(performance.now());
+      if (when === "before the closing commit" || !dialog.isConnected) queueMicrotask(go);
+      else {
+        new MutationObserver((_, observer) => {
+          if (dialog.isConnected) return;
+          observer.disconnect();
+          go();
+        }).observe(document.body, { childList: true, subtree: true });
+      }
+      return 0;
+    });
+    try {
+      await press(dialog, "Print");
+      await waitFor(() => expect(document.activeElement).toBe(target));
+      expect(inertAtFocus).toEqual([false]);
+    } finally {
+      frames.mockRestore();
+    }
   });
 
   it("keeps the open dialog when the run ends under it with nothing yet printed", async () => {

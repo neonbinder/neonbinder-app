@@ -2360,12 +2360,18 @@ function RunWorkspace({
   // When it goes and focus goes with it, land on the run's other sticker button,
   // else on the header's counts, which are always there.
   const runStickers = useRef<HTMLSpanElement>(null);
-  const headerCounts = useRef<HTMLDListElement>(null);
+  const headerCounts = useRef<HTMLDivElement>(null);
   const landOnRunStickers = useCallback(() => {
     requestAnimationFrame(() => {
       if (focusFell()) (runStickers.current?.querySelector("button") ?? headerCounts.current)?.focus();
     });
   }, []);
+  // A closed dialog hands focus on from an effect, not from the close itself: React runs every effect cleanup of
+  // that commit first, the dialog's release of the page from `inert` among them, so the button can take focus.
+  const [stickersClosed, setStickersClosed] = useState(0);
+  useEffect(() => {
+    if (stickersClosed > 0) landOnRunStickers();
+  }, [stickersClosed, landOnRunStickers]);
   const watchNewStickers = useCallback(
     (el: HTMLSpanElement | null) => {
       if (!el) return;
@@ -3025,21 +3031,24 @@ function RunWorkspace({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <dl ref={headerCounts} tabIndex={-1} className={`m-0 flex flex-wrap gap-x-5 gap-y-1 rounded-sm ${RING}`}>
-          {(
-            [
-              ["Reading", lanes.reading.length, "text-neon-blue-text"],
-              ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
-              ["Needs you", review.length, "text-notice-warn-ink"],
-              ["Saved", lanes.saved.length, "text-neon-green-text"],
-            ] as const
-          ).map(([label, n, tone]) => (
-            <div key={label} className="flex items-baseline gap-1.5">
-              <dt className="text-xs text-ink-3">{label}</dt>
-              <dd className={`m-0 text-lg font-bold tabular-nums ${tone}`}>{n}</dd>
-            </div>
-          ))}
-        </dl>
+        {/* NEO-1102 — where focus lands when a sticker button goes; the group gives that stop a name. */}
+        <div ref={headerCounts} tabIndex={-1} role="group" aria-label="Run counts" className={`rounded-sm ${RING}`}>
+          <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
+            {(
+              [
+                ["Reading", lanes.reading.length, "text-neon-blue-text"],
+                ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
+                ["Needs you", review.length, "text-notice-warn-ink"],
+                ["Saved", lanes.saved.length, "text-neon-green-text"],
+              ] as const
+            ).map(([label, n, tone]) => (
+              <div key={label} className="flex items-baseline gap-1.5">
+                <dt className="text-xs text-ink-3">{label}</dt>
+                <dd className={`m-0 text-lg font-bold tabular-nums ${tone}`}>{n}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
         <p aria-hidden="true" className="m-0 text-sm text-ink-2">
           {summary}
         </p>
@@ -3090,7 +3099,7 @@ function RunWorkspace({
                 onPrinted={(printed) => void recordStickers(printed)}
                 onOpenChange={(isOpen) => {
                   setNewStickersOpen(isOpen);
-                  if (!isOpen) landOnRunStickers();
+                  if (!isOpen) setStickersClosed((n) => n + 1);
                 }}
               />
             </span>

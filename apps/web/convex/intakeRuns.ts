@@ -129,7 +129,7 @@ import {
   normalizeIntakeCardNumber,
   type IntakeCandidate,
 } from "./lib/intakeMatch";
-import { isCopyUnderStickerMinimum, StickerMemo, stickerMinimumCents } from "./lib/saleStickerResolve";
+import { canCopyBeNewSticker, StickerMemo, stickerMinimumCents } from "./lib/saleStickerResolve";
 import {
   deleteIntakeCheck,
   forgetWideCheckNotes,
@@ -2071,12 +2071,14 @@ export const saveIntakeMatch = mutation({
 
 /**
  * NEO-1102 — a box run's saved lines that still have price stickers to print:
- * the copies the run put on each line less those printed. Two never count: the
- * binder line of a "Fits" save (`savedHomeId`; a split save's other line still
- * does), and a copy `saleStickers.mint` would hold back as under the seller's
- * minimum price, judged live. Every other reason a sticker can't print leaves
- * the line here, so the print says it. `anyPrinted`: a sticker of this run has
- * printed. Only unprinted lines are read; a binder run has none to read.
+ * the copies the run put on each line less those printed. Three never count,
+ * each judged live by where the line is now (`canCopyBeNewSticker`): one that
+ * no longer exists, one not in one of the owner's boxes (the binder line of a
+ * "Fits" save until it is moved into a box, or a line moved to a binder since),
+ * and one `saleStickers.mint` would hold back as under the seller's minimum
+ * price. Every other reason a sticker can't print leaves the line here, so the
+ * print says it. `anyPrinted`: a sticker of this run has printed. Only
+ * unprinted lines are read; a binder run has none to read.
  */
 export async function stickersStillToPrint(
   ctx: QueryCtx,
@@ -2092,15 +2094,12 @@ export async function stickersStillToPrint(
   const add = async (copyId: Id<"collectionCopies">, saved: number, printed: number) => {
     const unprinted = saved - printed;
     if (unprinted <= 0) return;
-    if (await isCopyUnderStickerMinimum(ctx, run.userId, copyId, minimumCents, memo)) return;
+    if (!(await canCopyBeNewSticker(ctx, run.userId, copyId, minimumCents, memo))) return;
     lines.push({ copyId, unprinted, saved });
   };
   for (const row of rows) {
     if ((row.savedPrintedQuantity ?? 0) > 0 || (row.savedRestPrintedQuantity ?? 0) > 0) anyPrinted = true;
-    // `savedHomeId` is set only for a "Fits" save, which goes to a binder.
-    if (row.savedCopyId && row.savedHomeId === undefined) {
-      await add(row.savedCopyId, row.savedQuantity ?? 1, row.savedPrintedQuantity ?? 0);
-    }
+    if (row.savedCopyId) await add(row.savedCopyId, row.savedQuantity ?? 1, row.savedPrintedQuantity ?? 0);
     if (row.savedRestCopyId) await add(row.savedRestCopyId, row.savedRestQuantity ?? 1, row.savedRestPrintedQuantity ?? 0);
   }
   return { anyPrinted, lines };

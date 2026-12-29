@@ -54,12 +54,16 @@ export async function stickerByToken(ctx: Db, token: string): Promise<Doc<"saleS
 }
 
 /**
- * One `stack` call's shared reads, per (owner, card): the card, the owner's
- * lines of it, each home read once, each variant's common price, each line's
- * front photo. Several stickers of one card (a dealer's many slabs) read
- * them once instead of once a sticker. It lives for one read transaction and
- * only ever holds what the same reads would have returned, so an answer is
- * the same with or without it.
+ * One function call's shared reads. Per (owner, card): the card, the owner's
+ * lines of it, each line's front photo. Across the whole memo: each of an
+ * owner's homes and each variant's common price of theirs, read once. Several
+ * stickers of one card (a dealer's many slabs) read them once instead of once
+ * a sticker.
+ *
+ * It never refreshes. It holds what the same reads would have returned, so an
+ * answer is the same with or without it, only while nothing it read has
+ * changed. It is used in a mutation too (`saleStickers.mint`): make a new one
+ * after writing copies, boxes or common prices, never reuse one.
  */
 export class StickerMemo {
   private readonly works = new Map<string, CardWork>();
@@ -289,11 +293,14 @@ export async function stickerKeyOfCopy(
 }
 
 /**
- * NEO-1102 — whether `saleStickers.mint` would hold this copy back as under the
- * seller's minimum, live. False for every other answer (gone, no price, no
- * cert, not in a box), which a print says for itself.
+ * NEO-1102 — whether a copy can still be a new sticker to print, live. False
+ * when it no longer exists (or is not the owner's), when `stickerKeyOfCopy`
+ * says it is not in one of their boxes, and when `saleStickers.mint` would hold
+ * it back as under their minimum price. True for everything else, the other
+ * refusals included (no price, no cert, own card, a long caption), which the
+ * print says for itself.
  */
-export async function isCopyUnderStickerMinimum(
+export async function canCopyBeNewSticker(
   ctx: Db,
   ownerId: string,
   copyId: Id<"collectionCopies">,
@@ -303,11 +310,11 @@ export async function isCopyUnderStickerMinimum(
   const copy = await ctx.db.get(copyId);
   if (copy === null || copy.ownerId !== ownerId) return false;
   const key = await stickerKeyOfCopy(ctx, ownerId, copy, memo);
-  if (typeof key === "string") return false;
+  if (typeof key === "string") return key !== "not_in_box";
   // The group's floor is the highest of its lines', this one among them: at the
   // minimum here settles it without reading the card's other lines.
   const own = await lineFloorCents(ctx, ownerId, copy, memo);
-  if (own !== null && !isUnderStickerMinimum(own, minimumCents)) return false;
+  if (own !== null && !isUnderStickerMinimum(own, minimumCents)) return true;
   const group = await stickerGroupFloor(ctx, key, memo);
-  return group !== null && isUnderStickerMinimum(group.floorCents, minimumCents);
+  return group === null || !isUnderStickerMinimum(group.floorCents, minimumCents);
 }
