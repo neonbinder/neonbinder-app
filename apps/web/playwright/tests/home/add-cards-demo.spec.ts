@@ -3,9 +3,15 @@
 // Convex, R7 read-only); saved cards go into the demo store. `?speed=6` runs
 // the pile six times faster so no wait leaves the 7 s budget. NEO-1073: the
 // one card the pile scans twice is one tile, its count raised for each scan.
+// NEO-1098: a waiting tile shows the prices seen for its card, which fill in
+// nothing, and links to its eBay sold listings (the link is read, never followed).
 import type { Locator } from "@playwright/test";
 import { collectorCascade, nameOf } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
+import { NOT_EVERY_MARKETPLACE } from "../../support/price-guide";
+
+/** NEO-1098: what every raw demo card's recent sales say, on its waiting tile. */
+const DEMO_PRICES_SEEN = "Last sold we've seen $0.46 · Lowest listed we've seen $0.25";
 
 /** Wider than tall: the tile's front box after an odd number of quarter turns (the demo draws the edit as its preview). */
 async function landscape(box: Locator): Promise<boolean> {
@@ -35,6 +41,19 @@ test(
     await expect(pairing).toBeVisible();
     await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
+    // --- NEO-1098: the prices seen for the first card, to read; a binder card has no price to fill ---
+    const firstTile = review.getByRole("listitem").first();
+    await expect(firstTile.getByText("#1 Ohtani", { exact: true })).toBeVisible();
+    await expect(firstTile.getByText(DEMO_PRICES_SEEN, { exact: true })).toBeVisible();
+    await expect(firstTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
+    await expect(firstTile.getByRole("textbox", { name: /price/i })).toHaveCount(0);
+    const sold = firstTile.getByRole("link", { name: "eBay sold listings for #1 Ohtani, opens in a new tab", exact: true });
+    await expect(sold).toHaveText("eBay sold");
+    await expect(sold).toHaveAttribute(
+      "href",
+      "https://www.ebay.com/sch/i.html?_nkw=2024+Topps+Chrome+Ohtani+%231&LH_Sold=1&LH_Complete=1",
+    );
+    await expect(sold).toHaveAttribute("target", "_blank");
     await expectAccessible(page, { label: "Add cards, collection" });
 
     // --- NEO-481: a card's front opens the photo viewer; a turn saves as the tile's preview ---
@@ -296,6 +315,10 @@ test(
     await expect(card.getByRole("textbox", { name: /^(Qty|Had \d+ →)$/ })).toBeFocused();
     await page.keyboard.press("p");
     await expect(price).toBeFocused();
+    // The prices seen for the card fill in nothing: an emptied price stays empty beside them (NEO-1098).
+    await page.keyboard.press("Backspace");
+    await expect(card.getByText(DEMO_PRICES_SEEN, { exact: true })).toBeVisible();
+    await expect(price).toHaveValue("");
     await page.keyboard.type("2.50");
     await expect(price).toHaveValue("2.50");
     await page.keyboard.press("y");
