@@ -154,7 +154,7 @@ import {
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import PricesNeeded from "./PricesNeeded";
-import SalesSeen, { EbaySoldLink } from "../inventory/SalesSeen";
+import SalesSeen, { EbaySoldLink, salesSeenLine } from "../inventory/SalesSeen";
 import { goToPricesNeeded } from "./goToPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
@@ -4507,6 +4507,7 @@ function ReviewTile({
   const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
   const titleId = useId();
+  const salesId = useId();
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(bandRow, selected)}`}>
       <div className="flex flex-wrap gap-2">
@@ -4563,7 +4564,7 @@ function ReviewTile({
                 failedMessage={`Copy failed — select and copy: ${row.compsLine}`}
               />
             )}
-            {row.card && row.soldSearchUrl && <EbaySoldLink href={row.soldSearchUrl} card={label} className="-my-0.5" />}
+            {row.card && row.soldSearchUrl && <EbaySoldLink href={row.soldSearchUrl} card={label} className="sm:-my-0.5" />}
           </div>
           <TwinLine which={which} />
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
@@ -4643,6 +4644,7 @@ function ReviewTile({
             cents={price.shown(row)}
             disabled={!row.cardId}
             shortcuts={{ runCents: price.run(row) }}
+            describedBy={salesSeenLine(salesSeen) === null ? undefined : salesId}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onSaved();
@@ -4651,7 +4653,7 @@ function ReviewTile({
         </div>
       )}
       {/* NEO-1098: by the price, and under Save so the top card's Save stays put when it lands. */}
-      <SalesSeen prices={salesSeen} className="mt-2" />
+      <SalesSeen prices={salesSeen} valuesId={salesId} className="mt-2" />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <SerialField
           row={row}

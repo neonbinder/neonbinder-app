@@ -506,6 +506,7 @@ export function PriceInput({
   cents,
   disabled = false,
   shortcuts,
+  describedBy,
   onCommit,
   onEnter,
 }: {
@@ -518,6 +519,8 @@ export function PriceInput({
   disabled?: boolean;
   /** NEO-760: offer quick prices; `runCents` is the run's price (null: none yet). */
   shortcuts?: { runCents: number | null };
+  /** NEO-1098: the id of more to read with the price (recent sales beside it). */
+  describedBy?: string;
   /** Focus left with a change: keep it, don't save. Only ever handed a price (or a blank). */
   onCommit: (text: string) => void;
   /** Enter: keep it and save the card. Only ever handed a price (or a blank). */
@@ -596,7 +599,7 @@ export function PriceInput({
             className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${
               problem ? "border-notice-danger-ink" : "border-field-rule"
             } ${RING}`}
-            aria-describedby={[problem ? errorId : null, `${id}-hint`].filter(Boolean).join(" ")}
+            aria-describedby={[problem ? errorId : null, `${id}-hint`, describedBy].filter(Boolean).join(" ")}
             aria-keyshortcuts="p"
           />
           <span id={`${id}-hint`} className="sr-only">

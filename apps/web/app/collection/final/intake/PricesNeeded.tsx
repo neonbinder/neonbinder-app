@@ -382,31 +382,32 @@ function PriceRow({
               aria-describedby={own !== null ? errorId : failed ? sharedErrorId : undefined}
             />
           </div>
-          <CommonPriceChoices title={name} price={null} onPick={onPick} disabled={busy} suggestedCents={suggestedCents} />
-          <NeonButton
-            type="button"
-            variant="primary"
-            aria-label={`Save price for ${name}`}
-            aria-disabled={busy || undefined}
-            onClick={onSave}
-            className={`${FOCUS} max-sm:min-h-11`}
-          >
-            Save price
-          </NeonButton>
-          {offerAll && (
+          <CommonPriceChoices title={name} price={null} onPick={onPick} disabled={busy} suggestedCents={suggestedCents}>
             <NeonButton
               type="button"
-              variant="secondary"
-              outline
-              aria-label={`Use this price for all of these, from ${name}`}
+              variant="primary"
+              aria-label={`Save price for ${name}`}
               aria-disabled={busy || undefined}
-              onClick={onSaveAll}
-              // Radix holds a button at one height and one line: this one is long enough to need two at 320px.
-              className={`${FOCUS} h-auto min-h-8 max-w-full whitespace-normal py-1 text-center max-sm:min-h-11`}
+              onClick={onSave}
+              className={`${FOCUS} max-sm:min-h-11`}
             >
-              Use this price for all of these
+              Save price
             </NeonButton>
-          )}
+            {offerAll && (
+              <NeonButton
+                type="button"
+                variant="secondary"
+                outline
+                aria-label={`Use this price for all of these, from ${name}`}
+                aria-disabled={busy || undefined}
+                onClick={onSaveAll}
+                // Radix holds a button at one height and one line: this one is long enough to need two at 320px.
+                className={`${FOCUS} h-auto min-h-8 max-w-full whitespace-normal py-1 text-center max-sm:min-h-11`}
+              >
+                Use this price for all of these
+              </NeonButton>
+            )}
+          </CommonPriceChoices>
         </div>
       )}
       {own !== null && (

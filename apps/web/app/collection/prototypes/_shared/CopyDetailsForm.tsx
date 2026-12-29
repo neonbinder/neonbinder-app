@@ -5,6 +5,7 @@ import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import type { Card as ModelCard } from "../../final/data/types";
 import { cardLabel as modelLabel } from "../../final/data/labels";
+import SalesSeen, { useSalesSeen } from "../../final/inventory/SalesSeen";
 import {
   cardLabel,
   type Binder,
@@ -77,10 +78,11 @@ export interface CopyDetailsFormProps {
   /**
    * NEO-378: show the Price field (a copy for sale; stored as its floor, `minPrice`). `commonPrice` is
    * the variant's common price in dollars, what a blank field means (`null`:
-   * none set; `undefined`: still loading). NEO-1098: `guide` is shown under
-   * the field, to read; it fills nothing.
+   * none set; `undefined`: still loading). NEO-1098: `salesCardId` is the card
+   * whose recent sales show under the field, to read; they fill nothing. Absent
+   * for the collector's own card.
    */
-  minPrice?: { commonPrice: number | null | undefined; guide?: ReactNode };
+  minPrice?: { commonPrice: number | null | undefined; salesCardId?: string };
   /**
    * NEO-380: a raw copy always has a condition. When given, a raw value with
    * none shows and saves this one (the collector's default), and "Not set"
@@ -169,6 +171,7 @@ export default function CopyDetailsForm({
   const run = card.printRun === null ? null : card.printRun === 1 ? "1/1" : `/${card.printRun}`;
   const label = "setId" in card ? cardLabel(card) : modelLabel(card);
   const graded = value.graded !== undefined;
+  const sales = useSalesSeen(minPrice?.salesCardId, condition, graded);
   const manualBinders = hideBinders ? [] : binders.filter((b) => b.kind === "manual");
   const showHomes = !!homes && homes.length > 0 && !!onHomeChange;
   const pickedHome = showHomes ? homes.find((h) => h.id === homeId) : undefined;
@@ -360,7 +363,7 @@ export default function CopyDetailsForm({
               placeholder={typeof minPrice.commonPrice === "number" ? minPrice.commonPrice.toFixed(2) : "0.00"}
               value={value.minPrice ?? ""}
               onChange={(e) => set({ minPrice: parseMoney(e.target.value) })}
-              aria-describedby={minPriceHelpId}
+              aria-describedby={[minPriceHelpId, sales.valuesId].filter(Boolean).join(" ")}
             />
             <p id={minPriceHelpId} className="mt-1 text-xs text-ink-3">
               {typeof minPrice.commonPrice === "number"
@@ -369,7 +372,7 @@ export default function CopyDetailsForm({
                   ? "No common price set for this variant yet."
                   : "Blank sells at your common price."}
             </p>
-            {minPrice.guide}
+            <SalesSeen prices={sales.prices} valuesId={sales.valuesId} className="mt-1" />
           </div>
         )}
 

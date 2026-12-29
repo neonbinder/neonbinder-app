@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
@@ -41,11 +41,15 @@ function suggestedLabel(cents: number): string {
  * choices. `price` is the one now set (its button reads pressed); `disabled`
  * holds them while a pick is saving.
  *
- * NEO-1098 — with a suggested price for the checklist, a fourth button sets it
- * and a line says where it came from. One that is a quick price already adds
- * only the line, and one that is the price set adds neither. It is offered,
- * never set or typed in for the collector. The line takes a row of its own in
- * the caller's wrapping row, after everything else there.
+ * NEO-1098 — with a suggested price for the checklist, a button sets it and a
+ * line beside it says where it came from. One that is a quick price already
+ * adds only the line, and one that is the price set adds neither. It is
+ * offered, never set or typed in for the collector.
+ *
+ * The suggestion loads late, so the two take a whole row of their own after
+ * everything else in the caller's wrapping row: nothing already on screen moves
+ * sideways. The caller's own buttons go in `children`, which keeps them ahead
+ * of that row on screen and in the Tab order.
  */
 export function CommonPriceChoices({
   title,
@@ -54,6 +58,8 @@ export function CommonPriceChoices({
   disabled = false,
   describedBy,
   suggestedCents,
+  children,
+  choicesRowClassName,
 }: {
   /** What the price is for; names each button ("Set the common price for <title> to 18¢"). */
   title: string;
@@ -64,6 +70,10 @@ export function CommonPriceChoices({
   describedBy?: string;
   /** The checklist's suggested common price (`useSuggestedPrices`); `undefined`: none. */
   suggestedCents: number | undefined;
+  /** What follows the quick prices in the caller's row (Other, or Save and Cancel). */
+  children?: ReactNode;
+  /** Holds the quick prices and `children` together in a row of their own, with the suggestion still outside it. */
+  choicesRowClassName?: string;
 }) {
   // Inside a held note the note's own words are the reason, with no caller to pass them.
   const noteId = useGateNoteId();
@@ -74,7 +84,7 @@ export function CommonPriceChoices({
       ? suggestedCents
       : undefined;
   const quick = QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggested);
-  return (
+  const choices = (
     <>
       <div
         role="group"
@@ -104,27 +114,36 @@ export function CommonPriceChoices({
             </NeonButton>
           );
         })}
-        {suggested !== undefined && !quick && (
-          <NeonButton
-            type="button"
-            variant="secondary"
-            outline
-            aria-disabled={disabled || undefined}
-            aria-label={`Use ${suggestedLabel(suggested)} as the common price for ${title}`}
-            aria-describedby={suggestionId}
-            onClick={() => {
-              if (!disabled) onPick(suggested / 100);
-            }}
-            className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
-          >
-            Use {suggestedLabel(suggested)}
-          </NeonButton>
-        )}
       </div>
+      {children}
+    </>
+  );
+  return (
+    <>
+      {choicesRowClassName ? <div className={choicesRowClassName}>{choices}</div> : choices}
       {suggested !== undefined && (
-        <p id={suggestionId} className="order-last m-0 basis-full text-xs text-pretty text-ink-2">
-          {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this set`}
-        </p>
+        // `w-0 min-w-full`: the row is as wide as the caller's, and its long line never widens that.
+        <div className="flex w-0 min-w-full basis-full flex-wrap items-center gap-2">
+          {!quick && (
+            <NeonButton
+              type="button"
+              variant="secondary"
+              outline
+              aria-disabled={disabled || undefined}
+              aria-label={`Use ${suggestedLabel(suggested)} as the common price for ${title}`}
+              aria-describedby={suggestionId}
+              onClick={() => {
+                if (!disabled) onPick(suggested / 100);
+              }}
+              className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
+            >
+              Use {suggestedLabel(suggested)}
+            </NeonButton>
+          )}
+          <p id={suggestionId} className="m-0 min-w-0 flex-1 basis-24 text-xs text-pretty text-ink-2">
+            {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this set`}
+          </p>
+        </div>
       )}
     </>
   );
@@ -267,8 +286,9 @@ export default function CommonPrice({
         {typeof price === "number" ? "Change" : "Other"}
       </button>
     );
+    // `only:w-full`: alone in a note it takes the width, so the suggestion's row has it too.
     return (
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-2 only:w-full">
         {typeof price === "number" ? (
           <>
             <span>
@@ -280,17 +300,17 @@ export default function CommonPrice({
           <>
             {!inNote && <span>No common price yet</span>}
             {/* One row of its own below sm: the prices and Other stay together under the words. */}
-            <div className="flex flex-wrap items-center gap-1.5 max-sm:basis-full">
-              <CommonPriceChoices
-                title={title}
-                price={price}
-                onPick={commit}
-                disabled={saving}
-                describedBy={describedBy}
-                suggestedCents={suggestedCents}
-              />
+            <CommonPriceChoices
+              title={title}
+              price={price}
+              onPick={commit}
+              disabled={saving}
+              describedBy={describedBy}
+              suggestedCents={suggestedCents}
+              choicesRowClassName="flex flex-wrap items-center gap-1.5 max-sm:basis-full"
+            >
               {changeButton}
-            </div>
+            </CommonPriceChoices>
           </>
         )}
       </div>
@@ -299,7 +319,7 @@ export default function CommonPrice({
 
   return (
     <div
-      className="flex flex-wrap items-end gap-2"
+      className="flex flex-wrap items-end gap-2 only:w-full"
       onKeyDown={(e) => {
         // Escape cancels from anywhere in the edit (the field, a quick price, Save, Cancel), and only the edit.
         if (e.key !== "Escape") return;
@@ -335,34 +355,35 @@ export default function CommonPrice({
         disabled={saving}
         describedBy={describedBy}
         suggestedCents={suggestedCents}
-      />
-      <NeonButton
-        type="button"
-        variant="primary"
-        onClick={() => {
-          if (!saving) save();
-        }}
-        aria-disabled={saving || undefined}
-        className={`${FOCUS} max-sm:min-h-11`}
       >
-        Save price
-      </NeonButton>
-      <NeonButton type="button" variant="negative" outline onClick={close} className={`${FOCUS} max-sm:min-h-11`}>
-        Cancel
-      </NeonButton>
-      <p id={helpId} className={error || refusal !== null ? "sr-only" : "basis-full text-xs text-ink-3"}>
-        Cards in this checklist with no price of their own sell at this.
-      </p>
-      {refusal !== null && (
-        <p id={refusalId} role="alert" className="basis-full text-sm text-neon-yellow-text">
-          {refusal}
+        <NeonButton
+          type="button"
+          variant="primary"
+          onClick={() => {
+            if (!saving) save();
+          }}
+          aria-disabled={saving || undefined}
+          className={`${FOCUS} max-sm:min-h-11`}
+        >
+          Save price
+        </NeonButton>
+        <NeonButton type="button" variant="negative" outline onClick={close} className={`${FOCUS} max-sm:min-h-11`}>
+          Cancel
+        </NeonButton>
+        <p id={helpId} className={error || refusal !== null ? "sr-only" : "basis-full text-xs text-ink-3"}>
+          Cards in this checklist with no price of their own sell at this.
         </p>
-      )}
-      {error && (
-        <p id={errorId} role="alert" className="basis-full text-sm text-neon-yellow-text">
-          That isn&apos;t a price. Try 0.25 or 1.50.
-        </p>
-      )}
+        {refusal !== null && (
+          <p id={refusalId} role="alert" className="basis-full text-sm text-neon-yellow-text">
+            {refusal}
+          </p>
+        )}
+        {error && (
+          <p id={errorId} role="alert" className="basis-full text-sm text-neon-yellow-text">
+            That isn&apos;t a price. Try 0.25 or 1.50.
+          </p>
+        )}
+      </CommonPriceChoices>
     </div>
   );
 }

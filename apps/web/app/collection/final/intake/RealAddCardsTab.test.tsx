@@ -9756,6 +9756,23 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(soldLink()).toBeNull();
   });
 
+  it("NEO-1098: a box run's Price field is described by the values too, only while there are some", async () => {
+    const readWith = () =>
+      screen
+        .getByRole("textbox", { name: `Price, ${CARD}` })
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)!.textContent);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    const without = readWith();
+    cleanup();
+    mocks.data.sales = new Map([["card1|Good", { lastSoldCents: 46 }]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(readWith()).toEqual([...without, "Last sold we've seen $0.46"]);
+  });
+
   it("NEO-1098: a graded run asks for no prices and shows none", async () => {
     mocks.data.sales = new Map([["card1|", { lastSoldCents: 46 }]]);
     show({ defaults: { grading: { grader: "PSA", grade: "10" } } });

@@ -70,7 +70,7 @@ import type {
   PhotoSide,
 } from "./data/types";
 import CommonPriceHold from "./inventory/CommonPriceHold";
-import { CardSalesSeen } from "./inventory/SalesSeen";
+import SalesSeen, { useSalesSeen } from "./inventory/SalesSeen";
 import { heldBackNotice } from "./inventory/listing/copy";
 // NEO-569: the dashboard's Report, under a notice whose fix is the crew's.
 // Both are pure of the dashboard screen: a context and one form.
@@ -617,17 +617,9 @@ export default function CardDetail({
     : undefined;
   if (addTitleAddOn && addTitleShown !== draftRound) setAddTitleShown(draftRound);
 
-  // NEO-1098: what recent sales say about this card, under a price field, in the
-  // condition the form holds. The collector's own card is in no checklist.
-  const salesGuide = (value: FormValue) =>
-    card.own ? undefined : (
-      <CardSalesSeen
-        cardId={card.id}
-        condition={value.condition ?? defaultCondition}
-        graded={!!value.graded}
-        className="mt-1"
-      />
-    );
+  // NEO-1098: the card whose recent sales show under a price field. The
+  // collector's own card is in no checklist.
+  const salesCardId = card.own ? undefined : card.id;
 
   const resetDraft = () => {
     setDraft(blankForm());
@@ -994,7 +986,7 @@ export default function CardDetail({
               }}
               hideSaleFields
               hideBinders
-              minPrice={copy.homeKind === "box" ? { commonPrice, guide: salesGuide(editing.value) } : undefined}
+              minPrice={copy.homeKind === "box" ? { commonPrice, salesCardId } : undefined}
               defaultCondition={defaultCondition}
               upForTrade={capabilities.trade ? editing.trade : undefined}
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
@@ -1061,7 +1053,7 @@ export default function CardDetail({
             homes={addKinds.length > 0 ? formHomes(addKinds) : undefined}
             homeId={addHome}
             onHomeChange={addKinds.length > 0 ? (id) => setDraftHome(id) : undefined}
-            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice, guide: salesGuide(draft) } : undefined}
+            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice, salesCardId } : undefined}
             upForTrade={capabilities.trade ? draftTrade : undefined}
             onUpForTradeChange={capabilities.trade ? setDraftTrade : undefined}
             heading={lines.length > 0 ? "Add another copy" : "Add a copy"}
@@ -1765,6 +1757,7 @@ export function MovePanel({
   const priceShown = typed ?? (typeof prefill === "number" ? prefill.toFixed(2) : "");
   const priceLoading = pricing && prefill === undefined;
   const sale = pricing ? sellPriceToStore(priceShown, prefill) : null;
+  const sales = useSalesSeen(pricing ? copy.cardId : undefined, copy.condition, !!copy.graded);
   const common = typeof price?.common === "number" ? `$${price.common.toFixed(2)}` : null;
   // How many go, for the help's "this card" / "these 3".
   const going = valid ? quantity : copy.quantity;
@@ -1902,7 +1895,7 @@ export function MovePanel({
                 value={priceShown}
                 onChange={(e) => setTyped(e.target.value)}
                 aria-invalid={priceError ? true : undefined}
-                aria-describedby={priceError ? `${priceErrorId} ${priceHelpId}` : priceHelpId}
+                aria-describedby={[priceError ? priceErrorId : null, priceHelpId, sales.valuesId].filter(Boolean).join(" ")}
                 // `aria-invalid:` (class + attribute) outranks the primitive's own edge colour.
                 className="w-full py-2 pr-3 pl-7 text-base tabular-nums aria-invalid:border-neon-yellow-text"
               />
@@ -1918,7 +1911,7 @@ export function MovePanel({
             </p>
           </div>
           {/* NEO-1098: to read beside the field; it fills nothing. */}
-          <CardSalesSeen cardId={copy.cardId} condition={copy.condition} graded={!!copy.graded} className="sm:col-span-2" />
+          <SalesSeen prices={sales.prices} valuesId={sales.valuesId} className="sm:col-span-2" />
         </div>
       )}
       {heldForPrice && price?.hold && (

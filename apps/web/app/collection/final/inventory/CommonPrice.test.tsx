@@ -424,6 +424,29 @@ describe("the suggested common price (NEO-1098)", () => {
     expect(messages).toEqual(["Common price for Base is $0.35"]);
   });
 
+  it("takes a row of its own, last, outside the quick prices: nothing already there moves for it", () => {
+    setup({}, undefined, undefined, 35);
+    const group = screen.getByRole("group", { name: "Quick common prices for Base" });
+    const button = use("35¢")!;
+    const row = button.parentElement!;
+    expect(group.contains(button)).toBe(false);
+    expect([...row.children]).toEqual([button, screen.getByText(line("35¢"))]);
+    // After Other, and no part of the row that holds Other with the prices.
+    expect(row.previousElementSibling).toBe(group.parentElement);
+    expect(row.nextElementSibling).toBeNull();
+    expect(group.parentElement!.contains(screen.getByRole("button", { name: "Other common price for Base" }))).toBe(true);
+    // Full width, without its long line widening whatever holds it.
+    for (const c of ["basis-full", "w-0", "min-w-full"]) expect(row.classList.contains(c)).toBe(true);
+  });
+
+  it("comes after Save price, Cancel and the help in the edit, on screen and in the Tab order", () => {
+    setup({ base1: 0.18 }, undefined, undefined, 35);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    const row = use("35¢")!.parentElement!;
+    expect(row.nextElementSibling).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢", "Save price", "Cancel", "Use 35¢"]);
+  });
+
   it("reads a dollar or more in dollars", () => {
     setup({}, undefined, undefined, 125);
     expect(use("$1.25")!.textContent).toBe("Use $1.25");

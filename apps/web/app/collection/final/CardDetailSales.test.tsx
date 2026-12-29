@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "./PublicCollectionDemo";
@@ -36,6 +36,13 @@ afterEach(() => {
   window.sessionStorage.clear();
 });
 
+/** The words a field is described by, one entry for each id it names. */
+const described = (field: HTMLElement) =>
+  field
+    .getAttribute("aria-describedby")!
+    .split(" ")
+    .map((id) => document.getElementById(id)!.textContent!);
+
 describe("the card drawer's recent sales", () => {
   it("sit under the Price field of a copy for sale, which stays as it was", () => {
     const dialog = drawer();
@@ -48,5 +55,26 @@ describe("the card drawer's recent sales", () => {
     expect(price.value).toBe(STACK.minPrice === undefined ? "" : String(STACK.minPrice));
     expect(within(dialog).getByText(LINE)).toBeTruthy();
     expect(within(dialog).getByText(NOTE)).toBeTruthy();
+    // Read with the field: its own help, then the values, never the note.
+    const read = described(price);
+    expect(read).toHaveLength(2);
+    expect(read[1]).toMatch(LINE);
+  });
+
+  it("are read with the Price field of the Sell panel", async () => {
+    const dialog = drawer();
+    const stack = () =>
+      within(dialog)
+        .getAllByRole("button", { name: /^(Take off sale, #.+|Sell #.+)$/ })
+        .find((b) => b.getAttribute("data-copy-sell") === STACK.id)!;
+    fireEvent.click(stack());
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Take (\d+|it) off sale$/ }));
+    await waitFor(() => expect(stack().textContent).toBe("Sell"));
+    fireEvent.click(stack());
+    const panel = within(dialog).getByRole("form", { name: /^Sell / });
+    fireEvent.change(within(panel).getByRole("combobox", { name: "Into which box" }), { target: { value: "box-show" } });
+    const read = described(within(panel).getByRole("textbox", { name: "Price" }));
+    expect(read.at(-1)).toMatch(LINE);
+    expect(read.join(" ")).not.toContain(NOTE);
   });
 });

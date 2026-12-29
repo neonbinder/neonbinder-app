@@ -4,6 +4,7 @@
  * every marketplace. Read-only guidance: it sits beside a price field and
  * never fills one.
  */
+import { useId } from "react";
 import { cardPricesKey, useCardPrices, type CardPrices, type Condition } from "../data/store";
 
 /** Said under the values, and only with them. */
@@ -21,37 +22,49 @@ export function salesSeenLine(prices: CardPrices | undefined): string | null {
   return parts.length ? parts.join("\u00a0· ") : null;
 }
 
-/** Nothing at all with no value, and while one loads. */
-export default function SalesSeen({ prices, className = "" }: { prices: CardPrices | undefined; className?: string }) {
+/**
+ * Nothing at all with no value, and while one loads. `valuesId` goes on the
+ * values, for the price field they sit by to be described by.
+ */
+export default function SalesSeen({
+  prices,
+  valuesId,
+  className = "",
+}: {
+  prices: CardPrices | undefined;
+  valuesId?: string;
+  className?: string;
+}) {
   const line = salesSeenLine(prices);
   if (line === null) return null;
   return (
     <div className={`text-xs text-pretty ${className}`}>
-      <p className="m-0 tabular-nums text-ink-2">{line}</p>
+      <p id={valuesId} className="m-0 tabular-nums text-ink-2">
+        {line}
+      </p>
       <p className="m-0 text-ink-3">{NOT_EVERY_MARKETPLACE}</p>
     </div>
   );
 }
 
 /**
- * `SalesSeen` for the card a price editor is open on, in the condition in
- * hand. A graded card asks for nothing. For one editor, never for a list of
- * rows: a list asks once for all of them (`useCardPrices`).
+ * What `SalesSeen` shows for the card a price editor is open on, in the
+ * condition in hand. `valuesId` is for the field's `aria-describedby`, and is
+ * `undefined` while no value shows. A graded card, or no card, asks for
+ * nothing. For one editor, never for a list of rows: a list asks once for all
+ * of them (`useCardPrices`).
  */
-export function CardSalesSeen({
-  cardId,
-  condition,
-  graded,
-  className,
-}: {
-  cardId: string;
+export function useSalesSeen(
+  cardId: string | undefined,
   /** The copy's; absent = the collector's default. */
-  condition: Condition | undefined;
-  graded: boolean;
-  className?: string;
-}) {
-  const prices = useCardPrices(graded ? [] : [{ cardId, condition }]);
-  return <SalesSeen prices={graded ? undefined : prices.get(cardPricesKey(cardId, condition))} className={className} />;
+  condition: Condition | undefined,
+  graded: boolean,
+): { prices: CardPrices | undefined; valuesId: string | undefined } {
+  const id = useId();
+  const asked = graded ? undefined : cardId;
+  const seen = useCardPrices(asked === undefined ? [] : [{ cardId: asked, condition }]);
+  const prices = asked === undefined ? undefined : seen.get(cardPricesKey(asked, condition));
+  return { prices, valuesId: salesSeenLine(prices) === null ? undefined : id };
 }
 
 /**
@@ -66,7 +79,7 @@ export function EbaySoldLink({ href, card, className = "" }: { href: string; car
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`eBay sold listings for ${card}, opens in a new tab`}
-      className={`inline-block shrink-0 whitespace-nowrap rounded-sm py-1 text-xs text-neon-blue-text underline focus-outline ${className}`}
+      className={`inline-block shrink-0 whitespace-nowrap rounded-sm py-1 text-xs text-neon-blue-text underline focus-outline max-sm:min-h-11 ${className}`}
     >
       eBay sold
     </a>
