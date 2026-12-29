@@ -29,7 +29,7 @@ first, then in code.
    `x-nb-fake-bsc-admin-key` (env `FAKE_BSC_ADMIN_KEY`) AND a caller identity
    on `FAKE_BSC_ADMIN_CALLERS` (the loader SA and the dev deployer).
    Run-scoped endpoints (`/__fake/reset`, `/__fake/faults`, `/__fake/orders`,
-   `/__fake/orders/ship`, `/__fake/ebay/fulfillments`,
+   `/__fake/orders/ship`, `/__fake/sheet-prices`, `/__fake/ebay/fulfillments`,
    `/__fake/myslabs/tracking`) and `GET /__fake/misses?prefix=` (or `?ns=`) need only rules 1 and 2, so
    Convex can report its own preview's misses. Misses hold only catalogue
    request keys and bodies, which are public; a non-catalogue miss holds only
@@ -59,7 +59,7 @@ first, then in code.
   synthesised per namespace. All write state (listings, photos, orders,
   faults) is in memory per namespace.
 - `POST /__fake/reset {ns}` or `{prefix}` clears state: listings, photos,
-  orders, faults and `needs-model` misses. It keeps catalogue misses: they are
+  orders, faults, sheet market prices and `needs-model` misses. It keeps catalogue misses: they are
   the recorder's to-do list, change no answer, and leave only when their
   recording is stored (`POST /__fake/recordings`), on `/__fake/reset-all`,
   past the list caps, or 30 days after they were first seen. Most survive a
@@ -141,6 +141,11 @@ also reads a bare array).
 - Every row: `productId`, `productType`, `cardId`, `price` (a dollar string),
   `condition`, `availableQuantity`, `active`, `sellerId`, `updatedTimestamp`,
   `card` (`id`, `cardNo`, and the recorded card fields).
+- `lastSoldPrice` and `leastPriceForType`: JSON **numbers** in dollars, unlike
+  `price`. Real BSC leaves a key off a row it has no value for (verified
+  2026-12-29 on a single-condition `raw` read, where most rows carried each).
+  A row carries each key only when a test set it ("Seller sheet market
+  prices" below); with nothing set, no row has either.
 - A blank row (no listing for that card and condition, and every row of a
   `""`/`"all"` read) has **no** `sellerSku`, `sellerImgFront` or
   `sellerImgBack` key at all: the probe of an account with no listings shows
@@ -151,12 +156,44 @@ also reads a bare array).
   capture shows.
 - NB narrows absent, null and `Default…` the same (`bscSheetPlan.ts`
   `narrowBscSheetRow`, `rowNeedsSellerPhoto`; `listingDrain.ts`), so dropping
-  the keys changes no NB behaviour. The probe's read-path list
-  (`READ_PATHS` in `src/drift.ts`, `SHAPE_PATHS` in services/browser) is
-  unchanged: no browser-service change and no contract bump.
+  the keys changes no NB behaviour.
+- The probe's read-path list (`READ_PATHS` in `src/drift.ts`, `SHAPE_PATHS` in
+  services/browser) names the three listed-only keys and the two market prices.
 - A variant slug BSC no longer knows is answered 200 with an empty body, not
   `{results: []}`. The fake answers it only when a spec asks, through the
   `emptyBody` fault ("Faults", NEO-807).
+
+#### Seller sheet market prices (NEO-1098)
+
+`POST /__fake/sheet-prices` sets the two market values on the caller's sheet
+rows. Run-scoped (rules 1 and 2), like `/__fake/faults`.
+
+```ts
+// POST /__fake/sheet-prices {ns, prices}
+{
+  ns: string;
+  prices: Array<{            // 0-500 entries
+    cardId: string;          // BSC's card id (the sheet row's `cardId`)
+    condition?: string;      // 1-32 characters, not "all"; absent = every condition
+    lastSoldPrice?: number;      // dollars, 0 to 100000, rounded to cents
+    leastPriceForType?: number;  // dollars, 0 to 100000, rounded to cents
+  }>;                        // at least one of the two prices per entry
+}
+// -> 200 {ok: true, prices: <entries kept>}
+// -> 400 {error}  (ns, or "prices[<i>]: <why>"); nothing is changed
+```
+
+- The call **replaces** the namespace's whole set, so a retry is safe and
+  `prices: []` clears it. `/__fake/reset` clears it too; nothing else does
+  (in memory, so a restart is a reset).
+- An entry with a `condition` replaces the card's every-condition entry for
+  that condition, whole: a price it does not name is absent there.
+- Two entries for one (`cardId`, `condition`) refuse the call.
+- A card id no sheet holds is kept and simply matches no row.
+- Only a single-condition read carries the values, on blank and listed rows
+  alike. A `""`/`"all"` read carries none: what real BSC sends there is
+  unverified.
+- They change the sheet only, never the PUT answer or an order.
 
 ### Listing prices have no ceiling (NEO-809)
 
@@ -854,7 +891,10 @@ Built in `services/browser/src/routes/bsc-probe.ts`.
   row's) are required: missing from the probe while their parent is present
   is drift. Paths only a listed row carries (`[].sellerSku`,
   `[].sellerImgFront`, `[].sellerImgBack`) are type-checked when the probe
-  has them and never required, since the probe account lists nothing.
+  has them and never required, since the probe account lists nothing. The
+  market prices (`[].lastSoldPrice`, `[].leastPriceForType`) are the same:
+  BSC leaves them off a card with no sales, so absence is never drift, and the
+  probe's parser check does not look at them.
 
 ### Fake service environment (set by Terraform)
 

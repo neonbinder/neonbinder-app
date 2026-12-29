@@ -111,6 +111,9 @@ const sheetRowPaths = (row: string): string[] => [
   `${row}.sellerImgFront`,
   `${row}.sellerImgBack`,
   `${row}.productId`,
+  // NEO-1098: BSC leaves these off a card with no sales; `accept` ignores them.
+  `${row}.lastSoldPrice`,
+  `${row}.leastPriceForType`,
 ];
 
 /**
@@ -118,8 +121,9 @@ const sheetRowPaths = (row: string): string[] => [
  * else. The prod probe's shapes are uploaded by the drift workflow as a
  * public artifact, and a seller answer can carry maps keyed by buyer
  * usernames, emails or ids that the `{*}` rule does not catch. So every read
- * reports exactly the fields NB's parsers read (plus their ancestors); any
- * other key is dropped unseen. These match the fake's comparison lists
+ * reports exactly the fields NB's parsers read (plus their ancestors), and
+ * the seller sheet's two market prices (NEO-1098) besides; any other key is
+ * dropped unseen. These match the fake's comparison lists
  * (services/fake-bsc/src/sanitise.ts SPECS for the catalogue, drift.ts
  * READ_PATHS for the seller reads); tests/bsc-probe-route.test.mjs checks
  * the parity.
@@ -130,7 +134,8 @@ const sheetRowPaths = (row: string): string[] => [
  *   card-listing  fetchBscCardTeamNameAttempt: id, teamName, playerAttribute.
  *   profile       sellerProfile.sellerId / sellerStoreName (bsc-adapter,
  *                 bscSeller.fetchBscSellerId).
- *   seller sheet  lib/bscSheetPlan.narrowBscSheetRow, bare array or {results}.
+ *   seller sheet  lib/bscSheetPlan.narrowBscSheetRow, bare array or {results},
+ *                 plus the market prices lastSoldPrice and leastPriceForType.
  *   order history lib/bscOrders.parseBscOrderHistoryPage.
  */
 export const SHAPE_PATHS = Object.freeze({

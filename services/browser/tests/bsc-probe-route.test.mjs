@@ -249,6 +249,28 @@ describe("POST /probe/bsc", () => {
     }
   });
 
+  // NEO-1098: BSC leaves the market prices off a card with no sales.
+  it("reports the sheet's market prices by type only, and passes without them", async () => {
+    const template = "seller/bulk-upload/results";
+    const wraps = { "[]": (rows) => rows, "results[]": (rows) => ({ results: rows }) };
+    for (const [row, wrap] of Object.entries(wraps)) {
+      resetBscBreaker();
+      answers[template] = () => wrap([{ cardId: "c1", lastSoldPrice: 13.57, leastPriceForType: 0.46 }, { cardId: "c2" }]);
+      const priced = await call(prodRouter().router);
+      assert.equal(priced.body.outcome, "ok", priced.body.detail);
+      assert.equal(priced.body.shapes[template][`${row}.lastSoldPrice`], "number");
+      assert.equal(priced.body.shapes[template][`${row}.leastPriceForType`], "number");
+      assert.ok(!JSON.stringify(priced.body).includes("13.57"), "never a value");
+
+      resetBscBreaker();
+      answers[template] = () => wrap([{ cardId: "c1" }]);
+      const bare = await call(prodRouter().router);
+      assert.equal(bare.body.outcome, "ok", bare.body.detail);
+      assert.deepEqual(bare.body.parser, { ok: true });
+      for (const key of ["lastSoldPrice", "leastPriceForType"]) assert.equal(`${row}.${key}` in bare.body.shapes[template], false, key);
+    }
+  });
+
   it("refuses a real-BSC probe outside prod and calls nobody", async () => {
     const signInCalls = [];
     const router = createBscProbeRouter({ env: { ENVIRONMENT: "dev" }, signIn: okSignIn(signInCalls) });

@@ -32,6 +32,9 @@ const PROBE_NO_LISTINGS = {
   "results[].productType": "string",
 };
 
+const MARKET = ["lastSoldPrice", "leastPriceForType"];
+const MARKET_KEYS = { "results[].lastSoldPrice": "number", "results[].leastPriceForType": "number" };
+
 const LISTED_KEYS = { "results[].sellerSku": "string|null", "results[].sellerImgFront": "string", "results[].sellerImgBack": "string" };
 
 async function drift(shape) {
@@ -98,6 +101,24 @@ describe("seller sheet drift", () => {
     }
   });
 
+  // NEO-1098: BSC leaves the market prices off a card with no sales, so a
+  // probe may hold neither, either or both.
+  it("is ok with both market prices, one of them or none", async () => {
+    for (const keys of [{}, MARKET_KEYS, { "results[].lastSoldPrice": "number" }, { "results[].leastPriceForType": "number|null" }]) {
+      const r = await drift({ ...PROBE_NO_LISTINGS, ...keys });
+      assert.equal(r.outcome, "ok", JSON.stringify(r));
+      assert.deepEqual(r.paths, [], JSON.stringify(keys));
+    }
+  });
+
+  it("flags a market price that stopped being a number", async () => {
+    for (const key of MARKET) {
+      const r = await drift({ ...PROBE_NO_LISTINGS, ...MARKET_KEYS, [`results[].${key}`]: "string" });
+      assert.equal(r.outcome, "shape_drift", key);
+      assert.deepEqual(r.endpoints[0].paths, [`[].${key}`], key);
+    }
+  });
+
   it("accepts null for a listed-only key: null says nothing about its type", async () => {
     const r = await drift({ ...PROBE_NO_LISTINGS, "results[].sellerSku": "null" });
     assert.equal(r.outcome, "ok");
@@ -138,6 +159,14 @@ describe("what the fake serves for the sheet", () => {
     }
     for (const key of ["productId", "cardId", "price", "condition", "availableQuantity", "productType", "card.id", "card.cardNo"]) {
       assert.ok(required.has(`[].${key}`), `${key} is required`);
+    }
+  });
+
+  it("synthShape serves the market prices as numbers and never requires them", () => {
+    const { served, required } = synthShape("sheet");
+    for (const key of MARKET) {
+      assert.deepEqual(served[`[].${key}`], ["number"], key);
+      assert.equal(required.has(`[].${key}`), false, `${key} is optional`);
     }
   });
 
