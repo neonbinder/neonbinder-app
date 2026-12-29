@@ -13,6 +13,8 @@ which asks `bscCallGate` (one `marketplaceCallGates` row: token bucket + breaker
   `openBscGate().ctx` (lib/testing/bsc-gate-stub.ts) into the stub ctx.
 - **convex-test with more than 10 calls** waits on the real bucket (60/min, burst 10).
   `onTestFinished(skipBscGateWaits())` moves `Date.now` instead of sleeping.
+  It is itself a `Date.now` spy: a test that also fakes the clock must call its undo
+  first, or the two spies call each other ("Maximum call stack size exceeded").
 - **Many failures in one test now open the breaker** (5 in a run), so later calls are
   refused unsent. A test about something else: `vi.mock("./bscCallGate", ...)` returning
   `openBscCallGate()` from lib/testing/bsc-open-gate.ts. A test about the breaker: assert
