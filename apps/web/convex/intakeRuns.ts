@@ -405,6 +405,16 @@ function compsLineReader(reader: CatalogReader) {
 }
 
 /**
+ * A comps line and, unless it is empty, eBay's sold and completed listings
+ * search for it (NEO-1098).
+ */
+function compsFieldsOf(compsLine: string): { compsLine: string; soldSearchUrl?: string } {
+  if (!compsLine) return { compsLine };
+  const search = new URLSearchParams({ _nkw: compsLine, LH_Sold: "1", LH_Complete: "1" });
+  return { compsLine, soldSearchUrl: `https://www.ebay.com/sch/i.html?${search.toString()}` };
+}
+
+/**
  * A pick's title. A checklist picked with what is under it (an insert and its
  * parallels) says so, or it would read the same as that checklist picked alone.
  */
@@ -1029,6 +1039,8 @@ const matchRowValidator = v.object({
   cardTitle: v.optional(v.string()),
   /** NEO-1087 — the line to copy to search for the proposed card's comps. */
   compsLine: v.optional(v.string()),
+  /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
+  soldSearchUrl: v.optional(v.string()),
 });
 
 /**
@@ -1438,7 +1450,7 @@ export const listIntakeMatches = query({
     const compsLine = compsLineReader(reader);
     const compsFields = async (row: Doc<"intakeMatches">) => {
       const c = row.cardId ? await cardDoc(row.cardId) : null;
-      return c ? { compsLine: await compsLine(c) } : {};
+      return c ? compsFieldsOf(await compsLine(c)) : {};
     };
     const many = async (ids: Id<"cardChecklist">[]) => {
       const out = [];
@@ -1524,6 +1536,8 @@ export const intakeMatchCards = query({
       title: v.optional(v.string()),
       /** NEO-1087 — the line to copy to search for the card's comps. */
       compsLine: v.string(),
+      /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
+      soldSearchUrl: v.optional(v.string()),
       haveHere: v.number(),
     }),
   ),
@@ -1547,7 +1561,7 @@ export const intakeMatchCards = query({
         ...cardSummaryOf(card),
         checklistId,
         ...(title !== undefined ? { title } : {}),
-        compsLine: await compsLine(card),
+        ...compsFieldsOf(await compsLine(card)),
         // Only the caller's own copies are counted, whatever home is named.
         haveHere: await copiesInHome(ctx, userId, args.homeId, cardId),
       });

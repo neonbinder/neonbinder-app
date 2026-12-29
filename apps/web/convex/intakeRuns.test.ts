@@ -2345,6 +2345,40 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     expect(await lineOf({ playerLinks: [{ playerId: playerId!, nameOnCard: "Straw" }] })).toBe("2024 Topps Chrome Straw");
   });
 
+  test("NEO-1098 — a sold-listings search goes with the comps line, encoded, and not with an empty one", async () => {
+    const { w, runId } = await goldRun();
+    const search = (words: string) => `https://www.ebay.com/sch/i.html?_nkw=${words}&LH_Sold=1&LH_Complete=1`;
+    const both = async () => {
+      const listed = (await byPair(w, runId)).get(w.pairIds[0])!;
+      const [card] = await w.me.query(api.intakeRuns.intakeMatchCards, { homeId: w.boxId, cardIds: [w.fx.gold1] });
+      return [listed, card];
+    };
+    for (const read of await both()) {
+      expect(read.soldSearchUrl).toBe(search("2024+Topps+Chrome+Gold+Refractor+Dwight+Gooden"));
+    }
+
+    // Characters that would end or split a query are carried as words.
+    await w.t.run((ctx) => ctx.db.patch(w.fx.gold1, { cardName: "A&B #1/50 = 100% +?" }));
+    for (const read of await both()) {
+      const url = new URL(read.soldSearchUrl!);
+      expect([...url.searchParams.keys()]).toEqual(["_nkw", "LH_Sold", "LH_Complete"]);
+      expect(url.searchParams.get("_nkw")).toBe(read.compsLine);
+      expect(url.hash).toBe("");
+    }
+
+    // No set and no name to search for: no line, so no search.
+    await w.t.run(async (ctx) => {
+      const { _id, _creationTime, ...row } = (await ctx.db.get(w.fx.goldId))!;
+      const gone = await ctx.db.insert("selectorOptions", row);
+      await ctx.db.delete(gone);
+      await ctx.db.patch(w.fx.gold1, { selectorOptionId: gone, cardName: "Card #1", playerLinks: undefined });
+    });
+    for (const read of await both()) {
+      expect(read.compsLine).toBe("");
+      expect(read).not.toHaveProperty("soldSearchUrl");
+    }
+  });
+
   test("keep: a pair added afterwards is matched in the new set", async () => {
     const { w, runId } = await goldRun();
     await setTo(w, runId, w.fx.baseId, "keep");
@@ -3092,9 +3126,52 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       versionId: w.fx.baseId,
       versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
     });
+    // NB's verdict queues it by itself: a late card gets no match sync after it.
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+    // And the sync queues it too.
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
     await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
     await drainScheduled(w.t);
     expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test("NEO-1098: a verdict queues its card's checklist, one that names no card queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    await startWide(w);
+    // Two cards of a number are a tie: no card is named, so nothing is read.
+    await verdict(w, 0, {
+      band: "checkThis",
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1, w.fx.gooden1Sliding] }],
+    });
+    expect(await priceQueue(w)).toEqual([]);
+    await verdict(w, 1, {
+      band: "likelyBase",
+      versionId: w.fx.goldId,
+      versions: [{ versionId: w.fx.goldId, cardIds: [w.fx.gold1] }],
+    });
+    expect((await priceQueue(w)).map(([checklistId]) => checklistId)).toEqual([w.fx.goldId]);
+  });
+
+  test("NEO-1098: a graded wide run's verdict queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      scope: { kind: "row", rowId: w.fx.setId },
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
+    expect(await priceQueue(w)).toEqual([]);
   });
 
   test("rows are made with no card, queued, and their verdict is never re-matched", async () => {
@@ -3425,7 +3502,14 @@ describe("NEO-939 — a pick wider than one checklist", () => {
         variations: list(variationIds),
         card: row.cardId ? summary(row.cardId) : null,
         haveHere: card?.haveHere ?? 0,
-        ...(card ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine } : {}),
+        ...(card
+          ? {
+              checklistId: card.checklistId,
+              cardTitle: card.title,
+              compsLine: card.compsLine,
+              soldSearchUrl: card.soldSearchUrl,
+            }
+          : {}),
       };
     });
   }
