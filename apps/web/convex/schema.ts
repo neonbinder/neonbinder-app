@@ -34,6 +34,7 @@ import {
   hockeySyncPassValidator,
 } from "./lib/hockeySync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
+import { soccerLeagueSeasonValidator, soccerSyncPassValidator } from "./lib/soccerSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 import { stintRoleValidator } from "./lib/stintRole";
 
@@ -4459,6 +4460,23 @@ export default defineSchema({
     rosterHistory: v.optional(hockeyRosterHistoryValidator),
     // Only the nhlCoachHistory row has it.
     coachHistory: v.optional(hockeyCoachHistoryValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-956 - the soccer nightly's ops state, one row per pass (men's clubs,
+   * women's clubs). `lastRun.season` stays absent: leagues do not share a label,
+   * so each club's is in `leagueSeasons`. Only `mensClubs` holds the run lease.
+   * Internal only, NOT drained by the set-builder reset, and holding no
+   * NB-catalogue id (`lib/soccerSync/state.ts`).
+   */
+  soccerSyncState: defineTable({
+    pass: soccerSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(syncLastRunValidator),
+    leagueSeasons: v.optional(v.array(soccerLeagueSeasonValidator)),
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run and at the end.

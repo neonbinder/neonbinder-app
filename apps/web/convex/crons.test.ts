@@ -117,6 +117,18 @@ describe("crons: NHL nightly sync", () => {
   });
 });
 
+// NEO-956: the nightly soccer sync is a no-op unless SOCCER_SYNC_ENABLED, but it
+// must stay registered, daily at 13:37 UTC, or production never runs it.
+describe("crons: soccer nightly sync", () => {
+  test("runs daily at 13:37 UTC through soccerSync.nightly", () => {
+    const job = crons.crons["sync soccer rosters"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 13, minuteUTC: 37 });
+    expect(getFunctionName(job.name)).toBe(getFunctionName(internal.soccerSync.nightly));
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-780: the nightly BSC new-set check is a no-op unless
 // BSC_NEW_SET_CHECK_ENABLED and its owner are set, but it must stay registered,
 // daily at 12:00 UTC, or production never runs it.

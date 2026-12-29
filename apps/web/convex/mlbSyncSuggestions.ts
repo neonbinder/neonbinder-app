@@ -68,6 +68,7 @@ import {
 import { basketballSportId, findBasketballSportId } from "./lib/basketballSync/sportRow";
 import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
 import { findHockeySportId, hockeySportId } from "./lib/hockeySync/sportRow";
+import { findSoccerSportId, soccerSportId } from "./lib/soccerSync/sportRow";
 import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isBirthDateSettled } from "./lib/settledBirthDate";
@@ -363,6 +364,8 @@ async function findSourceSportId(
       return await findBasketballSportId(ctx);
     case "nhl":
       return await findHockeySportId(ctx);
+    case "espnSoccer":
+      return await findSoccerSportId(ctx);
   }
 }
 
@@ -386,6 +389,8 @@ async function sourceSportId(
       return await basketballSportId(ctx);
     case "nhl":
       return await hockeySportId(ctx);
+    case "espnSoccer":
+      return await soccerSportId(ctx);
   }
 }
 
@@ -1122,7 +1127,8 @@ export const sweepResolved = internalMutation({
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
      * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
      * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
-     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907).
+     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907);
+     * "espnSoccer" = the soccer night's (NEO-956).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -1166,6 +1172,9 @@ export const sweepResolved = internalMutation({
     }
     if (args.syncSource === "nhl" && process.env.HOCKEY_SYNC_ENABLED !== "true") {
       throw new ConvexError("The hockey sync is off (HOCKEY_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "espnSoccer" && process.env.SOCCER_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The soccer sync is off (SOCCER_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
