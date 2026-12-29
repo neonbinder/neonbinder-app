@@ -9523,3 +9523,91 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     expect(screen.queryByRole("article")).toBeNull();
   });
 });
+
+describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
+  const CARD = "#LA-ML Makai Lemon";
+  const FULL = "2026 Stadium Club Lonestar Autographs";
+  const row = (extra: Record<string, unknown> = {}) => ({
+    _id: "match1",
+    pairId: "pair1",
+    frontIndex: 0,
+    backIndex: 1,
+    cardId: "card1",
+    card: { _id: "card1", cardNumber: "LA-ML", cardName: "Makai Lemon" },
+    candidates: [],
+    variations: [],
+    band: "matched",
+    setAside: false,
+    byUser: false,
+    ...extra,
+  });
+  let writeText: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+
+  const show = (run: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(0), photo(1)] });
+    mocks.data.run = { ...(mocks.data.run as object), ...run };
+    mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
+    mocks.data.matches = [row(extra)];
+    return render(<Tab runId={runId} />);
+  };
+  const press = async (name: string) => {
+    const button = await screen.findByRole("button", { name });
+    await act(async () => void fireEvent.click(button));
+    return button;
+  };
+  /** The button's own live region. */
+  const said = (button: HTMLElement) => button.parentElement!.querySelector('[role="status"]')!.textContent;
+
+  it("copies the checklist's full title, the card and the number, and saves nothing", async () => {
+    show({ variantName: "Lonestar Autographs", variantTitle: FULL });
+    const button = await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+    expect(said(button)).toBe("Copied");
+    // Enter and Space press the button itself: the tile's card keys leave them be.
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.keyDown(button, { key: " " });
+    await frames();
+    expect(mocks.mutation("intakeRuns.saveIntakeMatch")).not.toHaveBeenCalled();
+  });
+
+  it("sits beside the title, outside the text that describes Count", async () => {
+    show({ variantTitle: FULL });
+    const button = await screen.findByRole("button", { name: `Copy ${CARD}` });
+    const count = screen.getByRole("textbox", { name: "Count" });
+    const title = document.getElementById(count.getAttribute("aria-describedby")!.split(" ")[0])!;
+    expect(title.textContent).toBe(CARD);
+    expect(title.contains(button)).toBe(false);
+  });
+
+  it("on a wide run copies the card's own set, never the pick's title", async () => {
+    show(
+      { variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" },
+      { checklistId: "list1", cardTitle: FULL },
+    );
+    await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+  });
+
+  it("a card kept from another checklist when the set changed copies its own set", async () => {
+    show({ variantTitle: "2026 Topps Base" }, { cardTitle: FULL });
+    await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+  });
+
+  it("on a wide run with no title for the card, leaves the set out", async () => {
+    show({ variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" });
+    await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith("Makai Lemon #LA-ML");
+  });
+
+  it("has no button while no card is picked", async () => {
+    show({ variantTitle: FULL }, { cardId: undefined, card: null, band: "none", reason: "noMatch" });
+    await screen.findByRole("button", { name: /^Review / });
+    expect(screen.queryByRole("button", { name: /^Copy / })).toBeNull();
+  });
+});

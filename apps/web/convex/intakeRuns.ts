@@ -991,7 +991,10 @@ const matchRowValidator = v.object({
   card: v.union(cardSummaryValidator, v.null()),
   /** Copies of the proposed card already in the run's home ("You have N here"). */
   haveHere: v.number(),
-  /** NEO-939, wide runs — the proposed card's checklist and its title. */
+  /**
+   * NEO-939, wide runs — the proposed card's checklist and its title. A
+   * single-checklist run sends the title alone, for a card on another checklist (NEO-1087).
+   */
   checklistId: v.optional(v.id("selectorOptions")),
   cardTitle: v.optional(v.string()),
 });
@@ -1383,7 +1386,8 @@ export const listIntakeMatches = query({
       const c = await cardDoc(id);
       return c ? cardSummaryOf(c) : null;
     };
-    // NEO-939: titles, for a wide run only.
+    // NEO-939: titles for a wide run; NEO-1087: and for a card kept from another
+    // checklist when the run's set changed.
     const wideRun = run.variantId === undefined && run.scope !== undefined;
     const reader = new CatalogReader(ctx);
     const titles = new Map<Id<"selectorOptions">, string | undefined>();
@@ -1392,11 +1396,11 @@ export const listIntakeMatches = query({
       return titles.get(rowId);
     };
     const wideFields = async (row: Doc<"intakeMatches">) => {
-      if (!wideRun) return {};
       const checklistId = row.cardId ? (await cardDoc(row.cardId))?.selectorOptionId : undefined;
+      if (!wideRun && checklistId === run.variantId) return {};
       const cardTitle = checklistId ? await titleOf(checklistId) : undefined;
       return {
-        ...(checklistId ? { checklistId } : {}),
+        ...(wideRun && checklistId ? { checklistId } : {}),
         ...(cardTitle !== undefined ? { cardTitle } : {}),
       };
     };

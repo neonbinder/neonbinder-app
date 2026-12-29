@@ -216,6 +216,17 @@ export function cardLabel(card: CardSummary | null | undefined): string {
 }
 
 /**
+ * NEO-1087 — the line a collector pastes into a search for comps: the set, the
+ * card (with its variation, as `cardLabel` writes it) and its number. No serial
+ * number. `setName` is absent only when the set's title isn't known.
+ */
+export function compsSearchLine(card: CardSummary, setName: string | undefined): string {
+  return [setName, card.cardName, card.variation ? `(${card.variation})` : undefined, `#${card.cardNumber}`]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
  * A card's name on the screen: the card it was matched to, or, with none yet,
  * what was read off it and which photo, so no two unmatched cards share a name.
  */

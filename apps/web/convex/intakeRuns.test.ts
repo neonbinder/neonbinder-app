@@ -2316,6 +2316,22 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
   });
 
+  test("NEO-1087 — keep: only the kept card names its own set's title, and no checklist", async () => {
+    const { w, runId } = await goldRun();
+    const goldTitle = (await w.me.query(api.intakeRuns.getIntakeRun, { runId }))?.variantTitle;
+    expect(goldTitle).toBeTruthy();
+    expect((await byPair(w, runId)).get(w.pairIds[0])?.cardTitle).toBeUndefined();
+
+    await setTo(w, runId, w.fx.baseId, "keep");
+    await drainScheduled(w.t);
+
+    const rows = await byPair(w, runId);
+    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1, cardTitle: goldTitle });
+    expect(rows.get(w.pairIds[0])?.checklistId).toBeUndefined();
+    expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
+    expect(rows.get(w.pairIds[1])?.cardTitle).toBeUndefined();
+  });
+
   test("keep: a pair added afterwards is matched in the new set", async () => {
     const { w, runId } = await goldRun();
     await setTo(w, runId, w.fx.baseId, "keep");

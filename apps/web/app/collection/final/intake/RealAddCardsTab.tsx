@@ -31,6 +31,7 @@ import { useOneOffQuery } from "@/src/hooks/useOneOffQuery";
 import { useLeaveGuard } from "@/src/hooks/useLeaveGuard";
 import { Dropzone } from "@/app/print/placeholders/dropzone";
 import { ScanImage } from "@/app/print/placeholders/scan-image";
+import CopyButton from "@/components/modules/CopyButton";
 import CardPhotoViewer, { VIEWER_WORDS } from "@/components/modules/CardPhotoViewer/CardPhotoViewer";
 import ScanPhotoViewer from "@/components/modules/CardPhotoViewer/ScanPhotoViewer";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
@@ -76,6 +77,7 @@ import {
   bandOfRow,
   cardLabel,
   columnsClear,
+  compsSearchLine,
   EDIT_RENDERING_LINE,
   editStateOf,
   parseMinPrice,
@@ -3178,6 +3180,8 @@ function RunWorkspace({
                 onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
                 wide={wide}
+                // NEO-1087: a wide run's pick title is never a set name.
+                setName={row.cardTitle ?? (wide ? undefined : runSetName(run))}
                 name={nameOf(row)}
                 which={whichOf(row)}
                 serials={serials}
@@ -4439,6 +4443,7 @@ function ReviewTile({
   onCheckGone,
   runId,
   wide,
+  setName,
   name,
   which,
   serials,
@@ -4469,6 +4474,8 @@ function ReviewTile({
   runId: Id<"intakeRuns">;
   /** NEO-939: the run's pick reaches wider than one checklist. */
   wide: boolean;
+  /** NEO-1087: the card's set, for the copied search line. */
+  setName: string | undefined;
   /** The card's name on its controls, told apart from any other waiting tile that reads the same. */
   name: string;
   /** NEO-1073: ", card 2 of 2" where several tiles are this card; "" otherwise. */
@@ -4516,11 +4523,29 @@ function ReviewTile({
         </div>
         {/* Under the scans when the lane is too narrow for both (tablets and small laptops). */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
-          <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
-            {cardLabel(row.card)}
-            {/* NEO-1073: what Count and Different Cards are described by. */}
-            {which && <span className="sr-only">{which}</span>}
-          </p>
+          {/* NEO-1087: the copy button sits on the title's line and outside the
+              title, which describes Count. `contents` lets a refused copy's
+              instruction take a line of its own under them. */}
+          <div className="flex flex-wrap items-start gap-x-1">
+            <p id={titleId} className="m-0 min-w-0 max-w-[calc(100%-1.75rem)] truncate text-sm font-semibold text-ink">
+              {cardLabel(row.card)}
+              {/* NEO-1073: what Count and Different Cards are described by. */}
+              {which && <span className="sr-only">{which}</span>}
+            </p>
+            {row.card && (
+              <CopyButton
+                // A card picked again starts over: no check mark left from the last one.
+                key={row.card._id}
+                variant="icon"
+                tone="blue"
+                className="contents! [&>button]:-my-0.5"
+                value={compsSearchLine(row.card, setName)}
+                copyLabel={`Copy ${label}`}
+                copiedMessage="Copied"
+                failedMessage="Copy failed — select the text and copy manually"
+              />
+            )}
+          </div>
           <TwinLine which={which} />
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
           <RowBand row={bandRow} wide={wide} />
