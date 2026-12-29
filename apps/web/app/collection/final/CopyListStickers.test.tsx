@@ -25,10 +25,12 @@ const line = (id: string, homeKind: "box" | "binder", quantity: number): Copy =>
   quantity,
 });
 
-function show(copies: Copy[], names: string[], stickerCaption: string | undefined, listing = true) {
+const STICKER = { cardNumber: "38", caption: "#38 Griffey" };
+
+function show(copies: Copy[], names: string[], sticker: typeof STICKER | undefined, listing = true) {
   const store = { kind: "convex", capabilities: REAL_CAPABILITIES, listing: stubListing({}) } as never;
   const list = (
-    <CopyList name="#38 Ken Griffey Jr." copies={copies} names={names} stickerCaption={stickerCaption} onRemove={() => {}} />
+    <CopyList name="#38 Ken Griffey Jr." copies={copies} names={names} sticker={sticker} onRemove={() => {}} />
   );
   return render(
     <Theme>
@@ -46,14 +48,14 @@ afterEach(() => {
 
 describe("Print price sticker on a card's copies", () => {
   it("is on a box line, named for the card and the line, and never on a binder line", () => {
-    show([line("a", "box", 1), line("b", "binder", 1), line("c", "box", 3)], ["Raw, Mint", "Raw, Near Mint", "Raw ×3"], "#38 Griffey");
+    show([line("a", "box", 1), line("b", "binder", 1), line("c", "box", 3)], ["Raw, Mint", "Raw, Near Mint", "Raw ×3"], STICKER);
     expect(screen.getByRole("button", { name: "Print price sticker, #38 Ken Griffey Jr., Raw, Mint" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Print price stickers, #38 Ken Griffey Jr., Raw ×3" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /^Print price sticker/ })).toHaveLength(2);
   });
 
-  it("is not there in the demo, or for a panel that gave no caption", () => {
-    show([line("a", "box", 1)], ["Raw"], "#38 Griffey", false);
+  it("is not there in the demo, or for a panel that gave no sticker", () => {
+    show([line("a", "box", 1)], ["Raw"], STICKER, false);
     expect(screen.queryByRole("button", { name: /^Print price sticker/ })).toBeNull();
     cleanup();
     show([line("a", "box", 1)], ["Raw"], undefined);
@@ -65,7 +67,7 @@ describe("Print price sticker on a card's copies", () => {
       username: "slugger",
       stickers: [{ copyId: "c", token: "tok-1", dollars: 12, caption: "#38 Griffey", quantity: 3, label: "raw" }],
     });
-    show([line("c", "box", 3)], ["Raw ×3"], "#38 Griffey");
+    show([line("c", "box", 3)], ["Raw ×3"], STICKER);
     fireEvent.click(screen.getByRole("button", { name: "Print price stickers, #38 Ken Griffey Jr., Raw ×3" }));
     const dialog = await screen.findByRole("dialog", { name: "Print price stickers" });
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("3 stickers to print"));

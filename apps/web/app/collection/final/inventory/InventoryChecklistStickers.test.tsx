@@ -12,14 +12,14 @@ vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSigne
 vi.mock("../stickers/PrintPriceStickers", () => ({
   default: ({ copies, applyMinimum }: PrintPriceStickersProps) => (
     <output aria-label="Stickers asked for" data-minimum={String(applyMinimum === true)}>
-      {JSON.stringify(copies.map((c) => [c.caption, c.quantity]))}
+      {JSON.stringify(copies.map((c) => [c.caption, c.quantity, c.cardNumber]))}
     </output>
   ),
 }));
 
 import FinalCollectionPage from "../FinalCollectionPage";
 
-const asked = () => JSON.parse(screen.getByRole("status", { name: "Stickers asked for" }).textContent ?? "") as [string, number][];
+const asked = () => JSON.parse(screen.getByRole("status", { name: "Stickers asked for" }).textContent ?? "") as [string, number, string][];
 const shortNames = () =>
   screen
     .getAllByRole("textbox", { name: /^Quantity of / })
@@ -59,6 +59,8 @@ describe("the checklist's price stickers", () => {
     // Card one's two lines, one a box; card two's one, though "Adding to" is the other box.
     await waitFor(() => expect(mine(one).map(([, n]) => n)).toEqual([1, 1]));
     expect(mine(two).map(([, n]) => n)).toEqual([1]);
+    // Each carries its card's number, which the print is ordered by (NEO-1074).
+    for (const [caption, , cardNumber] of asked()) expect(caption.split(" ")[0]).toBe(`#${cardNumber}`);
     expect(screen.getByRole("status", { name: "Stickers asked for" }).getAttribute("data-minimum")).toBe("true");
 
     // The Show filter narrows it.

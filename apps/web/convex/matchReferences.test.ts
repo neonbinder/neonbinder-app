@@ -559,6 +559,8 @@ describe("a Base's border sample", () => {
   test("over the hour nothing is dropped: one retry each, the Base with fewer first", async () => {
     const s = await setup();
     const other = await otherBase(s);
+    // The hour is half gone: its reset and every turn fall inside the look-ahead, no follow-up does.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     await measuredRows(s, 2);
     await spendAllowance(s);
     const started = Date.now();

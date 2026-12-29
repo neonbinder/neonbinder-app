@@ -10,7 +10,6 @@ import { QUIET_BUTTON } from "../../prototypes/p3/classes";
 import { useListing } from "../data/store";
 import {
   planStickers,
-  refusalLine,
   REFUSAL_LINE,
   stickerPages,
   type MintResult,
@@ -43,8 +42,9 @@ export interface PrintPriceStickersProps {
  * `saleStickers.mint` for every copy as it opens, which is the only way to know
  * what can print: it then says how many stickers there are, offers the price-free
  * print (D4), and lists each card left out with the reason the seller can act on
- * (no price, under the minimum, a slab with no cert, no public profile). The ones that can print
- * print; nothing is held back for the ones that can't (S11). Left out where the
+ * (no price, a slab with no cert, no public profile). A card under the minimum is
+ * not listed (NEO-1074). The ones that can print, in card number order, print;
+ * nothing is held back for the ones that can't (S11). Left out where the
  * store lists nowhere (the public demo), and never on a binder copy: hosts hand
  * over box copies only.
  */
@@ -223,7 +223,7 @@ function StickersDialog({
                       {REFUSAL_LINE[reason]}
                     </Link>
                   ) : (
-                    `${refusalLine(reason, plan.minimumCents)}: ${captions.join(", ")}`
+                    `${REFUSAL_LINE[reason]}: ${captions.join(", ")}`
                   )}
                 </li>
               ))}
