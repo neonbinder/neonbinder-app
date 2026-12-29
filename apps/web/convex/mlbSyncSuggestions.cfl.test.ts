@@ -121,7 +121,7 @@ describe("seedMyTestFootballSuggestion: cfl", () => {
       syncSource: "cfl" as const,
     };
     const seed = (extra: object) => admin.mutation(api.testing.seedMyTestFootballSuggestion, { ...base, ...extra });
-    for (const bad of ["188898", "991", "9900001", "-1000"]) {
+    for (const bad of ["770077", "991", "9900001", "-1000"]) {
       await expect(seed({ cflPlayerId: bad })).rejects.toThrow(/must be 99 and six digits/);
     }
     await expect(seed({ cflPlayerId: "99000007", weeks: { first: 1, last: 2 } })).rejects.toThrow(/takes cflPlayerId only/);
@@ -132,6 +132,33 @@ describe("seedMyTestFootballSuggestion: cfl", () => {
       admin.mutation(api.testing.seedMyTestFootballSuggestion, { ...base, syncSource: undefined, cflPlayerId: "99000001" }),
     ).rejects.toThrow(/needs syncSource cfl/);
     expect(await rows(t)).toHaveLength(0);
+  });
+});
+
+describe("seedMyTestFootballSuggestion: a player holding a real cfl.ca id", () => {
+  test.each([
+    ["770077", false],
+    ["99000015", true],
+  ])("the overlap kind on a holder of %s writes: %s", async (held, allowed) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const stint = { teamId: w.team, fromYear: S, toYear: S };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.quill, { teamYears: [stint] });
+      await linkPlayerSourceId(ctx, w.quill, "cflPlayerId", held);
+    });
+    const planted = t.withIdentity(ADMIN).mutation(api.testing.seedMyTestFootballSuggestion, {
+      kind: "managerPlayingOverlap",
+      targetName: "Quill Ferrent",
+      season: S,
+      syncSource: "cfl",
+      rosterTeamName: "Fixture Larks",
+    });
+    if (allowed) await planted;
+    else await expect(planted).rejects.toThrow(/real cfl\.ca player id/);
+    expect(await rows(t)).toHaveLength(allowed ? 1 : 0);
+    const quill = await t.run((ctx) => ctx.db.get(w.quill));
+    expect(quill?.teamYears).toHaveLength(allowed ? 2 : 1);
   });
 });
 
@@ -148,7 +175,7 @@ describe("seedMyTestFootballLinks: cfl ids", () => {
     const team = await t.run((ctx) => ctx.db.get(w.team));
     expect(team?.externalIds?.cflTeamId).toBe("990002");
     await expect(
-      admin.mutation(api.testing.seedMyTestFootballLinks, { player: { name: "Quill Ferrent", cflPlayerId: "188898" } }),
+      admin.mutation(api.testing.seedMyTestFootballLinks, { player: { name: "Quill Ferrent", cflPlayerId: "770077" } }),
     ).rejects.toThrow(/must be 99 and six digits/);
     await expect(
       admin.mutation(api.testing.seedMyTestFootballLinks, { team: { name: "Fixture Larks", cflTeamId: "19" } }),
@@ -160,7 +187,7 @@ describe("seedMyTestFootballLinks: cfl ids", () => {
     const w = await seedWorld(t);
     const admin = t.withIdentity(ADMIN);
     await t.run(async (ctx) => {
-      await linkPlayerSourceId(ctx, w.quill, "cflPlayerId", "188898");
+      await linkPlayerSourceId(ctx, w.quill, "cflPlayerId", "770077");
       await ctx.db.insert("teams", {
         name: "Fixture Stags",
         nameNormalized: normalizeTeamName("Fixture Stags"),
@@ -297,6 +324,34 @@ describe("removeSyncLinks: cfl links (NEO-1033)", () => {
       rosterTeamId: w.team,
     });
     expect(q.otherPlayerIds).toEqual([namesake]);
+  });
+
+  test("keeps a same-season stint on a team with no cfl.ca id, in the preview and the removal", async () => {
+    const t = convexTest(schema, modules);
+    const w = await linked(t);
+    const elsewhere = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("teams", {
+        name: "Fixture Herons",
+        nameNormalized: normalizeTeamName("Fixture Herons"),
+        sportId: w.sportId,
+        externalIds: { nflverseTeam: "ZZZ" },
+        lastUpdated: 1_700_000_000_000,
+      });
+      await ctx.db.patch(w.quill, {
+        teamYears: [
+          { teamId: w.team, fromYear: S, toYear: S },
+          { teamId: id, fromYear: S, toYear: S },
+        ],
+      });
+      return id;
+    });
+    const preview = await t
+      .withIdentity(ADMIN)
+      .query(api.mlbSyncSuggestions.removeSyncLinksPreview, { playerId: w.quill });
+    expect(preview?.stints).toEqual([expect.objectContaining({ team: expect.objectContaining({ name: "Fixture Larks" }) })]);
+    expect((await remove(t, w.quill, w.team)).status).toBe("removed");
+    const quill = await t.run((ctx) => ctx.db.get(w.quill));
+    expect(quill?.teamYears).toEqual([{ teamId: elsewhere, fromYear: S, toYear: S }]);
   });
 
   test("takes back the season the cfl night last read", async () => {

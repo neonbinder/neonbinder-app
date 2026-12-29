@@ -16,10 +16,11 @@ import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
-import { createCflClient } from "./adapters/cfl";
+import { createCflClient, MIN_INTERVAL_MS } from "./adapters/cfl";
 import { cflSyncIo } from "./cflSync";
 import { CFL_CLUBS, type CflClub } from "./lib/cflSync/clubs";
 import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
+import { FOOTBALL_ROWS_PER_CALL } from "./footballSyncWrites";
 
 const modules = (
   import.meta as unknown as {
@@ -286,6 +287,21 @@ describe("cflSync: the season window", () => {
     expect((await state(t)).leaseHeldUntil).toBeUndefined();
   });
 
+  test("override does not open the window: a real run off season still answers Off season", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const fake = installCfl(twoClubs());
+    at(Date.UTC(2027, 2, 1));
+    expect(await t.action(internal.cflSync.runNow, { override: true })).toEqual({
+      started: false,
+      reason: "Off season",
+    });
+    await settle(t);
+    expect(fake.calls).toEqual([]);
+    expect(await scheduled(t)).toHaveLength(0);
+    expect(await stateRows(t)).toHaveLength(0);
+  });
+
   test("off season on a deployment that never ran creates no state row", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
@@ -526,6 +542,272 @@ describe("cflSync: what fails", () => {
     });
     expect(fake.calls).toEqual([]);
     expect(await scheduled(t)).toHaveLength(0);
+  });
+});
+
+describe("cflSync: the night's sweep", () => {
+  /** Night one asks about Kit's birth date; NB's date is then corrected, so the question no longer holds. */
+  async function staleQuestion(t: T) {
+    const w = await seedWorld(t);
+    const kit = await seedPlayer(t, w.sportId, "Kit Fixturewood", {
+      cflPlayerId: "99000002",
+      teamYears: [{ teamId: w.stampeders, fromYear: S, toYear: S }],
+      birthDate: "1990-01-01",
+    });
+    installCfl(twoClubs());
+    await night(t);
+    expect((await suggestions(t)).map((r) => [r.kind, r.syncSource])).toEqual([["playerBirthDate", "cfl"]]);
+    await t.run((ctx) => ctx.db.patch(kit, { birthDate: "1997-05-02", birthYear: 1997 }));
+  }
+
+  test("a question that no longer holds is cleared, though the feed no longer names the player", async () => {
+    const t = convexTest(schema, modules);
+    await staleQuestion(t);
+    installCfl({});
+    await night(t);
+    expect(await suggestions(t)).toEqual([]);
+    expect((await counts(t)).suggestionsCleared).toBe(1);
+  });
+
+  test("a night on which all nine clubs answer 404 still clears it", async () => {
+    const t = convexTest(schema, modules);
+    await staleQuestion(t);
+    installCfl(Object.fromEntries(CFL_CLUBS.map((c) => [c.teamId, 404])));
+    await night(t);
+    expect((await counts(t)).failedFetches).toBe(CFL_CLUBS.length);
+    expect(await suggestions(t)).toEqual([]);
+    expect((await counts(t)).suggestionsCleared).toBe(1);
+  });
+});
+
+describe("cflSync: one NB player two clubs list under different ids", () => {
+  test("asks about both people: no link, no stint, no create", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const kit = await seedPlayer(t, w.sportId, "Kit Fixturewood", { birthDate: "1997-05-02" });
+    installCfl({
+      [LIONS.teamId]: [row(99000011, "Kit", "FIXTUREWOOD", "1997-05-02")],
+      [STAMPEDERS.teamId]: [row(99000012, "Kit", "FIXTUREWOOD", "1997-05-02")],
+    });
+    await night(t, { dryRun: true });
+    expect((await counts(t)).suggestionsRaised).toBe(2);
+
+    await night(t);
+    const asked = await suggestions(t);
+    expect(asked.map((r) => [r.kind, r.targetId, r.sourceId?.value]).sort()).toEqual([
+      ["playerIdentity", kit, "99000011"],
+      ["playerIdentity", kit, "99000012"],
+    ]);
+    expect(await holderOf(t, "99000011")).toBeNull();
+    expect(await holderOf(t, "99000012")).toBeNull();
+    expect((await allPlayers(t)).filter((p) => p.name === "Kit Fixturewood").map((p) => p._id)).toEqual([kit]);
+    expect((await t.run((ctx) => ctx.db.get(kit)))?.teamYears).toBeUndefined();
+  });
+});
+
+describe("cflSync: two new ids under one name on a club (NEO-817)", () => {
+  test("neither is swapped in, also when they land in different chunks: the holder keeps his id", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const kit = await seedPlayer(t, w.sportId, "Kit Fixturewood", {
+      cflPlayerId: "99000020",
+      teamYears: [{ teamId: w.lions, fromYear: S, toYear: S }],
+    });
+    // More rows than one apply call carries, between the two.
+    const fillers = Array.from({ length: FOOTBALL_ROWS_PER_CALL + 5 }, (_, i) =>
+      row(99100000 + i, `Filler${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`, "QUARRY"),
+    );
+    installCfl({
+      [LIONS.teamId]: [row(99000021, "Kit", "FIXTUREWOOD"), ...fillers, row(99000022, "Kit", "FIXTUREWOOD")],
+    });
+    await night(t);
+    expect((await counts(t)).idsSwapped).toBe(0);
+    expect((await holderOf(t, "99000020"))?._id).toBe(kit);
+    expect(await holderOf(t, "99000021")).toBeNull();
+    expect(await holderOf(t, "99000022")).toBeNull();
+  });
+});
+
+describe("cflSync: a person NB already holds", () => {
+  test("a different name and birth date are CFL questions, and his row is not touched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const kit = await seedPlayer(t, w.sportId, "Kit Fixturewood", {
+      cflPlayerId: "99000002",
+      teamYears: [{ teamId: w.stampeders, fromYear: S, toYear: S }],
+      birthDate: "1990-01-01",
+    });
+    const before = await t.run((ctx) => ctx.db.get(kit));
+    installCfl({ [STAMPEDERS.teamId]: [row(99000002, "Christopher", "FIXTUREWOOD", "1997-05-02")] });
+    await night(t);
+    expect(await t.run((ctx) => ctx.db.get(kit))).toEqual(before);
+    const asked = (await suggestions(t)).sort((a, b) => a.kind.localeCompare(b.kind));
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toMatchObject({
+      kind: "playerBirthDate",
+      targetId: kit,
+      syncSource: "cfl",
+      mlbBirthDate: "1997-05-02",
+    });
+    expect(asked[1]).toMatchObject({
+      kind: "playerName",
+      targetId: kit,
+      syncSource: "cfl",
+      mlbName: "Christopher Fixturewood",
+    });
+  });
+
+  test("a missing birth date is filled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const kit = await seedPlayer(t, w.sportId, "Kit Fixturewood", {
+      cflPlayerId: "99000002",
+      teamYears: [{ teamId: w.stampeders, fromYear: S, toYear: S }],
+    });
+    installCfl(twoClubs());
+    await night(t);
+    expect(await t.run((ctx) => ctx.db.get(kit))).toMatchObject({ birthDate: "1997-05-02", birthYear: 1997 });
+    expect((await counts(t)).birthDatesFilled).toBe(1);
+    expect(await suggestions(t)).toEqual([]);
+  });
+});
+
+describe("cflSync: a club with two era rows covering the season", () => {
+  test("waits: none of its people are written and no stint changes", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run((ctx) =>
+      ctx.db.insert("teams", {
+        name: "Fixture Cougars",
+        nameNormalized: normalizeTeamName("Fixture Cougars"),
+        sportId: w.sportId,
+        leagueId: w.leagueId,
+        yearsActive: { from: 1954 },
+        externalIds: { cflTeamId: LIONS.teamId },
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const sol = await seedPlayer(t, w.sportId, "Sol Fixturewood", {
+      cflPlayerId: "99000009",
+      teamYears: [{ teamId: w.lions, fromYear: 2024, toYear: S - 1 }],
+    });
+    installCfl({
+      ...twoClubs(),
+      [LIONS.teamId]: [row(99000001, "Ari", "FIXTUREWOOD"), row(99000009, "Sol", "FIXTUREWOOD", "1995-01-01")],
+    });
+    const before = await t.run((ctx) => ctx.db.get(sol));
+    await night(t);
+    expect(await t.run((ctx) => ctx.db.get(sol))).toEqual(before);
+    expect(await holderOf(t, "99000001")).toBeNull();
+    expect(await playerNamed(t, "Ari Fixturewood")).toBeUndefined();
+    expect(await suggestions(t)).toEqual([]);
+    const s = await state(t);
+    expect(s.lastRun?.outcome).toBe("ok");
+    expect(s.lastRun?.detail?.failures).toContain(`Waiting: ${LIONS.name}`);
+    // The other clubs go on.
+    expect(await holderOf(t, "99000002")).not.toBeNull();
+  });
+});
+
+describe("cflSync: pacing", () => {
+  test("pauses eight times, once before each club after the first", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const fake = installCfl(twoClubs());
+    const log: string[] = [];
+    cflSyncIo.pause = async () => {
+      log.push(`pause after ${fake.calls.length}`);
+    };
+    await night(t);
+    expect(log).toEqual(Array.from({ length: CFL_CLUBS.length - 1 }, (_, i) => `pause after ${i + 1}`));
+    expect(fake.calls).toEqual(CFL_CLUBS.map((c) => c.teamId));
+  });
+
+  test("the production pause waits the adapter's minimum interval", async () => {
+    vi.useFakeTimers();
+    try {
+      let done = false;
+      const waiting = realIo.pause().then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(MIN_INTERVAL_MS - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(done).toBe(true);
+      await waiting;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("cflSync: a failed night is raised", () => {
+  const failedSteps = async (t: T) => (await scheduled(t)).filter((s) => s.state.kind === "failed").length;
+
+  test("a real partial night throws from its last step; the same dry run does not", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installCfl({ ...twoClubs(), [LIONS.teamId]: 404 });
+    await night(t, { dryRun: true });
+    expect((await state(t)).lastRun?.outcome).toBe("partial");
+    expect(await failedSteps(t)).toBe(0);
+    await night(t);
+    expect((await state(t)).lastRun?.outcome).toBe("partial");
+    expect(await failedSteps(t)).toBe(1);
+  });
+
+  test("a real safety stop throws; the same dry run does not", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installCfl(twoClubs());
+    const real = { ...DEFAULT_SAFETY_THRESHOLDS };
+    Object.assign(DEFAULT_SAFETY_THRESHOLDS, { playersCreated: 2 });
+    try {
+      await night(t, { dryRun: true });
+      expect(await failedSteps(t)).toBe(0);
+      await night(t);
+      expect((await state(t)).lastRun?.error).toContain("Safety stop");
+      expect(await failedSteps(t)).toBe(1);
+    } finally {
+      Object.assign(DEFAULT_SAFETY_THRESHOLDS, real);
+    }
+  });
+});
+
+describe("cflSync: the lease over a run", () => {
+  test("an expired lease is taken over", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    await t.run((ctx) =>
+      ctx.db.insert("cflSyncState", { pass: "cflRosters", lease: { runId: "gone", expiresAt: Date.now() - 1 } }),
+    );
+    installCfl(twoClubs());
+    expect((await night(t)).started).toBe(true);
+    expect((await state(t)).lastRun?.outcome).toBe("ok");
+    expect((await state(t)).leaseHeldUntil).toBeUndefined();
+  });
+
+  test("a run that loses its lease stops the chain: no further read, no write, no summary", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const fake = installCfl(twoClubs());
+    const theirs = { runId: "other", expiresAt: Date.now() + 60_000 };
+    // Another run takes the lease while the second club is being read.
+    let stolen = false;
+    cflSyncIo.pause = async () => {
+      if (stolen) return;
+      stolen = true;
+      await t.run(async (ctx) => {
+        const [anchor] = await ctx.db.query("cflSyncState").collect();
+        await ctx.db.patch(anchor._id, { lease: theirs });
+      });
+    };
+    await night(t);
+    expect(fake.calls).toHaveLength(2);
+    expect(await allPlayers(t)).toHaveLength(0);
+    const [anchor] = await stateRows(t);
+    expect(anchor.lease).toEqual(theirs);
+    expect(anchor.lastRun).toBeUndefined();
   });
 });
 
