@@ -360,3 +360,4 @@
 - [Take-down warning specs](patterns_take_down_warning_specs.md) — NEO-973 settle a No before a reload; silent-save plant; stale Vite plant; in-person sale; "No league" target card, binder copy by Take off sale; BSC borrowed photo by "1 updated"
 - [Stuck listing specs](patterns_stuck_listing_specs.md) — NEO-982 refused take-downs and lowerings: DELETE names no card, end() hits the fault, keep the refusal for the next Sync, app-only plants
 - [Same-name teams, two leagues](patterns_same_name_teams_in_two_leagues_spec.md) — NEO-991: wait for "Saved League" before a goto; read-only catalogue player; Card league is the proof
+- [End a stubbed print, inert focus](patterns_end_a_stubbed_print_and_the_inert_focus_hand_off.md) — NEO-1102 stubClosablePrintDialog; rAF focus onto a still-inert page, invisible to jsdom
