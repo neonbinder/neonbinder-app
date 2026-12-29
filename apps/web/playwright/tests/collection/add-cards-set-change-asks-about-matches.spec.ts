@@ -240,6 +240,17 @@ test(
       // McFadden keeps his Bravo card (#161); he is not matched to Alpha's #160.
       await expect(bravoMcfadden.getByText(/^Check this \d+%$/)).toBeVisible();
       await expect(alphaMcfadden).toHaveCount(0);
+      // NEO-1087: the line his tile copies for comps names his own set, not the run's new one.
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await bravoMcfadden.getByRole("button", { name: "Copy #161 Darren McFadden", exact: true }).click();
+      await expect(bravoMcfadden.getByRole("status").filter({ hasText: /^Copied$/ })).toHaveCount(1);
+      const pasteTab = await page.context().newPage();
+      await pasteTab.setContent('<label>Search <input type="text"></label>');
+      const search = pasteTab.getByLabel("Search");
+      await search.focus();
+      await pasteTab.keyboard.press("ControlOrMeta+V");
+      await expect(search).toHaveValue(`${bravoTitle} Darren McFadden #161`);
+      await pasteTab.close();
       await save("#161 Darren McFadden").click();
       copiesLeft.push({ insert: bravo, number: "161" });
       await expect(saved).toHaveAccessibleName("Saved, 2");

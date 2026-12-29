@@ -9575,6 +9575,16 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(mocks.mutation("intakeRuns.saveIntakeMatch")).not.toHaveBeenCalled();
   });
 
+  it("a refused copy shows the line itself, and selecting it doesn't jump to Count", async () => {
+    writeText.mockImplementation(() => Promise.reject(new Error("denied")));
+    show({ variantTitle: FULL });
+    const button = await press(`Copy ${CARD}`);
+    expect(said(button)).toBe(`Copy failed — select and copy: ${FULL} Makai Lemon #LA-ML`);
+    button.focus();
+    fireEvent.click(button.parentElement!.querySelector('[role="status"]')!);
+    expect(document.activeElement).toBe(button);
+  });
+
   it("sits beside the title, outside the text that describes Count", async () => {
     show({ variantTitle: FULL });
     const button = await screen.findByRole("button", { name: `Copy ${CARD}` });
@@ -9591,6 +9601,14 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     );
     await press(`Copy ${CARD}`);
     expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+  });
+
+  it("a card picked again starts over: no \"Copied\" left from the last one", async () => {
+    const view = show({ variantTitle: FULL });
+    expect(said(await press(`Copy ${CARD}`))).toBe("Copied");
+    mocks.data.matches = [row({ cardId: "card2", card: { _id: "card2", cardNumber: "LA-CP", cardName: "Cole Payton" }, byUser: true })];
+    view.rerender(<Tab runId={mocks.data.run!._id as never} />);
+    expect(said(await screen.findByRole("button", { name: "Copy #LA-CP Cole Payton" }))).toBe("");
   });
 
   it("a card kept from another checklist when the set changed copies its own set", async () => {

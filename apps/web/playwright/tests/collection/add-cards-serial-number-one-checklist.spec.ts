@@ -138,6 +138,18 @@ test(
       await pasteTab.keyboard.press("ControlOrMeta+V");
       await expect(search).toHaveValue(`${setTitle} Base ${card.playerName} #${card.cardNumber}`);
       await pasteTab.close();
+      // The browser refuses the clipboard: the tile shows the line itself, to copy by hand.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async () => Promise.reject(new DOMException("denied", "NotAllowedError")) },
+        });
+      });
+      await matched.getByRole("button", { name: `Copy ${label}`, exact: true }).click();
+      await expect(
+        matched.getByText(`Copy failed — select and copy: ${setTitle} Base ${card.playerName} #${card.cardNumber}`, { exact: true }),
+      ).toBeVisible();
+      await expectAccessible(page, { label: "Add cards on one checklist, a refused copy" });
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await saveMatched.click();
       copyLeft = true;

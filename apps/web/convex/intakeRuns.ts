@@ -1386,8 +1386,8 @@ export const listIntakeMatches = query({
       const c = await cardDoc(id);
       return c ? cardSummaryOf(c) : null;
     };
-    // NEO-939: titles for a wide run; NEO-1087: and for a card kept from another
-    // checklist when the run's set changed.
+    // NEO-939: titles for a wide run; NEO-1087: and for a waiting card kept from
+    // another checklist when the run's set changed.
     const wideRun = run.variantId === undefined && run.scope !== undefined;
     const reader = new CatalogReader(ctx);
     const titles = new Map<Id<"selectorOptions">, string | undefined>();
@@ -1396,6 +1396,7 @@ export const listIntakeMatches = query({
       return titles.get(rowId);
     };
     const wideFields = async (row: Doc<"intakeMatches">) => {
+      if (!wideRun && row.savedAt !== undefined) return {};
       const checklistId = row.cardId ? (await cardDoc(row.cardId))?.selectorOptionId : undefined;
       if (!wideRun && checklistId === run.variantId) return {};
       const cardTitle = checklistId ? await titleOf(checklistId) : undefined;
