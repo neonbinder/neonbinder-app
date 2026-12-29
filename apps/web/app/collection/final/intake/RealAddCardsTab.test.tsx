@@ -3033,7 +3033,7 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     expect(held()).toBe(false);
   });
 
-  it("says the stickers will show as new again when they printed but could not be recorded", async () => {
+  it("says some stickers may show as new again when they printed but could not be recorded", async () => {
     record().mockRejectedValue(new Error("offline"));
     show([saved(1)]);
     await screen.findByRole("button", { name: "Done adding photos" });
@@ -3046,10 +3046,19 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
   /** Runs the screen's optimistic update over the still-to-print answer, as the client would. */
   const optimisticOver = (before: ToPrint | undefined, args: unknown) => {
     let written: ToPrint | undefined;
+    const reads: [string, unknown][] = [];
     mocks.optimistic.get("intakeRuns.recordIntakeStickerPrint")!(
-      { getQuery: () => before, setQuery: (_ref, _args, value) => void (written = value as ToPrint) },
+      {
+        getQuery: (ref, queryArgs) => (reads.push([ref, queryArgs]), before),
+        setQuery: (ref, queryArgs, value) => {
+          reads.push([ref, queryArgs]);
+          written = value as ToPrint;
+        },
+      },
       args,
     );
+    // The write lands only on the exact query the button reads.
+    for (const read of reads) expect(read).toEqual(["intakeRuns.listIntakeStickersToPrint", { runId: (args as { runId: string }).runId }]);
     return written;
   };
 
