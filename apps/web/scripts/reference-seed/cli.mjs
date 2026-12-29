@@ -109,6 +109,11 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // detail.cards[].cardId inside the sync member). Drained by the same reset
   // batch, with their threads (`requestMessages`, which hold no selector id).
   "requests",
+  // NEO-1098 — price guidance read from an owner's seller sheet (checklistId,
+  // cardId) and each checklist's read state (checklistId). Drained by the reset
+  // (`resetMarketplaceListingBatch`), before the selector rows and the cards.
+  "priceGuideValues",
+  "priceGuideChecklists",
   // NEO-378 — a collector's common price per variant (variantId). Drained by
   // the reset (`resetVariantCommonPricesBatch`), before the selector rows.
   "variantCommonPrices",

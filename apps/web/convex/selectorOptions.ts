@@ -13318,7 +13318,8 @@ export const resetVariantCommonPricesBatch = internalMutation({
  * stored listed totals (`marketplaceListedTotals`), the NEO-415 eBay
  * link rows (`marketplaceListingLinks`), the NEO-749 MySlabs link rows
  * (`myslabsListingLinks`), the NEO-831 sale stickers (`saleStickers`),
- * dealer sticker captions (`stickerCaptions`) and
+ * dealer sticker captions (`stickerCaptions`), the NEO-1098 price guidance
+ * (`priceGuideValues`, `priceGuideChecklists`) and
  * `marketplaceSales`, filling one batch across them (the
  * `resetIntakeRunsBatch` shape). Sales take a smaller share because a sale
  * carries its items array. Every collector's, across every account; armed
@@ -13348,6 +13349,9 @@ export const resetMarketplaceListingBatch = internalMutation({
       // NEO-831 — sale stickers name a card, and so do a dealer's sticker captions.
       "saleStickers",
       "stickerCaptions",
+      // NEO-1098 — price guidance names a checklist and a card.
+      "priceGuideValues",
+      "priceGuideChecklists",
     ] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);

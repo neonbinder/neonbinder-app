@@ -1384,6 +1384,9 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     "privateSets",
     // NEO-720 — the unified requests (subject.variantId, detail.addedSetId).
     "requests",
+    // NEO-1098 — a seller's saved sale values name a checklist and its cards.
+    "priceGuideValues",
+    "priceGuideChecklists",
     // NEO-378 — a collector's common price names a variant row.
     "variantCommonPrices",
     // NEO-379 — an intake run names the variant it matches in; NEO-939 — a
@@ -1695,6 +1698,21 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         recount: { token: "t", afterVariantId: card.selectorOptionId, sum: 0, startedAt: 0 },
         lastUpdated: 0,
       });
+      // NEO-1098 — one saved sale value and its checklist row.
+      await ctx.db.insert("priceGuideValues", {
+        ownerId: "user",
+        source: "bsc",
+        checklistId: card.selectorOptionId,
+        conditionKey: "near_mint",
+        cardId: card._id,
+        lastSoldCents: 25,
+      });
+      await ctx.db.insert("priceGuideChecklists", {
+        ownerId: "user",
+        source: "bsc",
+        checklistId: card.selectorOptionId,
+        conditionKey: "near_mint",
+      });
       // NEO-536 / NEO-720 — a collector's report of that variant, naming the
       // card: a sync request, drained with the other requests.
       await ctx.db.insert("requests", {
@@ -1881,8 +1899,9 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       intakeRunsDeleted: 3, // NEO-939: the run, its match and the match's check
       // NEO-427: the job, its image, its pair, and the pair the intake match names.
       placeholderJobsDeleted: 4,
-      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row; NEO-759: the listed total.
-      marketplaceListingDeleted: 6,
+      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row; NEO-759: the listed total;
+      // NEO-1098: the price value and its checklist row.
+      marketplaceListingDeleted: 8,
       publishedChecklistLinksDeleted: 12,
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,
