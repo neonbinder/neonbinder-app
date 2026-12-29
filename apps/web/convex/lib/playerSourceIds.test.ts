@@ -197,6 +197,16 @@ describe("linkPlayerSourceId", () => {
     expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "nhlPlayerId", "901"))).toBe("invalid");
   });
 
+  test("NEO-1033: a player holds one cfl.ca id; another is not taken, and a bad one is refused", async () => {
+    const { t, a, b } = await world();
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cflPlayerId", "99000001"))).toBe("linked");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "cflPlayerId", "99000002"))).toBe("playerHoldsOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "cflPlayerId", "99000001"))).toBe("heldByOther");
+    expect(await t.run((ctx) => linkPlayerSourceId(ctx, b, "cflPlayerId", "-1000"))).toBe("invalid");
+    expect(await t.run((ctx) => sourceIdsOfPlayer(ctx, a))).toEqual({ cflPlayerId: "99000001" });
+    expect(await t.run((ctx) => playerIdsBySourceId(ctx, "cflPlayerId", "99000001"))).toEqual([a]);
+  });
+
   test("NEO-956: the men's and women's soccer slots are apart, and each keeps one id per person", async () => {
     const { t, a, b } = await world();
     expect(await t.run((ctx) => linkPlayerSourceId(ctx, a, "espnSoccerAthleteId", "91"))).toBe("linked");
