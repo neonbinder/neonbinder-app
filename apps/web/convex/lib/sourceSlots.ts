@@ -164,7 +164,8 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
  * "espnCollegeBasketball" = both college coach passes. Never reuse a pro key for
  * college basketball (it would be judged under the pro flag). NEO-907: "nhl" =
  * the whole NHL night and its histories (players, draft picks and head coaches),
- * and the NHL only: another hockey league takes a key of its own. NEO-1033:
+ * and the NHL only: another hockey league takes a key of its own. NEO-956:
+ * "espnSoccer" = the soccer night, men's and women's clubs both. NEO-1033:
  * "cfl" = the cfl.ca roster nightly.
  */
 export const syncSourceValidator = v.union(
@@ -178,6 +179,7 @@ export const syncSourceValidator = v.union(
   v.literal("wehoopCollege"),
   v.literal("espnCollegeBasketball"),
   v.literal("nhl"),
+  v.literal("espnSoccer"),
   v.literal("cfl"),
 );
 export type SyncSource = Infer<typeof syncSourceValidator>;
@@ -192,6 +194,7 @@ export const SYNC_SOURCES = [
   "wehoopCollege",
   "espnCollegeBasketball",
   "nhl",
+  "espnSoccer",
   "cfl",
 ] as const;
 
@@ -368,6 +371,8 @@ export const SYNC_SOURCE_SEASON_SPAN: Record<SyncSource, 0 | 1> = {
   espnCollegeBasketball: 1,
   // NB stores an NHL season as its start year alone (2026-27 is 2026).
   nhl: 0,
+  // ESPN labels a soccer season by its start year, as NB stores it.
+  espnSoccer: 0,
   cfl: 0,
 };
 

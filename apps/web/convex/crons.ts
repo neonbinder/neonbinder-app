@@ -304,6 +304,23 @@ crons.daily(
 );
 
 /**
+ * NEO-956 - the nightly soccer sync: ESPN's club rosters, men's leagues then
+ * women's (the season added to each listed player's stint on his NB club, a
+ * continuing stint extended, a player NB lacks created and linked by his ESPN
+ * id), with every real doubt left as an "ESPN:" suggestion in Player
+ * Management. A club is written only while today is inside its season's dates.
+ * Daily at 13:37 UTC, after the other sports, alongside the CFL. Its own lease, its own safety
+ * stop and its own flag: a no-op unless `SOCCER_SYNC_ENABLED` is "true" (the
+ * entry returns before any fetch, read or write). See `soccerSync.ts`.
+ */
+crons.daily(
+  "sync soccer rosters",
+  { hourUTC: 13, minuteUTC: 37 },
+  internal.soccerSync.nightly,
+  {},
+);
+
+/**
  * NEO-1033 — the nightly CFL roster sync (cfl.ca, the league's own site): each
  * of the nine clubs' active roster (the season added to each player's stint on
  * his club's NB team, a continuing stint extended, a player NB lacks created
