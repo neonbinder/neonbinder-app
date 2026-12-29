@@ -886,11 +886,15 @@ export const fakeBscSheetPriceValidator = v.object({
 });
 type FakeBscSheetPrice = (typeof fakeBscSheetPriceValidator)["type"];
 
-/** Throws on the first entry the fake would refuse. An empty list clears. */
-export function checkFakeBscSheetPrices(prices: FakeBscSheetPrice[]): void {
-  if (prices.length > MAX_FAKE_BSC_SHEET_PRICES) {
+function checkFakeBscSheetPriceCount(count: number): void {
+  if (count > MAX_FAKE_BSC_SHEET_PRICES) {
     throw new Error(`Set at most ${MAX_FAKE_BSC_SHEET_PRICES} sheet prices`);
   }
+}
+
+/** Throws on the first entry the fake would refuse. An empty list clears. */
+export function checkFakeBscSheetPrices(prices: FakeBscSheetPrice[]): void {
+  checkFakeBscSheetPriceCount(prices.length);
   const seen = new Set<string>();
   for (const price of prices) {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(price.cardId)) throw new Error("A sheet price's cardId must be a BSC card id");
@@ -912,6 +916,31 @@ export function checkFakeBscSheetPrices(prices: FakeBscSheetPrice[]): void {
     seen.add(key);
   }
 }
+
+/**
+ * NEO-1098: one `testing.setMyBscSheetPrices` entry: the fake's own, or one
+ * naming an NB card (`nbCardId`) instead of the fake's `cardId`, for a spec that
+ * only knows the card it made. Exactly one of the two.
+ */
+export const myBscSheetPriceValidator = v.object({
+  ...fakeBscSheetPriceValidator.fields,
+  cardId: v.optional(v.string()),
+  nbCardId: v.optional(v.id("cardChecklist")),
+});
+
+/** NEO-1098: each card's own BuySportsCards id, from its link; null where the card is gone or has none. */
+export const bscRefsOfCards = internalQuery({
+  args: { cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.array(v.union(v.string(), v.null())),
+  handler: async (ctx, args) => {
+    const refs: Array<string | null> = [];
+    for (const cardId of args.cardIds) {
+      const card = await ctx.db.get(cardId);
+      refs.push(card?.platformData?.bsc?.ref || null);
+    }
+    return refs;
+  },
+});
 
 /** Throws on an order `parseBscOrder` could not read back. */
 export function checkFakeBscOrder(order: FakeBscOrder): void {
@@ -974,17 +1003,31 @@ export const setMyBscFaults = action({
  * NEO-1098 — replace the market prices on the caller's fake seller sheet
  * (`lastSoldPrice`, `leastPriceForType`); `[]` clears them. A single-condition
  * read carries them; with none set no row has either. The fake's reset clears
- * them with the rest of the namespace.
+ * them with the rest of the namespace. An entry may name an NB card
+ * (`nbCardId`): its BuySportsCards id is read from the card's link here.
  */
 export const setMyBscSheetPrices = action({
-  args: { prices: v.array(fakeBscSheetPriceValidator) },
+  args: { prices: v.array(myBscSheetPriceValidator) },
   returns: v.object({ prices: v.number() }),
   handler: async (ctx, args) => {
     const ns = await callerFakeBscNamespace(ctx);
-    checkFakeBscSheetPrices(args.prices);
-    const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.setSheetPrices, { ns, prices: args.prices });
+    checkFakeBscSheetPriceCount(args.prices.length);
+    if (args.prices.some((p) => (p.cardId === undefined) === (p.nbCardId === undefined))) {
+      throw new Error("A sheet price names its card by cardId or nbCardId, one of the two");
+    }
+    const nbCardIds = args.prices.flatMap((p) => (p.nbCardId === undefined ? [] : [p.nbCardId]));
+    const refs: Array<string | null> =
+      nbCardIds.length === 0 ? [] : await ctx.runQuery(internal.testing.bscRefsOfCards, { cardIds: nbCardIds });
+    const refOf = new Map(nbCardIds.map((id, i) => [id, refs[i]]));
+    const prices = args.prices.map(({ cardId, nbCardId, ...price }) => {
+      const ref = nbCardId === undefined ? cardId : refOf.get(nbCardId);
+      if (!ref) throw new Error("That card has no BuySportsCards id to set a sheet price on");
+      return { ...price, cardId: ref };
+    });
+    checkFakeBscSheetPrices(prices);
+    const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.setSheetPrices, { ns, prices });
     requireFakeBscDone(done, "set the sheet prices");
-    return { prices: args.prices.length };
+    return { prices: prices.length };
   },
 });
 

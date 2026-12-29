@@ -17,6 +17,7 @@ import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import schema from "./schema";
+import { insertTestCard } from "../lib/testing/card-row";
 import { __resetContractCache } from "./credentials";
 import { resolveBscTarget } from "./lib/bscHttp";
 import {
@@ -561,6 +562,66 @@ describe("setMyBscSheetPrices (NEO-1098)", () => {
     nextResult = FAILED;
     const t = convexTest(schema, modules);
     await expect(set(t, [price])).rejects.toThrow(/did not set the sheet prices/);
+  });
+
+  /** An NB card, linked to BuySportsCards as `ref` or not at all. */
+  const nbCard = (t: ReturnType<typeof convexTest>, ref?: string) =>
+    t.run(async (ctx) => {
+      const sport = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        lastUpdated: 0,
+      });
+      return await insertTestCard(ctx, {
+        selectorOptionId: sport,
+        cardNumber: "1",
+        cardName: "Card",
+        platformData: ref ? { bsc: { ref, src: "b0" } } : {},
+        sortOrder: 0,
+        lastUpdated: 0,
+      });
+    });
+
+  test("an NB card id is sent to the fake as the card's own BuySportsCards id", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    const nbCardId = await nbCard(t, "bsc-card-9");
+    expect(await set(t, [{ nbCardId, condition: "near_mint", lastSoldPrice: 2 }, price])).toEqual({ prices: 2 });
+    expect(calls).toEqual([
+      {
+        fn: "setSheetPrices",
+        args: {
+          ns: fakeBscNamespaceFor(USER_A, CLOUD_URL),
+          prices: [{ cardId: "bsc-card-9", condition: "near_mint", lastSoldPrice: 2 }, price],
+        },
+      },
+    ]);
+  });
+
+  test("refuses an NB card with no link, both ids or neither, and one card named both ways", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    const unlinked = await nbCard(t);
+    const linked = await nbCard(t, "bsc-card-9");
+    await expect(set(t, [{ nbCardId: unlinked, lastSoldPrice: 1 }])).rejects.toThrow(/no BuySportsCards id/);
+    await expect(set(t, [{ nbCardId: linked, cardId: "bsc-card-9", lastSoldPrice: 1 }])).rejects.toThrow(/one of the two/);
+    await expect(set(t, [{ lastSoldPrice: 1 }])).rejects.toThrow(/one of the two/);
+    await expect(
+      set(t, [{ nbCardId: linked, lastSoldPrice: 1 }, { cardId: "bsc-card-9", lastSoldPrice: 2 }]),
+    ).rejects.toThrow(/repeats/);
+    expect(calls).toEqual([]);
+  });
+
+  test("an NB card id changes none of the locks", async () => {
+    const t = convexTest(schema, modules);
+    const nbCardId = await nbCard(t, "bsc-card-9");
+    const entry = [{ nbCardId, lastSoldPrice: 1 }];
+    await expect(set(t, entry)).rejects.toThrow(/not enabled/);
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    await expect(t.action(api.testing.setMyBscSheetPrices, { prices: entry })).rejects.toThrow(/Not authenticated/);
+    await expect(set(t, entry)).rejects.toThrow(/real BuySportsCards/);
+    expect(calls).toEqual([]);
   });
 
   test("refuses off a testing deployment, an anonymous caller, and a deployment on the real BSC", async () => {
