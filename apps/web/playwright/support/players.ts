@@ -119,6 +119,15 @@ export interface CareerEditorTeam {
    * then says so and asks for Create a second time.
    */
   aliasHeldBy?: string;
+  /** NEO-991: the full name of an EXISTING league of the sport ("NCAA"), picked in the dialog's League box. Left out, the box is not touched. */
+  league?: string;
+  /**
+   * NEO-991: the league, as the dialog writes it ("MLB"), of the team that already has this full
+   * name. The dialog then says so and asks for Create a second time. `whenAsked` runs while the
+   * question is on screen and nothing is made yet.
+   */
+  nameHeldIn?: string;
+  whenAsked?: (dialog: Locator) => Promise<void>;
 }
 
 /**
@@ -151,6 +160,13 @@ export async function createTeamInCareerEditor(page: Page, team: CareerEditorTea
   if (team.aliases !== undefined) {
     await dialog.getByRole("textbox", { name: "New team aliases (optional)" }).fill(team.aliases);
   }
+  if (team.league !== undefined) {
+    const league = dialog.getByRole("combobox", { name: "League" });
+    await league.fill(team.league);
+    // The option reads the league's name, with its abbreviation after it when it has one.
+    await dialog.getByRole("option", { name: new RegExp(`^${escapeRe(team.league)}(\\W|$)`) }).click();
+    await expect(league).toHaveValue(team.league);
+  }
   const create = dialog.getByRole("button", { name: `Create team ${full}` });
   await create.click();
   if (team.aliasHeldBy !== undefined) {
@@ -163,8 +179,16 @@ export async function createTeamInCareerEditor(page: Page, team: CareerEditorTea
     ).toBeVisible();
     await create.click();
   }
+  if (team.nameHeldIn !== undefined) {
+    // The name is taken, by a team in another league only: nothing is made until the second Create.
+    await expect(dialog.getByRole("alert")).toHaveText(
+      `${full} is already a team in ${team.nameHeldIn}. This one is in a different league, so Create again to add it as its own team.`,
+    );
+    await team.whenAsked?.(dialog);
+    await create.click();
+  }
   await expect(dialog).toBeHidden();
-  const chip = teamChip(page, full);
+  const chip = teamChip(page, full, { leagueMayFollow: team.nameHeldIn !== undefined });
   await expect(chip, `${full} was made and picked`).toBeVisible();
   await chip.click();
   await expect(chip, `${full}'s chip came off, so the player has no stint on it`).toBeHidden();
@@ -176,10 +200,20 @@ export async function createTeamInCareerEditor(page: Page, team: CareerEditorTea
  * drawer's). Anchored on the whole name, so `Ath<token>` never matches `Loc<token>
  * Ath<token>`; a decorative glyph either side of the words is allowed (team chips
  * are gaining a check glyph).
+ *
+ * `leagueMayFollow` (NEO-991) is for a team that shares its whole name with another: the picker adds
+ * " · <league>" when another chosen or listed team would read the same, and which teams are listed
+ * depends on the data, so the chip may read either way. It says a team of this NAME is picked, never
+ * which one: prove that by something the team decides (the drawer's Card league).
  */
-export function teamChip(scope: Page | Locator, full: string): Locator {
+export function teamChip(
+  scope: Page | Locator,
+  full: string,
+  { leagueMayFollow = false }: { leagueMayFollow?: boolean } = {},
+): Locator {
   const escaped = full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return scope.getByRole("button", { name: new RegExp(`^[^\\p{L}\\p{N}]*Remove team ${escaped}[^\\p{L}\\p{N}]*$`, "u") });
+  const league = leagueMayFollow ? "(?: · [\\p{L}\\p{N}][^·]*)?" : "";
+  return scope.getByRole("button", { name: new RegExp(`^[^\\p{L}\\p{N}]*Remove team ${escaped}${league}[^\\p{L}\\p{N}]*$`, "u") });
 }
 
 /**
