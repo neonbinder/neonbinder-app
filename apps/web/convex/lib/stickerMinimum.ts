@@ -12,3 +12,8 @@
 
 /** What a dealer who never set one gets: 90 cents. */
 export const DEFAULT_MIN_STICKER_PRICE_CENTS = 90;
+
+/** Whether a sticker group's live floor price is under the seller's minimum. A group with no floor is not: it has no price yet. */
+export function isUnderStickerMinimum(floorCents: number | null, minimumCents: number): boolean {
+  return floorCents !== null && floorCents < minimumCents;
+}

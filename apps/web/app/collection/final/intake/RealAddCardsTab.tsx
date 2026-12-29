@@ -2108,43 +2108,28 @@ function useRunMatches(run: RunSummary | null): { matches: IntakeMatchRow[] | un
   return { matches: list, savedArrived: arrived };
 }
 
-/** A row list's saved lines, as far as their printed sticker counts go. */
-type PrintedLines = {
-  savedCopyId?: Id<"collectionCopies">;
-  savedQuantity?: number;
-  savedPrintedQuantity?: number;
-  savedRestCopyId?: Id<"collectionCopies">;
-  savedRestQuantity?: number;
-  savedRestPrintedQuantity?: number;
-};
-
 /**
- * NEO-1102 — the record mutation's optimistic half: the printed counts show on
- * whichever row list the run is read from, so the button updates at once and a
- * second press can't print the same batch. The server's maths; Convex drops it
- * when the server answers, the record failing included.
+ * NEO-1102 — the record mutation's optimistic half: the printed lines leave
+ * the run's still-to-print list at once, so the button updates and a second
+ * press can't print the same batch. The server's maths; Convex drops it when
+ * the server answers, the record failing included.
  */
 function showPrinted(
   local: OptimisticLocalStore,
   { runId, lines }: { runId: Id<"intakeRuns">; lines: { copyId: Id<"collectionCopies">; printed: number }[] },
 ) {
+  const before = local.getQuery(api.intakeRuns.listIntakeStickersToPrint, { runId });
+  if (!before) return;
   const asked = new Map(lines.map((l) => [l.copyId, l.printed]));
-  const counted = <Row extends PrintedLines>(row: Row): Row => {
-    const own = row.savedCopyId && asked.get(row.savedCopyId);
-    const rest = row.savedRestCopyId && asked.get(row.savedRestCopyId);
-    if (own === undefined && rest === undefined) return row;
-    return {
-      ...row,
-      ...(own !== undefined ? { savedPrintedQuantity: intakePrintedCount(row.savedPrintedQuantity, own, row.savedQuantity) } : {}),
-      ...(rest !== undefined
-        ? { savedRestPrintedQuantity: intakePrintedCount(row.savedRestPrintedQuantity, rest, row.savedRestQuantity) }
-        : {}),
-    };
-  };
-  const single = local.getQuery(api.intakeRuns.listIntakeMatches, { runId });
-  if (single) local.setQuery(api.intakeRuns.listIntakeMatches, { runId }, single.map(counted));
-  const wide = local.getQuery(api.intakeRuns.listIntakeMatchRows, { runId });
-  if (wide) local.setQuery(api.intakeRuns.listIntakeMatchRows, { runId }, wide.map(counted));
+  let { anyPrinted } = before;
+  const left = before.lines.flatMap((line) => {
+    const printed = asked.get(line.copyId);
+    if (printed === undefined) return [line];
+    const count = intakePrintedCount(line.saved - line.unprinted, printed, line.saved);
+    anyPrinted ||= count > 0;
+    return count < line.saved ? [{ ...line, unprinted: line.saved - count }] : [];
+  });
+  local.setQuery(api.intakeRuns.listIntakeStickersToPrint, { runId }, { anyPrinted, lines: left });
 }
 
 /**
@@ -2330,23 +2315,25 @@ function RunWorkspace({
     [lanes.saved],
   );
   // NEO-831 — the saved lines as stickers: one per copy the run put on each line
-  // (NEO-974: a split save put them on two). NEO-1102: each with the stickers
-  // the run has already printed for it.
-  const stickerLines = lanes.saved.flatMap((r) => {
+  // (NEO-974: a split save put them on two).
+  const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) => {
     if (!r.card) return [];
     const { cardNumber } = r.card;
     const caption = stickerCaption(cardNumber, r.card.cardName);
-    const line = (copyId: string, quantity: number, printed = 0) => ({ printed, copy: { copyId, quantity, printedTotal: quantity, cardNumber, caption } });
+    const line = (copyId: string, quantity: number) => ({ copyId, quantity, printedTotal: quantity, cardNumber, caption });
     return [
-      ...(r.savedCopyId ? [line(r.savedCopyId, r.savedQuantity ?? 1, r.savedPrintedQuantity)] : []),
-      ...(r.savedRestCopyId ? [line(r.savedRestCopyId, r.savedRestQuantity ?? 1, r.savedRestPrintedQuantity)] : []),
+      ...(r.savedCopyId ? [line(r.savedCopyId, r.savedQuantity ?? 1)] : []),
+      ...(r.savedRestCopyId ? [line(r.savedRestCopyId, r.savedRestQuantity ?? 1)] : []),
     ];
   });
-  const savedStickerCopies: StickerCopy[] = stickerLines.map(({ copy }) => copy);
-  // NEO-1102 — only the copies not yet printed: saved less printed.
-  const newStickerCopies: StickerCopy[] = stickerLines.flatMap(({ copy, printed }) =>
-    copy.quantity > printed ? [{ ...copy, quantity: copy.quantity - printed }] : [],
-  );
+  // NEO-1102 — which lines still need a sticker, and how many, is the server's
+  // word; the card's number and name are the row's. None while it loads.
+  const toPrint = useQuery(api.intakeRuns.listIntakeStickersToPrint, run.homeKind === "box" ? { runId: run._id } : "skip");
+  const toPrintByCopy = new Map((toPrint?.lines ?? []).map((l) => [l.copyId as string, l]));
+  const newStickerCopies: StickerCopy[] = savedStickerCopies.flatMap((copy) => {
+    const left = toPrintByCopy.get(copy.copyId);
+    return left ? [{ ...copy, quantity: left.unprinted, printedTotal: left.saved }] : [];
+  });
   const recordStickerPrint = useMutation(api.intakeRuns.recordIntakeStickerPrint).withOptimisticUpdate(showPrinted);
   const recordStickers = async (printed: readonly StickerCopy[]) => {
     const lines = printed.map((c) => ({ copyId: c.copyId as Id<"collectionCopies">, printed: c.printedTotal ?? c.quantity }));
@@ -2362,14 +2349,14 @@ function RunWorkspace({
     }
   };
   // NEO-1102 — "Print new stickers" stands through an open run. On a finished
-  // one it shows only while it differs from "Print all stickers": some
-  // printed, some not. It is never taken from under its own open dialog.
+  // one it shows only while something is new and something has already printed.
+  // It is never taken from under its own open dialog.
   const stickersFinished = done || streamEnded;
   const [newStickersOpen, setNewStickersOpen] = useState(false);
   const offerNewStickers =
     newStickersOpen ||
     (run.homeKind === "box" &&
-      (stickersFinished ? newStickerCopies.length > 0 && stickerLines.some((l) => l.printed > 0) : jobOpen));
+      (stickersFinished ? newStickerCopies.length > 0 && toPrint?.anyPrinted === true : jobOpen));
   // When it goes and focus goes with it, land on the run's other sticker button,
   // else on the header's counts, which are always there.
   const runStickers = useRef<HTMLSpanElement>(null);

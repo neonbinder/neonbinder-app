@@ -74,6 +74,8 @@ const mocks = vi.hoisted(() => {
       unread: new Set<string>(),
       /** NEO-939 — the card ids of each `intakeMatchCards` chunk last asked for, in order. */
       asked: [] as string[][],
+      /** NEO-1102 — `listIntakeStickersToPrint`'s answer; undefined = loading. */
+      toPrint: undefined as { anyPrinted: boolean; lines: { copyId: string; unprinted: number; saved: number }[] } | undefined,
       /** NEO-976 — whether the run should ask about sharing card photos (`askForRun`). */
       askSharing: false,
       /** NEO-939 — whether wide picks are on (`widePicksAvailable`). */
@@ -244,6 +246,8 @@ vi.mock("convex/react", () => ({
         return mocks.data.pairs;
       case "intakeRuns.listIntakeMatches":
         return listed(mocks.data.matches);
+      case "intakeRuns.listIntakeStickersToPrint":
+        return mocks.data.toPrint;
       case "intakeRuns.listIntakeMatchRows":
         return wide.rows(listed(mocks.data.matches));
       case "stockPhotoConsent.askForRun":
@@ -536,6 +540,7 @@ function setRun(
   mocks.data.images = images;
   mocks.data.pairs = [];
   mocks.data.matches = [];
+  mocks.data.toPrint = undefined;
   mocks.data.unread.clear();
 }
 
@@ -2877,22 +2882,45 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     }));
   const printed = () => vi.mocked(printPriceStickers).mock.calls.at(-1)![0].map((p) => p.caption);
 
+  type ToPrint = NonNullable<typeof mocks.data.toPrint>;
+  /**
+   * What the server answers for `rows` when nothing holds a line back: saved
+   * less printed. Its own rules (the minimum, a binder line) are tested in
+   * `convex/intakeRuns.test.ts`.
+   */
+  function stillToPrint(rows: unknown[]): ToPrint {
+    const answer: ToPrint = { anyPrinted: false, lines: [] };
+    for (const row of rows as Record<string, never>[]) {
+      for (const [id, count, done] of [
+        ["savedCopyId", "savedQuantity", "savedPrintedQuantity"],
+        ["savedRestCopyId", "savedRestQuantity", "savedRestPrintedQuantity"],
+      ]) {
+        if (!row[id]) continue;
+        const total: number = row[count] ?? 1;
+        const printed: number = row[done] ?? 0;
+        answer.anyPrinted ||= printed > 0;
+        if (total > printed) answer.lines.push({ copyId: row[id], unprinted: total - printed, saved: total });
+      }
+    }
+    return answer;
+  }
   /** A box run in a store that lists, open unless said, holding `rows`. */
-  function show(rows: unknown[], options: Parameters<typeof setRun>[1] = {}) {
+  function show(rows: unknown[], options: Parameters<typeof setRun>[1] = {}, toPrint?: ToPrint) {
     const runId = freshRunId();
-    const put = (next: unknown[], opts: Parameters<typeof setRun>[1] = {}) => {
+    const put = (next: unknown[], opts: Parameters<typeof setRun>[1] = {}, left = stillToPrint(next)) => {
       setRun(runId, { homeKind: "box", ...options, ...opts });
       mocks.data.job = { ...(mocks.data.job as object), mode: "stream" };
       mocks.data.matches = next;
+      mocks.data.toPrint = left;
     };
     mocks.data.listing = {};
-    put(rows);
+    put(rows, {}, toPrint);
     const view = render(<Tab runId={runId} />);
     return {
       runId,
       /** The server answered again. */
-      answer: async (next: unknown[], opts: Parameters<typeof setRun>[1] = {}) => {
-        put(next, opts);
+      answer: async (next: unknown[], opts: Parameters<typeof setRun>[1] = {}, left?: ToPrint) => {
+        put(next, opts, left);
         view.rerender(<Tab runId={runId} />);
         await act(async () => {});
       },
@@ -3015,11 +3043,11 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     expect(held()).toBe(false);
   });
 
-  /** Runs the screen's optimistic update over `lists`, as the client would, and gives back what it wrote. */
-  const optimisticOver = (lists: Record<string, unknown[] | undefined>, args: unknown) => {
-    const written: Record<string, unknown> = {};
+  /** Runs the screen's optimistic update over the still-to-print answer, as the client would. */
+  const optimisticOver = (before: ToPrint | undefined, args: unknown) => {
+    let written: ToPrint | undefined;
     mocks.optimistic.get("intakeRuns.recordIntakeStickerPrint")!(
-      { getQuery: (ref) => lists[ref], setQuery: (ref, _args, value) => void (written[ref] = value) },
+      { getQuery: () => before, setQuery: (_ref, _args, value) => void (written = value as ToPrint) },
       args,
     );
     return written;
@@ -3029,46 +3057,83 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     const rows = [saved(1, { savedQuantity: 3, savedPrintedQuantity: 1 }), saved(2)];
     const { runId, answer } = show(rows);
     await screen.findByRole("button", { name: "Done adding photos" });
-    let shown: unknown[] = [];
+    let shown: ToPrint | undefined;
     record().mockImplementation((args: unknown) => {
-      shown = optimisticOver({ "intakeRuns.listIntakeMatches": rows }, args)["intakeRuns.listIntakeMatches"] as unknown[];
+      shown = optimisticOver(stillToPrint(rows), args);
       return new Promise(() => {});
     });
     await press(await openDialog(NEW, "3 stickers to print"), "Print");
     expect(record()).toHaveBeenCalledWith(expect.objectContaining({ runId }));
-    await answer(shown);
+    expect(shown).toEqual({ anyPrinted: true, lines: [] });
+    await answer(rows, {}, shown);
     expect(held()).toBe(true);
     fireEvent.click(newButton()!);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(printPriceStickers).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the printed counts with the server's maths, on whichever row list is read", async () => {
+  it("shows the printed counts with the server's maths, leaving other lines as they were", async () => {
     show([saved(1)]);
     await screen.findByRole("button", { name: "Done adding photos" });
-    const rows = [
-      saved(1, { savedQuantity: 3, savedPrintedQuantity: 2 }),
-      saved(2, { savedRestCopyId: "rest2", savedRestQuantity: 2 }),
-      saved(3),
-    ];
+    const before: ToPrint = {
+      anyPrinted: false,
+      lines: [
+        { copyId: "copy1", unprinted: 2, saved: 3 },
+        { copyId: "copy2", unprinted: 2, saved: 2 },
+        { copyId: "copy3", unprinted: 1, saved: 1 },
+      ],
+    };
     const args = {
       runId: "r",
       lines: [
         { copyId: "copy1", printed: 1 },
-        { copyId: "rest2", printed: 9 },
+        { copyId: "copy2", printed: 9 },
+        { copyId: "gone", printed: 1 },
       ],
     };
-    for (const list of ["intakeRuns.listIntakeMatches", "intakeRuns.listIntakeMatchRows"]) {
-      const written = optimisticOver({ [list]: rows }, args);
-      expect(Object.keys(written)).toEqual([list]);
-      const [one, two, three] = written[list] as Record<string, unknown>[];
-      // Never lower than it was, never past the copies on the line.
-      expect(one.savedPrintedQuantity).toBe(2);
-      expect(two.savedRestPrintedQuantity).toBe(2);
-      expect(two.savedPrintedQuantity).toBeUndefined();
-      expect(three).toBe(rows[2]);
+    // Never lower than it was (copy1), never past the copies on the line (copy2).
+    expect(optimisticOver(before, args)).toEqual({
+      anyPrinted: true,
+      lines: [
+        { copyId: "copy1", unprinted: 2, saved: 3 },
+        { copyId: "copy3", unprinted: 1, saved: 1 },
+      ],
+    });
+    expect(optimisticOver(undefined, args)).toBeUndefined();
+  });
+
+  it("is held on an open run, and absent on a finished one, while the list loads", async () => {
+    for (const open of [true, false]) {
+      const runId = freshRunId();
+      setRun(runId, { homeKind: "box", open });
+      mocks.data.job = { ...(mocks.data.job as object), mode: "stream" };
+      mocks.data.listing = {};
+      mocks.data.matches = [saved(1, { savedPrintedQuantity: 1 }), saved(2)];
+      render(<Tab runId={runId} />);
+      if (open) {
+        await screen.findByRole("button", { name: "Done adding photos" });
+        expect(held()).toBe(true);
+      } else {
+        await screen.findByRole("button", { name: ALL });
+        expect(newButton()).toBeNull();
+      }
+      cleanup();
     }
-    expect(optimisticOver({}, args)).toEqual({});
+  });
+
+  it("prints only the lines the server lists", async () => {
+    const { runId } = show([saved(1), saved(2), saved(3)], {}, { anyPrinted: false, lines: [{ copyId: "copy2", unprinted: 1, saved: 1 }] });
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "1 sticker to print"), "Print");
+    expect(mocks.mutation("saleStickers.mint")).toHaveBeenCalledWith({ copyIds: ["copy2"], applyMinimum: true });
+    expect(record()).toHaveBeenCalledWith({ runId, lines: [{ copyId: "copy2", printed: 1 }] });
+  });
+
+  it("on a finished run with nothing left to print, shows Print all stickers alone", async () => {
+    // Lines still unprinted, none of them the server's to print (all under the minimum).
+    show([saved(1, { savedPrintedQuantity: 1 }), saved(2)], { open: false }, { anyPrinted: true, lines: [] });
+    await screen.findByRole("button", { name: ALL });
+    expect(newButton()).toBeNull();
   });
 
   it("records more lines than one call takes as 200 and then the rest, both sent at once", async () => {

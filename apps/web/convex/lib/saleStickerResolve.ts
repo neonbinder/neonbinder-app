@@ -23,6 +23,7 @@ import { MAX_LINES_PER_CARD } from "../collection";
 import { photoUrlsOf } from "../copyPhotos";
 import { compareInPersonCopies, STICKER_TOKEN_RE, wholeDollarCents } from "./inPersonSales";
 import { listingFloorCents } from "./listingReadiness";
+import { DEFAULT_MIN_STICKER_PRICE_CENTS, isUnderStickerMinimum } from "./stickerMinimum";
 
 type Db = Pick<QueryCtx, "db">;
 
@@ -62,6 +63,10 @@ export async function stickerByToken(ctx: Db, token: string): Promise<Doc<"saleS
  */
 export class StickerMemo {
   private readonly works = new Map<string, CardWork>();
+  /** By owner and home: the home when it is the owner's box, else null. */
+  readonly homes = new Map<string, Doc<"collectionContainers"> | null>();
+  /** By owner and variant: the owner's common price in cents, else null. */
+  readonly commons = new Map<string, number | null>();
 
   /** @internal */
   work(ownerId: string, cardId: Id<"cardChecklist">): CardWork {
@@ -71,8 +76,6 @@ export class StickerMemo {
       work = {
         card: undefined,
         lines: undefined,
-        homes: new Map(),
-        commons: new Map(),
         fronts: new Map(),
       };
       this.works.set(key, work);
@@ -84,8 +87,6 @@ export class StickerMemo {
 interface CardWork {
   card: Doc<"cardChecklist"> | null | undefined;
   lines: Doc<"collectionCopies">[] | undefined;
-  homes: Map<string, Doc<"collectionContainers"> | null>;
-  commons: Map<string, number | null>;
   fronts: Map<string, { imageUrl: string; thumbUrl: string } | null>;
 }
 
@@ -108,22 +109,60 @@ export async function resolveSticker(
 /** The part of a sticker that decides what it resolves to: whose card, which card, and raw or one slab. */
 export type StickerKey = Pick<Doc<"saleStickers">, "ownerId" | "cardId" | "grader" | "cert">;
 
+/** The home when it is the owner's box (listed or in person), never a binder. One read per home. */
+async function stickerBox(
+  ctx: Db,
+  ownerId: string,
+  homeId: Id<"collectionContainers">,
+  memo: StickerMemo,
+): Promise<Doc<"collectionContainers"> | null> {
+  const at = `${ownerId}|${homeId}`;
+  const known = memo.homes.get(at);
+  if (known !== undefined) return known;
+  const home = await ctx.db.get(homeId);
+  const box = home !== null && home.ownerId === ownerId && home.kind === "box" ? home : null;
+  memo.homes.set(at, box);
+  return box;
+}
+
+/** One line's live floor: its own price, else the owner's common price for its variant (one read a variant). */
+async function lineFloorCents(
+  ctx: Db,
+  ownerId: string,
+  row: Doc<"collectionCopies">,
+  memo: StickerMemo,
+): Promise<number | null> {
+  let common: number | null = null;
+  const variantId = row.variantId;
+  if (variantId !== undefined) {
+    const at = `${ownerId}|${variantId}`;
+    const known = memo.commons.get(at);
+    if (known !== undefined) {
+      common = known;
+    } else {
+      const priced = await ctx.db
+        .query("variantCommonPrices")
+        .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", ownerId).eq("variantId", variantId))
+        .first();
+      common = priced?.priceCents ?? null;
+      memo.commons.set(at, common);
+    }
+  }
+  return listingFloorCents(row.minPriceCents, common);
+}
+
 /**
- * Resolves a sticker KEY, live, with or without a row behind it (mint reads
- * the price of a group before it inserts the row). Same result as
- * `resolveSticker`, minus the row.
+ * A sticker group's box lines, the copies they hold and the floor they price
+ * at (the highest line's). Null when no copy is left in a box. Reads no card
+ * and no photo.
  */
-export async function resolveStickerGroup(
+export async function stickerGroupFloor(
   ctx: Db,
   sticker: StickerKey,
   memo: StickerMemo = new StickerMemo(),
-): Promise<Omit<ResolvedSticker, "sticker"> | null> {
+): Promise<Pick<ResolvedSticker, "kept" | "quantity" | "floorCents"> | null> {
   const ownerId = sticker.ownerId;
   const work = memo.work(ownerId, sticker.cardId);
-
-  if (work.card === undefined) work.card = await ctx.db.get(sticker.cardId);
-  const card = work.card;
-  if (card === null) return null;
 
   if (work.lines === undefined) {
     work.lines = await ctx.db
@@ -131,16 +170,6 @@ export async function resolveStickerGroup(
       .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", sticker.cardId))
       .take(MAX_LINES_PER_CARD + 1);
   }
-
-  // One read per home: the owner's box (listed or in person), never a binder.
-  const boxOf = async (homeId: Id<"collectionContainers">): Promise<Doc<"collectionContainers"> | null> => {
-    const known = work.homes.get(homeId);
-    if (known !== undefined) return known;
-    const home = await ctx.db.get(homeId);
-    const box = home !== null && home.ownerId === ownerId && home.kind === "box" ? home : null;
-    work.homes.set(homeId, box);
-    return box;
-  };
 
   // The sticker's own group first (raw, or one slab), so only its own lines cost a home read.
   const entries: { row: Doc<"collectionCopies">; inPersonBox: boolean }[] = [];
@@ -150,7 +179,7 @@ export async function resolveStickerGroup(
     } else if (row.grading?.grader !== sticker.grader || row.grading.cert?.trim() !== sticker.cert) {
       continue;
     }
-    const home = await boxOf(row.homeId);
+    const home = await stickerBox(ctx, ownerId, row.homeId, memo);
     if (home === null) continue;
     entries.push({ row, inPersonBox: home.listedOnMarketplaces === false });
   }
@@ -178,28 +207,34 @@ export async function resolveStickerGroup(
   const quantity = kept.reduce((n, row) => n + row.quantity, 0);
   if (quantity < 1) return null;
 
-  // The owner's common price per variant, one read each.
-  const commons = work.commons;
   let floor: number | null = null;
   for (const row of kept) {
-    let common: number | null = null;
-    if (row.variantId !== undefined) {
-      const known = commons.get(row.variantId);
-      if (known !== undefined) {
-        common = known;
-      } else {
-        const variantId = row.variantId;
-        const priced = await ctx.db
-          .query("variantCommonPrices")
-          .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", ownerId).eq("variantId", variantId))
-          .first();
-        common = priced?.priceCents ?? null;
-        commons.set(row.variantId, common);
-      }
-    }
-    const f = listingFloorCents(row.minPriceCents, common);
+    const f = await lineFloorCents(ctx, ownerId, row, memo);
     if (f !== null && (floor === null || f > floor)) floor = f;
   }
+  return { kept, quantity, floorCents: floor };
+}
+
+/**
+ * Resolves a sticker KEY, live, with or without a row behind it (mint reads
+ * the price of a group before it inserts the row). Same result as
+ * `resolveSticker`, minus the row.
+ */
+export async function resolveStickerGroup(
+  ctx: Db,
+  sticker: StickerKey,
+  memo: StickerMemo = new StickerMemo(),
+): Promise<Omit<ResolvedSticker, "sticker"> | null> {
+  const ownerId = sticker.ownerId;
+  const work = memo.work(ownerId, sticker.cardId);
+
+  if (work.card === undefined) work.card = await ctx.db.get(sticker.cardId);
+  const card = work.card;
+  if (card === null) return null;
+
+  const group = await stickerGroupFloor(ctx, sticker, memo);
+  if (group === null) return null;
+  const { kept, quantity, floorCents } = group;
 
   let frontPhoto: ResolvedSticker["frontPhoto"];
   for (const row of kept) {
@@ -221,8 +256,58 @@ export async function resolveStickerGroup(
     card,
     kept,
     quantity,
-    priceCents: floor === null ? null : wholeDollarCents(floor),
-    floorCents: floor,
+    priceCents: floorCents === null ? null : wholeDollarCents(floorCents),
+    floorCents,
     ...(frontPhoto !== undefined ? { frontPhoto } : {}),
   };
+}
+
+/** The seller's minimum price to print a sticker, in cents. */
+export async function stickerMinimumCents(ctx: Db, ownerId: string): Promise<number> {
+  const own = await ctx.db
+    .query("userProfiles")
+    .withIndex("by_user", (q) => q.eq("userId", ownerId))
+    .unique();
+  return own?.minStickerPriceCents ?? DEFAULT_MIN_STICKER_PRICE_CENTS;
+}
+
+/** The sticker group one of the owner's copies belongs to, or why it can have no sticker at all, price aside. */
+export async function stickerKeyOfCopy(
+  ctx: Db,
+  ownerId: string,
+  copy: Doc<"collectionCopies">,
+  memo: StickerMemo,
+): Promise<StickerKey | "own_card" | "not_in_box" | "no_cert"> {
+  // Catalog cards only (S8): a copy of the collector's own card is refused.
+  const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+  if (cardId === null) return "own_card";
+  if ((await stickerBox(ctx, ownerId, copy.homeId, memo)) === null) return "not_in_box";
+  const grading = copy.grading;
+  const cert = grading?.cert?.trim();
+  if (grading !== undefined && !cert) return "no_cert";
+  return { ownerId, cardId, grader: grading?.grader, cert };
+}
+
+/**
+ * NEO-1102 — whether `saleStickers.mint` would hold this copy back as under the
+ * seller's minimum, live. False for every other answer (gone, no price, no
+ * cert, not in a box), which a print says for itself.
+ */
+export async function isCopyUnderStickerMinimum(
+  ctx: Db,
+  ownerId: string,
+  copyId: Id<"collectionCopies">,
+  minimumCents: number,
+  memo: StickerMemo,
+): Promise<boolean> {
+  const copy = await ctx.db.get(copyId);
+  if (copy === null || copy.ownerId !== ownerId) return false;
+  const key = await stickerKeyOfCopy(ctx, ownerId, copy, memo);
+  if (typeof key === "string") return false;
+  // The group's floor is the highest of its lines', this one among them: at the
+  // minimum here settles it without reading the card's other lines.
+  const own = await lineFloorCents(ctx, ownerId, copy, memo);
+  if (own !== null && !isUnderStickerMinimum(own, minimumCents)) return false;
+  const group = await stickerGroupFloor(ctx, key, memo);
+  return group !== null && isUnderStickerMinimum(group.floorCents, minimumCents);
 }

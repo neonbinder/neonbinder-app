@@ -3318,6 +3318,8 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
     // NEO-939: the same list read as rows and then cards.
     expect(await t.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    // NEO-1102: what of the run still needs a sticker.
+    expect(await t.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual({ anyPrinted: false, lines: [] });
     expect(await t.query(api.intakeRuns.intakeMatchCards, { homeId, cardIds: [cardId] })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);
     expect(await t.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
@@ -3336,6 +3338,7 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       await expect(call()).rejects.toThrow(/Intake run not found/);
     }
     expect(await them.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
+    expect(await them.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual({ anyPrinted: false, lines: [] });
     const copies = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
     expect(copies.map((copy) => copy._id)).toEqual([copyId]);
   });

@@ -129,6 +129,7 @@ import {
   normalizeIntakeCardNumber,
   type IntakeCandidate,
 } from "./lib/intakeMatch";
+import { isCopyUnderStickerMinimum, StickerMemo, stickerMinimumCents } from "./lib/saleStickerResolve";
 import {
   deleteIntakeCheck,
   forgetWideCheckNotes,
@@ -972,12 +973,6 @@ const matchStateFields = {
   savedRestQuantity: v.optional(v.number()),
   savedRestHomeName: v.optional(v.string()),
   /**
-   * NEO-1102 — price stickers this run has printed for the `savedCopyId` line
-   * and for the `savedRestCopyId` line. Absent = none.
-   */
-  savedPrintedQuantity: v.optional(v.number()),
-  savedRestPrintedQuantity: v.optional(v.number()),
-  /**
    * NEO-974 — a split save only: the one line the saved tile shows, opens and
    * edits the photos of. The run home's line while it stands (it is the one
    * that lists for sale), else the binder's.
@@ -1351,8 +1346,6 @@ function matchStateReader(
       savedCopyId: row.savedCopyId,
       savedQuantity: row.savedQuantity,
       savedAt: row.savedAt,
-      savedPrintedQuantity: row.savedPrintedQuantity,
-      savedRestPrintedQuantity: row.savedRestPrintedQuantity,
       ...(await photoStateOf(ctx, row)),
       minPriceCents: row.minPriceCents,
       ...(row.savedHomeId
@@ -2073,6 +2066,58 @@ export const saveIntakeMatch = mutation({
     // (`recordIntakePhotos`) makes the settle check.
     await queueIntakePhotoAttach(ctx, row._id, 1);
     return { copyId: result.copyId, alreadySaved: false };
+  },
+});
+
+/**
+ * NEO-1102 — a box run's saved lines that still have price stickers to print:
+ * the copies the run put on each line less those printed. Two never count: the
+ * binder line of a "Fits" save (`savedHomeId`; a split save's other line still
+ * does), and a copy `saleStickers.mint` would hold back as under the seller's
+ * minimum price, judged live. Every other reason a sticker can't print leaves
+ * the line here, so the print says it. `anyPrinted`: a sticker of this run has
+ * printed. Only unprinted lines are read; a binder run has none to read.
+ */
+export async function stickersStillToPrint(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+): Promise<{ anyPrinted: boolean; lines: { copyId: Id<"collectionCopies">; unprinted: number; saved: number }[] }> {
+  const lines: { copyId: Id<"collectionCopies">; unprinted: number; saved: number }[] = [];
+  let anyPrinted = false;
+  const home = await ctx.db.get(run.homeId);
+  if (home?.kind !== "box") return { anyPrinted, lines };
+  const rows = await runMatchRows(ctx, run._id);
+  const minimumCents = await stickerMinimumCents(ctx, run.userId);
+  const memo = new StickerMemo();
+  const add = async (copyId: Id<"collectionCopies">, saved: number, printed: number) => {
+    const unprinted = saved - printed;
+    if (unprinted <= 0) return;
+    if (await isCopyUnderStickerMinimum(ctx, run.userId, copyId, minimumCents, memo)) return;
+    lines.push({ copyId, unprinted, saved });
+  };
+  for (const row of rows) {
+    if ((row.savedPrintedQuantity ?? 0) > 0 || (row.savedRestPrintedQuantity ?? 0) > 0) anyPrinted = true;
+    // `savedHomeId` is set only for a "Fits" save, which goes to a binder.
+    if (row.savedCopyId && row.savedHomeId === undefined) {
+      await add(row.savedCopyId, row.savedQuantity ?? 1, row.savedPrintedQuantity ?? 0);
+    }
+    if (row.savedRestCopyId) await add(row.savedRestCopyId, row.savedRestQuantity ?? 1, row.savedRestPrintedQuantity ?? 0);
+  }
+  return { anyPrinted, lines };
+}
+
+/** NEO-1102 — `stickersStillToPrint` for the caller's own run; nothing for anyone else's. */
+export const listIntakeStickersToPrint = query({
+  args: { runId: v.id("intakeRuns") },
+  returns: v.object({
+    anyPrinted: v.boolean(),
+    lines: v.array(v.object({ copyId: v.id("collectionCopies"), unprinted: v.number(), saved: v.number() })),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    const run = userId ? await ownedRun(ctx, args.runId, userId) : null;
+    if (!run) return { anyPrinted: false, lines: [] };
+    return await stickersStillToPrint(ctx, run);
   },
 });
 
