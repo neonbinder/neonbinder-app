@@ -40,16 +40,28 @@ reach NB; everything else is dropped at the adapter.
   in one pass gets nothing that night, from either club: no new player, link,
   stint, extension, birth date or question, and his held id is not replaced.
   `lastRun.detail.failures` names him and his clubs (section 2), so the right
-  club can be found by research; `held` counts him once.
+  club can be found by research; `held` counts him once, also when his name has
+  wrong capitals or is too long to store.
   - A club is its ESPN team id, so one club in two competitions is one club.
   - Men's and women's ids are separate.
-  - Only a roster the pass writes from counts (section 8). National teams are
-    not read, so they never count.
+  - Every roster read with a current squad counts, whether or not its season is
+    on and whether or not a single NB era row can be picked for the club. A
+    failed, empty or other-season roster does not (section 8). National teams
+    are not read, so they never count.
+  - **He stays held until every club recorded for him has been read again in
+    one night** and at most one of them lists him. A failed roster or club list
+    does not release him. The record is `heldPeople` on the pass row (ESPN's
+    athlete id and name, and the clubs' ids and names): what ESPN listed, not an
+    answer anyone gave. A real run writes it when its plan ends, before anything
+    else is written, also when the safety stop then holds the night. A dry run
+    reads it and writes nothing. A row without the field holds nobody.
   - A transfer ESPN lists only at the new club is written as usual.
-  - A namesake with his own id is handled as usual.
+  - A namesake with his own id is handled as usual, with one exception: a held
+    id counts as listed at every club, so a new id of the same name on his
+    recorded club is asked about instead of replacing the id NB holds.
 - **Only a season that is on.** A club is written only while today is inside the
   dates ESPN gives for that season. Outside them nothing is written for it and
-  the league is noted. A roster that says its squad is from another season than
+  the league is noted (its roster still counts for two clubs at once). A roster that says its squad is from another season than
   its label skips that club; the run counts them, one line a league, with the
   season held.
 - **Which clubs.** A club is found by its ESPN team id
@@ -114,7 +126,8 @@ once when the flag is not `true`: no fetch, no read, no write.
 **Requests:** the plan reads each league's club list, one roster for each linked
 club and the dates of each season label it saw; the apply reads again only the
 clubs the plan found work in. At most four requests are in flight. A dry run
-makes the plan's reads and writes nothing but its summary.
+makes the plan's reads and writes nothing but its summary (it reads `heldPeople`
+and leaves it as it is).
 
 ## 2. Reading `lastRun`
 
@@ -124,18 +137,25 @@ makes the plan's reads and writes nothing but its summary.
 (`playersCreated`, `stintsAdded`, `stintsExtended`, `birthDatesFilled`,
 `teamsWaiting`, `held`, `suggestionsRaised`, `failedFetches`, ...). A real run
 also carries `detail.planCounts`, what its plan counted. `detail.failures` lists
-the failures, then the people on two clubs, then the notes, then the waiting
-clubs, then the folded notes (one per league for empty rosters, other-season
+the people on two clubs (at most 10 of its lines, so the failures still show),
+then the failures, then the notes, then the waiting clubs, then the folded notes (one per league for empty rosters, other-season
 rosters and wrong capitals), up to 25 lines of 500 characters. When there are
 more, the 25th line reads `and N more line(s)`; `teamsWaiting` counts every
 waiting club.
 
 The people on two clubs read `Held: ESPN lists N person(s) on two or more clubs
 at once; nothing was written for them: <name> (<athlete id>) at <club> (<id>),
-<club> (<id>); ...`, over as many lines as they need. A dry run lists them too.
-The plan reads the leagues one at a time, so `planCounts` (and a dry run's
-counts) can still include a person whose second club is in a later league; the
-real run's `counts` do not.
+<club> (<id>); ...`. One held from an earlier night, whom tonight's rosters do
+not show on two clubs, ends `[held from an earlier night]`. When they need more
+than 10 lines, the 10th reads `Held: and N more line(s) of people not named
+here.`; `readState` returns a real run's record as `heldPeople`. A dry run lists
+them too.
+
+The plan counts each roster as it reads it, before it knows who is held, so what
+`planCounts` and a dry run's counts say would be written **always includes the
+held people** (once per club for stints), and the safety stop is judged on those
+numbers. The real run's `counts` of what was written do not. `held` counts each
+held person once in both.
 
 `lastSuccessStartedAt` moves only on an `ok` real run of that pass.
 `leagueSeasons` is described above; a dry run and a stopped run record it too.
@@ -208,11 +228,17 @@ Management.
 
 ## 8. Known limits
 
-- A person is seen on two clubs only when both rosters are ones the pass writes
-  from that night. A club no NB team holds (not read), a failed or empty roster,
-  another season's squad or a season that is not on does not count, so the other
-  club writes him that night. A roster that could not be read is not a second
-  club, as with every other failure.
+- A person is first seen on two clubs only when both rosters are read with a
+  current squad on one night. A club no NB team holds (not read), a failed or
+  empty roster or another season's squad does not count, so on such a first
+  night the other club writes him.
+- A held person whose recorded club is never read again stays held: the club
+  left every listed league, NB no longer links it, or ESPN keeps its roster
+  empty. To release him, take his entry out of `heldPeople` by hand.
+- `heldPeople` keeps at most 300 people a pass and 6 clubs a person, those held
+  from before first. Anyone past that is held only on the nights ESPN shows him
+  on two clubs.
+- A night that stops itself before its plan ends keeps the earlier record.
 - While ESPN still lists a transferred player at his old club too, he is held
   until ESPN drops him from it.
 - The rule stops new writes only. A stint, player or link an earlier night or a

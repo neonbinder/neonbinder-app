@@ -33,10 +33,16 @@
  *
  * A person ESPN lists on two clubs' rosters in one pass gets nothing written
  * that night, from either club: no player, link, stint, birth date or question.
- * The run detail names him and his clubs (`lib/soccerSync/twoClubs.ts`). Only a
- * roster the pass writes from counts, so a failed, empty, waiting or
- * out-of-season club does not. The plan finds these people; its own counts may
- * still include one whose first club was read before the second.
+ * The run detail names him and his clubs (`lib/soccerSync/twoClubs.ts`). Every
+ * roster read with a current squad counts, in or out of its season dates and
+ * whether or not NB can write that club; a failed, empty or other-season one
+ * does not. He stays held until every club recorded for him has been read again
+ * in one night, so a real run keeps the record (`soccerSyncState.heldPeople`)
+ * when its plan ends; a dry run reads it and writes nothing.
+ *
+ * The plan finds these people by reading the rosters it then counts, so its
+ * counts (and a dry run's) always include them, once per club for stints. The
+ * safety stop is judged on those numbers. `held` counts each person once.
  *
  * ## Failure rules
  *
@@ -91,8 +97,13 @@ import { MLB_SYNC_DETAIL_FAILURES_MAX, MLB_SYNC_ERROR_MAX, truncateSyncError } f
 import { tiedIdsOf } from "./lib/newestId";
 import { scopeKey } from "./lib/basketballSync/leagues";
 import { SOCCER_PASS_FACTS, soccerPassOf } from "./lib/soccerSync/passes";
-import { SOCCER_NIGHT_PASSES, type SoccerLeagueSeason, type SoccerSyncPass } from "./lib/soccerSync/state";
-import { noteRosters, type SeenRoster, type TwoClubPerson } from "./lib/soccerSync/twoClubs";
+import {
+  SOCCER_NIGHT_PASSES,
+  type SoccerHeldPerson,
+  type SoccerLeagueSeason,
+  type SoccerSyncPass,
+} from "./lib/soccerSync/state";
+import { carryHeld, noteRosters, toStoredHeld, type SeenRoster, type TwoClubPerson } from "./lib/soccerSync/twoClubs";
 import { chunk, mapLimit, messageOf } from "./mlbSync";
 import { rosterNameIsUsable } from "./mlbSyncWrites";
 import { deploymentName } from "./observability";
@@ -100,6 +111,9 @@ import { SOCCER_DETECT_CHUNK, SOCCER_LOOKUP_CHUNK, soccerFlagOn } from "./soccer
 
 /** A runaway guard on the sweep's paging loop (= hockey's). */
 const MAX_SWEEP_PAGES = 500;
+
+/** Of the run detail's lines, the most the people on two clubs take, so failures still show. */
+const HELD_LINES_MAX = 10;
 
 /** The seam a test replaces: the time a season's dates are read against. */
 export const soccerSyncIo: { now: () => number } = {
@@ -139,9 +153,9 @@ export type SoccerCarry = NightCarry<SoccerSyncPass> & {
   work: Array<{ league: string; clubs: string[] }>;
   /** Every ESPN club id a league list named tonight. */
   listed: string[];
-  /** Plan only: who each roster the pass writes from listed, to see a person on two clubs. */
+  /** Plan only: every roster read with a current squad, and who it listed, to see a person on two clubs. */
   seenRosters?: SeenRoster[];
-  /** People on two clubs' rosters tonight: the apply writes nothing for them. */
+  /** People held for being on two clubs: the apply writes nothing for them. */
   twoClubs?: TwoClubPerson[];
   /** What each club was read under tonight, seasons that have started only. */
   leagueSeasons: SoccerLeagueSeason[];
@@ -153,6 +167,8 @@ export type SoccerCarry = NightCarry<SoccerSyncPass> & {
   womensClubs?: string[];
   /** Rows the plan set aside before the writer saw them, so the apply's `held` reports them too. */
   screened?: Partial<Record<SoccerSyncPass, number>>;
+  /** Plan only: the athlete id of each roster person set aside, so a held person is counted once. */
+  screenedIds?: Partial<Record<SoccerSyncPass, string[]>>;
   /** Lines a pass's run detail lists beyond its failures. */
   notes?: Partial<Record<SoccerSyncPass, string[]>>;
   folded?: Partial<Record<SoccerSyncPass, FoldedNote[]>>;
@@ -271,11 +287,17 @@ function waitingLines(clubs: ReadonlyArray<WaitingClub>): string[] {
 
 /** The people on two clubs at once, with the clubs, so each can be looked up. */
 function twoClubLines(people: ReadonlyArray<TwoClubPerson>): string[] {
-  return packLines(
+  const lines = packLines(
     `Held: ESPN lists ${people.length} person(s) on two or more clubs at once; nothing was written for them: `,
-    people.map((p) => `${p.name} (${p.athleteId}) at ${p.clubs.map((c) => `${c.name} (${c.teamId})`).join(", ")}`),
+    people.map((p) => {
+      const clubs = p.clubs.map((c) => `${c.name} (${c.teamId})`).join(", ");
+      return `${p.name} (${p.athleteId}) at ${clubs}${p.kept ? " [held from an earlier night]" : ""}`;
+    }),
     "; ",
   );
+  if (lines.length <= HELD_LINES_MAX) return lines;
+  const kept = HELD_LINES_MAX - 1;
+  return [...lines.slice(0, kept), `Held: and ${lines.length - kept} more line(s) of people not named here.`];
 }
 
 const fail = (carry: SoccerCarry, pass: SoccerSyncPass, message: string): void => {
@@ -293,6 +315,37 @@ function screen(carry: SoccerCarry, tally: Tally<SoccerSyncPass>, pass: SoccerSy
   tally(pass, { held: rows });
   const screened = (carry.screened ??= {});
   screened[pass] = (screened[pass] ?? 0) + rows;
+}
+
+/** `screen` for roster people, whose ids are kept so a held person is counted once. */
+function screenPeople(carry: SoccerCarry, tally: Tally<SoccerSyncPass>, pass: SoccerSyncPass, ids: string[]): void {
+  if (carry.phase !== "plan" || ids.length === 0) return;
+  ((carry.screenedIds ??= {})[pass] ??= []).push(...ids);
+  screen(carry, tally, pass, ids.length);
+}
+
+/**
+ * The end of the plan: tonight's people on two clubs, with those an earlier
+ * night held whose clubs were not all read tonight. Each counts as `held` once,
+ * whatever else set his rows aside.
+ */
+async function settleHeld(ctx: ActionCtx, carry: SoccerCarry): Promise<void> {
+  const state: Array<{ pass: SoccerSyncPass; heldPeople?: SoccerHeldPerson[] }> = await ctx.runQuery(
+    internal.soccerSyncWrites.readState,
+    {},
+  );
+  const all: TwoClubPerson[] = [];
+  for (const pass of SOCCER_NIGHT_PASSES) {
+    const stored = state.find((row) => row.pass === pass)?.heldPeople ?? [];
+    const held = carryHeld(pass, stored, carry.twoClubs ?? [], carry.seenRosters ?? []);
+    all.push(...held);
+    const ids = new Set(held.map((p) => p.athleteId));
+    const counted = (carry.screenedIds?.[pass] ?? []).filter((id) => ids.has(id)).length;
+    const more = held.length - counted;
+    carry.counts = { ...carry.counts, [pass]: addCounts(carry.counts[pass], { held: more }) };
+    (carry.screened ??= {})[pass] = (carry.screened[pass] ?? 0) + more;
+  }
+  carry.twoClubs = all;
 }
 
 /** A club is recorded under one league and season. */
@@ -481,6 +534,9 @@ async function leagueStep(
     screen(carry, tally, pass, res.data.skipped);
     rosters.push({ club, season: res.data.seasonYear, players: res.data.players });
   }
+  // Every current roster counts toward two clubs, whatever the season's dates or NB's rows say next:
+  // the plan reads them all before the night writes.
+  if (plan) noteRosters((carry.seenRosters ??= []), (carry.twoClubs ??= []), pass, rosters);
 
   const dates = new Map<number, EspnSoccerSeasonDates>();
   for (const season of [...new Set(rosters.map((r) => r.season))].sort((a, b) => a - b)) {
@@ -503,13 +559,6 @@ async function leagueStep(
     waitFor(carry, tally, pass, league.slug, rosters.map((r) => r.club).filter((c) => absent.has(c.teamId)));
   }
 
-  // The plan reads every roster before the night writes, so two clubs are seen there.
-  if (plan) {
-    const written = rosters.filter(
-      (r) => eraOf.has(r.club.teamId) && isInsideRegularSeason(dates.get(r.season) as EspnSoccerSeasonDates, now),
-    );
-    screen(carry, tally, pass, noteRosters((carry.seenRosters ??= []), (carry.twoClubs ??= []), pass, written));
-  }
   // Empty in the plan: it processes every row, so who else aims at one NB player is found as before.
   const onTwoClubs = new Set(
     plan ? [] : (carry.twoClubs ?? []).filter((p) => p.pass === pass).map((p) => p.athleteId),
@@ -533,13 +582,13 @@ async function leagueStep(
     const fetchedIds = [...new Set([...players.map((p) => p.athleteId), ...onTwoClubs])];
     const tiedIds = tiedIdsOf(players.map((p) => ({ id: p.athleteId, name: p.fullName })));
     const usable = players.filter((p) => rosterNameIsUsable(p.fullName));
-    screen(carry, tally, pass, players.length - usable.length);
+    screenPeople(carry, tally, pass, players.filter((p) => !rosterNameIsUsable(p.fullName)).map((p) => p.athleteId));
     for (const p of usable) {
       if (p.miscased) fold(carry, pass, league.slug, "miscased", p.athleteId);
     }
     const sendable = usable.filter((p) => !onTwoClubs.has(p.athleteId));
     const { needed, heldBack } = await peopleToSend(ctx, pass, season, teamId, sendable, tiedIds);
-    screen(carry, tally, pass, heldBack.size);
+    screenPeople(carry, tally, pass, [...heldBack]);
     const rows = sendable
       .filter((p) => needed.has(p.athleteId))
       .sort((a, b) => a.athleteId.localeCompare(b.athleteId, "en", { numeric: true }));
@@ -639,10 +688,10 @@ async function finish(ctx: ActionCtx, run: Run, carry: SoccerCarry, stop?: { rea
     const notes: string[] = [];
     if (stop) notes.push(stop.reason);
     if (mine.length > 0) notes.push(`${mine.length} failure(s): ${mine.slice(0, 3).join(" | ")}`);
-    // Failures, then notes: the cut below drops from the end.
+    // The people on two clubs, bounded, then failures, then notes: the cut below drops from the end.
     const lines = [
-      ...mine,
       ...twoClubLines((carry.twoClubs ?? []).filter((p) => p.pass === pass)),
+      ...mine,
       ...(carry.notes?.[pass] ?? []),
       ...waitingLines(carry.waitingClubs?.[pass] ?? []),
       ...(carry.folded?.[pass] ?? []).map(foldedLine),
@@ -723,6 +772,7 @@ async function endStep(ctx: ActionCtx, run: Run, carry: SoccerCarry): Promise<vo
     await finish(ctx, run, carry, carry.halted ? { reason: carry.halted } : undefined);
     return;
   }
+  await settleHeld(ctx, carry);
   if (carry.halted) {
     await finish(ctx, run, carry, { reason: carry.halted });
     return;
@@ -739,6 +789,11 @@ async function endStep(ctx: ActionCtx, run: Run, carry: SoccerCarry): Promise<vo
     await finish(ctx, run, carry);
     return;
   }
+  // Before the apply writes anything, and also on a stopped night: it is what ESPN listed, not what was written.
+  await ctx.runMutation(internal.soccerSyncWrites.recordHeldPeople, {
+    mensClubs: toStoredHeld("mensClubs", carry.twoClubs ?? []),
+    womensClubs: toStoredHeld("womensClubs", carry.twoClubs ?? []),
+  });
   // Judged once, on the whole night's plan.
   const verdict = checkSafetyStop(safetyCountsOf(sumRun(carry.counts)), DEFAULT_SAFETY_THRESHOLDS, run.override);
   if (!verdict.ok) {
