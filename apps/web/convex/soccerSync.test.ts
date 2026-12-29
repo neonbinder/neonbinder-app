@@ -6,7 +6,7 @@
  * A league a test says nothing about lists one filler club no NB team holds, so
  * its step succeeds and writes nothing.
  */
-import { convexTest } from "convex-test";
+import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
@@ -15,7 +15,7 @@ import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { ESPN_SOCCER_LEAGUES, type EspnSoccerLeagueSlug } from "./adapters/espnSoccer";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
-import { soccerSyncIo } from "./soccerSync";
+import { freshSoccerCarry, soccerSyncIo } from "./soccerSync";
 import { linkPlayerSourceId } from "./lib/playerSourceIds";
 import { COUNT_KEYS } from "./lib/mlbSync/runCounts";
 import { DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
@@ -27,7 +27,7 @@ const modules = (
   }
 ).glob("./**/*.*s");
 
-type T = ReturnType<typeof convexTest>;
+type T = TestConvex<typeof schema>;
 
 /** Inside the default 2026 season below. */
 const NOW = Date.UTC(2026, 10, 15);
@@ -47,6 +47,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   soccerSyncIo.now = () => Date.now();
 });
 
@@ -260,6 +261,31 @@ const writeCounts = (counts: Record<string, number> | undefined) =>
 const season = (teamId: Id<"teams">) => ({ teamId, fromYear: 2026, toYear: 2026 });
 
 const requestsFor = (calls: string[], league: string) => calls.filter((c) => c.includes(`/${league}/`));
+
+/** A second NB row holding an ESPN team id another seeded row already holds. */
+const addEraRow = (
+  t: T,
+  sportId: Id<"selectorOptions">,
+  espnSoccerTeamId: string,
+  name: string,
+  yearsActive?: { from: number; to?: number },
+) =>
+  t.run(async (ctx) =>
+    ctx.db.insert("teams", {
+      name,
+      nameNormalized: normalizeTeamName(name),
+      sportId,
+      externalIds: { espnSoccerTeamId },
+      ...(yearsActive ? { yearsActive } : {}),
+      lastUpdated: LAST_UPDATED,
+    }),
+  );
+
+/** The scheduled steps that ended by throwing, as `step.kind`. */
+const failedSteps = async (t: T) =>
+  (await scheduled(t))
+    .filter((s) => s.state.kind === "failed")
+    .map((s) => (s.args[0] as { step?: { kind?: string } }).step?.kind);
 
 // ---------------------------------------------------------------------------
 // The flag
@@ -601,6 +627,23 @@ describe("soccerSync: names", () => {
     expect(await questions(t)).toEqual([]);
   });
 
+  test.each([
+    ["this row's club", "roversW"],
+    ["another women's club", "athleticW"],
+  ] as const)("a same-name person who only managed at %s is asked about, not linked", async (_label, club) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const teamYears = [{ teamId: w[club], fromYear: 2022, toYear: 2023, role: "manager" as const }];
+    const manager = await seedPlayer(t, w.sportId, "Rowena Thistledown", { teamYears });
+    const world = standardWorld();
+    world.leagues["esp.w.1"] = [ATHLETIC_W];
+    installEspn(world);
+    await night(t);
+    expect(await holderOf(t, "espnWomensSoccerAthleteId", "9400201")).toBeNull();
+    expect((await t.run(async (ctx) => ctx.db.get(manager)))?.teamYears).toEqual(teamYears);
+    expect(await questions(t)).toMatchObject([{ kind: "playerIdentity", targetId: manager }]);
+  });
+
   test("a women's club recorded on an earlier night still counts when its list fails tonight", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -653,6 +696,10 @@ describe("soccerSync: the safety stop", () => {
 
 describe("soccerSync: peopleNeedingWork", () => {
   test("whatever it leaves out, the writer would write nothing for and ask nothing about", async () => {
+    // The seeds are stamped before `loadStartedAt` (NOW), so the writer reads them
+    // as players NB already held, whatever today's date is.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW - 60_000);
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     const born = "2000-05-05";
@@ -717,6 +764,7 @@ describe("soccerSync: peopleNeedingWork", () => {
 
     const skipped = rows.filter((r) => !out.needed.includes(r.athleteId) && !out.heldBack.includes(r.athleteId));
     expect(skipped.map((r) => r.athleteId)).toEqual(["9400101", "9400102", "9400111"]);
+    vi.setSystemTime(NOW);
     const before = await snapshot(t);
     await t.mutation(internal.soccerSyncWrites.applyRoster, {
       plan: false,
@@ -764,6 +812,238 @@ describe("soccerSync: peopleNeedingWork", () => {
     });
     await settle(t);
     expect(await questions(t)).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Teams
+// ---------------------------------------------------------------------------
+
+describe("soccerSync: which era row an ESPN team id means", () => {
+  const detect = (t: T) => t.query(internal.soccerSyncWrites.detectTeams, { codes: [ROVERS], season: 2026 });
+
+  test("of two era rows, the stint year picks the one active in it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => ctx.db.patch(w.rovers, { yearsActive: { from: 1990, to: 2019 } }));
+    const current = await addEraRow(t, w.sportId, ROVERS, "Harbor Rovers FC", { from: 2020 });
+    expect(await detect(t)).toEqual([{ code: ROVERS, state: "present", eraId: current }]);
+    installEspn(standardWorld());
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400101"))?.teamYears).toEqual([season(current)]);
+  });
+
+  test("two era rows the year cannot pick between wait: nothing is written and the id is listed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addEraRow(t, w.sportId, ROVERS, "Harbor Rovers FC");
+    expect(await detect(t)).toEqual([{ code: ROVERS, state: "ambiguous" }]);
+    installEspn(standardWorld());
+    await night(t);
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400101")).toBeNull();
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400103")).not.toBeNull();
+    const detail = (await state(t)).mensClubs.lastRun?.detail?.failures ?? [];
+    expect(detail.find((line) => line.startsWith("Waiting:"))).toContain(ROVERS);
+  });
+
+  test("another sport's team holding the same ESPN team id is ignored", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const otherSport = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Hockey",
+        platformData: {},
+        children: [],
+        lastUpdated: LAST_UPDATED,
+      }),
+    );
+    await addEraRow(t, otherSport, ROVERS, "Harbor Skaters");
+    expect(await detect(t)).toEqual([{ code: ROVERS, state: "present", eraId: w.rovers }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The sweep
+// ---------------------------------------------------------------------------
+
+describe("soccerSync: the sweep", () => {
+  /** A question whose id another player now holds, so it no longer holds. */
+  const staleQuestion = (
+    t: T,
+    targetId: Id<"players">,
+    syncSource: "espnSoccer" | "hoopr",
+    slot: PlayerSourceSlot,
+    value: string,
+  ) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("mlbSyncSuggestions", {
+        kind: "playerIdentity",
+        targetId,
+        season: 2026,
+        syncSource,
+        reason: "nameTie",
+        sourceId: { slot, value },
+        mlbName: "Quill Ferrent",
+        otherPlayerIds: [],
+        updatedAt: Date.now(),
+      }),
+    );
+
+  test("a question the data has since answered is cleared and counted; another source's stays", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const asked = await seedPlayer(t, w.sportId, "Quill Ferrent");
+    await seedPlayer(t, w.sportId, "Orin Ferrent", {
+      slots: [
+        ["espnSoccerAthleteId", "9400901"],
+        ["espnNbaAthleteId", "9100001"],
+      ],
+    });
+    await staleQuestion(t, asked, "espnSoccer", "espnSoccerAthleteId", "9400901");
+    await staleQuestion(t, asked, "hoopr", "espnNbaAthleteId", "9100001");
+    installEspn(standardWorld());
+    await night(t);
+    expect((await questions(t)).map((q) => q.syncSource)).toEqual(["hoopr"]);
+    const s = await state(t);
+    expect(s.mensClubs.lastRun?.counts.cleared).toBe(1);
+    expect(s.womensClubs.lastRun?.counts.cleared).toBe(0);
+  });
+
+  test("a dry run clears nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const asked = await seedPlayer(t, w.sportId, "Quill Ferrent");
+    await seedPlayer(t, w.sportId, "Orin Ferrent", { slots: [["espnSoccerAthleteId", "9400901"]] });
+    await staleQuestion(t, asked, "espnSoccer", "espnSoccerAthleteId", "9400901");
+    installEspn(standardWorld());
+    await night(t, { dryRun: true });
+    expect(await questions(t)).toHaveLength(1);
+  });
+
+  test("sweeping the soccer source is refused while the soccer flag is off", async () => {
+    vi.stubEnv("SOCCER_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    await expect(
+      t.mutation(internal.mlbSyncSuggestions.sweepResolved, { syncSource: "espnSoccer" }),
+    ).rejects.toThrow(/SOCCER_SYNC_ENABLED/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The lease
+// ---------------------------------------------------------------------------
+
+describe("soccerSync: the lease", () => {
+  const refused = { started: false, reason: "Another soccer sync run holds the lease." };
+
+  test("a second run while one holds the lease is refused, and the run's end releases it", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installEspn(standardWorld());
+    expect((await t.action(internal.soccerSync.runNow, { dryRun: true })).started).toBe(true);
+    expect(await t.action(internal.soccerSync.runNow, { dryRun: true })).toEqual(refused);
+    expect(await t.action(internal.soccerSync.nightly, {})).toEqual(refused);
+    await settle(t);
+    expect((await state(t)).mensClubs.leaseHeldUntil).toBeUndefined();
+    expect((await t.action(internal.soccerSync.runNow, { dryRun: true })).started).toBe(true);
+    await settle(t);
+  });
+
+  test("a chain that lost its lease fetches and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const { fake } = installEspn(standardWorld());
+    await t.mutation(internal.soccerSyncWrites.takeLease, { runId: "other-run", now: Date.now() });
+    const before = await snapshot(t);
+    // An apply step with work to do: run by the lease holder it would write the club.
+    await t.action(internal.soccerSync.step, {
+      run: { runId: "stale-run", startedAt: Date.now(), dryRun: false, override: false },
+      step: { kind: "league", at: ESPN_SOCCER_LEAGUES.findIndex((l) => l.slug === "eng.1") },
+      carry: { ...freshSoccerCarry("apply"), work: [{ league: "eng.1", clubs: [ROVERS] }] },
+    });
+    expect(await scheduled(t)).toHaveLength(0);
+    expect(fake).not.toHaveBeenCalled();
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  test("an expired lease is taken over", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installEspn(standardWorld());
+    await t.mutation(internal.soccerSyncWrites.takeLease, {
+      runId: "old-run",
+      now: Date.now() - 3 * 60 * 60 * 1000,
+    });
+    expect((await night(t, { dryRun: true })).started).toBe(true);
+    expect((await state(t)).mensClubs.lastRun?.outcome).toBe("ok");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What the run reports
+// ---------------------------------------------------------------------------
+
+describe("soccerSync: what a run reports", () => {
+  test("rows the plan set aside are held in the real run as in the dry run", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    world.rosters[ROVERS].athletes.push(
+      person("9400104", "Invented Ba&#287;Li"),
+      // Longer than any name NB stores.
+      person("9400105", `Invented ${"a".repeat(130)}`),
+    );
+    installEspn(world);
+    await night(t, { dryRun: true });
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(2);
+    await night(t);
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(2);
+  });
+
+  test("two ids at two clubs reaching one woman raise the questions on the women's pass", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // Her one club is second-tier, so each roster row on its own would link her.
+    await seedPlayer(t, w.sportId, "Rowena Thistledown", {
+      teamYears: [{ teamId: w.athleticW, fromYear: 2022, toYear: 2023 }],
+    });
+    const world = standardWorld();
+    world.leagues["usa.nwsl"] = [ROVERS_W, ATHLETIC_W];
+    world.rosters[ATHLETIC_W] = { athletes: [person("9400202", "Rowena Thistledown")] };
+    installEspn(world);
+    await night(t, { dryRun: true });
+    const s = await state(t);
+    expect(s.womensClubs.lastRun?.detail?.counts.suggestionsRaised).toBe(2);
+    expect(s.mensClubs.lastRun?.detail?.counts.suggestionsRaised).toBe(0);
+    await night(t);
+    expect(await questions(t)).toHaveLength(2);
+    const real = await state(t);
+    expect(real.womensClubs.lastRun?.detail?.counts.suggestionsRaised).toBe(2);
+    expect(real.mensClubs.lastRun?.detail?.counts.suggestionsRaised).toBe(0);
+  });
+
+  test("a real run with a failed pass ends its last step as failed, so it is heard of", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    world.listStatus["esp.1"] = 404;
+    installEspn(world);
+    await night(t);
+    expect(await failedSteps(t)).toEqual(["end"]);
+    // The summary was still recorded before it threw.
+    expect((await state(t)).mensClubs.lastRun?.outcome).toBe("partial");
+  });
+
+  test("a dry run with a failed pass does not throw", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    world.listStatus["esp.1"] = 404;
+    installEspn(world);
+    await night(t, { dryRun: true });
+    expect((await state(t)).mensClubs.lastRun?.outcome).toBe("partial");
+    expect(await failedSteps(t)).toEqual([]);
   });
 });
 

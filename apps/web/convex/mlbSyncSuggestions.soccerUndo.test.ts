@@ -10,7 +10,7 @@
  * Every test asserts the rows left behind. Ids are synthetic (9000000 or more).
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
@@ -97,6 +97,15 @@ const MENS_SEASONS: SoccerLeagueSeason[] = [
 ];
 
 describe("removeSyncLinks: soccer links (NEO-956)", () => {
+  // Mid-year, so no test reads one calendar year while seeding and the next while asserting.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 5, 15));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   test("takes back MLS 2027 and Premier League 2026, keeps the other years, and asks as ESPN", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -167,7 +176,7 @@ describe("removeSyncLinks: soccer links (NEO-956)", () => {
   test("a club missing from a filled list keeps its stint; the question carries the latest recorded year", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const now = new Date().getUTCFullYear();
+    const now = 2026;
     await setStints(t, w.quill, [{ teamId: w.premier, fromYear: now, toYear: now }]);
     await link(t, w.quill, "espnSoccerAthleteId", "9000101");
     await recordSeasons(t, "mensClubs", [{ league: "usa.1", season: 2027, clubs: [MLS_CLUB] }]);
@@ -190,7 +199,7 @@ describe("removeSyncLinks: soccer links (NEO-956)", () => {
   ])("with %s the calendar year's stint goes and a past one stays", async (_label, stored) => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
-    const now = new Date().getUTCFullYear();
+    const now = 2026;
     const past = now - 3;
     await setStints(t, w.quill, [
       { teamId: w.mls, fromYear: past, toYear: past },
