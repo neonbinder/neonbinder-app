@@ -37,6 +37,7 @@ import {
   decideAcquire,
   decideOutcome,
   decideReleaseProbe,
+  quietUntil,
   type BscGateState,
   type BscGateTuning,
 } from "./lib/bscCallGatePolicy";
@@ -254,6 +255,20 @@ export const state = internalQuery({
     const s = row ? toState(row) : null;
     const now = Date.now();
     return { blockedUntil: args.probe ? blockedAfterWait(s, now, true) : blockedUntil(s, now) };
+  },
+});
+
+/**
+ * NEO-1098 — `quietUntil` for one gate, for work that gives way to listing
+ * calls. A query of its own, so the row every call writes never enters the
+ * read set of the mutation that acts on the answer.
+ */
+export const quietState = internalQuery({
+  args: { key: v.string(), failureLimit: v.number() },
+  returns: v.object({ quietUntil: v.union(v.number(), v.null()) }),
+  handler: async (ctx, args) => {
+    const row = await readRow(ctx, args.key);
+    return { quietUntil: quietUntil(row ? toState(row) : null, Date.now(), args.failureLimit) };
   },
 });
 

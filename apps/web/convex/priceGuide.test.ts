@@ -17,12 +17,17 @@ import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
 import { DRAIN_SCHEDULE_STALE_MS, kickListingDrain, stopListingForSite } from "./listingOutbox";
 import { DRAIN_CONTINUE_MS } from "./listingDrain";
 import { bscGateClock } from "./bscCallGate";
-import { FAILURE_RUN_IDLE_RESET_MS, FAILURE_RUN_OPENS_AT } from "./lib/bscCallGatePolicy";
+import {
+  COOLDOWN_STREAK_RESET_MS,
+  FAILURE_RUN_IDLE_RESET_MS,
+  FAILURE_RUN_OPENS_AT,
+} from "./lib/bscCallGatePolicy";
 import {
   MAX_PRICE_CARDS_READ,
   MAX_PRICE_CHECKLISTS_READ,
   PRICE_QUEUED_STALE_MS,
   PRICE_READ_BACKOFF_MS,
+  PRICE_READ_GATE_FAILURE_LIMIT,
   PRICE_READ_EXTEND_UNDER_MS,
   PRICE_READ_LEASE_MS,
   PRICE_READ_REPEAT_HOLD_MS,
@@ -908,19 +913,21 @@ describe("readQueued", () => {
   });
 
   test.each([
-    ["503", (bsc: FakeBsc) => (bsc.sheetStatus = 503)],
-    ["500", (bsc: FakeBsc) => (bsc.sheetStatus = 500)],
-    ["429", (bsc: FakeBsc) => (bsc.sheetStatus = 429)],
+    ["503", (bsc: FakeBsc) => (bsc.sheetStatus = 503), 2],
+    ["500", (bsc: FakeBsc) => (bsc.sheetStatus = 500), 2],
+    // A 429 opens the gate at once, so the next call waits out its half-open time.
+    ["429", (bsc: FakeBsc) => (bsc.sheetStatus = 429), 1],
     [
       "timeout",
       (bsc: FakeBsc) =>
         (bsc.sheetFailure = () => {
           throw new DOMException("timed out", "TimeoutError");
         }),
+      2,
     ],
   ])(
     "a wide run matching new checklists through a 16-minute outage (%s) never makes a third failed call in one breaker window",
-    async (_name, fail) => {
+    async (_name, fail, inARow) => {
       const s = await setup();
       fail(s.bsc);
       const clock = movableClock();
@@ -944,7 +951,7 @@ describe("readQueued", () => {
         run = i > 0 && at - calledAt[i - 1] <= FAILURE_RUN_IDLE_RESET_MS ? run + 1 : 1;
         longest = Math.max(longest, run);
       });
-      expect(longest).toBe(2);
+      expect(longest).toBe(inARow);
       expect(longest).toBeLessThan(FAILURE_RUN_OPENS_AT);
       // It still asks again each time the longer hold ends.
       expect(calledAt.at(-1)! - calledAt[0]).toBeGreaterThan(2 * PRICE_READ_REPEAT_HOLD_MS);
@@ -1120,7 +1127,9 @@ describe("readQueued", () => {
     expect(s.bsc.sheetReads).toHaveLength(1);
     expect((await checklists(s)).map((r) => r.queuedAt !== undefined)).toEqual([false, true]);
     expect((await state(s))?.drainLeaseToken).toBeUndefined();
-    expect(await scheduled(s, "readQueued")).toEqual([]);
+    expect((await state(s))?.priceHold).toMatchObject({ again: false, readDue: true });
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
   });
 
   test("a lease held elsewhere is retried once after a wait, then left", async () => {
@@ -1237,6 +1246,318 @@ describe("readQueued", () => {
     expect([await copies(s), await commonPrices(s)]).toEqual(before);
     expect(s.bsc.puts[0].listings[0].price).toBe(5);
     await cancelScheduled(s.t as never);
+  });
+});
+
+// ── The shared call gate ─────────────────────────────────────────────────────
+
+const seedGate = (s: S, over: Record<string, unknown> = {}) =>
+  s.t.run(async (ctx) =>
+    ctx.db.insert("marketplaceCallGates", {
+      platform: "bsc",
+      scope: "deployment",
+      tokens: 10,
+      refilledAt: Date.now(),
+      openUntil: 0,
+      streak: 0,
+      lastOpenedAt: 0,
+      consecutiveFailures: 0,
+      lastFailureAt: 0,
+      updatedAt: Date.now(),
+      ...over,
+    }),
+  );
+const gates = (s: S) => s.t.run(async (ctx) => await ctx.db.query("marketplaceCallGates").collect());
+const gateOpenings = () => logged.filter((l) => l.includes('"bsc_gate_opened"'));
+
+const openGate = () => ({
+  openUntil: Date.now() + 30_000,
+  openCause: "failures",
+  streak: 1,
+  lastOpenedAt: Date.now(),
+});
+const halfOpenGate = () => ({
+  openUntil: Date.now() - 1000,
+  openCause: "429",
+  streak: 1,
+  lastOpenedAt: Date.now() - 16_000,
+});
+const failingGate = () => ({ consecutiveFailures: PRICE_READ_GATE_FAILURE_LIMIT, lastFailureAt: Date.now() });
+
+/** Another collector who lists, with their own sign-in. */
+async function addSeller(s: S, ownerId: string) {
+  await s.t.run(async (ctx) => {
+    await ctx.db.insert("userProfiles", {
+      userId: ownerId,
+      marketplaceAccountIds: { bscSellerId: `seller-${ownerId}` },
+      siteCredentials: [{ site: "buysportscards", hasCredentials: true }],
+    } as never);
+    await ctx.db.insert("marketplaceListingStates", {
+      ownerId,
+      platform: "bsc",
+      listingStartedAt: NOW,
+      lastUpdated: NOW,
+    });
+  });
+}
+
+/** Three sellers with two checklists each, whose first sheet calls are all in flight together. */
+async function threeFailingAtOnce() {
+  const s = await setup();
+  const sellers = [OWNER, OTHER, "collector_prices_003"];
+  await addSeller(s, sellers[1]);
+  await addSeller(s, sellers[2]);
+  for (const ownerId of sellers) {
+    for (const name of ["One", "Two"]) {
+      const { variantId } = await seedChecklist(s.t, { refs: ["a"], name: `${ownerId} ${name}` });
+      await enqueue(s, variantId, { ownerId });
+    }
+  }
+  s.bsc.add("a", "near_mint", { lastSoldPrice: 2 });
+  s.bsc.sheetStatus = 503;
+  const clock = movableClock();
+  let arrived = 0;
+  let release: () => void = () => {};
+  const all = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  s.bsc.onSheetRead = async () => {
+    arrived += 1;
+    if (arrived >= sellers.length) release();
+    await all;
+  };
+  await Promise.all(sellers.map((ownerId) => s.t.action(internal.priceGuide.readQueued, { ownerId })));
+  expect(s.bsc.mostInFlight).toBe(3);
+  return { s, clock, sellers };
+}
+
+describe("the shared call gate", () => {
+  test.each([
+    ["open", openGate, (at: number) => at + COOLDOWN_STREAK_RESET_MS],
+    ["half-open", halfOpenGate, (at: number) => at - 16_000 + COOLDOWN_STREAK_RESET_MS],
+    ["counting three failures", failingGate, (at: number) => at + FAILURE_RUN_IDLE_RESET_MS],
+  ] as const)("%s: nothing is claimed or called, and one read is due when it should be clear", async (_name, gate, due) => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    const at = Date.now();
+    await seedGate(s, gate());
+    const before = await gates(s);
+    await readQueued(s);
+
+    expect(s.bsc.sheetReads).toEqual([]);
+    expect(creds.tokenCalls).toBe(0);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    // No probe lease, and nothing else of the gate's row, was written.
+    expect(await gates(s)).toEqual(before);
+    expect((await checklists(s))[0].queuedAt).toBeGreaterThan(0);
+    const [read, ...more] = await scheduled(s, "readQueued");
+    expect(more).toEqual([]);
+    expect(read.args[0]).toEqual({ ownerId: OWNER, afterGate: true });
+    expect(read.scheduledTime - due(at)).toBeGreaterThanOrEqual(0);
+    expect(read.scheduledTime - due(at)).toBeLessThan(5000);
+
+    // Neither another reader nor a newly queued checklist adds a second.
+    await readQueued(s);
+    const two = await seedChecklist(s.t, { refs: ["a"], name: "Two" });
+    await s.t.mutation(internal.priceGuide.queueRead, { ownerId: OWNER, checklistId: two.variantId, since: Date.now() });
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+
+  test.each([
+    ["two failures", () => ({ consecutiveFailures: PRICE_READ_GATE_FAILURE_LIMIT - 1, lastFailureAt: Date.now() })],
+    ["failures the gate has forgotten", () => ({ ...failingGate(), lastFailureAt: Date.now() - FAILURE_RUN_IDLE_RESET_MS - 1000 })],
+    ["an opening too old to probe for", () => ({ ...halfOpenGate(), lastOpenedAt: Date.now() - COOLDOWN_STREAK_RESET_MS - 1000 })],
+  ])("%s does not hold a read", async (_name, gate) => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    await seedGate(s, gate());
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("the read it deferred schedules no other if the gate is still not clear; a later checklist does", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    const rowId = await seedGate(s, failingGate());
+    const clock = movableClock();
+    await readQueued(s);
+    // Listing calls go on failing until the deferred read is due.
+    clock.skew += FAILURE_RUN_IDLE_RESET_MS - 1000;
+    await s.t.run(async (ctx) => ctx.db.patch(rowId, { lastFailureAt: Date.now() }));
+    clock.skew -= FAILURE_RUN_IDLE_RESET_MS - 1000;
+    await pass(s, clock, FAILURE_RUN_IDLE_RESET_MS + 10);
+    expect(s.bsc.sheetReads).toEqual([]);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+
+    const two = await seedChecklist(s.t, { refs: ["a"], name: "Two" });
+    await s.t.mutation(internal.priceGuide.queueRead, { ownerId: OWNER, checklistId: two.variantId, since: Date.now() });
+    await pass(s, clock, 1);
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a deferred read whose sheet call fails long after it was due still counts as a second failure", async () => {
+    const s = await setup();
+    for (const name of ["One", "Two"]) {
+      const { variantId } = await seedChecklist(s.t, { refs: ["a"], name });
+      await enqueue(s, variantId);
+    }
+    await seedGate(s, failingGate());
+    const clock = movableClock();
+    await readQueued(s);
+    s.bsc.sheetStatus = 500;
+    // A refused sign-in and a slow renewal can take a sheet call this long.
+    s.bsc.onSheetRead = async () => {
+      clock.skew += FAILURE_RUN_IDLE_RESET_MS;
+    };
+    await pass(s, clock, FAILURE_RUN_IDLE_RESET_MS + 10);
+
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect((await state(s))?.priceHold).toMatchObject({ again: true, readDue: false });
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("a deferred read that finds a drain first is still the deferred read on its retry", async () => {
+    const s = await setup({ listing: { drainLeaseToken: "drain", drainLeaseExpiresAt: Date.now() + 600_000 } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    await s.t.action(internal.priceGuide.readQueued, { ownerId: OWNER, afterGate: true });
+    expect((await scheduled(s, "readQueued")).map((f) => f.args[0])).toEqual([
+      { ownerId: OWNER, retried: true, afterGate: true },
+    ]);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("three sellers failing at once stay under the gate's limit, and read their queues once it is clear", async () => {
+    const { s, clock } = await threeFailingAtOnce();
+    expect(s.bsc.sheetReads).toHaveLength(3);
+    expect((await gates(s))[0].consecutiveFailures).toBe(3);
+
+    // Each one's retry is due a minute on, finds three counted and calls nothing.
+    await pass(s, clock, PRICE_READ_BACKOFF_MS);
+    expect(s.bsc.sheetReads).toHaveLength(3);
+    expect((await scheduled(s, "readQueued")).map((f) => f.args[0].afterGate)).toEqual([true, true, true]);
+    expect(gateOpenings()).toEqual([]);
+
+    s.bsc.sheetStatus = undefined;
+    await pass(s, clock, FAILURE_RUN_IDLE_RESET_MS);
+    await runScheduled(s);
+    expect(s.bsc.sheetReads).toHaveLength(9);
+    const rows = await checklists(s);
+    expect(rows.map((r) => [r.queuedAt === undefined, r.readAt !== undefined])).toEqual(rows.map(() => [true, true]));
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+    expect((await state(s))?.priceHold).toBeUndefined();
+  });
+
+  test("in an outage that goes on, the deferred reads fail once each and nothing asks again", async () => {
+    const { s, clock } = await threeFailingAtOnce();
+    await pass(s, clock, PRICE_READ_BACKOFF_MS);
+    await pass(s, clock, FAILURE_RUN_IDLE_RESET_MS);
+    await runScheduled(s);
+
+    expect(s.bsc.sheetReads).toHaveLength(6);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+    expect((await state(s))?.priceHold).toMatchObject({ again: true, readDue: false });
+    expect(gateOpenings()).toEqual([]);
+    expect((await gates(s))[0].openUntil).toBe(0);
+  });
+
+  test("delays no drain and no Sync press", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    s.bsc.add("a", "near_mint");
+    await forSale(s, variantId, cardIds[0]);
+    await cancelScheduled(s.t as never);
+    await seedGate(s, failingGate());
+    await enqueue(s, variantId);
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toEqual([]);
+    expect(await s.me.mutation(api.listingSync.syncVariant, { variantId })).toEqual({ queued: true });
+    await s.t.action(internal.listingDrain.drainOwner, { ownerId: OWNER, platform: "bsc" });
+    expect(s.bsc.puts).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+});
+
+// ── A sign-in that fails ─────────────────────────────────────────────────────
+
+describe("a price read whose sign-in fails", () => {
+  let refreshes = 0;
+  const failures = [
+    ["no token", () => (creds.token = null), () => creds.tokenCalls],
+    [
+      "signed out, the renewal refused",
+      (bsc: FakeBsc) => {
+        refreshes = 0;
+        bsc.sheetStatus = 401;
+        creds.refreshed = false;
+        creds.onRefresh = () => {
+          refreshes += 1;
+        };
+      },
+      () => refreshes,
+    ],
+  ] as const;
+
+  test.each(failures)("%s: one attempt per hold, however many checklists are queued", async (_name, fail, attempts) => {
+    const s = await setup();
+    fail(s.bsc);
+    const clock = movableClock();
+    let sets = 0;
+    const match = async (count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        const { variantId } = await seedChecklist(s.t, { refs: ["a"], name: `Set ${(sets += 1)}` });
+        await s.t.mutation(internal.priceGuide.queueRead, { ownerId: OWNER, checklistId: variantId, since: Date.now() });
+        await pass(s, clock, 1);
+        await pass(s, clock, 4000);
+      }
+    };
+
+    await match(10);
+    expect(attempts()).toBe(1);
+    // The first hold's one retry, a second failure, then the longer hold.
+    await pass(s, clock, PRICE_READ_BACKOFF_MS);
+    expect(attempts()).toBe(2);
+    await match(20);
+    expect(attempts()).toBe(2);
+    await pass(s, clock, PRICE_READ_REPEAT_HOLD_MS);
+    expect(attempts()).toBe(3);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a paused marketplace holds nothing", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "buysportscards");
+    await readQueued(s);
+    expect((await state(s))?.priceHold).toBeUndefined();
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a checklist put back is queued at the failure's own time, so it does not count as queued since", async () => {
+    const s = await setup({
+      listing: { drainLeaseToken: "price-1", drainLeaseFor: "prices", drainLeaseExpiresAt: Date.now() + 60_000, ...hold() },
+    });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId, { queuedAt: undefined, triedAt: Date.now() });
+    undoGate(); // its own Date.now spy
+    undoGate = () => {};
+    let tick = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => (tick += 1));
+    await s.t.mutation(internal.priceGuide.readFailed, {
+      ownerId: OWNER,
+      leaseToken: "price-1",
+      checklistId: variantId,
+      conditionKey: "near_mint",
+      how: "unsent",
+    });
+    expect((await checklists(s))[0].queuedAt).toBe((await state(s))!.priceHold!.failedAt);
   });
 });
 

@@ -18,8 +18,11 @@
  * quietly while a drain runs or is scheduled, and never writes anything a drain
  * reads. A marketplace that is failing or pacing stops the whole read, and no
  * price read for that seller calls it again for a minute, or after a second
- * failure in a row until the call gate has forgotten both (`priceHold`). A read
- * that dies holding the lease is let go once the lease runs out
+ * failure in a row until the call gate has forgotten both (`priceHold`). A
+ * sign-in that fails holds reads the same way. No price read starts while the
+ * shared call gate is open, half-open or counting `PRICE_READ_GATE_FAILURE_LIMIT`
+ * failures, from whichever seller: one read is scheduled for when it should be
+ * clear. A read that dies holding the lease is let go once the lease runs out
  * (`watchPriceRead`).
  *
  * Guidance only: nothing here writes `minPriceCents` or `variantCommonPrices`.
@@ -43,6 +46,7 @@ import {
   pushesCountsNow,
 } from "./listingOutbox";
 import { DRAIN_CONTINUE_MS, isColdSheetAnswer, readSheets } from "./listingDrain";
+import { bscCallDomainFor } from "./bscCallGate";
 import {
   BSC_SELLER_TIMEOUTS_MS,
   closeBscSellerSession,
@@ -103,6 +107,11 @@ export const MAX_PRICE_CHECKLISTS_READ = 200;
  * (`FAILURE_RUN_OPENS_AT`), which opens the gate for every seller.
  */
 export const PRICE_READ_REPEAT_HOLD_MS = BSC_FAILURE_RUN_IDLE_RESET_MS + 1000;
+/**
+ * The call gate's run of failures at which no price read starts: what is left
+ * below `FAILURE_RUN_OPENS_AT` is for listing calls.
+ */
+export const PRICE_READ_GATE_FAILURE_LIMIT = 3;
 /** How long after its expiry a read's lease is looked at (`watchPriceRead`). */
 const PRICE_WATCH_AFTER_MS = 1000;
 
@@ -283,14 +292,21 @@ async function heldState(
 
 /**
  * The price read's half of `listingDrain.claimDrain`: the owner's drain lease,
- * marked `drainLeaseFor: "prices"`. Refuses quietly and changes nothing when the
- * owner does not list on BuySportsCards now, has no sign-in or one that needs
- * renewing (`off`), while the marketplace is held after failing (`held`), when
- * another run holds the lease or a drain is scheduled and about to take it
- * (`busy`), or when nothing is queued (`empty`). It never makes the row
- * dormant, never clears a kick or a `drainRequested`, and never logs anyone in.
+ * marked `drainLeaseFor: "prices"`. Refuses quietly, changing nothing (the call
+ * gate's case below aside), when the owner does not list on BuySportsCards now,
+ * has no sign-in or one that needs renewing (`off`), while the marketplace is
+ * held after failing (`held`), when another run holds the lease or a drain is
+ * scheduled and about to take it (`busy`), or when nothing is queued (`empty`).
+ * It never makes the row dormant, never clears a kick or a `drainRequested`,
+ * and never logs anyone in.
  * A claim schedules `watchPriceRead` for the lease's end. `afterFailure`: the
  * last read ended in a failure, so the first answer clears the hold.
+ *
+ * `gateQuietUntil` (`bscCallGate.quietState`, read by the caller) also answers
+ * `held`. It is stored as a hold until then, with one read due at its end, so
+ * nothing else is scheduled meanwhile. That read says `afterGate` and schedules
+ * no further one, so an outage cannot keep it going: what is still queued waits
+ * for the next run's reader.
  *
  * `extend`: asked before each sheet call by the run already holding the lease.
  * It says when a drain is wanted (`drainWanted`), and the run then starts no
@@ -298,7 +314,13 @@ async function heldState(
  * enough of it is left for one more call.
  */
 export const claimPriceRead = internalMutation({
-  args: { ownerId: v.string(), leaseToken: v.string(), extend: v.optional(v.boolean()) },
+  args: {
+    ownerId: v.string(),
+    leaseToken: v.string(),
+    extend: v.optional(v.boolean()),
+    gateQuietUntil: v.optional(v.number()),
+    afterGate: v.optional(v.boolean()),
+  },
   returns: v.union(
     v.object({
       claimed: v.literal(true),
@@ -344,6 +366,17 @@ export const claimPriceRead = internalMutation({
     const drainDue = state.drainScheduledAt !== undefined && now - state.drainScheduledAt < DRAIN_SCHEDULE_STALE_MS;
     if (leaseHeld || drainDue) return { claimed: false as const, reason: "busy" as const };
     if (!(await firstQueued(ctx, args.ownerId))) return { claimed: false as const, reason: "empty" as const };
+    const quiet = args.gateQuietUntil;
+    if (quiet !== undefined && quiet > now) {
+      if (args.afterGate !== true) {
+        await ctx.scheduler.runAt(quiet, internal.priceGuide.readQueued, { ownerId: args.ownerId, afterGate: true });
+        // `holdEndsAt` of this is `quiet`.
+        await ctx.db.patch(state._id, {
+          priceHold: { failedAt: quiet - PRICE_READ_BACKOFF_MS, again: false, readDue: true },
+        });
+      }
+      return { claimed: false as const, reason: "held" as const };
+    }
     await ctx.db.patch(state._id, {
       drainLeaseToken: args.leaseToken,
       drainLeaseExpiresAt: now + PRICE_READ_LEASE_MS,
@@ -419,9 +452,10 @@ async function requeue(
   ownerId: string,
   checklistId: Id<"selectorOptions">,
   conditionKey: string,
+  now: number,
 ): Promise<void> {
   const row = await checklistRowOf(ctx, ownerId, checklistId, conditionKey);
-  if (row) await ctx.db.patch(row._id, { queuedAt: Date.now(), triedAt: undefined });
+  if (row) await ctx.db.patch(row._id, { queuedAt: now, triedAt: undefined });
 }
 
 const takenArgs = {
@@ -437,30 +471,39 @@ export const requeueRead = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     if (await heldState(ctx, args.ownerId, args.leaseToken)) {
-      await requeue(ctx, args.ownerId, args.checklistId, args.conditionKey);
+      await requeue(ctx, args.ownerId, args.checklistId, args.conditionKey, Date.now());
     }
     return null;
   },
 });
 
 /**
- * The marketplace did not answer a checklist's sheet read: holds this seller's
- * price reads (`holdEndsAt`). `cold` (a 503) puts the checklist back for one more
- * try, `unsent` (NB's own gate held the call) puts it back as never read, and
- * `failed` leaves it tried. A first failure schedules one read for the end of
+ * The marketplace did not answer a checklist's sheet read, or the sign-in for
+ * it failed: holds this seller's price reads (`holdEndsAt`). `cold` (a 503)
+ * puts the checklist back for one more try, `unsent` (NB's own gate held the
+ * call) puts it back as never read, and `failed` leaves it tried. A first
+ * failure schedules one read for the end of
  * the hold when anything is waiting; a second in a row (the call gate's own
  * sense: within its idle reset) schedules none and requeues no `cold` one.
+ * `afterGate`: the read the gate deferred failed with nothing answered, which
+ * counts as a second.
  */
 export const readFailed = internalMutation({
-  args: { ...takenArgs, how: v.union(v.literal("cold"), v.literal("unsent"), v.literal("failed")) },
+  args: {
+    ...takenArgs,
+    how: v.union(v.literal("cold"), v.literal("unsent"), v.literal("failed")),
+    afterGate: v.optional(v.boolean()),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const state = await heldState(ctx, args.ownerId, args.leaseToken);
     if (!state) return null;
     const now = Date.now();
-    const again = state.priceHold !== undefined && now - state.priceHold.failedAt <= BSC_FAILURE_RUN_IDLE_RESET_MS;
+    const again =
+      args.afterGate === true ||
+      (state.priceHold !== undefined && now - state.priceHold.failedAt <= BSC_FAILURE_RUN_IDLE_RESET_MS);
     if (args.how === "unsent" || (args.how === "cold" && !again)) {
-      await requeue(ctx, args.ownerId, args.checklistId, args.conditionKey);
+      await requeue(ctx, args.ownerId, args.checklistId, args.conditionKey, now);
     }
     const readDue = !again && (await firstQueued(ctx, args.ownerId)) !== null;
     if (readDue) {
@@ -740,6 +783,8 @@ type ReadOutcome = "next" | "stop" | "yield";
 interface Held {
   session?: BscSellerSession;
   afterFailure: boolean;
+  /** This is the read the gate deferred, and nothing has answered it yet. */
+  afterGate: boolean;
 }
 
 /**
@@ -756,8 +801,8 @@ function isThisChecklistsFailure(failure: BscSellerFailure): boolean {
 }
 
 /**
- * A failure of BSC or the way to it, which holds the next read. Not a sign-in
- * or a pause: those are the seller's or NB's own.
+ * A failure of BSC or the way to it. A failed sign-in holds the next read too
+ * (`readOne`); a pause does not.
  */
 function isMarketplaceDown(failure: BscSellerFailure): boolean {
   if (failure.kind === "timeout" || failure.kind === "network" || failure.kind === "paced") return true;
@@ -771,28 +816,44 @@ function isMarketplaceDown(failure: BscSellerFailure): boolean {
  * between checklists), and reschedules what is left. A lease held elsewhere is
  * retried once after `PRICE_READ_BACKOFF_MS`, then left: the rows go stale and
  * a later run queues them again. Each sheet is tried once per run; nothing
- * waits out a cold BSC. Any sign BSC is not answering ends the run at once;
- * `readFailed` says what is read after the hold.
+ * waits out a cold BSC. Any sign BSC is not answering, or a sign-in that fails,
+ * ends the run at once; `readFailed` says what is read after the hold. The call
+ * gate is asked before the claim (`claimPriceRead`); `afterGate` marks the read
+ * scheduled for when it should be clear.
  */
 export const readQueued = internalAction({
-  args: { ownerId: v.string(), retried: v.optional(v.boolean()) },
+  args: { ownerId: v.string(), retried: v.optional(v.boolean()), afterGate: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const startedAt = Date.now();
     const { ownerId } = args;
     const leaseToken = newToken();
-    const claim = await ctx.runMutation(internal.priceGuide.claimPriceRead, { ownerId, leaseToken });
+    const gate = await ctx.runQuery(internal.bscCallGate.quietState, {
+      key: bscCallDomainFor(ownerId).gateKey,
+      failureLimit: PRICE_READ_GATE_FAILURE_LIMIT,
+    });
+    const afterGate = args.afterGate === true ? { afterGate: true } : {};
+    const claim = await ctx.runMutation(internal.priceGuide.claimPriceRead, {
+      ownerId,
+      leaseToken,
+      ...(gate.quietUntil !== null ? { gateQuietUntil: gate.quietUntil } : {}),
+      ...afterGate,
+    });
     if (!claim.claimed) {
       if (claim.reason === "busy" && args.retried !== true) {
         await ctx.scheduler.runAfter(PRICE_READ_BACKOFF_MS, internal.priceGuide.readQueued, {
           ownerId,
           retried: true,
+          ...afterGate,
         });
       }
       return null;
     }
 
-    const held: Held = { afterFailure: "afterFailure" in claim && claim.afterFailure === true };
+    const held: Held = {
+      afterFailure: "afterFailure" in claim && claim.afterFailure === true,
+      afterGate: args.afterGate === true,
+    };
     let leftover = false;
     let sheets = 0;
     let drainScheduled = false;
@@ -880,9 +941,20 @@ async function readOne(
     cursor = page.cursor;
   }
 
+  const holdReads = async (how: "cold" | "unsent" | "failed") => {
+    await ctx.runMutation(internal.priceGuide.readFailed, {
+      ...taken,
+      how,
+      ...(held.afterGate ? { afterGate: true } : {}),
+    });
+  };
   if (!held.session) {
     const opened = await openBscSellerSession(ctx, ownerId, { op: "priceRead" });
-    if (!opened.ok) return "stop";
+    if (!opened.ok) {
+      // Or every checklist queued after this one would try the sign-in again.
+      if (opened.failure.kind === "no_token") await holdReads("failed");
+      return "stop";
+    }
     held.session = opened.value;
   }
   let sheet: Awaited<ReturnType<typeof readSheets>>;
@@ -898,15 +970,15 @@ async function readOne(
     return "yield";
   }
   const answered = sheet.ok || isThisChecklistsFailure(sheet.failure);
+  if (answered) held.afterGate = false;
   if (answered && held.afterFailure) {
     await ctx.runMutation(internal.priceGuide.readAnswered, { ownerId, leaseToken });
     held.afterFailure = false;
   }
   if (!sheet.ok) {
     if (answered) return "next";
-    if (isMarketplaceDown(sheet.failure)) {
-      const how = isColdSheetAnswer(sheet.failure) ? "cold" : sheet.failure.kind === "paced" ? "unsent" : "failed";
-      await ctx.runMutation(internal.priceGuide.readFailed, { ...taken, how });
+    if (sheet.failure.kind === "signed_out" || isMarketplaceDown(sheet.failure)) {
+      await holdReads(isColdSheetAnswer(sheet.failure) ? "cold" : sheet.failure.kind === "paced" ? "unsent" : "failed");
     }
     return "stop";
   }
