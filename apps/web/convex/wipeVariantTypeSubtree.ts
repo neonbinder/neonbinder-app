@@ -224,7 +224,7 @@ export const SUBTREE_REFERENCE_GRAPH = {
   priceGuideValues: {
     fields: ["checklistId", "cardId"],
     handling:
-      "NEO-1098 sale values read for one card. Never refuses the wipe and is untouched: every read starts from a card the page shows, so a gone card's values are never read, and the next save of its checklist drops them",
+      "NEO-1098 sale values read for one card. Never refuses the wipe and is untouched: every read starts from a card the page shows, so a gone card's values are never read. A wiped checklist is never saved again, so they stay until the owner disconnects or their data is reset, and only their owner could ever read them",
   },
   priceGuideChecklists: {
     fields: ["checklistId"],

@@ -4977,6 +4977,8 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
   const cases: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
     ["testing.setMyBscFaults", (t) => t.action(api.testing.setMyBscFaults, { rules })],
     ["testing.addMyBscOrder", (t) => t.action(api.testing.addMyBscOrder, { order })],
+    // NEO-1098: the fake's seller sheet prices for the caller's namespace.
+    ["testing.setMyBscSheetPrices", (t) => t.action(api.testing.setMyBscSheetPrices, { prices: [] })],
     // NEO-555 (G1): the same locks hold for the "name the card by its number" shape, which reads the caller's listings.
     [
       "testing.addMyBscOrder (listedCardNumber)",
