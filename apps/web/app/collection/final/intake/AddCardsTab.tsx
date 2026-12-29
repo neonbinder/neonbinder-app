@@ -7,7 +7,11 @@ import {
   useCollectionActions,
   useContainers,
   useCopiesOfCards,
+  cardPricesKey,
+  useCardPrices,
   useSide,
+  type CardPrices,
+  useSuggestedPrices,
   writeErrorMessage,
 } from "../data/store";
 import type { Card, Condition, CopyDetails, Grader } from "../data/types";
@@ -17,6 +21,8 @@ import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import { CommonPriceChoices } from "../inventory/CommonPrice";
+import SalesSeen, { EbaySoldLink } from "../inventory/SalesSeen";
+import { soldSearchUrlOf } from "@/convex/lib/priceGuide";
 import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
 import LoosePile from "./loose";
@@ -26,6 +32,7 @@ import {
   STAGE_LABEL,
   bandOf,
   cardTitle,
+  cardSearchWords,
   cardVersionLine,
   cardsForPicking,
   inBand,
@@ -229,6 +236,8 @@ export default function AddCardsTab() {
   const heldVariant = side === "inventory" && setup.variant && (setup.commonPrices[setup.variant] ?? null) === null ? setup.variant : null;
   const holdRef = useRef<HTMLDivElement>(null);
   const holdNoteId = useId();
+  // NEO-1098: the set's suggested common price (a sample in the demo).
+  const suggestions = useSuggestedPrices(heldVariant ? [heldVariant] : []);
   const unpriced = (item: Item) => heldVariant !== null && effectiveDetails(item, setup.defaults).priceCents === null;
   const holdPress = (line = `Set a common price for ${heldVariant}, or price this card, first.`) => {
     notify(line);
@@ -292,6 +301,12 @@ export default function AddCardsTab() {
   };
   // --- Lanes and selection.
   const lanes = LANES.map((lane) => tiles.filter((i) => lane.stages.includes(i.stage)));
+  // NEO-1098: what recent sales say about every waiting card (samples here),
+  // asked once for the lane. A graded copy asks for none.
+  const asksSales = (item: Item) => item.match.cardId && !effectiveDetails(item, setup.defaults).grading;
+  const salesSeen = useCardPrices(
+    lanes[REVIEW_LANE].flatMap((i) => (asksSales(i) ? [{ cardId: i.match.cardId! }] : [])),
+  );
   // NEO-1073: one card's tiles side by side, and none moves as the first of them leaves.
   const [laneOrder, setLaneOrder] = useState<readonly string[]>([]);
   lanes[REVIEW_LANE] = besideTwins(lanes[REVIEW_LANE], laneOrder, (i) => i.id, (i) => i.match.cardId);
@@ -542,6 +557,7 @@ export default function AddCardsTab() {
               <CommonPriceChoices
                 title={heldVariant}
                 price={null}
+                suggestedCents={suggestions.get(heldVariant)}
                 onPick={(dollars) => {
                   const cents = Math.round(dollars * 100);
                   setSetup({
@@ -668,6 +684,7 @@ export default function AddCardsTab() {
                       <ReviewTile
                         item={i}
                         which={whichOf(i)}
+                        salesSeen={asksSales(i) ? salesSeen.get(cardPricesKey(i.match.cardId!)) : undefined}
                         sim={intake}
                         selected={i.id === selected?.id}
                         onOpen={() => setOpenId(i.id)}
@@ -890,6 +907,7 @@ function MiniTile({
 function ReviewTile({
   item,
   which,
+  salesSeen,
   sim,
   selected,
   onOpen,
@@ -904,6 +922,8 @@ function ReviewTile({
   item: Item;
   /** NEO-1073: ", card 2 of 2" where several tiles are this card; "" otherwise. */
   which: string;
+  /** NEO-1098: what recent sales say about the card; `undefined`: nothing to show. */
+  salesSeen: CardPrices | undefined;
   sim: IntakeSim;
   selected: boolean;
   onOpen: () => void;
@@ -947,6 +967,12 @@ function ReviewTile({
             {which && <span className="sr-only">{which}</span>}
           </p>
           <TwinLine which={which} />
+          {item.match.cardId && (
+            <EbaySoldLink
+              href={soldSearchUrlOf(cardSearchWords(item.match.cardId))}
+              card={`${cardTitle(item.match.cardId)}${which}`}
+            />
+          )}
           {sim.wide && item.match.cardId && (
             <p className="m-0 text-xs text-ink-2 wrap-anywhere">{cardVersionLine(item.match.cardId)}</p>
           )}
@@ -989,6 +1015,7 @@ function ReviewTile({
           </NeonButton>
         )}
       </div>
+      <SalesSeen prices={salesSeen} className="mt-2" />
     </div>
   );
 }

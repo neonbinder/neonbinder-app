@@ -47,7 +47,10 @@ import {
   commonPriceRefusalVariant,
   isCommonPriceRefusal,
   useCard,
+  useCardPrices,
   useCommonPrices,
+  cardPricesKey,
+  type CardPrices,
   useContainers,
   useCopyPhotos,
   useDefaultCondition,
@@ -151,6 +154,7 @@ import {
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import PricesNeeded from "./PricesNeeded";
+import SalesSeen, { EbaySoldLink } from "../inventory/SalesSeen";
 import { goToPricesNeeded } from "./goToPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
@@ -2590,6 +2594,15 @@ function RunWorkspace({
     const ids = review.map((r) => r.pairId);
     if (ids.join() !== laneOrder.join()) setLaneOrder(ids);
   }
+  // NEO-1098: what recent sales say about every waiting card, asked once for the
+  // lane, in the run's condition (none set: the collector's default). A graded run asks for none.
+  const priceCondition = run.defaults?.condition;
+  const gradedRun = run.defaults?.grading !== undefined;
+  const salesSeen = useCardPrices(
+    gradedRun ? [] : review.flatMap((r) => (r.cardId ? [{ cardId: r.cardId, condition: priceCondition }] : [])),
+  );
+  const salesSeenOf = (row: IntakeMatchRow) =>
+    !gradedRun && row.cardId ? salesSeen.get(cardPricesKey(row.cardId, priceCondition)) : undefined;
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
   const matched = review.filter((r) => r.bulkGroup === "matched" && canSave(r));
   const likelyBase = review.filter((r) => r.bulkGroup === "likelyBase" && canSave(r));
@@ -3175,6 +3188,7 @@ function RunWorkspace({
                   )
                 }
                 price={price}
+                salesSeen={salesSeenOf(row)}
                 read={readFor(row)}
                 selected={row.pairId === selected}
                 actions={actions}
@@ -4436,6 +4450,7 @@ function ReviewTile({
   byIndex,
   onOpenPhoto,
   price,
+  salesSeen,
   read,
   selected,
   actions,
@@ -4463,6 +4478,8 @@ function ReviewTile({
   onOpenPhoto: (scan: IntakeMatchRow, side: "front" | "back", opener: HTMLElement) => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
+  /** NEO-1098: what recent sales say about the card; `undefined`: nothing to show. */
+  salesSeen: CardPrices | undefined;
   read: PairRead;
   selected: boolean;
   actions: RowActions;
@@ -4546,6 +4563,7 @@ function ReviewTile({
                 failedMessage={`Copy failed — select and copy: ${row.compsLine}`}
               />
             )}
+            {row.card && row.soldSearchUrl && <EbaySoldLink href={row.soldSearchUrl} card={label} className="-my-0.5" />}
           </div>
           <TwinLine which={which} />
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
@@ -4632,6 +4650,8 @@ function ReviewTile({
           />
         </div>
       )}
+      {/* NEO-1098: by the price, and under Save so the top card's Save stays put when it lands. */}
+      <SalesSeen prices={salesSeen} className="mt-2" />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <SerialField
           row={row}

@@ -116,6 +116,7 @@ import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
+import { soldSearchUrlOf } from "./lib/priceGuide";
 import { schedulePriceRead, schedulePriceReadsOnMatch } from "./lib/priceGuideWrites";
 import {
   intakeBulkGroup,
@@ -410,8 +411,7 @@ function compsLineReader(reader: CatalogReader) {
  */
 function compsFieldsOf(compsLine: string): { compsLine: string; soldSearchUrl?: string } {
   if (!compsLine) return { compsLine };
-  const search = new URLSearchParams({ _nkw: compsLine, LH_Sold: "1", LH_Complete: "1" });
-  return { compsLine, soldSearchUrl: `https://www.ebay.com/sch/i.html?${search.toString()}` };
+  return { compsLine, soldSearchUrl: soldSearchUrlOf(compsLine) };
 }
 
 /**

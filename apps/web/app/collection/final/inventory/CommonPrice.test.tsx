@@ -19,6 +19,7 @@ function setup(
   prices: Record<string, number> | undefined,
   write?: () => Promise<{ undo: () => Promise<void> }>,
   wrap?: (price: ReactNode) => ReactNode,
+  suggestedCents?: number,
 ) {
   const undo = vi.fn(async () => {});
   const setCommonPrice = vi.fn(write ?? (async () => ({ undo })));
@@ -39,6 +40,14 @@ function setup(
     capabilities: REAL_CAPABILITIES,
     data,
     actions: { setCommonPrice } as unknown as CollectionActions,
+    ...(suggestedCents !== undefined
+      ? {
+          priceGuide: {
+            useCardPrices: () => new Map(),
+            useSuggestedPrices: () => new Map([["base1", suggestedCents]]),
+          },
+        }
+      : {}),
   } as CollectionStoreValue;
   render(
     <Theme>
@@ -395,5 +404,62 @@ describe("CommonPriceChoices", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /to 25¢$/ }));
     expect(onPick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the suggested common price (NEO-1098)", () => {
+  const line = (amount: string) => `Suggested common price: ${amount}, from the sales we've seen for this set`;
+  const use = (amount: string) => screen.queryByRole("button", { name: `Use ${amount} as the common price for Base` });
+
+  it("is offered with where it came from, and sets the price only on a press", async () => {
+    const { setCommonPrice, messages } = setup({}, undefined, undefined, 35);
+    expect(screen.getByText(line("35¢"))).toBeTruthy();
+    const button = use("35¢")!;
+    expect(button.textContent).toBe("Use 35¢");
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)!.textContent).toBe(line("35¢"));
+    expect(setCommonPrice).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledExactlyOnceWith("base1", 0.35);
+    expect(messages).toEqual(["Common price for Base is $0.35"]);
+  });
+
+  it("reads a dollar or more in dollars", () => {
+    setup({}, undefined, undefined, 125);
+    expect(use("$1.25")!.textContent).toBe("Use $1.25");
+    expect(screen.getByText(line("$1.25"))).toBeTruthy();
+  });
+
+  it("adds no second button for a quick price: the line describes that one", () => {
+    setup({}, undefined, undefined, 25);
+    expect(screen.getByText(line("25¢"))).toBeTruthy();
+    expect(use("25¢")).toBeNull();
+    const group = screen.getByRole("group", { name: "Quick common prices for Base" });
+    expect(within(group).getAllByRole("button")).toHaveLength(3);
+    const quick = pick("25¢");
+    expect(document.getElementById(quick.getAttribute("aria-describedby")!)!.textContent).toBe(line("25¢"));
+    expect(pick("18¢").hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("shows neither when it is the price already set", () => {
+    setup({ base1: 0.35 }, undefined, undefined, 35);
+    expect(use("35¢")).toBeNull();
+    expect(screen.queryByText(/Suggested common price/)).toBeNull();
+  });
+
+  it("is offered beside a different price already set, and never typed into the field", () => {
+    setup({ base1: 0.18 }, undefined, undefined, 35);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect((screen.getByRole("textbox", { name: "Common price" }) as HTMLInputElement).value).toBe("0.18");
+    expect(use("35¢")).toBeTruthy();
+  });
+
+  it("shows nothing while the price loads, or with no suggestion", () => {
+    setup(undefined, undefined, undefined, 35);
+    expect(screen.queryByText(/Suggested common price/)).toBeNull();
+    cleanup();
+    setup({});
+    expect(screen.queryByText(/Suggested common price/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
   });
 });

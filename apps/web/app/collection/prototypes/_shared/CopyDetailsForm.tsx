@@ -77,9 +77,10 @@ export interface CopyDetailsFormProps {
   /**
    * NEO-378: show the Price field (a copy for sale; stored as its floor, `minPrice`). `commonPrice` is
    * the variant's common price in dollars, what a blank field means (`null`:
-   * none set; `undefined`: still loading).
+   * none set; `undefined`: still loading). NEO-1098: `guide` is shown under
+   * the field, to read; it fills nothing.
    */
-  minPrice?: { commonPrice: number | null | undefined };
+  minPrice?: { commonPrice: number | null | undefined; guide?: ReactNode };
   /**
    * NEO-380: a raw copy always has a condition. When given, a raw value with
    * none shows and saves this one (the collector's default), and "Not set"
@@ -368,6 +369,7 @@ export default function CopyDetailsForm({
                   ? "No common price set for this variant yet."
                   : "Blank sells at your common price."}
             </p>
+            {minPrice.guide}
           </div>
         )}
 

@@ -107,6 +107,9 @@ import {
   type CollectionActions,
   type CollectionData,
   type CollectionStoreValue,
+  cardPricesKey,
+  type CardPrices,
+  type PriceGuideExtension,
   type CopyPhotosExtension,
   type DemoExtension,
   type OwnedSearchResult,
@@ -619,6 +622,32 @@ function suggestionsFor(text: string): Suggestion[] {
 function parentsKey(parents: DrillParents): string {
   return JSON.stringify(parents);
 }
+
+// ---------------------------------------------------------------------------
+// NEO-1098 — price guidance: fixed sample values, so the demo shows the feature
+// ---------------------------------------------------------------------------
+
+/** What every demo card's recent sales say. */
+export const DEMO_CARD_PRICES: CardPrices = { lastSoldCents: 46, lowestListedCents: 25 };
+/** The suggested common price of every demo checklist: not one of the quick prices, so it has its own button. */
+export const DEMO_SUGGESTED_CENTS = 35;
+
+const DEMO_PRICE_GUIDE: PriceGuideExtension = {
+  useCardPrices(asks) {
+    const joined = asks.map((ask) => cardPricesKey(ask.cardId, ask.condition)).join("\n");
+    return useMemo(
+      () => new Map((joined ? joined.split("\n") : []).map((key) => [key, DEMO_CARD_PRICES])),
+      [joined],
+    );
+  },
+  useSuggestedPrices(variantIds) {
+    const joined = variantIds.join("\n");
+    return useMemo(
+      () => new Map((joined ? joined.split("\n") : []).map((id) => [id, DEMO_SUGGESTED_CENTS])),
+      [joined],
+    );
+  },
+};
 
 export const DEMO_DATA: CollectionData = {
   useDrill(level, parents) {
@@ -1361,7 +1390,16 @@ export function DemoCollectionProvider({ storageKey, children }: { storageKey?: 
     [],
   );
   const value = useMemo<CollectionStoreValue>(
-    () => ({ kind: "demo", capabilities: ALL_CAPABILITIES, data: DEMO_DATA, actions, demo, photos, changeVersion }),
+    () => ({
+      kind: "demo",
+      capabilities: ALL_CAPABILITIES,
+      data: DEMO_DATA,
+      actions,
+      demo,
+      photos,
+      changeVersion,
+      priceGuide: DEMO_PRICE_GUIDE,
+    }),
     [actions, demo, photos, changeVersion],
   );
   return createElement(

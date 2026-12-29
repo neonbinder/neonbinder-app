@@ -2,7 +2,13 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
-import { isCommonPriceInUseRefusal, useCollectionActions, useCommonPrices, writeErrorMessage } from "../data/store";
+import {
+  isCommonPriceInUseRefusal,
+  useCollectionActions,
+  useCommonPrices,
+  useSuggestedPrices,
+  writeErrorMessage,
+} from "../data/store";
 import type { VariantId } from "../data/types";
 import { startWrite, usePageApi } from "../pageApi";
 import { useGateNoteId } from "./listing/ListingGate";
@@ -23,12 +29,23 @@ function centsLabel(dollars: number): string {
   return `${Math.round(dollars * 100)}¢`;
 }
 
+/** An amount under a dollar reads "35¢", a dollar or more "$1.25". */
+function suggestedLabel(cents: number): string {
+  return cents < 100 ? `${cents}¢` : `$${(cents / 100).toFixed(2)}`;
+}
+
 /**
  * NEO-844 — the three quick prices (18¢, 25¢, 99¢) as one-click buttons, for
  * wherever a common price is set: the checklist line here, then photo intake
  * and the card drawer. The caller does the write; this only offers the
  * choices. `price` is the one now set (its button reads pressed); `disabled`
- * holds all three while a pick is saving.
+ * holds them while a pick is saving.
+ *
+ * NEO-1098 — with a suggested price for the checklist, a fourth button sets it
+ * and a line says where it came from. One that is a quick price already adds
+ * only the line, and one that is the price set adds neither. It is offered,
+ * never set or typed in for the collector. The line takes a row of its own in
+ * the caller's wrapping row, after everything else there.
  */
 export function CommonPriceChoices({
   title,
@@ -36,6 +53,7 @@ export function CommonPriceChoices({
   onPick,
   disabled = false,
   describedBy,
+  suggestedCents,
 }: {
   /** What the price is for; names each button ("Set the common price for <title> to 18¢"). */
   title: string;
@@ -44,39 +62,71 @@ export function CommonPriceChoices({
   disabled?: boolean;
   /** The id of the words that say why the price is asked for (a held note); read with the first choice. */
   describedBy?: string;
+  /** The checklist's suggested common price (`useSuggestedPrices`); `undefined`: none. */
+  suggestedCents: number | undefined;
 }) {
   // Inside a held note the note's own words are the reason, with no caller to pass them.
   const noteId = useGateNoteId();
   const reason = describedBy ?? noteId ?? undefined;
+  const suggestionId = useId();
+  const suggested =
+    suggestedCents !== undefined && price !== undefined && (price === null || Math.round(price * 100) !== suggestedCents)
+      ? suggestedCents
+      : undefined;
+  const quick = QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggested);
   return (
-    <div
-      role="group"
-      aria-label={`Quick common prices for ${title}`}
-      aria-describedby={reason}
-      className="flex flex-wrap gap-1.5"
-    >
-      {QUICK_PRICES.map((dollars) => {
-        const on = price === dollars;
-        return (
+    <>
+      <div
+        role="group"
+        aria-label={`Quick common prices for ${title}`}
+        aria-describedby={reason}
+        className="flex flex-wrap gap-1.5"
+      >
+        {QUICK_PRICES.map((dollars) => {
+          const on = price === dollars;
+          return (
+            <NeonButton
+              key={dollars}
+              type="button"
+              variant="secondary"
+              outline={!on}
+              // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
+              aria-disabled={disabled || undefined}
+              aria-pressed={on}
+              aria-label={`Set the common price for ${title} to ${centsLabel(dollars)}`}
+              aria-describedby={Math.round(dollars * 100) === suggested ? suggestionId : undefined}
+              onClick={() => {
+                if (!disabled) onPick(dollars);
+              }}
+              className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
+            >
+              {centsLabel(dollars)}
+            </NeonButton>
+          );
+        })}
+        {suggested !== undefined && !quick && (
           <NeonButton
-            key={dollars}
             type="button"
             variant="secondary"
-            outline={!on}
-            // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
+            outline
             aria-disabled={disabled || undefined}
-            aria-pressed={on}
-            aria-label={`Set the common price for ${title} to ${centsLabel(dollars)}`}
+            aria-label={`Use ${suggestedLabel(suggested)} as the common price for ${title}`}
+            aria-describedby={suggestionId}
             onClick={() => {
-              if (!disabled) onPick(dollars);
+              if (!disabled) onPick(suggested / 100);
             }}
             className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
           >
-            {centsLabel(dollars)}
+            Use {suggestedLabel(suggested)}
           </NeonButton>
-        );
-      })}
-    </div>
+        )}
+      </div>
+      {suggested !== undefined && (
+        <p id={suggestionId} className="order-last m-0 basis-full text-xs text-pretty text-ink-2">
+          {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this set`}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -114,6 +164,7 @@ export default function CommonPrice({
   const inNote = noteId !== null;
   const prices = useCommonPrices([variantId]);
   const price = prices === undefined ? undefined : (prices[variantId] ?? null);
+  const suggestedCents = useSuggestedPrices([variantId]).get(variantId);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
@@ -228,9 +279,16 @@ export default function CommonPrice({
         ) : (
           <>
             {!inNote && <span>No common price yet</span>}
-            {/* One row of its own below sm: the three prices and Other stay together under the words. */}
-            <div className="flex items-center gap-1.5 max-sm:basis-full">
-              <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} describedBy={describedBy} />
+            {/* One row of its own below sm: the prices and Other stay together under the words. */}
+            <div className="flex flex-wrap items-center gap-1.5 max-sm:basis-full">
+              <CommonPriceChoices
+                title={title}
+                price={price}
+                onPick={commit}
+                disabled={saving}
+                describedBy={describedBy}
+                suggestedCents={suggestedCents}
+              />
               {changeButton}
             </div>
           </>
@@ -270,7 +328,14 @@ export default function CommonPrice({
           aria-describedby={error ? errorId : refusal !== null ? refusalId : helpId}
         />
       </div>
-      <CommonPriceChoices title={title} price={price} onPick={commit} disabled={saving} describedBy={describedBy} />
+      <CommonPriceChoices
+        title={title}
+        price={price}
+        onPick={commit}
+        disabled={saving}
+        describedBy={describedBy}
+        suggestedCents={suggestedCents}
+      />
       <NeonButton
         type="button"
         variant="primary"

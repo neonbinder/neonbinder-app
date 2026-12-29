@@ -932,6 +932,12 @@ export function cardVersionLine(id: CardId): string {
   return `${setLabel(getSet(c.setId))} ${variantLabel(c.variantPath)}`;
 }
 
+/** NEO-1098: the words a sold search for this card uses. */
+export function cardSearchWords(id: CardId): string {
+  const c = getCard(id);
+  return `${setLabel(getSet(c.setId))} ${playerName(c)} #${c.cardNumber}`;
+}
+
 export function cardSetLine(id: CardId | null): string {
   if (!id) return "";
   const c = getCard(id);

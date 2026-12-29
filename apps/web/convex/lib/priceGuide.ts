@@ -98,3 +98,9 @@ export function logSheetPrices(path: SheetPricePath, counts: SheetPriceCounts): 
     }),
   );
 }
+
+/** eBay's sold and completed listings search for these words (NEO-1098). */
+export function soldSearchUrlOf(words: string): string {
+  const search = new URLSearchParams({ _nkw: words, LH_Sold: "1", LH_Complete: "1" });
+  return `https://www.ebay.com/sch/i.html?${search.toString()}`;
+}

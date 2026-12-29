@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { PageApiContext, type PageApi } from "../pageApi";
 import PricesNeeded from "./PricesNeeded";
 import { goToPricesNeeded } from "./goToPrices";
+import { CollectionStoreContext, type CollectionStoreValue } from "../data/store";
 
 /**
  * NEO-939 — "Prices needed": the run's checklists with no common price. The
@@ -317,5 +318,24 @@ describe("PricesNeeded", () => {
     fireEvent.click(button("Try again to check which prices are needed"));
     expect(screen.getByRole("region", { name: "Prices needed" })).toBeTruthy();
     quiet.mockRestore();
+  });
+});
+
+describe("PricesNeeded with a suggested price (NEO-1098)", () => {
+  it("asks once for every listed checklist, and sets the suggestion only on a press", async () => {
+    const asked = vi.fn((_ids: readonly string[]) => new Map([["v-a", 35]]));
+    const store = {
+      priceGuide: { useCardPrices: () => new Map(), useSuggestedPrices: asked },
+    } as unknown as CollectionStoreValue;
+    render(<CollectionStoreContext.Provider value={store}>{ui()}</CollectionStoreContext.Provider>);
+
+    expect([...asked.mock.calls.at(-1)![0]].sort()).toEqual(["v-a", "v-b", "v-c"]);
+    expect(screen.getByText("Suggested common price: 35¢, from the sales we've seen for this set")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Use 35¢ as the common price for / })).toHaveLength(1);
+    expect(field("2031 Alpha Base").value).toBe("");
+    expect(set).not.toHaveBeenCalled();
+
+    await act(async () => void fireEvent.click(button("Use 35¢ as the common price for 2031 Alpha Base")));
+    await waitFor(() => expect(set).toHaveBeenCalledExactlyOnceWith("v-a", 0.35));
   });
 });

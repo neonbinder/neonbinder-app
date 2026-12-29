@@ -88,6 +88,10 @@ const mocks = vi.hoisted(() => {
       common: {} as Record<string, number> | undefined,
       /** NEO-939 — the Prices needed stand-in isn't on the page. */
       pricesGone: false,
+      // NEO-1098: what recent sales say, by `cardId|condition`, and each batch asked.
+      sales: new Map<string, { lastSoldCents?: number; lowestListedCents?: number }>(),
+      salesAsked: [] as { cardId: string; condition?: string }[][],
+      suggestions: new Map<string, number>(),
       /** The store's cards by id, for the one a refused save names (NEO-844). */
       cards: {} as Record<string, unknown>,
       /** What the Cascade stand-in picks when "Pick it" is pressed. */
@@ -142,6 +146,7 @@ const wide = vi.hoisted(() => {
     checklistId?: string;
     cardTitle?: string;
     compsLine?: string;
+    soldSearchUrl?: string;
   };
   const rowsOf = new WeakMap<object, unknown[]>();
   const answers = new Map<string, unknown>();
@@ -150,7 +155,7 @@ const wide = vi.hoisted(() => {
       let rows = rowsOf.get(matches);
       if (!rows) {
         rows = (matches as Row[]).map((match) => {
-          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, compsLine: _comps, ...row } = match;
+          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, compsLine: _comps, soldSearchUrl: _sold, ...row } = match;
           return { ...row, candidateIds: candidates.map((c) => c._id), variationIds: variations.map((c) => c._id) };
         });
         rowsOf.set(matches, rows);
@@ -169,6 +174,7 @@ const wide = vi.hoisted(() => {
             checklistId: row.checklistId ?? "list1",
             title: row.cardTitle,
             compsLine: row.compsLine,
+            soldSearchUrl: row.soldSearchUrl,
             haveHere: row.haveHere ?? 0,
           });
         }
@@ -273,6 +279,12 @@ vi.mock("../data/store", async () => {
   useListingGate: (homeId: string | null) => mocks.data.gateByHome[homeId ?? ""] ?? mocks.data.gate,
   useListing: () => mocks.data.listing,
   useCommonPrices: () => mocks.data.common,
+  useSuggestedPrices: () => mocks.data.suggestions,
+  cardPricesKey: (cardId: string, condition?: string) => `${cardId}|${condition ?? ""}`,
+  useCardPrices: (asks: { cardId: string; condition?: string }[]) => {
+    mocks.data.salesAsked.push(asks);
+    return mocks.data.sales;
+  },
   useCopyPhotos: () => mocks.data.copyPhotos,
   useCollectionActions: () => ({ setCommonPrice: mocks.setCommon }),
   writeErrorMessage: (e: unknown) => {
@@ -571,6 +583,8 @@ beforeEach(() => {
   mocks.data.usualCondition = "Near Mint";
   mocks.data.common = {};
   mocks.data.pricesGone = false;
+  mocks.data.sales = new Map();
+  mocks.data.salesAsked = [];
   mocks.data.asked = [];
   mocks.data.widePicks = false;
   mocks.data.cards = {};
@@ -9713,5 +9727,40 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     show({}, { cardId: undefined, card: null, compsLine: undefined, band: "none", reason: "noMatch" });
     await screen.findByRole("button", { name: /^Review / });
     expect(screen.queryByRole("button", { name: /^Copy / })).toBeNull();
+  });
+
+  const SOLD = "https://www.ebay.com/sch/i.html?_nkw=makai&LH_Sold=1&LH_Complete=1";
+  const soldLink = () => screen.queryByRole("link", { name: `eBay sold listings for ${CARD}, opens in a new tab` });
+
+  it("NEO-1098: links the card's eBay sold search beside the copy button, on a wide run too", async () => {
+    show({}, { soldSearchUrl: SOLD });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(soldLink()!.getAttribute("href")).toBe(SOLD);
+    expect(soldLink()!.getAttribute("target")).toBe("_blank");
+    cleanup();
+    show(
+      { variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" },
+      { checklistId: "list1", soldSearchUrl: SOLD },
+    );
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(soldLink()!.getAttribute("href")).toBe(SOLD);
+  });
+
+  it("NEO-1098: shows what recent sales say under the card, asked once in the run's condition", async () => {
+    mocks.data.sales = new Map([["card1|Good", { lastSoldCents: 46, lowestListedCents: 25 }]]);
+    show({ defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(screen.getByText("Last sold we've seen $0.46\u00a0· Lowest listed we've seen $0.25", { normalizer: (s) => s })).toBeTruthy();
+    expect(screen.getByText("Doesn't cover every marketplace.")).toBeTruthy();
+    expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: "Good" }]);
+    expect(soldLink()).toBeNull();
+  });
+
+  it("NEO-1098: a graded run asks for no prices and shows none", async () => {
+    mocks.data.sales = new Map([["card1|", { lastSoldCents: 46 }]]);
+    show({ defaults: { grading: { grader: "PSA", grade: "10" } } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(screen.queryByText("Doesn't cover every marketplace.")).toBeNull();
+    expect(mocks.data.salesAsked.at(-1)).toEqual([]);
   });
 });

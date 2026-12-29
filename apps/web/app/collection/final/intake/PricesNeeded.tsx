@@ -6,7 +6,7 @@ import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { FOCUS } from "../../prototypes/p1/ui";
-import { useCollectionActions, writeErrorMessage } from "../data/store";
+import { useCollectionActions, useSuggestedPrices, writeErrorMessage } from "../data/store";
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
 import { PRICE_FIELD_ATTR, PRICES_NEEDED_ATTR } from "./goToPrices";
@@ -111,6 +111,8 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
       .map(({ entry, price }) => ({ entry, open: false as const, price })),
   ].sort((a, b) => compareChecklists(a.entry.name, b.entry.name));
   const names = rows.map((row) => row.entry.name);
+  // NEO-1098: every listed checklist's suggestion in one read.
+  const suggestions = useSuggestedPrices([...needed.keys()]);
 
   // A row's controls leaving with the keyboard in them: the next price field, else the heading.
   const controlsRef = useCallback((el: HTMLDivElement | null) => {
@@ -262,6 +264,7 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
               price={price}
               state={states[entry.variantId]}
               sharedErrorId={sharedIdFor(entry.variantId)}
+              suggestedCents={suggestions.get(entry.variantId)}
               draft={drafts[entry.variantId] ?? ""}
               busy={saving}
               offerAll={needed.size > 1}
@@ -300,6 +303,7 @@ function PriceRow({
   price,
   state,
   sharedErrorId,
+  suggestedCents,
   draft,
   busy,
   offerAll,
@@ -317,6 +321,7 @@ function PriceRow({
   state: RowState | undefined;
   /** The shared reason's line, when this row's failure is said there. */
   sharedErrorId: string | undefined;
+  suggestedCents: number | undefined;
   draft: string;
   busy: boolean;
   offerAll: boolean;
@@ -377,7 +382,7 @@ function PriceRow({
               aria-describedby={own !== null ? errorId : failed ? sharedErrorId : undefined}
             />
           </div>
-          <CommonPriceChoices title={name} price={null} onPick={onPick} disabled={busy} />
+          <CommonPriceChoices title={name} price={null} onPick={onPick} disabled={busy} suggestedCents={suggestedCents} />
           <NeonButton
             type="button"
             variant="primary"

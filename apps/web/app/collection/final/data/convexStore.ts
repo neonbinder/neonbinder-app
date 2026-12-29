@@ -89,6 +89,7 @@ import { resizeCopyPhoto, type ResizedPhoto } from "@/lib/collection/copy-photo-
 import { startCopyPhotoTimer } from "@/lib/collection/copy-photo-timing";
 import { uploadWithRetry, type PhotoFileKind } from "@/lib/collection/upload-with-retry";
 import { CardImagesProvider } from "./cardImages";
+import { CONVEX_PRICE_GUIDE } from "./convexPriceGuide";
 import { asPendingPhotoEdit } from "@/lib/photo-edit/geometry";
 import { copyPreviewKey, inWords, toEditStart, type RawEditSource } from "@/components/modules/CardPhotoViewer/convexEdits";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
@@ -3878,6 +3879,7 @@ export function ConvexCollectionProvider({ children }: { children: ReactNode }) 
       binderMemory,
       listing,
       changeVersion,
+      priceGuide: CONVEX_PRICE_GUIDE,
     }),
     [actions, sharing, photos, binderMemory, listing, changeVersion],
   );

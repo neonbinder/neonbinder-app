@@ -70,6 +70,7 @@ import type {
   PhotoSide,
 } from "./data/types";
 import CommonPriceHold from "./inventory/CommonPriceHold";
+import { CardSalesSeen } from "./inventory/SalesSeen";
 import { heldBackNotice } from "./inventory/listing/copy";
 // NEO-569: the dashboard's Report, under a notice whose fix is the crew's.
 // Both are pure of the dashboard screen: a context and one form.
@@ -616,6 +617,18 @@ export default function CardDetail({
     : undefined;
   if (addTitleAddOn && addTitleShown !== draftRound) setAddTitleShown(draftRound);
 
+  // NEO-1098: what recent sales say about this card, under a price field, in the
+  // condition the form holds. The collector's own card is in no checklist.
+  const salesGuide = (value: FormValue) =>
+    card.own ? undefined : (
+      <CardSalesSeen
+        cardId={card.id}
+        condition={value.condition ?? defaultCondition}
+        graded={!!value.graded}
+        className="mt-1"
+      />
+    );
+
   const resetDraft = () => {
     setDraft(blankForm());
     setDraftHome(undefined);
@@ -981,7 +994,7 @@ export default function CardDetail({
               }}
               hideSaleFields
               hideBinders
-              minPrice={copy.homeKind === "box" ? { commonPrice } : undefined}
+              minPrice={copy.homeKind === "box" ? { commonPrice, guide: salesGuide(editing.value) } : undefined}
               defaultCondition={defaultCondition}
               upForTrade={capabilities.trade ? editing.trade : undefined}
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
@@ -1048,7 +1061,7 @@ export default function CardDetail({
             homes={addKinds.length > 0 ? formHomes(addKinds) : undefined}
             homeId={addHome}
             onHomeChange={addKinds.length > 0 ? (id) => setDraftHome(id) : undefined}
-            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice } : undefined}
+            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice, guide: salesGuide(draft) } : undefined}
             upForTrade={capabilities.trade ? draftTrade : undefined}
             onUpForTradeChange={capabilities.trade ? setDraftTrade : undefined}
             heading={lines.length > 0 ? "Add another copy" : "Add a copy"}
@@ -1904,6 +1917,8 @@ export function MovePanel({
               {priceHelp}
             </p>
           </div>
+          {/* NEO-1098: to read beside the field; it fills nothing. */}
+          <CardSalesSeen cardId={copy.cardId} condition={copy.condition} graded={!!copy.graded} className="sm:col-span-2" />
         </div>
       )}
       {heldForPrice && price?.hold && (
