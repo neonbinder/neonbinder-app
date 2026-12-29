@@ -335,6 +335,64 @@ describe("footballSync: rosters on rows NB already holds", () => {
   });
 });
 
+// NEO-1033: a CFL club has no nflverse code, so the NFL name link must not read
+// it as part of the NFL world. The CFL league's level is `international` for
+// exactly this reason.
+describe("footballSync: an NFL roster man with a CFL stint (NEO-1033)", () => {
+  async function seedCflCareer(level: "international" | "major") {
+    const t = convexTest(schema, modules);
+    const { sportId, teamOf } = await seedWorld(t);
+    const club = await t.run(async (ctx) => {
+      const leagueId = await ctx.db.insert("leagues", {
+        name: "Canadian Football League",
+        nameNormalized: "canadian football league",
+        sportId,
+        level,
+        lastUpdated: 1_700_000_000_000,
+      });
+      return ctx.db.insert("teams", {
+        name: "Brightwater Larks",
+        nameNormalized: normalizeTeamName("Brightwater Larks"),
+        sportId,
+        leagueId,
+        externalIds: { cflTeamId: "990001" },
+        lastUpdated: 1_700_000_000_000,
+      });
+    });
+    const dexter = await seedPlayer(t, sportId, "Dexter Quillfeather", {
+      birthYear: 1999,
+      teamYears: [{ teamId: club, fromYear: S - 1, toYear: S - 1 }],
+    });
+    installNflverse();
+    await night(t);
+    const namesakes = await t.run(async (ctx) =>
+      (await ctx.db.query("players").collect()).filter((p) => p.name === "Dexter Quillfeather"),
+    );
+    return { t, dexter, club, teamOf, namesakes };
+  }
+
+  test("still links by name: the id is attached, the season added, nothing asked", async () => {
+    const { t, dexter, club, teamOf, namesakes } = await seedCflCareer("international");
+    expect((await holderOf(t, "gsisId", "00-0090001"))?._id).toBe(dexter);
+    expect(namesakes).toHaveLength(1);
+    expect(namesakes[0].teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId: club, fromYear: S - 1, toYear: S - 1 },
+        { teamId: teamOf.ATL, fromYear: S, toYear: S },
+      ]),
+    );
+    const asked = await t.run(async (ctx) =>
+      (await ctx.db.query("mlbSyncSuggestions").collect()).filter((r) => r.targetId === dexter),
+    );
+    expect(asked).toEqual([]);
+  });
+
+  test("control: at level major the same stint would hold him back", async () => {
+    const { t, dexter } = await seedCflCareer("major");
+    expect((await holderOf(t, "gsisId", "00-0090001"))?._id).not.toBe(dexter);
+  });
+});
+
 // NEO-772 (P10): the bridge also reads the row's espn_id in `cfbdAthleteId`,
 // because CFBD's athlete id is ESPN's: a player the college night made is found.
 describe("footballSync: the id bridge's CFBD half (P10)", () => {

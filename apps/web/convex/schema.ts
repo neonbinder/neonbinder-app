@@ -34,6 +34,7 @@ import {
   hockeySyncPassValidator,
 } from "./lib/hockeySync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
+import { cflSyncPassValidator } from "./lib/cflSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 import { stintRoleValidator } from "./lib/stintRole";
 
@@ -4012,6 +4013,11 @@ export default defineSchema({
       // space, and each club is its own row. NOT unique: a club spans NB era
       // rows, so the index can return several and the caller picks by year.
       espnSoccerTeamId: v.optional(v.string()),
+      // NEO-1033: cfl.ca's team id, kept as text, a link only (guard:
+      // lib/sourceSlots.ts isCflTeamId). NOT unique: a club spans NB era rows,
+      // so `by_cfl_team_id` can return several and the caller picks by season,
+      // exactly as with `npbTeamCode`.
+      cflTeamId: v.optional(v.string()),
     })),
     lastUpdated: v.number(),
   })
@@ -4057,6 +4063,10 @@ export default defineSchema({
     // its club by id + season). Never query with `undefined`: every unlinked row
     // sits there.
     .index("by_espn_soccer_team_id", ["externalIds.espnSoccerTeamId"])
+    // NEO-1033: every NB era row carrying one cfl.ca team id (the nightly finds
+    // its club by id + season; the link pass fills it). Never query with
+    // `undefined`: every unlinked row sits there.
+    .index("by_cfl_team_id", ["externalIds.cflTeamId"])
     // NEO-212: mirrors players.search_name. The entity-review wizard's team
     // pickers (and the team editor's) were the same 500-row fetch + client-side
     // `.includes()` filter that NEO-147 removed from the player typeahead —
@@ -4462,6 +4472,22 @@ export default defineSchema({
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
+   * NEO-1033 — the cfl.ca nightly's ops state, one row per pass, with its own
+   * lease. A sibling of `npbSyncState`, not a pass on `footballSyncState`. Its
+   * `lastRun` carries the `season` the night read (a calendar year), so the
+   * take-off undoes that season. Internal only, NOT drained by the set-builder
+   * reset, and holding no NB-catalogue id.
+   */
+  cflSyncState: defineTable({
+    pass: cflSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(syncLastRunValidator),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run (cursor + lease) and at the end.
     .index("by_pass", ["pass"]),
 
   // NEO-402 — a checklist fetch's player names that matched exactly one NB

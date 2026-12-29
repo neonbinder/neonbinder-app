@@ -349,6 +349,8 @@ async function findSourceSportId(
   switch (syncSource) {
     case "nflverse":
     case "cfbd":
+    // NEO-1033: cfl.ca's people play football.
+    case "cfl":
       return await findFootballSportId(ctx);
     // NEO-827: npb.jp's people play baseball.
     case "npb":
@@ -374,6 +376,7 @@ async function sourceSportId(
   switch (syncSource) {
     case "nflverse":
     case "cfbd":
+    case "cfl":
       return await footballSportId(ctx);
     case "npb":
       return await baseballSportId(ctx);
@@ -1122,7 +1125,8 @@ export const sweepResolved = internalMutation({
      * college nightly's (NEO-772); "npb" = the npb.jp nightly's (NEO-827);
      * "hoopr", "wehoop" and "espnBasketball" = the basketball night's (NEO-834);
      * "hooprCollege", "wehoopCollege" and "espnCollegeBasketball" = the college
-     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907).
+     * basketball night's (NEO-835); "nhl" = the NHL night's (NEO-907); "cfl" =
+     * the cfl.ca night's (NEO-1033).
      * Each sync sweeps only its own rows, under its own flag.
      */
     syncSource: v.optional(syncSourceValidator),
@@ -1166,6 +1170,9 @@ export const sweepResolved = internalMutation({
     }
     if (args.syncSource === "nhl" && process.env.HOCKEY_SYNC_ENABLED !== "true") {
       throw new ConvexError("The hockey sync is off (HOCKEY_SYNC_ENABLED is not true).");
+    }
+    if (args.syncSource === "cfl" && process.env.CFL_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The CFL sync is off (CFL_SYNC_ENABLED is not true).");
     }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
@@ -2401,6 +2408,23 @@ async function npbUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
   return row?.lastRun?.season ?? new Date().getUTCFullYear();
 }
 
+/** NEO-1033 — the cfl.ca team slot's teams (`cflTeamId`). */
+const cflTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
+  linkedTeamIdsOf(ctx, player, season, (ids) => ids.cflTeamId !== undefined);
+
+/**
+ * NEO-1033 — the season a cfl.ca take-off undoes: the one the CFL night last
+ * read (`cflSyncState` cflRosters `lastRun.season`), the calendar year before
+ * any night has.
+ */
+async function cflUndoSeason(ctx: QueryCtx | MutationCtx): Promise<number> {
+  const row = await ctx.db
+    .query("cflSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", "cflRosters"))
+    .first();
+  return row?.lastRun?.season ?? new Date().getUTCFullYear();
+}
+
 /** NEO-834 — the NBA team slot's teams (`espnNbaTeamId`). */
 const nbaTeamIdsOf = (ctx: QueryCtx | MutationCtx, player: Doc<"players">, season: number) =>
   linkedTeamIdsOf(ctx, player, season, (ids) => ids.espnNbaTeamId !== undefined);
@@ -2474,7 +2498,9 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * (`espnMcbbAthleteId`, `espnWcbbAthleteId`), the same rule read for the college
  * basketball team slot with the source's two-year season, `{L-1, L}`. `nhl`
  * (NEO-907) is the NHL player id (`nhlPlayerId`), the same rule read for the
- * NHL team slot in the stint year the NHL roster pass last read. The
+ * NHL team slot in the stint year the NHL roster pass last read. `cfl`
+ * (NEO-1033) is the cfl.ca player id (`cflPlayerId`), the same rule read for the
+ * cfl.ca team slot in the season the CFL night last read. The
  * ESPN id is a link only, and a coach key's stints (NFL, college, NBA, WNBA or
  * NHL) are manager stints, which that rule always keeps, so none of them
  * contributes a plan.
@@ -2492,6 +2518,7 @@ type HeldLinks = {
   mcbb?: { season: number; plan: UndoPlan };
   wcbb?: { season: number; plan: UndoPlan };
   nhl?: { season: number; plan: UndoPlan };
+  cfl?: { season: number; plan: UndoPlan };
 };
 
 /** NEO-835 — one college basketball side of `readHeldLinks`: the source's span, its pass's season. */
@@ -2601,6 +2628,17 @@ async function readHeldLinks(
       }),
     };
   }
+  if (held.cflPlayerId !== undefined) {
+    const season = await cflUndoSeason(ctx);
+    links.cfl = {
+      season,
+      plan: planUndoLink({
+        player,
+        season,
+        mlbTeamIds: await cflTeamIdsOf(ctx, player, season),
+      }),
+    };
+  }
   return links;
 }
 
@@ -2625,6 +2663,7 @@ function combinedTakeBack(links: HeldLinks): {
     links.mcbb?.plan,
     links.wcbb?.plan,
     links.nhl?.plan,
+    links.cfl?.plan,
   ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
@@ -2748,7 +2787,7 @@ async function raiseMlbQuestion(
 
 /**
  * `raiseMlbQuestion` for another source's roster person and his own id (nflverse's
- * `gsisId`, CFBD's `cfbdAthleteId`, npb.jp's `npbPlayerId`): that source's `playerName` and dated
+ * `gsisId`, CFBD's `cfbdAthleteId`, npb.jp's `npbPlayerId`, cfl.ca's `cflPlayerId`): that source's `playerName` and dated
  * `playerBirthDate` questions on him go, the birth-year question is re-read, and
  * a `nameTie` "Who is this?" is raised so the nightly leaves him alone until an
  * operator answers.
@@ -2804,7 +2843,7 @@ async function raiseSourceQuestion(
  * Take every sync link off a player, in one transaction: what the MLB Undo
  * link did (NEO-699), what each football take-off did (NEO-771; the college
  * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834; the
- * college basketball ones, NEO-835; the NHL one, NEO-907) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * college basketball ones, NEO-835; the NHL one, NEO-907; the cfl.ca one, NEO-1033) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
@@ -2938,6 +2977,12 @@ export const removeSyncLinks = mutation({
     if (links.nhl && nhlValue !== undefined) {
       const key = { slot: "nhlPlayerId" as const, value: nhlValue };
       if (await raiseSourceQuestion(ctx, player, "nhl", key, links.nhl)) asked = true;
+    }
+    // NEO-1033: the cfl.ca player id, one id per person.
+    const cflValue = links.held.cflPlayerId;
+    if (links.cfl && cflValue !== undefined) {
+      const key = { slot: "cflPlayerId" as const, value: cflValue };
+      if (await raiseSourceQuestion(ctx, player, "cfl", key, links.cfl)) asked = true;
     }
     return { status: "removed" as const, asked };
   },
