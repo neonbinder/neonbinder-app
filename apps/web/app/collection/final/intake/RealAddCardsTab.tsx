@@ -18,12 +18,14 @@ import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router";
 import { useAuth } from "@clerk/clerk-react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
+import type { OptimisticLocalStore } from "convex/browser";
 import NeonButton from "@/components/modules/NeonButton";
 import { LiveLine, RunGlyph, type RunLineKind } from "@/components/modules/RunLedger";
 import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
+import { intakePrintedCount } from "@/convex/lib/intakeMatch";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
@@ -69,7 +71,7 @@ import {
   useIntakeRunLock,
 } from "../inventory/listing/ListingGate";
 import PrintPriceStickers from "../stickers/PrintPriceStickers";
-import { stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
+import { MINT_AT_A_TIME, stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
 import { usePageApi } from "../pageApi";
 import {
   EMPTY_LANES,
@@ -287,6 +289,8 @@ const DRAWER_TITLE_ID = "intake-drawer-title";
 const DRAWER = `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]`;
 /** Saved lines whose photos one read asks for (the server's `MAX_PHOTOS_OF`). */
 const MAX_LINE_PHOTOS = 100;
+/** NEO-1102 — said when a print went through but its count could not be saved. */
+export const STICKERS_NOT_RECORDED = "Printed, but we couldn't save that. You may see some of these as new again.";
 /** Marks "Done adding photos" for focus moves (a control carries no DOM id). */
 const DONE_ATTR = "data-intake-done";
 /** Marks a lane's section, so a photo's viewer can fall back to that lane's heading. */
@@ -2105,6 +2109,30 @@ function useRunMatches(run: RunSummary | null): { matches: IntakeMatchRow[] | un
 }
 
 /**
+ * NEO-1102 — the record mutation's optimistic half: the printed lines leave
+ * the run's still-to-print list at once, so the button updates and a second
+ * press can't print the same batch. The server's maths; Convex drops it when
+ * the server answers, the record failing included.
+ */
+function showPrinted(
+  local: OptimisticLocalStore,
+  { runId, lines }: { runId: Id<"intakeRuns">; lines: { copyId: Id<"collectionCopies">; printed: number }[] },
+) {
+  const before = local.getQuery(api.intakeRuns.listIntakeStickersToPrint, { runId });
+  if (!before) return;
+  const asked = new Map(lines.map((l) => [l.copyId, l.printed]));
+  let { anyPrinted } = before;
+  const left = before.lines.flatMap((line) => {
+    const printed = asked.get(line.copyId);
+    if (printed === undefined) return [line];
+    const count = intakePrintedCount(line.saved - line.unprinted, printed, line.saved);
+    anyPrinted ||= count > 0;
+    return count < line.saved ? [{ ...line, unprinted: line.saved - count }] : [];
+  });
+  local.setQuery(api.intakeRuns.listIntakeStickersToPrint, { runId }, { anyPrinted, lines: left });
+}
+
+/**
  * NEO-939 — the run's saved rows for the wide checklist panel: the same array
  * until one of them changes. NEO-1073: only a row that holds a line, and
  * `savedAt` moves when that line is raised.
@@ -2292,11 +2320,67 @@ function RunWorkspace({
     if (!r.card) return [];
     const { cardNumber } = r.card;
     const caption = stickerCaption(cardNumber, r.card.cardName);
+    const line = (copyId: string, quantity: number) => ({ copyId, quantity, printedTotal: quantity, cardNumber, caption });
     return [
-      ...(r.savedCopyId ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, cardNumber, caption }] : []),
-      ...(r.savedRestCopyId ? [{ copyId: r.savedRestCopyId, quantity: r.savedRestQuantity ?? 1, cardNumber, caption }] : []),
+      ...(r.savedCopyId ? [line(r.savedCopyId, r.savedQuantity ?? 1)] : []),
+      ...(r.savedRestCopyId ? [line(r.savedRestCopyId, r.savedRestQuantity ?? 1)] : []),
     ];
   });
+  // NEO-1102 — which lines still need a sticker, and how many, is the server's
+  // word; the card's number and name are the row's. None while it loads.
+  const toPrint = useQuery(api.intakeRuns.listIntakeStickersToPrint, run.homeKind === "box" ? { runId: run._id } : "skip");
+  const toPrintByCopy = new Map((toPrint?.lines ?? []).map((l) => [l.copyId as string, l]));
+  const newStickerCopies: StickerCopy[] = savedStickerCopies.flatMap((copy) => {
+    const left = toPrintByCopy.get(copy.copyId);
+    return left ? [{ ...copy, quantity: left.unprinted, printedTotal: left.saved }] : [];
+  });
+  const recordStickerPrint = useMutation(api.intakeRuns.recordIntakeStickerPrint).withOptimisticUpdate(showPrinted);
+  const recordStickers = async (printed: readonly StickerCopy[]) => {
+    const lines = printed.map((c) => ({ copyId: c.copyId as Id<"collectionCopies">, printed: c.printedTotal ?? c.quantity }));
+    // Every batch is sent at once, so every line's optimistic count is in before the button can be pressed again.
+    const sent: Promise<null>[] = [];
+    for (let at = 0; at < lines.length; at += MINT_AT_A_TIME) {
+      sent.push(recordStickerPrint({ runId: run._id, lines: lines.slice(at, at + MINT_AT_A_TIME) }));
+    }
+    try {
+      await Promise.all(sent);
+    } catch {
+      notify(STICKERS_NOT_RECORDED);
+    }
+  };
+  // NEO-1102 — "Print new stickers" stands through an open run. On a finished
+  // one it shows only while something is new and something has already printed.
+  // It is never taken from under its own open dialog.
+  const stickersFinished = done || streamEnded;
+  const [newStickersOpen, setNewStickersOpen] = useState(false);
+  const offerNewStickers =
+    newStickersOpen ||
+    (run.homeKind === "box" &&
+      (stickersFinished ? newStickerCopies.length > 0 && toPrint?.anyPrinted === true : jobOpen));
+  // When it goes and focus goes with it, land on the run's other sticker button,
+  // else on the header's counts, which are always there.
+  const runStickers = useRef<HTMLSpanElement>(null);
+  const headerCounts = useRef<HTMLDivElement>(null);
+  const landOnRunStickers = useCallback(() => {
+    requestAnimationFrame(() => {
+      if (focusFell()) (runStickers.current?.querySelector("button") ?? headerCounts.current)?.focus();
+    });
+  }, []);
+  // A closed dialog hands focus on from an effect, not from the close itself: React runs every effect cleanup of
+  // that commit first, the dialog's release of the page from `inert` among them, so the button can take focus.
+  const [stickersClosed, setStickersClosed] = useState(0);
+  useEffect(() => {
+    if (stickersClosed > 0) landOnRunStickers();
+  }, [stickersClosed, landOnRunStickers]);
+  const watchNewStickers = useCallback(
+    (el: HTMLSpanElement | null) => {
+      if (!el) return;
+      return () => {
+        if (el.contains(document.activeElement)) landOnRunStickers();
+      };
+    },
+    [landOnRunStickers],
+  );
   const savedKey = savedCopyIds.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `savedKey` is `savedCopyIds`, spelled stably
   const linePhotoArgs = useMemo(() => (savedCopyIds.length > 0 ? { copyIds: savedCopyIds } : "skip"), [savedKey]);
@@ -2947,21 +3031,24 @@ function RunWorkspace({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
-          {(
-            [
-              ["Reading", lanes.reading.length, "text-neon-blue-text"],
-              ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
-              ["Needs you", review.length, "text-notice-warn-ink"],
-              ["Saved", lanes.saved.length, "text-neon-green-text"],
-            ] as const
-          ).map(([label, n, tone]) => (
-            <div key={label} className="flex items-baseline gap-1.5">
-              <dt className="text-xs text-ink-3">{label}</dt>
-              <dd className={`m-0 text-lg font-bold tabular-nums ${tone}`}>{n}</dd>
-            </div>
-          ))}
-        </dl>
+        {/* NEO-1102 — where focus lands when a sticker button goes; the group gives that stop a name. */}
+        <div ref={headerCounts} tabIndex={-1} role="group" aria-label="Run counts" className={`rounded-sm ${RING}`}>
+          <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
+            {(
+              [
+                ["Reading", lanes.reading.length, "text-neon-blue-text"],
+                ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
+                ["Needs you", review.length, "text-notice-warn-ink"],
+                ["Saved", lanes.saved.length, "text-neon-green-text"],
+              ] as const
+            ).map(([label, n, tone]) => (
+              <div key={label} className="flex items-baseline gap-1.5">
+                <dt className="text-xs text-ink-3">{label}</dt>
+                <dd className={`m-0 text-lg font-bold tabular-nums ${tone}`}>{n}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
         <p aria-hidden="true" className="m-0 text-sm text-ink-2">
           {summary}
         </p>
@@ -3001,10 +3088,35 @@ function RunWorkspace({
               Photos are still going up.
             </span>
           )}
-          {/* Always mounted (a live region announces what lands in it), empty until Done. */}
+          {/* NEO-1102 — the copies not yet printed, without ending the run. */}
+          {offerNewStickers && (
+            <span ref={watchNewStickers} className="contents">
+              <PrintPriceStickers
+                copies={newStickerCopies}
+                label="Print new stickers"
+                applyMinimum
+                keepWhenEmpty
+                onPrinted={(printed) => void recordStickers(printed)}
+                onOpenChange={(isOpen) => {
+                  setNewStickersOpen(isOpen);
+                  if (!isOpen) setStickersClosed((n) => n + 1);
+                }}
+              />
+            </span>
+          )}
           {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's.
               NEO-1089 — finished is Done here, or a job row that stopped collecting (a timeout, a reload). */}
-          {(done || streamEnded) && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} label="Print stickers for this run" applyMinimum />}
+          {stickersFinished && run.homeKind === "box" && (
+            <span ref={runStickers} className="contents">
+              <PrintPriceStickers
+                copies={savedStickerCopies}
+                label="Print all stickers"
+                applyMinimum
+                onPrinted={(printed) => void recordStickers(printed)}
+              />
+            </span>
+          )}
+          {/* Always mounted (a live region announces what lands in it), empty until Done. */}
           <span role="status">{done && syncsHere && <SyncStatusLink className="inline-block max-sm:py-2" />}</span>
         </div>
       </div>

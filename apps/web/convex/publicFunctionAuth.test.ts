@@ -3220,7 +3220,7 @@ describe("NEO-800: the packing list read is public by intent; the label-order fu
 describe("NEO-379: the intake run functions are signed-in, and the reads answer a stranger with nothing", () => {
   test("the writes reject an anonymous caller; the reads return null or empty", async () => {
     const t = convexTest(schema, modules);
-    const { homeId, runId, pairId, cardId, matchId, sportId } = await t.run(async (ctx) => {
+    const { homeId, runId, pairId, cardId, matchId, sportId, copyId } = await t.run(async (ctx) => {
       const homeId = await ctx.db.insert("collectionContainers", {
         ownerId: "someone",
         kind: "box",
@@ -3274,7 +3274,14 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
         photos: "failed",
         photoFailure: "error",
       } as never);
-      return { homeId, runId, pairId, cardId, matchId, sportId };
+      const copyId = await ctx.db.insert("collectionCopies", {
+        ownerId: "someone",
+        cardId,
+        homeId,
+        quantity: 1,
+        lastUpdated: 0,
+      } as never);
+      return { homeId, runId, pairId, cardId, matchId, sportId, copyId };
     });
     const writes = [
       () => t.mutation(api.intakeRuns.createIntakeRun, { jobId: "job-x", homeId }),
@@ -3300,6 +3307,9 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       () => t.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
       () =>
         t.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
+      // NEO-1102: what a run's sticker print is recorded with.
+      () =>
+        t.mutation(api.intakeRuns.recordIntakeStickerPrint, { runId, lines: [{ copyId, printed: 1 }] }),
     ];
     for (const call of writes) await expect(call()).rejects.toThrow(/Not authenticated/);
     expect((await t.run((ctx) => ctx.db.get(matchId)))?.photos).toBe("failed");
@@ -3308,6 +3318,8 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
     expect(await t.query(api.intakeRuns.listIntakeMatches, { runId })).toEqual([]);
     // NEO-939: the same list read as rows and then cards.
     expect(await t.query(api.intakeRuns.listIntakeMatchRows, { runId })).toEqual([]);
+    // NEO-1102: what of the run still needs a sticker.
+    expect(await t.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual({ anyPrinted: false, lines: [] });
     expect(await t.query(api.intakeRuns.intakeMatchCards, { homeId, cardIds: [cardId] })).toEqual([]);
     expect(await t.query(api.intakeRuns.listMyIntakeRuns, {})).toEqual([]);
     expect(await t.query(api.intakeRuns.searchIntakeCards, { runId, q: "1" })).toEqual([]);
@@ -3320,12 +3332,15 @@ describe("NEO-379: the intake run functions are signed-in, and the reads answer 
       () => them.mutation(api.intakeRuns.lookInAllForIntakeMatch, { runId, pairId }),
       () =>
         them.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey: "g", versionId: sportId }),
+      () =>
+        them.mutation(api.intakeRuns.recordIntakeStickerPrint, { runId, lines: [{ copyId, printed: 1 }] }),
     ]) {
       await expect(call()).rejects.toThrow(/Intake run not found/);
     }
     expect(await them.query(api.intakeRuns.intakeVersionChoices, { runId, pairId })).toBeNull();
+    expect(await them.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual({ anyPrinted: false, lines: [] });
     const copies = await t.run(async (ctx) => ctx.db.query("collectionCopies").collect());
-    expect(copies).toEqual([]);
+    expect(copies.map((copy) => copy._id)).toEqual([copyId]);
   });
 });
 

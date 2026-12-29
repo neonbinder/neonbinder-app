@@ -48,6 +48,8 @@ export interface StickerCopy {
   copyId: string;
   /** Copies on the line: the count rule below reads it. */
   quantity: number;
+  /** NEO-1102 — for a host that keeps a printed count: the line's count once these have printed. */
+  printedTotal?: number;
   /** The card's number: the print order (NEO-1074). */
   cardNumber: string;
   /** `#38 Griffey`: how a left-out card is named. The line under the code is the server's (`PlannedSticker.caption`). */
@@ -126,6 +128,8 @@ export interface StickerPlan {
   /** How many pages print. */
   total: number;
   leftOut: LeftOut[];
+  /** NEO-1102 — the copy lines whose stickers are in this print: none that the server refused. */
+  printed: StickerCopy[];
 }
 
 /** What each refusal says, the seller's own words for what to do about it. */
@@ -151,6 +155,7 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
   const answers = new Map(minted.stickers.map((s) => [s.copyId as string, s]));
   const byPrint = new Map<string, PlannedSticker>();
   const refused = new Map<ListedRefusal, Set<string>>();
+  const printed: StickerCopy[] = [];
 
   for (const copy of [...copies].sort((a, b) => compareCardNumbers(a.cardNumber, b.cardNumber))) {
     const answer = answers.get(copy.copyId);
@@ -162,6 +167,7 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
       refused.set(reason, names);
       continue;
     }
+    printed.push(copy);
     const print = JSON.stringify([answer.token, answer.caption]);
     const made = byPrint.get(print);
     if (made) made.count += stickersFor(copy);
@@ -173,6 +179,7 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
     username: minted.username,
     stickers,
     total: stickers.reduce((n, s) => n + s.count, 0),
+    printed,
     leftOut: REFUSAL_ORDER.flatMap((reason) => {
       const names = refused.get(reason);
       return names ? [{ reason, captions: [...names] }] : [];

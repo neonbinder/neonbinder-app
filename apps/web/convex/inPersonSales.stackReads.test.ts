@@ -22,6 +22,7 @@ import { resolveSticker, resolveStickerToken, StickerMemo } from "./lib/saleStic
 import {
   addCopy,
   NOW,
+  OTHER_SELLER,
   SELLER,
   SELLER_USERNAME,
   seedInPersonWorld,
@@ -169,6 +170,55 @@ describe("stack: the memo and the early group filter move no answer", () => {
     expect(raw.quantity).toBe(RAW_LINES);
     expect((shared[1] as { kept: unknown[]; frontPhoto?: unknown }).kept).toHaveLength(1);
     expect((shared[1] as { frontPhoto?: unknown }).frontPhoto).toBeDefined();
+  });
+});
+
+describe("one memo across two sellers", () => {
+  test("each seller's sticker of one card resolves from their own lines, homes and common price", async () => {
+    const w = await seedInPersonWorld(convexTest({ schema, modules }));
+    // Unpriced lines, so each sticker prices at its own seller's common price of the variant.
+    await w.t.run(async (ctx) => {
+      const theirs = await ctx.db
+        .query("variantCommonPrices")
+        .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", OTHER_SELLER).eq("variantId", w.variant))
+        .unique();
+      await ctx.db.patch(theirs!._id, { priceCents: 900 });
+    });
+    const mine = await addCopy(w, w.cardA, { homeId: w.box });
+    const theirCopy = (
+      await w.them.mutation(api.collection.addLineItem, {
+        cardId: w.cardA,
+        details: { quantity: 1, condition: "Near Mint", homeId: w.theirBox },
+      })
+    ).copyId as Id<"collectionCopies">;
+    const tokens = [
+      await stickerFor(w, mine),
+      ((await w.them.mutation(api.saleStickers.mint, { copyIds: [theirCopy] })).stickers[0] as { token: string }).token,
+    ];
+    // A stray line of theirs that points at my box, which is no box of theirs: it never counts.
+    await w.t.run(async (ctx) => {
+      const { _id, _creationTime, ...copy } = (await ctx.db.get(theirCopy))!;
+      await ctx.db.insert("collectionCopies", { ...copy, homeId: w.box });
+    });
+    const [shared, fresh] = await w.t.run(async (ctx) => {
+      const memo = new StickerMemo();
+      const a = [];
+      const b = [];
+      for (const token of tokens) {
+        const sticker = (await ctx.db
+          .query("saleStickers")
+          .withIndex("by_token", (q) => q.eq("token", token))
+          .first())!;
+        a.push(await resolveSticker(ctx, sticker, memo));
+        b.push(await resolveSticker(ctx, sticker));
+      }
+      return [a, b];
+    });
+    expect(shared).toEqual(fresh);
+    expect(shared.map((r) => [r?.ownerId, r?.quantity, r?.priceCents])).toEqual([
+      [SELLER, 1, 300],
+      [OTHER_SELLER, 1, 900],
+    ]);
   });
 });
 

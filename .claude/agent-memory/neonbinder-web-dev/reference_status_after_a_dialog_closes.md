@@ -20,6 +20,13 @@ effects, so the release has happened. Test it with an `onStatus` mock that
 records `document.querySelectorAll("[inert]").length` and whether a dialog is
 still in the DOM at the moment it is called.
 
+The same goes for `focus()` (NEO-1102, a button landed on after a print).
+happy-dom lets an inert element take focus, so check `el.closest("[inert]")`
+inside a `focus` override, and stub `requestAnimationFrame` with the two
+frames a browser can give: a microtask at once (before React's commit) and a
+`MutationObserver` waiting for the dialog to leave the DOM (after the commit,
+before passive effects). `it.each` both: each fails on the old order.
+
 Related: adding `<span className="sr-only">Name match </span>` inside a chip
 changes its text for Playwright `getByText(/^NN%$/)` (Playwright matches the
 element's whole text, descendants included), though RTL `getByText("94%")`

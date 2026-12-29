@@ -26,11 +26,18 @@ import { mutation, type MutationCtx } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import { stickerGraderValidator } from "./schema";
 import { newStickerToken } from "./shipmentTracking";
-import { resolveStickerGroup, stickerByToken } from "./lib/saleStickerResolve";
+import {
+  resolveStickerGroup,
+  stickerByToken,
+  stickerKeyOfCopy,
+  StickerMemo,
+  stickerMinimumCents,
+  type StickerKey,
+} from "./lib/saleStickerResolve";
 import { captionLevel } from "./lib/stickerCaption";
 import { copyStickerCaption, stickerCaptionOf, type CardStickerCaption } from "./stickerCaptions";
 import { newStoredCardReadCache, type StoredCardReadCache } from "./storedCardTitle";
-import { DEFAULT_MIN_STICKER_PRICE_CENTS } from "./lib/stickerMinimum";
+import { isUnderStickerMinimum } from "./lib/stickerMinimum";
 
 /** The most copies one `mint` call takes. */
 export const MAX_MINT_COPIES = 200;
@@ -117,17 +124,11 @@ export const mint = mutation({
     }
 
     let minimumCents: number | undefined;
-    if (args.applyMinimum === true) {
-      const own = await ctx.db
-        .query("userProfiles")
-        .withIndex("by_user", (q) => q.eq("userId", ownerId))
-        .unique();
-      minimumCents = own?.minStickerPriceCents ?? DEFAULT_MIN_STICKER_PRICE_CENTS;
-    }
+    if (args.applyMinimum === true) minimumCents = await stickerMinimumCents(ctx, ownerId);
 
     // One decision per sticker group (owner, card, grader, cert), so two copies of one group share a token.
     const groups = new Map<string, Decided | Refusal>();
-    const homes = new Map<string, boolean>();
+    const memo = new StickerMemo();
     const stickers: (Minted | Refused)[] = [];
     // One reading of the caption word table for the whole batch.
     const captionCache = newStoredCardReadCache();
@@ -138,34 +139,15 @@ export const mint = mutation({
         stickers.push({ copyId, refusal: "not_found" });
         continue;
       }
-      // Catalog cards only (S8): a copy of the collector's own card is refused.
-      const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
-      if (cardId === null) {
-        stickers.push({ copyId, refusal: "own_card" });
+      const own = await stickerKeyOfCopy(ctx, ownerId, copy, memo);
+      if (typeof own === "string") {
+        stickers.push({ copyId, refusal: own });
         continue;
       }
-      let inBox = homes.get(copy.homeId);
-      if (inBox === undefined) {
-        const home = await ctx.db.get(copy.homeId);
-        inBox = home !== null && home.ownerId === ownerId && home.kind === "box";
-        homes.set(copy.homeId, inBox);
-      }
-      if (!inBox) {
-        stickers.push({ copyId, refusal: "not_in_box" });
-        continue;
-      }
-      const grading = copy.grading;
-      const cert = grading?.cert?.trim();
-      if (grading !== undefined && !cert) {
-        stickers.push({ copyId, refusal: "no_cert" });
-        continue;
-      }
-
-      const grader = grading?.grader;
-      const key = `${cardId}|${grader ?? ""}|${cert ?? ""}`;
+      const key = `${own.cardId}|${own.grader ?? ""}|${own.cert ?? ""}`;
       let decided = groups.get(key);
       if (decided === undefined) {
-        decided = await decide(ctx, { ownerId, cardId, grader, cert }, minimumCents, captionCache);
+        decided = await decide(ctx, own, minimumCents, captionCache);
         groups.set(key, decided);
       }
       if (typeof decided === "string") {
@@ -184,7 +166,7 @@ export const mint = mutation({
 /** The token and live price of one sticker group, minting the row when it has none; or why it cannot print. */
 async function decide(
   ctx: MutationCtx,
-  key: { ownerId: string; cardId: Id<"cardChecklist">; grader: Doc<"saleStickers">["grader"]; cert: string | undefined },
+  key: StickerKey,
   minimumCents: number | undefined,
   captionCache: StoredCardReadCache,
 ): Promise<Decided | Refusal> {
@@ -193,7 +175,7 @@ async function decide(
   if (group === null) return "not_found";
   if (group.priceCents === null) return "no_price";
   // The live floor before it is rounded to dollars, which never rounds below a dollar.
-  if (minimumCents !== undefined && group.floorCents !== null && group.floorCents < minimumCents) return "under_minimum";
+  if (minimumCents !== undefined && isUnderStickerMinimum(group.floorCents, minimumCents)) return "under_minimum";
   // The dealer's override is never over 20; a card's own caption can still be (it is fixed in Tidy Up or overridden).
   const shown = await stickerCaptionOf(ctx, key.ownerId, group.card, captionCache);
   if (captionLevel(shown.caption) === "fix") return "caption_too_long";

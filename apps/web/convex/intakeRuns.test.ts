@@ -31,12 +31,15 @@ import {
   INTAKE_TILE_MAX,
   MAX_VERSION_CHOICE_CARDS,
   INTAKE_SETTLE_SCAN,
+  INTAKE_STICKER_LINES_MAX,
+  stickersStillToPrint,
   intakeRaiseTarget,
   isOpenMatchedRow,
   kickListingIfRunSettled,
   noteIntakePairsChanged,
 } from "./intakeRuns";
 import { MAX_INTAKE_CHECK_ATTEMPTS } from "./intakeIdentify";
+import { MINT_AT_A_TIME } from "../app/collection/final/stickers/stickerPlan";
 import { COMMON_PRICE_ERROR } from "./listingGate";
 
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
@@ -4887,5 +4890,337 @@ describe("NEO-1073 — the repeats still asked about, and the line's price", () 
       ),
     ).resolves.toBeNull();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("NEO-1102 — the stickers a run has printed", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const strawberry = { number: "2", players: ["Darryl Strawberry"] };
+  async function run(scans: number) {
+    const w = await world(Array.from({ length: scans }, () => strawberry));
+    const runId = await startRun(w, w.fx.baseId);
+    return { w, runId, p: w.pairIds };
+  }
+  const save = (w: W, runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">, quantity: number, extra = {}) =>
+    w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity, ...extra });
+  const record = (w: W, runId: Id<"intakeRuns">, copyId: Id<"collectionCopies">, printed: number) =>
+    w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, { runId, lines: [{ copyId, printed }] });
+  const tile = async (w: W, _runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">) =>
+    await w.t.run(async (ctx) => (await ctx.db.query("intakeMatches").collect()).find((row) => row.pairId === pairId)!);
+  const left = (w: W, runId: Id<"intakeRuns">) => w.me.query(api.intakeRuns.listIntakeStickersToPrint, { runId });
+  const price = (w: W, copyId: Id<"collectionCopies">, minPriceCents: number | undefined) =>
+    w.t.run((ctx) => ctx.db.patch(copyId, { minPriceCents }));
+  const newBinder = (w: W) =>
+    w.t.run((ctx) => ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }));
+  // Over the 90 cent minimum, so a line saved with it is one that can print.
+  const PRICED = { details: { minPriceCents: 500 } };
+
+  afterEach(async () => {
+    for (const t of harnesses) await cancelScheduled(t as never);
+    vi.useRealTimers();
+  });
+
+  test("a saved line starts unprinted, and leaves the list once its copies are recorded", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3, PRICED);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [{ copyId, unprinted: 3, saved: 3 }] });
+    await record(w, runId, copyId, 1);
+    expect(await left(w, runId)).toEqual({ anyPrinted: true, lines: [{ copyId, unprinted: 2, saved: 3 }] });
+    await record(w, runId, copyId, 3);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(3);
+    expect(await left(w, runId)).toEqual({ anyPrinted: true, lines: [] });
+  });
+
+  test("a copy under the minimum is not new until it is repriced to the minimum or over", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    // The fixture's common price is 25 cents, under the 90 cent default.
+    const { copyId } = await save(w, runId, p[0], 1);
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+    await w.t.run((ctx) =>
+      ctx.db.insert("publicProfiles", { userId: ME.subject, username: "slugger", createdAt: 0, updatedAt: 0 } as never),
+    );
+    const refusal = async () =>
+      (await w.me.mutation(api.saleStickers.mint, { copyIds: [copyId], applyMinimum: true })).stickers[0];
+    expect(await refusal()).toMatchObject({ refusal: "under_minimum" });
+    await price(w, copyId, 89);
+    expect((await left(w, runId)).lines).toEqual([]);
+    await price(w, copyId, 90);
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+    expect(await refusal()).toMatchObject({ token: expect.any(String) });
+  });
+
+  test("the minimum is the seller's own, and a card's other box line can lift a copy over it", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.t.run((ctx) => ctx.db.insert("userProfiles", { userId: ME.subject, minStickerPriceCents: 1000 } as never));
+    expect((await left(w, runId)).lines).toEqual([]);
+    // Another line of the same card, in another box: the sticker prices at the higher of the two.
+    await w.t.run(async (ctx) => {
+      const { _id, _creationTime, ...copy } = (await ctx.db.get(copyId))!;
+      const box = await ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Table", lastUpdated: 0 });
+      await ctx.db.insert("collectionCopies", { ...copy, homeId: box, minPriceCents: 1500 });
+    });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+  });
+
+  test("a mix lists only the lines that can be new, and a line with no price still counts", async () => {
+    const { w, runId, p } = await run(3);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    // A serial number keeps each of these on a line of its own.
+    const dear = await save(w, runId, p[0], 1, { serialNumber: "1/99", details: { minPriceCents: 500 } });
+    const cheap = await save(w, runId, p[1], 1, { serialNumber: "2/99" });
+    expect(cheap.copyId).not.toBe(dear.copyId);
+    // Raw copies of one card share a sticker, so the cheap one is lifted by the dear one.
+    expect((await left(w, runId)).lines.map((l) => l.copyId)).toEqual([dear.copyId, cheap.copyId]);
+    await price(w, dear.copyId, 50);
+    expect((await left(w, runId)).lines).toEqual([]);
+    // A slab is its own sticker: its own price alone decides it.
+    await w.t.run((ctx) => ctx.db.patch(cheap.copyId, { grading: { grader: "PSA", grade: "10", cert: "123" }, minPriceCents: 500 }));
+    expect((await left(w, runId)).lines).toEqual([{ copyId: cheap.copyId, unprinted: 1, saved: 1 }]);
+    // No price anywhere is the print's to say, so the line is still listed.
+    await price(w, dear.copyId, undefined);
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("variantCommonPrices").collect()) await ctx.db.delete(row._id);
+    });
+    expect((await left(w, runId)).lines.map((l) => l.copyId)).toEqual([dear.copyId, cheap.copyId]);
+  });
+
+  test("a Fits save's binder line is never new; a split save's other line still is", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await save(w, runId, p[0], 3, { homeId: binder, ...PRICED });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    await price(w, restId, 500);
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [{ copyId: restId, unprinted: 2, saved: 2 }] });
+  });
+
+  test("a whole Fits save into a binder leaves nothing to print", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await save(w, runId, p[0], 1, { homeId: binder, ...PRICED });
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+  });
+
+  const move = (w: W, copyId: Id<"collectionCopies">, toHomeId: Id<"collectionContainers">) =>
+    w.me.mutation(api.collection.moveCopy, { copyId, toHomeId });
+
+  test("a line moved to a binder after saving is not new, and is again once it is back in a box", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 2, PRICED);
+    const box = (await w.t.run((ctx) => ctx.db.get(runId)))!.homeId;
+    const inBinder = await move(w, copyId, binder);
+    // The same line, now in the binder.
+    expect(inBinder.copyId).toBe(copyId);
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+    await w.me.mutation(api.collection.moveCopy, { copyId, toHomeId: box, minPriceCents: 500 });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 2, saved: 2 }]);
+  });
+
+  test("a Fits copy moved into a box is new", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, { homeId: binder, ...PRICED });
+    const otherBox = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "box", name: "Table", lastUpdated: 0 }),
+    );
+    expect((await left(w, runId)).lines).toEqual([]);
+    await w.me.mutation(api.collection.moveCopy, { copyId, toHomeId: otherBox, minPriceCents: 500 });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+  });
+
+  test("a split save's two lines are each judged by where they are now", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3, { homeId: binder, ...PRICED });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    await price(w, restId, 500);
+    const box = (await w.t.run((ctx) => ctx.db.get(runId)))!.homeId;
+    // They swap places: the Fits copy into the box, the box line into the binder.
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(copyId, { homeId: box, minPriceCents: 500 });
+      await ctx.db.patch(restId, { homeId: binder });
+    });
+    expect((await left(w, runId)).lines).toEqual([{ copyId, unprinted: 1, saved: 1 }]);
+  });
+
+  test("a line that is gone is not new", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.me.mutation(api.collection.removeCopy, { copyId });
+    expect(await left(w, runId)).toEqual({ anyPrinted: false, lines: [] });
+  });
+
+  test("a slab with no cert in a box is still listed, and not from a binder", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await newBinder(w);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.t.run((ctx) => ctx.db.patch(copyId, { grading: { grader: "PSA", grade: "10" } }));
+    expect((await left(w, runId)).lines.map((l) => l.copyId)).toEqual([copyId]);
+    await w.t.run((ctx) => ctx.db.patch(copyId, { homeId: binder }));
+    expect((await left(w, runId)).lines).toEqual([]);
+  });
+
+  test("a binder run, another collector and nobody get nothing", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    const none = { anyPrinted: false, lines: [] };
+    expect(await w.them.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual(none);
+    expect(await w.t.query(api.intakeRuns.listIntakeStickersToPrint, { runId })).toEqual(none);
+    expect((await left(w, runId)).lines.map((l) => l.copyId)).toEqual([copyId]);
+    const binder = await newBinder(w);
+    await w.t.run((ctx) => ctx.db.patch(runId, { homeId: binder }));
+    expect(await left(w, runId)).toEqual(none);
+  });
+
+  test("200 unprinted cards at the minimum or over are answered from a few hundred documents", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1, PRICED);
+    await w.t.run(async (ctx) => {
+      const { _id: _m, _creationTime: _mt, ...row } = (await ctx.db.query("intakeMatches").first())!;
+      const { _id: _c, _creationTime: _ct, ...copy } = (await ctx.db.get(copyId))!;
+      const { _id: _d, _creationTime: _dt, ...card } = (await ctx.db.get(row.cardId!))!;
+      for (let i = 0; i < 199; i++) {
+        const cardId = await ctx.db.insert("cardChecklist", card);
+        const savedCopyId = await ctx.db.insert("collectionCopies", { ...copy, cardId });
+        await ctx.db.insert("intakeMatches", { ...row, cardId, savedCopyId });
+      }
+    });
+    const reads = () =>
+      w.t.run(async (ctx) => {
+        const doc = (await ctx.db.get(runId))!;
+        const before = (await ctx.meta.getTransactionMetrics()).documentsRead.used;
+        const { lines } = await stickersStillToPrint(ctx, doc);
+        const used = (await ctx.meta.getTransactionMetrics()).documentsRead.used - before;
+        return { lines: lines.length, used };
+      });
+    const priced = await reads();
+    expect(priced.lines).toBe(200);
+    expect(priced.used).toBeLessThan(450);
+    // Every one under the minimum: each card's lines are read too.
+    await w.t.run(async (ctx) => {
+      for (const c of await ctx.db.query("collectionCopies").collect()) await ctx.db.patch(c._id, { minPriceCents: 10 });
+    });
+    const under = await reads();
+    expect(under.lines).toBe(0);
+    expect(under.used).toBeLessThan(650);
+  }, 60_000);
+
+  test("the count only goes up, a repeat changes nothing, and never passes the copies saved", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3);
+    await record(w, runId, copyId, 2);
+    await record(w, runId, copyId, 2);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(2);
+    await record(w, runId, copyId, 1);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(2);
+    await record(w, runId, copyId, 99);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(3);
+  });
+
+  test("a repeat scan raising the line leaves only the new copy to print", async () => {
+    const { w, runId, p } = await run(2);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    await record(w, runId, copyId, 1);
+    expect((await save(w, runId, p[1], 1)).copyId).toBe(copyId);
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedQuantity: 2, savedPrintedQuantity: 1 });
+    // What printed before the raise arriving again takes nothing off.
+    await record(w, runId, copyId, 1);
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedQuantity: 2, savedPrintedQuantity: 1 });
+  });
+
+  test("a split save's two lines each keep their own count", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3, { homeId: binder });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    await record(w, runId, restId, 2);
+    const half = await tile(w, runId, p[0]);
+    expect(half.savedRestPrintedQuantity).toBe(2);
+    expect(half.savedPrintedQuantity).toBeUndefined();
+    await w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+      runId,
+      lines: [
+        { copyId, printed: 5 },
+        { copyId: restId, printed: 9 },
+      ],
+    });
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedPrintedQuantity: 1, savedRestPrintedQuantity: 2 });
+  });
+
+  test("another collector, or nobody, records nothing", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    const args = { runId, lines: [{ copyId, printed: 1 }] };
+    await expect(w.them.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Intake run not found/);
+    await expect(w.t.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Not authenticated/);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+  });
+
+  test("the screen records in batches the mutation takes, and exactly that many lines are accepted", async () => {
+    expect(MINT_AT_A_TIME).toBe(INTAKE_STICKER_LINES_MAX);
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    await w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+      runId,
+      lines: Array.from({ length: INTAKE_STICKER_LINES_MAX }, () => ({ copyId, printed: 1 })),
+    });
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(1);
+  });
+
+  test("a split save's rest line is left unchanged by another run's record", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await save(w, runId, p[0], 3, { homeId: binder });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    const otherRunId = await w.t.run((ctx) =>
+      ctx.db.insert("intakeRuns", { userId: ME.subject, jobId: "job-other", homeId: w.boxId, createdAt: 0, lastActivityAt: 0 }),
+    );
+    await record(w, otherRunId, restId, 2);
+    expect((await tile(w, runId, p[0])).savedRestPrintedQuantity).toBeUndefined();
+  });
+
+  test("a line of another run is passed over; a bad count or too many lines is refused", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 2);
+    const otherRunId = await w.t.run((ctx) =>
+      ctx.db.insert("intakeRuns", { userId: ME.subject, jobId: "job-other", homeId: w.boxId, createdAt: 0, lastActivityAt: 0 }),
+    );
+    await record(w, otherRunId, copyId, 2);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+    for (const printed of [-1, 1.5, Number.NaN]) {
+      await expect(record(w, runId, copyId, printed)).rejects.toThrow(/whole number/);
+    }
+    await expect(
+      w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+        runId,
+        lines: Array.from({ length: INTAKE_STICKER_LINES_MAX + 1 }, () => ({ copyId, printed: 1 })),
+      }),
+    ).rejects.toThrow(/at most 200/);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
   });
 });

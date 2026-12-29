@@ -95,4 +95,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [convex-test ids fail id-shape regexes](reference_convex_test_ids_fail_real_id_shape_regexes.md) — table name has capitals, so `[0-9a-z]{31,37}` parsers return null; compare built strings
 - [Intake rows stay pending under a stubbed check pool](reference_intake_rows_stay_pending_under_a_stubbed_check_pool.md) — bulkGroup never set; assert it positive before asserting it goes
 - [Pending rAF from an earlier test steals focus](reference_pending_raf_from_an_earlier_test_steals_focus.md) — focus assertion green alone, red in the file: flush frames at test start
+- [Optimistic update vs useMutation mock](adding-an-optimistic-update-breaks-bare-usemutation-mocks.md) — bare vi.fn crashes at render; carry withOptimisticUpdate and keep fn to test it
 - [Nightly clock seam and roster path limits](reference_nightly_clock_seam_and_shared_roster_path_limits.md) — season seam max real year+1; a repeated source id fails the whole team call
