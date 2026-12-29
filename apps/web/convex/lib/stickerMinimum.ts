@@ -12,8 +12,3 @@
 
 /** What a dealer who never set one gets: 90 cents. */
 export const DEFAULT_MIN_STICKER_PRICE_CENTS = 90;
-
-/** `$0.90`: cents as the dealer reads them. */
-export function centsAsDollars(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}

@@ -86,7 +86,7 @@ import { usePageApi } from "./pageApi";
 import { parsePrice } from "./inventory/CommonPrice";
 import PrintPriceStickers from "./stickers/PrintPriceStickers";
 import StickerCaptionField from "./stickers/StickerCaptionField";
-import { stickerCaption as stickerCaptionOf } from "./stickers/stickerPlan";
+import { stickerCaption as stickerCaptionOf, type StickerCopy } from "./stickers/stickerPlan";
 
 /** What the shared copy form edits (the prototypes' copy shape). */
 type FormValue = ComponentProps<typeof CopyDetailsForm>["value"];
@@ -955,7 +955,7 @@ export default function CardDetail({
         binders={containers}
         focusCopyId={focusCopyId}
         copyRefs={copyRefs}
-        stickerCaption={stickerCaptionOf(card.cardNumber, card.players[0]?.name)}
+        sticker={{ cardNumber: card.cardNumber, caption: stickerCaptionOf(card.cardNumber, card.players[0]?.name) }}
         onChangeVersion={onChangeVersion}
         arriveCopyId={arriveCopyId}
         onArrived={onArrived}
@@ -1291,7 +1291,7 @@ export function CopyList({
   onMove,
   openEditId,
   photoError,
-  stickerCaption,
+  sticker,
   onChangeVersion,
   arriveCopyId,
   onArrived,
@@ -1337,8 +1337,8 @@ export function CopyList({
   openEditId?: CopyId | null;
   /** NEO-431 — what this line's photo field says when it opens. */
   photoError?: { copyId: CopyId; message: string } | null;
-  /** NEO-831 — the card's line under a price sticker (`#38 Griffey`); with it, a box line offers "Print price sticker". */
-  stickerCaption?: string;
+  /** NEO-831 — the card as a price sticker names it (`#38 Griffey`) and orders it; with it, a box line offers "Print price sticker". */
+  sticker?: Pick<StickerCopy, "cardNumber" | "caption">;
   /** NEO-946 — offers "Change version" on each saved line; `line` is what the line is and where it lives. */
   onChangeVersion?: (copy: Copy, line: string) => void;
   /** NEO-946 — the line a version change brought here: the keyboard goes to it once it is drawn. */
@@ -1541,9 +1541,9 @@ export function CopyList({
                       Edit
                     </button>
                   )}
-                  {stickerCaption !== undefined && copy.homeKind === "box" && (
+                  {sticker !== undefined && copy.homeKind === "box" && (
                     <PrintPriceStickers
-                      copies={[{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption }]}
+                      copies={[{ copyId: copy.id, quantity: copy.quantity, ...sticker }]}
                       label={copy.quantity === 1 ? "Print price sticker" : "Print price stickers"}
                       nameFor={`${name}, ${names[i]}`}
                       className={`${QUIET_BUTTON} inline-flex items-center gap-1`}

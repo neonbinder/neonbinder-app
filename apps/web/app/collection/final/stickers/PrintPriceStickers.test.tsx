@@ -17,9 +17,10 @@ vi.mock("@/lib/print/price-sticker-html", () => ({ printPriceStickers: vi.fn(asy
 const mint = vi.fn<(args: { copyIds: string[]; applyMinimum?: boolean }) => Promise<MintResult>>();
 vi.mock("convex/react", () => ({ useMutation: () => mint }));
 
+// Handed over out of number order (NEO-1074): #12 prints before #38.
 const copies: StickerCopy[] = [
-  { copyId: "c1", quantity: 2, caption: "#38 Griffey" },
-  { copyId: "c2", quantity: 1, caption: "#12 Jones" },
+  { copyId: "c1", quantity: 2, cardNumber: "38", caption: "#38 Griffey" },
+  { copyId: "c2", quantity: 1, cardNumber: "12", caption: "#12 Jones" },
 ];
 type Answer = MintResult["stickers"][number];
 // The server's caption defaults to the host's name for the card; a test passes its own to say the two differ.
@@ -74,7 +75,7 @@ describe("the control", () => {
 });
 
 describe("the dialog", () => {
-  it("asks for every copy as it opens, counts one sticker per copy, and prints with the price", async () => {
+  it("asks for every copy as it opens, counts one sticker per copy, and prints with the price in card number order", async () => {
     show();
     const dialog = await open();
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("3 stickers to print"));
@@ -84,12 +85,12 @@ describe("the dialog", () => {
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
     const pages = vi.mocked(printPriceStickers).mock.calls[0][0];
     expect(pages.map((p) => [p.caption, p.dollars])).toEqual([
-      ["#38 Griffey", 38],
-      ["#38 Griffey", 38],
       ["#12 Jones", 3],
+      ["#38 Griffey", 38],
+      ["#38 Griffey", 38],
     ]);
     expect(pages[0].url).toContain("neonbinder.io/s/");
-    expect(pages[0].url).toContain("tok-1");
+    expect(pages[0].url).toContain("tok-2");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
@@ -151,17 +152,43 @@ describe("the dialog", () => {
     expect(vi.mocked(printPriceStickers).mock.calls[0][0]).toHaveLength(2);
   });
 
-  it("a batch print asks the server to hold cards to the minimum, and names the amount for a card left out under it", async () => {
+  it("a batch print asks the server to hold cards to the minimum, and says nothing about one left out under it (NEO-1074)", async () => {
     mint.mockResolvedValue({
       username: "slugger",
-      minimumCents: 90,
       stickers: [ok("c1", "tok-1", 38), no("c2", "under_minimum")],
     });
     show({ applyMinimum: true });
     const dialog = await open();
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("2 stickers to print"));
     expect(mint).toHaveBeenCalledWith({ copyIds: ["c1", "c2"], applyMinimum: true });
-    expect(within(dialog).getByText("Under your $0.90 minimum: #12 Jones")).toBeTruthy();
+    expect(within(dialog).queryByRole("heading", { name: "Left out" })).toBeNull();
+    expect(within(dialog).queryByText(/minimum|#12 Jones/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printPriceStickers).mock.calls[0][0].map((p) => p.caption)).toEqual(["#38 Griffey", "#38 Griffey"]);
+  });
+
+  it("with a card under the minimum and one with no price, lists only the no-price one (NEO-1074)", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [no("c1", "under_minimum"), no("c2", "no_price")] });
+    show({ applyMinimum: true });
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("No stickers to print"));
+    const left = within(dialog).getByRole("region", { name: "Left out" });
+    expect(within(left).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["No price yet: #12 Jones"]);
+  });
+
+  it("with every card under the minimum, says there is nothing to print and prints nothing (NEO-1074)", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [no("c1", "under_minimum"), no("c2", "under_minimum")] });
+    show({ applyMinimum: true });
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("No stickers to print"));
+    expect(within(dialog).queryByRole("region", { name: "Left out" })).toBeNull();
+    const print = within(dialog).getByRole("button", { name: "Print" });
+    expect(print.getAttribute("aria-disabled")).toBe("true");
+    await expectAccessibleInBothModes(dialog, { label: "price stickers dialog, nothing to print" });
+    fireEvent.click(print);
+    expect(printPriceStickers).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBe(dialog);
   });
 
   it("a single print sends no minimum", async () => {
@@ -179,9 +206,9 @@ describe("the dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
     expect(vi.mocked(printPriceStickers).mock.calls[0][0].map((p) => p.caption)).toEqual([
-      "Gold /50",
-      "Gold /50",
       "#12 Jones",
+      "Gold /50",
+      "Gold /50",
     ]);
   });
 

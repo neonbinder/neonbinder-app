@@ -60,8 +60,9 @@
 // NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
 // throughout), and still after a reload of the ended run (NEO-1089). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
-// to print and leaves Bell, at the 25¢ common price, out by name; Print hands the printer four
-// stickers, one per copy (McFadden's three, Bowe's one), each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
+// to print. Bell, at the 25¢ common price, is left out and not named, so there is no "Left out"
+// (NEO-1074). Print hands the printer four stickers, one per copy (McFadden's three, Bowe's one),
+// each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
 // needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
 // run never offers it: not covered here (this spec pays for one pipeline run, a box run).
 // The print is captured (support/print-capture.ts, stubbed before the page loads); the stubbed
@@ -540,12 +541,13 @@ test(
       await expect(runPrint).toBeVisible();
       await expectAccessible(page, { label: "Add cards into a box, an ended run reopened with its stickers offered" });
 
-      // Its dialog: the two cards over the $0.90 minimum print; Bell, at 25¢, is left out by name.
+      // Its dialog: the two cards over the $0.90 minimum print. Bell, at 25¢, doesn't, and under the
+      // minimum is not a reason it lists, so there is no "Left out" (NEO-1074).
       await runPrint.click();
       const stickers = page.getByRole("dialog", { name: "Print stickers for this run", exact: true });
       await expect(stickers.getByRole("status")).toHaveText("4 stickers to print");
       await expect(stickers.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
-      await expect(stickers.getByRole("region", { name: "Left out" }).getByRole("listitem")).toHaveText(["Under your $0.90 minimum: #174 Bell"]);
+      await expect(stickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
       const printIt = stickers.getByRole("button", { name: "Print", exact: true });
       await expect(printIt).toBeFocused();
       await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
