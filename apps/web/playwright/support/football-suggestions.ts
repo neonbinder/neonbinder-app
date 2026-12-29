@@ -16,6 +16,8 @@
  * `seedBasketballSuggestion` through their own hop,
  * `/testing/seed-basketball-suggestion`. NEO-907: the NHL night's rows are
  * planted by `seedHockeySuggestion` the same way, on `/testing/seed-hockey-suggestion`.
+ * NEO-956: the soccer night's rows by `seedSoccerSuggestion`, on
+ * `/testing/seed-soccer-suggestion`.
  *
  * The target is found by EXACT name, and exactly one player must answer to it,
  * so the spec mints its names from `env.ATTEMPT_TOKEN`. A roster person's
@@ -96,6 +98,16 @@ export function syntheticNpbTeamCode(token: string): string {
  */
 export function syntheticEspnBasketballId(token: string): string {
   return String(9_000_000 + (fnv1a(token) % 90_000_000));
+}
+
+/**
+ * NEO-956: a synthetic ESPN soccer id (a men's or women's athlete, or a club),
+ * decimal text of 9000000 or more (the only range the seeds accept), for `token`:
+ * mint it from `env.ATTEMPT_TOKEN` plus a suffix per id. A club's id must be the
+ * spec's own: the year it was read under is kept for the whole deployment.
+ */
+export function syntheticEspnSoccerId(token: string): string {
+  return syntheticEspnBasketballId(token);
 }
 
 /**
@@ -213,13 +225,45 @@ export type HockeySuggestionSeed = {
 );
 
 /**
+ * NEO-956: the soccer night's row, the same mutation's arguments as its validator
+ * pairs them: a roster person by his men's or her women's ESPN soccer athlete id
+ * (exactly one, `syntheticEspnSoccerId`), with the club. The night reads no
+ * managers, so there is no `source` and no `weeks`.
+ */
+export type SoccerSuggestionSeed = {
+  /** The player's exact name. */
+  targetName: string;
+  /** NB's stint year: the year the season starts. */
+  season: number;
+  /** The name ESPN gives. */
+  sourceName: string;
+} & (
+  | { kind: "playerName" }
+  | ({
+      kind: "playerIdentity";
+      reason?: FootballSuggestionSeed["reason"];
+      otherPlayerNames?: string[];
+      /** The club, by full name. */
+      rosterTeamName: string;
+    } & ({ espnSoccerAthleteId: string } | { espnWomensSoccerAthleteId: string }))
+);
+
+/**
  * Open a suggestion hop (`/testing/<hop>`) with `seed` on a second page and wait
  * for it to say it is done; throws with the hop's own words on a refusal.
  */
 async function plantSuggestion(
   page: Page,
-  hop: "seed-football-suggestion" | "seed-basketball-suggestion" | "seed-hockey-suggestion",
-  seed: FootballSuggestionSeed | BasketballSuggestionSeed | (HockeySuggestionSeed & { syncSource: "nhl" }),
+  hop:
+    | "seed-football-suggestion"
+    | "seed-basketball-suggestion"
+    | "seed-hockey-suggestion"
+    | "seed-soccer-suggestion",
+  seed:
+    | FootballSuggestionSeed
+    | BasketballSuggestionSeed
+    | (HockeySuggestionSeed & { syncSource: "nhl" })
+    | (SoccerSuggestionSeed & { syncSource: "espnSoccer" }),
 ): Promise<void> {
   const prefix = `[testing-${hop}] `;
   const control = await page.context().newPage();
@@ -263,6 +307,11 @@ export async function seedBasketballSuggestion(page: Page, seed: BasketballSugge
 /** NEO-907: `seedFootballSuggestion` for the NHL night's row, on the hockey hop. */
 export async function seedHockeySuggestion(page: Page, seed: HockeySuggestionSeed): Promise<void> {
   await plantSuggestion(page, "seed-hockey-suggestion", { ...seed, syncSource: "nhl" });
+}
+
+/** NEO-956: `seedFootballSuggestion` for the soccer night's row, on the soccer hop. */
+export async function seedSoccerSuggestion(page: Page, seed: SoccerSuggestionSeed): Promise<void> {
+  await plantSuggestion(page, "seed-soccer-suggestion", { ...seed, syncSource: "espnSoccer" });
 }
 
 const LABEL_STATUS = /^\[testing-seed-football-stint-label\] /;
@@ -326,6 +375,9 @@ export type FootballLinksSeed = {
     /** NEO-907: NHL player id (`syntheticNhlPlayerId`) and head-coach id (`syntheticNhlCoachId`). */
     nhlPlayerId?: string;
     nhlCoachId?: string;
+    /** NEO-956: ESPN soccer athlete ids, men's and women's (`syntheticEspnSoccerId`). */
+    espnSoccerAthleteId?: string;
+    espnWomensSoccerAthleteId?: string;
   };
   /**
    * A team by exact full name, given an nflverse team code starting "ZZ" and/or (NEO-772) a CFBD
@@ -344,6 +396,8 @@ export type FootballLinksSeed = {
     espnCollegeBasketballTeamId?: string;
     /** NEO-907: the NHL's team id, text, 900 to 999 (`seedHockeyLinks` picks one). */
     nhlTeamId?: string;
+    /** NEO-956: ESPN's soccer club id (`syntheticEspnSoccerId`). */
+    espnSoccerTeamId?: string;
   };
   /**
    * NEO-834: with a player and a team given ids in `league`, also the synced stint (the
@@ -361,6 +415,15 @@ export type FootballLinksSeed = {
    * deployment, so every spec plants the same season.
    */
   hockey?: { season: number };
+  /**
+   * NEO-956: with a team given its ESPN soccer id and a player given exactly one of the two soccer
+   * athlete ids, also the synced stint (the player on the team, `season` only) and `season` (the
+   * year it starts) as the one that club was last read under, in the men's or the women's pass,
+   * which is the year Remove Sync Links takes back for that club. The year is per club, so one
+   * player's clubs on two years are two calls. The record is the deployment's and the reset does
+   * not clear it: every spec uses club ids of its own.
+   */
+  soccer?: { season: number };
 };
 
 const LINKS_STATUS = /^\[testing-seed-football-links\] /;
