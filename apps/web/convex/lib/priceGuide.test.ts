@@ -71,6 +71,14 @@ describe("sheetPriceValues", () => {
     });
   });
 
+  test("a zero price is counted as no value, and still passed on so a save can clear the stored one", () => {
+    const rows = sheet([{ ref: "a", extra: { lastSoldPrice: 0, leastPriceForType: 0 } }]);
+    expect(sheetPriceValues({ rows, cards: [nbCard(1, "a")], condition: "near_mint" })).toEqual({
+      values: [{ cardId: cardId(1), lastSoldCents: 0, lowestListedCents: 0 }],
+      counts: { rows: 1, withLastSold: 0, withLowestListed: 0 },
+    });
+  });
+
   test("reads only its own condition's raw rows", () => {
     const rows = sheet([
       { ref: "a", condition: "excellent", extra: { lastSoldPrice: 9 } },

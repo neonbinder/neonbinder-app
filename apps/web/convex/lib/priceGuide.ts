@@ -57,7 +57,8 @@ export function sheetPriceValues(input: {
     if (row.productType !== null && row.productType !== "raw") continue;
     counts.rows += 1;
     if (row.lastSoldCents !== null && row.lastSoldCents > 0) counts.withLastSold += 1;
-    if (row.lowestListedCents !== null) counts.withLowestListed += 1;
+    // A lowest listed of 0 says nothing is listed, so it is no value.
+    if (row.lowestListedCents !== null && row.lowestListedCents > 0) counts.withLowestListed += 1;
     rowByRef.set(row.bscCardId, rowByRef.has(row.bscCardId) ? null : row);
   }
 

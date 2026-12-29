@@ -1665,6 +1665,9 @@ export const pickIntakeCard = mutation({
           await ctx.db.patch(row._id, { checkState: undefined });
         }
       }
+      // NEO-1098: a wide run's pick can name a checklist no verdict or match
+      // sync has asked about. Only schedules.
+      await schedulePriceRead(ctx, run, card.selectorOptionId);
       // NEO-939: the pick answers a wide pair's check: kept when it is the card
       // NB proposed, changed otherwise. Counted once, as the band goes with it.
       await tileVersionActedEvents(ctx, run.userId, "kept", members.filter((row) => row.cardId === card._id));
@@ -2540,7 +2543,11 @@ export const answerIntakeVersionGroup = mutation({
       await intakeVersionActedEvent(ctx, run.userId, { action, band: "checkThis", cards: acted[action] });
     }
     const answered = acted.kept + acted.changed;
-    if (answered > 0) await touchRun(ctx, run);
+    if (answered > 0) {
+      await touchRun(ctx, run);
+      // NEO-1098: every card answered here is on the version's checklist.
+      await schedulePriceRead(ctx, run, args.versionId);
+    }
     return { answered, left, next };
   },
 });

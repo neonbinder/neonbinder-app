@@ -3174,6 +3174,61 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     expect(await priceQueue(w)).toEqual([]);
   });
 
+  const forgetPriceQueue = (w: World) =>
+    w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
+
+  test("NEO-1098: a collector's pick in a wide run queues that card's checklist, a cleared one queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: w.fx.gold1 });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.goldId, "near_mint"]]);
+
+    await forgetPriceQueue(w);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: null });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  test("NEO-1098: a group answer queues the version's checklist", async () => {
+    const w = await world(fourScans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    const asked = {
+      band: "checkThis" as const,
+      versions: [
+        { versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] },
+        { versionId: w.fx.goldId, cardIds: [w.fx.gold1] },
+      ],
+    };
+    await verdict(w, 0, asked);
+    await verdict(w, 2, asked);
+    // NB named no card, so nothing has asked for a price yet.
+    expect(await priceQueue(w)).toEqual([]);
+    const groupKey = (await rowOf(w, 0)).groupKey!;
+    await w.me.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey, versionId: w.fx.goldId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.goldId, "near_mint"]]);
+  });
+
+  test("NEO-1098: a graded wide run's picks queue nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      scope: { kind: "row", rowId: w.fx.setId },
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: w.fx.gold1 });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
   test("rows are made with no card, queued, and their verdict is never re-matched", async () => {
     const w = await world(scans);
     const runId = await startWide(w);
