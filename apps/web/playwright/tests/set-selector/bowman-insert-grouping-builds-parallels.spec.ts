@@ -19,7 +19,7 @@
 //     "Nothing to fix."). The parallel opens with the box text in its titles,
 //     the card's own title intact, and nothing to fix (no pink, no title to
 //     fix; NEO-855: the parallel's name is too long for a sticker, so each caption
-//     is the number and name). NEO-656: the career-gap check reads live data, so the real players
+//     is a shorter one). NEO-656: the career-gap check reads live data, so the real players
 //     whose careers miss the card's team and year (Team USA, Japan, new MLB
 //     teams) keep a blue "N need you" on the copies; blue is allowed here.
 //   * `Anime Red Refractors` is renamed to a name whose description is 65

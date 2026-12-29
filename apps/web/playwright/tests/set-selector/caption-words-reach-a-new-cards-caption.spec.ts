@@ -1,24 +1,26 @@
 // R1, NEO-856: a word added on Catalog -> Caption Words, and a short caption name saved on a player's
 // own record, shorten the sticker caption of every card made after them; a saved caption is left alone.
-//   1. Before any word, two cards are added by hand to the insert `Q<token>`, and the Tidy Up walk's
+//   1. Before any word, one card is added by hand to each of two inserts, and the Tidy Up walk's
 //      Caption tile reads (convex/lib/stickerCaption.ts; `Q<token>` is 8 to 13 characters):
-//        #512 `Pike`: over 15 however it is said, so year, set and number are dropped and the last
-//             two pieces stand, "Q<token> Pike" (13 to 18).
-//        #514, linked to `Bo Montgomeryshire<token>`: his last name is over 20 with the insert or
-//             with the number, so it is the insert and the number, "Q<token> #514".
+//        `Q<token>` #512-AB `Pikeman`: the name doesn't fit 20 beside the insert and number, so it
+//             goes first (NEO-1056), "Q<token> 512-AB" (15 to 20).
+//        `Showstopper D<token>` #514, linked to `Bo Montgomeryshire<token>`: the insert and number
+//             are over 20 and so are the number and his last name, so it is the number, and the year
+//             comes back beside it, "2026 #514" (NEO-1056).
 //   2. On Bo's record (Catalog -> Players), "Short caption name": 16 characters is refused in the
 //      rule's own words under the field, which is marked invalid, keeps what was typed and takes
 //      focus; typing clears the refusal, and nothing was stored. BoM saves ("Saved <name>.") and is
 //      still there when the record is loaded again. Then, on Caption Words: `Q<token>` -> QX and
 //      the droppable word `D<token>`.
-//   3. Back to the set (the drill is in the URL), two more cards, the twins of the first two:
-//        #513 `Pike`: "QX #513 Pike" (12). The abbreviation comes BEFORE the drops (Jason,
-//             2026-12-18), so the number #512 lost stays.
-//        #515, the same player: "QX #515 BoM", his short name because his last name is too long.
-//      And #512 and #514 still read exactly what they read in step 1 (Jason, 2026-12-18: saved
+//   3. Back to the set (the drill is in the URL), the twins of the first two:
+//        `Showstopper D<token>` #515, the same player: "Showstopper #515 BoM" (20), his short name
+//             because his last name is too long, and the insert back without the droppable word.
+//        `Q<token>` #513-AB `Pikeman`: "QX #513-AB Pikeman" (18). The abbreviation comes BEFORE the
+//             drops (Jason, 2026-12-18), so the name #512-AB lost stays.
+//      And #514 and #512-AB still read exactly what they read in step 1 (Jason, 2026-12-18: saved
 //      captions are left alone).
-//   4. An insert `Showstopper D<token>`, over 20 with a number, and #516 whose card name is over 20
-//      too: "Showstopper #516", without the droppable word (the number alone before NEO-856's word).
+//   4. Beside #515, #516 whose card name is over 20: "Showstopper #516", without the droppable
+//      word (the year and number before NEO-856's word).
 //   5. Bo's field emptied and saved: the record, loaded again, has no short caption name.
 //
 // R2: the twins differ only in number and in being made after the words, so a new caption can only
@@ -67,10 +69,10 @@ test(
     const LONG_NAME = `Montgomeryshire${T}`;
     const PLAYER = `Bo ${LONG_NAME}`;
     // Why each caption below comes out as it does, whatever the token's length.
-    expect(`${INSERT} 512 Pike`.length, "over 15 with the number, so the number is dropped").toBeGreaterThan(15);
-    expect(`${INSERT} Pike`.length, "and what is left fits a sticker").toBeLessThanOrEqual(20);
+    expect(`${INSERT} 512-AB Pikeman`.length, "the name doesn't fit 20, so it is dropped").toBeGreaterThan(20);
+    expect(`${INSERT} #512-AB`.length, "over 15 with the #, so the # goes").toBeGreaterThan(15);
+    expect(`${INSERT} 512-AB`.length, "and what is left fits a sticker").toBeLessThanOrEqual(20);
     expect(LONG_NAME.length, "the last name fits beside nothing").toBeGreaterThan(20);
-    expect(`${INSERT} #514`.length).toBeLessThanOrEqual(20);
     expect(`${LONG_INSERT} 516`.length, "the insert fits only without its droppable word").toBeGreaterThan(20);
 
     const addPlayer = (option: string) => async () => {
@@ -101,11 +103,12 @@ test(
 
       // ── 1. TWO CARDS BEFORE THE WORDS ──
       await drillToCustomSet(page, env, { set: SET, variant: INSERT });
-      await addCardViaForm(page, { cardNumber: "512", playerName: "Pike" });
+      await addCardViaForm(page, { cardNumber: "512-AB", playerName: "Pikeman" });
+      const saved512 = `${INSERT} 512-AB`;
+      await expectCaptions(INSERT, [["512-AB", saved512]]);
+      await drillToCustomSet(page, env, { set: SET, variant: LONG_INSERT });
       await addCardViaForm(page, { cardNumber: "514", playerName: "", beforeSubmit: addPlayer(`Create player ${PLAYER}`) });
-      const saved512 = `${INSERT} Pike`;
-      const saved514 = `${INSERT} #514`;
-      await expectCaptions(INSERT, [["512", saved512], ["514", saved514]]);
+      await expectCaptions(LONG_INSERT, [["514", "2026 #514"]]);
 
       // ── 2. BO'S SHORT CAPTION NAME, ON HIS RECORD, AND THE WORDS ──
       const drill = page.url();
@@ -132,27 +135,27 @@ test(
       await expectAccessible(page, { label: "Player panel, short caption name saved" });
 
       await page.goto(drill);
-      await expect(editCardButton(page, "512")).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(editCardButton(page, "514")).toBeVisible({ timeout: LAUNCH_GATE });
       await openCaptionWordsTab(page);
       await addAbbreviation(page, INSERT, "QX");
       await addDroppableWord(page, `D${T}`);
 
-      // ── 3. THEIR TWINS, MADE AFTER: SHORTENED; THE FIRST TWO AS THEY WERE ──
+      // ── 3 + 4. THE TWINS, MADE AFTER: SHORTENED; THE FIRST TWO AS THEY WERE ──
       await page.goBack();
-      await expect(editCardButton(page, "512"), "Back restores the drill").toBeVisible();
-      await addCardViaForm(page, { cardNumber: "513", playerName: "Pike" });
+      await expect(editCardButton(page, "514"), "Back restores the drill").toBeVisible();
       await addCardViaForm(page, { cardNumber: "515", playerName: "", beforeSubmit: addPlayer(`Add ${PLAYER}`) });
-      await expectCaptions(INSERT, [
-        ["512", saved512],
-        ["513", "QX #513 Pike"],
-        ["514", saved514],
-        ["515", "QX #515 BoM"],
-      ]);
-
-      // ── 4. THE DROPPABLE WORD ──
-      await drillToCustomSet(page, env, { set: SET, variant: LONG_INSERT });
       await addCardViaForm(page, { cardNumber: "516", playerName: LONG_NAME });
-      await expectCaptions(LONG_INSERT, [["516", "Showstopper #516"]]);
+      await expectCaptions(LONG_INSERT, [
+        ["514", "2026 #514"],
+        ["515", "Showstopper #515 BoM"],
+        ["516", "Showstopper #516"],
+      ]);
+      await drillToCustomSet(page, env, { set: SET, variant: INSERT });
+      await addCardViaForm(page, { cardNumber: "513-AB", playerName: "Pikeman" });
+      await expectCaptions(INSERT, [
+        ["512-AB", saved512],
+        ["513-AB", "QX #513-AB Pikeman"],
+      ]);
 
       // ── 5. THE SHORT CAPTION NAME, CLEARED ──
       await openPlayerRecord(page, PLAYER);

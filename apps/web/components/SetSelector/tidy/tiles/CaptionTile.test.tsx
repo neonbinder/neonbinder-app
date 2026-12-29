@@ -86,7 +86,7 @@ describe("CaptionTile level", () => {
   it("is blue for the number and name at 15 or fewer, because the server says so", () => {
     renderTile(cardOf("#DC5 Thomas"), none, { stickerCaptionLevel: "check" } as TidyTileProps["context"]);
     expect(level()).toBe("check");
-    expect(screen.getByText("The full caption didn't fit, so this uses the number and name.")).toBeTruthy();
+    expect(screen.getByText("The full caption didn't fit, so this is a shorter one.")).toBeTruthy();
     expect(screen.queryByText(CAPTION_BLUE_NOTE)).toBeNull();
   });
 

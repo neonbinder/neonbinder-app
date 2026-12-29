@@ -85,8 +85,8 @@ test(
     const SPORT = customSport(env);
     const SET = `sut${T}`;
     // NEO-811: the blue cards' player and team, both on file before the build, no stint between them.
-    // NEO-831: short enough that the blue cards' sticker captions fit 20 ("3 Sc<token>",
-    // "Star Sc<token>"), so a career gap stays their one item; `Sutcareer<token>` made both pink.
+    // NEO-831: the blue cards' sticker captions are never pink (the name is left out past 20,
+    // NEO-1056), so a career gap stays their one item.
     const PAT = `Pat Sc${T}`;
     const CLUB = `Sutclub${T}`;
     const BLUE_BASE = { number: "3", player: PAT, team: CLUB };
@@ -97,7 +97,6 @@ test(
       BLUE_BASE,
     ];
     const INSERT = {
-      // NEO-831: a short insert name, so #RS-3's caption ("Star Sc<token>") fits 20.
       section: "STARS",
       name: "Stars",
       cards: [

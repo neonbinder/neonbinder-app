@@ -33,9 +33,9 @@ test(
       set: SET,
     };
     const N = { first: `791-${A}`, off: `792-${A}`, team: `793-${A}`, again: `794-${A}` };
-    // NEO-831: each card's sticker caption is "Base <name>"; 3 letters + a token of at most 12
-    // keeps it <= 20, so never pink, and No Team is the badge's only reason. The prefix is not
-    // the tail of TEAM's ("SNB"), so a name's text never matches inside the team's.
+    // NEO-831: each card's sticker caption is its long number, with "Base" only where that fits 20 (the
+    // name is left out first, NEO-1056), so never pink, and No Team is the badge's only reason. The
+    // prefix is not the tail of TEAM's ("SNB"), so a name's text never matches inside the team's.
     const NAME = (who: "a" | "b" | "c" | "d") => `Nt${who}${T}`;
 
     const panel = page.getByRole("region", { name: "Set attributes panel" });

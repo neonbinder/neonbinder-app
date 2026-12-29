@@ -1,15 +1,24 @@
 /**
- * NEO-831 — `backfillStickerCaptions`: fill-only, dry run by default, both
- * arms required, counts by level, and nothing on the card but `stickerCaption`
- * (never `lastUpdated`, the title or the outbox).
+ * NEO-831 — `backfillStickerCaptions`: dry run by default, both arms required,
+ * counts by level, and nothing on the card but `stickerCaption` (never
+ * `lastUpdated`, the title or the outbox). It fills a card with no caption and,
+ * since NEO-1056, rebuilds one the generator made under the old drop order, or
+ * under either order before the card had its print run; any other stored
+ * caption is kept.
  */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc } from "./_generated/dataModel";
-import { CONFIRM_TOKEN, ENV_FLAG } from "./backfillStickerCaptions";
+import { CONFIRM_TOKEN, ENV_FLAG, planCaption } from "./backfillStickerCaptions";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { stickerCaptionBeforeNeo1056, stickerCaptionResult } from "./lib/stickerCaption";
+import {
+  captionWordsForStoredCard,
+  listingInputsForStoredCard,
+  newStoredCardReadCache,
+} from "./storedCardTitle";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -51,7 +60,9 @@ describe("arming", () => {
     expect(result.armed).toBe(false);
     expect(result.message).toMatch(/^Dry run/);
     expect(result.counts.scanned).toBe(before.length);
-    expect(result.counts.unchanged).toBe(1);
+    expect(result.counts.kept).toBe(1);
+    expect(result.counts.current).toBe(0);
+    expect(result.counts.rebuilt).toBe(0);
     expect(result.counts.filled).toBe(before.length - 1 - result.counts.empty);
     expect(result.counts.clean + result.counts.blue + result.counts.pink).toBe(result.counts.filled);
     expect(await allCards(t)).toEqual(before);
@@ -77,10 +88,40 @@ describe("arming", () => {
     expect(page.armed).toBe(false);
     expect(await allCards(t)).toEqual(before);
   });
+
+  test.each([
+    ["the action with no confirm", (t: T) => t.action(internal.backfillStickerCaptions.run, {})],
+    [
+      "the page mutation with no confirm",
+      (t: T) => t.mutation(internal.backfillStickerCaptions.backfillStickerCaptionsPage, { cursor: null }),
+    ],
+    [
+      "the page mutation with a wrong confirm",
+      (t: T) =>
+        t.mutation(internal.backfillStickerCaptions.backfillStickerCaptionsPage, {
+          cursor: null,
+          confirm: "backfill",
+        }),
+    ],
+  ])("an armed deployment still writes nothing: %s", async (_door, call) => {
+    const { t, fx } = await setup();
+    // An old-order caption, which an armed run would rebuild.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(fx.futureStar, { stickerCaption: "Future Star Gooden" });
+    });
+    vi.stubEnv(ENV_FLAG, "1");
+    const before = await allCards(t);
+
+    const result = await call(t);
+
+    expect(result.armed).toBe(false);
+    expect(result.counts.rebuilt).toBe(1);
+    expect(await allCards(t)).toEqual(before);
+  });
 });
 
 describe("an armed run", () => {
-  test("fills only the cards with none, touches nothing else, and a second run writes nothing", async () => {
+  test("fills the cards with none, keeps a hand-written caption, and a second run writes nothing", async () => {
     const { t, fx } = await setup();
     vi.stubEnv(ENV_FLAG, "1");
     const before = await allCards(t);
@@ -100,9 +141,117 @@ describe("an armed run", () => {
 
     const second = await t.action(internal.backfillStickerCaptions.run, { confirm: CONFIRM_TOKEN });
     expect(second.counts.filled).toBe(0);
-    expect(second.counts.unchanged).toBe(after.length - second.counts.empty);
+    expect(second.counts.rebuilt).toBe(0);
+    expect(second.counts.kept).toBe(1);
+    expect(second.counts.current).toBe(after.length - 1 - second.counts.empty);
     expect(second.samples).toEqual([]);
     expect(await allCards(t)).toEqual(after);
+  });
+
+  test("rebuilds an old-order caption, leaves a current one and a hand edit, and is idempotent", async () => {
+    const { t, fx } = await setup();
+    // futureStar and gold1 are cards the two drop orders caption differently.
+    const read = (id: Card["_id"]) =>
+      t.run(async (ctx) => {
+        const card = (await ctx.db.get(id))!;
+        const cache = newStoredCardReadCache();
+        const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+        const words = await captionWordsForStoredCard(ctx, card, cache);
+        return { old: stickerCaptionBeforeNeo1056(inputs, words), next: stickerCaptionResult(inputs, words).caption };
+      });
+    const stale = await read(fx.futureStar);
+    expect(stale).toEqual({ old: "Future Star Gooden", next: "Future Star FS-1" });
+    const gold = await read(fx.gold1);
+    expect(gold).toEqual({ old: "Gold Refractor /50", next: "Gold Refractor 1 /50" });
+    // The hand edit is one character off the old-order caption: still the operator's.
+    const typed = `${gold.old}!`;
+    const current = (await read(fx.strawberry2)).next;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(fx.futureStar, { stickerCaption: stale.old });
+      await ctx.db.patch(fx.gold1, { stickerCaption: typed });
+      await ctx.db.patch(fx.strawberry2, { stickerCaption: current });
+    });
+    const before = await allCards(t);
+
+    const dry = await t.action(internal.backfillStickerCaptions.run, {});
+    expect(dry.counts).toMatchObject({ rebuilt: 1, current: 1, kept: 1, filled: before.length - 3 });
+    expect(dry.counts.clean + dry.counts.blue + dry.counts.pink).toBe(dry.counts.filled + 1);
+    expect(dry.samples).toContainEqual(
+      expect.objectContaining({ cardId: fx.futureStar, oldCaption: stale.old, caption: stale.next }),
+    );
+    expect(await allCards(t)).toEqual(before);
+
+    vi.stubEnv(ENV_FLAG, "1");
+    const first = await t.action(internal.backfillStickerCaptions.run, { confirm: CONFIRM_TOKEN });
+    expect(first.counts).toEqual(dry.counts);
+    const after = await allCards(t);
+    const captionOf = (id: Card["_id"]) => after.find((c) => c._id === id)!.stickerCaption;
+    expect(captionOf(fx.futureStar)).toBe(stale.next);
+    expect(captionOf(fx.gold1)).toBe(typed);
+    expect(captionOf(fx.strawberry2)).toBe(current);
+    for (const card of after) {
+      expect(untouched(card), card.cardNumber).toEqual(untouched(before.find((b) => b._id === card._id)!));
+    }
+
+    const second = await t.action(internal.backfillStickerCaptions.run, { confirm: CONFIRM_TOKEN });
+    expect(second.counts).toMatchObject({ filled: 0, rebuilt: 0, kept: 1, current: after.length - 1 });
+    expect(second.samples).toEqual([]);
+    expect(await allCards(t)).toEqual(after);
+  });
+
+  // A print run typed in the card drawer doesn't rebuild the stored caption.
+  test("rebuilds a caption either rule made before the card had its print run", async () => {
+    const { t, fx } = await setup();
+    const made = await t.run(async (ctx) => {
+      const card = (await ctx.db.get(fx.gold1))!;
+      const cache = newStoredCardReadCache();
+      const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+      const words = await captionWordsForStoredCard(ctx, card, cache);
+      const noRun = { ...inputs, printRun: undefined };
+      return {
+        today: stickerCaptionResult(inputs, words).caption,
+        noRun: stickerCaptionResult(noRun, words).caption,
+        oldNoRun: stickerCaptionBeforeNeo1056(noRun, words),
+      };
+    });
+    const planned = (stored: string) =>
+      t.run(async (ctx) => {
+        await ctx.db.patch(fx.gold1, { stickerCaption: stored });
+        return planCaption(ctx, (await ctx.db.get(fx.gold1))!, newStoredCardReadCache());
+      });
+    for (const stored of [made.noRun, made.oldNoRun]) {
+      expect(stored).not.toContain("/50");
+      expect(await planned(stored), stored).toMatchObject({ action: "rebuilt", was: stored, next: made.today });
+    }
+    expect(await planned(`${made.noRun}!`)).toMatchObject({ action: "kept", next: `${made.noRun}!` });
+  });
+
+  test("a card the generator has no piece for counts as empty and gets no caption", async () => {
+    const { t, fx } = await setup();
+    // A row with no year, set or variant above it, and a card with no number or player.
+    const bare = await t.run(async (ctx) => {
+      const row = (await ctx.db.get(fx.sportId))!;
+      const { _id, _creationTime, ...fields } = row;
+      const rowId = await ctx.db.insert("selectorOptions", { ...fields, value: "Bare", children: [] });
+      const seeded = (await ctx.db.get(fx.gold1))!;
+      return await ctx.db.insert("cardChecklist", {
+        selectorOptionId: rowId,
+        cardNumber: "NNO",
+        cardName: "",
+        listingTitle: "",
+        sportId: fx.sportId,
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: seeded.lastUpdated,
+      });
+    });
+    vi.stubEnv(ENV_FLAG, "1");
+
+    const result = await t.action(internal.backfillStickerCaptions.run, { confirm: CONFIRM_TOKEN });
+
+    expect(result.counts.empty).toBe(1);
+    const card = (await t.run((ctx) => ctx.db.get(bare)))!;
+    expect(card.stickerCaption).toBeUndefined();
   });
 
   test("pages sum to the same totals and resume from the cursor", async () => {

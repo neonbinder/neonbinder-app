@@ -10,10 +10,11 @@
 //     The walk is in the URL: Back closes it onto the checklist, Forward reopens it on the card.
 //   - "Use /99" by keyboard (Enter on the button): the walk says "Print run set to /99.", the tile
 //     goes (the card stays on screen, membership is live), and focus moves on to Save & next.
-//   - NEO-863: the same card's Caption tile. "Numbered Refractor /99" is 22 characters, over the 20
-//     a sticker holds, so the caption falls back to the number and the name, and the serial number
-//     stays with them: "#1 Serial /99" (13), blue with the fallback note (Jason, 2026-12-16: "Serial
-//     Number should always stay"). A blue caption is no reason on the mark and no walk stop.
+//   - NEO-1056: the same card's Caption tile. "Numbered Refractor #1 /99" is 25 characters, over the
+//     20 a sticker holds, so the card name goes first and then the level; the number stays, and the
+//     serial number with it. The level doesn't fit again, the card name does: "#1 Serial /99" (13),
+//     no check and no note (Jason, 2026-12-28: "Drop the insert name", "bring back to maximize usage";
+//     2026-12-16: "Serial Number should always stay").
 //   - Save for later: the row reads /99 with no mark, the pill is gone, and the drawer reads 99.
 //
 // R2: the level is read from the mark's accessible name and the tile's description (colour is never
@@ -23,7 +24,7 @@
 // FIXTURE (R7a, SET-REGISTRY.md prefix `prt`): ONE hand-made set per attempt, `prt<token>` (a single
 // token from ATTEMPT_TOKEN, so per worker and per attempt), under `E2E Test Sport <worker>` › 2026 ›
 // `Topps` (drillToCustomSet), with `Insert` › `Numbered Refractors` (a caption says it in the
-// singular, 18 characters, so with " /99" it can't fit 20). No marketplace id anywhere beneath it,
+// singular, 18 characters, so with "#1 /99" it can't fit 20). No marketplace id anywhere beneath it,
 // so nothing is fetched and every step is the 7 s budget. ONE hand-added card, `1`, card name
 // `Serial`, no player and born "No Team" (the quick-add toggle), so nothing pink and no career check
 // rides on it: the print run is its only possible stop. Its title ("2026 Topps prt<token> Numbered
@@ -53,9 +54,8 @@ import {
 const INSERT = "Numbered Refractors";
 const NUMBER = "1";
 const CARD_NAME = "Serial";
-/** NEO-863: the level and the run don't fit 20, so the number and name, with the serial number kept. */
+/** NEO-1056: the level doesn't fit 20 beside the number and the run; the card name then comes back. */
 const CAPTION = `#${NUMBER} ${CARD_NAME} /99`;
-const FALLBACK_NOTE = "The full caption didn't fit, so this uses the number and name.";
 
 test(
   "Tidy Up — a card whose print run differs from its row's Print run is a blue check, and the walk's Print run tile sets it to the row's with Use /N (NEO-710)",
@@ -149,11 +149,11 @@ test(
     await expect(tile, "the runs agree: no Print run tile").toHaveCount(0);
     // An answer hands focus on: nothing pink is left, so to Save & next.
     await expect(tidyFooterButton(page, "saveAndNext")).toBeFocused();
-    // NEO-863: the sticker caption fell back, and the serial number is still on it, blue.
+    // NEO-1056: the sticker caption keeps the number, the card name and the serial number; it fits, so no check.
     const caption = tidyTile(page, "Caption");
     await expect(caption.getByText(CAPTION, { exact: true })).toBeVisible();
-    await expect(caption).toHaveAccessibleDescription(/To check/);
-    await expect(caption.getByText(FALLBACK_NOTE, { exact: true })).toBeVisible();
+    await expect(caption.getByText("13/20", { exact: true })).toBeVisible();
+    await expect(caption).not.toHaveAccessibleDescription(/To check|To fix/);
 
     // ── 6. BACK ON THE CHECKLIST: /99, no mark, no pill; the drawer reads 99 ──
     await saveForLater(page);

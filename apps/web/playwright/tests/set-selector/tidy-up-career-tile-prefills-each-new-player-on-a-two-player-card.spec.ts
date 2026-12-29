@@ -139,9 +139,9 @@ test(
       await expect(row.getByRole("button", { name: `Add career team for ${who}`, exact: true })).toBeEnabled();
     }
     await expect(anyPrefilled).toHaveCount(PAIR.length);
-    // NEO-855: "Base Humphryes & Moreno" (23) is over 20, so the sticker caption is the number and
-    // both surnames, 20 characters once the "#" goes: blue, a note only.
-    await expect(tidyTile(page, "Caption").getByText("1 Humphryes & Moreno", { exact: true })).toBeVisible();
+    // NEO-1056: "Base #1" and both surnames are over 20, so the surnames go and the number stays;
+    // the set's year then fits 15 and comes back.
+    await expect(tidyTile(page, "Caption").getByText(`${YEAR} Base #1`, { exact: true })).toBeVisible();
     await expect(pinkTile(page, "Caption")).toHaveCount(0);
     // Blue never holds the card.
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
@@ -166,8 +166,9 @@ test(
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await makeNewPlayer(LONE);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
-    // The answer rewrites the caption to the surnames ("Base Marcano & Trout", 20: blue, a note
-    // only). It was not pink before either: a short card number always leaves one that fits (NEO-863).
+    // The answer rewrites the caption: the surnames don't fit beside the number, so it stays
+    // `${YEAR} Base #2` (NEO-1056). It was not pink before either: a short card number always
+    // leaves one that fits (NEO-863).
     await expect(pinkTile(page, "Caption"), "the linked name's caption fits within 20").toHaveCount(0);
     // R2 positive beside the negative: the card holds both NB teams, and it can save.
     for (const team of TWO_TEAMS) await expect(teamTile.getByRole("button", { name: `Edit ${team}`, exact: true })).toBeVisible();

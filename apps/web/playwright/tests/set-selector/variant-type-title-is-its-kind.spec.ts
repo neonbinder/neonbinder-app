@@ -116,9 +116,9 @@ test(
     const PROMO_TYPE = `vtkpro${T}`;
     const SECOND_TYPE = `vtksec${T}`;
     // NEO-831: a sticker caption over 20 is pink, and any pink card on Base holds claim 6's build. A
-    // plain number and a one-letter prefix make it "1 V<token>", 15 at the longest token of 12, on Base
-    // and on the parallel's copy alike (the row's own name does not fit beside the card's, so the
-    // caption falls back to number and name). The per-attempt set keeps the number this spec's own.
+    // plain number and a one-letter prefix keep Base's caption "#1 V<token>" (15 at most). On the
+    // parallel's copy the name does not fit beside the row's own, so it is left out before the number
+    // (NEO-1056), 20 at most. The per-attempt set keeps the number this spec's own.
     const CARD_NUMBER = "1";
     const CARD_NAME = `V${T}`;
     const panel = page.getByRole("region", { name: "Set attributes panel" });

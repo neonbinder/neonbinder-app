@@ -133,8 +133,9 @@ describe("addCustomCard's sticker caption reads the linked player's own short ca
         lastUpdated: Date.now(),
       }),
     );
+    // NEO-1056: "Insert" and this number don't fit 20 once the name goes, so the fallbacks run.
     const id = await add(t, leafId, {
-      cardNumber: "RVA-27",
+      cardNumber: "RVA-27-BLACK-1",
       cardName: "Pete Crow-Armstrong",
       players: undefined,
       playerIds: [playerId],
@@ -143,10 +144,10 @@ describe("addCustomCard's sticker caption reads the linked player's own short ca
   };
 
   test("the player's short caption name is used, found by the player's id", async () => {
-    expect(await captionFor("PCA")).toBe("Insert #RVA-27 PCA");
+    expect(await captionFor("PCA")).toBe("#RVA-27-BLACK-1 PCA");
   });
 
   test("without one the caption is what it was", async () => {
-    expect(await captionFor(undefined)).toBe("Insert #RVA-27");
+    expect(await captionFor(undefined)).toBe("#RVA-27-BLACK-1");
   });
 });

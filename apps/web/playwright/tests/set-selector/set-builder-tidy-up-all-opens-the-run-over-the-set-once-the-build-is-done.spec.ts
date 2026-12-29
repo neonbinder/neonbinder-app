@@ -174,8 +174,8 @@ test(
         ).toBeGreaterThan(0);
         await expect(pinkTile(page, "Player")).toHaveCount(0);
         await expect(pinkTile(page, "Team")).toHaveCount(0);
-        // NEO-863: a name too long for the sticker caption falls back to the number ("#1") or the
-        // insert and number ("Rookie Star #RS-1"), so the caption asks for nothing.
+        // NEO-863: a name too long for the sticker caption leaves the year and number ("2026 #1")
+        // or the insert and number ("Rookie Star RS-1", NEO-1056), so the caption asks for nothing.
         await expect(pinkTile(page, "Caption"), "a long name is no pink caption").toHaveCount(0);
         if (c < row.cards - 1) {
           await saveAndNext(page);

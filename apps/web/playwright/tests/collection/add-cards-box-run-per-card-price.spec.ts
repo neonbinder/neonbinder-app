@@ -545,13 +545,18 @@ test(
       const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => printIt.click());
       // A page for each copy of the cards that print (McFadden's two at $2.00 and one at $3.00, Bowe's one),
       // each under its own card's caption.
+      // NEO-1056: "Darren McFadden" doesn't fit 20 beside "Base #160", so the number stays and the
+      // set's year comes back; "Base 315 Dwayne Bowe" is 20, so that name is kept.
       expect(printed.pages, "one page per copy over the minimum").toHaveLength(4);
       // A card's copies share its sticker code, whatever each line's price.
       expect(new Set(printed.tokens).size, "two cards, two sticker codes").toBe(2);
-      for (const [surname, copies] of [["McFadden", 3], ["Bowe", 1]] as const) {
+      for (const [caption, copies] of [
+        [`2024 Base #${mcfadden.cardNumber}`, 3],
+        [`Base ${bowe.cardNumber} ${bowe.playerName}`, 1],
+      ] as const) {
         expect(
-          printed.captions.filter((c) => c?.includes(surname) === true),
-          `a page per copy prints ${surname}'s caption (printed: ${JSON.stringify(printed.captions)})`,
+          printed.captions.filter((c) => c === caption),
+          `a page per copy prints "${caption}" (printed: ${JSON.stringify(printed.captions)})`,
         ).toHaveLength(copies);
       }
 

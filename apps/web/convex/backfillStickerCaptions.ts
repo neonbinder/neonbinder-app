@@ -1,28 +1,43 @@
 /**
  * NEO-831 — backfill: give every stored card without one the sticker caption
  * the generator writes today (`stickerCaptionFor`, `convex/lib/stickerCaption.ts`).
+ * NEO-1056 — and rebuild the stored captions the old drop order made.
  *
  * Jason, 2026-12-14: "existing cards need a one-time backfill". New cards are
  * born with a caption (`insertCardRow`, `addCustomCard`) and every Tidy Up
  * write rebuilds it (`rebuildListingText`); this reaches the cards that were
- * built before the field existed.
+ * built before the field existed, and the ones captioned before the last name
+ * and the variant levels were given up ahead of the card number, and before the
+ * dropped pieces were put back where they fit (Jason, 2026-12-28, on saved
+ * captions: "Rebuild, keep hand edits").
  *
- * ## Fill-only
+ * ## What happens to a card
  *
- * A card with a caption keeps it (`unchanged`): a stored caption may be an
- * operator's own words, and nothing here rewrites stored text. A card with none
- * gets the generator's caption (`filled`), read through
- * `listingInputsForStoredCard`, the same reading the title and the walk's
- * rebuild use. A card the generator has no piece for at all (`empty`) is left
- * as it is.
+ * Both rules read the card today through `listingInputsForStoredCard` (the
+ * reading the title and the walk's rebuild use) and the same caption words.
  *
- * `clean`, `blue` and `pink` count the captions this run fills (on a dry run,
- * would fill) by the generator's grade: up to 15 characters, 16 to 20, over 20, and blue for a
- * fallback caption (number and name, "Dual AU", a variant level and number, or the number alone)
- * standing in because the rest didn't fit. Pink
- * is what joins Tidy Up's walk once the caption is stored, so the dry run's
- * pink count is how much walk volume the captions add; blue is the note on the
- * Caption field only.
+ *  - no caption: it gets the generator's caption (`filled`);
+ *  - the caption the generator writes today: left as it is (`current`);
+ *  - any other caption the generator made (`isGeneratedStickerCaption`), where
+ *    today's differs: replaced with today's (`rebuilt`). That is exactly the old
+ *    drop order's, or either rule's for the card without its print run (a run
+ *    typed in the card drawer does not rebuild the stored caption);
+ *  - anything else: left as it is (`kept`). A stored caption may be an
+ *    operator's own words, and nothing here rewrites those. A generated caption
+ *    that no longer matches either rule (the card or the caption words changed
+ *    since it was written, or an earlier generator wrote it) can't be told from
+ *    a typed one, so it is kept too.
+ *
+ * A card with no caption that the generator has no piece for at all (`empty`)
+ * is left as it is.
+ *
+ * `clean`, `blue` and `pink` count the captions this run writes (`filled` and
+ * `rebuilt`; on a dry run, would write) by the generator's grade: up to 15
+ * characters, 16 to 20, over 20, and blue for a fallback caption (number and
+ * name, "Dual AU", a variant level and number, or the number alone) standing in
+ * because the rest didn't fit. Pink is what joins Tidy Up's walk once the
+ * caption is stored, so the dry run's pink count is how many of the written
+ * captions are on that walk; blue is the note on the Caption field only.
  *
  * ## Operator commands
  *
@@ -40,7 +55,7 @@
  *   npx convex run backfillStickerCaptions:run '{"confirm":"BACKFILL","cursor":"<continueCursor>","numItems":50}'
  *   npx convex env remove ALLOW_STICKER_CAPTION_BACKFILL
  *
- *   # 3. verify the steady state: this dry run reports filled 0
+ *   # 3. verify the steady state: this dry run reports filled 0 and rebuilt 0
  *   npx convex run backfillStickerCaptions:run
  *
  *   # production: the same commands with --prod
@@ -58,11 +73,12 @@
  *
  * Only `stickerCaption`. Never `lastUpdated` (the caption is derived from data
  * the card already holds, so a bump across every card would read as a mass
- * edit), never the title or description, and nothing in `listingOutbox`: a
- * caption is never a listing retitle.
+ * edit), never the title or description, never a dealer's own caption
+ * (`stickerCaptions`), and nothing in `listingOutbox`: a caption is never a
+ * listing retitle.
  *
- * Idempotent: the generator is pure and deterministic, so a second run reports
- * every card `unchanged` (or `empty`) and writes nothing.
+ * Idempotent: the generator is pure and deterministic, and a rebuilt caption is
+ * today's, so a second run reports it `current` and writes nothing.
  */
 
 import { v } from "convex/values";
@@ -75,7 +91,12 @@ import {
   newStoredCardReadCache,
   type StoredCardReadCache,
 } from "./storedCardTitle";
-import { captionLevel, stickerCaptionResult, type StickerCaptionLevel } from "./lib/stickerCaption";
+import {
+  captionLevel,
+  isGeneratedStickerCaption,
+  stickerCaptionResult,
+  type StickerCaptionLevel,
+} from "./lib/stickerCaption";
 
 /** The string an armed run must carry. */
 export const CONFIRM_TOKEN = "BACKFILL";
@@ -107,16 +128,18 @@ const APPLIED_MESSAGE = "Applied. Re-run as a dry run to confirm the steady stat
 
 const DRY_RUN_MESSAGE =
   `Dry run — nothing written. Arm with ${ENV_FLAG}=1 on the deployment and ` +
-  `re-run with {"confirm":"${CONFIRM_TOKEN}"} to fill missing captions.`;
+  `re-run with {"confirm":"${CONFIRM_TOKEN}"} to fill missing captions and rebuild old-order ones.`;
 
 const UNFINISHED_NOTE =
   " Stopped before the end of the table (time budget or maxPages): resume with the returned continueCursor.";
 
-export type CaptionAction = "filled" | "unchanged" | "empty";
+export type CaptionAction = "filled" | "rebuilt" | "current" | "kept" | "empty";
 
 export type CaptionPlan = {
   action: CaptionAction;
-  /** The generator's caption; written only for `filled`. */
+  /** The stored caption a `rebuilt` card had. */
+  was?: string;
+  /** The card's caption after the run; written only for `filled` and `rebuilt`. */
   next: string;
   level: StickerCaptionLevel;
 };
@@ -130,20 +153,26 @@ export async function planCaption(
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache,
 ): Promise<CaptionPlan> {
-  if (card.stickerCaption !== undefined) {
-    return { action: "unchanged", next: card.stickerCaption, level: captionLevel(card.stickerCaption) };
-  }
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
-  const generated = stickerCaptionResult(inputs, await captionWordsForStoredCard(ctx, card, cache));
-  if (!generated.caption) return { action: "empty", next: "", level: "clean" };
+  const words = await captionWordsForStoredCard(ctx, card, cache);
+  const generated = stickerCaptionResult(inputs, words);
+  const stored = card.stickerCaption;
   // The generator's own grade, so a fallback caption counts blue.
-  return { action: "filled", next: generated.caption, level: generated.level };
+  const today = { next: generated.caption, level: generated.level };
+  if (stored === undefined) {
+    return generated.caption ? { action: "filled", ...today } : { action: "empty", next: "", level: "clean" };
+  }
+  if (stored === generated.caption) return { action: "current", ...today };
+  if (isGeneratedStickerCaption(stored, inputs, words)) return { action: "rebuilt", was: stored, ...today };
+  return { action: "kept", next: stored, level: captionLevel(stored) };
 }
 
 const countsValidator = v.object({
   scanned: v.number(),
   filled: v.number(),
-  unchanged: v.number(),
+  rebuilt: v.number(),
+  current: v.number(),
+  kept: v.number(),
   empty: v.number(),
   clean: v.number(),
   blue: v.number(),
@@ -152,7 +181,9 @@ const countsValidator = v.object({
 type Counts = {
   scanned: number;
   filled: number;
-  unchanged: number;
+  rebuilt: number;
+  current: number;
+  kept: number;
   empty: number;
   clean: number;
   blue: number;
@@ -161,18 +192,21 @@ type Counts = {
 
 const sampleValidator = v.object({
   cardId: v.id("cardChecklist"),
+  /** The stored caption being replaced; absent for a card that had none. */
+  oldCaption: v.optional(v.string()),
   /** The caption the generator writes (on a dry run: would write). */
   caption: v.string(),
   level: v.union(v.literal("clean"), v.literal("check"), v.literal("fix")),
 });
 type Sample = {
   cardId: Id<"cardChecklist">;
+  oldCaption?: string;
   caption: string;
   level: StickerCaptionLevel;
 };
 
 function emptyCounts(): Counts {
-  return { scanned: 0, filled: 0, unchanged: 0, empty: 0, clean: 0, blue: 0, pink: 0 };
+  return { scanned: 0, filled: 0, rebuilt: 0, current: 0, kept: 0, empty: 0, clean: 0, blue: 0, pink: 0 };
 }
 
 const LEVEL_COUNT = { clean: "clean", check: "blue", fix: "pink" } as const;
@@ -212,10 +246,15 @@ export const backfillStickerCaptionsPage = internalMutation({
       counts.scanned += 1;
       const plan = await planCaption(ctx, card, cache);
       counts[plan.action] += 1;
-      if (plan.action !== "filled") continue;
+      if (plan.action !== "filled" && plan.action !== "rebuilt") continue;
       counts[LEVEL_COUNT[plan.level]] += 1;
       if (samples.length < MAX_SAMPLES) {
-        samples.push({ cardId: card._id, caption: plan.next, level: plan.level });
+        samples.push({
+          cardId: card._id,
+          ...(plan.was !== undefined ? { oldCaption: plan.was } : {}),
+          caption: plan.next,
+          level: plan.level,
+        });
       }
       // ONLY the caption: never `lastUpdated`, the title or the outbox (see the header).
       if (armed) await ctx.db.patch(card._id, { stickerCaption: plan.next });

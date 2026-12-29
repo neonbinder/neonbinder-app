@@ -44,7 +44,7 @@
 //
 // Title arithmetic: the shortest title the generator can keep is "2025 Topps tkb<t> Tkp<t> Tkq<t>
 // #1", 31-64 characters for a 1-12 character token, so neither card's title is ever pink. Nor is
-// its sticker caption: the two surnames are over 20, so it falls back to "Base #<n>" (NEO-863).
+// its sticker caption: the two surnames are over 20, so they are left out, "2025 Base #<n>" (NEO-1056).
 //
 // Back (house rule): the set builder -> Players is a navigation; Back returns to the set builder
 // with the drill and the empty checklist restored.
@@ -153,7 +153,7 @@ test(
     await offChip(FIRST).click();
     await expect(teamRow(FIRST), "the pick saved the team on the card").toBeVisible();
     await expect(pinkTile(page, "Team"), "a team on the card answers the tile").toHaveCount(0);
-    // NEO-863: two surnames too long for the sticker caption leave it "Base #1", never pink, so the
+    // NEO-1056: two surnames too long for the sticker caption leave it "2025 Base #1", never pink, so the
     // team was the card's only stop and Save & next is usable.
     await expect(pinkTile(page, "Caption"), "two long surnames are no pink caption").toHaveCount(0);
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();

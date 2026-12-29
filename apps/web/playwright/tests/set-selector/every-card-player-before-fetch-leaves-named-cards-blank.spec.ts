@@ -277,9 +277,9 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
       await expect(pinkTile(page, "Team")).toHaveCount(0);
       if (number === RULED_OUT[0].number) {
         // #10's 20-character name doesn't fit beside its number, so its sticker caption falls back
-        // to the number alone, blue (NEO-863).
+        // to the number, blue (NEO-863), and the year comes back beside it (NEO-1056).
         const caption = tidyTile(page, "Caption");
-        await expect(caption.getByText(`#${number}`, { exact: true })).toBeVisible();
+        await expect(caption.getByText(`${BUILD.year} #${number}`, { exact: true })).toBeVisible();
         await expect(caption).toHaveAccessibleDescription(/To check/);
         captionReadOn.push(number);
         await expectAccessible(page, { within: walk, label: "Tidy Up walk, a caption ruled out as not a player" });
@@ -306,7 +306,7 @@ async function fetchAndCommit(page: Page, env: FlowEnv, section: Locator): Promi
   }
   expect(ruledOut, "Pete Rose is never ruled out").not.toContain(PLAYER);
   expect(noTeamOn, "#1 asked for its team and was answered No team on this card").toEqual([HIGH_SCHOOL]);
-  expect(captionReadOn, "#10's blue number-only caption was read on the walk").toEqual([RULED_OUT[0].number]);
+  expect(captionReadOn, "#10's blue fallback caption was read on the walk").toEqual([RULED_OUT[0].number]);
   // NEO-661: any pink card holds the parallel build, so no card is skipped. A long storyline name
   // is no pink sticker caption either (NEO-863: every card here has a short number to fall back to),
   // so the walk answers no Caption tile and one left pink is named here.
