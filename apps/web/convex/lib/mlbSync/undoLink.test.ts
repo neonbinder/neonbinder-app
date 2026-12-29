@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import type { Id } from "../../_generated/dataModel";
-import { isLinkSeasonStint, planUndoLink } from "./undoLink";
+import { isLinkSeasonStint, planUndoLink, planUndoLinkBySeason } from "./undoLink";
 
 const S = 2026;
 const team = (name: string) => name as Id<"teams">;
@@ -166,5 +166,57 @@ describe("a season that spans two years (span 1)", () => {
     expect(isLinkSeasonStint(two, S, 1)).toBe(true);
     expect(isLinkSeasonStint(two, S)).toBe(false);
     expect(isLinkSeasonStint({ ...two, role: "coach" }, S, 1)).toBe(false);
+  });
+});
+
+/** NEO-956: soccer's leagues do not share a season label, so the season is per team. */
+describe("planUndoLinkBySeason", () => {
+  const MLS = team("mls-club");
+  const PREMIER = team("premier-club");
+  const seasons: ReadonlyMap<Id<"teams">, number> = new Map([
+    [MLS, 2027],
+    [PREMIER, 2026],
+  ]);
+
+  test("takes each team's stint of its own season, with the date and its year", () => {
+    const stints = [
+      { teamId: MLS, fromYear: 2026, toYear: 2026 },
+      { teamId: PREMIER, fromYear: 2026, toYear: 2026 },
+      { teamId: MLS, fromYear: 2027, toYear: 2027 },
+      { teamId: PREMIER, fromYear: 2027, toYear: 2027 },
+    ];
+    expect(
+      planUndoLinkBySeason({
+        player: { birthDate: "2001-09-18", birthYear: 2001, teamYears: stints },
+        seasonOfTeam: seasons,
+      }),
+    ).toEqual({
+      clearBirthDate: true,
+      clearBirthYear: true,
+      removeStintIndexes: [1, 2],
+      removedStints: [stints[1], stints[2]],
+    });
+  });
+
+  test("a team with no season keeps its stint, as do a manager stint and a longer one", () => {
+    expect(
+      planUndoLinkBySeason({
+        player: {
+          birthYear: 2001,
+          teamYears: [
+            { teamId: INDIE, fromYear: 2026, toYear: 2026 },
+            { teamId: PREMIER, fromYear: 2026, toYear: 2026, role: "manager" },
+            { teamId: MLS, fromYear: 2026, toYear: 2027 },
+            { teamId: MLS, fromYear: 2027 },
+          ],
+        },
+        seasonOfTeam: seasons,
+      }),
+    ).toEqual({
+      clearBirthDate: false,
+      clearBirthYear: false,
+      removeStintIndexes: [],
+      removedStints: [],
+    });
   });
 });

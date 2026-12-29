@@ -12,10 +12,12 @@
  *
  * Recorded endpoints compare only allowlisted paths (the fake holds nothing
  * else), against the recording for the pinned request when one is given.
- * Synthesised endpoints compare only the paths NeonBinder's parsers read. A
- * path missing from the probe is drift only when its parent is present (a
- * facet absent from one answer is not drift; a facet item that lost its
- * `slug` is), and never for an array's items (an empty list says nothing).
+ * Synthesised endpoints compare only the paths NeonBinder's parsers read,
+ * plus the seller sheet's two market prices (`lastSoldPrice`,
+ * `leastPriceForType`, NEO-1098). A path missing from the probe is drift only
+ * when its parent is present (a facet absent from one answer is not drift; a
+ * facet item that lost its `slug` is), and never for an array's items (an
+ * empty list says nothing).
  */
 import type { Catalogue } from "./catalogue";
 import { canonicalRequest, normalisePath, requestKey, type QueryPairs } from "./requestKey";
@@ -45,8 +47,8 @@ export type Synth = "profile" | "sheet" | "orderHistory";
 const READ_PATHS: Record<Synth, readonly string[]> = {
   // bscSeller.fetchBscSellerId, browser bsc-adapter attemptSellerProfile
   profile: ["", "sellerProfile", "sellerProfile.sellerId", "sellerProfile.sellerStoreName"],
-  // lib/bscSheetPlan.narrowBscSheetRow
-  sheet: ["", "[]", "[].card", "[].card.id", "[].card.cardNo", "[].cardId", "[].condition", "[].availableQuantity", "[].price", "[].productType", "[].sellerSku", "[].sellerImgFront", "[].sellerImgBack", "[].productId"],
+  // lib/bscSheetPlan.narrowBscSheetRow, and the two market prices (NEO-1098)
+  sheet: ["", "[]", "[].card", "[].card.id", "[].card.cardNo", "[].cardId", "[].condition", "[].availableQuantity", "[].price", "[].productType", "[].sellerSku", "[].sellerImgFront", "[].sellerImgBack", "[].productId", "[].lastSoldPrice", "[].leastPriceForType"],
   // lib/bscOrders.parseBscOrderHistoryPage
   orderHistory: ["", "totalElements", "results", "results[]", "results[].orderId", "results[].orderNo", "results[].orderStatus", "results[].orderDate"],
 };
@@ -110,8 +112,8 @@ function parentOf(path: string): string {
 /**
  * `required`: the served paths the probe must have whenever their parent is
  * present. Absent: every served path. A served path outside it (the seller
- * sheet's listed-only keys) is type-checked when the probe has it, never
- * required.
+ * sheet's listed-only keys and market prices) is type-checked when the probe
+ * has it, never required.
  */
 export function compare(probe: Shape, served: Shape, allow: (p: string) => boolean, required?: ReadonlySet<string>): string[] {
   const out: string[] = [];
@@ -158,8 +160,10 @@ const SAMPLE_SHEET_ROWS = [{ id: "c1", cardNo: "1", players: "x" }, { id: "c2", 
  * What the fake serves for a synthesised endpoint, filled with sample rows.
  * The seller sheet is built twice: blank rows only (an account with no
  * listings, which is what the probe reads), whose paths are required, and
- * with one listed row, which adds the listed-only keys (`sellerSku`,
- * `sellerImgFront`, `sellerImgBack`) as optional.
+ * with one listed row and market prices, which adds the listed-only keys
+ * (`sellerSku`, `sellerImgFront`, `sellerImgBack`) and `lastSoldPrice` and
+ * `leastPriceForType` as optional: real BSC leaves the prices off a card
+ * with no sales, so their absence is never drift.
  */
 export function synthShape(which: Synth): SynthShape {
   const all = (served: Shape): SynthShape => ({ served, required: new Set(Object.keys(served)) });
@@ -181,6 +185,7 @@ export function synthShape(which: Synth): SynthShape {
         updatedTimestamp: "2026-01-01T00:00:00.000000",
         card: null,
       });
+      state.sheetPrices = new Map([["c1|near_mint", { lastSoldPrice: 0.46, leastPriceForType: 0.25 }]]);
       const listed = shapeOf(synthSheet(SAMPLE_SHEET_ROWS, state, "near_mint", 0));
       return { served: mergeShapes([blank, listed]), required: new Set(Object.keys(blank)) };
     }

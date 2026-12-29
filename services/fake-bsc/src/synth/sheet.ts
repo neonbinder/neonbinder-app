@@ -10,7 +10,9 @@
  *             `card.id`, `card.cardNo`, `cardId`, `condition`,
  *             `availableQuantity`, `price` (dollar string), `productType`,
  *             `productId`; a listed row also `sellerSku` and
- *             `sellerImgFront/Back`, which a blank row does not carry.
+ *             `sellerImgFront/Back`, which a blank row does not carry. Either
+ *             may carry `lastSoldPrice` and `leastPriceForType` (numbers,
+ *             dollars), only as `POST /__fake/sheet-prices` set them.
  *   put       bscSeller.ts putBscListings: `{sellerId, listings}`; NB ignores
  *             the answer and reads the sheet back. The answer's shape is the
  *             real one, from a write capture: `{listings: [...], result}`.
@@ -22,7 +24,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { canonicalRequest, type CanonicalRequest } from "../requestKey";
-import { listingKey, newProductId, MAX_LISTINGS_PER_NAMESPACE, type Listing, type NamespaceState } from "../state";
+import { listingKey, newProductId, MAX_LISTINGS_PER_NAMESPACE, type Listing, type NamespaceState, type SheetPrice } from "../state";
 
 export const DEFAULT_IMG_FRONT = "/Images/DefaultFront.gif";
 export const DEFAULT_IMG_BACK = "/Images/DefaultBack.gif";
@@ -99,6 +101,14 @@ function dollars(price: number): string {
 }
 
 /**
+ * The market keys of one row: the entry for its condition, else the card's
+ * every-condition entry, else none. Only the keys that were set.
+ */
+function sheetPriceFor(state: NamespaceState, cardId: string, condition: string): SheetPrice {
+  return state.sheetPrices?.get(listingKey(cardId, condition)) ?? state.sheetPrices?.get(listingKey(cardId, "")) ?? {};
+}
+
+/**
  * One row per catalogue card for `condition`: the namespace's listing when it
  * has one, otherwise a blank template (quantity 0, price "0", a NEW productId
  * on every read). "" and "all" answer templates only, hiding listings, as BSC
@@ -109,6 +119,9 @@ function dollars(price: number): string {
  * (the drift probe of an account with no listings, CONTRACT.md "The seller
  * sheet"). A listed row carries all three, the images falling back to BSC's
  * default-image strings when the listing has no photo (the PUT capture).
+ *
+ * `lastSoldPrice` and `leastPriceForType` are on a single-condition read only,
+ * listed or blank, and only for the cards a test gave them (`sheetPriceFor`).
  */
 export function synthSheet(
   catalogueRows: readonly unknown[],
@@ -116,7 +129,7 @@ export function synthSheet(
   condition: string,
   nowMs: number,
 ): Record<string, unknown>[] {
-  const showListings = condition !== "" && condition.toLowerCase() !== "all";
+  const oneCondition = condition !== "" && condition.toLowerCase() !== "all";
   const out: Record<string, unknown>[] = [];
   for (const raw of catalogueRows) {
     if (!raw || typeof raw !== "object") continue;
@@ -124,7 +137,8 @@ export function synthSheet(
     const id = str(row.id);
     if (id === null) continue;
     const card = cardFrom(row, id);
-    const listing = showListings ? state.listings.get(listingKey(id, condition)) : undefined;
+    const listing = oneCondition ? state.listings.get(listingKey(id, condition)) : undefined;
+    const market = oneCondition ? sheetPriceFor(state, id, condition) : {};
     if (listing) {
       out.push({
         productId: listing.productId,
@@ -139,6 +153,7 @@ export function synthSheet(
         sellerImgFront: listing.sellerImgFront ?? DEFAULT_IMG_FRONT,
         sellerImgBack: listing.sellerImgBack ?? DEFAULT_IMG_BACK,
         updatedTimestamp: listing.updatedTimestamp,
+        ...market,
         card,
       });
     } else {
@@ -152,6 +167,7 @@ export function synthSheet(
         active: false,
         sellerId: state.sellerId,
         updatedTimestamp: bscTimestamp(nowMs),
+        ...market,
         card,
       });
     }
@@ -162,6 +178,48 @@ export function synthSheet(
 /** The sheet's wire form: real BSC wraps the rows, `{results: [...]}`. */
 export function sheetAnswer(rows: Record<string, unknown>[]): { results: Record<string, unknown>[] } {
   return { results: rows };
+}
+
+// ── POST /__fake/sheet-prices ──────────────────────────────────────────────
+
+/** The most entries one call takes: a test prices the cards it looks at, not a whole sheet. */
+export const MAX_SHEET_PRICES = 500;
+/** The orders control's price ceiling, in dollars. */
+export const MAX_SHEET_PRICE = 100_000;
+
+export type SheetPricesRead = { ok: true; prices: Map<string, SheetPrice> } | { ok: false; error: string };
+
+/**
+ * Validates `prices` from a `POST /__fake/sheet-prices` body (CONTRACT.md,
+ * "Seller sheet market prices"). Any bad entry refuses the whole list.
+ */
+export function readSheetPrices(input: unknown): SheetPricesRead {
+  if (!Array.isArray(input)) return { ok: false, error: "prices must be an array" };
+  if (input.length > MAX_SHEET_PRICES) return { ok: false, error: `at most ${MAX_SHEET_PRICES} prices` };
+  const prices = new Map<string, SheetPrice>();
+  for (const [i, raw] of input.entries()) {
+    const bad = (why: string): SheetPricesRead => ({ ok: false, error: `prices[${i}]: ${why}` });
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("not an object");
+    const p = raw as Record<string, unknown>;
+    if (typeof p.cardId !== "string" || !CARD_ID_RE.test(p.cardId)) return bad("cardId");
+    const condition = p.condition;
+    if (condition !== undefined && (typeof condition !== "string" || condition.length < 1 || condition.length > 32 || condition.toLowerCase() === "all")) {
+      return bad("condition");
+    }
+    const price: SheetPrice = {};
+    for (const field of ["lastSoldPrice", "leastPriceForType"] as const) {
+      const v = p[field];
+      if (v === undefined) continue;
+      const n = typeof v === "number" ? readDollars(v) : null;
+      if (n === null || n > MAX_SHEET_PRICE) return bad(field);
+      price[field] = n;
+    }
+    if (price.lastSoldPrice === undefined && price.leastPriceForType === undefined) return bad("needs lastSoldPrice or leastPriceForType");
+    const key = listingKey(p.cardId, condition ?? "");
+    if (prices.has(key)) return bad("repeats a cardId and condition");
+    prices.set(key, price);
+  }
+  return { ok: true, prices };
 }
 
 // ── PUT seller/bulk-upload ─────────────────────────────────────────────────

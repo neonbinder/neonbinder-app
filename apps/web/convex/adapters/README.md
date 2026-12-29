@@ -12,6 +12,10 @@ These platforms primarily deal with individual cards:
 - **MySlabs** (`myslabsSeller.ts`): the seller client NB lists slabs through (NEO-749); there is no search adapter
 - **MyCardPost** (`mycardpost.ts`)
 
+## Roster Sources
+Read by the nightly roster syncs, not searched or listed to:
+- **ESPN soccer** (`espnSoccer.ts`): club lists, club rosters and season dates for the leagues in `ESPN_SOCCER_LEAGUES`, men's and women's (NEO-956; `../soccerSync.ts`, `docs/operations/neo-956-soccer-nightly.md`)
+
 ## Architecture
 
 ### Base Classes and Interfaces

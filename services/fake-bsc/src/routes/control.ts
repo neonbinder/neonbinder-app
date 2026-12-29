@@ -11,6 +11,7 @@ import { isNamespace, readSelector, type NamespaceSelector } from "../namespace"
 import { SANITISE_ALLOWLIST_VERSION } from "../sanitise";
 import type { StateStore } from "../state";
 import { addOrder, readFakeOrder, readShipRequest, shipOrder } from "../synth/orders";
+import { readSheetPrices } from "../synth/sheet";
 import { log } from "../log";
 import { mountEbayControls } from "../ebay/control";
 import { compareEbayDrift } from "../ebay/drift";
@@ -82,6 +83,23 @@ export function controlRouter(deps: ControlDeps): Router {
     }
     state.get(b.ns).faults = read.rules;
     res.json({ ok: true, rules: read.rules.length });
+  });
+
+  // Market prices on the seller sheet (CONTRACT.md, "Seller sheet market
+  // prices"). Replaces the namespace's set, so a retry is safe.
+  router.post("/sheet-prices", small, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (!isNamespace(b.ns)) {
+      res.status(400).json({ error: "ns" });
+      return;
+    }
+    const read = readSheetPrices(b.prices);
+    if (!read.ok) {
+      res.status(400).json({ error: read.error });
+      return;
+    }
+    state.get(b.ns).sheetPrices = read.prices;
+    res.json({ ok: true, prices: read.prices.size });
   });
 
   router.post("/orders", small, (req, res) => {

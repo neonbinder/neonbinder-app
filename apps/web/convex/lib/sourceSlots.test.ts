@@ -304,7 +304,7 @@ describe("playerSlotHoldsMany", () => {
 });
 
 describe("SYNC_SOURCES", () => {
-  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys; NEO-835: the three college ones; NEO-907: nhl; NEO-1033: cfl", () => {
+  test("NEO-772: cfbd joins nflverse; NEO-827: npb joins them; NEO-834: the three basketball keys; NEO-835: the three college ones; NEO-907: nhl; NEO-956: espnSoccer; NEO-1033: cfl", () => {
     expect([...SYNC_SOURCES]).toEqual([
       "nflverse",
       "cfbd",
@@ -316,6 +316,7 @@ describe("SYNC_SOURCES", () => {
       "wehoopCollege",
       "espnCollegeBasketball",
       "nhl",
+      "espnSoccer",
       "cfl",
     ]);
   });

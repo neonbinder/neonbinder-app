@@ -58,6 +58,29 @@ export async function playerIdsBySourceId(
   return live;
 }
 
+/**
+ * NEO-956 - `playerIdsBySourceId` handing back the player rows it reads anyway,
+ * so a caller that needs the row does not read it a second time: two reads for
+ * the usual one holder.
+ */
+export async function playersBySourceId(
+  ctx: QueryCtx | MutationCtx,
+  slot: PlayerSourceSlot,
+  value: string,
+  limit = 2,
+): Promise<Doc<"players">[]> {
+  const rows = await ctx.db
+    .query("playerSourceIds")
+    .withIndex("by_slot_and_value", (q) => q.eq("slot", slot).eq("value", value))
+    .take(limit);
+  const live: Doc<"players">[] = [];
+  for (const row of rows) {
+    const player = await ctx.db.get(row.playerId);
+    if (player !== null) live.push(player);
+  }
+  return live;
+}
+
 /** One page of the players holding any id in `slot`, as the rows name them: a player may be gone, or on it twice. */
 export async function pagePlayerIdsInSlot(
   ctx: QueryCtx | MutationCtx,
