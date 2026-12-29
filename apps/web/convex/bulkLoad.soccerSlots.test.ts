@@ -620,6 +620,22 @@ describe("a women's club beside a men's club of the same name", () => {
     expect((await team(t, menClub))?.aliases).toEqual(["Ellery"]);
   });
 
+  test("an adopt onto a row with no league is judged by the league it gains: the short name lands", async () => {
+    const { t, sportId, womenLeague, menClub } = await withMen();
+    const onFile = await seedTeam(t, sportId, { location: "Northgate", name: "Ellery Ladies" });
+
+    const out = await teams(t, [
+      { ...adoptOnto(onFile), aliases: ["Northgate Ellery Ladies", "Ellery"] },
+    ]);
+
+    expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+    expect(out.results[0].aliasesSkipped).toBeUndefined();
+    const adopted = await team(t, onFile);
+    expect(adopted?.leagueId).toBe(womenLeague);
+    expect(adopted?.aliases).toEqual(["Port Ellery", "Ellery"]);
+    expect((await team(t, menClub))?.aliases).toEqual(["Ellery"]);
+  });
+
   test("an adopt leaves the incoming name to a holder with no league", async () => {
     const { t, sportId, womenLeague, menClub } = await withMen("none");
     const onFile = await seedTeam(t, sportId, {

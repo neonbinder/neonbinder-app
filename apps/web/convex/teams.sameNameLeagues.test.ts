@@ -2,7 +2,8 @@
  * NEO-991 — what the server tells a client about two teams of one name in two
  * leagues: the league on an alias holder that only its league lets past, the
  * alias look-ahead's picked league, and the league on team-fill names that
- * would otherwise read the same.
+ * would otherwise read the same. Also the picker's and the New Team form's
+ * league fields, and a league-only save of a team whose stored name is too long.
  */
 
 import { convexTest } from "convex-test";
@@ -11,7 +12,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
-import { normalizeTeamName } from "./teams";
+import { MAX_TEAM_NAME_LENGTH, normalizeTeamName } from "./teams";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -356,5 +357,174 @@ describe("teams.saveTeamFields: a team's first league re-checks no alias", () =>
     await expect(
       w.asAdmin.mutation(api.teams.saveTeamFields, { id: unleagued, leagueId: w.men }),
     ).rejects.toThrow("NAME_TAKEN:");
+  });
+});
+
+describe("teams.pickerCandidates: each row's league", () => {
+  const seed = async () => {
+    const w = await world();
+    const plain = await w.t.run((ctx) =>
+      ctx.db.insert("leagues", {
+        name: "Segunda",
+        nameNormalized: "segunda",
+        sportId: w.sportId,
+        level: "minor",
+        lastUpdated: 0,
+      }),
+    );
+    await w.team({ name: "Rovers Norte", leagueId: w.men });
+    await w.team({ name: "Rovers Sur", leagueId: plain });
+    await w.t.run((ctx) =>
+      ctx.db.insert("teams", {
+        name: "Rovers Este",
+        nameNormalized: normalizeTeamName("Rovers Este"),
+        sportId: w.sportId,
+        lastUpdated: 0,
+      }),
+    );
+    return w;
+  };
+
+  test.each([
+    ["typed", "Rovers"],
+    ["empty-query", ""],
+  ])(
+    "on the %s path: the abbreviation, else the name, and nothing for a team with no league",
+    async (_path, query) => {
+      const w = await seed();
+
+      const rows = await w.asAdmin.query(api.teams.pickerCandidates, {
+        query,
+        sportId: w.sportId,
+      });
+
+      const byName = Object.fromEntries(rows.map((row) => [row.team.name, row]));
+      expect(Object.keys(byName).sort()).toEqual(["Rovers Este", "Rovers Norte", "Rovers Sur"]);
+      expect(byName["Rovers Norte"].leagueName).toBe("LaLiga");
+      expect(byName["Rovers Sur"].leagueName).toBe("Segunda");
+      expect(byName["Rovers Este"]).not.toHaveProperty("leagueName");
+    },
+  );
+});
+
+describe("teams.erasByNameAndSport: two teams of one name", () => {
+  const eras = (w: Awaited<ReturnType<typeof world>>) =>
+    w.asAdmin.query(api.teams.erasByNameAndSport, { sportId: w.sportId, name: "Arsenal" });
+
+  test("with no years, each carries its league id and a label naming its league", async () => {
+    const w = await world();
+    const men = await w.team({ name: "Arsenal", leagueId: w.men });
+    const women = await w.team({ name: "Arsenal", leagueId: w.women, newEra: true });
+
+    const rows = await eras(w);
+
+    expect(rows.map(({ _id, leagueId, label }) => ({ _id, leagueId, label }))).toEqual([
+      { _id: men, leagueId: w.men, label: "Arsenal · LaLiga" },
+      { _id: women, leagueId: w.women, label: "Arsenal · LigaF" },
+    ]);
+  });
+
+  test("told apart by their years, neither label names a league", async () => {
+    const w = await world();
+    await w.team({ name: "Arsenal", leagueId: w.men, yearsActive: { from: 1900, to: 1950 } });
+    await w.team({
+      name: "Arsenal",
+      leagueId: w.women,
+      yearsActive: { from: 1988 },
+      newEra: true,
+    });
+
+    const labels = (await eras(w)).map((row) => row.label);
+
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      expect(label).toContain("Arsenal · ");
+      expect(label).not.toContain("LaLiga");
+      expect(label).not.toContain("LigaF");
+    }
+  });
+});
+
+describe("tidyWorklist.worklistNameEvidence: candidate teams", () => {
+  const candidateTeams = async (
+    w: Awaited<ReturnType<typeof world>>,
+    candidateTeamIds: Id<"teams">[],
+  ) => {
+    const cardId = await w.t.run(async (ctx) =>
+      ctx.db.insert("cardChecklist", {
+        selectorOptionId: w.sportId,
+        cardNumber: "1",
+        cardName: "Alex Smith",
+        listingTitle: "Alex Smith",
+        platformData: {},
+        sportId: w.sportId,
+        lastUpdated: 0,
+        sortOrder: 1,
+      }),
+    );
+    const [{ evidence }] = await w.t.query(internal.tidyWorklist.worklistNameEvidence, {
+      items: [
+        {
+          key: "k",
+          cardId,
+          kind: "team",
+          name: "Arsenal",
+          sportId: w.sportId,
+          candidateTeamIds,
+        },
+      ],
+    });
+    return evidence.candidateTeams;
+  };
+
+  test("two of one name each carry their league, in the order of the ids sent", async () => {
+    const w = await world();
+    const men = await w.team({ name: "Arsenal", leagueId: w.men });
+    const women = await w.team({ name: "Arsenal", leagueId: w.women, newEra: true });
+
+    expect(await candidateTeams(w, [women, men])).toEqual([
+      { teamId: women, name: "Arsenal · LigaF" },
+      { teamId: men, name: "Arsenal · LaLiga" },
+    ]);
+  });
+
+  test("a lone candidate keeps the plain name", async () => {
+    const w = await world();
+    const men = await w.team({ name: "Arsenal", leagueId: w.men });
+
+    expect(await candidateTeams(w, [men])).toEqual([{ teamId: men, name: "Arsenal" }]);
+  });
+
+  test("an id whose team was deleted is left out", async () => {
+    const w = await world();
+    const gone = await w.team({ name: "Chelsea", leagueId: w.men });
+    const men = await w.team({ name: "Arsenal", leagueId: w.men });
+    await w.t.run((ctx) => ctx.db.delete(gone));
+
+    expect(await candidateTeams(w, [gone, men])).toEqual([{ teamId: men, name: "Arsenal" }]);
+  });
+});
+
+describe("teams.saveTeamFields: a stored name over the length limit", () => {
+  test("a league-only change saves and leaves the name as it was", async () => {
+    const w = await world();
+    const name = "Quill ".repeat(MAX_TEAM_NAME_LENGTH).trim();
+    const id = await w.t.run((ctx) =>
+      ctx.db.insert("teams", {
+        name,
+        nameNormalized: normalizeTeamName(name),
+        sportId: w.sportId,
+        leagueId: w.men,
+        lastUpdated: 0,
+      }),
+    );
+
+    await w.asAdmin.mutation(api.teams.saveTeamFields, { id, leagueId: w.women });
+    await drainScheduled(w.t);
+
+    const saved = await w.t.run((ctx) => ctx.db.get(id));
+    expect(saved?.leagueId).toBe(w.women);
+    expect(saved?.name).toBe(name);
+    expect(saved?.nameNormalized).toBe(normalizeTeamName(name));
   });
 });
