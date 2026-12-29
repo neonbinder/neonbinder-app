@@ -1671,3 +1671,95 @@ describe("the first Set Up of a set on file", () => {
     expect(await scheduledNames(t)).not.toContain("selectorOptions:cascadeSelectorOptionTeams");
   });
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-991 — two teams of one name in two leagues
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("NEO-991: a set named for a team two leagues hold", () => {
+  const NAMED = "2026 Choice Chelsea FC";
+
+  /** A "Chelsea FC" in the default (major) league and one in the California League. */
+  async function seedTwoChelseas(t: T) {
+    const w = await seedWorld(t);
+    const [major, minor] = await t.run(async (ctx) => {
+      const club = (leagueId: Id<"leagues">) =>
+        ctx.db.insert("teams", {
+          ...teamRowFields({ location: undefined, name: "Chelsea FC" }),
+          sportId: w.sport,
+          leagueId,
+          lastUpdated: NOW,
+        });
+      return [await club(w.mlb), await club(w.california)];
+    });
+    return { w, major, minor };
+  }
+  const read = (t: T, w: World, leagueIds?: Array<Id<"leagues">>) =>
+    t.run(async (ctx) => {
+      const { scope } = await scopeOfBrand(ctx, (await ctx.db.get(w.brand))!);
+      return (await teamFillForSetName(ctx, scope, NAMED, leagueIds)).fill?.team._id ?? null;
+    });
+
+  test("the set's league picks the team", async () => {
+    const t = convexTest(schema, modules);
+    const { w, major, minor } = await seedTwoChelseas(t);
+    expect(await read(t, w, [w.california])).toBe(minor);
+    expect(await read(t, w, [w.mlb])).toBe(major);
+  });
+
+  test("no league, both leagues, or a third league fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { w } = await seedTwoChelseas(t);
+    for (const leagueIds of [undefined, [], [w.mlb, w.california], [w.nfl]]) {
+      expect(await read(t, w, leagueIds)).toBeNull();
+    }
+  });
+
+  test("the league only settles that name: a second team in the set's name still fills nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { w } = await seedTwoChelseas(t);
+    const fill = await t.run(async (ctx) => {
+      const { scope } = await scopeOfBrand(ctx, (await ctx.db.get(w.brand))!);
+      return (await teamFillForSetName(ctx, scope, `${NAMED} Reading Fightin Phils`, [w.california])).fill;
+    });
+    expect(fill).toBeNull();
+  });
+
+  test("the first Set Up fills the club of the set's own league", async () => {
+    const t = convexTest(schema, modules);
+    const { w, minor } = await seedTwoChelseas(t);
+    const s = await seedSetOnFile(t, w, { name: NAMED, set: { leagueIds: [w.california] } });
+
+    await startRun(t, s.set);
+
+    expect((await get(t, s.set))?.teamIds).toEqual([minor]);
+  });
+
+  test("the first Set Up of a set with no league leaves the team blank", async () => {
+    const t = convexTest(schema, modules);
+    const { w } = await seedTwoChelseas(t);
+    const s = await seedSetOnFile(t, w, { name: NAMED, set: { leagueIds: undefined } });
+
+    await startRun(t, s.set);
+
+    expect((await get(t, s.set))?.teamIds).toBeUndefined();
+  });
+
+  test("a set born from a promoted parallel reads its name against the league it is born with", async () => {
+    const t = convexTest(schema, modules);
+    const { w, major } = await seedTwoChelseas(t);
+
+    const made = await t.run((ctx) =>
+      insertSetWithBaseFromSl(ctx, {
+        brandId: w.brand,
+        name: NAMED,
+        sl: { id: "sl-chelsea", label: "Chelsea FC" },
+        readNameAtBirth: true,
+      }),
+    );
+
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    expect((await get(t, made.setId))?.teamIds).toEqual([major]);
+  });
+});

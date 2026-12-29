@@ -72,20 +72,70 @@ import NewTeamForm, {
  * and a client that destructured it blindly would turn a malformed payload into
  * a render crash on the one screen an operator is already being refused on.
  */
-export function teamEraRefusal(err: unknown): Array<{ years: string }> | null {
+export function teamEraRefusal(
+  err: unknown,
+): Array<{ years: string; league?: string }> | null {
   if (!(err instanceof ConvexError)) return null;
   const data = err.data as { code?: unknown; eras?: unknown } | null;
   if (!data || typeof data !== "object" || data.code !== "TEAM_ERA_EXISTS") {
     return null;
   }
   if (!Array.isArray(data.eras)) return null;
-  return data.eras.flatMap((era: unknown) =>
-    era &&
-    typeof era === "object" &&
-    typeof (era as { years?: unknown }).years === "string"
-      ? [{ years: (era as { years: string }).years }]
-      : [],
-  );
+  return data.eras.flatMap((era: unknown) => {
+    if (!era || typeof era !== "object") return [];
+    const { years, league } = era as { years?: unknown; league?: unknown };
+    if (typeof years !== "string") return [];
+    return [{ years, ...(typeof league === "string" && league ? { league } : {}) }];
+  });
+}
+
+/**
+ * The question a `TEAM_ERA_EXISTS` refusal asks. NEO-991: when every team of
+ * the name is in another league (the server names it), this is not a second
+ * era of any of them, and the question says so. Otherwise the eras are listed,
+ * with the league beside a row that is in another one.
+ */
+export function teamEraQuestion(
+  name: string,
+  eras: ReadonlyArray<{ years: string; league?: string }>,
+): string {
+  if (eras.length > 0 && eras.every((era) => era.league)) {
+    const leagues = [...new Set(eras.map((era) => era.league))].join(", ");
+    return `${name} is already a team in ${leagues}. This one is in a different league, so Create again to add it as its own team.`;
+  }
+  const list = eras
+    .map((era) => `${era.years || "no years yet"}${era.league ? ` (${era.league})` : ""}`)
+    .join(", ");
+  return `${name} already exists for ${list}. Create again to add this as a second era.`;
+}
+
+/**
+ * The question a `TEAM_NAME_IS_ALIAS` refusal asks: who answers to the name,
+ * and why a team of its own is still allowed. NEO-991: a holder the server
+ * names a league for is allowed by its league, not by its years.
+ */
+export function aliasHolderQuestion(
+  holders: ReadonlyArray<{
+    name: string;
+    yearsActive?: { from: number; to?: number };
+    league?: string;
+  }>,
+): string {
+  const statements = holders
+    .map((holder) =>
+      aliasHolderStatement(
+        `${teamOptionLabel(holder.name, holder.yearsActive)}${holder.league ? ` (${holder.league})` : ""}`,
+      ),
+    )
+    .join(" ");
+  const byLeague = holders.filter((holder) => holder.league).length;
+  const reason =
+    byLeague === 0
+      ? "This team's years don't overlap"
+      : byLeague === holders.length
+        ? "This team is in a different league"
+        : "This team's league or years set it apart";
+  return `${statements} ${reason}, so Create again to add it as its own team.`;
 }
 
 /**
@@ -98,9 +148,11 @@ export function teamEraRefusal(err: unknown): Array<{ years: string }> | null {
  * CALLED but another team answers to as an alias. Each holder carries its full
  * name and, when it has one, its era, so the dialog can say who answers to it.
  */
-export function aliasHolderRefusal(
-  err: unknown,
-): Array<{ name: string; yearsActive?: { from: number; to?: number } }> | null {
+export function aliasHolderRefusal(err: unknown): Array<{
+  name: string;
+  yearsActive?: { from: number; to?: number };
+  league?: string;
+}> | null {
   if (!(err instanceof ConvexError)) return null;
   const data = err.data as { code?: unknown; holders?: unknown } | null;
   if (!data || typeof data !== "object" || data.code !== "TEAM_NAME_IS_ALIAS") {
@@ -109,16 +161,19 @@ export function aliasHolderRefusal(
   if (!Array.isArray(data.holders)) return null;
   const holders = data.holders.flatMap((holder: unknown) => {
     if (!holder || typeof holder !== "object") return [];
-    const { name, yearsActive } = holder as {
+    const { name, yearsActive, league } = holder as {
       name?: unknown;
       yearsActive?: unknown;
+      league?: unknown;
     };
     if (typeof name !== "string" || !name) return [];
+    const elsewhere = typeof league === "string" && league ? { league } : {};
     const years = yearsActive as { from?: unknown; to?: unknown } | undefined;
     if (years && typeof years === "object" && typeof years.from === "number") {
       return [
         {
           name,
+          ...elsewhere,
           yearsActive:
             typeof years.to === "number"
               ? { from: years.from, to: years.to }
@@ -126,7 +181,7 @@ export function aliasHolderRefusal(
         },
       ];
     }
-    return [{ name }];
+    return [{ name, ...elsewhere }];
   });
   return holders.length > 0 ? holders : null;
 }
@@ -346,27 +401,18 @@ export default function NewTeamDialog({
        * call the holder a first era of this team. Say who answers to the name
        * instead (the picker's "Name · years" label, so the operator can go and
        * open it). Still armed for a second press: the server only sends this
-       * when the holder's years do NOT overlap this team's — an overlapping
-       * holder is returned as the team, or refused, before it gets here — and
-       * that is the one case the rule lets the operator go ahead with.
+       * when the holder's years do NOT overlap this team's, or (NEO-991) the
+       * holder is in a different league — any other holder is returned as the
+       * team, or refused, before it gets here — and those are the cases the
+       * rule lets the operator go ahead with.
        */
       const holders = existing ? null : aliasHolderRefusal(err);
       if (holders) {
         setConfirmNewEra(true);
-        setError(
-          `${holders
-            .map((holder) =>
-              aliasHolderStatement(teamOptionLabel(holder.name, holder.yearsActive)),
-            )
-            .join(" ")} This team's years don't overlap, so Create again to add it as its own team.`,
-        );
+        setError(aliasHolderQuestion(holders));
       } else if (existing) {
         setConfirmNewEra(true);
-        setError(
-          `${fullName || draft.name.trim()} already exists for ${existing
-            .map((era) => era.years || "no years yet")
-            .join(", ")}. Create again to add this as a second era.`,
-        );
+        setError(teamEraQuestion(fullName || draft.name.trim(), existing));
       } else {
         setError(userFacingMessage(err, "Could not create team."));
       }

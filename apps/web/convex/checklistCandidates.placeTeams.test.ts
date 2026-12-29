@@ -219,9 +219,18 @@ describe("resolveChecklistPlaceTeams — a team printed as a place", () => {
     const world = await seedWorld(t);
     await inLeague(t, world, "major");
     await addTeam(t, world, { name: "Cougars", location: "Houston", level: "major" });
-    // Another league's row answers to the very same full name.
-    await addTeam(t, world, { name: "Cougars", location: "Houston", level: "college" });
+    // A second row of the set's league answers to the very same full name.
+    await addTeam(t, world, { name: "Houston Cougars", level: "major" });
     expect(await resolvePlaces(t, world, ["Houston"])).toEqual([null]);
+  });
+
+  test("the same full name in another league does not stop the set's league settling it (NEO-991)", async () => {
+    const t = convexTest(schema, modules);
+    const world = await seedWorld(t);
+    await inLeague(t, world, "major");
+    await addTeam(t, world, { name: "Cougars", location: "Houston", level: "major" });
+    await addTeam(t, world, { name: "Cougars", location: "Houston", level: "college" });
+    expect(await resolvePlaces(t, world, ["Houston"])).toEqual(["Houston Cougars"]);
   });
 
   test("left as printed when the search window is full (a second team may be past it)", async () => {

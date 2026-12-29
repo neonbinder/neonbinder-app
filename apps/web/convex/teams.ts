@@ -43,6 +43,9 @@ import {
   PLACE_TEAM_SEARCH_HITS,
   TEAM_ERA_SCAN_LIMIT,
   findCollidingTeams,
+  leagueLabel,
+  leagueNamesOf,
+  teamChoiceLabels,
   findTeamsByAlias,
   findTeamsByExactName,
   findTeamsByFullName,
@@ -64,6 +67,7 @@ import {
   eraLabel,
   eraOverlapReason,
   erasOverlap,
+  inDifferentLeagues,
   isWellFormedEra,
   teamEraProblem,
   teamOptionLabel,
@@ -308,7 +312,13 @@ const erasByNameAndSportReturns = v.array(
     yearsActive: v.optional(
       v.object({ from: v.number(), to: v.optional(v.number()) }),
     ),
+    /**
+     * "Name · years", plus the league where two rows would otherwise read the
+     * same (NEO-991).
+     */
     label: v.string(),
+    /** NEO-991 — the row's league, so a form can tell it from the one picked. */
+    leagueId: v.optional(v.id("leagues")),
     /**
      * NEO-602 — `true` when the row only ANSWERS to the name (an alias) and
      * is not called it. Absent for a row whose own name it is. Lets the New
@@ -339,8 +349,9 @@ export async function erasByNameAndSportImpl(
 ): Promise<Infer<typeof erasByNameAndSportReturns>> {
   const rows = await findTeamsByFullName(ctx, args.sportId, args.name);
   const key = normalizeTeamName(args.name);
+  const labels = await teamChoiceLabels(ctx, rows, { years: true });
   return rows
-    .map((team) => ({
+    .map((team, i) => ({
       _id: team._id,
       name: team.name,
       ...(team.nameNormalized !== key ? { viaAlias: true } : {}),
@@ -348,7 +359,8 @@ export async function erasByNameAndSportImpl(
       ...(team.yearsActive !== undefined
         ? { yearsActive: team.yearsActive }
         : {}),
-      label: teamOptionLabel(teamFullName(team), team.yearsActive),
+      ...(team.leagueId !== undefined ? { leagueId: team.leagueId } : {}),
+      label: labels[i],
     }))
     // Oldest era first: a lineage reads forwards, and an operator scanning
     // "1972–1996 / 2011–present" is reading a history.
@@ -809,6 +821,8 @@ export async function findAliasPrimaryNameOwners(
     selfId?: Id<"teams">;
     /** The era of that team; see `AliasSelfYears`. */
     selfYears?: AliasSelfYears;
+    /** NEO-991 — that team's league; an owner in another known league is no clash. */
+    selfLeagueId?: Id<"leagues">;
   },
 ): Promise<Array<{ alias: string; owner: Doc<"teams"> }>> {
   const out: Array<{ alias: string; owner: Doc<"teams"> }> = [];
@@ -818,7 +832,10 @@ export async function findAliasPrimaryNameOwners(
     // owner whose years overlap this team's is a clash.
     const named = await findTeamsByExactName(ctx, args.sportId, alias);
     const owner = named.find(
-      (row) => row._id !== args.selfId && erasOverlap(row.yearsActive, era),
+      (row) =>
+        row._id !== args.selfId &&
+        erasOverlap(row.yearsActive, era) &&
+        !inDifferentLeagues(row.leagueId, args.selfLeagueId),
     );
     if (owner) out.push({ alias, owner });
   }
@@ -851,6 +868,7 @@ export async function assertAliasesNotPrimaryNames(
     aliases: ReadonlyArray<string>;
     selfId?: Id<"teams">;
     selfYears?: AliasSelfYears;
+    selfLeagueId?: Id<"leagues">;
   },
 ): Promise<void> {
   const [clash] = await findAliasPrimaryNameOwners(ctx, args);
@@ -908,6 +926,8 @@ export async function findAliasHoldersOfName(
     fullName: string;
     selfId?: Id<"teams">;
     selfYears?: AliasSelfYears;
+    /** NEO-991 — see `findAliasPrimaryNameOwners`. */
+    selfLeagueId?: Id<"leagues">;
   },
 ): Promise<Doc<"teams">[]> {
   const key = normalizeTeamName(args.fullName);
@@ -917,7 +937,8 @@ export async function findAliasHoldersOfName(
     (row) =>
       row._id !== args.selfId &&
       row.nameNormalized !== key &&
-      erasOverlap(row.yearsActive, era),
+      erasOverlap(row.yearsActive, era) &&
+      !inDifferentLeagues(row.leagueId, args.selfLeagueId),
   );
 }
 
@@ -929,6 +950,7 @@ export async function assertNameNotAnotherTeamsAlias(
     fullName: string;
     selfId?: Id<"teams">;
     selfYears?: AliasSelfYears;
+    selfLeagueId?: Id<"leagues">;
   },
 ): Promise<void> {
   const [holder] = await findAliasHoldersOfName(ctx, args);
@@ -1032,6 +1054,10 @@ export const aliasesInUse = query({
  * stops warning the moment the operator dates the new team clear of the
  * holder; omitted, the draft is undated and every holder counts.
  *
+ * NEO-991 — `leagueId` is the league picked on the form: a holder in a
+ * different known league does not block, exactly as `findOrCreate` decides.
+ * Omitted, or not a league of this sport, every holder counts.
+ *
  * `name` is the FULL name the step would create (Location + Name, composed by
  * the client with `teamFullName`). One indexed read plus a `db.get` per
  * holder, capped like every alias lookup; an over-long name can never be a
@@ -1045,6 +1071,7 @@ export const nameHeldAsAliasBy = query({
     yearsActive: v.optional(
       v.object({ from: v.number(), to: v.optional(v.number()) }),
     ),
+    leagueId: v.optional(v.id("leagues")),
   },
   returns: v.array(
     v.object({
@@ -1063,10 +1090,12 @@ export const nameHeldAsAliasBy = query({
     if (args.yearsActive) requireTeamEra(args.yearsActive);
     const name = args.name.trim();
     if (!name || name.length > MAX_TEAM_ALIAS_LENGTH) return [];
+    const picked = args.leagueId ? await ctx.db.get(args.leagueId) : null;
     const holders = await findAliasHoldersOfName(ctx, {
       sportId: args.sportId,
       fullName: name,
       ...(args.yearsActive ? { selfYears: args.yearsActive } : {}),
+      ...(picked && picked.sportId === args.sportId ? { selfLeagueId: picked._id } : {}),
     });
     return holders.map((team) => ({
       id: team._id,
@@ -1295,12 +1324,25 @@ export const findOrCreate = mutation({
      * gives no years still finds the single row it always did, and cannot fork
      * beside one by accident. Creating a second era therefore requires years —
      * which is the right bar for a decision this consequential.
+     *
+     * NEO-991 — a row in a DIFFERENT known league does not overlap anything:
+     * the women's and the men's club of one name are two teams. Only the league
+     * the operator picked counts, so it is resolved first; with none picked
+     * every league collides, as before.
      */
+    const operatorLeague = await resolveOperatorLeagueId(ctx, {
+      sportId: args.sportId,
+      leagueId: args.leagueId,
+      leagueName: args.leagueName,
+    });
+    const pickedLeagueId = operatorLeague ?? undefined;
     const colliding = await findCollidingTeams(
       ctx,
       args.sportId,
       fullName,
       args.yearsActive,
+      undefined,
+      pickedLeagueId,
     );
     if (colliding.length === 1) return colliding[0]._id;
     if (colliding.length > 1) {
@@ -1327,6 +1369,7 @@ export const findOrCreate = mutation({
       sportId: args.sportId,
       fullName,
       ...(args.yearsActive ? { selfYears: args.yearsActive } : {}),
+      ...(pickedLeagueId ? { selfLeagueId: pickedLeagueId } : {}),
     });
     if (!args.newEra) {
       const sameName = await findTeamsByFullName(ctx, args.sportId, fullName);
@@ -1344,13 +1387,27 @@ export const findOrCreate = mutation({
          */
         const key = normalizeTeamName(fullName);
         if (sameName.every((t) => t.nameNormalized !== key)) {
+          // NEO-991 — a holder whose years DO overlap is allowed only by its
+          // league, and is named with it so the question can say so.
+          const byLeague = await leagueNamesOf(
+            ctx,
+            sameName.filter(
+              (t) =>
+                inDifferentLeagues(t.leagueId, pickedLeagueId) &&
+                erasOverlap(t.yearsActive, args.yearsActive),
+            ),
+          );
           throw new ConvexError({
             code: "TEAM_NAME_IS_ALIAS" as const,
-            holders: sameName.map((t) => ({
-              id: t._id,
-              name: teamFullName(t),
-              ...(t.yearsActive ? { yearsActive: t.yearsActive } : {}),
-            })),
+            holders: sameName.map((t) => {
+              const league = byLeague.get(t._id);
+              return {
+                id: t._id,
+                name: teamFullName(t),
+                ...(t.yearsActive ? { yearsActive: t.yearsActive } : {}),
+                ...(league ? { league } : {}),
+              };
+            }),
           });
         }
         /**
@@ -1365,12 +1422,22 @@ export const findOrCreate = mutation({
          * arming just stops happening and the operator sees a dead-end error.
          * The eras travel as data and the client composes its own copy.
          */
+        // NEO-991 — a row in another league is named with it: the years alone
+        // would not say why this is not the team being added.
+        const elsewhere = await leagueNamesOf(
+          ctx,
+          sameName.filter((t) => inDifferentLeagues(t.leagueId, pickedLeagueId)),
+        );
         throw new ConvexError({
           code: "TEAM_ERA_EXISTS" as const,
-          eras: sameName.map((t) => ({
-            id: t._id,
-            years: eraLabel(t.yearsActive),
-          })),
+          eras: sameName.map((t) => {
+            const league = elsewhere.get(t._id);
+            return {
+              id: t._id,
+              years: eraLabel(t.yearsActive),
+              ...(league ? { league } : {}),
+            };
+          }),
         });
       }
     }
@@ -1387,11 +1454,6 @@ export const findOrCreate = mutation({
      * dialog's team under the sport's top flight with nothing on screen
      * saying so.
      */
-    const operatorLeague = await resolveOperatorLeagueId(ctx, {
-      sportId: args.sportId,
-      leagueId: args.leagueId,
-      leagueName: args.leagueName,
-    });
     // NEO-645: the New Team form shows the lookup's league as the answer while
     // nothing else was picked, so that is what is written, link-only (NEO-331):
     // a league we hold no row for leaves the team blank rather than minting one.
@@ -1418,6 +1480,7 @@ export const findOrCreate = mutation({
         sportId: args.sportId,
         aliases,
         ...(args.yearsActive ? { selfYears: args.yearsActive } : {}),
+        ...(pickedLeagueId ? { selfLeagueId: pickedLeagueId } : {}),
       });
     }
 
@@ -1799,6 +1862,29 @@ export const saveTeamFields = mutation({
       args.yearsActive !== undefined &&
       (nextYears?.from !== existing.yearsActive?.from ||
         nextYears?.to !== existing.yearsActive?.to);
+    // NEO-991 — a league sent must exist and be this sport's before it decides
+    // which teams this row may share a name with.
+    if (args.leagueId) {
+      await resolveOperatorLeagueId(ctx, {
+        sportId: existing.sportId,
+        leagueId: args.leagueId,
+      });
+    }
+    // NEO-991 — the league this save leaves the row in: two teams of one name
+    // may share it only while their leagues differ.
+    const nextLeagueId =
+      args.leagueId !== undefined
+        ? (args.leagueId ?? undefined)
+        : existing.leagueId;
+    const leagueChanged = nextLeagueId !== existing.leagueId;
+    // Moving out of a league (clearing included) changes which teams this row's
+    // name and aliases may be shared with, so both alias checks below run again.
+    // A FIRST league only loosens that, so it re-runs neither.
+    const leagueMoved = leagueChanged && existing.leagueId !== undefined;
+    const identitySent =
+      args.name !== undefined ||
+      args.location !== undefined ||
+      args.yearsActive !== undefined;
 
     /**
      * NEO-254 — a YEARS edit is an identity edit.
@@ -1808,12 +1894,11 @@ export const saveTeamFields = mutation({
      * years moved. Before this, the two Winnipeg Jets could be separated by
      * narrowing one era and then silently re-merged by widening it again, with
      * no refusal anywhere.
+     *
+     * NEO-991 — so is a LEAGUE edit: moving into a same-name team's league, or
+     * clearing the league, is the same collision. It checks the name only.
      */
-    if (
-      args.name !== undefined ||
-      args.location !== undefined ||
-      args.yearsActive !== undefined
-    ) {
+    if (identitySent || leagueChanged) {
       if (args.name !== undefined && !args.name.trim()) {
         throw new Error("Team name cannot be empty");
       }
@@ -1836,7 +1921,7 @@ export const saveTeamFields = mutation({
         name: nextName,
         location: nextLocation,
       });
-      if (mergedFullName.length > MAX_TEAM_NAME_LENGTH) {
+      if (identitySent && mergedFullName.length > MAX_TEAM_NAME_LENGTH) {
         throw new ConvexError(
           `A team name is ${mergedFullName.length} characters; the limit is ${MAX_TEAM_NAME_LENGTH}.`,
         );
@@ -1877,9 +1962,9 @@ export const saveTeamFields = mutation({
       // back over its neighbour has to be refused for the same reason the
       // rename is.
       //
-      // `findCollidingTeams` takes an undated side as overlapping, so nothing
-      // that used to be refused is now allowed by accident: the loosening
-      // applies only where BOTH rows say when they played.
+      // `findCollidingTeams` takes an undated side as overlapping, and a team
+      // with no league as in any league, so the loosening applies only where
+      // BOTH rows say when they played, or both say a different league.
       //
       // NEO-602 — and only a row that is CALLED this name collides here.
       // `findCollidingTeams` reads the primary-name + alias union, so a team
@@ -1896,6 +1981,7 @@ export const saveTeamFields = mutation({
           teamFullName(fields),
           nextYears,
           args.id,
+          nextLeagueId,
         )
       ).find((row) => row.nameNormalized === fields.nameNormalized);
       if (clash) {
@@ -1905,25 +1991,33 @@ export const saveTeamFields = mutation({
       // (in a disjoint era, or `clash` above would have caught it) holds as an
       // alias. NEO-602: only a holder whose years OVERLAP this row's new ones
       // refuses. Checked when the KEY changes, or when the YEARS do (widening
-      // an era back over a holder is the same collision as renaming onto it).
-      // A re-save of a row's own name, or an accent-only fix, must not start
+      // an era back over a holder is the same collision as renaming onto it),
+      // or the team leaves its LEAGUE (NEO-991: moving into the holder's). A
+      // re-save of a row's own name, or an accent-only fix, must not start
       // refusing because of a pair written before this rule existed — that
       // would be the lock-out S1 prevents.
-      if (fields.nameNormalized !== existing.nameNormalized || yearsChanged) {
+      if (
+        fields.nameNormalized !== existing.nameNormalized ||
+        yearsChanged ||
+        leagueMoved
+      ) {
         await assertNameNotAnotherTeamsAlias(ctx, {
           sportId: existing.sportId,
           fullName: teamFullName(fields),
           selfId: args.id,
           ...(nextYears ? { selfYears: nextYears } : {}),
+          ...(nextLeagueId ? { selfLeagueId: nextLeagueId } : {}),
         });
       }
 
-      patch.name = fields.name;
-      patch.nameNormalized = fields.nameNormalized;
-      // `undefined` here is the CLEAR: `args.location === null` means the
-      // operator emptied the field, and a team whose name carries no place
-      // ("Athletics", "Liverpool") is a normal team, not a broken one.
-      patch.location = fields.location;
+      if (identitySent) {
+        patch.name = fields.name;
+        patch.nameNormalized = fields.nameNormalized;
+        // `undefined` here is the CLEAR: `args.location === null` means the
+        // operator emptied the field, and a team whose name carries no place
+        // ("Athletics", "Liverpool") is a normal team, not a broken one.
+        patch.location = fields.location;
+      }
     }
     if (args.leagueId !== undefined) {
       patch.leagueId = args.leagueId ?? undefined;
@@ -2010,7 +2104,7 @@ export const saveTeamFields = mutation({
      * the full name the aliases will sit beside once this patch lands.
      * (`players.savePlayerFields` makes the same move for the same reason.)
      */
-    if (args.aliases !== undefined || yearsChanged) {
+    if (args.aliases !== undefined || yearsChanged || leagueMoved) {
       const aliases =
         args.aliases !== undefined
           ? normalizeTeamAliasList(
@@ -2019,18 +2113,19 @@ export const saveTeamFields = mutation({
             )
           : (existing.aliases ?? []);
       /*
-       * NEO-602 (D2) — check only what this save ADDS, unless the years moved.
+       * NEO-602 (D2) — check only what this save ADDS, unless the years moved
+       * or the team left a league.
        * A list saved with an old overlapping alias in it (written before the
        * rule was era-aware, or by the loader) must not turn every unrelated
        * edit into a refusal about a pair the operator did not touch. A years
        * edit re-checks the whole list: the era is half of what decides
        * whether an alias clashes, and narrowing it is the remedy, widening
-       * it can create the clash.
+       * it can create the clash. Leaving a league (NEO-991) is the same.
        */
       const alreadyThere = new Set(
         (existing.aliases ?? []).map((alias) => normalizeTeamName(alias)),
       );
-      const toCheck = yearsChanged
+      const toCheck = yearsChanged || leagueMoved
         ? aliases
         : aliases.filter((alias) => !alreadyThere.has(normalizeTeamName(alias)));
       // S1: an alias that is another team's own name while the two teams'
@@ -2043,6 +2138,7 @@ export const saveTeamFields = mutation({
           aliases: toCheck,
           selfId: args.id,
           ...(nextYears ? { selfYears: nextYears } : {}),
+          ...(nextLeagueId ? { selfLeagueId: nextLeagueId } : {}),
         });
       }
       if (args.aliases !== undefined) {
@@ -2744,6 +2840,8 @@ export const pickerCandidates = query({
     v.object({
       team: teamDocValidator,
       tier: v.union(v.literal(1), v.literal(2), v.literal(3), v.literal(4)),
+      // NEO-991 — the league's label, for two choices that would read the same.
+      leagueName: v.optional(v.string()),
     }),
   ),
   handler: async (ctx, args) => {
@@ -2773,6 +2871,15 @@ export const pickerCandidates = query({
       : [];
     const levelById = new Map<string, string>();
     for (const league of sportLeagues) levelById.set(league._id, league.level);
+    // NEO-991 — league labels off the rows already read.
+    const nameById = new Map<string, string>(
+      sportLeagues.map((league) => [league._id, leagueLabel(league)]),
+    );
+    const withLeagueNames = <T extends { team: Doc<"teams"> }>(rows: T[]) =>
+      rows.map((row) => {
+        const leagueName = row.team.leagueId ? nameById.get(row.team.leagueId) : undefined;
+        return leagueName ? { ...row, leagueName } : row;
+      });
 
     const { leagueIds, year } = await pickerContext(
       ctx,
@@ -2827,9 +2934,8 @@ export const pickerCandidates = query({
             .take(PICKER_BROWSE_TAKE)
         : await ctx.db.query("teams").take(PICKER_BROWSE_TAKE);
       inSport.forEach(add);
-      return rankTeamsForContext([...pool.values()], rankContext, "").slice(
-        0,
-        limit,
+      return withLeagueNames(
+        rankTeamsForContext([...pool.values()], rankContext, "").slice(0, limit),
       );
     }
 
@@ -2900,12 +3006,9 @@ export const pickerCandidates = query({
         pickerRowMatchesQuery(team, typed, [reading, ...alternates]),
     );
 
-    return rankTeamsForContext(
-      matched,
-      rankContext,
-      typed,
-      aliasHitIds,
-    ).slice(0, limit);
+    return withLeagueNames(
+      rankTeamsForContext(matched, rankContext, typed, aliasHitIds).slice(0, limit),
+    );
   },
 });
 

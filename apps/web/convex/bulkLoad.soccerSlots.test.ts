@@ -20,6 +20,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { soccerStintsFitCareer, type CandidateDrop, type ReadStintTeamFacts } from "./bulkLoad";
 import { normalizeTeamName } from "./teams";
+import { normalizeLeagueName } from "./leagues";
 import { normalizePlayerName } from "./players";
 import type { PlayerSourceSlot } from "./lib/sourceSlots";
 
@@ -86,7 +87,7 @@ async function world() {
     t.run(async (ctx) =>
       ctx.db.insert("leagues", {
         name,
-        nameNormalized: name.toLowerCase(),
+        nameNormalized: normalizeLeagueName(name),
         sportId,
         level,
         lastUpdated: 1_700_000_000_000,
@@ -100,7 +101,7 @@ async function world() {
   const women = await seedTeam(t, sportId, { location: "Hollow", name: "Ravens Women", leagueId: womenLeague, espnId: "9400011" });
   const unlinked = await seedTeam(t, sportId, { location: "Brightwater", name: "Otters", leagueId: menLeague });
   const lower = await seedTeam(t, sportId, { location: "Sunridge", name: "Comets", leagueId: lowerLeague });
-  return { t, sportId, menLeague, men, men2, women, unlinked, lower };
+  return { t, sportId, menLeague, womenLeague, men, men2, women, unlinked, lower };
 }
 
 /** A player, with side-table slots attached the way the owner module stores them. */
@@ -174,6 +175,9 @@ type TeamIn = {
   name: string;
   yearsActive?: { from: number; to?: number };
   sourceId?: { slot: "espnSoccerTeamId"; value: string };
+  aliases?: string[];
+  league?: string;
+  decision?: { create: true };
 };
 const teamArgs = (rows: TeamIn[]) => ({ confirm: CONFIRM, sport: SPORT, teams: rows });
 const teams = (t: T, rows: TeamIn[]) => t.mutation(internal.bulkLoad.upsertTeams, teamArgs(rows));
@@ -493,5 +497,239 @@ describe("a man and a woman of one name", () => {
     const { t } = await world();
     const preview = await previewPlayers(t, [rowOf("men"), rowOf("men", { key: "men2", sourceId: menId("9500002") })]);
     expect(preview.results[1]).toMatchObject({ status: "ambiguous", reason: "created-this-run", twinOfKey: "men" });
+  });
+});
+
+/**
+ * NEO-991 — a women's club that shares a men's club's name and short name, in
+ * its own league. The load sends `{ create: true }` on every women's row.
+ */
+describe("a women's club beside a men's club of the same name", () => {
+  const women: TeamIn = {
+    key: "w",
+    location: "Port",
+    name: "Ellery",
+    aliases: ["Ellery"],
+    league: "Invented Women's Super Division",
+    sourceId: clubId("9400021"),
+  };
+
+  async function withMen(leagueOfMen: "men" | "none" = "men") {
+    const w = await world();
+    const menClub = await seedTeam(w.t, w.sportId, {
+      location: "Port",
+      name: "Ellery",
+      ...(leagueOfMen === "men" ? { leagueId: w.menLeague } : {}),
+      espnId: "9400003",
+    });
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(menClub, { aliases: ["Ellery"] });
+      await ctx.db.insert("teamAliases", {
+        teamId: menClub,
+        sportId: w.sportId,
+        aliasNormalized: normalizeTeamName("Ellery"),
+      });
+    });
+    return { ...w, menClub };
+  }
+  const everything = (t: T) =>
+    t.run(async (ctx) => ({
+      teams: await ctx.db.query("teams").collect(),
+      aliases: await ctx.db.query("teamAliases").collect(),
+    }));
+
+  test("the women's row is created beside the men's with the shared short name", async () => {
+    const { t, menClub } = await withMen();
+
+    const out = await teams(t, [{ ...women, decision: { create: true } }]);
+
+    const [result] = out.results;
+    expect(result.status).toBe("created");
+    expect(result.aliasesSkipped).toBeUndefined();
+    expect(result.id).not.toBe(menClub);
+    expect((await team(t, result.id!))?.aliases).toEqual(["Ellery"]);
+    const aliasHolders = (await everything(t)).aliases.map((a) => a.teamId).sort();
+    expect(aliasHolders).toEqual([menClub, result.id].sort());
+  });
+
+  test("a rerun without a decision adopts the women's row by its id and writes nothing", async () => {
+    const { t } = await withMen();
+    const first = await teams(t, [{ ...women, decision: { create: true } }]);
+    const before = await everything(t);
+
+    const again = await teams(t, [women]);
+
+    expect(again.results[0]).toMatchObject({
+      status: "adopted",
+      id: first.results[0].id,
+      matchedBy: "espnSoccerTeamId",
+    });
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("a rerun that still says create writes nothing", async () => {
+    const { t } = await withMen();
+    await teams(t, [{ ...women, decision: { create: true } }]);
+    const before = await everything(t);
+
+    const again = await teams(t, [{ ...women, decision: { create: true } }]);
+
+    expect(again.results[0]).toMatchObject({ status: "ambiguous", id: null });
+    expect(await everything(t)).toEqual(before);
+  });
+
+  test("a create whose own name the men's club holds as a short name is not held back", async () => {
+    const { t, menClub } = await withMen();
+    const out = await teams(t, [
+      { ...women, location: undefined, name: "Ellery", aliases: undefined, decision: { create: true } },
+    ]);
+
+    expect(out.results[0].status).toBe("created");
+    expect(out.results[0].id).not.toBe(menClub);
+  });
+
+  test("a men's club with no league still owns the short name", async () => {
+    const { t } = await withMen("none");
+
+    const out = await teams(t, [{ ...women, decision: { create: true } }]);
+
+    expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Ellery" }]);
+    expect((await team(t, out.results[0].id!))?.aliases).toBeUndefined();
+  });
+
+  /** The women's row, answered "it is this team on file", which goes by another name. */
+  const adoptOnto = (onFile: Id<"teams">): TeamIn => ({
+    ...women,
+    aliases: ["Northgate Ellery Ladies"],
+    decision: { adopt: onFile },
+  });
+
+  test("an adopt takes the incoming name as an alias past the other league's holder", async () => {
+    const { t, sportId, womenLeague, menClub } = await withMen();
+    const onFile = await seedTeam(t, sportId, {
+      location: "Northgate",
+      name: "Ellery Ladies",
+      leagueId: womenLeague,
+    });
+
+    const out = await teams(t, [adoptOnto(onFile)]);
+
+    expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+    expect(out.results[0].aliasesSkipped).toBeUndefined();
+    expect((await team(t, onFile))?.aliases).toEqual(["Port Ellery"]);
+    expect((await team(t, menClub))?.aliases).toEqual(["Ellery"]);
+  });
+
+  test("an adopt onto a row with no league is judged by the league it gains: the short name lands", async () => {
+    const { t, sportId, womenLeague, menClub } = await withMen();
+    const onFile = await seedTeam(t, sportId, { location: "Northgate", name: "Ellery Ladies" });
+
+    const out = await teams(t, [
+      { ...adoptOnto(onFile), aliases: ["Northgate Ellery Ladies", "Ellery"] },
+    ]);
+
+    expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+    expect(out.results[0].aliasesSkipped).toBeUndefined();
+    const adopted = await team(t, onFile);
+    expect(adopted?.leagueId).toBe(womenLeague);
+    expect(adopted?.aliases).toEqual(["Port Ellery", "Ellery"]);
+    expect((await team(t, menClub))?.aliases).toEqual(["Ellery"]);
+  });
+
+  test("an adopt leaves the incoming name to a holder with no league", async () => {
+    const { t, sportId, womenLeague, menClub } = await withMen("none");
+    const onFile = await seedTeam(t, sportId, {
+      location: "Northgate",
+      name: "Ellery Ladies",
+      leagueId: womenLeague,
+    });
+
+    const out = await teams(t, [adoptOnto(onFile)]);
+
+    expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+    expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Port Ellery", id: menClub }]);
+    expect((await team(t, onFile))?.aliases).toBeUndefined();
+  });
+
+  /**
+   * The row on file is in the MEN's league and keeps it; the incoming row names
+   * the women's. The men's club owns the short name inside that one league.
+   */
+  describe("an adopt onto a row that keeps another league", () => {
+    const onFileInMen = async (parts: { espnId?: string } = {}) => {
+      const w = await withMen();
+      const onFile = await seedTeam(w.t, w.sportId, {
+        location: "Northgate",
+        name: "Ellery Ladies",
+        leagueId: w.menLeague,
+        ...parts,
+      });
+      return { ...w, onFile };
+    };
+    const incoming: TeamIn = { ...women, location: "Northgate", name: "Ellery Ladies" };
+
+    test.each([
+      ["id", { espnId: "9400021" }],
+      ["name", {}],
+    ] as const)("found by its %s, leaves the short name to that league's club", async (_by, parts) => {
+      const { t, onFile, menClub } = await onFileInMen(parts);
+      const before = await everything(t);
+
+      const out = await teams(t, [incoming]);
+
+      expect(out.results[0]).toMatchObject({
+        status: "ambiguous",
+        id: null,
+        aliasOwnedBy: [{ alias: "Ellery", id: menClub }],
+      });
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+      expect(await everything(t)).toEqual(before);
+    });
+
+    test("chosen by a decision, skips the short name", async () => {
+      const { t, onFile, menClub } = await onFileInMen();
+
+      const out = await teams(t, [{ ...incoming, decision: { adopt: onFile } }]);
+
+      expect(out.results[0]).toMatchObject({ status: "adopted", id: onFile });
+      expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Ellery", id: menClub }]);
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+    });
+
+    test("chosen by a decision, leaves the incoming name to that league's club", async () => {
+      const { t, onFile, menClub } = await onFileInMen();
+
+      const out = await teams(t, [adoptOnto(onFile)]);
+
+      expect(out.results[0].aliasesSkipped).toMatchObject([{ alias: "Port Ellery", id: menClub }]);
+      expect((await team(t, onFile))?.aliases).toBeUndefined();
+    });
+  });
+
+  test("a row without a source id keeps the old alias refusal", async () => {
+    const { t, sportId, womenLeague, menClub } = await withMen();
+    const onFile = await seedTeam(t, sportId, { location: "Northgate", name: "Ellery Ladies", leagueId: womenLeague });
+    const row: TeamIn = {
+      key: "w",
+      location: "Northgate",
+      name: "Ellery Ladies",
+      aliases: ["Ellery"],
+      league: women.league,
+    };
+    const before = await everything(t);
+
+    const out = await teams(t, [row]);
+
+    expect(out.results[0]).toMatchObject({
+      status: "ambiguous",
+      id: null,
+      aliasOwnedBy: [{ alias: "Ellery", id: menClub }],
+    });
+    expect(await everything(t)).toEqual(before);
+
+    // Control: the same row with a source id adopts and takes the short name.
+    const linked = await teams(t, [{ ...row, sourceId: clubId("9400022") }]);
+    expect(linked.results[0]).toMatchObject({ status: "adopted", id: onFile });
+    expect((await team(t, onFile))?.aliases).toEqual(["Ellery"]);
   });
 });

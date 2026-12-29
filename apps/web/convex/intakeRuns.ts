@@ -12,10 +12,17 @@
  * one `syncIntakeMatches` for the job's run (one index read and nothing else
  * when the job has no run, which is every non-intake job).
  *
- * NEO-382 adds what the intake screen writes: the save (one reviewed pair
- * becomes copies in the run's home, once), the answer to "second copy or
- * re-scan?", setting a pair aside, and the card search for "Wrong card? Find
- * it". Nothing here saves on its own: every save is a collector's click.
+ * NEO-382 adds what the intake screen writes: the save (reviewed scans become
+ * copies in the run's home, once), setting a pair aside, and the card search
+ * for "Wrong card? Find it". Nothing here saves on its own: every save is a
+ * collector's click.
+ *
+ * NEO-1073: open scans of one card are one tile whose count goes up with each
+ * (`intakeTiles`, derived when listed, nothing stored). A save takes a tile's
+ * scans at once; one of a card the run already saved raises that line
+ * (`intakeRaiseTarget`). "Different Cards" (`splitIntakeTile`) keeps the scans
+ * apart. A numbered card or a raw 1 of 1 scanned twice is still asked about
+ * (`intakeAsksRepeat`): "Second copy" or set it aside.
  *
  * NEO-370: a run that saves into a listed box syncs to the collector's
  * listing platforms once the collector pressed "Done adding photos" (the
@@ -59,9 +66,8 @@
  * (`queueRunIntakeChecks`), a chunk a transaction. A changed photo withdraws
  * what its check read and it is checked again.
  *
- * A check writes one row and flags the repeats of the two cards it touched
- * itself (`intakeIdentify.reflagRepeats`); so does the collector's card pick.
- * Neither queues a sync, so neither writes the run.
+ * A check writes one row and queues no sync, so it doesn't write the run.
+ * Neither does the collector's card pick.
  *
  * A wide run is read in two parts, so a finished check re-reads little and the
  * reads stay inside a query's limits: `listIntakeMatchRows` (the rows) and
@@ -72,7 +78,7 @@
 
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireSignedIn, getCurrentUserId } from "./auth";
@@ -87,6 +93,8 @@ import {
   MAX_COPY_QUANTITY,
   MAX_INTAKE_PHOTO_ATTEMPTS,
   cleanDetails,
+  detailsOf,
+  foldsInto,
   refuse,
 } from "./collection";
 import {
@@ -110,9 +118,12 @@ import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
 import {
   intakeBulkGroup,
-  intakeSavedPairOwns,
+  intakeLeastSure,
   intakeNamesFor,
   intakeShownCheckState,
+  intakeAsksRepeat,
+  intakeSavedPairOwns,
+  intakeTiles,
   matchIntakePair,
   normalizeIntakeCardNumber,
   type IntakeCandidate,
@@ -125,10 +136,7 @@ import {
   invalidateIntakeChecks,
   lookWiderIntakeCheck,
   queueIntakeChecks,
-  reflagCardRepeats,
-  reflagRepeats,
   retryIntakeCheck,
-  writeRepeatFlags,
 } from "./intakeIdentify";
 import { isWideCheck, pairCheckOf, versionLabel } from "./intakeIdentifyReads";
 import { CatalogReader, setLabel } from "./lib/catalogView";
@@ -139,6 +147,8 @@ import { variantShownParts } from "../lib/collection/variant-words";
 
 /** Pairs matched per sync before it re-queues itself for the rest. */
 export const INTAKE_MATCH_CHUNK = 200;
+/** NEO-1073 — scans one tile's save, split, pick or set-aside takes at most: a line's own cap. */
+export const INTAKE_TILE_MAX = MAX_COPY_QUANTITY;
 /** Recent runs listed at most. */
 const MAX_RECENT_RUNS = 20;
 /** Characters kept of a free-text default. */
@@ -201,8 +211,9 @@ export const INTAKE_PHOTO_ATTACH_TIMEOUT_MS = 60 * 60 * 1000;
  * finished processing every photo, and every pair of the run is saved or set
  * aside (at least one saved), so every column but Saved is clear. NEO-427: and
  * no saved pair's photos are still on their way (a row saved before that
- * shipped has no `photos` and holds nothing). Called after each set-aside, when
- * a save's photos report (`recordIntakePhotos`), and when the job finishes.
+ * shipped has no `photos` and holds nothing). Called after each set-aside, after
+ * a save that raises a line (NEO-1073: it queues no photos), when a save's
+ * photos report (`recordIntakePhotos`), and when the job finishes.
  * Cheap until then: the home is read first (a binder or an in-person box stops
  * there), then the job, then the run's match rows (bounded). The kick itself
  * is a no-op when the collector lists nowhere or nothing is queued.
@@ -757,7 +768,8 @@ export const setIntakeRunVariant = mutation({
       ...moved,
       variantPinned: args.pinned ? true : undefined,
       lastActivityAt: Date.now(),
-      // NEO-939: a narrowed run goes on asking about saved cards (`intakeSavedPairOwns`).
+      // NEO-939: a narrowed run's rows may still carry the wide check's notes, which
+      // the sync and a bring-back clear by this.
       ...(run.scope !== undefined ? { wasWide: true } : {}),
     });
     // NEO-939: whether a wide pick is on either side, so checks must be redone.
@@ -854,6 +866,31 @@ export const setIntakeRunHome = mutation({
 // Public: matches
 // ---------------------------------------------------------------------------
 
+/** NEO-1073 — a tile's scans and what saving it would do. */
+const tileValidator = v.object({
+  /** Every scan in it, the lead (the earliest made) first. What a save of it sends. */
+  pairIds: v.array(v.id("placeholderPairs")),
+  /** Copies a save adds unless the collector changes the count: one a scan. */
+  copies: v.number(),
+  /** Saving would put two scans on one line: offer "Different Cards". */
+  canSplit: v.boolean(),
+  /** Saving would raise a line the run already saved. */
+  raises: v.boolean(),
+  /**
+   * The one repeat still asked about (`intakeAsksRepeat`): "Second copy" or set
+   * it aside. The save is refused until then.
+   */
+  asksRepeat: v.optional(v.boolean()),
+  /** The least sure scan, whose band and reason the tile shows. */
+  bandPairId: v.id("placeholderPairs"),
+  /**
+   * The price of the saved line a save would raise with no price typed, when it
+   * has one: what the tile prefills and a typed price is compared with. Given
+   * even while a scan's own price would take a new line instead.
+   */
+  linePriceCents: v.optional(v.number()),
+});
+
 const cardSummaryValidator = v.object({
   _id: v.id("cardChecklist"),
   cardNumber: v.string(),
@@ -872,8 +909,7 @@ const matchStateFields = {
   band: intakeBandValidator,
   reason: intakeReasonValidator,
   byUser: v.optional(v.boolean()),
-  repeatOfPairId: v.optional(v.id("placeholderPairs")),
-  /** NEO-382 — the collector called this repeat a second copy. */
+  /** NEO-1073 — "Different Cards" was pressed on the tile this scan was in. */
   repeatIsSecondCopy: v.optional(v.boolean()),
   /** NEO-382 — set aside ("Reject card"); not saved, not counted. */
   setAside: v.optional(v.boolean()),
@@ -922,8 +958,18 @@ const matchStateFields = {
   decidedBy: v.optional(intakeDecidedByValidator),
   /** NEO-939 — Check this pairs with one set and version list share it. */
   groupKey: v.optional(v.string()),
-  /** NEO-939 — which bulk save takes this pair (`intakeBulkGroup`). */
+  /**
+   * NEO-939 — which bulk save takes this pair (`intakeBulkGroup`). NEO-1073:
+   * on a tile's lead row, set only when every scan of the tile has the same
+   * one; never set on its other scans.
+   */
   bulkGroup: v.optional(v.union(v.literal("matched"), v.literal("likelyBase"))),
+  /**
+   * NEO-1073 — on the lead row of each tile (`intakeTiles`), a tile of one scan
+   * included. An open row with a card and no `tile` is in another row's
+   * `tile.pairIds` and is not shown on its own.
+   */
+  tile: v.optional(tileValidator),
   /**
    * NEO-939 — whether to offer Try again (`retryIntakeMatchCheck`): a wide
    * run's pair whose check failed, was capped or couldn't finish its lookup,
@@ -1025,8 +1071,213 @@ async function runMatchRows(ctx: QueryCtx, runId: Id<"intakeRuns">): Promise<Doc
   return rows.sort((a, b) => a.frontIndex - b.frontIndex);
 }
 
-/** `matchStateFields` for each row of one run. */
-function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
+/**
+ * NEO-1073 — the collector's own price for a tile: its first scan's that has
+ * one, in the order the rows were made. `rows` are in that order.
+ */
+function tileOwnPrice(rows: ReadonlyArray<Pick<Doc<"intakeMatches">, "minPriceCents">>): number | undefined {
+  return rows.find((row) => row.minPriceCents !== undefined)?.minPriceCents;
+}
+
+/** What one line of an intake save is made of, before it is checked (`cleanDetails`). */
+function intakeCopyDetails(
+  run: Doc<"intakeRuns">,
+  home: Pick<Doc<"collectionContainers">, "kind"> | null,
+  line: {
+    homeId: Id<"collectionContainers">;
+    quantity: number;
+    rowPriceCents?: number;
+    overrides?: Partial<NonNullable<Doc<"intakeRuns">["defaults"]>>;
+    serialNumber?: string;
+  },
+) {
+  // A tile's own price is a box run's only: a binder holds no cards for sale,
+  // so a row price left on a binder run's tile (one moved, or written before
+  // the run moved) is never applied.
+  const inBox = line.homeId === run.homeId && home?.kind === "box";
+  const rowPrice = line.rowPriceCents !== undefined && inBox ? { minPriceCents: line.rowPriceCents } : {};
+  const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...line.overrides }) ?? {};
+  // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
+  if (!inBox) delete d.minPriceCents;
+  return {
+    quantity: line.quantity,
+    condition: d.condition,
+    grading: d.grading,
+    costCents: d.costCents,
+    acquiredOn: d.acquiredOn,
+    location: d.location,
+    notes: d.notes,
+    serialNumber: line.serialNumber,
+    ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
+    homeId: line.homeId,
+  };
+}
+
+/**
+ * NEO-1073 — the line a save of one tile would raise, or null for a new line.
+ * The one check behind a tile's `canSplit` and `linePriceCents`, the price it
+ * prefills, and the save itself.
+ *
+ * It is the newest line the run saved of this card that stands in the run's
+ * home (a split "Fits" save's line is its home one), and only if a copy saved
+ * now would fold into it (`foldsInto`), photos and pocket aside. With no price
+ * of the collector's own, a box run takes the line's. A tile "Different Cards"
+ * was pressed on raises nothing, and neither does a numbered card or a raw 1 of
+ * 1. A line that `adding` more copies would take past `MAX_COPY_QUANTITY` is
+ * left alone.
+ *
+ * `members` are the tile's scans in the order they were made; `cardRows` every
+ * row of the run naming their card.
+ */
+export async function intakeRaiseTarget(
+  ctx: Pick<QueryCtx, "db">,
+  run: Doc<"intakeRuns">,
+  tile: {
+    home: Doc<"collectionContainers"> | null;
+    defaultCondition: Awaited<ReturnType<typeof defaultConditionOf>>;
+    members: ReadonlyArray<Doc<"intakeMatches">>;
+    cardRows: ReadonlyArray<Doc<"intakeMatches">>;
+    /** The copies the save would add. */
+    adding: number;
+    serialNumber?: string;
+    overrides?: Partial<NonNullable<Doc<"intakeRuns">["defaults"]>>;
+  },
+): Promise<{ row: Doc<"intakeMatches">; copy: Doc<"collectionCopies">; minPriceCents: number | undefined } | null> {
+  const { home, members } = tile;
+  const cardId = members[0]?.cardId;
+  if (!cardId || !home || members.some((row) => row.repeatIsSecondCopy)) return null;
+  // One of a kind: no line it could go on, so none is read.
+  if (tile.serialNumber?.trim()) return null;
+  const saved = tile.cardRows
+    .filter((row) => row.savedAt !== undefined && row.savedCopyId !== undefined)
+    .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+  for (const row of saved) {
+    const copy = await ctx.db.get((row.savedRestCopyId ?? row.savedCopyId)!);
+    // Moved, gone or made another card's: not a line of this card in this home.
+    if (!copy || copy.ownerId !== run.userId || copy.homeId !== run.homeId || copy.cardId !== cardId) continue;
+    const rowPriceCents = tileOwnPrice(members);
+    let next;
+    try {
+      next = cleanDetails(
+        intakeCopyDetails(run, home, {
+          homeId: run.homeId,
+          quantity: 1,
+          rowPriceCents,
+          overrides: tile.overrides,
+          serialNumber: tile.serialNumber,
+        }),
+        tile.defaultCondition,
+      );
+    } catch (e) {
+      // Details no save would take: the save says why.
+      if (e instanceof ConvexError) return null;
+      throw e;
+    }
+    if (next.grading === undefined && (await ctx.db.get(cardId))?.printRun === 1) return null;
+    const ownPrice = tile.overrides?.minPriceCents ?? rowPriceCents;
+    const minPriceCents =
+      home.kind === "box" && ownPrice === undefined && copy.minPriceCents !== undefined
+        ? copy.minPriceCents
+        : next.minPriceCents;
+    const fits = foldsInto(
+      { ...detailsOf(copy), slot: undefined },
+      { ...next, minPriceCents, homeId: run.homeId, slot: undefined },
+    );
+    return fits && copy.quantity + tile.adding <= MAX_COPY_QUANTITY ? { row, copy, minPriceCents } : null;
+  }
+  return null;
+}
+
+/** A tile's scans as if none had a price of its own: what its line's price is asked with. */
+const unpriced = (members: ReadonlyArray<Doc<"intakeMatches">>) =>
+  members.map((member) => ({ ...member, minPriceCents: undefined }));
+
+/**
+ * NEO-1073 — `tile` and `bulkGroup` for each row that is in a tile, by pair id;
+ * a tile's other scans map to neither. Reads a card only when it could change
+ * the answer: two or more open scans of it, or a line of it to raise.
+ */
+async function intakeTileFields(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+  rows: ReadonlyArray<Doc<"intakeMatches">>,
+) {
+  const wide = run.variantId === undefined && run.scope !== undefined;
+  const open = new Map<Id<"cardChecklist">, number>();
+  const byCard = new Map<Id<"cardChecklist">, Doc<"intakeMatches">[]>();
+  for (const row of rows) {
+    if (!row.cardId) continue;
+    const group = byCard.get(row.cardId);
+    if (group) group.push(row);
+    else byCard.set(row.cardId, [row]);
+    if (row.savedAt === undefined && !row.setAside) open.set(row.cardId, (open.get(row.cardId) ?? 0) + 1);
+  }
+  /** Raw 1 of 1s scanned more than once: a tile a scan, and asked about. */
+  const ownLine = new Set<Id<"cardChecklist">>();
+  if (run.defaults?.grading === undefined) {
+    for (const cardId of open.keys()) {
+      const scans = byCard.get(cardId)!.filter((row) => !row.setAside).length;
+      if (scans > 1 && (await ctx.db.get(cardId))?.printRun === 1) ownLine.add(cardId);
+    }
+  }
+  const savedOwns = intakeSavedPairOwns(run);
+
+  const fields = new Map<
+    Id<"placeholderPairs">,
+    { tile?: Infer<typeof tileValidator>; bulkGroup?: "matched" | "likelyBase" }
+  >();
+  const tiles = intakeTiles(rows, { wide, ownLine: (cardId) => ownLine.has(cardId) });
+  if (tiles.length === 0) return fields;
+  const home = await ctx.db.get(run.homeId);
+  const defaultCondition = await defaultConditionOf(ctx, run.userId);
+  for (const members of tiles) {
+    const [lead, ...others] = members;
+    const target = {
+      home,
+      defaultCondition,
+      members,
+      cardRows: byCard.get(lead.cardId!) ?? [],
+      adding: members.length,
+      serialNumber: lead.serialNumber,
+    };
+    const raise = await intakeRaiseTarget(ctx, run, target);
+    // A typed price of its own can't hide the line's: clearing it goes back there.
+    const line =
+      tileOwnPrice(members) === undefined
+        ? raise
+        : await intakeRaiseTarget(ctx, run, { ...target, members: unpriced(members) });
+    const groups = members.map((row) =>
+      intakeBulkGroup({ ...row, checkState: intakeShownCheckState(row, wide) }, run.variantId !== undefined),
+    );
+    // A scan asked about is always a tile of its own (numbered, or a 1 of 1).
+    const asksRepeat =
+      members.length === 1 &&
+      intakeAsksRepeat(lead, target.cardRows, { oneOfOne: ownLine.has(lead.cardId!), savedOwns });
+    const bulkGroup =
+      !asksRepeat && groups.every((group) => group === groups[0]) ? (groups[0] ?? undefined) : undefined;
+    fields.set(lead.pairId, {
+      tile: {
+        pairIds: members.map((row) => row.pairId),
+        copies: members.length,
+        canSplit: members.length > 1 || raise !== null,
+        raises: raise !== null,
+        ...(asksRepeat ? { asksRepeat } : {}),
+        bandPairId: intakeLeastSure([lead, ...others]).pairId,
+        ...(line?.copy.minPriceCents !== undefined ? { linePriceCents: line.copy.minPriceCents } : {}),
+      },
+      bulkGroup,
+    });
+    for (const row of others) fields.set(row.pairId, {});
+  }
+  return fields;
+}
+
+/** `matchStateFields` for each row of one run. `tiles` is `intakeTileFields` of its rows. */
+function matchStateReader(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+  tiles: Awaited<ReturnType<typeof intakeTileFields>>,
+) {
   const wideRun = run.variantId === undefined && run.scope !== undefined;
   const reader = new CatalogReader(ctx);
   const wider = new Map<string, Awaited<ReturnType<typeof widerThan>>>();
@@ -1044,7 +1295,6 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
     if (!homeNames.has(id)) homeNames.set(id, (await ctx.db.get(id))?.name ?? null);
     return homeNames.get(id) ?? undefined;
   };
-  const oneChecklist = run.variantId !== undefined;
   return async (row: Doc<"intakeMatches">) => {
     const checkState = intakeShownCheckState(row, wideRun);
     return {
@@ -1057,7 +1307,6 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
       band: row.band,
       reason: row.reason,
       byUser: row.byUser,
-      repeatOfPairId: row.repeatOfPairId,
       repeatIsSecondCopy: row.repeatIsSecondCopy,
       setAside: row.setAside,
       savedCopyId: row.savedCopyId,
@@ -1082,7 +1331,8 @@ function matchStateReader(ctx: QueryCtx, run: Doc<"intakeRuns">) {
       versionReason: row.versionReason,
       decidedBy: row.decidedBy,
       groupKey: row.groupKey,
-      bulkGroup: intakeBulkGroup({ ...row, checkState }, oneChecklist) ?? undefined,
+      // A row in no tile (no card, saved, set aside or being checked) is in no bulk save.
+      ...tiles.get(row.pairId),
       // A single checklist's failed read only leaves the serial box empty.
       canRetry: wideRun && intakeRetryRefusal(run, row) === null,
       ...(await lookWiderOf(row)),
@@ -1167,7 +1417,7 @@ export const listIntakeMatches = query({
       return n;
     };
 
-    const stateOf = matchStateReader(ctx, run);
+    const stateOf = matchStateReader(ctx, run, await intakeTileFields(ctx, run, rows));
     const out = [];
     for (const row of rows) {
       out.push({
@@ -1186,7 +1436,9 @@ export const listIntakeMatches = query({
 /**
  * NEO-939 — the run's matches, in scan order, naming their cards by id only:
  * what a screen subscribes to on a wide run. `intakeMatchCards` describes the
- * ids. Empty when the run is not the caller's.
+ * ids. Empty when the run is not the caller's. NEO-1073: for `tile` it does
+ * open a card, and its saved lines, where they can change the answer
+ * (`intakeTileFields`).
  */
 export const listIntakeMatchRows = query({
   args: { runId: v.id("intakeRuns") },
@@ -1202,9 +1454,10 @@ export const listIntakeMatchRows = query({
     if (!userId) return [];
     const run = await ownedRun(ctx, args.runId, userId);
     if (!run) return [];
-    const stateOf = matchStateReader(ctx, run);
+    const rows = await runMatchRows(ctx, run._id);
+    const stateOf = matchStateReader(ctx, run, await intakeTileFields(ctx, run, rows));
     const out = [];
-    for (const row of await runMatchRows(ctx, run._id)) {
+    for (const row of rows) {
       out.push({
         ...(await stateOf(row)),
         candidateIds: row.candidates,
@@ -1259,56 +1512,104 @@ export const intakeMatchCards = query({
 });
 
 /**
+ * NEO-1073 — the scans one write of a tile acts on: `pairIds`, or `pairId`
+ * alone. Several must be distinct, hold `pairId` and all still name its card in
+ * this run, so a tile whose scans have changed is refused whole. `members` are
+ * in the order their rows were made; `cardRows` is every row of the run naming
+ * the card.
+ */
+async function requireTileRows(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+  pairId: Id<"placeholderPairs">,
+  pairIds: Id<"placeholderPairs">[] | undefined,
+) {
+  const lead = await requireRunRow(ctx, run, pairId);
+  const ids = pairIds ?? [pairId];
+  if (ids.length > INTAKE_TILE_MAX) {
+    refuse(COLLECTION_ERRORS.limit, `That's more than ${INTAKE_TILE_MAX} scans at once.`);
+  }
+  const wanted = new Set(ids);
+  if (wanted.size !== ids.length || !wanted.has(pairId)) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+  const cardId = lead.cardId;
+  const cardRows = cardId
+    ? await ctx.db
+        .query("intakeMatches")
+        .withIndex("by_run_and_card", (q) => q.eq("runId", run._id).eq("cardId", cardId))
+        .collect()
+    : [];
+  const members = wanted.size === 1 ? [lead] : cardRows.filter((row) => wanted.has(row.pairId));
+  if (members.length !== wanted.size) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+  return { lead, members, cardRows };
+}
+
+/** NEO-1073 — a save of a repeat not answered yet (`intakeAsksRepeat`). */
+const REPEAT_UNANSWERED = "This card is already in this run. Say whether it's a second copy first.";
+
+/** NEO-1073 — a tile's scans are no longer the ones the screen showed. */
+const TILE_CHANGED = "Those scans got shuffled! Take another look and try again.";
+
+/** NEO-939 — one usage event per band for the wide verdicts the collector acted on. */
+async function tileVersionActedEvents(
+  ctx: MutationCtx,
+  ownerId: string,
+  action: "kept" | "changed" | "set_aside",
+  rows: ReadonlyArray<Doc<"intakeMatches">>,
+): Promise<void> {
+  for (const band of ["matched", "likelyBase", "checkThis"] as const) {
+    const cards = rows.filter((row) => row.versionBand === band && !row.byUser).length;
+    await intakeVersionActedEvent(ctx, ownerId, { action, band, cards });
+  }
+}
+
+/**
  * The collector picks the card for a pair (a candidate, a variation, or one
  * found by search), or clears the pick with `cardId: null` so the matcher
- * answers again. A pick is never overwritten by a later sync.
+ * answers again. A pick is never overwritten by a later sync. NEO-1073:
+ * `pairIds` is every scan of the tile, all picked together.
  */
 export const pickIntakeCard = mutation({
   args: {
     runId: v.id("intakeRuns"),
     pairId: v.id("placeholderPairs"),
+    pairIds: v.optional(v.array(v.id("placeholderPairs"))),
     cardId: v.union(v.id("cardChecklist"), v.null()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
-    const row = await ctx.db
-      .query("intakeMatches")
-      .withIndex("by_pair", (q) => q.eq("pairId", args.pairId))
-      .first();
-    if (!row || row.runId !== run._id) throw new Error("Card not found in this run");
-    if (row.savedAt !== undefined) throw new Error("That card is already saved");
+    const { members } = await requireTileRows(ctx, run, args.pairId, args.pairIds);
+    if (members.some((row) => row.savedAt !== undefined)) throw new Error("That card is already saved");
 
     if (args.cardId === null) {
-      // Clearing the readKey makes the next sync match it afresh. NEO-481: a
-      // tile's price was for the card it named, so a clear drops it.
-      // NEO-939: a wide pair is checked again instead, inside its scope.
-      await ctx.db.patch(
-        row._id,
-        isWideCheck(run, row)
-          ? { byUser: undefined, ...WITHDRAWN_CHECK, ...noCardFields(row), minPriceCents: undefined }
-          : { byUser: undefined, readKey: editMarkOf(row.readKey), minPriceCents: undefined },
-      );
+      for (const row of members) {
+        // Clearing the readKey makes the next sync match it afresh. NEO-481: a
+        // tile's price was for the card it named, so a clear drops it.
+        // NEO-939: a wide pair is checked again instead, inside its scope.
+        await ctx.db.patch(
+          row._id,
+          isWideCheck(run, row)
+            ? { byUser: undefined, ...WITHDRAWN_CHECK, ...noCardFields(row), minPriceCents: undefined }
+            : { byUser: undefined, readKey: editMarkOf(row.readKey), minPriceCents: undefined },
+        );
+      }
       await queueSync(ctx, run);
     } else {
       const card = await ctx.db.get(args.cardId);
       if (!card) throw new Error("Card not found");
-      await applyCollectorPick(ctx, row, card);
-      // NEO-939: a pick during a wide check drops the check. One checklist's
-      // read carries on: it still fills the serial number.
-      if (row.checkState === "pending" && isWideCheck(run, row)) {
-        await ctx.db.patch(row._id, { checkState: undefined });
+      const variations = await variationIdsOf(ctx, card);
+      for (const row of members) {
+        await applyCollectorPick(ctx, row, card, variations);
+        // NEO-939: a pick during a wide check drops the check. One checklist's
+        // read carries on: it still fills the serial number.
+        if (row.checkState === "pending" && isWideCheck(run, row)) {
+          await ctx.db.patch(row._id, { checkState: undefined });
+        }
       }
       // NEO-939: the pick answers a wide pair's check: kept when it is the card
       // NB proposed, changed otherwise. Counted once, as the band goes with it.
-      if (row.versionBand !== undefined && !row.byUser) {
-        await intakeVersionActedEvent(ctx, run.userId, {
-          action: row.cardId === card._id ? "kept" : "changed",
-          band: row.versionBand,
-          cards: 1,
-        });
-      }
-      await reflagRepeats(ctx, row, card._id);
+      await tileVersionActedEvents(ctx, run.userId, "kept", members.filter((row) => row.cardId === card._id));
+      await tileVersionActedEvents(ctx, run.userId, "changed", members.filter((row) => row.cardId !== card._id));
     }
     await touchRun(ctx, run);
     return null;
@@ -1327,22 +1628,28 @@ const COLLECTOR_PICK = {
   groupKey: undefined,
 };
 
+async function variationIdsOf(ctx: QueryCtx, card: Doc<"cardChecklist">): Promise<Id<"cardChecklist">[]> {
+  const variations = await ctx.db
+    .query("cardChecklist")
+    .withIndex("by_variation_parent", (q) => q.eq("variationOfCardId", card._id))
+    .take(50);
+  return variations.map((c) => c._id);
+}
+
 /** Write the collector's pick of `card` on a row, with the card's variations. */
 async function applyCollectorPick(
   ctx: MutationCtx,
   row: Doc<"intakeMatches">,
   card: Doc<"cardChecklist">,
+  variations: Id<"cardChecklist">[],
 ): Promise<void> {
-  const variations = await ctx.db
-    .query("cardChecklist")
-    .withIndex("by_variation_parent", (q) => q.eq("variationOfCardId", card._id))
-    .take(50);
   await ctx.db.patch(row._id, {
     ...COLLECTOR_PICK,
     cardId: card._id,
-    variations: variations.map((c) => c._id),
-    // NEO-481: a price set for one card never carries over to another.
-    ...(row.cardId !== card._id ? { minPriceCents: undefined } : {}),
+    variations,
+    // NEO-481, NEO-1073: a price set for one card never carries over to
+    // another, and neither does "Different Cards".
+    ...(row.cardId !== card._id ? { repeatIsSecondCopy: undefined, minPriceCents: undefined } : {}),
   });
 }
 
@@ -1412,23 +1719,50 @@ async function requireRunRow(
 }
 
 /**
- * Save one reviewed pair: `quantity` new copies of its card go in the run's
+ * NEO-1073 — the line a saved row's copies are on, for a retry: its own, or
+ * (saved at 0, on no line of its own) that of the row saved in the same write.
+ */
+function intakeSavedLine(
+  row: Doc<"intakeMatches">,
+  cardRows: ReadonlyArray<Doc<"intakeMatches">>,
+): Id<"collectionCopies"> | undefined {
+  if (row.savedCopyId) return row.savedCopyId;
+  const lines = cardRows
+    .filter((other) => other.savedCopyId !== undefined)
+    .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+  const line = lines.find((other) => other.savedAt === row.savedAt) ?? lines[0];
+  return line ? (line.savedRestCopyId ?? line.savedCopyId) : undefined;
+}
+
+/**
+ * Save one reviewed tile: `quantity` new copies of its card go in the run's
  * home (NEO-974: or are split with another binder, below) with the run's
- * defaults, overridden by `details`, on a new line of their own (NEO-427: they
- * are the copies in these scans, so they never fold into an identical line). The pair's scans follow in the background and the save never
- * waits on them; a failed attach leaves the saved copies as they are.
+ * defaults, overridden by `details`.
  *
- * Idempotent per pair: a second save of the same pair (a double click, a
- * retried request) returns the first save and adds nothing. A repeat must be
- * answered first ("second copy" saves; "same card" sets it aside), so a
- * jammed feeder never counts one card twice.
+ * NEO-1073 — `pairIds` is every scan the tile showed (`pairId` alone when left
+ * out), saved in this one write or not at all: a scan saved, set aside,
+ * picked anew or split off ("Different Cards") since refuses the lot. `pairId` is the lead: its row holds the
+ * line, the whole count and the photos. The others are saved at 0 with no line
+ * of their own, and their scans go nowhere (one photo set, with a quantity).
+ *
+ * When the run already saved this card and the line still matches
+ * (`intakeRaiseTarget`), the copies go on that line instead: the row that made
+ * it counts them and moves to now, and every scan sent is saved at 0.
+ * Otherwise they take a new line of their own (NEO-427: they are the copies in
+ * these scans, so they never fold into an identical line). The lead's scans
+ * follow in the background and the save never waits on them; a failed attach
+ * leaves the saved copies as they are.
+ *
+ * Idempotent: a second save of saved scans (a double click, a retried request)
+ * returns the first save's line and adds nothing.
  *
  * NEO-844, NEO-975: into a box, a copy goes in with a price of its own (the one
- * passed, the tile's, or the run's Min price; zero is a price) or the common
- * price for its set. With neither it is refused with `COMMON_PRICE_NEEDED`
- * (`listingGate.ts`, through `addOne`), before anything is written. No save
- * writes the common price. This is the one save door: Enter, y, "Save", "Save
- * this card" and "Save N matched" all come here, one card per call.
+ * passed, the tile's first scan with one, the line's when it raises one, or the
+ * run's Min price; zero is a price) or the common price for its set. With
+ * neither it is refused with `COMMON_PRICE_NEEDED` (`listingGate.ts`, through
+ * `addOne`), before anything is written. No save writes the common price. This
+ * is the one save door: Enter, y, "Save", "Save this card" and "Save N
+ * matched" all come here, one tile per call.
  *
  * NEO-925 — `homeId` files the card in another of the caller's binders (a
  * "Fits" tap on a smart binder) instead of the run's home: never a box, the
@@ -1446,22 +1780,28 @@ async function requireRunRow(
  * price, else the common price). The binder's
  * copy settings don't change this. Both happen or neither: a refused box part
  * throws, so nothing is written. `savedCopyId` is the binder's line and the
- * `savedRest` fields the run home's; the pair's scans go on both.
+ * `savedRest` fields the run home's; the lead's scans go on both. A "Fits" save
+ * never raises a line.
  *
  * NEO-939 — the copy's scans are the pair's two sides as they stand now,
  * swapped or not, whatever the sync has got to.
  *
+ * NEO-1073 — a repeat still to be answered (`intakeAsksRepeat`: a serial number
+ * an earlier scan of the card has too, sent or on the row, or a raw 1 of 1) is
+ * refused.
+ *
  * NEO-939 — a serial number (blank = none) goes on the copy. It is one of a
- * kind, so with one, one copy is saved, whatever `quantity` was sent.
+ * kind, so with one, one copy is saved, whatever `quantity` was sent, and it is
+ * saved on its own: with several `pairIds` it is refused (NEO-1073).
  * Saving a wide run's "Check this" pair, or a Likely Base or Check this kept
  * into a single checklist, is the collector confirming NB's guess, so the row
- * is written as their pick. On a run that is or was wide the save then
- * flags the other pairs of its card as repeats.
+ * is written as their pick.
  */
 export const saveIntakeMatch = mutation({
   args: {
     runId: v.id("intakeRuns"),
     pairId: v.id("placeholderPairs"),
+    pairIds: v.optional(v.array(v.id("placeholderPairs"))),
     quantity: v.number(),
     details: v.optional(intakeDefaultsValidator),
     /** NEO-939 — this card's serial number; left out, the row's own. */
@@ -1471,18 +1811,39 @@ export const saveIntakeMatch = mutation({
   returns: v.object({ copyId: v.id("collectionCopies"), alreadySaved: v.boolean() }),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
-    let row = await requireRunRow(ctx, run, args.pairId);
-    if (row.savedCopyId) return { copyId: row.savedCopyId, alreadySaved: true };
-    if (row.setAside) throw new Error("That card was set aside. Bring it back to save it.");
+    const tile = await requireTileRows(ctx, run, args.pairId, args.pairIds);
+    const several = tile.members.length > 1;
+    const saved = tile.members.filter((m) => m.savedAt !== undefined);
+    if (saved.length === tile.members.length) {
+      const copyId = intakeSavedLine(tile.lead, tile.cardRows);
+      if (!copyId) throw new Error("That card is already saved");
+      return { copyId, alreadySaved: true };
+    }
+    if (saved.length > 0) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+    // NEO-1073: no tile holds two scans marked "Different Cards", so a save
+    // sending two is a screen from before the split. It would merge them.
+    if (tile.members.filter((m) => m.repeatIsSecondCopy).length > 1) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+    if (tile.members.some((m) => m.setAside)) {
+      if (several) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+      throw new Error("That card was set aside. Bring it back to save it.");
+    }
     // NEO-939: the sides were swapped and the row hasn't taken them. Only a swap
     // rewrites a pair's indexes (`swapPairSides`), so these are the same two
     // photos, and each goes on the side of the copy the pair now says.
-    const pair = await ctx.db.get(row.pairId);
-    const moved = !!pair && sidesMoved(row, pair);
-    if (moved) {
-      const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex };
-      await ctx.db.patch(row._id, sides);
-      row = { ...row, ...sides };
+    let row = tile.lead;
+    const members: Doc<"intakeMatches">[] = [];
+    let leadMoved = false;
+    for (let member of tile.members) {
+      const pair = await ctx.db.get(member.pairId);
+      if (!pair && several) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+      if (pair && sidesMoved(member, pair)) {
+        const sides = { frontIndex: pair.frontIndex, backIndex: pair.backIndex };
+        await ctx.db.patch(member._id, sides);
+        member = { ...member, ...sides };
+        if (member._id === row._id) leadMoved = true;
+      }
+      if (member._id === row._id) row = member;
+      members.push(member);
     }
     // Its border was measured off the photo that is now the back, or off a
     // front edited since.
@@ -1490,12 +1851,10 @@ export const saveIntakeMatch = mutation({
     if (check?.border) {
       const [front, back] = [await imagePlayers(ctx, run.jobId, row.frontIndex), await imagePlayers(ctx, run.jobId, row.backIndex)];
       const edited = editMark(front.editVersion, back.editVersion) !== editMarkOf(row.readKey);
-      if (moved || edited) await ctx.db.patch(check._id, { border: undefined });
+      if (leadMoved || edited) await ctx.db.patch(check._id, { border: undefined });
     }
     if (!row.cardId) throw new Error("Pick the card first");
-    if (row.repeatOfPairId && !row.repeatIsSecondCopy) {
-      throw new Error("This card is already in this run. Say whether it's a second copy first.");
-    }
+    const cardId = row.cardId;
     if (!Number.isInteger(args.quantity) || args.quantity < 1 || args.quantity > MAX_COPY_QUANTITY) {
       throw new Error(`Add between 1 and ${MAX_COPY_QUANTITY} copies`);
     }
@@ -1517,6 +1876,11 @@ export const saveIntakeMatch = mutation({
     // NEO-939: a card with a serial number is one copy (`collection.cleanDetails`
     // refuses more), whichever client counted.
     const serialNumber = args.serialNumber ?? row.serialNumber;
+    // NEO-1073: and one scan. A number read off another scan of the tile is that
+    // scan's own, so the save would lose it.
+    if (several && (serialNumber?.trim() || members.some((m) => m._id !== row._id && m.serialNumber?.trim()))) {
+      refuse(COLLECTION_ERRORS.invalid, "A numbered card is one of a kind, so save it on its own.");
+    }
     const quantity = serialNumber?.trim() ? 1 : args.quantity;
     // NEO-974: filed elsewhere, that binder takes one copy and the run's home the rest.
     const binderQuantity = elsewhere ? 1 : quantity;
@@ -1528,56 +1892,115 @@ export const saveIntakeMatch = mutation({
     const overrides = Object.fromEntries(
       Object.entries(args.details ?? {}).filter(([, value]) => value !== undefined),
     );
+    // NEO-1073: the screen holds such a card; a number typed just now is caught here.
+    const oneOfOne =
+      (overrides.grading ?? run.defaults?.grading) === undefined && (await ctx.db.get(cardId))?.printRun === 1;
+    const savedOwns = intakeSavedPairOwns(run);
+    const unanswered = members.some((m) =>
+      intakeAsksRepeat(m, tile.cardRows, {
+        oneOfOne,
+        savedOwns,
+        serialNumber: m._id === row._id ? serialNumber : m.serialNumber,
+      }),
+    );
+    if (unanswered) refuse(COLLECTION_ERRORS.invalid, REPEAT_UNANSWERED);
+
     const home = await ctx.db.get(run.homeId);
     const defaultCondition = await defaultConditionOf(ctx, run.userId);
     const gate = new ListingGate(ctx, run.userId);
-    const cardId = row.cardId;
-    const rowMinPriceCents = row.minPriceCents;
-    const detailsFor = (homeId: Id<"collectionContainers">, copies: number) => {
-      // A tile's own price is a box run's only: a binder holds no cards for sale,
-      // so a row price left on a binder run's tile (one moved, or written before
-      // the run moved) is never applied.
-      const inBox = homeId === run.homeId && home?.kind === "box";
-      const rowPrice = rowMinPriceCents !== undefined && inBox ? { minPriceCents: rowMinPriceCents } : {};
-      const d = cleanDefaults({ ...run.defaults, ...rowPrice, ...overrides }) ?? {};
-      // NEO-925, NEO-931: into a binder (the run's own or another), no price applies at all.
-      if (!inBox) delete d.minPriceCents;
-      return {
-        quantity: copies,
-        condition: d.condition,
-        grading: d.grading,
-        costCents: d.costCents,
-        acquiredOn: d.acquiredOn,
-        location: d.location,
-        notes: d.notes,
-        serialNumber,
-        ...(d.minPriceCents !== undefined ? { minPriceCents: d.minPriceCents } : {}),
-        homeId,
-      };
-    };
+    const rowPriceCents = tileOwnPrice(members);
+    const detailsFor = (homeId: Id<"collectionContainers">, copies: number) =>
+      intakeCopyDetails(run, home, { homeId, quantity: copies, rowPriceCents, overrides, serialNumber });
     // NEO-975: the copy's price (NEO-378's `minPriceCents`, the run's Min price
     // included) gets it into a box by itself. With none, `addOne` refuses a save
     // into a box with no common price for the card's variant, and the throw
     // undoes anything this save wrote before it (`listingGate.ts`).
-    const addLine = (homeId: Id<"collectionContainers">, copies: number) =>
-      addOne(ctx, run.userId, cardId, detailsFor(homeId, copies), defaultCondition, gate, {
-        keepsOwnLine: true,
-        ownPriceStands: true,
+    const addLine = (homeId: Id<"collectionContainers">, copies: number, minPriceCents?: number) =>
+      addOne(
+        ctx,
+        run.userId,
+        cardId,
+        { ...detailsFor(homeId, copies), ...(minPriceCents !== undefined ? { minPriceCents } : {}) },
+        defaultCondition,
+        gate,
+        { keepsOwnLine: true, ownPriceStands: true },
+      );
+
+    const now = Date.now();
+    // What saving settles on every scan of the tile.
+    const settled = (m: Doc<"intakeMatches">) => ({
+      // NEO-939: the verdict is settled in this write, before the photos make
+      // a reference of it. A saved pair's check is no longer wanted.
+      ...(!m.byUser &&
+      (m.versionBand === "checkThis" || (run.variantId !== undefined && m.versionBand !== undefined))
+        ? COLLECTOR_PICK
+        : {}),
+      ...(m.checkState === "pending" ? { checkState: undefined } : {}),
+      ...(m._id === row._id && args.serialNumber !== undefined
+        ? { serialNumber: cleanSerial(args.serialNumber) }
+        : {}),
+    });
+    const finish = async () => {
+      await tileVersionActedEvents(ctx, run.userId, "kept", members);
+      await touchRun(ctx, run);
+    };
+
+    const target = { home, defaultCondition, cardRows: tile.cardRows, serialNumber, overrides };
+    const raise = elsewhere ? null : await intakeRaiseTarget(ctx, run, { ...target, members, adding: quantity });
+    if (raise) {
+      const { change } = await addOne(
+        ctx,
+        run.userId,
+        cardId,
+        {
+          ...detailsFor(run.homeId, quantity),
+          ...(raise.minPriceCents !== undefined ? { minPriceCents: raise.minPriceCents } : {}),
+        },
+        defaultCondition,
+        gate,
+        { ownPriceStands: true, raises: raise.copy._id },
+      );
+      await applyCopyChanges(ctx, run.userId, [change]);
+      await cardAddedEvents(ctx, run.userId, [change], "intake");
+      await ctx.db.patch(raise.row._id, {
+        // NEO-974: a split save's line in the run's home is its "rest" one.
+        ...(raise.row.savedRestCopyId
+          ? { savedRestQuantity: (raise.row.savedRestQuantity ?? 0) + quantity }
+          : { savedQuantity: (raise.row.savedQuantity ?? 0) + quantity }),
+        savedAt: now,
       });
+      for (const m of members) {
+        await ctx.db.patch(m._id, { savedQuantity: 0, savedAt: now, ...settled(m) });
+      }
+      await finish();
+      // No photo job is pending, so nothing else would make the settle check.
+      await kickListingIfRunSettled(ctx, run);
+      return { copyId: raise.copy._id, alreadySaved: false };
+    }
+
+    // NEO-1073: copies going on a new line in a box with no price of the card's
+    // own take the line's price the tile showed: the rest of a Fits tap, and a
+    // typed count too big for that line.
+    const shown =
+      home?.kind === "box" && (overrides.minPriceCents ?? rowPriceCents) === undefined
+        ? await intakeRaiseTarget(ctx, run, { ...target, members: unpriced(members), adding: members.length })
+        : null;
+    const shownPrice = shown?.copy.minPriceCents;
+
     // NEO-974: a cert is one of a kind, and a split would hand it to two lines
     // that each pass on their own. The whole count is checked first, as one
     // line of it would be.
     if (restQuantity > 0) cleanDetails(detailsFor(targetId, quantity), defaultCondition);
-    const { result, change } = await addLine(targetId, binderQuantity);
-    const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity) : null;
+    const { result, change } = await addLine(targetId, binderQuantity, elsewhere ? undefined : shownPrice);
+    const rest = restQuantity > 0 ? await addLine(run.homeId, restQuantity, shownPrice) : null;
     const changes = rest ? [change, rest.change] : [change];
     await applyCopyChanges(ctx, run.userId, changes);
     await cardAddedEvents(ctx, run.userId, changes, "intake");
 
-    const now = Date.now();
-    const unsure =
-      !row.byUser &&
-      (row.versionBand === "checkThis" || (run.variantId !== undefined && row.versionBand !== undefined));
+    for (const m of members) {
+      if (m._id === row._id) continue;
+      await ctx.db.patch(m._id, { savedQuantity: 0, savedAt: now, ...settled(m) });
+    }
     await ctx.db.patch(row._id, {
       savedCopyId: result.copyId,
       savedQuantity: binderQuantity,
@@ -1592,20 +2015,9 @@ export const saveIntakeMatch = mutation({
         : {}),
       photos: "pending",
       photoAttempt: 1,
-      // NEO-939: the verdict is settled in this write, before the photos make
-      // a reference of it. A saved pair's check is no longer wanted.
-      ...(unsure ? COLLECTOR_PICK : {}),
-      ...(row.checkState === "pending" ? { checkState: undefined } : {}),
-      ...(args.serialNumber !== undefined ? { serialNumber: cleanSerial(args.serialNumber) } : {}),
+      ...settled(row),
     });
-    if (row.versionBand !== undefined && !row.byUser) {
-      await intakeVersionActedEvent(ctx, run.userId, { action: "kept", band: row.versionBand, cards: 1 });
-    }
-    // NEO-939: a saved pair owns its card, so a re-scan scanned before it is asked about now.
-    if (intakeSavedPairOwns(run)) {
-      await reflagCardRepeats(ctx, run._id, [row.cardId]);
-    }
-    await touchRun(ctx, run);
+    await finish();
     // The run can't settle on this save: its photos are pending. Their report
     // (`recordIntakePhotos`) makes the settle check.
     await queueIntakePhotoAttach(ctx, row._id, 1);
@@ -1616,8 +2028,9 @@ export const saveIntakeMatch = mutation({
 /**
  * NEO-481 — the collector's own price for one tile of a box run, in cents.
  * `null` (a blank field) goes back to the default, and so does a price equal
- * to the default the tile was prefilled with: the run's Min price, else the
- * collector's common price for the run's set. Writing that number down would
+ * to the default the tile was prefilled with: the price of the line a save
+ * would raise (NEO-1073), else the run's Min price, else the collector's common
+ * price for the run's set. Writing that number down would
  * freeze today's default onto this one card. Only ever this row's
  * `minPriceCents`, which the save puts on the copy; a common price is never
  * written here. A saved row is refused: its price lives on the copy now.
@@ -1650,16 +2063,48 @@ export const setIntakeMatchPrice = mutation({
   },
 });
 
+/** NEO-1073 — the price of the line a save of this row's tile would raise, with none typed. */
+async function intakeLinePrice(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+  row: Doc<"intakeMatches">,
+): Promise<number | undefined> {
+  const cardId = row.cardId;
+  if (!cardId) return undefined;
+  const cardRows = await ctx.db
+    .query("intakeMatches")
+    .withIndex("by_run_and_card", (q) => q.eq("runId", run._id).eq("cardId", cardId))
+    .collect();
+  const ownLine = run.defaults?.grading === undefined && (await ctx.db.get(cardId))?.printRun === 1;
+  const wide = run.variantId === undefined && run.scope !== undefined;
+  const members = intakeTiles(cardRows, { wide, ownLine: () => ownLine }).find((tile) =>
+    tile.some((member) => member._id === row._id),
+  );
+  if (!members) return undefined;
+  const raise = await intakeRaiseTarget(ctx, run, {
+    home: await ctx.db.get(run.homeId),
+    defaultCondition: await defaultConditionOf(ctx, run.userId),
+    members: unpriced(members),
+    cardRows,
+    adding: members.length,
+    serialNumber: row.serialNumber,
+  });
+  return raise?.copy.minPriceCents;
+}
+
 /**
- * The price a box run's tile shows before the collector types one: the run's
- * Min price, else their common price for the run's set (NEO-939: on a wide
- * run, for the tile's card's checklist). Read only.
+ * The price a box run's tile shows before the collector types one: the line's
+ * a save would raise (NEO-1073), else the run's Min price, else their common
+ * price for the run's set (NEO-939: on a wide run, for the tile's card's
+ * checklist). Read only.
  */
 async function intakePricePrefill(
   ctx: QueryCtx,
   run: Doc<"intakeRuns">,
   row: Doc<"intakeMatches">,
 ): Promise<number | undefined> {
+  const linePrice = await intakeLinePrice(ctx, run, row);
+  if (linePrice !== undefined) return linePrice;
   if (run.defaults?.minPriceCents !== undefined) return run.defaults.minPriceCents;
   const variantId =
     run.variantId ?? (run.scope && row.cardId ? (await ctx.db.get(row.cardId))?.selectorOptionId : undefined);
@@ -1672,78 +2117,88 @@ async function intakePricePrefill(
 }
 
 /**
- * Answer "this card is already in this run": a second copy (it can then be
- * saved), or the same card scanned twice (it is set aside).
+ * NEO-1073 — "Different Cards": the scans of one tile are not copies of one
+ * card after all. Each becomes a tile of its own and saves on its own line.
+ * The mark is on every scan, the lead included, so none of them raises a line;
+ * it goes when a scan's card changes or it is brought back from set aside.
+ * Pressing it again changes nothing.
  */
-export const answerIntakeRepeat = mutation({
+export const splitIntakeTile = mutation({
   args: {
     runId: v.id("intakeRuns"),
     pairId: v.id("placeholderPairs"),
-    secondCopy: v.boolean(),
+    pairIds: v.optional(v.array(v.id("placeholderPairs"))),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
-    const row = await requireRunRow(ctx, run, args.pairId);
-    if (row.savedAt !== undefined) throw new Error("That card is already saved");
-    if (!row.repeatOfPairId) throw new Error("That card isn't a repeat");
-    if (args.secondCopy) await ctx.db.patch(row._id, { repeatIsSecondCopy: true });
-    else await setRowAside(ctx, run, row);
+    const { lead, members } = await requireTileRows(ctx, run, args.pairId, args.pairIds);
+    if (members.some((row) => row.savedAt !== undefined)) throw new Error("That card is already saved");
+    if (members.some((row) => row.setAside)) refuse(COLLECTION_ERRORS.invalid, TILE_CHANGED);
+    if (!lead.cardId) throw new Error("Pick the card first");
+    for (const row of members) await ctx.db.patch(row._id, { repeatIsSecondCopy: true });
     await touchRun(ctx, run);
-    if (!args.secondCopy) await kickListingIfRunSettled(ctx, run);
     return null;
   },
 });
 
-/** Set one unsaved row aside. NEO-939: a check still running is no longer wanted. */
-async function setRowAside(
+/** Set unsaved rows aside. NEO-939: a check still running is no longer wanted. */
+async function setRowsAside(
   ctx: MutationCtx,
   run: Doc<"intakeRuns">,
-  row: Doc<"intakeMatches">,
+  rows: ReadonlyArray<Doc<"intakeMatches">>,
 ): Promise<void> {
-  await ctx.db.patch(row._id, {
-    setAside: true,
-    ...(row.checkState === "pending" ? { checkState: undefined } : {}),
-  });
-  if (!row.setAside && row.versionBand !== undefined && !row.byUser) {
-    await intakeVersionActedEvent(ctx, run.userId, { action: "set_aside", band: row.versionBand, cards: 1 });
+  for (const row of rows) {
+    await ctx.db.patch(row._id, {
+      setAside: true,
+      ...(row.checkState === "pending" ? { checkState: undefined } : {}),
+    });
   }
+  await tileVersionActedEvents(ctx, run.userId, "set_aside", rows.filter((row) => !row.setAside));
 }
 
-/** Set a pair aside ("Reject card"), or bring it back with `setAside: false`. */
+/**
+ * Set a pair aside ("Reject card"), or bring it back with `setAside: false`.
+ * NEO-1073: `pairIds` is every scan of the tile, all moved together.
+ */
 export const setIntakeMatchAside = mutation({
   args: {
     runId: v.id("intakeRuns"),
     pairId: v.id("placeholderPairs"),
+    pairIds: v.optional(v.array(v.id("placeholderPairs"))),
     setAside: v.boolean(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
-    const row = await requireRunRow(ctx, run, args.pairId);
-    if (row.savedAt !== undefined) throw new Error("That card is already saved");
-    if (args.setAside) await setRowAside(ctx, run, row);
+    const { members } = await requireTileRows(ctx, run, args.pairId, args.pairIds);
+    if (members.some((row) => row.savedAt !== undefined)) throw new Error("That card is already saved");
+    if (args.setAside) await setRowsAside(ctx, run, members);
     else {
-      // NEO-939: the sync passes over set-aside pairs, so it takes up what
-      // changed meanwhile now, and queues a check the set-aside dropped.
-      const back = row.setAside === true;
-      const pair = back ? await ctx.db.get(row.pairId) : null;
-      await ctx.db.patch(row._id, {
-        setAside: undefined,
-        // Brought back, a re-scan asks its question again.
-        repeatIsSecondCopy: undefined,
-        // Sides swapped meanwhile: the pair waits, out of bulk save, for its new read.
-        ...(pair && sidesMoved(row, pair) ? { checkState: undefined } : {}),
-        // Never matched, and the run since narrowed to one checklist, which
-        // matches every other unmatched pair again: this one too.
-        ...(back && run.variantId && run.wasWide && !row.byUser && row.cardId === undefined
-          ? { readKey: editMarkOf(row.readKey) }
-          : {}),
-        // A check's card whose photos were edited meanwhile (the sync left the
-        // key with no read): it is no card until the sync answers again.
-        ...(back && !row.byUser && editMarkOf(row.readKey) === row.readKey ? noCardFields(row) : {}),
-      });
-      if (back) await queueSync(ctx, run);
+      let anyBack = false;
+      for (const row of members) {
+        // NEO-939: the sync passes over set-aside pairs, so it takes up what
+        // changed meanwhile now, and queues a check the set-aside dropped.
+        const back = row.setAside === true;
+        anyBack ||= back;
+        const pair = back ? await ctx.db.get(row.pairId) : null;
+        await ctx.db.patch(row._id, {
+          setAside: undefined,
+          // NEO-1073: brought back, it is counted with its card's scans again.
+          repeatIsSecondCopy: undefined,
+          // Sides swapped meanwhile: the pair waits, out of bulk save, for its new read.
+          ...(pair && sidesMoved(row, pair) ? { checkState: undefined } : {}),
+          // Never matched, and the run since narrowed to one checklist, which
+          // matches every other unmatched pair again: this one too.
+          ...(back && run.variantId && run.wasWide && !row.byUser && row.cardId === undefined
+            ? { readKey: editMarkOf(row.readKey) }
+            : {}),
+          // A check's card whose photos were edited meanwhile (the sync left the
+          // key with no read): it is no card until the sync answers again.
+          ...(back && !row.byUser && editMarkOf(row.readKey) === row.readKey ? noCardFields(row) : {}),
+        });
+      }
+      if (anyBack) await queueSync(ctx, run);
     }
     await touchRun(ctx, run);
     if (args.setAside) await kickListingIfRunSettled(ctx, run);
@@ -1995,7 +2450,6 @@ export const answerIntakeVersionGroup = mutation({
       .sort((a, b) => a.frontIndex - b.frontIndex);
 
     const acted = { kept: 0, changed: 0 };
-    const moved = new Set<Id<"cardChecklist"> | undefined>();
     let left = 0;
     let taken = 0;
     let cardReads = 0;
@@ -2010,9 +2464,8 @@ export const answerIntakeVersionGroup = mutation({
       }
       // Never the first of two.
       if (inVersion.length === 1) {
-        await applyCollectorPick(ctx, row, inVersion[0]);
+        await applyCollectorPick(ctx, row, inVersion[0], await variationIdsOf(ctx, inVersion[0]));
         acted[row.cardId === inVersion[0]._id ? "kept" : "changed"] += 1;
-        if (row.cardId !== inVersion[0]._id) moved.add(row.cardId).add(inVersion[0]._id);
       } else {
         left += 1;
       }
@@ -2027,7 +2480,6 @@ export const answerIntakeVersionGroup = mutation({
     for (const action of ["kept", "changed"] as const) {
       await intakeVersionActedEvent(ctx, run.userId, { action, band: "checkThis", cards: acted[action] });
     }
-    await reflagCardRepeats(ctx, run._id, moved);
     const answered = acted.kept + acted.changed;
     if (answered > 0) await touchRun(ctx, run);
     return { answered, left, next };
@@ -2484,8 +2936,8 @@ export const queueRunIntakeChecks = internalMutation({
 
 /**
  * Bring the run's match rows in line with the job's pairs: drop unsaved rows whose
- * pair is gone, match new pairs and pairs that read differently (never one
- * the collector picked), then flag repeats. At most `INTAKE_MATCH_CHUNK`
+ * pair is gone and match new pairs and pairs that read differently (never one
+ * the collector picked). At most `INTAKE_MATCH_CHUNK`
  * pairs are matched per call; the rest re-queue.
  *
  * NEO-939: a wide run's rows are made here with no card and their answers are
@@ -2663,8 +3115,8 @@ export const syncIntakeMatches = internalMutation({
         variations: (answer?.variations ?? []) as Id<"cardChecklist">[],
       };
       if (current) {
-        // A different card asks the repeat question again, and (NEO-481) drops
-        // the tile's own price: it was set for the card the row named.
+        // A different card drops "Different Cards" (NEO-1073) and (NEO-481) the
+        // tile's own price: both were about the card the row named.
         const patch = {
           // NEO-939: a re-match leaves no verdict from a wide pick behind.
           versionBand: undefined,
@@ -2691,8 +3143,6 @@ export const syncIntakeMatches = internalMutation({
       }
       matched += 1;
     }
-
-    await writeRepeatFlags(ctx, [...byPair.values()], run);
 
     if (matched > 0 || removed > 0) {
       await ctx.db.patch(run._id, { lastActivityAt: Date.now() });

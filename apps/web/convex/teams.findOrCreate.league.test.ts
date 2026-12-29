@@ -372,15 +372,25 @@ describe("teams.findOrCreate: no League answer means no league (NEO-331)", () =>
     );
     const ablId = await seedLeague(t, sportId, "Australian Baseball League");
 
-    // Answered as the whole string, and with a different league. Both are
-    // ignored: the row already exists under that key.
+    // Answered as the whole string: the row already exists under that key.
     const teamId = await asAdmin.mutation(api.teams.findOrCreate, {
       name: "San Diego Padres",
       sportId,
-      leagueId: ablId,
+      leagueId: mlbId,
     });
 
     expect(teamId).toBe(existingId);
+    // NEO-991 — a DIFFERENT league may be a second team of the name: the
+    // operator is asked, the row is not re-filed and nothing is written.
+    await expect(
+      asAdmin.mutation(api.teams.findOrCreate, {
+        name: "San Diego Padres",
+        sportId,
+        leagueId: ablId,
+      }),
+    ).rejects.toMatchObject({
+      data: { code: "TEAM_ERA_EXISTS", eras: [{ id: existingId, league: "Major League Baseball" }] },
+    });
     expect((await leagueOf(t, teamId)).id).toBe(mlbId);
     expect(await t.run(async (ctx) => ctx.db.query("teams").collect())).toHaveLength(1);
   });

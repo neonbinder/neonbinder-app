@@ -970,3 +970,361 @@ describe("the card-linking paths narrow by the set's year", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-991 — one name, two leagues
+// ---------------------------------------------------------------------------
+
+/**
+ * A soccer set in one league (or none), and "Arsenal" in the men's and the
+ * women's league, neither with years.
+ */
+async function seedTwoArsenals(t: T, setLeague: "men" | "women" | "none" = "women") {
+  return t.run(async (ctx) => {
+    const row = (
+      level: "sport" | "year" | "setName" | "variantType",
+      value: string,
+      parentId?: Id<"selectorOptions">,
+      extra: Record<string, unknown> = {},
+    ) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: 1,
+        ...extra,
+      });
+    const sportId = await row("sport", "Soccer");
+    const league = (name: string) =>
+      ctx.db.insert("leagues", {
+        name,
+        nameNormalized: name.toLowerCase(),
+        sportId,
+        level: "major",
+        lastUpdated: 1,
+      });
+    const menLeague = await league("Premier League");
+    const womenLeague = await league("Womens Super League");
+    const year = await row("year", "2026", sportId);
+    const setId = await row(
+      "setName",
+      "Chrome",
+      year,
+      setLeague === "none" ? {} : { leagueIds: [setLeague === "men" ? menLeague : womenLeague] },
+    );
+    const leaf = await row("variantType", "Base", setId);
+    const club = (leagueId: Id<"leagues">) =>
+      ctx.db.insert("teams", {
+        name: "Arsenal",
+        nameNormalized: normalizeTeamName("Arsenal"),
+        sportId,
+        leagueId,
+        lastUpdated: 1,
+      });
+    const men = await club(menLeague);
+    const women = await club(womenLeague);
+    return { sportId, setId, leaf, men, women, menLeague, womenLeague };
+  });
+}
+type TwoArsenals = Awaited<ReturnType<typeof seedTwoArsenals>>;
+
+const teamDoc = (t: T, id: Id<"teams">) => t.run((ctx) => ctx.db.get(id));
+
+describe("NEO-991: saveTeamFields lets two leagues hold one name", () => {
+  const save = (t: T, args: Record<string, unknown> & { id: Id<"teams"> }) =>
+    t.withIdentity(ADMIN).mutation(api.teams.saveTeamFields, args);
+
+  test.each([
+    ["location", { location: "London" }],
+    ["years", { yearsActive: { from: 1987 } }],
+    ["name", { name: "Arsenal" }],
+  ])("a %s edit saves with a twin in another league", async (_what, edit) => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    await save(t, { id: w.women, ...edit });
+
+    expect(await teamDoc(t, w.women)).toMatchObject(edit);
+  });
+
+  test("renaming a club onto a name held only in another league saves", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    await t.run((ctx) =>
+      ctx.db.patch(w.women, { name: "Arsenal Ladies", nameNormalized: normalizeTeamName("Arsenal Ladies") }),
+    );
+
+    await save(t, { id: w.women, name: "Arsenal" });
+
+    expect((await teamDoc(t, w.women))?.name).toBe("Arsenal");
+  });
+
+  test.each([
+    ["location", { location: "London" }],
+    ["years", { yearsActive: { from: 1987 } }],
+  ])("a %s edit is refused when the twin is in the same league", async (_what, edit) => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.women, { leagueId: w.menLeague });
+      // A location that matches the edit, so both rows carry the same name after it.
+      if ("location" in edit) {
+        await ctx.db.patch(w.men, { location: "London", nameNormalized: normalizeTeamName("London Arsenal") });
+      }
+    });
+
+    await expect(save(t, { id: w.women, ...edit })).rejects.toThrow(`NAME_TAKEN:${w.men}`);
+  });
+
+  test("moving a club into its twin's league is refused and nothing moves", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    await expect(save(t, { id: w.women, leagueId: w.menLeague })).rejects.toThrow(`NAME_TAKEN:${w.men}`);
+    expect((await teamDoc(t, w.women))?.leagueId).toBe(w.womenLeague);
+  });
+
+  test("clearing the league of a club with a twin is refused and the league stays", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    await expect(save(t, { id: w.women, leagueId: null })).rejects.toThrow(`NAME_TAKEN:${w.men}`);
+    expect((await teamDoc(t, w.women))?.leagueId).toBe(w.womenLeague);
+  });
+
+  test.each(["men", "women"] as const)(
+    "an edit is refused while the %s's twin has no league",
+    async (unleagued) => {
+      const t = convexTest(schema, modules);
+      const w = await seedTwoArsenals(t);
+      await t.run((ctx) => ctx.db.patch(w[unleagued], { leagueId: undefined }));
+
+      await expect(save(t, { id: w.women, yearsActive: { from: 1987 } })).rejects.toThrow(/NAME_TAKEN/);
+    },
+  );
+
+  test("a league move away from every twin saves and leaves the name alone", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    const other = await t.run((ctx) =>
+      ctx.db.insert("leagues", {
+        name: "Second Division",
+        nameNormalized: "division second",
+        sportId: w.sportId,
+        level: "minor",
+        lastUpdated: 1,
+      }),
+    );
+
+    await save(t, { id: w.women, leagueId: other });
+
+    expect(await teamDoc(t, w.women)).toMatchObject({ name: "Arsenal", leagueId: other });
+  });
+});
+
+describe("NEO-991: teams.findOrCreate with a twin in another league", () => {
+  const findOrCreate = (t: T, args: Record<string, unknown> & { name: string; sportId: Id<"selectorOptions"> }) =>
+    t.withIdentity(ADMIN).mutation(api.teams.findOrCreate, args);
+  const count = (t: T) => t.run(async (ctx) => (await ctx.db.query("teams").collect()).length);
+
+  test.each(["men", "women"] as const)("the %s's league picked returns that league's row", async (gender) => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    const id = await findOrCreate(t, {
+      name: "Arsenal",
+      sportId: w.sportId,
+      leagueId: gender === "men" ? w.menLeague : w.womenLeague,
+    });
+
+    expect(id).toBe(w[gender]);
+    expect(await count(t)).toBe(2);
+  });
+
+  test("a league picked by name returns that league's row", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    const id = await findOrCreate(t, { name: "Arsenal", sportId: w.sportId, leagueName: "Womens Super League" });
+
+    expect(id).toBe(w.women);
+  });
+
+  test("it asks, naming the other league, before creating beside that league's club", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    await t.run((ctx) => ctx.db.delete(w.women));
+    const args = { name: "Arsenal", sportId: w.sportId, leagueId: w.womenLeague };
+
+    await expect(findOrCreate(t, args)).rejects.toMatchObject({
+      data: { code: "TEAM_ERA_EXISTS", eras: [{ id: w.men, league: "Premier League" }] },
+    });
+    expect(await count(t)).toBe(1);
+
+    const created = await findOrCreate(t, { ...args, newEra: true });
+    expect(created).not.toBe(w.men);
+    expect((await teamDoc(t, created as Id<"teams">))?.leagueId).toBe(w.womenLeague);
+  });
+
+  test("no league picked, one row: it is returned as before", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    await t.run((ctx) => ctx.db.delete(w.women));
+
+    expect(await findOrCreate(t, { name: "Arsenal", sportId: w.sportId })).toBe(w.men);
+  });
+
+  test("no league picked, two rows: it refuses rather than choose, whatever league a lookup suggests", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    for (const extra of [{}, { leagueId: null }, { enrichment: { league: "Womens Super League" } }]) {
+      await expect(findOrCreate(t, { name: "Arsenal", sportId: w.sportId, ...extra })).rejects.toThrow(
+        /already names 2 teams/,
+      );
+    }
+    expect(await count(t)).toBe(2);
+  });
+});
+
+describe("NEO-991: the card-linking paths take the set's league", () => {
+  const seedCard = (t: T, leaf: Id<"selectorOptions">) =>
+    t.run((ctx) =>
+      insertTestCard(ctx, {
+        selectorOptionId: leaf,
+        cardNumber: "1",
+        cardName: "Card",
+        team: "Arsenal",
+        platformData: {},
+        sortOrder: 1,
+        lastUpdated: 1,
+      } as never),
+    );
+  const backfill = (t: T) => t.mutation(internal.cardChecklist.backfillTeamToOnCardIds, { batchSize: 10 });
+
+  test.each(["men", "women"] as const)("the backfill links a %s's set card to that league's club", async (gender) => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t, gender);
+    const cardId = await seedCard(t, w.leaf);
+
+    await backfill(t);
+
+    expect((await t.run((ctx) => ctx.db.get(cardId)))?.teamOnCardIds).toEqual([w[gender]]);
+  });
+
+  test("the backfill leaves a card on a set with no league unlinked, its string kept", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t, "none");
+    const cardId = await seedCard(t, w.leaf);
+
+    await backfill(t);
+
+    const card = (await t.run((ctx) => ctx.db.get(cardId))) as { teamOnCardIds?: unknown; team?: string } | null;
+    expect(card?.teamOnCardIds ?? null).toBeNull();
+    expect(card?.team).toBe("Arsenal");
+  });
+
+  /** 17 cards, one past what the players' stints are read for. */
+  const commitSeventeen = async (t: T, w: TwoArsenals, printed: string) => {
+    await t.withIdentity(ADMIN).action(api.selectorOptions.commitCardChecklist, {
+      selectorOptionId: w.leaf,
+      sportId: w.sportId,
+      cards: Array.from({ length: 17 }, (_, i) => ({
+        cardNumber: String(i + 1),
+        cardName: `Card ${i + 1}`,
+        teams: [printed],
+        players: [],
+        attributes: [],
+        isRookie: false,
+        isRelic: false,
+        platformData: {},
+      })) as never,
+    });
+    return t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", w.leaf))
+        .collect(),
+    );
+  };
+
+  test("a commit of 17 cards links every one to the set's league's club", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+
+    const cards = await commitSeventeen(t, w, "Arsenal");
+
+    expect(cards).toHaveLength(17);
+    expect(cards.every((c) => c.teamOnCardIds?.length === 1 && c.teamOnCardIds[0] === w.women)).toBe(true);
+  });
+
+  test("a commit on a set with no league leaves the name waiting on every card", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t, "none");
+
+    const cards = await commitSeventeen(t, w, "Arsenal");
+
+    expect(cards).toHaveLength(17);
+    expect(cards.every((c) => !c.teamOnCardIds?.length && c.pendingTeamNames?.[0] === "Arsenal")).toBe(true);
+  });
+
+  test.each(["men", "women"] as const)(
+    "a commit links a short name both clubs answer to, to the %s's set's club",
+    async (gender) => {
+      const t = convexTest(schema, modules);
+      const w = await seedTwoArsenals(t, gender);
+      await t.run(async (ctx) => {
+        for (const teamId of [w.men, w.women]) {
+          await ctx.db.patch(teamId, { aliases: ["Gunners"] });
+          await ctx.db.insert("teamAliases", {
+            teamId,
+            sportId: w.sportId,
+            aliasNormalized: normalizeTeamName("Gunners"),
+          });
+        }
+      });
+
+      const cards = await commitSeventeen(t, w, "Gunners");
+
+      expect(cards.every((c) => c.teamOnCardIds?.[0] === w[gender])).toBe(true);
+    },
+  );
+
+  test("a parallel build's new card takes the set's league's club", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoArsenals(t);
+    const { insert, parallel } = await t.run(async (ctx) => {
+      const node = (level: "insert" | "parallel", value: string, parentId: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          parentId,
+          platformData: {},
+          children: [],
+          lastUpdated: 1,
+        });
+      const insertId = await node("insert", "Aces", w.leaf);
+      return { insert: insertId, parallel: await node("parallel", "Aces Gold", insertId) };
+    });
+
+    const out = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+      parallelId: parallel,
+      sourceId: insert,
+      copies: [],
+      born: [{ cardNumber: "7", cardName: "Card 7", players: [], teams: ["Arsenal"] }],
+      remap: [],
+    });
+
+    expect(out.bornLabels).toEqual(["#7 Card 7"]);
+    const [card] = await t.run((ctx) =>
+      ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", parallel))
+        .collect(),
+    );
+    expect(card.teamOnCardIds).toEqual([w.women]);
+    expect(card.pendingTeamNames ?? []).toEqual([]);
+  });
+});

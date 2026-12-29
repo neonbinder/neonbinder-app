@@ -870,3 +870,117 @@ describe("resolveCandidateTeams: the retry keeps the raw string (NEO-333)", () =
     expect(rows[0].status).toBe("ready");
   });
 });
+
+// ===========================================================================
+// NEO-991 — two clubs of one name: the set's league picks
+// ===========================================================================
+
+describe("NEO-991: BSC's team string and the checklist comparison take the set's league", () => {
+  /** A 2024 set in one league (or none), and two clubs per name in two leagues. */
+  async function seedClubs(t: T, setLeague: "men" | "women" | "none") {
+    const { sportId, leafId } = await seedSet(t, { sport: "Soccer" });
+    return t.run(async (ctx) => {
+      const league = (name: string) =>
+        ctx.db.insert("leagues", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId,
+          level: "major",
+          lastUpdated: 1,
+        });
+      const menLeague = await league("Premier League");
+      const womenLeague = await league("Womens Super League");
+      if (setLeague !== "none") {
+        const setId = (await ctx.db.get(leafId))!.parentId!;
+        await ctx.db.patch(setId, { leagueIds: [setLeague === "men" ? menLeague : womenLeague] });
+      }
+      const club = (name: string, leagueId: Id<"leagues">) =>
+        ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId,
+          leagueId,
+          lastUpdated: 1,
+        });
+      return {
+        sportId,
+        leafId,
+        arsenal: { men: await club("Arsenal", menLeague), women: await club("Arsenal", womenLeague) },
+        chelsea: { men: await club("Chelsea", menLeague), women: await club("Chelsea", womenLeague) },
+      };
+    });
+  }
+
+  test.each(["men", "women"] as const)("a %s's set links BSC's team to that league's club", async (gender) => {
+    const t = harness();
+    const w = await seedClubs(t, gender);
+    const cardId = await seedCard(t, w.leafId);
+
+    const out = await apply(t, cardId, "Arsenal", ["Arsenal"]);
+
+    expect(out).toEqual({ applied: true, unmatched: false });
+    expect((await getCard(t, cardId))?.teamOnCardIds).toEqual([w.arsenal[gender]]);
+  });
+
+  test("each half of a two-club value takes the set's league's club", async () => {
+    const t = harness();
+    const w = await seedClubs(t, "women");
+    const cardId = await seedCard(t, w.leafId);
+
+    await apply(t, cardId, "Arsenal, Chelsea", ["Arsenal", "Chelsea"]);
+
+    expect((await getCard(t, cardId))?.teamOnCardIds).toEqual([w.arsenal.women, w.chelsea.women]);
+  });
+
+  test("a comma name two leagues hold is matched whole, to the set's league's club", async () => {
+    const t = harness();
+    const w = await seedClubs(t, "women");
+    const name = "Brighton, Hove Albion";
+    const women = await t.run(async (ctx) => {
+      const set = (await ctx.db.get((await ctx.db.get(w.leafId))!.parentId!))!;
+      const menClub = (await ctx.db.get(w.arsenal.men))!;
+      const club = (leagueId: Id<"leagues">) =>
+        ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId: w.sportId,
+          leagueId,
+          lastUpdated: 1,
+        });
+      await club(menClub.leagueId!);
+      return club(set.leagueIds![0]);
+    });
+    const cardId = await seedCard(t, w.leafId);
+
+    await apply(t, cardId, name, ["Brighton", "Hove Albion"]);
+
+    expect((await getCard(t, cardId))?.teamOnCardIds).toEqual([women]);
+  });
+
+  test("on a set with no league BSC's team links neither club", async () => {
+    const t = harness();
+    const w = await seedClubs(t, "none");
+    const cardId = await seedCard(t, w.leafId);
+
+    const out = await apply(t, cardId, "Arsenal", ["Arsenal"]);
+
+    expect(out).toMatchObject({ unmatched: true });
+    expect((await getCard(t, cardId))?.teamOnCardIds ?? []).toEqual([]);
+  });
+
+  test.each([
+    ["men", "men"],
+    ["women", "women"],
+    ["none", null],
+  ] as const)("the checklist comparison reads '%s' set's Arsenal as %s", async (setLeague, expected) => {
+    const t = harness();
+    const w = await seedClubs(t, setLeague);
+
+    const out = await t.query(internal.checklistCandidates.resolveTeamIdentities, {
+      selectorOptionId: w.leafId,
+      names: ["Arsenal"],
+    });
+
+    expect(out).toEqual([expected === null ? null : w.arsenal[expected]]);
+  });
+});

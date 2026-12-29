@@ -140,8 +140,8 @@ const row = (id: string, number: string, player: string, variant = BASE, home = 
   copies: [held(id, home, variant._id)],
 });
 
-const saved = (pair: string, cardId: string, checklistId = "v-base") =>
-  ({ pairId: pair, cardId, checklistId }) as unknown as SavedRow;
+const saved = (pair: string, cardId: string, checklistId = "v-base", savedAt = 1) =>
+  ({ pairId: pair, cardId, checklistId, savedAt }) as unknown as SavedRow;
 
 /** A watched card's line, as the store reads it. */
 const line = (cardId: string, over: Record<string, unknown> = {}) => ({
@@ -455,6 +455,17 @@ describe("WidePickChecklist on a box run", () => {
     server.lines.set("c1", [line("c1")]);
     await view.again();
     expect(sectionButton(BASE_NAME)).toBeTruthy();
+  });
+
+  it("NEO-1073: a line raised since (the same pair, a later save) is read again", async () => {
+    give("stockChecklists", [checklist(BASE, { cards: 1, copies: 1 })]);
+    give("stockSectionCards:v-base", [row("c2", "2", "Pat Example")]);
+    const view = await show("box", { savedRows: [saved("p0", "c2")] });
+    server.asked.length = 0;
+    answer("stockChecklist:v-base", { entry: checklist(BASE, { cards: 1, copies: 2 }) });
+    answer("stockCard:c2", { row: row("c2", "2", "Pat Example") });
+    await view.again({ savedRows: [saved("p0", "c2", "v-base", 2)] });
+    expect(server.asked).toContain("stockChecklist:v-base");
   });
 
   it("a save reads only its checklist, and its card where the section is open, in the server's order", async () => {

@@ -1,7 +1,8 @@
 // NEO-369: Add cards, the demo's intake tab on both sides of the public demo
 // binder. A scripted pile of scans walks the pipeline on fake data (no
 // Convex, R7 read-only); saved cards go into the demo store. `?speed=6` runs
-// the pile six times faster so no wait leaves the 7 s budget.
+// the pile six times faster so no wait leaves the 7 s budget. NEO-1073: the
+// one card the pile scans twice is one tile, its count raised for each scan.
 import type { Locator } from "@playwright/test";
 import { collectorCascade, nameOf } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
@@ -38,7 +39,11 @@ test(
 
     // --- NEO-481: a card's front opens the photo viewer; a turn saves as the tile's preview ---
     {
-      const first = review.getByRole("listitem").filter({ hasText: /Matched \d+%/ }).first();
+      // Not the card the pile scans twice (NEO-1073): its tile may hold one scan or two by now.
+      const first = review
+        .getByRole("listitem")
+        .filter({ hasText: /Matched \d+%/, hasNotText: "#1 Ohtani" })
+        .first();
       const openFront = first.getByRole("button", { name: /^Open front of / });
       const label = (await nameOf(openFront)).replace(/^Open front of /, "");
       // The front's picture, inside the button that opens it.
@@ -99,6 +104,69 @@ test(
     // A letter in the count is still a shortcut: y saves the card.
     await page.keyboard.press("y");
     await expect(saved).toHaveAccessibleName("Saved, 2");
+  },
+);
+
+test(
+  "Add cards (collection): a card scanned twice is one tile with its count raised, and Different Cards splits it (NEO-1073)",
+  { tag: ["@home"] },
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/demo/collection?tab=add&speed=6");
+    const review = page.getByRole("region", { name: /^Needs you/ });
+    const saved = page.getByRole("region", { name: /^Saved/ });
+    // The pile's first card comes round again as its sixteenth.
+    const OHTANI = "#1 Ohtani";
+    const tiles = review.getByRole("listitem").filter({ hasText: OHTANI });
+    const COUNT = /^(Qty|Had \d+ →)$/;
+    const countOf = (tile: Locator) => tile.getByRole("textbox", { name: COUNT });
+    const photo = (tile: Locator, side: string, which: string) =>
+      tile.getByRole("button", { name: `Open ${side} of ${OHTANI}, ${which}`, exact: true });
+    const differentCards = review.getByRole("button", { name: "Different Cards", exact: true });
+    /** The copies this binder has already, off the count's own name ("Had 1 →"; "Qty" for none). */
+    const hadIn = async (tile: Locator) => Number(/^Had (\d+) →$/.exec(await nameOf(countOf(tile)))?.[1] ?? 0);
+
+    // --- Both scans are on one tile, and the count is up by two ---
+    for (const side of ["front", "back"]) {
+      for (const n of [1, 2]) await expect(photo(tiles, side, `scan ${n} of 2`)).toBeVisible();
+    }
+    await expect(tiles).toHaveCount(1);
+    const had = await hadIn(tiles);
+    await expect(countOf(tiles)).toHaveValue(String(had + 2));
+    // Only the tile that puts scans together offers to keep them apart.
+    await expect(tiles.getByRole("button", { name: "Different Cards", exact: true })).toBeVisible();
+    await expect(differentCards).toHaveCount(1);
+    await expect(saved).toHaveAccessibleName("Saved, 0");
+    await expectAccessible(page, { within: review, label: "Demo Add cards, a card scanned twice on one tile" });
+
+    // --- "Different Cards": a tile a scan, one copy each, focus on the first one's count ---
+    await tiles.getByRole("button", { name: "Different Cards", exact: true }).click();
+    await expect(tiles).toHaveCount(2);
+    for (const n of [1, 2]) {
+      const tile = tiles.filter({ has: page.getByRole("button", { name: `Open front of ${OHTANI}, card ${n} of 2`, exact: true }) });
+      await expect(tile).toHaveCount(1);
+      await expect(tile.getByRole("button", { name: /^Open front of / })).toHaveCount(1);
+      await expect(photo(tile, "back", `card ${n} of 2`)).toBeVisible();
+      await expect(countOf(tile)).toHaveValue(String(had + 1));
+    }
+    const firstTile = tiles.filter({ has: page.getByRole("button", { name: `Open front of ${OHTANI}, card 1 of 2`, exact: true }) });
+    await expect(countOf(firstTile)).toBeFocused();
+    await expect(differentCards).toHaveCount(0);
+    // Splitting saves nothing.
+    await expect(saved).toHaveAccessibleName("Saved, 0");
+    await expectAccessible(page, { within: review, label: "Demo Add cards, a card split into one tile a scan" });
+
+    // --- Enter saves that one card; the other scan still waits, one more than the line now has ---
+    await expect(countOf(firstTile)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(saved).toHaveAccessibleName("Saved, 1");
+    const savedCard = saved.getByRole("button", { name: new RegExp(`^${OHTANI} ?qty `) });
+    await expect(savedCard).toHaveCount(1);
+    await expect(savedCard).toContainText(`qty ${had + 1}`);
+    await expect(tiles).toHaveCount(1);
+    await expect(tiles.getByRole("textbox", { name: `Had ${had + 1} →`, exact: true })).toHaveValue(String(had + 2));
+    // Kept apart, it still offers no merge to undo.
+    await expect(differentCards).toHaveCount(0);
   },
 );
 

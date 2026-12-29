@@ -163,6 +163,34 @@ describe("TeamFillChips", () => {
     expect(idle.querySelector("svg")).toBeNull();
   });
 
+  it("keeps two same-name chips apart while the teams and leagues load again (NEO-991)", () => {
+    const two = evidence();
+    two.players[0].candidates = [
+      { teamId: "t1", name: "Arsenal" },
+      { teamId: "t2", name: "Arsenal" },
+    ];
+    two.players[0].answer.teams = [{ teamId: "t1", name: "Arsenal" }];
+    two.players[0].stints = [];
+    queryResults["cardChecklist.teamSuggestionsForPreview"] = two;
+    queryResults["teams.getManyByIds"] = [
+      { _id: "t1", name: "Arsenal", leagueId: "l1" },
+      { _id: "t2", name: "Arsenal", leagueId: "l2" },
+    ];
+    queryResults["leagues.list"] = [
+      { _id: "l1", name: "Premier League", abbreviation: "PL" },
+      { _id: "l2", name: "Women's Super League", abbreviation: "WSL" },
+    ];
+    const view = render(<Chips />);
+    const names = [/^Arsenal · PL\b/, /^Arsenal · WSL\b/];
+    for (const name of names) expect(screen.getByRole("button", { name })).toBeTruthy();
+
+    delete queryResults["teams.getManyByIds"];
+    delete queryResults["leagues.list"];
+    view.rerender(<Chips />);
+
+    for (const name of names) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
   it("reads its headings, status and chip suffixes in the quiet ink, not link blue", () => {
     const { container } = render(<Chips />);
     // The line over the career chips, and the played-here suffix on a chip.

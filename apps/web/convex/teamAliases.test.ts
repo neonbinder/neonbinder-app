@@ -1510,3 +1510,137 @@ describe("NEO-602 S2 second layer: a malformed era that slipped in reads as unda
     expect(reverse).toHaveLength(1);
   });
 });
+
+// ===========================================================================
+// NEO-991 — a team in a different known league holds nothing against this one
+// ===========================================================================
+
+describe("NEO-991: aliases and names across leagues", () => {
+  /** A men's club answering to "Barca", and a women's club of another name. */
+  async function seedTwoLeagues(t: T, womenIn: "women" | "men" | "none" = "women") {
+    const sportId = await seedSport(t, "Soccer");
+    return t.run(async (ctx) => {
+      const league = (name: string) =>
+        ctx.db.insert("leagues", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId,
+          level: "major",
+          lastUpdated: 1,
+        });
+      const menLeague = await league("La Liga");
+      const womenLeague = await league("Liga F");
+      const club = (name: string, leagueId?: Id<"leagues">) =>
+        ctx.db.insert("teams", {
+          name,
+          nameNormalized: normalizeTeamName(name),
+          sportId,
+          ...(leagueId ? { leagueId } : {}),
+          lastUpdated: 1,
+        });
+      const men = await club("FC Barcelona", menLeague);
+      const women = await club(
+        "Barcelona Femeni",
+        womenIn === "none" ? undefined : womenIn === "men" ? menLeague : womenLeague,
+      );
+      return { sportId, menLeague, womenLeague, men, women };
+    });
+  }
+  const admin = (t: T) => t.withIdentity(ADMIN_IDENTITY);
+  const save = (t: T, args: Record<string, unknown> & { id: Id<"teams"> }) =>
+    admin(t).mutation(api.teams.saveTeamFields, args);
+  const doc = (t: T, id: Id<"teams">) => t.run((ctx) => ctx.db.get(id));
+  const answerTo = async (t: T, teamId: Id<"teams">, sportId: Id<"selectorOptions">, alias: string) =>
+    t.run(async (ctx) => {
+      await ctx.db.patch(teamId, { aliases: [alias] });
+      await ctx.db.insert("teamAliases", { teamId, sportId, aliasNormalized: normalizeTeamName(alias) });
+    });
+
+  test("an alias that is another league's club's own name saves", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+
+    await save(t, { id: w.women, aliases: ["FC Barcelona"] });
+
+    expect((await doc(t, w.women))?.aliases).toEqual(["FC Barcelona"]);
+  });
+
+  test.each(["men", "none"] as const)(
+    "the same alias is refused when the club's league is '%s'",
+    async (womenIn) => {
+      const t = convexTest(schema, modules);
+      const w = await seedTwoLeagues(t, womenIn);
+
+      await expect(save(t, { id: w.women, aliases: ["FC Barcelona"] })).rejects.toThrow();
+      expect((await doc(t, w.women))?.aliases).toBeUndefined();
+    },
+  );
+
+  test("a club may be renamed to a name another league's club holds as an alias", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+    await answerTo(t, w.men, w.sportId, "Barca");
+
+    await save(t, { id: w.women, name: "Barca" });
+
+    expect((await doc(t, w.women))?.name).toBe("Barca");
+  });
+
+  test("that rename is refused when the holder is in the same league", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t, "men");
+    await answerTo(t, w.men, w.sportId, "Barca");
+
+    await expect(save(t, { id: w.women, name: "Barca" })).rejects.toThrow();
+    expect((await doc(t, w.women))?.name).toBe("Barcelona Femeni");
+  });
+
+  test("a years edit re-checks the alias list against the league the row is in", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+    await answerTo(t, w.women, w.sportId, "FC Barcelona");
+
+    await save(t, { id: w.women, yearsActive: { from: 1988 } });
+
+    expect((await doc(t, w.women))?.yearsActive).toEqual({ from: 1988 });
+  });
+
+  const findOrCreate = (t: T, args: Record<string, unknown> & { name: string; sportId: Id<"selectorOptions"> }) =>
+    admin(t).mutation(api.teams.findOrCreate, args);
+
+  test("a new club in a picked league may take an alias that is another league's club's name", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+
+    const id = await findOrCreate(t, {
+      name: "Blaugrana Femeni",
+      sportId: w.sportId,
+      leagueId: w.womenLeague,
+      aliases: ["FC Barcelona"],
+    });
+
+    expect((await doc(t, id as Id<"teams">))?.aliases).toEqual(["FC Barcelona"]);
+  });
+
+  test("with no league picked that alias is still refused", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+
+    await expect(
+      findOrCreate(t, { name: "Blaugrana Femeni", sportId: w.sportId, aliases: ["FC Barcelona"] }),
+    ).rejects.toThrow();
+  });
+
+  test("a new name another league's club answers to is confirmed, then created", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedTwoLeagues(t);
+    await answerTo(t, w.men, w.sportId, "Barca");
+    const args = { name: "Barca", sportId: w.sportId, leagueId: w.womenLeague };
+
+    await expect(findOrCreate(t, args)).rejects.toMatchObject({ data: { code: "TEAM_NAME_IS_ALIAS" } });
+
+    const id = await findOrCreate(t, { ...args, newEra: true });
+    expect(id).not.toBe(w.men);
+    expect((await doc(t, id as Id<"teams">))?.name).toBe("Barca");
+  });
+});

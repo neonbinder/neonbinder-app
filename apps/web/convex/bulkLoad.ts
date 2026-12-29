@@ -103,6 +103,8 @@
  *     aliases are skipped and reported as `aliasesSkipped` while the rest
  *     land — otherwise an `aliasOwnedBy` row would have no expressible answer
  *     and the run could never converge.
+ *     NEO-991: on a row carrying a source id, a holder in a DIFFERENT known
+ *     league than the row's owns nothing, here or in 4b.
  *  4b. **Our NAME held as an alias (NEO-307).** A row whose composed full name
  *     another row in the sport holds as an ALIAS is never created — not by
  *     the create branch and not by a replayed `create` decision. It comes back
@@ -369,7 +371,7 @@ import {
   type ParentClubEntry,
 } from "./lib/parentClubs";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
-import { erasOverlap } from "../lib/teams/team-era";
+import { erasOverlap, inDifferentLeagues } from "../lib/teams/team-era";
 import {
   longestToken,
   nameTokens,
@@ -2349,11 +2351,22 @@ export async function loadTeams(
       // lookup rather than a single read.
       holdersByAlias.set(alias, await lookupByFullName(alias));
     }
-    const ownersExcept = (self: Id<"teams"> | null): AliasOwner[] => {
+    // NEO-991 — two clubs in different leagues may share a short name, so a
+    // holder in another known league owns nothing here. `selfLeagueId` is the
+    // league the written row will have: the incoming one for a create, the one
+    // it keeps for an adopt (`keptLeagueId`). Both are set only for a row
+    // carrying a source id; other loads are unchanged.
+    const keptLeagueId = (existing: Doc<"teams">) =>
+      teamLink !== undefined ? (existing.leagueId ?? resolvedLeagueId) : undefined;
+    const ownersExcept = (
+      self: Id<"teams"> | null,
+      selfLeagueId: Id<"leagues"> | undefined,
+    ): AliasOwner[] => {
       const owners: AliasOwner[] = [];
       for (const [alias, holders] of holdersByAlias) {
         for (const holder of holders) {
           if (holder._id === self) continue;
+          if (inDifferentLeagues(holder.leagueId, selfLeagueId)) continue;
           owners.push({ alias, id: holder._id, name: teamFullName(holder) });
         }
       }
@@ -2493,8 +2506,12 @@ export async function loadTeams(
       const skipped = [...skippedIn];
       const canonicalIsNew = existing.nameNormalized !== fields.nameNormalized;
       if (canonicalIsNew) {
+        // NEO-991 — as in `ownersExcept`: a holder in another known league
+        // owns nothing here.
         const owners = (await lookupByFullName(fullName)).filter(
-          (holder) => holder._id !== existing._id,
+          (holder) =>
+            holder._id !== existing._id &&
+            !inDifferentLeagues(holder.leagueId, keptLeagueId(existing)),
         );
         for (const holder of owners) {
           skipped.push({ alias: fullName, id: holder._id, name: teamFullName(holder) });
@@ -2617,8 +2634,11 @@ export async function loadTeams(
         // One `teamAliases` index read plus one `db.get` per holder resolved.
         ops += 1 + holdersOfName.length;
       }
+      // NEO-991 — nor does a holder in another known league block the name.
       const nameHolders = holdersOfName.filter(
-        (holder) => holder.nameNormalized !== fields.nameNormalized,
+        (holder) =>
+          holder.nameNormalized !== fields.nameNormalized &&
+          !inDifferentLeagues(holder.leagueId, resolvedLeagueId),
       );
       if (nameHolders.length > 0) {
         return {
@@ -2934,7 +2954,13 @@ export async function loadTeams(
         results.push(heldOnId([idMatch.team]));
         continue;
       }
-      results.push(await adopt(chosen, { matchedBy: "decision" }, ownersExcept(chosen._id)));
+      results.push(
+        await adopt(
+          chosen,
+          { matchedBy: "decision" },
+          ownersExcept(chosen._id, keptLeagueId(chosen)),
+        ),
+      );
       continue;
     }
     // `create` is deliberately unconditional — it is the operator saying
@@ -2956,7 +2982,7 @@ export async function loadTeams(
         results.push(heldOnId([downgradedHolder]));
         continue;
       }
-      results.push(await create(ownersExcept(null), true));
+      results.push(await create(ownersExcept(null, resolvedLeagueId), true));
       continue;
     }
 
@@ -2968,7 +2994,7 @@ export async function loadTeams(
         continue;
       }
       if (idMatch.kind === "one") {
-        const owners = ownersExcept(idMatch.team._id);
+        const owners = ownersExcept(idMatch.team._id, keptLeagueId(idMatch.team));
         if (owners.length > 0) {
           results.push(
             ambiguous({ candidates: [candidateOf(idMatch.team)], aliasOwnedBy: owners }),
@@ -3067,7 +3093,7 @@ export async function loadTeams(
       continue;
     }
     if (found) {
-      const owners = ownersExcept(found.team._id);
+      const owners = ownersExcept(found.team._id, keptLeagueId(found.team));
       if (owners.length > 0) {
         results.push(
           ambiguous({ candidates: [candidateOf(found.team)], aliasOwnedBy: owners }),
@@ -3078,7 +3104,7 @@ export async function loadTeams(
       continue;
     }
 
-    const owners = ownersExcept(null);
+    const owners = ownersExcept(null, resolvedLeagueId);
     if (owners.length > 0) {
       results.push(ambiguous({ aliasOwnedBy: owners }));
       continue;

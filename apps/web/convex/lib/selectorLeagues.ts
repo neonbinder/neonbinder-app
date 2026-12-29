@@ -102,6 +102,22 @@ export async function effectiveSetLeagueIds(
 }
 
 /**
+ * NEO-991 — a lazy, once-only read of the set's leagues, for the team
+ * resolvers (`SetLeagueLoader` in `lib/teamRow.ts`). One loader per set.
+ */
+export function setLeagueLoader(
+  ctx: LeagueWalkCtx,
+  selectorOptionId: Id<"selectorOptions">,
+  cache?: SelectorLeagueCache,
+): () => Promise<ReadonlySet<string>> {
+  let ids: Promise<ReadonlySet<string>> | undefined;
+  return () =>
+    (ids ??= effectiveSetLeagueIds(ctx, selectorOptionId, cache).then(
+      (found) => new Set<string>(found),
+    ));
+}
+
+/**
  * The sport row above a selectorOption (itself, when it is one), by the same
  * bounded parent walk as `cardChecklist.findSportForSelectorOption` — restated
  * here so the set-league writers need not import that module (it reaches the

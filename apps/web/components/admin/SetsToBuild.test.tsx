@@ -130,6 +130,8 @@ describe("the Sets to Build page", () => {
     expect(screen.getByText("Baseball")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
+    // The row is drawn before its effect asks for the door: answer only once it has been asked.
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" }));
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
     expect(link.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=s1&from=sets-to-build");

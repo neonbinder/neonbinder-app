@@ -4,7 +4,7 @@ import { CheckIcon, NoSymbolIcon } from "@heroicons/react/16/solid";
 import { Input } from "../primitives/Input";
 import { api } from "../../convex/_generated/api";
 import { teamFullName } from "../../lib/teams/team-name";
-import { eraLabel, teamOptionLabel } from "../../lib/teams/team-era";
+import { eraLabel, teamOptionLabel, teamOptionLabels } from "../../lib/teams/team-era";
 import type { Id } from "../../convex/_generated/dataModel";
 import { nameMatchesQuery } from "../../lib/entities/name-search";
 import { normalizeEntityName } from "../../lib/entities/normalize-name";
@@ -252,6 +252,7 @@ export default function TeamPicker({
 }) {
   const noTeamOn = noTeam?.value === true;
   const chipIdBase = useId();
+  const alreadyHereId = useId();
   /**
    * NEO-617 — the team last picked while `onPicked` moved focus away. Its name
    * is read at render, once `getManyByIds` has it, so a team just created in
@@ -485,15 +486,6 @@ export default function TeamPicker({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [popoverOpen, newTeamOpen]);
 
-  const labelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const row of selectedRows ?? []) {
-      // NEO-236: the chip is a display surface, so it carries the FULL name.
-      map.set(row._id as unknown as string, teamFullName(row));
-    }
-    return map;
-  }, [selectedRows]);
-
   /** NEO-313 — selected teams from another sport, whose chip names it. */
   const guestSportById = useMemo(() => {
     const map = new Map<string, Id<"selectorOptions">>();
@@ -533,6 +525,93 @@ export default function TeamPicker({
     return filtered;
   }, [candidates, query, value, showingHeld]);
 
+  const leagueNameById = useMemo(
+    () => new Map((shownRanked ?? []).map((r) => [r.team._id, r.leagueName] as const)),
+    [shownRanked],
+  );
+  /**
+   * NEO-991 — league labels by LEAGUE, from every answer this picker has had. A
+   * chosen team's chip reads its live `leagueId` through this, so it keeps the
+   * league when a later answer leaves the team out and drops it when the team
+   * moves or loses it. Adjusted during render, as `heldRanked` is above.
+   */
+  const [leagueLabels, setLeagueLabels] = useState<ReadonlyMap<Id<"leagues">, string>>(
+    () => new Map(),
+  );
+  const answeredLabels = new Map(
+    (ranked ?? []).flatMap(({ team, leagueName }) =>
+      team.leagueId && leagueName ? [[team.leagueId, leagueName] as const] : [],
+    ),
+  );
+  const unlearned = [...answeredLabels].filter(([id, label]) => leagueLabels.get(id) !== label);
+  if (unlearned.length > 0) setLeagueLabels(new Map([...leagueLabels, ...unlearned]));
+
+  /** The chosen teams and the rows on offer, as `teamOptionLabels` reads them. */
+  const chosenChoices = (selectedRows ?? [])
+    .filter((row) => value.includes(row._id))
+    .map((row) => ({
+      id: row._id,
+      // NEO-236: the chip is a display surface, so it carries the FULL name.
+      name: teamFullName(row),
+      yearsActive: row.yearsActive,
+      league: row.leagueId ? leagueLabels.get(row.leagueId) : undefined,
+    }));
+  const onScreen = [
+    ...chosenChoices,
+    ...matches.map((team) => ({
+      id: team._id,
+      name: teamFullName(team),
+      yearsActive: team.yearsActive,
+      league: leagueNameById.get(team._id),
+    })),
+  ];
+
+  /**
+   * NEO-991 — the teams whose league has told them from another of the same
+   * name, names compared without years (a chip shows none). Kept, so a chip
+   * holds its league after the other team leaves the list.
+   */
+  const [toldApart, setToldApart] = useState<ReadonlySet<Id<"teams">>>(() => new Set());
+  const byName = teamOptionLabels(onScreen.map(({ name, league }) => ({ name, league })));
+  const newlyToldApart = onScreen.filter(
+    (team, i) => byName[i] !== team.name && !toldApart.has(team.id),
+  );
+  if (newlyToldApart.length > 0) {
+    setToldApart(new Set([...toldApart, ...newlyToldApart.map((team) => team.id)]));
+  }
+
+  /**
+   * NEO-991 — a row on offer reads name and years, and the league only where two
+   * on screen would otherwise read the same (a men's and a women's club of one
+   * name).
+   */
+  const optionLabels = teamOptionLabels(onScreen)
+    .map((label, i) => ({
+      label,
+      // The part added past "name · years", shown on the row too.
+      league:
+        label === teamOptionLabel(onScreen[i].name, onScreen[i].yearsActive)
+          ? undefined
+          : onScreen[i].league,
+    }))
+    .slice(chosenChoices.length);
+
+  /**
+   * NEO-991 — a chip reads the name, with the league where that has told it
+   * apart. Two chosen teams that would still read the same take their years.
+   */
+  const shortChipLabels = chosenChoices.map((team) =>
+    team.league && toldApart.has(team.id) ? `${team.name} · ${team.league}` : team.name,
+  );
+  const datedChipLabels = teamOptionLabels(chosenChoices);
+  const chipLabelById = new Map(
+    chosenChoices.map((team, i) => {
+      const short = shortChipLabels[i];
+      const shared = shortChipLabels.indexOf(short) !== shortChipLabels.lastIndexOf(short);
+      return [team.id as string, shared ? datedChipLabels[i] : short] as const;
+    }),
+  );
+
   // An exact match already exists — no "create" offer, it'd just be a
   // confusing duplicate-name affordance.
   //
@@ -563,6 +642,14 @@ export default function TeamPicker({
     if (!q || !candidates) return [];
     return candidates.filter((c) => normalizeEntityName(teamFullName(c)) === q);
   }, [query, candidates]);
+  // NEO-991 — the create row's "Already here" list: each team's years, and its
+  // league where two would otherwise read the same.
+  const alreadyHere = teamOptionLabels(
+    sameNameTeams.map((t) => ({
+      name: eraLabel(t.yearsActive) || "no years",
+      league: leagueNameById.get(t._id),
+    })),
+  );
 
   // NEO-96: no sport row → no create. A team must reference a real sport; the
   // old `sport ?? ""` fallback produced orphaned rows.
@@ -693,7 +780,7 @@ export default function TeamPicker({
   const chipTextId = (id: Id<"teams">) => `${chipIdBase}-${id}`;
   const announcedName =
     onPicked && announcedId && value.includes(announcedId)
-      ? labelById.get(announcedId as unknown as string)
+      ? chipLabelById.get(announcedId as unknown as string)
       : undefined;
   const triggerDescribedBy =
     [ariaDescribedBy, changing ? chipTextId(value[0]) : undefined]
@@ -727,8 +814,8 @@ export default function TeamPicker({
           key={id}
           className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded-full bg-chip text-xs"
         >
-          <span id={chipTextId(id)} className="min-w-0 wrap-anywhere" aria-label={`Team: ${labelById.get(id as unknown as string) ?? "Loading…"}`}>
-            {labelById.get(id as unknown as string) ?? "Loading…"}
+          <span id={chipTextId(id)} className="min-w-0 wrap-anywhere" aria-label={`Team: ${chipLabelById.get(id as unknown as string) ?? "Loading…"}`}>
+            {chipLabelById.get(id as unknown as string) ?? "Loading…"}
           </span>
           {guestSportById.has(id as unknown as string) && (
             <SportTagById
@@ -739,7 +826,7 @@ export default function TeamPicker({
             type="button"
             disabled={disabled}
             onClick={() => removeChip(id)}
-            aria-label={`Remove team ${labelById.get(id as unknown as string) ?? id}`}
+            aria-label={`Remove team ${chipLabelById.get(id as unknown as string) ?? id}`}
             // NEO-356: on the chip's grey, pink TEXT is 3:1 in dark and ink-3 is
             // 3.9:1 (tokens.ts TEXT_NEVER_ON). Quiet ink-2 at rest; under the
             // pointer or focus the × takes a pink FILL with black ink (6:1 in
@@ -922,8 +1009,10 @@ export default function TeamPicker({
                  * two different franchises, both to a screen reader and to a
                  * Maestro `tapOn`. `teamOptionLabel` leaves an undated row as
                  * its plain name, so nothing changes for the 99% case.
+                 * NEO-991 adds the league when the years cannot tell them apart.
                  */
-                const optionLabel = teamOptionLabel(fullName, m.yearsActive);
+                const { label: optionLabel, league: toldApartBy } = optionLabels[idx];
+                const rowLeague = toldApartBy || m.league;
                 return (
                   <button
                     key={m._id}
@@ -958,11 +1047,11 @@ export default function TeamPicker({
                         about the row — it is the first half of the name printed
                         immediately to the left, and repeating it read as a
                         stutter ("San Diego Padres · San Diego"). */}
-                    {m.league && (
+                    {rowLeague && (
                       <span
                         className={`ml-2 text-[10px] ${secondaryTone(idx === highlightIdx)}`}
                       >
-                        {m.league}
+                        {rowLeague}
                       </span>
                     )}
                     {/* NEO-313 — only after the operator switched sports. */}
@@ -997,6 +1086,7 @@ export default function TeamPicker({
                   highlightIdx === matches.length ? "true" : undefined
                 }
                 aria-label={`New team ${query.trim()}`}
+                aria-describedby={sameNameTeams.length > 0 ? alreadyHereId : undefined}
                 onClick={openNewTeam}
                 onMouseEnter={() => setHighlightIdx(matches.length)}
                 className={`w-full text-left px-2 py-1 text-sm rounded border-t border-rule-strong mt-1 pt-2 ${
@@ -1017,15 +1107,14 @@ export default function TeamPicker({
                     in the dialog. Offer here, insist there. */}
                 {sameNameTeams.length > 0 && (
                   <span
+                    id={alreadyHereId}
                     className={`mt-0.5 block text-[10px] ${secondaryTone(
                       highlightIdx === matches.length,
                     )}`}
                   >
                     Already here:{" "}
                     <span className="font-mono tabular-nums">
-                      {sameNameTeams
-                        .map((t) => eraLabel(t.yearsActive) || "no years")
-                        .join(", ")}
+                      {alreadyHere.join(", ")}
                     </span>
                   </span>
                 )}
