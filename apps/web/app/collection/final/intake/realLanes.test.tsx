@@ -3,7 +3,6 @@ import {
   besideTwins,
   canRetryPhoto,
   cardLabel,
-  compsSearchLine,
   columnsClear,
   compareNaturalNames,
   failedText,
@@ -126,17 +125,6 @@ describe("words", () => {
       "#13 Gunnar Henderson (Sliding)",
     );
     expect(cardLabel(null)).toBe("No card picked");
-  });
-
-  test("NEO-1087: the comps search line is the set, the card with its variation, and the number", () => {
-    const card = { _id: "c" as never, cardNumber: "LA-ML", cardName: "Makai Lemon", variation: undefined };
-    expect(compsSearchLine(card, "2026 Stadium Club Lonestar Autographs")).toBe(
-      "2026 Stadium Club Lonestar Autographs Makai Lemon #LA-ML",
-    );
-    expect(compsSearchLine({ ...card, variation: "Sliding" }, "2026 Topps Base")).toBe(
-      "2026 Topps Base Makai Lemon (Sliding) #LA-ML",
-    );
-    expect(compsSearchLine(card, undefined)).toBe("Makai Lemon #LA-ML");
   });
 
   test("an unmatched card is named by what was read and which photo, so two never share a name", () => {

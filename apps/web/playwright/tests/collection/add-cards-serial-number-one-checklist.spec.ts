@@ -2,7 +2,7 @@
 // collector: the field says it is being read, "Save N matched" leaves the card out until
 // the read is in, the number then fills in and holds the Count at one, and the saved copy
 // carries it. NEO-1087: the matched tile's copy button puts the comps search line on the
-// clipboard (the checklist's full title, the card, its number; no serial number) and saves
+// clipboard (year, set and player: no "Base", card number or serial number) and saves
 // nothing.
 //
 // The match itself is the ordinary single-checklist one (its percentage is still on the
@@ -136,7 +136,7 @@ test(
       const search = pasteTab.getByLabel("Search");
       await search.focus();
       await pasteTab.keyboard.press("ControlOrMeta+V");
-      await expect(search).toHaveValue(`${setTitle} Base ${card.playerName} #${card.cardNumber}`);
+      await expect(search).toHaveValue(`${setTitle} ${card.playerName}`);
       await pasteTab.close();
       // The browser refuses the clipboard: the tile shows the line itself, to copy by hand.
       await page.evaluate(() => {
@@ -146,7 +146,7 @@ test(
         });
       });
       await matched.getByRole("button", { name: `Copy ${label}`, exact: true }).click();
-      const refused = matched.getByText(`Copy failed — select and copy: ${setTitle} Base ${card.playerName} #${card.cardNumber}`, {
+      const refused = matched.getByText(`Copy failed — select and copy: ${setTitle} ${card.playerName}`, {
         exact: true,
       });
       await expect(refused).toBeVisible();

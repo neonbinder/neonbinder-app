@@ -112,7 +112,7 @@ export function joinWideRows(
       variations: many(variationIds),
       card: card ? summary(card) : null,
       haveHere: card?.haveHere ?? 0,
-      ...(card ? { checklistId: card.checklistId, cardTitle: card.title } : {}),
+      ...(card ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine } : {}),
       ...(entry && entry.homeId !== homeId ? { cardPending: true } : {}),
     });
   }
@@ -213,17 +213,6 @@ export function readOf(images: Map<number, IntakeImage>, frontIndex: number, bac
 export function cardLabel(card: CardSummary | null | undefined): string {
   if (!card) return "No card picked";
   return `#${card.cardNumber} ${card.cardName}${card.variation ? ` (${card.variation})` : ""}`;
-}
-
-/**
- * NEO-1087 — the line a collector pastes into a search for comps: the set, the
- * card (with its variation, as `cardLabel` writes it) and its number. No serial
- * number. `setName` is absent only when the set's title isn't known.
- */
-export function compsSearchLine(card: CardSummary, setName: string | undefined): string {
-  return [setName, card.cardName, card.variation ? `(${card.variation})` : undefined, `#${card.cardNumber}`]
-    .filter(Boolean)
-    .join(" ");
 }
 
 /**

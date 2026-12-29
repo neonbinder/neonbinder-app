@@ -249,7 +249,7 @@ test(
       const search = pasteTab.getByLabel("Search");
       await search.focus();
       await pasteTab.keyboard.press("ControlOrMeta+V");
-      await expect(search).toHaveValue(`${bravoTitle} Darren McFadden #161`);
+      await expect(search).toHaveValue(`${bravoTitle} Darren McFadden`);
       await pasteTab.close();
       await save("#161 Darren McFadden").click();
       copiesLeft.push({ insert: bravo, number: "161" });

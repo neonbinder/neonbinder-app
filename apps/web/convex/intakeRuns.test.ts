@@ -2316,26 +2316,24 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
   });
 
-  test("NEO-1087 — keep: only the kept card names its own set's title, and no checklist", async () => {
+  test("NEO-1087 — the comps line is year, set, variant and player: no Base, number or variation", async () => {
     const { w, runId } = await goldRun();
-    const goldTitle = (await w.me.query(api.intakeRuns.getIntakeRun, { runId }))?.variantTitle;
-    expect(goldTitle).toBeTruthy();
-    expect((await byPair(w, runId)).get(w.pairIds[0])?.cardTitle).toBeUndefined();
+    await w.t.run((ctx) => ctx.db.patch(w.fx.gold1, { cardVariation: "Sliding" }));
+    const goldTitle = (await w.me.query(api.intakeRuns.getIntakeRun, { runId }))!.variantTitle!;
+    const { cardName } = (await w.t.run((ctx) => ctx.db.get(w.fx.gold1)))!;
+    expect(goldTitle).toMatch(/^2024 Topps Chrome .*Gold/);
+    expect((await byPair(w, runId)).get(w.pairIds[0])?.compsLine).toBe(`${goldTitle} ${cardName}`);
 
     await setTo(w, runId, w.fx.baseId, "keep");
     await drainScheduled(w.t);
 
+    // The kept card keeps its own set; the Base card's line has no "Base".
     const rows = await byPair(w, runId);
-    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1, cardTitle: goldTitle });
-    expect(rows.get(w.pairIds[0])?.checklistId).toBeUndefined();
-    expect(rows.get(w.pairIds[1])).toMatchObject({ cardId: w.fx.strawberry2 });
-    expect(rows.get(w.pairIds[1])?.cardTitle).toBeUndefined();
-
-    // Saved, it has no copy button, so its set isn't read.
-    await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
-    const savedRow = (await byPair(w, runId)).get(w.pairIds[0]);
-    expect(savedRow).toMatchObject({ cardId: w.fx.gold1 });
-    expect(savedRow?.cardTitle).toBeUndefined();
+    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1, compsLine: `${goldTitle} ${cardName}` });
+    expect(rows.get(w.pairIds[1])).toMatchObject({
+      cardId: w.fx.strawberry2,
+      compsLine: "2024 Topps Chrome Darryl Strawberry",
+    });
   });
 
   test("keep: a pair added afterwards is matched in the new set", async () => {
@@ -3106,6 +3104,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       bulkGroup: "likelyBase",
       checklistId: w.fx.baseId,
       cardTitle: "2024 Topps Chrome Base",
+      compsLine: "2024 Topps Chrome Doc Gooden",
     });
     expect(listed.lookWider).toBeUndefined();
   });
@@ -3402,7 +3401,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
         variations: list(variationIds),
         card: row.cardId ? summary(row.cardId) : null,
         haveHere: card?.haveHere ?? 0,
-        ...(card ? { checklistId: card.checklistId, cardTitle: card.title } : {}),
+        ...(card ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine } : {}),
       };
     });
   }

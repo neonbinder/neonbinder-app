@@ -77,7 +77,6 @@ import {
   bandOfRow,
   cardLabel,
   columnsClear,
-  compsSearchLine,
   EDIT_RENDERING_LINE,
   editStateOf,
   parseMinPrice,
@@ -3181,8 +3180,6 @@ function RunWorkspace({
                 onCheckGone={() => stayOnTile(row.pairId)}
                 runId={run._id}
                 wide={wide}
-                // NEO-1087: a wide run's pick title is never a set name.
-                setName={row.cardTitle ?? (wide ? undefined : runSetName(run))}
                 name={nameOf(row)}
                 which={whichOf(row)}
                 serials={serials}
@@ -4475,8 +4472,6 @@ function ReviewTile({
   runId: Id<"intakeRuns">;
   /** NEO-939: the run's pick reaches wider than one checklist. */
   wide: boolean;
-  /** NEO-1087: the card's set, for the copied search line. */
-  setName: string | undefined;
   /** The card's name on its controls, told apart from any other waiting tile that reads the same. */
   name: string;
   /** NEO-1073: ", card 2 of 2" where several tiles are this card; "" otherwise. */
@@ -4533,17 +4528,17 @@ function ReviewTile({
               {/* NEO-1073: what Count and Different Cards are described by. */}
               {which && <span className="sr-only">{which}</span>}
             </p>
-            {row.card && (
+            {row.card && row.compsLine && (
               <CopyButton
                 // A card picked again starts over: no check mark left from the last one.
                 key={row.card._id}
                 variant="icon"
                 tone="blue"
                 className="contents! [&>button]:-my-0.5 [&>[role=status]]:wrap-anywhere"
-                value={compsSearchLine(row.card, setName)}
+                value={row.compsLine}
                 copyLabel={`Copy ${label}`}
                 copiedMessage="Copied"
-                failedMessage={`Copy failed — select and copy: ${compsSearchLine(row.card, setName)}`}
+                failedMessage={`Copy failed — select and copy: ${row.compsLine}`}
               />
             )}
           </div>

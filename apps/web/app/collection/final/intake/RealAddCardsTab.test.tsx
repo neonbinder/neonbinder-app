@@ -140,6 +140,7 @@ const wide = vi.hoisted(() => {
     haveHere?: number;
     checklistId?: string;
     cardTitle?: string;
+    compsLine?: string;
   };
   const rowsOf = new WeakMap<object, unknown[]>();
   const answers = new Map<string, unknown>();
@@ -148,7 +149,7 @@ const wide = vi.hoisted(() => {
       let rows = rowsOf.get(matches);
       if (!rows) {
         rows = (matches as Row[]).map((match) => {
-          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, ...row } = match;
+          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, compsLine: _comps, ...row } = match;
           return { ...row, candidateIds: candidates.map((c) => c._id), variationIds: variations.map((c) => c._id) };
         });
         rowsOf.set(matches, rows);
@@ -166,6 +167,7 @@ const wide = vi.hoisted(() => {
             ...row.card,
             checklistId: row.checklistId ?? "list1",
             title: row.cardTitle,
+            compsLine: row.compsLine,
             haveHere: row.haveHere ?? 0,
           });
         }
@@ -9526,7 +9528,7 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
 
 describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
   const CARD = "#LA-ML Makai Lemon";
-  const FULL = "2026 Stadium Club Lonestar Autographs";
+  const LINE = "2026 Stadium Club Lonestar Autographs Makai Lemon";
   const row = (extra: Record<string, unknown> = {}) => ({
     _id: "match1",
     pairId: "pair1",
@@ -9539,6 +9541,7 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     band: "matched",
     setAside: false,
     byUser: false,
+    compsLine: LINE,
     ...extra,
   });
   let writeText: ReturnType<typeof vi.fn>;
@@ -9563,10 +9566,10 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
   /** The button's own live region. */
   const said = (button: HTMLElement) => button.parentElement!.querySelector('[role="status"]')!.textContent;
 
-  it("copies the checklist's full title, the card and the number, and saves nothing", async () => {
-    show({ variantName: "Lonestar Autographs", variantTitle: FULL });
+  it("copies the server's line for the card, and saves nothing", async () => {
+    show({});
     const button = await press(`Copy ${CARD}`);
-    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+    expect(writeText).toHaveBeenCalledWith(LINE);
     expect(said(button)).toBe("Copied");
     // Enter and Space press the button itself: the tile's card keys leave them be.
     fireEvent.keyDown(button, { key: "Enter" });
@@ -9577,9 +9580,9 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
 
   it("a refused copy shows the line itself, and selecting it doesn't jump to Count", async () => {
     writeText.mockImplementation(() => Promise.reject(new Error("denied")));
-    show({ variantTitle: FULL });
+    show({});
     const button = await press(`Copy ${CARD}`);
-    expect(said(button)).toBe(`Copy failed — select and copy: ${FULL} Makai Lemon #LA-ML`);
+    expect(said(button)).toBe(`Copy failed — select and copy: ${LINE}`);
     button.focus();
     fireEvent.click(button.parentElement!.querySelector('[role="status"]')!);
     expect(document.activeElement).toBe(button);
@@ -9589,7 +9592,7 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
   });
 
   it("sits beside the title, outside the text that describes Count", async () => {
-    show({ variantTitle: FULL });
+    show({});
     const button = await screen.findByRole("button", { name: `Copy ${CARD}` });
     const count = screen.getByRole("textbox", { name: "Count" });
     const title = document.getElementById(count.getAttribute("aria-describedby")!.split(" ")[0])!;
@@ -9597,37 +9600,25 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(title.contains(button)).toBe(false);
   });
 
-  it("on a wide run copies the card's own set, never the pick's title", async () => {
+  it("on a wide run copies the line that comes with the card", async () => {
     show(
       { variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" },
-      { checklistId: "list1", cardTitle: FULL },
+      { checklistId: "list1", cardTitle: "2026 Stadium Club Lonestar Autographs" },
     );
     await press(`Copy ${CARD}`);
-    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
+    expect(writeText).toHaveBeenCalledWith(LINE);
   });
 
   it("a card picked again starts over: no \"Copied\" left from the last one", async () => {
-    const view = show({ variantTitle: FULL });
+    const view = show({});
     expect(said(await press(`Copy ${CARD}`))).toBe("Copied");
     mocks.data.matches = [row({ cardId: "card2", card: { _id: "card2", cardNumber: "LA-CP", cardName: "Cole Payton" }, byUser: true })];
     view.rerender(<Tab runId={mocks.data.run!._id as never} />);
     expect(said(await screen.findByRole("button", { name: "Copy #LA-CP Cole Payton" }))).toBe("");
   });
 
-  it("a card kept from another checklist when the set changed copies its own set", async () => {
-    show({ variantTitle: "2026 Topps Base" }, { cardTitle: FULL });
-    await press(`Copy ${CARD}`);
-    expect(writeText).toHaveBeenCalledWith(`${FULL} Makai Lemon #LA-ML`);
-  });
-
-  it("on a wide run with no title for the card, leaves the set out", async () => {
-    show({ variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" });
-    await press(`Copy ${CARD}`);
-    expect(writeText).toHaveBeenCalledWith("Makai Lemon #LA-ML");
-  });
-
   it("has no button while no card is picked", async () => {
-    show({ variantTitle: FULL }, { cardId: undefined, card: null, band: "none", reason: "noMatch" });
+    show({}, { cardId: undefined, card: null, compsLine: undefined, band: "none", reason: "noMatch" });
     await screen.findByRole("button", { name: /^Review / });
     expect(screen.queryByRole("button", { name: /^Copy / })).toBeNull();
   });
