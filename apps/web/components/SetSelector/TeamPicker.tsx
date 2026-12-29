@@ -486,15 +486,6 @@ export default function TeamPicker({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [popoverOpen, newTeamOpen]);
 
-  const labelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const row of selectedRows ?? []) {
-      // NEO-236: the chip is a display surface, so it carries the FULL name.
-      map.set(row._id as unknown as string, teamFullName(row));
-    }
-    return map;
-  }, [selectedRows]);
-
   /** NEO-313 — selected teams from another sport, whose chip names it. */
   const guestSportById = useMemo(() => {
     const map = new Map<string, Id<"selectorOptions">>();
@@ -539,52 +530,87 @@ export default function TeamPicker({
     [shownRanked],
   );
   /**
-   * NEO-991 — a chosen team's league, kept for when a later answer leaves the
-   * team out. Adjusted during render, as `heldRanked` is above.
+   * NEO-991 — league labels by LEAGUE, from every answer this picker has had. A
+   * chosen team's chip reads its live `leagueId` through this, so it keeps the
+   * league when a later answer leaves the team out and drops it when the team
+   * moves or loses it. Adjusted during render, as `heldRanked` is above.
    */
-  const [chosenLeagues, setChosenLeagues] = useState<ReadonlyMap<Id<"teams">, string>>(
+  const [leagueLabels, setLeagueLabels] = useState<ReadonlyMap<Id<"leagues">, string>>(
     () => new Map(),
   );
-  const unkept = (shownRanked ?? []).flatMap(({ team, leagueName }) =>
-    leagueName && value.includes(team._id) && chosenLeagues.get(team._id) !== leagueName
-      ? [[team._id, leagueName] as const]
-      : [],
+  const answeredLabels = new Map(
+    (ranked ?? []).flatMap(({ team, leagueName }) =>
+      team.leagueId && leagueName ? [[team.leagueId, leagueName] as const] : [],
+    ),
   );
-  if (unkept.length > 0) setChosenLeagues(new Map([...chosenLeagues, ...unkept]));
+  const unlearned = [...answeredLabels].filter(([id, label]) => leagueLabels.get(id) !== label);
+  if (unlearned.length > 0) setLeagueLabels(new Map([...leagueLabels, ...unlearned]));
 
-  /**
-   * NEO-991 — one label per team on screen, the chosen ones and the rows on
-   * offer together: name and years, and the league only where two would
-   * otherwise read the same (a men's and a women's club of one name). So a
-   * chosen "Arsenal" and the other one on offer both say which they are.
-   */
-  const { optionLabels, chipLabelById } = useMemo(() => {
-    const chosen = (selectedRows ?? []).filter((row) => value.includes(row._id));
-    const teams = [...chosen, ...matches].map((team) => ({
+  /** The chosen teams and the rows on offer, as `teamOptionLabels` reads them. */
+  const chosenChoices = (selectedRows ?? [])
+    .filter((row) => value.includes(row._id))
+    .map((row) => ({
+      id: row._id,
+      // NEO-236: the chip is a display surface, so it carries the FULL name.
+      name: teamFullName(row),
+      yearsActive: row.yearsActive,
+      league: row.leagueId ? leagueLabels.get(row.leagueId) : undefined,
+    }));
+  const onScreen = [
+    ...chosenChoices,
+    ...matches.map((team) => ({
       id: team._id,
       name: teamFullName(team),
       yearsActive: team.yearsActive,
-      league: leagueNameById.get(team._id) ?? chosenLeagues.get(team._id),
-    }));
-    const all = teamOptionLabels(teams).map((label, i) => ({
-      id: teams[i].id,
-      name: teams[i].name,
+      league: leagueNameById.get(team._id),
+    })),
+  ];
+
+  /**
+   * NEO-991 — the teams whose league has told them from another of the same
+   * name, names compared without years (a chip shows none). Kept, so a chip
+   * holds its league after the other team leaves the list.
+   */
+  const [toldApart, setToldApart] = useState<ReadonlySet<Id<"teams">>>(() => new Set());
+  const byName = teamOptionLabels(onScreen.map(({ name, league }) => ({ name, league })));
+  const newlyToldApart = onScreen.filter(
+    (team, i) => byName[i] !== team.name && !toldApart.has(team.id),
+  );
+  if (newlyToldApart.length > 0) {
+    setToldApart(new Set([...toldApart, ...newlyToldApart.map((team) => team.id)]));
+  }
+
+  /**
+   * NEO-991 — a row on offer reads name and years, and the league only where two
+   * on screen would otherwise read the same (a men's and a women's club of one
+   * name).
+   */
+  const optionLabels = teamOptionLabels(onScreen)
+    .map((label, i) => ({
       label,
-      // The part added past "name · years", shown on the row and chip too.
+      // The part added past "name · years", shown on the row too.
       league:
-        label === teamOptionLabel(teams[i].name, teams[i].yearsActive)
+        label === teamOptionLabel(onScreen[i].name, onScreen[i].yearsActive)
           ? undefined
-          : teams[i].league,
-    }));
-    return {
-      optionLabels: all.slice(chosen.length),
-      chipLabelById: new Map(
-        all
-          .slice(0, chosen.length)
-          .map((t) => [t.id as string, t.league ? `${t.name} · ${t.league}` : t.name] as const),
-      ),
-    };
-  }, [selectedRows, value, matches, leagueNameById, chosenLeagues]);
+          : onScreen[i].league,
+    }))
+    .slice(chosenChoices.length);
+
+  /**
+   * NEO-991 — a chip reads the name, with the league where that has told it
+   * apart. Two chosen teams that would still read the same take their years.
+   */
+  const shortChipLabels = chosenChoices.map((team) =>
+    team.league && toldApart.has(team.id) ? `${team.name} · ${team.league}` : team.name,
+  );
+  const datedChipLabels = teamOptionLabels(chosenChoices);
+  const chipLabelById = new Map(
+    chosenChoices.map((team, i) => {
+      const short = shortChipLabels[i];
+      const shared = shortChipLabels.indexOf(short) !== shortChipLabels.lastIndexOf(short);
+      return [team.id as string, shared ? datedChipLabels[i] : short] as const;
+    }),
+  );
 
   // An exact match already exists — no "create" offer, it'd just be a
   // confusing duplicate-name affordance.
@@ -662,8 +688,6 @@ export default function TeamPicker({
   const addChip = (id: Id<"teams">) => {
     if (disabled) return;
     if (value.includes(id)) return;
-    const league = leagueNameById.get(id);
-    if (league) setChosenLeagues((kept) => new Map(kept).set(id, league));
     // NEO-556: a team picked over No Team REPLACES it. The list is only the
     // new team (No Team carries none), and that non-empty list is the one
     // signal the caller needs — see `TeamPickerNoTeam`.
@@ -756,7 +780,7 @@ export default function TeamPicker({
   const chipTextId = (id: Id<"teams">) => `${chipIdBase}-${id}`;
   const announcedName =
     onPicked && announcedId && value.includes(announcedId)
-      ? labelById.get(announcedId as unknown as string)
+      ? chipLabelById.get(announcedId as unknown as string)
       : undefined;
   const triggerDescribedBy =
     [ariaDescribedBy, changing ? chipTextId(value[0]) : undefined]

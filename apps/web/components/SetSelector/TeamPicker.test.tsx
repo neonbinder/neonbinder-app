@@ -2328,11 +2328,30 @@ describe("TeamPicker — same-name teams in two leagues", () => {
     expect(createRow()!.getAttribute("aria-describedby")).toBeNull();
   });
 
-  const men = makeTeam("t1", "Arsenal");
-  const women = makeTeam("t2", "Arsenal");
+  const inLeague = (id: string, leagueId: string | undefined, from?: number) => ({
+    ...makeTeam(id, "Arsenal", undefined, from ? { from } : undefined),
+    leagueId,
+  });
+  const men = inLeague("t1", "league-epl");
+  const women = inLeague("t2", "league-wsl");
   const bothLeagues = () => {
     currentCandidates = [men, women];
     currentLeagueNames = { t1: "EPL", t2: "WSL" };
+  };
+  /** The chip texts, in the order the teams are chosen. */
+  const chipTexts = () => screen.getAllByLabelText(/^Team: /).map((chip) => chip.textContent);
+  const removeNames = () =>
+    screen
+      .getAllByRole("button", { name: /^Remove team / })
+      .map((button) => button.getAttribute("aria-label"));
+  /** Mount with `rows` chosen; `again` re-renders after the mocked queries change. */
+  const chosenPicker = (...rows: Array<{ _id: Id<"teams"> }>) => {
+    currentSelectedRows = rows;
+    const element = () => (
+      <TeamPicker value={rows.map((row) => row._id)} onChange={vi.fn()} sportId={SPORT_ID} />
+    );
+    const view = render(element());
+    return { again: () => view.rerender(element()) };
   };
 
   it("names the league on the chosen chip, its remove button and the other option", () => {
@@ -2344,6 +2363,67 @@ describe("TeamPicker — same-name teams in two leagues", () => {
     expect(screen.getByLabelText("Team: Arsenal · EPL").textContent).toBe("Arsenal · EPL");
     expect(screen.getByRole("button", { name: "Remove team Arsenal · EPL" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "Add Arsenal · WSL" })).toBeTruthy();
+  });
+
+  it("names both leagues on two chosen chips whose years differ", () => {
+    const rows = [inLeague("t1", "league-epl", 1886), inLeague("t2", "league-wsl", 1987)];
+    currentCandidates = rows;
+    currentLeagueNames = { t1: "EPL", t2: "WSL" };
+    chosenPicker(...rows);
+
+    expect(chipTexts()).toEqual(["Arsenal · EPL", "Arsenal · WSL"]);
+    expect(removeNames()).toEqual(["Remove team Arsenal · EPL", "Remove team Arsenal · WSL"]);
+  });
+
+  it.each([
+    ["one league", "league-epl", { t1: "EPL", t2: "EPL" }],
+    ["no league", undefined, {}],
+  ])("tells two chosen chips of %s apart by their years", (_case, leagueId, names) => {
+    const rows = [inLeague("t1", leagueId, 1886), inLeague("t2", leagueId, 1987)];
+    currentCandidates = rows;
+    currentLeagueNames = names;
+    chosenPicker(...rows);
+
+    expect(chipTexts()).toEqual(["Arsenal · 1886–present", "Arsenal · 1987–present"]);
+    expect(removeNames()).toEqual([
+      "Remove team Arsenal · 1886–present",
+      "Remove team Arsenal · 1987–present",
+    ]);
+  });
+
+  it("leaves chips whose names differ as bare names", () => {
+    const rows = [men, { ...women, name: "Chelsea" }];
+    currentCandidates = rows;
+    currentLeagueNames = { t1: "EPL", t2: "WSL" };
+    chosenPicker(...rows);
+
+    expect(chipTexts()).toEqual(["Arsenal", "Chelsea"]);
+  });
+
+  it("announces the pick with the league its chip shows", async () => {
+    bothLeagues();
+    const Harness = () => {
+      const [value, setValue] = React.useState<Id<"teams">[]>([]);
+      return (
+        <TeamPicker
+          single
+          onPicked={() => {}}
+          value={value}
+          sportId={SPORT_ID}
+          onChange={(next) => {
+            currentSelectedRows = [women];
+            setValue(next);
+          }}
+        />
+      );
+    };
+    render(<Harness />);
+    openPopover();
+    fireEvent.click(screen.getByRole("option", { name: "Add Arsenal · WSL" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Team: Arsenal · WSL selected"),
+    );
   });
 
   it("keeps a chosen team's league once the results no longer hold that team", () => {
@@ -2359,7 +2439,7 @@ describe("TeamPicker — same-name teams in two leagues", () => {
     expect(screen.getByRole("option", { name: "Add Arsenal · WSL" })).toBeTruthy();
   });
 
-  it("keeps the league of a team picked here when the next results leave it out", () => {
+  it("keeps the league of a team picked here when the next results leave the other out", () => {
     bothLeagues();
     const Harness = () => {
       const [value, setValue] = React.useState<Id<"teams">[]>([]);
@@ -2369,7 +2449,7 @@ describe("TeamPicker — same-name teams in two leagues", () => {
           sportId={SPORT_ID}
           onChange={(next) => {
             currentSelectedRows = [men];
-            currentCandidates = [women];
+            currentCandidates = [men];
             setValue(next);
           }}
         />
@@ -2379,8 +2459,32 @@ describe("TeamPicker — same-name teams in two leagues", () => {
     openPopover();
     fireEvent.click(screen.getByRole("option", { name: "Add Arsenal · EPL" }));
 
+    expect(screen.queryByRole("option")).toBeNull();
     expect(screen.getByLabelText("Team: Arsenal · EPL")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Add Arsenal · WSL" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove team Arsenal · EPL" })).toBeTruthy();
+  });
+
+  it("drops the old league from the chip when the team moves or loses it", () => {
+    bothLeagues();
+    const { again } = chosenPicker(men);
+    expect(chipTexts()).toEqual(["Arsenal · EPL"]);
+
+    // Moved to a league no answer has named yet.
+    currentSelectedRows = [inLeague("t1", "league-championship")];
+    currentCandidates = [women];
+    again();
+    expect(chipTexts()).toEqual(["Arsenal"]);
+
+    // An answer names it.
+    currentCandidates = [inLeague("t1", "league-championship"), women];
+    currentLeagueNames = { t1: "EFL", t2: "WSL" };
+    again();
+    expect(chipTexts()).toEqual(["Arsenal · EFL"]);
+
+    currentSelectedRows = [inLeague("t1", undefined)];
+    currentCandidates = [women];
+    again();
+    expect(chipTexts()).toEqual(["Arsenal"]);
   });
 
   it("shows the league that tells a row apart over its old free-text league", () => {
