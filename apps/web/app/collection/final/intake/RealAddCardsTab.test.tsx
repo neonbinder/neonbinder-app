@@ -2744,8 +2744,9 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
     const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
     /** A run with one saved card, in a store that lists. */
-    const savedRun = (runId: string, options: Parameters<typeof setRun>[1]) => {
+    const savedRun = (runId: string, options: Parameters<typeof setRun>[1], job: Record<string, unknown> = {}) => {
       setRun(runId, options);
+      mocks.data.job = { ...(mocks.data.job as object), mode: "stream", ...job };
       mocks.data.listing = {};
       mocks.data.matches = [savedRow];
     };
@@ -2787,6 +2788,14 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
       view.rerender(<Tab runId={runId} />);
       await act(async () => {});
       expect(print()).not.toBeNull();
+    });
+
+    it.each(["processing", "succeeded"])("offers nothing on a zip run that is %s", async (status) => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false }, { mode: "zip", status, totalImages: 2, failedImages: 0, rejectedEntries: 0 });
+      render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).toBeNull();
     });
 
     it("offers nothing on an idle-closed binder run", async () => {
