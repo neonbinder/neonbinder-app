@@ -2319,21 +2319,30 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
   test("NEO-1087 — the comps line is year, set, variant and player: no Base, number or variation", async () => {
     const { w, runId } = await goldRun();
     await w.t.run((ctx) => ctx.db.patch(w.fx.gold1, { cardVariation: "Sliding" }));
-    const goldTitle = (await w.me.query(api.intakeRuns.getIntakeRun, { runId }))!.variantTitle!;
-    const { cardName } = (await w.t.run((ctx) => ctx.db.get(w.fx.gold1)))!;
-    expect(goldTitle).toMatch(/^2024 Topps Chrome .*Gold/);
-    expect((await byPair(w, runId)).get(w.pairIds[0])?.compsLine).toBe(`${goldTitle} ${cardName}`);
+    const goldLine = "2024 Topps Chrome Gold Refractor Dwight Gooden";
+    expect((await byPair(w, runId)).get(w.pairIds[0])?.compsLine).toBe(goldLine);
 
     await setTo(w, runId, w.fx.baseId, "keep");
     await drainScheduled(w.t);
 
     // The kept card keeps its own set; the Base card's line has no "Base".
     const rows = await byPair(w, runId);
-    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1, compsLine: `${goldTitle} ${cardName}` });
+    expect(rows.get(w.pairIds[0])).toMatchObject({ cardId: w.fx.gold1, compsLine: goldLine });
     expect(rows.get(w.pairIds[1])).toMatchObject({
       cardId: w.fx.strawberry2,
       compsLine: "2024 Topps Chrome Darryl Strawberry",
     });
+
+    // NB's stand-in for a missing name is a number, so it stays out: the card's
+    // printed players say who it is, or nobody does.
+    const lineOf = async (patch: Partial<Doc<"cardChecklist">>) => {
+      await w.t.run((ctx) => ctx.db.patch(w.fx.strawberry2, patch));
+      return (await byPair(w, runId)).get(w.pairIds[1])?.compsLine;
+    };
+    const playerId = await w.t.run(async (ctx) => (await ctx.db.query("players").first())?._id);
+    expect(await lineOf({ cardName: "Card #2", playerLinks: undefined })).toBe("2024 Topps Chrome");
+    expect(playerId).toBeDefined();
+    expect(await lineOf({ playerLinks: [{ playerId: playerId!, nameOnCard: "Straw" }] })).toBe("2024 Topps Chrome Straw");
   });
 
   test("keep: a pair added afterwards is matched in the new set", async () => {

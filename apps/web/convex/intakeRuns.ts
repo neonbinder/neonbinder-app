@@ -142,6 +142,7 @@ import { isWideCheck, pairCheckOf, versionLabel } from "./intakeIdentifyReads";
 import { CatalogReader, setLabel } from "./lib/catalogView";
 import { clampSearchQuery, SEARCH_QUERY_MAX_TOKENS } from "./lib/searchQueryClamp";
 import { isEmptyTitleQuery, parseTitleQuery, searchTextFor, searchWords, titleMatches } from "./lib/titleQuery";
+import { cardSubjectName } from "../lib/cards/unnamed-card";
 import { typedDisplayName } from "./variantDisplayName";
 import { variantTypeKind } from "./variantRole";
 import { variantShownParts } from "../lib/collection/variant-words";
@@ -379,18 +380,26 @@ export async function rowTitle(reader: CatalogReader, rowId: Id<"selectorOptions
  * variant and player ("2026 Stadium Club Lonestar Autographs Makai Lemon").
  * Jason, 2026-12-28: "Just year/set/variant (except base) and player name",
  * so no card number, variation or serial number, and the Base checklist adds
- * no word of its own. Each checklist is read once.
+ * no word of its own. A card NB has no name for ("Card #38") goes by its
+ * players' printed names. Each checklist is read once.
  */
 function compsLineReader(reader: CatalogReader) {
   const sets = new Map<Id<"selectorOptions">, string | undefined>();
-  return async (card: Pick<Doc<"cardChecklist">, "selectorOptionId" | "cardName">): Promise<string> => {
+  return async (
+    card: Pick<Doc<"cardChecklist">, "selectorOptionId" | "cardName" | "playerLinks">,
+  ): Promise<string> => {
     const rowId = card.selectorOptionId;
     if (!sets.has(rowId)) {
       const row = await reader.row(rowId);
-      const set = row?.level === "variantType" && variantTypeKind(row) === "base" ? await reader.setRef(rowId) : null;
-      sets.set(rowId, set ? setLabel(set) : await rowTitle(reader, rowId));
+      if (row?.level === "variantType" && variantTypeKind(row) === "base") {
+        const set = await reader.setRef(rowId);
+        sets.set(rowId, set ? setLabel(set) : undefined);
+      } else {
+        sets.set(rowId, await rowTitle(reader, rowId));
+      }
     }
-    return [sets.get(rowId), card.cardName].filter(Boolean).join(" ");
+    const printed = (card.playerLinks ?? []).map((link) => link.nameOnCard.trim()).filter(Boolean);
+    return [sets.get(rowId), cardSubjectName(card) ?? printed.join(" / ")].filter(Boolean).join(" ");
   };
 }
 
