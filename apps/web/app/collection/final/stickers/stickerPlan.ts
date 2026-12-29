@@ -4,19 +4,21 @@
  * A host (the inventory checklist, an Add Cards run, a card panel line) hands
  * over the box copies it wants stickers for. `saleStickers.mint` answers per
  * copy with a token or a refusal; this turns the copies and the answers into
- * the pages to print and the lines to say about what was left out.
+ * the pages to print, in card number order (NEO-1074), and the lines to say
+ * about what was left out that the seller can fix.
  *
  * No condition lives here that the server does not already decide: a refusal
  * is the server's word (no price, no cert, no public profile), and this only
- * words it.
+ * words it. A card under the seller's minimum is refused like any other and
+ * never prints, but is not listed (NEO-1074).
  */
 
 import { playerNameParts } from "../playerName";
-import { centsAsDollars } from "@/convex/lib/stickerMinimum";
 import { stickerUrl } from "@/lib/sale/sticker-link";
 import type { PriceStickerPage } from "@/lib/print/price-sticker-html";
 import type { api } from "@/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
+import { compareCardNumbers } from "../data/labels";
 import type { Card, Copy } from "../data/types";
 
 /**
@@ -26,13 +28,14 @@ import type { Card, Copy } from "../data/types";
  */
 export type MintResult = {
   username: string | null;
-  /** The minimum, in cents, a batch ask held cards to; absent when none was applied. */
-  minimumCents?: number;
   stickers: FunctionReturnType<typeof api.saleStickers.mint>["stickers"];
 };
 
 /** Why a copy got no sticker (`convex/saleStickers.ts`). */
 export type Refusal = Extract<MintResult["stickers"][number], { refusal: string }>["refusal"];
+
+/** The refusals a print says something about: the ones the seller can fix. */
+export type ListedRefusal = Exclude<Refusal, "under_minimum">;
 
 /**
  * The most copies one `mint` call takes (`MAX_MINT_COPIES`, `convex/saleStickers.ts`;
@@ -45,6 +48,8 @@ export interface StickerCopy {
   copyId: string;
   /** Copies on the line: the count rule below reads it. */
   quantity: number;
+  /** The card's number: the print order (NEO-1074). */
+  cardNumber: string;
   /** `#38 Griffey`: how a left-out card is named. The line under the code is the server's (`PlannedSticker.caption`). */
   caption: string;
 }
@@ -76,7 +81,8 @@ export function checklistStickerCopies(
   return copies.flatMap((copy) => {
     const card = cards.get(copy.cardId);
     if (!card || copy.homeKind !== "box") return [];
-    return [{ copyId: copy.id, quantity: copy.quantity, caption: stickerCaption(card.cardNumber, card.players[0]?.name) }];
+    const caption = stickerCaption(card.cardNumber, card.players[0]?.name);
+    return [{ copyId: copy.id, quantity: copy.quantity, cardNumber: card.cardNumber, caption }];
   });
 }
 
@@ -92,7 +98,6 @@ export function mintRuns(copies: readonly StickerCopy[]): string[][] {
 export function mergeMints(answers: readonly MintResult[]): MintResult {
   return {
     username: answers[0]?.username ?? null,
-    ...(answers[0]?.minimumCents !== undefined ? { minimumCents: answers[0].minimumCents } : {}),
     stickers: answers.flatMap((a) => a.stickers),
   };
 }
@@ -109,7 +114,7 @@ export interface PlannedSticker {
 
 /** Cards left out for one reason. */
 export interface LeftOut {
-  reason: Refusal;
+  reason: ListedRefusal;
   /** Each left-out card once, as the seller knows it. */
   captions: string[];
 }
@@ -117,8 +122,6 @@ export interface LeftOut {
 export interface StickerPlan {
   /** The seller's public username; null: no public profile. */
   username: string | null;
-  /** The minimum, in cents, the print was held to; null when none applied. */
-  minimumCents: number | null;
   stickers: PlannedSticker[];
   /** How many pages print. */
   total: number;
@@ -126,10 +129,9 @@ export interface StickerPlan {
 }
 
 /** What each refusal says, the seller's own words for what to do about it. */
-export const REFUSAL_LINE: Record<Refusal, string> = {
+export const REFUSAL_LINE: Record<ListedRefusal, string> = {
   no_profile: "Set up your public profile to print stickers",
   no_price: "No price yet",
-  under_minimum: "Under your minimum",
   caption_too_long: "Caption too long. Shorten it on the card",
   no_cert: "Add the cert number to print a sticker",
   own_card: "Only catalog cards can print stickers",
@@ -138,23 +140,23 @@ export const REFUSAL_LINE: Record<Refusal, string> = {
 };
 
 /** The order the left-out lines read in. */
-const REFUSAL_ORDER: Refusal[] = ["no_profile", "no_price", "under_minimum", "caption_too_long", "no_cert", "own_card", "not_in_box", "not_found"];
+const REFUSAL_ORDER: ListedRefusal[] = ["no_profile", "no_price", "caption_too_long", "no_cert", "own_card", "not_in_box", "not_found"];
 
-/** What a left-out reason says: `Under your $0.90 minimum` names the amount the print was held to. */
-export function refusalLine(reason: Refusal, minimumCents: number | null): string {
-  return reason === "under_minimum" && minimumCents !== null ? `Under your ${centsAsDollars(minimumCents)} minimum` : REFUSAL_LINE[reason];
-}
-
-/** The copies and the server's answers, as pages to print and what was left out. */
+/**
+ * The copies and the server's answers, as pages to print and what was left out.
+ * Both read in card number order, whatever order the host handed the copies in;
+ * equal numbers keep that order.
+ */
 export function planStickers(copies: readonly StickerCopy[], minted: MintResult): StickerPlan {
   const answers = new Map(minted.stickers.map((s) => [s.copyId as string, s]));
   const byPrint = new Map<string, PlannedSticker>();
-  const refused = new Map<Refusal, Set<string>>();
+  const refused = new Map<ListedRefusal, Set<string>>();
 
-  for (const copy of copies) {
+  for (const copy of [...copies].sort((a, b) => compareCardNumbers(a.cardNumber, b.cardNumber))) {
     const answer = answers.get(copy.copyId);
     if (answer === undefined || "refusal" in answer) {
       const reason = answer === undefined ? "not_found" : answer.refusal;
+      if (reason === "under_minimum") continue;
       const names = refused.get(reason) ?? new Set<string>();
       names.add(copy.caption);
       refused.set(reason, names);
@@ -169,7 +171,6 @@ export function planStickers(copies: readonly StickerCopy[], minted: MintResult)
   const stickers = [...byPrint.values()];
   return {
     username: minted.username,
-    minimumCents: minted.minimumCents ?? null,
     stickers,
     total: stickers.reduce((n, s) => n + s.count, 0),
     leftOut: REFUSAL_ORDER.flatMap((reason) => {
