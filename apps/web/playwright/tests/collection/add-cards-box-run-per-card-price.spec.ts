@@ -538,6 +538,7 @@ test(
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(runClosedNote).toBeVisible();
       await expect(runPrint).toBeVisible();
+      await expectAccessible(page, { label: "Add cards into a box, an ended run reopened with its stickers offered" });
 
       // Its dialog: the two cards over the $0.90 minimum print; Bell, at 25¢, is left out by name.
       await runPrint.click();
