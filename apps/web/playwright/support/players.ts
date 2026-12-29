@@ -123,8 +123,8 @@ export interface CareerEditorTeam {
   league?: string;
   /**
    * NEO-991: the league, as the dialog writes it ("MLB"), of the team that already has this full
-   * name. The dialog then says so and asks for Create a second time. `whenAsked` runs while the
-   * question is on screen and nothing is made yet.
+   * name. The dialog says so under the name before any Create, then the first Create asks for a
+   * second one. `whenAsked` runs while the question is on screen and nothing is made yet.
    */
   nameHeldIn?: string;
   whenAsked?: (dialog: Locator) => Promise<void>;
@@ -168,6 +168,11 @@ export async function createTeamInCareerEditor(page: Page, team: CareerEditorTea
     await expect(league).toHaveValue(team.league);
   }
   const create = dialog.getByRole("button", { name: `Create team ${full}` });
+  if (team.nameHeldIn !== undefined) {
+    // The hint: the whole line, and not yet the question (an alert, only after Create).
+    await expect(dialog.getByText(`${full} is already a team in ${team.nameHeldIn}.`, { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  }
   await create.click();
   if (team.aliasHeldBy !== undefined) {
     // The name is already answered to, by another era's alias: the dialog says which team, and

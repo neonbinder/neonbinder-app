@@ -3,8 +3,9 @@
 //
 // Two teams of one name (`Loc<token> Slt<token>`), no years, one in Major League Baseball and one in
 // NCAA, so neither the set's year nor the card's player can tell them apart. Proved here:
-//   1. New Team makes both. The second Create is refused once with a question naming the other
-//      league, and pressing Create again makes the team.
+//   1. New Team makes both. The second one's dialog says the name is a team in the other league, its
+//      first Create is refused with a question saying so, and pressing Create again makes the team.
+//      A team picker then offers the two by league, and the chosen chip keeps the league.
 //   2. Team Management: the two rows are told apart by league in their accessible names. Moving the
 //      place out of one team's Name into its Location (its full name stays the other team's) saves;
 //      moving it into the other's league is refused, and nothing is written.
@@ -16,8 +17,9 @@
 //
 // Which team a card carries: the drawer proves it by Card league, which follows the card's team
 // (NEO-569), beside one "Remove team <name>" chip. The chip alone proves only the name: it adds the
-// league when another listed team would read the same, which depends on the data. In step 4 the set
-// has two leagues, so a card with no team would have no league: the value there is the team's own.
+// league when another listed team would read the same, which depends on the data (step 1 lists both,
+// so there the league is asserted). In step 4 the set has two leagues, so a card with no team would
+// have no league: the value there is the team's own.
 //
 // THE PLAYER is the catalogue's own Shohei Ohtani, READ ONLY. His panel in Players is only the way to
 // the career editor, where a team is made; the chip comes straight off again and his Save is never
@@ -69,6 +71,30 @@ const leagueChip = (page: Page, league: string) => leagueGroup(page).getByRole("
 
 /** The chips move before the save lands ("Saving League…"), and the next drill reloads the page: wait for the save. */
 const expectLeaguesSaved = (page: Page) => expect(page.getByText("Saved League", { exact: true }).first()).toBeVisible();
+
+/**
+ * In the open player's career editor: the picker lists both teams of `team` by league, and the one
+ * picked keeps its league on its chip. The chip is a pick, not a stint, and comes off again.
+ */
+async function expectPickerTellsTheLeagues(page: Page, team: string): Promise<void> {
+  await page.getByRole("button", { name: "Add team" }).click();
+  await page.getByRole("textbox", { name: "Search teams" }).fill(team);
+  const results = page.getByRole("listbox", { name: "Team typeahead results" });
+  const ncaaOption = results.getByRole("option", { name: `Add ${team} · NCAA`, exact: true });
+  await expect(results.getByRole("option", { name: `Add ${team} · MLB`, exact: true })).toBeVisible();
+  await expect(ncaaOption).toBeVisible();
+  await expect(results.getByRole("option")).toHaveCount(2);
+  await expectAccessible(page, { label: "Team picker open on two teams of one name, told apart by league" });
+
+  await ncaaOption.click();
+  const chip = page.getByLabel(`Team: ${team} · NCAA`, { exact: true });
+  const remove = page.getByRole("button", { name: `Remove team ${team} · NCAA`, exact: true });
+  await expect(chip).toBeVisible();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(chip).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add team" })).toBeVisible();
+}
 
 /** On the open set row (born in Major League Baseball only): add NCAA to its leagues. */
 async function addNcaaToTheSet(page: Page): Promise<void> {
@@ -147,6 +173,7 @@ test(
       whenAsked: (dialog) =>
         expectAccessible(page, { within: dialog, label: "New Team, the name is a team in another league" }),
     });
+    await expectPickerTellsTheLeagues(page, TEAM);
 
     // ── STEP 2: Team Management tells the two apart, saves one, and refuses one league for both ──
     await page.getByRole("link", { name: "Teams", exact: true }).click();
