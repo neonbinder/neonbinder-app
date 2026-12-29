@@ -38,15 +38,26 @@ import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
 const mocks = vi.hoisted(() => {
   const mutations = new Map<string, ReturnType<typeof vi.fn>>();
+  type LocalStore = { getQuery: (ref: string, args: unknown) => unknown; setQuery: (ref: string, args: unknown, value: unknown) => void };
+  type OptimisticUpdate = (local: LocalStore, args: unknown) => void;
+  const optimistic = new Map<string, OptimisticUpdate>();
   return {
     mutations,
+    optimistic,
     uploading: false,
     /** NEO-781 — the `enabled` argument of each `useDrillState` call, newest last. */
     drillEnabled: [] as (boolean | undefined)[],
     mutation(name: string) {
       let fn = mutations.get(name);
       if (!fn) {
-        fn = vi.fn(() => Promise.resolve(null));
+        const made = vi.fn((..._args: unknown[]) => Promise.resolve(null));
+        // NEO-1102 — the optimistic half a screen hands over is kept by name, for a test to run.
+        fn = Object.assign(made, {
+          withOptimisticUpdate: (update: OptimisticUpdate) => {
+            optimistic.set(name, update);
+            return made;
+          },
+        });
         mutations.set(name, fn);
       }
       return fn;
@@ -2704,8 +2715,8 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     }
   });
 
-  it("offers Print stickers for this run after Done, on a box run that saved a card, and nowhere else (NEO-831)", async () => {
-    const print = () => screen.queryByRole("button", { name: "Print stickers for this run" });
+  it("offers Print all stickers after Done, on a box run that saved a card, and nowhere else (NEO-831)", async () => {
+    const print = () => screen.queryByRole("button", { name: "Print all stickers" });
     const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
     const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
     for (const [homeKind, listing, shown] of [
@@ -2737,7 +2748,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     ];
     render(<Tab runId={runId} />);
     await pressDone();
-    fireEvent.click(screen.getByRole("button", { name: "Print stickers for this run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print all stickers" }));
     await waitFor(() =>
       expect(mocks.mutation("saleStickers.mint")).toHaveBeenCalledWith(expect.objectContaining({ copyIds: ["copy1", "rest1"] })),
     );
@@ -2746,7 +2757,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
   });
 
   describe("Print stickers for a run that ended without Done here (NEO-1089)", () => {
-    const print = () => screen.queryByRole("button", { name: "Print stickers for this run" });
+    const print = () => screen.queryByRole("button", { name: "Print all stickers" });
     const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
     const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
     /** A run with one saved card, in a store that lists. */
@@ -2824,8 +2835,8 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     });
     render(<Tab runId={runId} />);
     await pressDone();
-    fireEvent.click(screen.getByRole("button", { name: "Print stickers for this run" }));
-    const dialog = await screen.findByRole("dialog", { name: "Print stickers for this run" });
+    fireEvent.click(screen.getByRole("button", { name: "Print all stickers" }));
+    const dialog = await screen.findByRole("dialog", { name: "Print all stickers" });
     await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe("4 stickers to print"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
     await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
@@ -2847,7 +2858,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
 
 describe("NEO-1102: Print new stickers, mid-run", () => {
   const NEW = "Print new stickers";
-  const ALL = "Print stickers for this run";
+  const ALL = "Print all stickers";
   const newButton = () => screen.queryByRole("button", { name: NEW });
   const allButton = () => screen.queryByRole("button", { name: ALL });
   const held = () => newButton()?.getAttribute("aria-disabled") === "true";
@@ -3004,7 +3015,94 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     expect(held()).toBe(false);
   });
 
-  it("on a finished run, is beside Print stickers for this run only while the two differ", async () => {
+  /** Runs the screen's optimistic update over `lists`, as the client would, and gives back what it wrote. */
+  const optimisticOver = (lists: Record<string, unknown[] | undefined>, args: unknown) => {
+    const written: Record<string, unknown> = {};
+    mocks.optimistic.get("intakeRuns.recordIntakeStickerPrint")!(
+      { getQuery: (ref) => lists[ref], setQuery: (ref, _args, value) => void (written[ref] = value) },
+      args,
+    );
+    return written;
+  };
+
+  it("holds the button before the record answers, so a second press can't reprint the batch", async () => {
+    const rows = [saved(1, { savedQuantity: 3, savedPrintedQuantity: 1 }), saved(2)];
+    const { runId, answer } = show(rows);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    let shown: unknown[] = [];
+    record().mockImplementation((args: unknown) => {
+      shown = optimisticOver({ "intakeRuns.listIntakeMatches": rows }, args)["intakeRuns.listIntakeMatches"] as unknown[];
+      return new Promise(() => {});
+    });
+    await press(await openDialog(NEW, "3 stickers to print"), "Print");
+    expect(record()).toHaveBeenCalledWith(expect.objectContaining({ runId }));
+    await answer(shown);
+    expect(held()).toBe(true);
+    fireEvent.click(newButton()!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(printPriceStickers).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the printed counts with the server's maths, on whichever row list is read", async () => {
+    show([saved(1)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    const rows = [
+      saved(1, { savedQuantity: 3, savedPrintedQuantity: 2 }),
+      saved(2, { savedRestCopyId: "rest2", savedRestQuantity: 2 }),
+      saved(3),
+    ];
+    const args = {
+      runId: "r",
+      lines: [
+        { copyId: "copy1", printed: 1 },
+        { copyId: "rest2", printed: 9 },
+      ],
+    };
+    for (const list of ["intakeRuns.listIntakeMatches", "intakeRuns.listIntakeMatchRows"]) {
+      const written = optimisticOver({ [list]: rows }, args);
+      expect(Object.keys(written)).toEqual([list]);
+      const [one, two, three] = written[list] as Record<string, unknown>[];
+      // Never lower than it was, never past the copies on the line.
+      expect(one.savedPrintedQuantity).toBe(2);
+      expect(two.savedRestPrintedQuantity).toBe(2);
+      expect(two.savedPrintedQuantity).toBeUndefined();
+      expect(three).toBe(rows[2]);
+    }
+    expect(optimisticOver({}, args)).toEqual({});
+  });
+
+  it("records more lines than one call takes as 200 and then the rest, both sent at once", async () => {
+    const { runId } = show(Array.from({ length: 201 }, (_, i) => saved(i + 1)));
+    await screen.findByRole("button", { name: "Done adding photos" });
+    record().mockImplementation(() => new Promise(() => {}));
+    await press(await openDialog(NEW, "201 stickers to print"), "Print");
+    const calls = record().mock.calls.map(([args]) => args as { runId: string; lines: unknown[] });
+    expect(calls.map((c) => [c.runId, c.lines.length])).toEqual([
+      [runId, 200],
+      [runId, 1],
+    ]);
+  }, 30_000);
+
+  it("does not record a card under the minimum, which never prints", async () => {
+    answerMint({ copy2: "under_minimum" });
+    const { runId } = show([saved(1), saved(2)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "1 sticker to print"), "Print");
+    expect(record()).toHaveBeenCalledWith({ runId, lines: [{ copyId: "copy1", printed: 1 }] });
+  });
+
+  it("moves focus to the header's counts when the button goes and no other sticker button is there", async () => {
+    const { answer } = show([saved(1, { savedPrintedQuantity: 1 }), saved(2)], { open: false });
+    await screen.findByRole("button", { name: ALL });
+    newButton()!.focus();
+    await answer([]);
+    expect(newButton()).toBeNull();
+    expect(allButton()).toBeNull();
+    const counts = screen.getByText("Needs you", { selector: "dt" }).closest("dl")!;
+    await waitFor(() => expect(document.activeElement).toBe(counts));
+  });
+
+  it("on a finished run, is beside Print all stickers only while the two differ", async () => {
     // Nothing printed yet: they would be the same print.
     const { answer } = show([saved(1), saved(2)], { open: false });
     await screen.findByRole("button", { name: ALL });
@@ -3031,7 +3129,7 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     }
   });
 
-  it("Print stickers for this run prints every saved card, printed or not, and records it", async () => {
+  it("Print all stickers prints every saved card, printed or not, and records it", async () => {
     const { runId } = show([saved(1, { savedQuantity: 2, savedPrintedQuantity: 2 }), saved(2)], { open: false });
     await screen.findByRole("button", { name: ALL });
     await press(await openDialog(ALL, "3 stickers to print"), "Print");
@@ -3045,7 +3143,7 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     });
   });
 
-  it("moves focus to Print stickers for this run when a print leaves nothing new on a finished run", async () => {
+  it("moves focus to Print all stickers when a print leaves nothing new on a finished run", async () => {
     const { answer } = show([saved(1, { savedPrintedQuantity: 1 }), saved(2)], { open: false });
     await screen.findByRole("button", { name: ALL });
     await press(await openDialog(NEW, "1 sticker to print"), "Print");

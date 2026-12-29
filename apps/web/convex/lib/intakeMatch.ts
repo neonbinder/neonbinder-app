@@ -224,6 +224,15 @@ export function intakeSavedPairOwns(run: { variantId?: string; scope?: unknown; 
 }
 
 /**
+ * NEO-1102 — a saved line's printed sticker count once `printed` is in: the
+ * larger of what it had and what arrived, never past the copies the run put on
+ * the line. The record mutation stores this, and the screen shows it at once.
+ */
+export function intakePrintedCount(had: number | undefined, printed: number, saved: number | undefined): number {
+  return Math.max(had ?? 0, Math.min(printed, saved ?? 1));
+}
+
+/**
  * NEO-1073 — "This card is already in this run", asked for the two repeats that
  * can't be taken as two copies: a raw 1 of 1 (`oneOfOne`), and a serial number
  * an earlier scan of the card has too. Every other repeat just counts.

@@ -32,7 +32,11 @@ export interface PrintPriceStickersProps {
   className?: string;
   /** A batch print (checklist, Add Cards): cards under the seller's minimum price are left out. A single card's own print leaves it off. */
   applyMinimum?: boolean;
-  /** NEO-1102 — the copies that went to the printer, as they were when the button was pressed. Never called for a print that failed or was cancelled here. */
+  /**
+   * NEO-1102 — the copies that went to the printer, as they were when the button was pressed. Not called for a
+   * print that failed, or for this dialog's own Cancel. `afterprint` also fires when the browser's print window
+   * is cancelled, so that counts as printed.
+   */
   onPrinted?: (printed: readonly StickerCopy[]) => void;
   /** NEO-1102 — with no copies, the button stays in place, held with `aria-disabled`, instead of being left out. */
   keepWhenEmpty?: boolean;

@@ -120,6 +120,7 @@ import {
   intakeBulkGroup,
   intakeLeastSure,
   intakeNamesFor,
+  intakePrintedCount,
   intakeShownCheckState,
   intakeAsksRepeat,
   intakeSavedPairOwns,
@@ -2100,25 +2101,23 @@ export const recordIntakeStickerPrint = mutation({
       if (!Number.isInteger(printed) || printed < 0) {
         refuse(COLLECTION_ERRORS.invalid, "A sticker count is a whole number.");
       }
-      const own = (
-        await ctx.db
-          .query("intakeMatches")
-          .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
-          .collect()
-      ).find((row) => row.runId === run._id);
+      const own = await ctx.db
+        .query("intakeMatches")
+        .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
+        .filter((q) => q.eq(q.field("runId"), run._id))
+        .first();
       if (own) {
-        const count = Math.max(own.savedPrintedQuantity ?? 0, Math.min(printed, own.savedQuantity ?? 1));
+        const count = intakePrintedCount(own.savedPrintedQuantity, printed, own.savedQuantity);
         if (count !== own.savedPrintedQuantity) await ctx.db.patch(own._id, { savedPrintedQuantity: count });
         continue;
       }
-      const rest = (
-        await ctx.db
-          .query("intakeMatches")
-          .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copyId))
-          .collect()
-      ).find((row) => row.runId === run._id);
+      const rest = await ctx.db
+        .query("intakeMatches")
+        .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copyId))
+        .filter((q) => q.eq(q.field("runId"), run._id))
+        .first();
       if (rest) {
-        const count = Math.max(rest.savedRestPrintedQuantity ?? 0, Math.min(printed, rest.savedRestQuantity ?? 1));
+        const count = intakePrintedCount(rest.savedRestPrintedQuantity, printed, rest.savedRestQuantity);
         if (count !== rest.savedRestPrintedQuantity) await ctx.db.patch(rest._id, { savedRestPrintedQuantity: count });
       }
     }

@@ -57,7 +57,7 @@
 // attempt's own set, which stands with the set. The per-card price is the card's
 // own (`intakeMatches.minPriceCents`, then the copy's `minPriceCents`). Self-cleaning on any path (the finally).
 //
-// NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
+// NEO-831: once the run is done, a box run offers "Print all stickers" for the cards it
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
 // throughout), and still after a reload of the ended run (NEO-1089). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
 // to print. Bell, at the 25¢ common price, is left out and not named, so there is no "Left out"
@@ -518,9 +518,9 @@ test(
       await expect(savedMcfadden(/^Saved \+2\b/)).toHaveCount(1);
       await expect(savedMcfadden(/^Saved \+1\b/)).toHaveCount(1);
 
-      // NEO-831: "Print stickers for this run" waits for the run to be done. The embedded
+      // NEO-831: "Print all stickers" waits for the run to be done. The embedded
       // checklist's own "Print price stickers" is there throughout, inside its region.
-      const runPrint = page.getByRole("button", { name: "Print stickers for this run", exact: true });
+      const runPrint = page.getByRole("button", { name: "Print all stickers", exact: true });
       const checklistPrint = page
         .getByRole("region", { name: `Checklist, 2024 ${setName} Base`, exact: true })
         .getByRole("button", { name: "Print price stickers", exact: true });
@@ -544,13 +544,13 @@ test(
       // Its dialog: the two cards over the $0.90 minimum print. Bell, at 25¢, doesn't, and under the
       // minimum is not a reason it lists, so there is no "Left out" (NEO-1074).
       await runPrint.click();
-      const stickers = page.getByRole("dialog", { name: "Print stickers for this run", exact: true });
+      const stickers = page.getByRole("dialog", { name: "Print all stickers", exact: true });
       await expect(stickers.getByRole("status")).toHaveText("4 stickers to print");
       await expect(stickers.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
       await expect(stickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
       const printIt = stickers.getByRole("button", { name: "Print", exact: true });
       await expect(printIt).toBeFocused();
-      await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
+      await expectAccessible(page, { within: stickers, label: "Add cards, Print all stickers" });
       const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => printIt.click());
       // A page for each copy of the cards that print (McFadden's two at $2.00 and one at $3.00, Bowe's one),
       // each under its own card's caption.

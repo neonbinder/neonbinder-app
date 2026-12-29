@@ -38,6 +38,7 @@ import {
   noteIntakePairsChanged,
 } from "./intakeRuns";
 import { MAX_INTAKE_CHECK_ATTEMPTS } from "./intakeIdentify";
+import { MINT_AT_A_TIME } from "../app/collection/final/stickers/stickerPlan";
 import { COMMON_PRICE_ERROR } from "./listingGate";
 
 import { scheduledUsageEvents, usageEventEnvOff, usageEventEnvOn } from "../lib/testing/usage-events";
@@ -4977,6 +4978,33 @@ describe("NEO-1102 — the stickers a run has printed", () => {
     await expect(w.them.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Intake run not found/);
     await expect(w.t.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Not authenticated/);
     expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+  });
+
+  test("the screen records in batches the mutation takes, and exactly that many lines are accepted", async () => {
+    expect(MINT_AT_A_TIME).toBe(INTAKE_STICKER_LINES_MAX);
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    await w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+      runId,
+      lines: Array.from({ length: INTAKE_STICKER_LINES_MAX }, () => ({ copyId, printed: 1 })),
+    });
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(1);
+  });
+
+  test("a split save's rest line is left unchanged by another run's record", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await save(w, runId, p[0], 3, { homeId: binder });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    const otherRunId = await w.t.run((ctx) =>
+      ctx.db.insert("intakeRuns", { userId: ME.subject, jobId: "job-other", homeId: w.boxId, createdAt: 0, lastActivityAt: 0 }),
+    );
+    await record(w, otherRunId, restId, 2);
+    expect((await tile(w, runId, p[0])).savedRestPrintedQuantity).toBeUndefined();
   });
 
   test("a line of another run is passed over; a bad count or too many lines is refused", async () => {

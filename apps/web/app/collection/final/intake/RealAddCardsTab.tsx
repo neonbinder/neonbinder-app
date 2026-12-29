@@ -18,12 +18,14 @@ import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router";
 import { useAuth } from "@clerk/clerk-react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
+import type { OptimisticLocalStore } from "convex/browser";
 import NeonButton from "@/components/modules/NeonButton";
 import { LiveLine, RunGlyph, type RunLineKind } from "@/components/modules/RunLedger";
 import { Input } from "@/components/primitives/Input";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ENTRY_TOO_MANY_PIXELS } from "@/convex/lib/extractRejections";
+import { intakePrintedCount } from "@/convex/lib/intakeMatch";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
 import { usePlaceholderUpload } from "@/src/hooks/usePlaceholderUpload";
 import { useWarmPreprocess } from "@/src/hooks/useWarmPreprocess";
@@ -288,7 +290,7 @@ const DRAWER = `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]`;
 /** Saved lines whose photos one read asks for (the server's `MAX_PHOTOS_OF`). */
 const MAX_LINE_PHOTOS = 100;
 /** NEO-1102 — said when a print went through but its count could not be saved. */
-export const STICKERS_NOT_RECORDED = "Printed, but we couldn't save that. These stickers will show as new again.";
+export const STICKERS_NOT_RECORDED = "Printed, but we couldn't save that. You may see some of these as new again.";
 /** Marks "Done adding photos" for focus moves (a control carries no DOM id). */
 const DONE_ATTR = "data-intake-done";
 /** Marks a lane's section, so a photo's viewer can fall back to that lane's heading. */
@@ -2106,6 +2108,45 @@ function useRunMatches(run: RunSummary | null): { matches: IntakeMatchRow[] | un
   return { matches: list, savedArrived: arrived };
 }
 
+/** A row list's saved lines, as far as their printed sticker counts go. */
+type PrintedLines = {
+  savedCopyId?: Id<"collectionCopies">;
+  savedQuantity?: number;
+  savedPrintedQuantity?: number;
+  savedRestCopyId?: Id<"collectionCopies">;
+  savedRestQuantity?: number;
+  savedRestPrintedQuantity?: number;
+};
+
+/**
+ * NEO-1102 — the record mutation's optimistic half: the printed counts show on
+ * whichever row list the run is read from, so the button updates at once and a
+ * second press can't print the same batch. The server's maths; Convex drops it
+ * when the server answers, the record failing included.
+ */
+function showPrinted(
+  local: OptimisticLocalStore,
+  { runId, lines }: { runId: Id<"intakeRuns">; lines: { copyId: Id<"collectionCopies">; printed: number }[] },
+) {
+  const asked = new Map(lines.map((l) => [l.copyId, l.printed]));
+  const counted = <Row extends PrintedLines>(row: Row): Row => {
+    const own = row.savedCopyId && asked.get(row.savedCopyId);
+    const rest = row.savedRestCopyId && asked.get(row.savedRestCopyId);
+    if (own === undefined && rest === undefined) return row;
+    return {
+      ...row,
+      ...(own !== undefined ? { savedPrintedQuantity: intakePrintedCount(row.savedPrintedQuantity, own, row.savedQuantity) } : {}),
+      ...(rest !== undefined
+        ? { savedRestPrintedQuantity: intakePrintedCount(row.savedRestPrintedQuantity, rest, row.savedRestQuantity) }
+        : {}),
+    };
+  };
+  const single = local.getQuery(api.intakeRuns.listIntakeMatches, { runId });
+  if (single) local.setQuery(api.intakeRuns.listIntakeMatches, { runId }, single.map(counted));
+  const wide = local.getQuery(api.intakeRuns.listIntakeMatchRows, { runId });
+  if (wide) local.setQuery(api.intakeRuns.listIntakeMatchRows, { runId }, wide.map(counted));
+}
+
 /**
  * NEO-939 — the run's saved rows for the wide checklist panel: the same array
  * until one of them changes. NEO-1073: only a row that holds a line, and
@@ -2306,19 +2347,22 @@ function RunWorkspace({
   const newStickerCopies: StickerCopy[] = stickerLines.flatMap(({ copy, printed }) =>
     copy.quantity > printed ? [{ ...copy, quantity: copy.quantity - printed }] : [],
   );
-  const recordStickerPrint = useMutation(api.intakeRuns.recordIntakeStickerPrint);
+  const recordStickerPrint = useMutation(api.intakeRuns.recordIntakeStickerPrint).withOptimisticUpdate(showPrinted);
   const recordStickers = async (printed: readonly StickerCopy[]) => {
     const lines = printed.map((c) => ({ copyId: c.copyId as Id<"collectionCopies">, printed: c.printedTotal ?? c.quantity }));
+    // Every batch is sent at once, so every line's optimistic count is in before the button can be pressed again.
+    const sent: Promise<null>[] = [];
+    for (let at = 0; at < lines.length; at += MINT_AT_A_TIME) {
+      sent.push(recordStickerPrint({ runId: run._id, lines: lines.slice(at, at + MINT_AT_A_TIME) }));
+    }
     try {
-      for (let at = 0; at < lines.length; at += MINT_AT_A_TIME) {
-        await recordStickerPrint({ runId: run._id, lines: lines.slice(at, at + MINT_AT_A_TIME) });
-      }
+      await Promise.all(sent);
     } catch {
       notify(STICKERS_NOT_RECORDED);
     }
   };
   // NEO-1102 — "Print new stickers" stands through an open run. On a finished
-  // one it shows only while it differs from "Print stickers for this run": some
+  // one it shows only while it differs from "Print all stickers": some
   // printed, some not. It is never taken from under its own open dialog.
   const stickersFinished = done || streamEnded;
   const [newStickersOpen, setNewStickersOpen] = useState(false);
@@ -2326,11 +2370,13 @@ function RunWorkspace({
     newStickersOpen ||
     (run.homeKind === "box" &&
       (stickersFinished ? newStickerCopies.length > 0 && stickerLines.some((l) => l.printed > 0) : jobOpen));
-  // When it goes and focus goes with it, land on the run's other sticker button.
+  // When it goes and focus goes with it, land on the run's other sticker button,
+  // else on the header's counts, which are always there.
   const runStickers = useRef<HTMLSpanElement>(null);
+  const headerCounts = useRef<HTMLDListElement>(null);
   const landOnRunStickers = useCallback(() => {
     requestAnimationFrame(() => {
-      if (focusFell()) runStickers.current?.querySelector("button")?.focus();
+      if (focusFell()) (runStickers.current?.querySelector("button") ?? headerCounts.current)?.focus();
     });
   }, []);
   const watchNewStickers = useCallback(
@@ -2992,7 +3038,7 @@ function RunWorkspace({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
+        <dl ref={headerCounts} tabIndex={-1} className={`m-0 flex flex-wrap gap-x-5 gap-y-1 rounded-sm ${RING}`}>
           {(
             [
               ["Reading", lanes.reading.length, "text-neon-blue-text"],
@@ -3068,7 +3114,7 @@ function RunWorkspace({
             <span ref={runStickers} className="contents">
               <PrintPriceStickers
                 copies={savedStickerCopies}
-                label="Print stickers for this run"
+                label="Print all stickers"
                 applyMinimum
                 onPrinted={(printed) => void recordStickers(printed)}
               />
