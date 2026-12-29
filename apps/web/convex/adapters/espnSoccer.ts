@@ -41,6 +41,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 /** Generic on purpose: nothing that names the service or a person. */
 const USER_AGENT = "Mozilla/5.0";
 export const ESPN_SOCCER_MAX_IN_FLIGHT = 4;
+/** A club with a longer name is skipped. */
+export const ESPN_SOCCER_CLUB_NAME_MAX = 120;
 export const ESPN_SOCCER_MAX_BYTES = {
   /** A site roster is the big read: every player, with links and statistics. */
   roster: 2 * 1024 * 1024,
@@ -251,7 +253,7 @@ function readClubs(
     const team = isRecord(entry) && isRecord(entry.team) ? entry.team : {};
     const teamId = idOf(team.id);
     const name = cleanName(team.displayName);
-    if (!teamId || !name) {
+    if (!teamId || !name || name.length > ESPN_SOCCER_CLUB_NAME_MAX) {
       skipped += 1;
       continue;
     }

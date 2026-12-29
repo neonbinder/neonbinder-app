@@ -10,8 +10,8 @@ import { api } from "@/convex/_generated/api";
 // with syncSource "espnSoccer" (the soccer night, men's and women's clubs) to
 // plant one soccer sync suggestion on a player it made through the UI (found by
 // exact name; see `api.testing.seedMyTestFootballSuggestion`), so the review
-// screens have something to show without the nightly soccer sync. It takes
-// `espnSoccerAthleteId` (men) or `espnWomensSoccerAthleteId`, 9000000 or more, a
+// screens have something to show without the nightly soccer sync. It takes the
+// player's ESPN athlete id (the men's or the women's), 9000000 or more, a
 // range no real ESPN id reaches. `season` is the season's START year. The night
 // reads no managers, so the row takes no `source` and no `weeks`. Fixture links
 // for Remove Sync Links go through /testing/seed-football-links.

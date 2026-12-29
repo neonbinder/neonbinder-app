@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { isInsideRegularSeason } from "./espnCoaches";
 import {
   createEspnSoccerClient,
+  ESPN_SOCCER_CLUB_NAME_MAX,
   ESPN_SOCCER_LEAGUES,
   ESPN_SOCCER_MAX_IN_FLIGHT,
   ESPN_SOCCER_URLS,
@@ -137,6 +138,21 @@ describe("listClubs", () => {
         ],
         skipped: 2,
       },
+    });
+  });
+
+  test(`a club named past ${ESPN_SOCCER_CLUB_NAME_MAX} characters is skipped and counted`, async () => {
+    expect(ESPN_SOCCER_CLUB_NAME_MAX).toBe(120);
+    const fits = "a".repeat(120);
+    const f = serving(
+      teamList([
+        { id: "900", displayName: fits },
+        { id: "901", displayName: "b".repeat(121) },
+      ]),
+    );
+    expect(await client(f).listClubs("eng.1")).toEqual({
+      ok: true,
+      data: { clubs: [{ teamId: "900", name: fits }], skipped: 1 },
     });
   });
 

@@ -489,6 +489,77 @@ describe("soccerSync: failures", () => {
     expect(s.mensClubs.lastRun?.counts.created).toBe(2);
   });
 
+  test.each([
+    { gender: "men", domestic: "eng.1", continental: "uefa.champions", club: ROVERS, athlete: "9400101", slot: "espnSoccerAthleteId", pass: "mensClubs" },
+    { gender: "women", domestic: "usa.nwsl", continental: "uefa.wchampions", club: ROVERS_W, athlete: "9400201", slot: "espnWomensSoccerAthleteId", pass: "womensClubs" },
+  ] as const)(
+    "a failed $gender's domestic club list skips that gender's continental league, with a note",
+    async ({ gender, domestic, continental, club, athlete, slot, pass }) => {
+      const t = convexTest(schema, modules);
+      await seedWorld(t);
+      const world = standardWorld();
+      world.listStatus[domestic] = 404;
+      world.leagues[continental] = [club];
+      const { calls } = installEspn(world);
+      await night(t);
+      expect(calls.filter((c) => c.endsWith(`/teams/${club}/roster`))).toEqual([]);
+      expect(await holderOf(t, slot, athlete)).toBeNull();
+      const s = await state(t);
+      expect(s[pass].lastRun?.outcome).toBe("partial");
+      expect(s[pass].lastRun?.detail?.failures).toContain(
+        `${continental}: not read tonight, because a ${gender}'s domestic league's club list could not be read.`,
+      );
+      expect(s[pass].leagueSeasons?.map((e) => e.league)).not.toContain(continental);
+      // The other gender's continental league is read as usual.
+      const other = gender === "men" ? "uefa.wchampions" : "uefa.champions";
+      const otherPass = gender === "men" ? "womensClubs" : "mensClubs";
+      expect(requestsFor(calls, other).some((c) => c.includes("teams?limit"))).toBe(true);
+      expect(s[otherPass].lastRun?.outcome).toBe("ok");
+      expect(s[otherPass].lastRun?.detail?.failures.join(" ")).not.toContain("not read tonight");
+    },
+  );
+
+  test("the run detail lists failures first, folds the per-club notes, and splits the waiting clubs", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    const unlinked = Array.from({ length: 60 }, (_, i) => String(9400500 + i));
+    world.leagues["eng.1"] = [ROVERS, ATHLETIC, WANDERERS, ...unlinked];
+    delete world.leagues["eng.2"];
+    world.leagues["usa.nwsl"] = [ROVERS_W, ATHLETIC_W];
+    world.rosters[ROVERS_W] = { ...world.rosters[ROVERS_W], from: 2027 };
+    world.rosters[ATHLETIC_W] = { athletes: [person("9400202", "Linnet Oakhollow")], from: 2027 };
+    world.listStatus["esp.1"] = 404;
+    world.rosters[ROVERS] = {
+      athletes: [
+        person("9400101", "Corwin Ashbell"),
+        person("9400104", "Invented Ba&#287;Li"),
+        person("9400105", "Invented Dem&#305;R"),
+      ],
+    };
+    world.rosters[ATHLETIC] = { athletes: [] };
+    world.rosters[WANDERERS] = { athletes: [] };
+    installEspn(world);
+    await night(t);
+
+    const after = await state(t);
+    expect(after.womensClubs.lastRun?.detail?.failures).toContain(
+      "usa.nwsl: ESPN's roster holds the 2027 squad for 2 club(s); they were skipped.",
+    );
+    const lines = after.mensClubs.lastRun?.detail?.failures ?? [];
+    expect(lines[0]).toContain("esp.1");
+    expect(lines).toContain("eng.1: ESPN lists nobody for 2 club(s); nothing was written for them.");
+    expect(lines).toContain(
+      "eng.1: ESPN writes 2 name(s) with wrong capitals; nothing is created or renamed from them.",
+    );
+    const waiting = lines.filter((line) => line.startsWith("Waiting: eng.1:"));
+    expect(waiting.length).toBeGreaterThan(1);
+    expect(lines.every((line) => line.length <= 500)).toBe(true);
+    for (const id of unlinked) {
+      expect(waiting.filter((line) => line.includes(`Club ${id} (${id})`))).toHaveLength(1);
+    }
+  });
+
   test("a 403 stops the rest of the night's requests", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
@@ -584,9 +655,9 @@ describe("soccerSync: names", () => {
     expect(player?.aliases).toBeUndefined();
     expect(player?.teamYears).toEqual([season(w.rovers)]);
     expect(await questions(t)).toEqual([]);
-    const notes = (await state(t)).mensClubs.lastRun?.detail?.failures.join(" ");
-    expect(notes).toContain("Invented BağLi");
-    expect(notes).toContain("Invented DemıR");
+    expect((await state(t)).mensClubs.lastRun?.detail?.failures).toContain(
+      "eng.1: ESPN writes 2 name(s) with wrong capitals; nothing is created or renamed from them.",
+    );
   });
 
   // A man with no soccer id is not set aside for a women's row, so the name alone must not link.

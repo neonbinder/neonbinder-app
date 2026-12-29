@@ -33,9 +33,14 @@
  *
  *  - A league whose club list or season dates cannot be read writes nothing;
  *    the other leagues run.
- *  - One club's failed roster skips that club only. An empty roster is a note.
+ *  - A domestic league whose club list cannot be read also skips its gender's
+ *    continental league, which would otherwise read that league's clubs as its
+ *    own.
+ *  - One club's failed roster skips that club only. An empty roster is a note,
+ *    counted in one line a league (as miscased names and clubs skipped for
+ *    another season's squad are).
  *  - A club no NB team holds (or two era rows the season cannot pick between)
- *    waits, and its ESPN id is listed in `lastRun.detail`.
+ *    waits, and its ESPN name and id are listed in `lastRun.detail`.
  *  - A 403 or 429 from ESPN stops the rest of the night's requests.
  *  - The last step throws when any pass failed, so Sentry hears of it; a dry
  *    run never throws.
@@ -73,7 +78,7 @@ import {
 } from "./footballSync";
 import { addCounts, emptyCounts, lastRunCounts, safetyCountsOf, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { checkSafetyStop, DEFAULT_SAFETY_THRESHOLDS } from "./lib/mlbSync/safetyStop";
-import { MLB_SYNC_DETAIL_FAILURES_MAX, truncateSyncError } from "./lib/mlbSyncSuggestion";
+import { MLB_SYNC_DETAIL_FAILURES_MAX, MLB_SYNC_ERROR_MAX, truncateSyncError } from "./lib/mlbSyncSuggestion";
 import { tiedIdsOf } from "./lib/newestId";
 import { scopeKey } from "./lib/basketballSync/leagues";
 import { SOCCER_PASS_FACTS, soccerPassOf } from "./lib/soccerSync/passes";
@@ -106,6 +111,17 @@ const ORDER: Step[] = [
 
 export type SoccerRunCounts = Record<SoccerSyncPass, SyncCounts>;
 
+type WaitingClub = { league: string; teamId: string; name: string };
+
+/** A note a run counts per league instead of writing once per club or name; `ids` are ESPN's. */
+type FoldedNote = {
+  league: string;
+  kind: "empty" | "miscased" | "otherSeason";
+  /** `otherSeason` only: the season the skipped rosters hold. */
+  season?: number;
+  ids: string[];
+};
+
 export type SoccerCarry = NightCarry<SoccerSyncPass> & {
   /** Plan only: ESPN club ids a league has already listed, so each is read once. */
   seen: string[];
@@ -125,6 +141,11 @@ export type SoccerCarry = NightCarry<SoccerSyncPass> & {
   screened?: Partial<Record<SoccerSyncPass, number>>;
   /** Lines a pass's run detail lists beyond its failures. */
   notes?: Partial<Record<SoccerSyncPass, string[]>>;
+  folded?: Partial<Record<SoccerSyncPass, FoldedNote[]>>;
+  /** Clubs no single NB team holds, listed in the run detail. */
+  waitingClubs?: Partial<Record<SoccerSyncPass, WaitingClub[]>>;
+  /** Plan only: genders a domestic league's club list failed for. */
+  domesticListFailed?: Array<EspnSoccerLeague["gender"]>;
 };
 
 export const freshSoccerCarry = (
@@ -159,8 +180,9 @@ function applyCarryOf(plan: SoccerCarry, nightShared: Id<"players">[]): SoccerCa
   carry.work = plan.work;
   carry.listed = plan.listed;
   carry.leagueSeasons = plan.leagueSeasons;
-  if (plan.waiting) carry.waiting = plan.waiting;
+  if (plan.waitingClubs) carry.waitingClubs = plan.waitingClubs;
   if (plan.notes) carry.notes = plan.notes;
+  if (plan.folded) carry.folded = plan.folded;
   if (plan.refused !== undefined) carry.refused = plan.refused;
   if (plan.womensClubs) carry.womensClubs = plan.womensClubs;
   return carry;
@@ -181,6 +203,49 @@ const note = (carry: SoccerCarry, pass: SoccerSyncPass, line: string): void => {
   const lines = ((carry.notes ??= {})[pass] ??= []);
   if (!lines.includes(line)) lines.push(line);
 };
+
+/** Count one club or name into its league's folded note, once. */
+const fold = (
+  carry: SoccerCarry,
+  pass: SoccerSyncPass,
+  league: string,
+  kind: FoldedNote["kind"],
+  id: string,
+  season?: number,
+): void => {
+  const all = ((carry.folded ??= {})[pass] ??= []);
+  let at = all.find((f) => f.league === league && f.kind === kind && f.season === season);
+  if (!at) all.push((at = { league, kind, ...(season !== undefined ? { season } : {}), ids: [] }));
+  if (!at.ids.includes(id)) at.ids.push(id);
+};
+
+function foldedLine({ league, kind, season, ids }: FoldedNote): string {
+  if (kind === "empty") return `${league}: ESPN lists nobody for ${ids.length} club(s); nothing was written for them.`;
+  if (kind === "otherSeason") {
+    return `${league}: ESPN's roster holds the ${season} squad for ${ids.length} club(s); they were skipped.`;
+  }
+  return `${league}: ESPN writes ${ids.length} name(s) with wrong capitals; nothing is created or renamed from them.`;
+}
+
+/** A league's waiting clubs on as many lines as keep each within the stored length. */
+function waitingLines(clubs: ReadonlyArray<WaitingClub>): string[] {
+  const lines: string[] = [];
+  for (const league of new Set(clubs.map((c) => c.league))) {
+    const head = `Waiting: ${league}: no single NB team holds these ESPN team(s) for the season; their rows were not written: `;
+    let line = "";
+    for (const club of clubs.filter((c) => c.league === league)) {
+      const entry = `${club.name} (${club.teamId})`;
+      if (line && line.length + entry.length + 2 <= MLB_SYNC_ERROR_MAX) {
+        line += `, ${entry}`;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = `${head}${entry}`;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
 
 const fail = (carry: SoccerCarry, pass: SoccerSyncPass, message: string): void => {
   if (carry.failures.some((f) => f.pass === pass && f.message === message)) return;
@@ -247,12 +312,15 @@ function waitFor(
   carry: SoccerCarry,
   tally: Tally<SoccerSyncPass>,
   pass: SoccerSyncPass,
-  codes: ReadonlyArray<string>,
+  league: string,
+  clubs: ReadonlyArray<EspnSoccerClub>,
 ): void {
-  if (codes.length === 0 || carry.phase !== "plan") return;
-  tally(pass, { teamsWaiting: codes.length });
-  const all = ((carry.waiting ??= {})[pass] ??= []);
-  for (const code of codes) if (!all.includes(code)) all.push(code);
+  if (clubs.length === 0 || carry.phase !== "plan") return;
+  tally(pass, { teamsWaiting: clubs.length });
+  const all = ((carry.waitingClubs ??= {})[pass] ??= []);
+  for (const { teamId, name } of clubs) {
+    if (!all.some((c) => c.teamId === teamId)) all.push({ league, teamId, name });
+  }
 }
 
 /** Which of one club's people there is anything to do for, asked a chunk at a time. */
@@ -312,6 +380,15 @@ async function leagueStep(
     failLeague(`not read, ESPN refused an earlier request (HTTP ${carry.refused}).`);
     return;
   }
+  // A domestic list nobody read left its clubs out of `seen`; the continental list would read them as its own.
+  if (plan && league.kind === "continental" && carry.domesticListFailed?.includes(league.gender)) {
+    note(
+      carry,
+      pass,
+      `${league.slug}: not read tonight, because a ${league.gender}'s domestic league's club list could not be read.`,
+    );
+    return;
+  }
   if (plan && league.gender === "women" && carry.womensLists === undefined) {
     await womensClubsStep(client, carry, tally);
   }
@@ -322,6 +399,7 @@ async function leagueStep(
     counted(tally, pass, res.ok);
     if (!res.ok) {
       failLeague(res.error);
+      if (league.kind === "domestic") (carry.domesticListFailed ??= []).push(league.gender);
       return;
     }
     screen(carry, tally, pass, res.data.skipped);
@@ -345,7 +423,7 @@ async function leagueStep(
   const now = soccerSyncIo.now();
   const held = await detectClubIds(ctx, clubs.map((c) => c.teamId), new Date(now).getUTCFullYear());
   const unknown = new Set(held.filter((d) => d.state === "unknown").map((d) => d.code));
-  waitFor(carry, tally, pass, clubs.filter((c) => unknown.has(c.teamId)).map((c) => c.teamId));
+  waitFor(carry, tally, pass, league.slug, clubs.filter((c) => unknown.has(c.teamId)));
   const linked = clubs.filter((c) => !unknown.has(c.teamId));
 
   const answers = await mapLimit(linked, ESPN_SOCCER_MAX_IN_FLIGHT, async (club) => ({
@@ -361,16 +439,12 @@ async function leagueStep(
       continue;
     }
     if (res.data.empty) {
-      note(carry, pass, `${league.slug} ${club.name}: ESPN lists nobody; nothing was written.`);
+      fold(carry, pass, league.slug, "empty", club.teamId);
       continue;
     }
     const from = res.data.dataFromSeason;
     if (from !== undefined && from !== res.data.seasonYear) {
-      note(
-        carry,
-        pass,
-        `${league.slug} ${club.name}: ESPN's ${res.data.seasonYear} roster holds the ${from} squad; the club was skipped.`,
-      );
+      fold(carry, pass, league.slug, "otherSeason", club.teamId, from);
       continue;
     }
     screen(carry, tally, pass, res.data.skipped);
@@ -394,7 +468,8 @@ async function leagueStep(
     const codes = rosters.filter((r) => r.season === season).map((r) => r.club.teamId);
     const detected = await detectClubIds(ctx, codes, season);
     for (const d of detected) if (d.state === "present" && d.eraId) eraOf.set(d.code, d.eraId);
-    waitFor(carry, tally, pass, detected.filter((d) => d.state !== "present").map((d) => d.code));
+    const absent = new Set(detected.filter((d) => d.state !== "present").map((d) => d.code));
+    waitFor(carry, tally, pass, league.slug, rosters.map((r) => r.club).filter((c) => absent.has(c.teamId)));
   }
 
   const seenPairs = new Set((carry.targets ?? []).map(([playerId, key]) => `${playerId}:${key}`));
@@ -416,13 +491,7 @@ async function leagueStep(
     const usable = players.filter((p) => rosterNameIsUsable(p.fullName));
     screen(carry, tally, pass, players.length - usable.length);
     for (const p of usable) {
-      if (p.miscased) {
-        note(
-          carry,
-          pass,
-          `${p.fullName} (${club.name}): ESPN writes this name with wrong capitals; nothing is created or renamed from it.`,
-        );
-      }
+      if (p.miscased) fold(carry, pass, league.slug, "miscased", p.athleteId);
     }
     const { needed, heldBack } = await peopleToSend(ctx, pass, season, teamId, usable, tiedIds);
     screen(carry, tally, pass, heldBack.size);
@@ -518,13 +587,12 @@ async function finish(ctx: ActionCtx, run: Run, carry: SoccerCarry, stop?: { rea
     const notes: string[] = [];
     if (stop) notes.push(stop.reason);
     if (mine.length > 0) notes.push(`${mine.length} failure(s): ${mine.slice(0, 3).join(" | ")}`);
-    const waiting = carry.waiting?.[pass] ?? [];
+    // Failures first, so the cut below cannot hide one behind waiting clubs or notes.
     const lines = [
-      ...(waiting.length > 0
-        ? [`Waiting: no single NB team holds ESPN team id(s) ${waiting.join(", ")} for the season; their rows were not written.`]
-        : []),
-      ...(carry.notes?.[pass] ?? []),
       ...mine,
+      ...waitingLines(carry.waitingClubs?.[pass] ?? []),
+      ...(carry.notes?.[pass] ?? []),
+      ...(carry.folded?.[pass] ?? []).map(foldedLine),
     ];
     passes[pass] = {
       outcome,

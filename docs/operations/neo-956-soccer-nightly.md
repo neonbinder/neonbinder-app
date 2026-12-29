@@ -4,7 +4,7 @@
 men's and women's). Written with the code; the PR ships it with the flag off.
 **Related:** [NEO-956](https://linear.app/neonbinder/issue/NEO-956);
 `neo-907-nhl-nightly.md` (the night this follows step for step);
-`neo-771-football-nightly.md`; `neo-677-mlb-nightly.md` (the rules it ports).
+`neo-771-football-nightly.md`; `neo677-mlb-nightly.md` (the rules it ports).
 **Code:** `apps/web/convex/soccerSync.ts` (cron entry, lease, plan, safety stop,
 apply), `soccerSyncWrites.ts` (every read and write), `adapters/espnSoccer.ts`
 (the calls and the league list), `lib/soccerSync/` (sport row, passes, the
@@ -38,14 +38,15 @@ reach NB; everything else is dropped at the adapter.
 - **Only a season that is on.** A club is written only while today is inside the
   dates ESPN gives for that season. Outside them nothing is written for it and
   the league is noted. A roster that says its squad is from another season than
-  its label skips that club.
+  its label skips that club; the run counts them, one line a league, with the
+  season held.
 - **Which clubs.** A club is found by its ESPN team id
   (`teams.externalIds.espnSoccerTeamId`) and the stint year. An id no NB team
   holds, or two era rows the year cannot pick between, **waits**: nothing of it
-  is written and the id is listed in `lastRun.detail.failures` as
-  `Waiting: no single NB team holds ESPN team id(s) ... for the season`. The
-  roster of a club NB holds no team for is not even read. The night never creates
-  a team.
+  is written and the club is listed in `lastRun.detail.failures`, one or more
+  lines a league, as `Waiting: <league>: no single NB team holds these ESPN
+  team(s) for the season; ... : <name> (<id>), ...`. The roster of a club NB holds
+  no team for is not even read. The night never creates a team.
 - **Which season each club was read under** is kept on the pass row in
   `leagueSeasons` (league, year, ESPN club ids), for the seasons that have
   started. Remove Sync Links reads it (section 6).
@@ -59,14 +60,18 @@ reach NB; everything else is dropped at the adapter.
   (`lib/newestId.ts`; the full conditions are in `neo-907-nhl-nightly.md`,
   section 0). Counted as `idsSwapped`.
 - **A name ESPN writes with wrong capitals** (a capital inside a word, left by an
-  entity) is never used to create or rename anyone. It is noted on the run.
+  entity) is never used to create or rename anyone. The run counts them, one line
+  a league.
 - **Never:** deletes or renames an NB row, ends a stint (a player who moves keeps
   the season at both clubs, and a missing player closes nothing), creates a team,
   or guesses a club by name.
 - **A failed source fails only its own part.** A league whose club list or season
-  dates cannot be read writes nothing and the other leagues run. One club's
-  failed roster skips that club. An empty roster is a note, not a failure. A 403
-  or 429 from ESPN stops every further request of the night.
+  dates cannot be read writes nothing and the other leagues run. When a domestic
+  league's club list cannot be read, that gender's continental league is skipped
+  for the night too (it would read that league's clubs as its own). One club's
+  failed roster skips that club. An empty roster is a note, not a failure, counted
+  in one line a league. A 403 or 429 from ESPN stops every further request of the
+  night.
 
 ## 1. The commands
 
@@ -107,7 +112,8 @@ makes the plan's reads and writes nothing but its summary.
 (`playersCreated`, `stintsAdded`, `stintsExtended`, `birthDatesFilled`,
 `teamsWaiting`, `held`, `suggestionsRaised`, `failedFetches`, ...). A real run
 also carries `detail.planCounts`, what its plan counted. `detail.failures` lists
-the waiting ids, the notes and the failures, up to a cap.
+the failures, then the waiting clubs, then the notes, up to 25 lines of 500
+characters; `teamsWaiting` counts every waiting club.
 `lastSuccessStartedAt` moves only on an `ok` real run of that pass.
 `leagueSeasons` is described above; a dry run and a stopped run record it too.
 A held night's lease shows as `leaseHeldUntil` on `mensClubs`.
@@ -162,6 +168,10 @@ While a pass has recorded no club at all, the calendar year is used instead,
 which can be wrong for a league whose season started the year before. So run a
 dry run first (section 5). A season that has not started is not recorded; what
 an earlier night recorded for that club is kept.
+
+Stints from the one-time load stay for clubs the nightly has not recorded: a
+league whose next season has not started, clubs with an empty ESPN roster, and
+national teams.
 
 ## 7. Turning it off
 
