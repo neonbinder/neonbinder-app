@@ -125,22 +125,24 @@ test(
       await expect(runLine).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
 
       // --- What each tile says ------------------------------------------------------------------------------
-      const seen = (t: Locator) => t.getByText(/we've seen/);
+      // Each value is its own element, so a line is matched whole.
+      const seen = (t: Locator, line: string) => t.getByText(line, { exact: true });
       const priceOf = (t: Locator, card: typeof both) => t.getByRole("textbox", { name: `Price, ${card.short}`, exact: true });
       const bothTile = tile(both.short);
       const listedTile = tile(listedOnly.short);
       const neitherTile = tile(neither.short);
       for (const t of [bothTile, listedTile, neitherTile]) await expect(t.getByText(title, { exact: true })).toBeVisible();
 
-      await expect(seen(bothTile)).toHaveText("Last sold we've seen $0.46 · Lowest listed we've seen $0.25");
+      await expect(seen(bothTile, "Last sold we've seen $0.46 · Lowest listed we've seen $0.25")).toBeVisible();
       await expect(bothTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
       await expect(priceOf(bothTile, both)).toHaveAccessibleDescription(/Last sold we've seen \$0\.46\s· Lowest listed we've seen \$0\.25$/);
 
-      await expect(seen(listedTile)).toHaveText("Lowest listed we've seen $0.30");
+      await expect(seen(listedTile, "Lowest listed we've seen $0.30")).toBeVisible();
+      await expect(listedTile.getByText(/Last sold we've seen/)).toHaveCount(0);
       await expect(listedTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
 
       await expect(priceOf(neitherTile, neither)).toBeVisible();
-      await expect(seen(neitherTile)).toHaveCount(0);
+      await expect(neitherTile.getByText(/we've seen/)).toHaveCount(0);
       await expect(neitherTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toHaveCount(0);
       await expect(priceOf(neitherTile, neither)).not.toHaveAccessibleDescription(/we've seen/);
       // To read, never to fill.
