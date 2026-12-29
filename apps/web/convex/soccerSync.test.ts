@@ -519,7 +519,7 @@ describe("soccerSync: failures", () => {
     },
   );
 
-  test("the run detail lists failures first, folds the per-club notes, and splits the waiting clubs", async () => {
+  test("the run detail orders failures, notes, waiting clubs, folded notes and splits the waiting clubs", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     const world = standardWorld();
@@ -555,9 +555,41 @@ describe("soccerSync: failures", () => {
     const waiting = lines.filter((line) => line.startsWith("Waiting: eng.1:"));
     expect(waiting.length).toBeGreaterThan(1);
     expect(lines.every((line) => line.length <= 500)).toBe(true);
+    const lastNote = lines.findLastIndex((line) => line.includes("not read tonight"));
+    const firstWaiting = lines.findIndex((line) => line.startsWith("Waiting:"));
+    const firstFolded = lines.findIndex((line) => line.includes("ESPN lists nobody"));
+    expect(lastNote).toBeGreaterThan(0);
+    expect(firstWaiting).toBeGreaterThan(lastNote);
+    expect(firstFolded).toBeGreaterThan(lines.findLastIndex((line) => line.startsWith("Waiting:")));
+    expect(lines.some((line) => line.includes("more line(s)"))).toBe(false);
     for (const id of unlinked) {
       expect(waiting.filter((line) => line.includes(`Club ${id} (${id})`))).toHaveLength(1);
     }
+  });
+
+  // Each failed roster is one line, and the filler club adds one waiting line.
+  test.each([
+    { failed: 24, stored: 25, last: /^Waiting: / },
+    { failed: 25, stored: 25, last: /^and 2 more line\(s\)$/ },
+    { failed: 30, stored: 25, last: /^and 7 more line\(s\)$/ },
+  ])("the run detail with $failed failed rosters ends in $last", async ({ failed, stored, last }) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    const ids = Array.from({ length: failed }, (_, i) => String(9400700 + i));
+    world.leagues["eng.1"] = ids;
+    delete world.leagues["eng.2"];
+    for (const id of ids) {
+      await addEraRow(t, w.sportId, id, `Invented Side ${id}`);
+      world.rosters[id] = { athletes: [], status: 404 };
+    }
+    installEspn(world);
+    await night(t);
+
+    const lines = (await state(t)).mensClubs.lastRun?.detail?.failures ?? [];
+    expect(lines).toHaveLength(stored);
+    expect(lines.at(-1)).toMatch(last);
+    expect(lines.slice(0, 24).every((line) => line.startsWith("eng.1 Club "))).toBe(true);
   });
 
   test("a 403 stops the rest of the night's requests", async () => {

@@ -112,8 +112,10 @@ makes the plan's reads and writes nothing but its summary.
 (`playersCreated`, `stintsAdded`, `stintsExtended`, `birthDatesFilled`,
 `teamsWaiting`, `held`, `suggestionsRaised`, `failedFetches`, ...). A real run
 also carries `detail.planCounts`, what its plan counted. `detail.failures` lists
-the failures, then the waiting clubs, then the notes, up to 25 lines of 500
-characters; `teamsWaiting` counts every waiting club.
+the failures, then the notes, then the waiting clubs, then the folded notes (one
+per league for empty rosters, other-season rosters and wrong capitals), up to 25
+lines of 500 characters. When there are more, the 25th line reads
+`and N more line(s)`; `teamsWaiting` counts every waiting club.
 `lastSuccessStartedAt` moves only on an `ok` real run of that pass.
 `leagueSeasons` is described above; a dry run and a stopped run record it too.
 A held night's lease shows as `leaseHeldUntil` on `mensClubs`.

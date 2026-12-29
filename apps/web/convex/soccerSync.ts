@@ -558,6 +558,13 @@ const passOfLeague = new Map<string, SoccerSyncPass>(
   ESPN_SOCCER_LEAGUES.map((l) => [l.slug, soccerPassOf(l.gender)]),
 );
 
+/** The lines the run detail stores: all of them, or as many as fit under one that counts the rest. */
+function detailLines(lines: string[]): string[] {
+  if (lines.length <= MLB_SYNC_DETAIL_FAILURES_MAX) return lines;
+  const kept = MLB_SYNC_DETAIL_FAILURES_MAX - 1;
+  return [...lines.slice(0, kept), `and ${lines.length - kept} more line(s)`];
+}
+
 /** `hockeySync.finish` over the soccer passes. Every exit of a run comes here. */
 async function finish(ctx: ActionCtx, run: Run, carry: SoccerCarry, stop?: { reason: string }): Promise<void> {
   const now = Date.now();
@@ -587,11 +594,11 @@ async function finish(ctx: ActionCtx, run: Run, carry: SoccerCarry, stop?: { rea
     const notes: string[] = [];
     if (stop) notes.push(stop.reason);
     if (mine.length > 0) notes.push(`${mine.length} failure(s): ${mine.slice(0, 3).join(" | ")}`);
-    // Failures first, so the cut below cannot hide one behind waiting clubs or notes.
+    // Failures, then notes: the cut below drops from the end.
     const lines = [
       ...mine,
-      ...waitingLines(carry.waitingClubs?.[pass] ?? []),
       ...(carry.notes?.[pass] ?? []),
+      ...waitingLines(carry.waitingClubs?.[pass] ?? []),
       ...(carry.folded?.[pass] ?? []).map(foldedLine),
     ];
     passes[pass] = {
@@ -600,7 +607,7 @@ async function finish(ctx: ActionCtx, run: Run, carry: SoccerCarry, stop?: { rea
       ...(notes.length > 0 ? { error: notes.join(" ") } : {}),
       detail: {
         counts: { ...counts[pass] },
-        failures: lines.slice(0, MLB_SYNC_DETAIL_FAILURES_MAX).map(truncateSyncError),
+        failures: detailLines(lines).map(truncateSyncError),
         ...(run.dryRun ? { dryRun: true } : {}),
         ...(!run.dryRun && carry.planCounts ? { planCounts: { ...carry.planCounts[pass] } } : {}),
       },

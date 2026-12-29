@@ -175,11 +175,8 @@ test(
     await expect(aliases).toHaveValue(named);
     await expect(nameBlock).toHaveCount(0);
 
-    // ── (b), (c) The roster questions, men's then women's: the team and the one year ──
-    for (const { side, name, person } of [
-      { side: "men's", name: mens, person: mensPerson },
-      { side: "women's", name: womens, person: womensPerson },
-    ]) {
+    // ── (b), (c) The roster questions: the team and the one year ──
+    async function linkRosterQuestion(side: "men's" | "women's", name: string, person: string): Promise<void> {
       const row = await openAskedPlayer(page, name);
       const who = page.getByRole("group", { name: `ESPN suggestion: which player for ${person}`, exact: true });
       await expect(
@@ -211,14 +208,10 @@ test(
       await expect(row).not.toHaveAccessibleDescription(/has a suggestion|have a suggestion/);
       await expectAccessible(page, { label: `Player Management, the linked ${side} soccer player` });
     }
-    // Saved: a refresh shows her with the stint and the link.
-    await page.reload();
-    // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
-    await expect(page.getByRole("heading", { name: womens, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
-    await expect(stint).toHaveCount(1);
-    await expect(removeLinks).toBeVisible();
+    await linkRosterQuestion("men's", mens, mensPerson);
 
     // ── (d) A roster question, dismissed: nothing is written, and a refresh never brings it back ──
+    // The women's question stays open across that refresh: its row's mark says the suggestions have arrived.
     const otherRow = await openAskedPlayer(page, other);
     const dismissed = page.getByRole("group", {
       name: `ESPN suggestion: which player for ${otherPerson}`,
@@ -234,7 +227,11 @@ test(
     await expect(dismissed).toHaveCount(0);
     await expectAccessible(page, { label: "Player Management, after an ESPN soccer question is dismissed" });
     await page.reload();
+    // A reload is a cold app load that waits on the Clerk session: the launch gate (R4).
     await expect(page.getByRole("heading", { name: other, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+    // First the mark that is still there, so the absences below are read off loaded data.
+    await page.getByRole("textbox", { name: "Filter players" }).fill(womens);
+    await expect(masterButton(page, womens)).toHaveAccessibleDescription("ESPN has a suggestion.");
     await expect(noStints).toBeVisible();
     await expect(aliases).toHaveValue("");
     await page.getByRole("textbox", { name: "Filter players" }).fill(other);
@@ -242,6 +239,13 @@ test(
     await expect(otherRow).not.toHaveAccessibleDescription(/has a suggestion|have a suggestion/);
     await expect(dismissed).toHaveCount(0);
     await expect(removeLinks).toHaveCount(0);
+
+    await linkRosterQuestion("women's", womens, womensPerson);
+    // Saved: a refresh shows her with the stint and the link.
+    await page.reload();
+    await expect(page.getByRole("heading", { name: womens, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(stint).toHaveCount(1);
+    await expect(removeLinks).toBeVisible();
 
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
     await page.goBack();
