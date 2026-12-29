@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-26", label: "December 26, 2026" };
+const LAST_UPDATED = { iso: "2026-12-29", label: "December 29, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -286,6 +286,11 @@ export default function PrivacyPage() {
                 your seller account (and your eBay username, so we can show which account is connected). For MySlabs we keep a one-way
                 fingerprint of your key&apos;s account id, so we know which seller account is connected, and your
                 listing settings: your minimum price, whether offers are on, and your shipping amount.
+              </P>
+              <P>
+                <strong className="text-ink font-semibold">Market prices.</strong> We keep recent market prices
+                for the cards in your sets, read through your connected marketplace account, so we can show you
+                what they&apos;ve sold and listed for. We delete them when you disconnect that account.
               </P>
             </Sub>
             <Sub title="Shipping labels">
