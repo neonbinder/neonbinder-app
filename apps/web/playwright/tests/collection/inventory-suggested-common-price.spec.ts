@@ -4,7 +4,7 @@
 // Ten cards of the checklist have a last sold price on the worker's fake seller sheet; an
 // Add Cards run started on that checklist reads them, and the suggestion is their median, 35¢.
 //   1. No common price yet: the line reads "Suggested common price: 35¢, from the sales
-//      we've seen for this set" beside "Use 35¢", which is not one of the quick prices.
+//      we've seen for this checklist" beside "Use 35¢", which is not one of the quick prices.
 //      One press sets $0.35 and the suggestion goes; Undo ends with no common price again,
 //      and the suggestion back.
 //   2. With 99¢ set, Change offers the same suggestion. One press sets $0.35; Undo puts 99¢
@@ -116,7 +116,7 @@ test(
       // --- 1. No common price: the suggestion, one press, Undo ---------------------------------------
       await openChecklist();
       const none = checklist.getByText("No common price yet", { exact: true });
-      const suggestion = checklist.getByText("Suggested common price: 35¢, from the sales we've seen for this set", { exact: true });
+      const suggestion = checklist.getByText("Suggested common price: 35¢, from the sales we've seen for this checklist", { exact: true });
       const use = checklist.getByRole("button", { name: `Use 35¢ as the common price for ${title}`, exact: true });
       const quick = checklist.getByRole("group", { name: `Quick common prices for ${title}`, exact: true });
       const line = (price: string) => checklist.getByText(`Common price ${price}`, { exact: true });
@@ -124,7 +124,7 @@ test(
       await expect(none).toBeVisible();
       await expect(suggestion).toBeVisible();
       await expect(use).toHaveText("Use 35¢");
-      await expect(use).toHaveAccessibleDescription("Suggested common price: 35¢, from the sales we've seen for this set");
+      await expect(use).toHaveAccessibleDescription("Suggested common price: 35¢, from the sales we've seen for this checklist");
       // It stands apart from the three quick prices.
       await expect(quick.getByRole("button")).toHaveCount(3);
       await expect(quick.getByRole("button", { name: /^Use / })).toHaveCount(0);

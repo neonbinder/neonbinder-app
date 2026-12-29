@@ -302,10 +302,10 @@ export default function AddCardsTab() {
   // --- Lanes and selection.
   const lanes = LANES.map((lane) => tiles.filter((i) => lane.stages.includes(i.stage)));
   // NEO-1098: what recent sales say about every waiting card (samples here),
-  // asked once for the lane. A graded copy asks for none.
-  const asksSales = (item: Item) => item.match.cardId && !effectiveDetails(item, setup.defaults).grading;
+  // asked once for the lane. A graded copy's get no values.
+  const gradedCopy = (item: Item) => !!effectiveDetails(item, setup.defaults).grading;
   const salesSeen = useCardPrices(
-    lanes[REVIEW_LANE].flatMap((i) => (asksSales(i) ? [{ cardId: i.match.cardId! }] : [])),
+    lanes[REVIEW_LANE].flatMap((i) => (i.match.cardId ? [{ cardId: i.match.cardId, graded: gradedCopy(i) }] : [])),
   );
   // NEO-1073: one card's tiles side by side, and none moves as the first of them leaves.
   const [laneOrder, setLaneOrder] = useState<readonly string[]>([]);
@@ -557,7 +557,8 @@ export default function AddCardsTab() {
               <CommonPriceChoices
                 title={heldVariant}
                 price={null}
-                suggestedCents={suggestions.get(heldVariant)}
+                suggestedCents={suggestions.get(heldVariant)?.suggestedCents}
+                offer={suggestions.get(heldVariant)?.offer}
                 onPick={(dollars) => {
                   const cents = Math.round(dollars * 100);
                   setSetup({
@@ -684,7 +685,11 @@ export default function AddCardsTab() {
                       <ReviewTile
                         item={i}
                         which={whichOf(i)}
-                        salesSeen={asksSales(i) ? salesSeen.get(cardPricesKey(i.match.cardId!)) : undefined}
+                        salesSeen={
+                          i.match.cardId
+                            ? salesSeen.get(cardPricesKey(i.match.cardId, undefined, gradedCopy(i)))
+                            : undefined
+                        }
                         sim={intake}
                         selected={i.id === selected?.id}
                         onOpen={() => setOpenId(i.id)}

@@ -2595,14 +2595,14 @@ function RunWorkspace({
     if (ids.join() !== laneOrder.join()) setLaneOrder(ids);
   }
   // NEO-1098: what recent sales say about every waiting card, asked once for the
-  // lane, in the run's condition (none set: the collector's default). A graded run asks for none.
+  // lane, in the run's condition (none set: the collector's default). A graded run's get no values.
   const priceCondition = run.defaults?.condition;
   const gradedRun = run.defaults?.grading !== undefined;
   const salesSeen = useCardPrices(
-    gradedRun ? [] : review.flatMap((r) => (r.cardId ? [{ cardId: r.cardId, condition: priceCondition }] : [])),
+    review.flatMap((r) => (r.cardId ? [{ cardId: r.cardId, condition: priceCondition, graded: gradedRun }] : [])),
   );
   const salesSeenOf = (row: IntakeMatchRow) =>
-    !gradedRun && row.cardId ? salesSeen.get(cardPricesKey(row.cardId, priceCondition)) : undefined;
+    row.cardId ? salesSeen.get(cardPricesKey(row.cardId, priceCondition, gradedRun)) : undefined;
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
   const matched = review.filter((r) => r.bulkGroup === "matched" && canSave(r));
   const likelyBase = review.filter((r) => r.bulkGroup === "likelyBase" && canSave(r));
@@ -4557,7 +4557,8 @@ function ReviewTile({
                 key={row.card._id}
                 variant="icon"
                 tone="blue"
-                className="contents! [&>button]:-my-0.5 [&>[role=status]]:wrap-anywhere"
+                // `relative`: over the eBay link's taller tap area where the link wraps under it.
+                className="contents! [&>button]:relative [&>button]:-my-0.5 [&>[role=status]]:wrap-anywhere"
                 value={row.compsLine}
                 copyLabel={`Copy ${label}`}
                 copiedMessage="Copied"

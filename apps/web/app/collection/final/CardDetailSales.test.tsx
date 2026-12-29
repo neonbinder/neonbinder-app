@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
+import CardDetail from "./CardDetail";
+import { DemoCollectionProvider, demoCard } from "./data/demoStore";
+import type { Card } from "./data/types";
+import { PageApiContext, type PageApi } from "./pageApi";
 import PublicCollectionDemo from "./PublicCollectionDemo";
 import { initialCollectionState } from "./store";
 
@@ -16,6 +20,8 @@ vi.mock("convex/react", () => ({}));
 const STACK = initialCollectionState().copies.find((c) => c.quantity === 3)!;
 const LINE = /^Last sold we've seen \$0\.46\s· Lowest listed we've seen \$0\.25$/;
 const NOTE = "Doesn't cover every marketplace.";
+/** The values' line: its two values are spans of their own, so it is matched by its whole text. */
+const line = (element: Element | null) => element?.tagName === "P" && LINE.test(element.textContent ?? "");
 
 function drawer() {
   render(
@@ -53,7 +59,7 @@ describe("the card drawer's recent sales", () => {
     fireEvent.click(edit);
     const price = within(dialog).getByRole("spinbutton", { name: "Price" }) as HTMLInputElement;
     expect(price.value).toBe(STACK.minPrice === undefined ? "" : String(STACK.minPrice));
-    expect(within(dialog).getByText(LINE)).toBeTruthy();
+    expect(within(dialog).getByText((_, element) => line(element))).toBeTruthy();
     expect(within(dialog).getByText(NOTE)).toBeTruthy();
     // Read with the field: its own help, then the values, never the note.
     const read = described(price);
@@ -76,5 +82,49 @@ describe("the card drawer's recent sales", () => {
     const read = described(within(panel).getByRole("textbox", { name: "Price" }));
     expect(read.at(-1)).toMatch(LINE);
     expect(read.join(" ")).not.toContain(NOTE);
+  });
+});
+
+describe("the collector's own card", () => {
+  const pageApi: PageApi = {
+    openCard: () => {},
+    goToChecklists: () => {},
+    openSuggestion: () => {},
+    notify: () => {},
+    inform: () => {},
+    undoLast: () => {},
+    run: async (write) => write(),
+  };
+
+  /** The card panel with the for-sale stack's copy form open. */
+  function editing(card: Card) {
+    render(
+      <Theme>
+        <MemoryRouter>
+          <DemoCollectionProvider storageKey="nb-test-card-sales">
+            <PageApiContext.Provider value={pageApi}>
+              <CardDetail card={card} onCancelAdd={() => {}} />
+            </PageApiContext.Provider>
+          </DemoCollectionProvider>
+        </MemoryRouter>
+      </Theme>,
+    );
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^Edit / }).find((b) => b.getAttribute("data-copy-edit") === STACK.id)!,
+    );
+    expect(screen.getByRole("spinbutton", { name: "Price" })).toBeTruthy();
+  }
+
+  it("shows no price line and no note, where a catalog card shows both", () => {
+    const card = demoCard(STACK.cardId)!;
+    editing(card);
+    expect(screen.getByText((_, element) => line(element))).toBeTruthy();
+    expect(screen.getByText(NOTE)).toBeTruthy();
+
+    cleanup();
+    window.sessionStorage.clear();
+    editing({ ...card, own: { nbSet: true, status: "waiting" } });
+    expect(screen.queryByText((_, element) => line(element))).toBeNull();
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });

@@ -5,7 +5,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "../_generated/dataModel";
 import { narrowBscSheet, type NbVariantCard } from "./bscSheetPlan";
-import { logSheetPrices, PRICE_SUGGESTION_MIN_CARDS, sheetPriceValues, suggestedPriceCents } from "./priceGuide";
+import {
+  logSheetPrices,
+  PRICE_SUGGESTION_MIN_CARDS,
+  sheetPriceValues,
+  suggestedPriceCents,
+  suggestedPriceOffer,
+} from "./priceGuide";
 
 const cardId = (n: number) => `card${n}` as Id<"cardChecklist">;
 const nbCard = (n: number, bscRef: string | null): NbVariantCard => ({
@@ -127,5 +133,20 @@ describe("logSheetPrices", () => {
     for (const secret of ["ref-secret", "card1", "4321", "432100", "8765", "876500"]) {
       expect(lines[0]).not.toContain(secret);
     }
+  });
+});
+
+describe("suggestedPriceOffer", () => {
+  test("nothing for the price set, the line alone for a quick price, else the line and a button", () => {
+    expect(suggestedPriceOffer(35, 35)).toBe("none");
+    expect(suggestedPriceOffer(25, 25)).toBe("none");
+    for (const quick of [18, 25, 99]) {
+      expect(suggestedPriceOffer(quick, null)).toBe("line");
+      expect(suggestedPriceOffer(quick, 50)).toBe("line");
+    }
+    expect(suggestedPriceOffer(35, null)).toBe("button");
+    expect(suggestedPriceOffer(35, 18)).toBe("button");
+    // A price of 0 is a price set, not a missing one.
+    expect(suggestedPriceOffer(35, 0)).toBe("button");
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
+import { QUICK_PRICES, type SuggestedPriceOffer } from "@/convex/lib/priceGuide";
 import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
 import {
   isCommonPriceInUseRefusal,
@@ -21,9 +22,6 @@ export function parsePrice(text: string): number | null | "invalid" {
   return Math.round(Number(trimmed) * 100) / 100;
 }
 
-/** The quick prices, in dollars: one click sets one (NEO-844). */
-export const QUICK_PRICES = [0.18, 0.25, 0.99] as const;
-
 /** `0.18` reads "18¢", as a dealer says it. */
 function centsLabel(dollars: number): string {
   return `${Math.round(dollars * 100)}¢`;
@@ -42,9 +40,10 @@ function suggestedLabel(cents: number): string {
  * holds them while a pick is saving.
  *
  * NEO-1098 — with a suggested price for the checklist, a button sets it and a
- * line beside it says where it came from. One that is a quick price already
- * adds only the line, and one that is the price set adds neither. It is
- * offered, never set or typed in for the collector.
+ * line beside it says where it came from. `offer` is the server's word on which
+ * of the two to show: both, the line alone (a quick price sets it already) or
+ * neither (it is the price set). It is offered, never set or typed in for the
+ * collector.
  *
  * The suggestion loads late, so the two take a whole row of their own after
  * everything else in the caller's wrapping row: nothing already on screen moves
@@ -58,6 +57,7 @@ export function CommonPriceChoices({
   disabled = false,
   describedBy,
   suggestedCents,
+  offer,
   children,
   choicesRowClassName,
 }: {
@@ -70,6 +70,8 @@ export function CommonPriceChoices({
   describedBy?: string;
   /** The checklist's suggested common price (`useSuggestedPrices`); `undefined`: none. */
   suggestedCents: number | undefined;
+  /** What to show for it; `undefined`: none. */
+  offer: SuggestedPriceOffer | undefined;
   /** What follows the quick prices in the caller's row (Other, or Save and Cancel). */
   children?: ReactNode;
   /** Holds the quick prices and `children` together in a row of their own, with the suggestion still outside it. */
@@ -79,11 +81,7 @@ export function CommonPriceChoices({
   const noteId = useGateNoteId();
   const reason = describedBy ?? noteId ?? undefined;
   const suggestionId = useId();
-  const suggested =
-    suggestedCents !== undefined && price !== undefined && (price === null || Math.round(price * 100) !== suggestedCents)
-      ? suggestedCents
-      : undefined;
-  const quick = QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggested);
+  const suggested = offer === "line" || offer === "button" ? suggestedCents : undefined;
   const choices = (
     <>
       <div
@@ -124,7 +122,7 @@ export function CommonPriceChoices({
       {suggested !== undefined && (
         // `w-0 min-w-full`: the row is as wide as the caller's, and its long line never widens that.
         <div className="flex w-0 min-w-full basis-full flex-wrap items-center gap-2">
-          {!quick && (
+          {offer === "button" && (
             <NeonButton
               type="button"
               variant="secondary"
@@ -141,7 +139,7 @@ export function CommonPriceChoices({
             </NeonButton>
           )}
           <p id={suggestionId} className="m-0 min-w-0 flex-1 basis-24 text-xs text-pretty text-ink-2">
-            {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this set`}
+            {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this checklist`}
           </p>
         </div>
       )}
@@ -183,7 +181,7 @@ export default function CommonPrice({
   const inNote = noteId !== null;
   const prices = useCommonPrices([variantId]);
   const price = prices === undefined ? undefined : (prices[variantId] ?? null);
-  const suggestedCents = useSuggestedPrices([variantId]).get(variantId);
+  const suggestion = useSuggestedPrices([variantId]).get(variantId);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState(false);
@@ -274,6 +272,10 @@ export default function CommonPrice({
 
   if (price === undefined) return <p className="h-5 text-sm text-ink-3">Common price…</p>;
 
+  // In a note it takes a row of its own, so the suggestion has the width and whatever follows starts below.
+  // Elsewhere only when alone.
+  const width = inNote ? "w-full" : "only:w-full";
+
   if (!editing) {
     const changeButton = (
       <button
@@ -286,9 +288,8 @@ export default function CommonPrice({
         {typeof price === "number" ? "Change" : "Other"}
       </button>
     );
-    // `only:w-full`: alone in a note it takes the width, so the suggestion's row has it too.
     return (
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-2 only:w-full">
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-ink-2 ${width}`}>
         {typeof price === "number" ? (
           <>
             <span>
@@ -306,7 +307,8 @@ export default function CommonPrice({
               onPick={commit}
               disabled={saving}
               describedBy={describedBy}
-              suggestedCents={suggestedCents}
+              suggestedCents={suggestion?.suggestedCents}
+              offer={suggestion?.offer}
               choicesRowClassName="flex flex-wrap items-center gap-1.5 max-sm:basis-full"
             >
               {changeButton}
@@ -319,7 +321,7 @@ export default function CommonPrice({
 
   return (
     <div
-      className="flex flex-wrap items-end gap-2 only:w-full"
+      className={`flex flex-wrap items-end gap-2 ${width}`}
       onKeyDown={(e) => {
         // Escape cancels from anywhere in the edit (the field, a quick price, Save, Cancel), and only the edit.
         if (e.key !== "Escape") return;
@@ -354,7 +356,8 @@ export default function CommonPrice({
         onPick={commit}
         disabled={saving}
         describedBy={describedBy}
-        suggestedCents={suggestedCents}
+        suggestedCents={suggestion?.suggestedCents}
+        offer={suggestion?.offer}
       >
         <NeonButton
           type="button"

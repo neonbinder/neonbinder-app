@@ -82,6 +82,7 @@ import { createContext, useContext, useMemo } from "react";
 import type { BrowseFilter, CardRequest, NewCardRequest } from "../store";
 import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import type { CardTitleFacts } from "@/lib/collection/title-add-on";
+import type { SuggestedPriceOffer } from "@/convex/lib/priceGuide";
 import type {
   AddManyResult,
   BinderNeeds,
@@ -841,10 +842,20 @@ export interface CardPrices {
 export interface CardPricesAsk {
   cardId: CardId;
   condition?: Condition;
+  /** A graded copy: the answer holds no value for it. */
+  graded?: boolean;
 }
 
-/** How `useCardPrices` keys its answers: by card and condition, never by position. */
-export const cardPricesKey = (cardId: string, condition?: Condition): string => `${cardId}|${condition ?? ""}`;
+/** How `useCardPrices` keys its answers: by card, condition and graded, never by position. */
+export const cardPricesKey = (cardId: string, condition?: Condition, graded?: boolean): string =>
+  `${cardId}|${condition ?? ""}${graded ? "|graded" : ""}`;
+
+/** A checklist's suggested common price, in cents, and what to show for it. */
+export interface SuggestedPrice {
+  suggestedCents: number;
+  /** Against the collector's saved common price (`convex/lib/priceGuide.suggestedPriceOffer`). */
+  offer: SuggestedPriceOffer;
+}
 
 /**
  * The price guidance reads (`convex/priceGuide`; the demo has fixed samples).
@@ -853,8 +864,8 @@ export const cardPricesKey = (cardId: string, condition?: Condition): string => 
  */
 export interface PriceGuideExtension {
   useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, CardPrices>;
-  /** The suggested common price, in cents, by checklist. */
-  useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, number>;
+  /** The suggested common price, by checklist. */
+  useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, SuggestedPrice>;
 }
 
 export interface CollectionStoreValue {
@@ -1005,7 +1016,7 @@ export function useListingGate(homeId: ContainerId | null, variantId: VariantId 
 
 const NO_CARD_PRICES: ReadonlyMap<string, CardPrices> = new Map();
 const noCardPrices = () => NO_CARD_PRICES;
-const NO_SUGGESTED_PRICES: ReadonlyMap<string, number> = new Map();
+const NO_SUGGESTED_PRICES: ReadonlyMap<string, SuggestedPrice> = new Map();
 const noSuggestedPrices = () => NO_SUGGESTED_PRICES;
 
 /**
@@ -1018,8 +1029,8 @@ export function useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<strin
   return (guide?.useCardPrices ?? noCardPrices)(asks);
 }
 
-/** NEO-1098 — the suggested common price (cents) of each checklist asked that has one. Call it every render, like a hook. */
-export function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, number> {
+/** NEO-1098 — the suggested common price of each checklist asked that has one. Call it every render, like a hook. */
+export function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, SuggestedPrice> {
   const guide = useContext(CollectionStoreContext)?.priceGuide;
   return (guide?.useSuggestedPrices ?? noSuggestedPrices)(variantIds);
 }

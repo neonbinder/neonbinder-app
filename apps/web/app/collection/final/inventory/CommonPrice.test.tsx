@@ -7,6 +7,7 @@ import { ListingGateNote } from "./listing/ListingGate";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { CollectionStoreContext, type CollectionActions, type CollectionData, type CollectionStoreValue } from "../data/store";
 import { REAL_CAPABILITIES } from "../data/types";
+import { suggestedPriceOffer } from "@/convex/lib/priceGuide";
 
 /**
  * NEO-378 — a checklist's common price on the inventory side. The store is a
@@ -44,7 +45,12 @@ function setup(
       ? {
           priceGuide: {
             useCardPrices: () => new Map(),
-            useSuggestedPrices: () => new Map([["base1", suggestedCents]]),
+            // As `priceGuide.forChecklists` answers: the offer is against the saved price.
+            useSuggestedPrices: () => {
+              const saved = prices?.base1;
+              const offer = suggestedPriceOffer(suggestedCents, saved === undefined ? null : Math.round(saved * 100));
+              return new Map([["base1", { suggestedCents, offer }]]);
+            },
           },
         }
       : {}),
@@ -360,7 +366,14 @@ describe("keeping the keyboard (NEO-844)", () => {
     cleanup();
     render(
       <Theme>
-        <CommonPriceChoices title="Base" price={null} onPick={() => {}} describedBy="sentence" />
+        <CommonPriceChoices
+          title="Base"
+          price={null}
+          onPick={() => {}}
+          describedBy="sentence"
+          suggestedCents={undefined}
+          offer={undefined}
+        />
       </Theme>,
     );
     expect(screen.getByRole("group", { name: "Quick common prices for Base" }).getAttribute("aria-describedby")).toBe("sentence");
@@ -385,7 +398,7 @@ describe("CommonPriceChoices", () => {
     const onPick = vi.fn();
     const { rerender } = render(
       <Theme>
-        <CommonPriceChoices title="Gold Refractor" price={0.18} onPick={onPick} />
+        <CommonPriceChoices title="Gold Refractor" price={0.18} onPick={onPick} suggestedCents={undefined} offer={undefined} />
       </Theme>,
     );
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
@@ -399,7 +412,14 @@ describe("CommonPriceChoices", () => {
     expect(screen.getByRole("button", { name: /to 18¢$/ }).getAttribute("aria-pressed")).toBe("true");
     rerender(
       <Theme>
-        <CommonPriceChoices title="Gold Refractor" price={null} onPick={onPick} disabled />
+        <CommonPriceChoices
+          title="Gold Refractor"
+          price={null}
+          onPick={onPick}
+          disabled
+          suggestedCents={undefined}
+          offer={undefined}
+        />
       </Theme>,
     );
     fireEvent.click(screen.getByRole("button", { name: /to 25¢$/ }));
@@ -408,7 +428,7 @@ describe("CommonPriceChoices", () => {
 });
 
 describe("the suggested common price (NEO-1098)", () => {
-  const line = (amount: string) => `Suggested common price: ${amount}, from the sales we've seen for this set`;
+  const line = (amount: string) => `Suggested common price: ${amount}, from the sales we've seen for this checklist`;
   const use = (amount: string) => screen.queryByRole("button", { name: `Use ${amount} as the common price for Base` });
 
   it("is offered with where it came from, and sets the price only on a press", async () => {
@@ -464,6 +484,36 @@ describe("the suggested common price (NEO-1098)", () => {
     expect(pick("18¢").hasAttribute("aria-describedby")).toBe(false);
   });
 
+  it.each([18, 25, 99])("adds the line alone for a suggestion of %i¢", (cents) => {
+    setup({}, undefined, undefined, cents);
+    expect(screen.getByText(line(`${cents}¢`))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+    expect(pick(`${cents}¢`).getAttribute("aria-describedby")).toBeTruthy();
+  });
+
+  it.each([
+    ["line", ["18¢", "25¢", "99¢", "Other"]],
+    ["none", ["18¢", "25¢", "99¢", "Other"]],
+    ["button", ["18¢", "25¢", "99¢", "Other", "Use 35¢"]],
+  ] as const)("shows what the server's offer says (%s), whatever the price", (offer, buttons) => {
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} suggestedCents={35} offer={offer}>
+          <button type="button">Other</button>
+        </CommonPriceChoices>
+      </Theme>,
+    );
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
+    expect(screen.queryByText(line("35¢")) !== null).toBe(offer !== "none");
+  });
+
+  it("shows nothing, closed, beside a different price already set", () => {
+    setup({ base1: 0.18 }, undefined, undefined, 35);
+    expect(screen.getByRole("button", { name: "Change the common price for Base" })).toBeTruthy();
+    expect(use("35¢")).toBeNull();
+    expect(screen.queryByText(/Suggested common price/)).toBeNull();
+  });
+
   it("shows neither when it is the price already set", () => {
     setup({ base1: 0.35 }, undefined, undefined, 35);
     expect(use("35¢")).toBeNull();
@@ -484,5 +534,35 @@ describe("the suggested common price (NEO-1098)", () => {
     setup({});
     expect(screen.queryByText(/Suggested common price/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+  });
+});
+
+describe("in a note (NEO-1098)", () => {
+  const noted = (price: ReactNode) => (
+    <ListingGateNote id="why" line="Price tag first! Base has no common price yet.">
+      {price}
+      <button type="button">Pick a condition</button>
+    </ListingGateNote>
+  );
+  /** The component's own row: the parent of its quick prices' row, or of its field. */
+  const root = () =>
+    screen.getByRole("button", { name: "Pick a condition" }).previousElementSibling as HTMLElement;
+
+  it("takes the whole width with something beside it, so that takes a row of its own", () => {
+    setup({}, undefined, noted);
+    expect(root().classList.contains("w-full")).toBe(true);
+  });
+
+  it("does while the price is being changed too", () => {
+    setup({ base1: 0.25 }, undefined, noted);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect(root().classList.contains("w-full")).toBe(true);
+  });
+
+  it("outside a note takes the width only when alone", () => {
+    setup({}, undefined, (price) => <div data-testid="row">{price}</div>);
+    const own = screen.getByTestId("row").firstElementChild!;
+    expect(own.classList.contains("w-full")).toBe(false);
+    expect(own.classList.contains("only:w-full")).toBe(true);
   });
 });

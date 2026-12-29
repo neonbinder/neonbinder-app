@@ -14,6 +14,27 @@ import type { BscSheetRow, NbVariantCard } from "./bscSheetPlan";
 /** A checklist suggests no common price with fewer cards than this holding a last sold. */
 export const PRICE_SUGGESTION_MIN_CARDS = 10;
 
+/** Cards one `priceGuide.forCards` call may ask about; the web asks in pages of this. */
+export const MAX_PRICE_CARDS_READ = 100;
+/** Checklists one `priceGuide.forChecklists` call may ask about. */
+export const MAX_PRICE_CHECKLISTS_READ = 200;
+
+/** The quick common prices, in dollars: one tap sets one (NEO-844). */
+export const QUICK_PRICES = [0.18, 0.25, 0.99] as const;
+
+/**
+ * What a screen offers beside a checklist's suggested common price: nothing
+ * (it is the price already set), the line alone (a quick price already sets
+ * it), or the line and a button of its own.
+ */
+export type SuggestedPriceOffer = "none" | "line" | "button";
+
+/** `savedCents` is the collector's common price for the checklist; `null`: none set. */
+export function suggestedPriceOffer(suggestedCents: number, savedCents: number | null): SuggestedPriceOffer {
+  if (savedCents === suggestedCents) return "none";
+  return QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggestedCents) ? "line" : "button";
+}
+
 /**
  * The median of the cards' last sold prices, cents, or undefined under
  * `PRICE_SUGGESTION_MIN_CARDS`. An even count averages the middle two, rounded.

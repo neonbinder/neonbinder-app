@@ -323,14 +323,14 @@ describe("PricesNeeded", () => {
 
 describe("PricesNeeded with a suggested price (NEO-1098)", () => {
   it("asks once for every listed checklist, and sets the suggestion only on a press", async () => {
-    const asked = vi.fn((_ids: readonly string[]) => new Map([["v-a", 35]]));
+    const asked = vi.fn((_ids: readonly string[]) => new Map([["v-a", { suggestedCents: 35, offer: "button" }]]));
     const store = {
       priceGuide: { useCardPrices: () => new Map(), useSuggestedPrices: asked },
     } as unknown as CollectionStoreValue;
     render(<CollectionStoreContext.Provider value={store}>{ui()}</CollectionStoreContext.Provider>);
 
     expect([...asked.mock.calls.at(-1)![0]].sort()).toEqual(["v-a", "v-b", "v-c"]);
-    expect(screen.getByText("Suggested common price: 35¢, from the sales we've seen for this set")).toBeTruthy();
+    expect(screen.getByText("Suggested common price: 35¢, from the sales we've seen for this checklist")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /^Use 35¢ as the common price for / })).toHaveLength(1);
     expect(field("2031 Alpha Base").value).toBe("");
     expect(set).not.toHaveBeenCalled();

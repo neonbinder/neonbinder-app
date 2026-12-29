@@ -19,10 +19,10 @@
  * reads. A marketplace that is failing or pacing stops the whole read, and no
  * price read for that seller calls it again for a minute, or after a second
  * failure in a row until the call gate has forgotten both (`priceHold`). A
- * sign-in that fails holds reads the same way. No price read starts while the
- * shared call gate is open, half-open or counting `PRICE_READ_GATE_FAILURE_LIMIT`
- * failures, from whichever seller: one read is scheduled for when it should be
- * clear. A read that dies holding the lease is let go once the lease runs out
+ * sign-in that fails holds reads the same way. No price read starts, and none
+ * makes another sheet call, while the shared call gate is open, half-open or
+ * counting `PRICE_READ_GATE_FAILURE_LIMIT` failures, from whichever seller: a
+ * read is scheduled for later. A read that dies holding the lease is let go once the lease runs out
  * (`watchPriceRead`).
  *
  * Guidance only: nothing here writes `minPriceCents` or `variantCommonPrices`.
@@ -62,7 +62,14 @@ import {
 import { bscConditionFor, isBscConditionOfEra, type NbCondition } from "./lib/bscConditions";
 import type { NbVariantCard } from "./lib/bscSheetPlan";
 import { eraOfVariant } from "./lib/eraOfVariant";
-import { logSheetPrices, sheetPriceValues, suggestedPriceCents } from "./lib/priceGuide";
+import {
+  logSheetPrices,
+  MAX_PRICE_CARDS_READ,
+  MAX_PRICE_CHECKLISTS_READ,
+  sheetPriceValues,
+  suggestedPriceCents,
+  suggestedPriceOffer,
+} from "./lib/priceGuide";
 import { clearPriceGuidePage, PRICE_GUIDE_CLEAR_ROWS } from "./lib/priceGuideWrites";
 
 // ── Limits ─────────────────────────────────────────────────────────────────
@@ -96,10 +103,6 @@ export const PRICE_READ_BACKOFF_MS = 60 * 1000;
 export const PRICE_SAVE_CARDS = 500;
 /** A drain that changed nothing stamps `readAt` again only after this long. */
 export const PRICE_SYNC_RESTAMP_MS = 60 * 60 * 1000;
-/** Cards one `forCards` call may ask about. */
-export const MAX_PRICE_CARDS_READ = 100;
-/** Checklists one `forChecklists` call may ask about. */
-export const MAX_PRICE_CHECKLISTS_READ = 200;
 
 /**
  * The hold after a second failure in a row: just past the call gate's idle
@@ -669,12 +672,19 @@ export const cardPriceValidator = v.object({
 /**
  * The caller's saved values for up to `MAX_PRICE_CARDS_READ` cards, each in the
  * condition given, else the caller's default, and in no other. A card with no
- * value in it, and an id that is not a card id, are left out. The same card may
- * be asked about in two conditions; the same pair is answered once.
+ * value in it, and an id that is not a card id, are left out, as is an entry
+ * marked `graded` (the values are raw sales). The same card may be asked about
+ * in two conditions; the same pair is answered once.
  */
 export const forCards = query({
   args: {
-    cards: v.array(v.object({ cardId: v.string(), condition: v.optional(collectionCopyConditionValidator) })),
+    cards: v.array(
+      v.object({
+        cardId: v.string(),
+        condition: v.optional(collectionCopyConditionValidator),
+        graded: v.optional(v.boolean()),
+      }),
+    ),
   },
   returns: v.array(cardPriceValidator),
   handler: async (ctx, args) => {
@@ -687,7 +697,8 @@ export const forCards = query({
     const readAtByChecklist = new Map<string, number | undefined>();
     const asked = new Set<string>();
     const out: (typeof cardPriceValidator.type)[] = [];
-    for (const { cardId: raw, condition } of args.cards) {
+    for (const { cardId: raw, condition, graded } of args.cards) {
+      if (graded === true) continue;
       const cardId = ctx.db.normalizeId("cardChecklist", raw);
       if (!cardId) continue;
       const pair = `${cardId}|${condition ?? ""}`;
@@ -723,6 +734,8 @@ export const forCards = query({
 export const checklistPriceValidator = v.object({
   checklistId: v.id("selectorOptions"),
   suggestedCents: v.number(),
+  /** What to show for it, against the caller's common price (`suggestedPriceOffer`). */
+  offer: v.union(v.literal("none"), v.literal("line"), v.literal("button")),
   readAt: v.number(),
 });
 
@@ -730,7 +743,8 @@ export const checklistPriceValidator = v.object({
  * The suggested common price of up to `MAX_PRICE_CHECKLISTS_READ` of the
  * caller's checklists: the caller's default condition's, else that of the most
  * recently read condition that has one. A checklist with no suggestion, and an
- * id that is not one, are left out.
+ * id that is not one, are left out. Each says what to offer beside it, against
+ * the common price the caller has saved for that checklist.
  */
 export const forChecklists = query({
   args: { checklistIds: v.array(v.string()) },
@@ -760,7 +774,17 @@ export const forChecklists = query({
         )
         .sort((a, b) => b.readAt - a.readAt);
       const best = suggested.find((row) => keys.has(row.conditionKey)) ?? suggested[0];
-      if (best) out.push({ checklistId, suggestedCents: best.suggestedCents, readAt: best.readAt });
+      if (!best) continue;
+      const common = await ctx.db
+        .query("variantCommonPrices")
+        .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", ownerId).eq("variantId", checklistId))
+        .unique();
+      out.push({
+        checklistId,
+        suggestedCents: best.suggestedCents,
+        offer: suggestedPriceOffer(best.suggestedCents, common?.priceCents ?? null),
+        readAt: best.readAt,
+      });
     }
     return out;
   },
@@ -772,6 +796,8 @@ export const forChecklists = query({
 class LeaseLost extends Error {}
 /** A drain is waiting for the lease: no further sheet call is made. */
 class DrainWanted extends Error {}
+/** The shared call gate is no longer clear: no further sheet call is made. */
+class GateQuiet extends Error {}
 
 /**
  * What one checklist's read means for the rest of the queue. `yield`: a drain
@@ -818,8 +844,9 @@ function isMarketplaceDown(failure: BscSellerFailure): boolean {
  * a later run queues them again. Each sheet is tried once per run; nothing
  * waits out a cold BSC. Any sign BSC is not answering, or a sign-in that fails,
  * ends the run at once; `readFailed` says what is read after the hold. The call
- * gate is asked before the claim (`claimPriceRead`); `afterGate` marks the read
- * scheduled for when it should be clear.
+ * gate is asked before the claim (`claimPriceRead`) and again before each sheet
+ * call, where a gate no longer clear ends the run as an unsent call does;
+ * `afterGate` marks the read scheduled for when it should be clear.
  */
 export const readQueued = internalAction({
   args: { ownerId: v.string(), retried: v.optional(v.boolean()), afterGate: v.optional(v.boolean()) },
@@ -963,8 +990,18 @@ async function readOne(
       const extended = await ctx.runMutation(internal.priceGuide.claimPriceRead, { ownerId, leaseToken, extend: true });
       if (!extended.claimed) throw new LeaseLost();
       if (extended.drainWanted) throw new DrainWanted();
+      // Another seller's calls can open the gate part way through a run.
+      const gate = await ctx.runQuery(internal.bscCallGate.quietState, {
+        key: bscCallDomainFor(ownerId).gateKey,
+        failureLimit: PRICE_READ_GATE_FAILURE_LIMIT,
+      });
+      if (gate.quietUntil !== null) throw new GateQuiet();
     });
   } catch (err) {
+    if (err instanceof GateQuiet) {
+      await holdReads("unsent");
+      return "stop";
+    }
     if (!(err instanceof DrainWanted)) throw err;
     await ctx.runMutation(internal.priceGuide.requeueRead, taken);
     return "yield";

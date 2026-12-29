@@ -90,8 +90,8 @@ const mocks = vi.hoisted(() => {
       pricesGone: false,
       // NEO-1098: what recent sales say, by `cardId|condition`, and each batch asked.
       sales: new Map<string, { lastSoldCents?: number; lowestListedCents?: number }>(),
-      salesAsked: [] as { cardId: string; condition?: string }[][],
-      suggestions: new Map<string, number>(),
+      salesAsked: [] as { cardId: string; condition?: string; graded?: boolean }[][],
+      suggestions: new Map<string, { suggestedCents: number; offer: "none" | "line" | "button" }>(),
       /** The store's cards by id, for the one a refused save names (NEO-844). */
       cards: {} as Record<string, unknown>,
       /** What the Cascade stand-in picks when "Pick it" is pressed. */
@@ -280,8 +280,9 @@ vi.mock("../data/store", async () => {
   useListing: () => mocks.data.listing,
   useCommonPrices: () => mocks.data.common,
   useSuggestedPrices: () => mocks.data.suggestions,
-  cardPricesKey: (cardId: string, condition?: string) => `${cardId}|${condition ?? ""}`,
-  useCardPrices: (asks: { cardId: string; condition?: string }[]) => {
+  cardPricesKey: (cardId: string, condition?: string, graded?: boolean) =>
+    `${cardId}|${condition ?? ""}${graded ? "|graded" : ""}`,
+  useCardPrices: (asks: { cardId: string; condition?: string; graded?: boolean }[]) => {
     mocks.data.salesAsked.push(asks);
     return mocks.data.sales;
   },
@@ -9750,9 +9751,12 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     mocks.data.sales = new Map([["card1|Good", { lastSoldCents: 46, lowestListedCents: 25 }]]);
     show({ defaults: { condition: "Good" } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
-    expect(screen.getByText("Last sold we've seen $0.46\u00a0· Lowest listed we've seen $0.25", { normalizer: (s) => s })).toBeTruthy();
+    // Two spans in one line, so the line is read as the paragraph's whole text.
+    expect(screen.getByText("Last sold we've seen $0.46").parentElement!.textContent).toBe(
+      "Last sold we've seen $0.46\u00a0· Lowest listed we've seen $0.25",
+    );
     expect(screen.getByText("Doesn't cover every marketplace.")).toBeTruthy();
-    expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: "Good" }]);
+    expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: "Good", graded: false }]);
     expect(soldLink()).toBeNull();
   });
 
@@ -9773,11 +9777,11 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(readWith()).toEqual([...without, "Last sold we've seen $0.46"]);
   });
 
-  it("NEO-1098: a graded run asks for no prices and shows none", async () => {
+  it("NEO-1098: a graded run asks as graded and shows none", async () => {
     mocks.data.sales = new Map([["card1|", { lastSoldCents: 46 }]]);
     show({ defaults: { grading: { grader: "PSA", grade: "10" } } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
     expect(screen.queryByText("Doesn't cover every marketplace.")).toBeNull();
-    expect(mocks.data.salesAsked.at(-1)).toEqual([]);
+    expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: undefined, graded: true }]);
   });
 });

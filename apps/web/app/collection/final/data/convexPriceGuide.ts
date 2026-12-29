@@ -11,13 +11,15 @@ import { useMemo, useState } from "react";
 import { useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import { cardPricesKey, type CardPrices, type CardPricesAsk, type PriceGuideExtension } from "./store";
+import { MAX_PRICE_CARDS_READ, MAX_PRICE_CHECKLISTS_READ } from "@/convex/lib/priceGuide";
+import {
+  cardPricesKey,
+  type CardPrices,
+  type CardPricesAsk,
+  type PriceGuideExtension,
+  type SuggestedPrice,
+} from "./store";
 import type { Condition, VariantId } from "./types";
-
-/** `priceGuide.forCards`' cap. */
-export const CARD_PRICE_CHUNK = 100;
-/** `priceGuide.forChecklists`' cap. */
-export const CHECKLIST_PRICE_CHUNK = 200;
 
 type CardAnswer = FunctionReturnType<typeof api.priceGuide.forCards>;
 type ChecklistAnswer = FunctionReturnType<typeof api.priceGuide.forChecklists>;
@@ -56,10 +58,13 @@ function withAnswers<V>(
 const sameCardPrices = (a: CardPrices, b: CardPrices) =>
   a.lastSoldCents === b.lastSoldCents && a.lowestListedCents === b.lowestListedCents;
 
+const sameSuggestedPrice = (a: SuggestedPrice, b: SuggestedPrice) =>
+  a.suggestedCents === b.suggestedCents && a.offer === b.offer;
+
 function useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, CardPrices> {
-  const joined = [...new Set(asks.map((ask) => cardPricesKey(ask.cardId, ask.condition)))].join("\n");
+  const joined = [...new Set(asks.map((ask) => cardPricesKey(ask.cardId, ask.condition, ask.graded)))].join("\n");
   const { pages, requests } = useMemo(() => {
-    const pages = pagesOf(joined, CARD_PRICE_CHUNK);
+    const pages = pagesOf(joined, MAX_PRICE_CARDS_READ);
     const requests = Object.fromEntries(
       pages.map(({ name, keys }) => [
         name,
@@ -67,8 +72,12 @@ function useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, Card
           query: api.priceGuide.forCards,
           args: {
             cards: keys.map((key) => {
-              const [cardId, condition] = key.split("|");
-              return condition ? { cardId, condition: condition as Condition } : { cardId };
+              const [cardId, condition, graded] = key.split("|");
+              return {
+                cardId,
+                ...(condition ? { condition: condition as Condition } : {}),
+                ...(graded ? { graded: true } : {}),
+              };
             }),
           },
         },
@@ -98,10 +107,10 @@ function useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, Card
   return next;
 }
 
-function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, number> {
+function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, SuggestedPrice> {
   const joined = [...new Set(variantIds)].join("\n");
   const { pages, requests } = useMemo(() => {
-    const pages = pagesOf(joined, CHECKLIST_PRICE_CHUNK);
+    const pages = pagesOf(joined, MAX_PRICE_CHECKLISTS_READ);
     const requests = Object.fromEntries(
       pages.map(({ name, keys }) => [name, { query: api.priceGuide.forChecklists, args: { checklistIds: keys } }]),
     );
@@ -109,16 +118,18 @@ function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<strin
   }, [joined]);
   const answers = useQueries(requests);
 
-  const [held, setHeld] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [held, setHeld] = useState<ReadonlyMap<string, SuggestedPrice>>(() => new Map());
   const next = withAnswers(
     held,
     pages.flatMap(({ name, keys }) => {
       const answer = answers[name] as ChecklistAnswer | Error | undefined;
       if (!answer || answer instanceof Error) return [];
-      const found = new Map<string, number>(answer.map((row) => [row.checklistId, row.suggestedCents]));
+      const found = new Map<string, SuggestedPrice>(
+        answer.map(({ checklistId, suggestedCents, offer }) => [checklistId, { suggestedCents, offer }]),
+      );
       return [{ keys, found }];
     }),
-    Object.is,
+    sameSuggestedPrice,
   );
   if (next !== held) setHeld(next);
   return next;

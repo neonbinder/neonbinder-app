@@ -17,14 +17,13 @@ import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
 import { DRAIN_SCHEDULE_STALE_MS, kickListingDrain, stopListingForSite } from "./listingOutbox";
 import { DRAIN_CONTINUE_MS } from "./listingDrain";
 import { bscGateClock } from "./bscCallGate";
+import { MAX_PRICE_CARDS_READ, MAX_PRICE_CHECKLISTS_READ } from "./lib/priceGuide";
 import {
   COOLDOWN_STREAK_RESET_MS,
   FAILURE_RUN_IDLE_RESET_MS,
   FAILURE_RUN_OPENS_AT,
 } from "./lib/bscCallGatePolicy";
 import {
-  MAX_PRICE_CARDS_READ,
-  MAX_PRICE_CHECKLISTS_READ,
   PRICE_QUEUED_STALE_MS,
   PRICE_READ_BACKOFF_MS,
   PRICE_READ_GATE_FAILURE_LIMIT,
@@ -1467,6 +1466,48 @@ describe("the shared call gate", () => {
     expect((await gates(s))[0].openUntil).toBe(0);
   });
 
+  // Gates that would still grant a call (an open one is refused by `acquire`).
+  // `openUntil` is after the grant in flight, so its success leaves the row be.
+  const probeDue = () => ({ openUntil: Date.now() + 1, openCause: "429", streak: 1, lastOpenedAt: Date.now() });
+  const failingSince = () => ({ openUntil: Date.now() + 1, ...failingGate() });
+
+  test.each([
+    ["half-open between two checklists of one run", 1, probeDue],
+    ["counting three failures between two checklists of one run", 1, failingSince],
+    ["half-open between two sheets of one checklist", 2, probeDue],
+  ] as const)("%s: no further sheet call, and the checklist goes back on the queue", async (_name, sheets, gate) => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["a"], name: "Two", ...(sheets === 2 ? { sheets } : {}) });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 2 });
+    await enqueue(s, one.variantId);
+    await enqueue(s, two.variantId, { queuedAt: Date.now() + 1 });
+    const clock = movableClock();
+    // Another seller's calls change the gate while the last wanted sheet is read.
+    let changed: unknown;
+    s.bsc.onSheetRead = async () => {
+      if (s.bsc.sheetReads.length < sheets) return;
+      s.bsc.onSheetRead = undefined;
+      const [row] = await gates(s);
+      await s.t.run(async (ctx) => ctx.db.patch(row._id, gate()));
+      changed = await gates(s);
+      clock.skew += 10; // past `openUntil`: the gate is no longer open
+    };
+    await readQueued(s);
+
+    expect(s.bsc.sheetReads).toHaveLength(sheets);
+    expect((await values(s)).map((v) => v.checklistId)).toEqual([one.variantId]);
+    const left = (await checklists(s)).find((r) => r.checklistId === two.variantId)!;
+    expect(left.queuedAt).toBeGreaterThan(0);
+    expect([left.triedAt, left.readAt]).toEqual([undefined, undefined]);
+    // No probe lease, and nothing else of the gate's row, was written.
+    expect(await gates(s)).toEqual(changed);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    expect((await state(s))?.priceHold).toMatchObject({ again: false, readDue: true });
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+
   test("delays no drain and no Sync press", async () => {
     const s = await setup();
     const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
@@ -1731,6 +1772,22 @@ describe("saveSheetValues", () => {
     expect((await checklists(s))[0].suggestedCents).toBe(6);
   });
 
+  test("withdraws a stored suggestion once a later save leaves nine priced cards", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, {
+      refs: Array.from({ length: 10 }, (_, i) => `r${i}`),
+    });
+    const entries = cardIds.map((cardId) => ({ cardId, lastSoldCents: 35 }));
+    await save(s, variantId, cardIds, entries);
+    expect((await checklists(s))[0].suggestedCents).toBe(35);
+    expect(await s.me.query(api.priceGuide.forChecklists, { checklistIds: [variantId] })).toHaveLength(1);
+    // One card leaves the checklist, and its value with it.
+    await save(s, variantId, cardIds.slice(0, 9), entries.slice(0, 9));
+    expect(await values(s)).toHaveLength(9);
+    expect((await checklists(s))[0].suggestedCents).toBeUndefined();
+    expect(await s.me.query(api.priceGuide.forChecklists, { checklistIds: [variantId] })).toEqual([]);
+  });
+
   test("drops the save when the owner is no longer connected", async () => {
     const s = await setup({ listing: { listingStartedAt: undefined, dormant: "noCredentials" } });
     const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
@@ -1779,8 +1836,22 @@ const preferCondition = (s: S, defaultCondition: string) =>
   });
 
 describe("forCards", () => {
-  const forCards = (s: S, cards: Array<{ cardId: string; condition?: "Near Mint" | "Good" | "Poor" | "Very Good" }>) =>
-    s.me.query(api.priceGuide.forCards, { cards });
+  const forCards = (
+    s: S,
+    cards: Array<{ cardId: string; condition?: "Near Mint" | "Good" | "Poor" | "Very Good"; graded?: boolean }>,
+  ) => s.me.query(api.priceGuide.forCards, { cards });
+
+  test("returns no row for a graded entry, and still answers the raw one of the same pair", async () => {
+    const s = await setup();
+    await preferCondition(s, "Near Mint");
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], lastSoldCents: 46 });
+    const [cardId] = cardIds;
+    expect(await forCards(s, [{ cardId, graded: true }, { cardId, condition: "Near Mint", graded: true }])).toEqual([]);
+    expect(await forCards(s, [{ cardId, graded: true }, { cardId, graded: false }])).toStrictEqual([
+      { cardId, lastSoldCents: 46 },
+    ]);
+  });
 
   test("answers in the condition asked, else the default, with when it was read and no source or key", async () => {
     const s = await setup();
@@ -1899,12 +1970,32 @@ describe("forChecklists", () => {
 
     const ids = [one, two, three, none, vintage].map((c) => c.variantId as string);
     expect(await forChecklists(s, [...ids, ids[0], "nonsense"])).toStrictEqual([
-      { checklistId: one.variantId, suggestedCents: 25, readAt: 1000 },
-      { checklistId: two.variantId, suggestedCents: 18, readAt: 2000 },
-      { checklistId: three.variantId, suggestedCents: 12, readAt: 3000 },
-      { checklistId: vintage.variantId, suggestedCents: 99, readAt: 1000 },
+      { checklistId: one.variantId, suggestedCents: 25, offer: "line", readAt: 1000 },
+      { checklistId: two.variantId, suggestedCents: 18, offer: "line", readAt: 2000 },
+      { checklistId: three.variantId, suggestedCents: 12, offer: "button", readAt: 3000 },
+      { checklistId: vintage.variantId, suggestedCents: 99, offer: "line", readAt: 1000 },
     ]);
     expect(await forChecklists(s, [])).toEqual([]);
+  });
+
+  test("offers against the caller's own common price for that checklist", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["a"], name: "Two" });
+    await seedRead(s, { checklistId: one.variantId, readAt: 1000, suggestedCents: 35 });
+    await seedRead(s, { checklistId: two.variantId, readAt: 1000, suggestedCents: 25 });
+    const offers = async () =>
+      (await forChecklists(s, [one.variantId, two.variantId])).map((row) => row.offer);
+    const price = (ownerId: string, variantId: Id<"selectorOptions">, priceCents: number) =>
+      s.t.run(async (ctx) => ctx.db.insert("variantCommonPrices", { ownerId, variantId, priceCents, lastUpdated: NOW }));
+
+    expect(await offers()).toEqual(["button", "line"]);
+    // Another seller's price of the same checklist says nothing about mine.
+    await price(OTHER, one.variantId, 35);
+    expect(await offers()).toEqual(["button", "line"]);
+    await price(OWNER, one.variantId, 35);
+    await price(OWNER, two.variantId, 99);
+    expect(await offers()).toEqual(["none", "line"]);
   });
 
   test("never another seller's", async () => {
@@ -1913,7 +2004,9 @@ describe("forChecklists", () => {
     await seedRead(s, { ownerId: OTHER, checklistId: variantId, readAt: 9000, suggestedCents: 1 });
     expect(await forChecklists(s, [variantId])).toEqual([]);
     await seedRead(s, { checklistId: variantId, conditionKey: "poor", readAt: 1000, suggestedCents: 2 });
-    expect(await forChecklists(s, [variantId])).toStrictEqual([{ checklistId: variantId, suggestedCents: 2, readAt: 1000 }]);
+    expect(await forChecklists(s, [variantId])).toStrictEqual([
+      { checklistId: variantId, suggestedCents: 2, offer: "button", readAt: 1000 },
+    ]);
     await expect(
       s.me.query(api.priceGuide.forChecklists, { checklistIds: [variantId], ownerId: OTHER } as never),
     ).rejects.toThrow();

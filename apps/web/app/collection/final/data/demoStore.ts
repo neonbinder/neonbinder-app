@@ -86,6 +86,7 @@ import {
 } from "../store";
 import { nameMismatch } from "@/convex/lib/catalogView";
 import { normalizeIntakeCardNumber } from "@/convex/lib/intakeMatch";
+import { suggestedPriceOffer } from "@/convex/lib/priceGuide";
 import { compareCards, playerNames, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
@@ -634,17 +635,32 @@ export const DEMO_SUGGESTED_CENTS = 35;
 
 const DEMO_PRICE_GUIDE: PriceGuideExtension = {
   useCardPrices(asks) {
-    const joined = asks.map((ask) => cardPricesKey(ask.cardId, ask.condition)).join("\n");
+    // As the server does: a graded ask gets no value.
+    const joined = asks
+      .filter((ask) => !ask.graded)
+      .map((ask) => cardPricesKey(ask.cardId, ask.condition))
+      .join("\n");
     return useMemo(
       () => new Map((joined ? joined.split("\n") : []).map((key) => [key, DEMO_CARD_PRICES])),
       [joined],
     );
   },
   useSuggestedPrices(variantIds) {
+    const prices = useDemoState().state.commonPrices;
     const joined = variantIds.join("\n");
     return useMemo(
-      () => new Map((joined ? joined.split("\n") : []).map((id) => [id, DEMO_SUGGESTED_CENTS])),
-      [joined],
+      () =>
+        new Map(
+          (joined ? joined.split("\n") : []).map((id) => {
+            const saved = prices?.[id];
+            const offer = suggestedPriceOffer(
+              DEMO_SUGGESTED_CENTS,
+              saved === undefined ? null : Math.round(saved * 100),
+            );
+            return [id, { suggestedCents: DEMO_SUGGESTED_CENTS, offer }];
+          }),
+        ),
+      [joined, prices],
     );
   },
 };

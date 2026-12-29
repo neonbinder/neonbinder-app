@@ -160,7 +160,7 @@ test(
 
       // --- Prices needed suggests the checklist's median, apart from the quick prices -----------------------------
       const prices = page.getByRole("region", { name: "Prices needed", exact: true });
-      const suggested = "Suggested common price: 35¢, from the sales we've seen for this set";
+      const suggested = "Suggested common price: 35¢, from the sales we've seen for this checklist";
       await expect(prices.getByRole("listitem")).toHaveCount(1);
       await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
       const use = prices.getByRole("button", { name: `Use 35¢ as the common price for ${title}`, exact: true });
