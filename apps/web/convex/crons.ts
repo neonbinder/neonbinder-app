@@ -309,7 +309,7 @@ crons.daily(
  * continuing stint extended, a player NB lacks created and linked by his ESPN
  * id), with every real doubt left as an "ESPN:" suggestion in Player
  * Management. A club is written only while today is inside its season's dates.
- * Daily at 13:37 UTC, after the other sports. Its own lease, its own safety
+ * Daily at 13:37 UTC, after the other sports, alongside the CFL. Its own lease, its own safety
  * stop and its own flag: a no-op unless `SOCCER_SYNC_ENABLED` is "true" (the
  * entry returns before any fetch, read or write). See `soccerSync.ts`.
  */
