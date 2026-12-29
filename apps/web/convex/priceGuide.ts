@@ -17,7 +17,8 @@
  * checklist it was part way through and puts that back on the queue. It refuses
  * quietly while a drain runs or is scheduled, and never writes anything a drain
  * reads. A marketplace that is failing or pacing stops the whole read, and no
- * price read for that seller calls it again for a minute (`priceHold`). A read
+ * price read for that seller calls it again for a minute, or after a second
+ * failure in a row until the call gate has forgotten both (`priceHold`). A read
  * that dies holding the lease is let go once the lease runs out
  * (`watchPriceRead`).
  *
@@ -84,7 +85,7 @@ export const PRICE_QUEUED_STALE_MS = 10 * 60 * 1000;
 export const PRICE_TRIED_RECENT_MS = 3 * 60 * 1000;
 /**
  * The wait before the one retry on a held lease or a scheduled drain, before
- * leftovers when a drain goes first, and the hold after the marketplace fails.
+ * leftovers when a drain goes first, and the hold after a first failure.
  */
 export const PRICE_READ_BACKOFF_MS = 60 * 1000;
 /** Cards one `saveSheetValues` transaction writes; the rest follow on the scheduler. */
@@ -96,6 +97,12 @@ export const MAX_PRICE_CARDS_READ = 100;
 /** Checklists one `forChecklists` call may ask about. */
 export const MAX_PRICE_CHECKLISTS_READ = 200;
 
+/**
+ * The hold after a second failure in a row: just past the call gate's idle
+ * reset, so one seller's reads never reach its run of failures
+ * (`FAILURE_RUN_OPENS_AT`), which opens the gate for every seller.
+ */
+export const PRICE_READ_REPEAT_HOLD_MS = BSC_FAILURE_RUN_IDLE_RESET_MS + 1000;
 /** How long after its expiry a read's lease is looked at (`watchPriceRead`). */
 const PRICE_WATCH_AFTER_MS = 1000;
 
@@ -135,6 +142,11 @@ async function queuedSince(ctx: Pick<QueryCtx, "db">, ownerId: string, at: numbe
     .withIndex("by_owner_queued", (q) => q.eq("ownerId", ownerId).gt("queuedAt", at))
     .first();
   return row !== null;
+}
+
+/** When a seller's hold lets price reads call the marketplace again. */
+function holdEndsAt(hold: NonNullable<Doc<"marketplaceListingStates">["priceHold"]>): number {
+  return hold.failedAt + (hold.again ? PRICE_READ_REPEAT_HOLD_MS : PRICE_READ_BACKOFF_MS);
 }
 
 // ── Queueing ───────────────────────────────────────────────────────────────
@@ -189,12 +201,12 @@ async function queueChecklist(ctx: MutationCtx, args: QueueArgs): Promise<boolea
 async function startReader(ctx: MutationCtx, ownerId: string): Promise<void> {
   const state = await listingStateOf(ctx, ownerId, "bsc");
   const hold = state?.priceHold;
-  if (!state || !hold || Date.now() >= hold.failedAt + PRICE_READ_BACKOFF_MS) {
+  if (!state || !hold || Date.now() >= holdEndsAt(hold)) {
     await ctx.scheduler.runAfter(0, internal.priceGuide.readQueued, { ownerId });
     return;
   }
   if (hold.readDue) return;
-  await ctx.scheduler.runAt(hold.failedAt + PRICE_READ_BACKOFF_MS, internal.priceGuide.readQueued, { ownerId });
+  await ctx.scheduler.runAt(holdEndsAt(hold), internal.priceGuide.readQueued, { ownerId });
   await ctx.db.patch(state._id, { priceHold: { ...hold, readDue: true } });
 }
 
@@ -321,7 +333,7 @@ export const claimPriceRead = internalMutation({
     if (!credential.hasCredentials || credential.needsReauth) return { claimed: false as const, reason: "off" as const };
     const hold = state.priceHold;
     if (hold) {
-      if (now < hold.failedAt + PRICE_READ_BACKOFF_MS) return { claimed: false as const, reason: "held" as const };
+      if (now < holdEndsAt(hold)) return { claimed: false as const, reason: "held" as const };
       // Two failures in a row: only something queued since asks again.
       if (hold.again && !(await queuedSince(ctx, args.ownerId, hold.failedAt))) {
         return { claimed: false as const, reason: "held" as const };
@@ -433,7 +445,7 @@ export const requeueRead = internalMutation({
 
 /**
  * The marketplace did not answer a checklist's sheet read: holds this seller's
- * price reads for a minute. `cold` (a 503) puts the checklist back for one more
+ * price reads (`holdEndsAt`). `cold` (a 503) puts the checklist back for one more
  * try, `unsent` (NB's own gate held the call) puts it back as never read, and
  * `failed` leaves it tried. A first failure schedules one read for the end of
  * the hold when anything is waiting; a second in a row (the call gate's own

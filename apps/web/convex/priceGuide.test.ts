@@ -25,6 +25,7 @@ import {
   PRICE_READ_BACKOFF_MS,
   PRICE_READ_EXTEND_UNDER_MS,
   PRICE_READ_LEASE_MS,
+  PRICE_READ_REPEAT_HOLD_MS,
   PRICE_SAVE_CARDS,
   PRICE_SYNC_RESTAMP_MS,
   PRICE_TRIED_RECENT_MS,
@@ -901,7 +902,7 @@ describe("readQueued", () => {
     expect((await state(s))?.priceHold).toMatchObject({ again: true, readDue: false });
 
     // A reader left over from before, after the hold: nothing queued since, so nothing is called.
-    clock.skew += PRICE_READ_BACKOFF_MS;
+    clock.skew += PRICE_READ_REPEAT_HOLD_MS;
     await readQueued(s);
     expect(s.bsc.sheetReads).toHaveLength(2);
   });
@@ -918,24 +919,40 @@ describe("readQueued", () => {
         }),
     ],
   ])(
-    "a wide run adding checklists one at a time through an outage (%s) stays under the breaker's five",
+    "a wide run matching new checklists through a 16-minute outage (%s) never makes a third failed call in one breaker window",
     async (_name, fail) => {
       const s = await setup();
       fail(s.bsc);
       const clock = movableClock();
-      for (const name of ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]) {
-        const { variantId } = await seedChecklist(s.t, { refs: ["a"], name });
+      const calledAt: number[] = [];
+      s.bsc.onSheetRead = async () => {
+        calledAt.push(Date.now());
+      };
+      const startedAt = Date.now();
+      for (let i = 0; i < 48; i += 1) {
+        const { variantId } = await seedChecklist(s.t, { refs: ["a"], name: `Set ${i}` });
         await s.t.mutation(internal.priceGuide.queueRead, { ownerId: OWNER, checklistId: variantId, since: Date.now() });
         await pass(s, clock, 1);
-        await pass(s, clock, 10_000);
+        await pass(s, clock, 20_000);
       }
-      for (let i = 0; i < 6; i += 1) await pass(s, clock, PRICE_READ_BACKOFF_MS);
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(15 * 60_000);
 
-      // The first, the one at the end of the hold, and one for what was queued after that.
-      expect(s.bsc.sheetReads).toHaveLength(3);
-      expect(s.bsc.sheetReads.length).toBeLessThan(FAILURE_RUN_OPENS_AT);
-      expect(await scheduled(s, "readQueued")).toEqual([]);
+      // The gate counts failures as one run until one is its idle reset after the last.
+      let run = 0;
+      let longest = 0;
+      calledAt.forEach((at, i) => {
+        run = i > 0 && at - calledAt[i - 1] <= FAILURE_RUN_IDLE_RESET_MS ? run + 1 : 1;
+        longest = Math.max(longest, run);
+      });
+      expect(longest).toBe(2);
+      expect(longest).toBeLessThan(FAILURE_RUN_OPENS_AT);
+      // It still asks again each time the longer hold ends.
+      expect(calledAt.at(-1)! - calledAt[0]).toBeGreaterThan(2 * PRICE_READ_REPEAT_HOLD_MS);
+      expect(logged.filter((l) => l.includes('"bsc_gate_opened"') && l.includes('"failures"'))).toEqual([]);
+      const gates = await s.t.run(async (ctx) => await ctx.db.query("marketplaceCallGates").collect());
+      expect(gates.filter((g) => g.openCause === "failures")).toEqual([]);
       expect(await values(s)).toEqual([]);
+      await cancelScheduled(s.t as never);
     },
   );
 
@@ -983,6 +1000,8 @@ describe("readQueued", () => {
     expect(await scheduled(s, "readQueued")).toHaveLength(1);
     expect((await s.t.run(async (ctx) => await ctx.db.get(rowId)))).toMatchObject({ queuedAt: expect.any(Number) });
     await pass(s, clock, PRICE_READ_BACKOFF_MS);
+    expect(s.bsc.sheetReads).toEqual([]);
+    await pass(s, clock, PRICE_READ_REPEAT_HOLD_MS - PRICE_READ_BACKOFF_MS);
     expect((await values(s)).map((v) => v.lastSoldCents)).toEqual([200]);
   });
 

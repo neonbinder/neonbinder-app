@@ -6851,7 +6851,8 @@ export default defineSchema({
      * NEO-1098: set on a BuySportsCards row when a price read ended because the
      * marketplace was not answering, cleared when it next answers. No price
      * read calls it until a minute after `failedAt` (`priceGuide`). `again`:
-     * the second failure in a row, so only something queued since asks again.
+     * the second failure in a row, so the wait is just over five minutes and
+     * only something queued since asks again.
      * `readDue`: a read is already scheduled for the end of that minute. A
      * drain and a Sync never read it.
      */
