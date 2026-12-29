@@ -6848,6 +6848,15 @@ export default defineSchema({
      */
     drainLeaseFor: v.optional(v.literal("prices")),
     /**
+     * NEO-1098: set on a BuySportsCards row when a price read ended because the
+     * marketplace was not answering, cleared when it next answers. No price
+     * read calls it until a minute after `failedAt` (`priceGuide`). `again`:
+     * the second failure in a row, so only something queued since asks again.
+     * `readDue`: a read is already scheduled for the end of that minute. A
+     * drain and a Sync never read it.
+     */
+    priceHold: v.optional(v.object({ failedAt: v.number(), again: v.boolean(), readDue: v.boolean() })),
+    /**
      * NEO-555: held while one poll of this owner's orders runs, so the cron's
      * poll and the testing "poll now" never overlap (`listingSales.claimPoll`).
      * A poll that died holding it is replaced once `pollLeaseExpiresAt` passes.
@@ -8051,8 +8060,6 @@ export default defineSchema({
     triedAt: v.optional(v.number()),
     readAt: v.optional(v.number()),
     suggestedCents: v.optional(v.number()),
-    /** This queued read has had its one retry after a cold 503 (`priceGuide.requeueRead`). */
-    coldRetried: v.optional(v.boolean()),
   })
     .index("by_owner_checklist_source_condition", ["ownerId", "checklistId", "source", "conditionKey"])
     .index("by_owner_queued", ["ownerId", "queuedAt"]),
