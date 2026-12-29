@@ -59,7 +59,7 @@
 //
 // NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
-// throughout). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
+// throughout), and still after a reload of the ended run (NEO-1089). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
 // to print and leaves Bell, at the 25¢ common price, out by name; Print hands the printer four
 // stickers, one per copy (McFadden's three, Bowe's one), each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
 // needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
@@ -530,6 +530,14 @@ test(
       await expect(runClosedNote).toBeVisible();
       await expect(runPrint).toBeVisible();
       await expect(checklistPrint).toHaveCount(1);
+
+      // NEO-1089: a reload forgets that Done was pressed here, and the ended run still offers its
+      // stickers, from the job row. A run the idle sweep closed is offered them the same way; its
+      // 30 minutes can't be waited out here.
+      await page.reload();
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      await expect(runClosedNote).toBeVisible();
+      await expect(runPrint).toBeVisible();
 
       // Its dialog: the two cards over the $0.90 minimum print; Bell, at 25¢, is left out by name.
       await runPrint.click();

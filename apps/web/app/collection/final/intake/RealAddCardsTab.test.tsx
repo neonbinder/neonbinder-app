@@ -2739,6 +2739,62 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     mocks.data.matches = [];
   });
 
+  describe("Print stickers for a run that ended without Done here (NEO-1089)", () => {
+    const print = () => screen.queryByRole("button", { name: "Print stickers for this run" });
+    const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
+    const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
+    /** A run with one saved card, in a store that lists. */
+    const savedRun = (runId: string, options: Parameters<typeof setRun>[1]) => {
+      setRun(runId, options);
+      mocks.data.listing = {};
+      mocks.data.matches = [savedRow];
+    };
+    /** Open and on screen, then the idle sweep's close lands by query. */
+    const sweptWhileWatching = async (homeKind: "binder" | "box") => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind });
+      const view = render(<Tab runId={runId} />);
+      await screen.findByRole("button", { name: "Done adding photos" });
+      expect(print()).toBeNull();
+      savedRun(runId, { homeKind, open: false, closedBy: "idle" });
+      view.rerender(<Tab runId={runId} />);
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Done adding photos" })).toBeNull();
+    };
+
+    it("offers it when the idle sweep closes a box run on screen", async () => {
+      await sweptWhileWatching("box");
+      expect(print()).not.toBeNull();
+    });
+
+    it("offers it on opening a box run the idle sweep already closed", async () => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false, closedBy: "idle" });
+      render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).not.toBeNull();
+    });
+
+    it("offers nothing while the run's job loads, until the row says it ended", async () => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false, closedBy: "idle" });
+      const row = mocks.data.job;
+      mocks.data.job = undefined;
+      const view = render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).toBeNull();
+      mocks.data.job = row;
+      view.rerender(<Tab runId={runId} />);
+      await act(async () => {});
+      expect(print()).not.toBeNull();
+    });
+
+    it("offers nothing on an idle-closed binder run", async () => {
+      await sweptWhileWatching("binder");
+      expect(print()).toBeNull();
+    });
+  });
+
   it("passes axe in light and dark with the link showing", async () => {
     const runId = freshRunId();
     setRun(runId, { homeKind: "box" });

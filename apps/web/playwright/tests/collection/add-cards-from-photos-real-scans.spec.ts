@@ -322,7 +322,7 @@ test(
     await page.getByRole("button", { name: "Done adding photos" }).click();
     await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
     // NEO-831: a binder card has no price, so a finished binder run offers no price
-    // stickers (a box run's "Print stickers for this run" waits for Done:
+    // stickers (a box run's "Print stickers for this run" waits for the run to end:
     // add-cards-box-run-per-card-price). The run is done (above), so the absence means
     // something (R2).
     await expect(page.getByRole("button", { name: "Print stickers for this run", exact: true })).toHaveCount(0);

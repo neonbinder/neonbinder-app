@@ -1614,6 +1614,7 @@ function AddCardsScreen({
                 run={run}
                 matches={matches}
                 jobOpen={job?.status === "collecting"}
+                jobEnded={!!job && job.status !== "collecting"}
                 sendingPhotos={held.sending}
                 closedByUser={closedByUser}
                 doneRef={watchFocus}
@@ -2122,6 +2123,7 @@ function RunWorkspace({
   run,
   matches,
   jobOpen,
+  jobEnded,
   sendingPhotos,
   closedByUser,
   doneRef,
@@ -2132,6 +2134,8 @@ function RunWorkspace({
   /** The run's match rows (`useRunMatches`), read above so the panel below shares them. */
   matches: IntakeMatchRow[] | undefined;
   jobOpen: boolean;
+  /** The job row has loaded and takes no more photos, whoever closed it (NEO-1089). */
+  jobEnded: boolean;
   /** Photos are on their way up; closing the job now would refuse the rest. */
   sendingPhotos: boolean;
   /** The job says the collector closed it, on this screen or anywhere else (NEO-459). */
@@ -2996,8 +3000,9 @@ function RunWorkspace({
             </span>
           )}
           {/* Always mounted (a live region announces what lands in it), empty until Done. */}
-          {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's. */}
-          {done && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} label="Print stickers for this run" applyMinimum />}
+          {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's.
+              NEO-1089 — finished is Done here, or a job row that stopped collecting (a timeout, a reload). */}
+          {(done || jobEnded) && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} label="Print stickers for this run" applyMinimum />}
           <span role="status">{done && syncsHere && <SyncStatusLink className="inline-block max-sm:py-2" />}</span>
         </div>
       </div>
