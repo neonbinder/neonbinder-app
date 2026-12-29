@@ -69,7 +69,7 @@ import {
   useIntakeRunLock,
 } from "../inventory/listing/ListingGate";
 import PrintPriceStickers from "../stickers/PrintPriceStickers";
-import { stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
+import { MINT_AT_A_TIME, stickerCaption, type StickerCopy } from "../stickers/stickerPlan";
 import { usePageApi } from "../pageApi";
 import {
   EMPTY_LANES,
@@ -287,6 +287,8 @@ const DRAWER_TITLE_ID = "intake-drawer-title";
 const DRAWER = `[role="dialog"][aria-labelledby="${DRAWER_TITLE_ID}"]`;
 /** Saved lines whose photos one read asks for (the server's `MAX_PHOTOS_OF`). */
 const MAX_LINE_PHOTOS = 100;
+/** NEO-1102 — said when a print went through but its count could not be saved. */
+export const STICKERS_NOT_RECORDED = "Printed, but we couldn't save that. These stickers will show as new again.";
 /** Marks "Done adding photos" for focus moves (a control carries no DOM id). */
 const DONE_ATTR = "data-intake-done";
 /** Marks a lane's section, so a photo's viewer can fall back to that lane's heading. */
@@ -2287,16 +2289,59 @@ function RunWorkspace({
     [lanes.saved],
   );
   // NEO-831 — the saved lines as stickers: one per copy the run put on each line
-  // (NEO-974: a split save put them on two).
-  const savedStickerCopies: StickerCopy[] = lanes.saved.flatMap((r) => {
+  // (NEO-974: a split save put them on two). NEO-1102: each with the stickers
+  // the run has already printed for it.
+  const stickerLines = lanes.saved.flatMap((r) => {
     if (!r.card) return [];
     const { cardNumber } = r.card;
     const caption = stickerCaption(cardNumber, r.card.cardName);
+    const line = (copyId: string, quantity: number, printed = 0) => ({ printed, copy: { copyId, quantity, printedTotal: quantity, cardNumber, caption } });
     return [
-      ...(r.savedCopyId ? [{ copyId: r.savedCopyId, quantity: r.savedQuantity ?? 1, cardNumber, caption }] : []),
-      ...(r.savedRestCopyId ? [{ copyId: r.savedRestCopyId, quantity: r.savedRestQuantity ?? 1, cardNumber, caption }] : []),
+      ...(r.savedCopyId ? [line(r.savedCopyId, r.savedQuantity ?? 1, r.savedPrintedQuantity)] : []),
+      ...(r.savedRestCopyId ? [line(r.savedRestCopyId, r.savedRestQuantity ?? 1, r.savedRestPrintedQuantity)] : []),
     ];
   });
+  const savedStickerCopies: StickerCopy[] = stickerLines.map(({ copy }) => copy);
+  // NEO-1102 — only the copies not yet printed: saved less printed.
+  const newStickerCopies: StickerCopy[] = stickerLines.flatMap(({ copy, printed }) =>
+    copy.quantity > printed ? [{ ...copy, quantity: copy.quantity - printed }] : [],
+  );
+  const recordStickerPrint = useMutation(api.intakeRuns.recordIntakeStickerPrint);
+  const recordStickers = async (printed: readonly StickerCopy[]) => {
+    const lines = printed.map((c) => ({ copyId: c.copyId as Id<"collectionCopies">, printed: c.printedTotal ?? c.quantity }));
+    try {
+      for (let at = 0; at < lines.length; at += MINT_AT_A_TIME) {
+        await recordStickerPrint({ runId: run._id, lines: lines.slice(at, at + MINT_AT_A_TIME) });
+      }
+    } catch {
+      notify(STICKERS_NOT_RECORDED);
+    }
+  };
+  // NEO-1102 — "Print new stickers" stands through an open run. On a finished
+  // one it shows only while it differs from "Print stickers for this run": some
+  // printed, some not. It is never taken from under its own open dialog.
+  const stickersFinished = done || streamEnded;
+  const [newStickersOpen, setNewStickersOpen] = useState(false);
+  const offerNewStickers =
+    newStickersOpen ||
+    (run.homeKind === "box" &&
+      (stickersFinished ? newStickerCopies.length > 0 && stickerLines.some((l) => l.printed > 0) : jobOpen));
+  // When it goes and focus goes with it, land on the run's other sticker button.
+  const runStickers = useRef<HTMLSpanElement>(null);
+  const landOnRunStickers = useCallback(() => {
+    requestAnimationFrame(() => {
+      if (focusFell()) runStickers.current?.querySelector("button")?.focus();
+    });
+  }, []);
+  const watchNewStickers = useCallback(
+    (el: HTMLSpanElement | null) => {
+      if (!el) return;
+      return () => {
+        if (el.contains(document.activeElement)) landOnRunStickers();
+      };
+    },
+    [landOnRunStickers],
+  );
   const savedKey = savedCopyIds.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `savedKey` is `savedCopyIds`, spelled stably
   const linePhotoArgs = useMemo(() => (savedCopyIds.length > 0 ? { copyIds: savedCopyIds } : "skip"), [savedKey]);
@@ -3001,10 +3046,35 @@ function RunWorkspace({
               Photos are still going up.
             </span>
           )}
-          {/* Always mounted (a live region announces what lands in it), empty until Done. */}
+          {/* NEO-1102 — the copies not yet printed, without ending the run. */}
+          {offerNewStickers && (
+            <span ref={watchNewStickers} className="contents">
+              <PrintPriceStickers
+                copies={newStickerCopies}
+                label="Print new stickers"
+                applyMinimum
+                keepWhenEmpty
+                onPrinted={(printed) => void recordStickers(printed)}
+                onOpenChange={(isOpen) => {
+                  setNewStickersOpen(isOpen);
+                  if (!isOpen) landOnRunStickers();
+                }}
+              />
+            </span>
+          )}
           {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's.
               NEO-1089 — finished is Done here, or a job row that stopped collecting (a timeout, a reload). */}
-          {(done || streamEnded) && run.homeKind === "box" && <PrintPriceStickers copies={savedStickerCopies} label="Print stickers for this run" applyMinimum />}
+          {stickersFinished && run.homeKind === "box" && (
+            <span ref={runStickers} className="contents">
+              <PrintPriceStickers
+                copies={savedStickerCopies}
+                label="Print stickers for this run"
+                applyMinimum
+                onPrinted={(printed) => void recordStickers(printed)}
+              />
+            </span>
+          )}
+          {/* Always mounted (a live region announces what lands in it), empty until Done. */}
           <span role="status">{done && syncsHere && <SyncStatusLink className="inline-block max-sm:py-2" />}</span>
         </div>
       </div>

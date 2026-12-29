@@ -46,7 +46,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | L9 | Every printed page is laid out as HTML in the client; QR codes are drawn in the client | `lib/print/*-html.ts`, `sheet-layout.ts`, `spine-fonts.ts`, `contrast.ts`, `lib/shipping/label-formats.ts`, `components/modules/QrCode` |
 | L10 | Public links built from the page's own origin (scan pages, share links, sticker links) | `SalesTab.tsx`, `pick/PrintStickersButton.tsx`, `print/labels/page.tsx`, `binders/ShareLink.tsx`, `lib/collection/share-links.ts` |
 | L11 | Server limits hand-copied into the client (for example `MAX_PHOTOS_OF`) | `RealAddCardsTab.tsx`, `data/store.ts` |
-| L12 | Pick-list model; price-sticker plan, caption and minimum | `pick/model.ts`, `stickers/stickerPlan.ts`, `convex/lib/{stickerCaption,stickerMinimum}` |
+| L12 | Pick-list model; price-sticker plan, caption and minimum. On Add Cards (NEO-1102): a saved line's stickers still to print are its saved copies less its printed count (`intakeRuns.recordIntakeStickerPrint` keeps the count), and "Print new stickers" shows on a finished run only when some have printed and some have not | `pick/model.ts`, `stickers/stickerPlan.ts`, `convex/lib/{stickerCaption,stickerMinimum}`, `intake/RealAddCardsTab.tsx` |
 | L13 | Address parsing, postage error copy, tracking status and delivery progress | `lib/shipping/{parse-address,postage-error,tracking-status,delivery-progress}` |
 | L14 | eBay setup gaps, MySlabs money, marketplace pause and re-auth notices | `lib/marketplace/*`, `convex/lib/{ebayListing,listingReadiness,marketplacePause}` |
 | L15 | Dashboard top band: which section leads, the side column's order, and which stat tiles are offered and how they read | `dashboard/screen/{DashboardScreen,TopBand}.tsx`, `dashboard/screen/{stats.ts,Hopper.tsx,ToDo.tsx}` |
@@ -110,7 +110,7 @@ Inventory taken from `origin/main` at 348d5544 (2026-12-17).
 | Sync status | What is syncing, what waits, each set's last result | `/inventory?tab=sync` | `listingSync`, `syncReports` | — | — | shipped | — | — |
 | Sales | Marketplace orders (eBay orders on one tracking number placed within 30 days of each other show as one, total after refunds); show sales pending confirm or cancel; packing list; order sticker | `/inventory?tab=sales` | `listingSales`, `inPersonSales`, `orderSticker`, `shipmentTracking` | PRT | L9, L10 | shipped | — | — |
 | Pick list | Pull sold cards: mark pulled, sold photos, print sheet; a copy's serial number and title add-on say which one to pull | `/inventory?tab=pick` | `pickList` | PRT | L9, L12 | shipped | — | — |
-| Price stickers | QR price stickers for the show table, printed in card number order; cards under the minimum are not listed as left out | boxes, inventory | `saleStickers`, `stickerCaptions` | PRT | L9, L10, L12 | shipped | — | — |
+| Price stickers | QR price stickers for the show table, printed in card number order; cards under the minimum are not listed as left out. On an Add Cards box run, "Print new stickers" prints the copies not yet printed while the run stays open; the run keeps a printed count on each saved line (NEO-1102) | boxes, inventory, `/add-cards` | `saleStickers`, `stickerCaptions`, `intakeRuns` | PRT | L9, L10, L12 | shipped | — | — |
 
 ## E. Intake and scanner (primary native goal)
 

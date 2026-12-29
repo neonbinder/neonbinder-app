@@ -28,7 +28,8 @@ import {
   RUN_CLOSED_LINE,
   SAVED_SCANS_LINE,
 } from "./realLanes";
-import RealAddCardsTab from "./RealAddCardsTab";
+import RealAddCardsTab, { STICKERS_NOT_RECORDED } from "./RealAddCardsTab";
+import { STICKERS_NOT_PRINTED } from "../stickers/PrintPriceStickers";
 import { SPEECH_AFTER_FOCUS_MS } from "./ScannerJoin";
 import { intakeGateLine, SYNC_STATUS_LINK } from "../inventory/listing/ListingGate";
 import { clearAllHeld, heldIntakeKey, holdFiles, readHeld } from "./heldIntake";
@@ -2841,6 +2842,237 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     await pressDone();
     expect(link()).not.toBeNull();
     await expectAccessibleInBothModes(container, { label: "Intake, after Done", rerender: () => rerender(<Tab runId={runId} />) });
+  });
+});
+
+describe("NEO-1102: Print new stickers, mid-run", () => {
+  const NEW = "Print new stickers";
+  const ALL = "Print stickers for this run";
+  const newButton = () => screen.queryByRole("button", { name: NEW });
+  const allButton = () => screen.queryByRole("button", { name: ALL });
+  const held = () => newButton()?.getAttribute("aria-disabled") === "true";
+  const card = (n: number) => ({ _id: `card${n}`, cardNumber: `${n}`, cardName: "Le'Veon Bell" });
+  /** A saved line of card `n`: `copy<n>`, with what the run put on it and what has printed. */
+  const saved = (n: number, over: Record<string, unknown> = {}) => ({
+    _id: `m${n}`, pairId: `p${n}`, frontIndex: n * 2, backIndex: n * 2 + 1, cardId: `card${n}`, card: card(n), candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: `copy${n}`, savedQuantity: 1, savedAt: 5 + n, ...over,
+  });
+  const record = () => mocks.mutation("intakeRuns.recordIntakeStickerPrint");
+  const sticker = (copyId: string) => ({ copyId, token: `tok-${copyId}`, dollars: 5, caption: copyId, quantity: 1, label: "raw" });
+  /** `mint` answers each copy asked for; those named in `refused` get that refusal. */
+  const answerMint = (refused: Record<string, string> = {}) =>
+    mocks.mutation("saleStickers.mint").mockImplementation(async ({ copyIds }: { copyIds: string[] }) => ({
+      username: "slugger",
+      stickers: copyIds.map((id) => (refused[id] ? { copyId: id, refusal: refused[id] } : sticker(id))),
+    }));
+  const printed = () => vi.mocked(printPriceStickers).mock.calls.at(-1)![0].map((p) => p.caption);
+
+  /** A box run in a store that lists, open unless said, holding `rows`. */
+  function show(rows: unknown[], options: Parameters<typeof setRun>[1] = {}) {
+    const runId = freshRunId();
+    const put = (next: unknown[], opts: Parameters<typeof setRun>[1] = {}) => {
+      setRun(runId, { homeKind: "box", ...options, ...opts });
+      mocks.data.job = { ...(mocks.data.job as object), mode: "stream" };
+      mocks.data.matches = next;
+    };
+    mocks.data.listing = {};
+    put(rows);
+    const view = render(<Tab runId={runId} />);
+    return {
+      runId,
+      /** The server answered again. */
+      answer: async (next: unknown[], opts: Parameters<typeof setRun>[1] = {}) => {
+        put(next, opts);
+        view.rerender(<Tab runId={runId} />);
+        await act(async () => {});
+      },
+    };
+  }
+  async function openDialog(name: string, status: string) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe(status));
+    return dialog;
+  }
+  const press = async (dialog: HTMLElement, name: "Print" | "Cancel") => {
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => {});
+  };
+
+  beforeEach(() => {
+    vi.mocked(printPriceStickers).mockReset().mockResolvedValue(undefined);
+    answerMint();
+  });
+
+  it("stands beside Done adding photos on an open box run, held while nothing is new", async () => {
+    const { answer } = show([]);
+    const done = await screen.findByRole("button", { name: "Done adding photos" });
+    expect(held()).toBe(true);
+    expect(done.parentElement!.contains(newButton())).toBe(true);
+    fireEvent.click(newButton()!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await answer([saved(1)]);
+    expect(held()).toBe(false);
+    await answer([saved(1, { savedPrintedQuantity: 1 })]);
+    expect(held()).toBe(true);
+    // Never a second button while the run is open.
+    expect(allButton()).toBeNull();
+  });
+
+  it("is never on a binder run, nor in a store that lists nowhere", async () => {
+    show([saved(1)], { homeKind: "binder" });
+    await screen.findByRole("button", { name: "Done adding photos" });
+    expect(newButton()).toBeNull();
+    cleanup();
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box" });
+    mocks.data.matches = [saved(1)];
+    mocks.data.listing = undefined;
+    render(<Tab runId={runId} />);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    expect(newButton()).toBeNull();
+  });
+
+  it("prints only the copies not yet printed, records the line's count, and leaves the run open", async () => {
+    const { runId } = show([saved(1, { savedQuantity: 3, savedPrintedQuantity: 1 }), saved(2, { savedPrintedQuantity: 1 }), saved(3)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    const dialog = await openDialog(NEW, "3 stickers to print");
+    expect(mocks.mutation("saleStickers.mint")).toHaveBeenCalledWith({ copyIds: ["copy3", "copy1"], applyMinimum: true });
+    expect(within(dialog).getByRole("checkbox", { name: "Print the price" })).toBeTruthy();
+    await press(dialog, "Print");
+    // Card number order, one a copy still to print.
+    expect(printed()).toEqual(["copy1", "copy1", "copy3"]);
+    expect(record()).toHaveBeenCalledTimes(1);
+    expect(record()).toHaveBeenCalledWith({
+      runId,
+      lines: [
+        { copyId: "copy1", printed: 3 },
+        { copyId: "copy3", printed: 1 },
+      ],
+    });
+    expect(closeStream()).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Done adding photos" })).toBeTruthy();
+    expect(document.activeElement).toBe(newButton());
+  });
+
+  it("keeps each line of a split save by its own count", async () => {
+    const { runId } = show([saved(1, { savedQuantity: 1, savedPrintedQuantity: 1, savedRestCopyId: "rest1", savedRestQuantity: 3, savedRestPrintedQuantity: 1 })]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "2 stickers to print"), "Print");
+    expect(printed()).toEqual(["rest1", "rest1"]);
+    expect(record()).toHaveBeenCalledWith({ runId, lines: [{ copyId: "rest1", printed: 3 }] });
+  });
+
+  it("records what the dialog held, so a copy saved while it is open stays new", async () => {
+    const { runId, answer } = show([saved(1)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    const dialog = await openDialog(NEW, "1 sticker to print");
+    await answer([saved(1, { savedQuantity: 2 }), saved(2)]);
+    await press(dialog, "Print");
+    expect(printed()).toEqual(["copy1"]);
+    expect(record()).toHaveBeenCalledWith({ runId, lines: [{ copyId: "copy1", printed: 1 }] });
+  });
+
+  it("does not record a copy the server refused, so it is offered again", async () => {
+    answerMint({ copy2: "no_price" });
+    const { runId } = show([saved(1), saved(2)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "1 sticker to print"), "Print");
+    expect(record()).toHaveBeenCalledWith({ runId, lines: [{ copyId: "copy1", printed: 1 }] });
+  });
+
+  it("records nothing for a Cancel or a print that failed", async () => {
+    show([saved(1)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "1 sticker to print"), "Cancel");
+    vi.mocked(printPriceStickers).mockRejectedValueOnce(new Error("no printer"));
+    const dialog = await openDialog(NEW, "1 sticker to print");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(STICKERS_NOT_PRINTED);
+    await press(dialog, "Cancel");
+    expect(record()).not.toHaveBeenCalled();
+    expect(held()).toBe(false);
+  });
+
+  it("says the stickers will show as new again when they printed but could not be recorded", async () => {
+    record().mockRejectedValue(new Error("offline"));
+    show([saved(1)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    await press(await openDialog(NEW, "1 sticker to print"), "Print");
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(STICKERS_NOT_RECORDED));
+    expect(screen.queryByText(STICKERS_NOT_PRINTED)).toBeNull();
+    expect(held()).toBe(false);
+  });
+
+  it("on a finished run, is beside Print stickers for this run only while the two differ", async () => {
+    // Nothing printed yet: they would be the same print.
+    const { answer } = show([saved(1), saved(2)], { open: false });
+    await screen.findByRole("button", { name: ALL });
+    expect(newButton()).toBeNull();
+    await answer([saved(1, { savedPrintedQuantity: 1 }), saved(2)]);
+    expect(newButton()).not.toBeNull();
+    expect(held()).toBe(false);
+    expect(allButton()).not.toBeNull();
+    await answer([saved(1, { savedPrintedQuantity: 1 }), saved(2, { savedPrintedQuantity: 1 })]);
+    expect(newButton()).toBeNull();
+    expect(allButton()).not.toBeNull();
+  });
+
+  it("goes at Done when nothing has printed, and stays at Done when some have and some have not", async () => {
+    for (const [rows, stays] of [
+      [[saved(1)], false],
+      [[saved(1, { savedPrintedQuantity: 1 }), saved(2)], true],
+    ] as const) {
+      show([...rows]);
+      await pressDone();
+      expect(newButton() !== null).toBe(stays);
+      expect(allButton()).not.toBeNull();
+      cleanup();
+    }
+  });
+
+  it("Print stickers for this run prints every saved card, printed or not, and records it", async () => {
+    const { runId } = show([saved(1, { savedQuantity: 2, savedPrintedQuantity: 2 }), saved(2)], { open: false });
+    await screen.findByRole("button", { name: ALL });
+    await press(await openDialog(ALL, "3 stickers to print"), "Print");
+    expect(printed()).toEqual(["copy1", "copy1", "copy2"]);
+    expect(record()).toHaveBeenCalledWith({
+      runId,
+      lines: [
+        { copyId: "copy1", printed: 2 },
+        { copyId: "copy2", printed: 1 },
+      ],
+    });
+  });
+
+  it("moves focus to Print stickers for this run when a print leaves nothing new on a finished run", async () => {
+    const { answer } = show([saved(1, { savedPrintedQuantity: 1 }), saved(2)], { open: false });
+    await screen.findByRole("button", { name: ALL });
+    await press(await openDialog(NEW, "1 sticker to print"), "Print");
+    expect(document.activeElement).toBe(newButton());
+    await answer([saved(1, { savedPrintedQuantity: 1 }), saved(2, { savedPrintedQuantity: 1 })]);
+    await waitFor(() => expect(document.activeElement).toBe(allButton()));
+  });
+
+  it("keeps the open dialog when the run ends under it with nothing yet printed", async () => {
+    const { answer } = show([saved(1)]);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    const dialog = await openDialog(NEW, "1 sticker to print");
+    await answer([saved(1)], { open: false });
+    expect(screen.getByRole("dialog", { name: NEW })).toBe(dialog);
+    await press(dialog, "Cancel");
+    expect(newButton()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(allButton()));
+  });
+
+  it("passes axe in light and dark with the button held", async () => {
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box" });
+    mocks.data.listing = {};
+    const { container, rerender } = render(<Tab runId={runId} />);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    expect(held()).toBe(true);
+    await expectAccessibleInBothModes(container, { label: "Intake, open box run", rerender: () => rerender(<Tab runId={runId} />) });
   });
 });
 

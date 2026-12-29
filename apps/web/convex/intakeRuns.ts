@@ -971,6 +971,12 @@ const matchStateFields = {
   savedRestQuantity: v.optional(v.number()),
   savedRestHomeName: v.optional(v.string()),
   /**
+   * NEO-1102 — price stickers this run has printed for the `savedCopyId` line
+   * and for the `savedRestCopyId` line. Absent = none.
+   */
+  savedPrintedQuantity: v.optional(v.number()),
+  savedRestPrintedQuantity: v.optional(v.number()),
+  /**
    * NEO-974 — a split save only: the one line the saved tile shows, opens and
    * edits the photos of. The run home's line while it stands (it is the one
    * that lists for sale), else the binder's.
@@ -1344,6 +1350,8 @@ function matchStateReader(
       savedCopyId: row.savedCopyId,
       savedQuantity: row.savedQuantity,
       savedAt: row.savedAt,
+      savedPrintedQuantity: row.savedPrintedQuantity,
+      savedRestPrintedQuantity: row.savedRestPrintedQuantity,
       ...(await photoStateOf(ctx, row)),
       minPriceCents: row.minPriceCents,
       ...(row.savedHomeId
@@ -2064,6 +2072,57 @@ export const saveIntakeMatch = mutation({
     // (`recordIntakePhotos`) makes the settle check.
     await queueIntakePhotoAttach(ctx, row._id, 1);
     return { copyId: result.copyId, alreadySaved: false };
+  },
+});
+
+/** NEO-1102 — the most lines one `recordIntakeStickerPrint` takes: what `saleStickers.mint` prints at once. */
+export const INTAKE_STICKER_LINES_MAX = 200;
+
+/**
+ * NEO-1102 — price stickers of this run's saved lines went to the printer.
+ * `printed` is how many the line has had in all once this print is counted
+ * (never how many to add), so a repeat or a late retry changes nothing: the
+ * row keeps the larger number, never past the copies the run put on the line.
+ * A line the run didn't save is passed over.
+ */
+export const recordIntakeStickerPrint = mutation({
+  args: {
+    runId: v.id("intakeRuns"),
+    lines: v.array(v.object({ copyId: v.id("collectionCopies"), printed: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const run = await requireOwnedRun(ctx, args.runId);
+    if (args.lines.length > INTAKE_STICKER_LINES_MAX) {
+      refuse(COLLECTION_ERRORS.limit, `Record at most ${INTAKE_STICKER_LINES_MAX} lines at once.`);
+    }
+    for (const { copyId, printed } of args.lines) {
+      if (!Number.isInteger(printed) || printed < 0) {
+        refuse(COLLECTION_ERRORS.invalid, "A sticker count is a whole number.");
+      }
+      const own = (
+        await ctx.db
+          .query("intakeMatches")
+          .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
+          .collect()
+      ).find((row) => row.runId === run._id);
+      if (own) {
+        const count = Math.max(own.savedPrintedQuantity ?? 0, Math.min(printed, own.savedQuantity ?? 1));
+        if (count !== own.savedPrintedQuantity) await ctx.db.patch(own._id, { savedPrintedQuantity: count });
+        continue;
+      }
+      const rest = (
+        await ctx.db
+          .query("intakeMatches")
+          .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copyId))
+          .collect()
+      ).find((row) => row.runId === run._id);
+      if (rest) {
+        const count = Math.max(rest.savedRestPrintedQuantity ?? 0, Math.min(printed, rest.savedRestQuantity ?? 1));
+        if (count !== rest.savedRestPrintedQuantity) await ctx.db.patch(rest._id, { savedRestPrintedQuantity: count });
+      }
+    }
+    return null;
   },
 });
 

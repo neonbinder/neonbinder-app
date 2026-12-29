@@ -31,6 +31,7 @@ import {
   INTAKE_TILE_MAX,
   MAX_VERSION_CHOICE_CARDS,
   INTAKE_SETTLE_SCAN,
+  INTAKE_STICKER_LINES_MAX,
   intakeRaiseTarget,
   isOpenMatchedRow,
   kickListingIfRunSettled,
@@ -4887,5 +4888,115 @@ describe("NEO-1073 — the repeats still asked about, and the line's price", () 
       ),
     ).resolves.toBeNull();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("NEO-1102 — the stickers a run has printed", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const strawberry = { number: "2", players: ["Darryl Strawberry"] };
+  async function run(scans: number) {
+    const w = await world(Array.from({ length: scans }, () => strawberry));
+    const runId = await startRun(w, w.fx.baseId);
+    return { w, runId, p: w.pairIds };
+  }
+  const save = (w: W, runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">, quantity: number, extra = {}) =>
+    w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId, quantity, ...extra });
+  const record = (w: W, runId: Id<"intakeRuns">, copyId: Id<"collectionCopies">, printed: number) =>
+    w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, { runId, lines: [{ copyId, printed }] });
+  const tile = async (w: W, runId: Id<"intakeRuns">, pairId: Id<"placeholderPairs">) =>
+    (await byPair(w, runId)).get(pairId)!;
+
+  afterEach(async () => {
+    for (const t of harnesses) await cancelScheduled(t as never);
+    vi.useRealTimers();
+  });
+
+  test("a saved line starts unprinted, and both row lists carry what was recorded", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+    await record(w, runId, copyId, 3);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(3);
+    const rows = await w.me.query(api.intakeRuns.listIntakeMatchRows, { runId });
+    expect(rows.find((r) => r.pairId === p[0])?.savedPrintedQuantity).toBe(3);
+  });
+
+  test("the count only goes up, a repeat changes nothing, and never passes the copies saved", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3);
+    await record(w, runId, copyId, 2);
+    await record(w, runId, copyId, 2);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(2);
+    await record(w, runId, copyId, 1);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(2);
+    await record(w, runId, copyId, 99);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBe(3);
+  });
+
+  test("a repeat scan raising the line leaves only the new copy to print", async () => {
+    const { w, runId, p } = await run(2);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    await record(w, runId, copyId, 1);
+    expect((await save(w, runId, p[1], 1)).copyId).toBe(copyId);
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedQuantity: 2, savedPrintedQuantity: 1 });
+    // What printed before the raise arriving again takes nothing off.
+    await record(w, runId, copyId, 1);
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedQuantity: 2, savedPrintedQuantity: 1 });
+  });
+
+  test("a split save's two lines each keep their own count", async () => {
+    const { w, runId, p } = await run(1);
+    const binder = await w.t.run((ctx) =>
+      ctx.db.insert("collectionContainers", { ownerId: ME.subject, kind: "binder", name: "PC", lastUpdated: 0 }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 3, { homeId: binder });
+    const restId = (await tile(w, runId, p[0])).savedRestCopyId!;
+    await record(w, runId, restId, 2);
+    const half = await tile(w, runId, p[0]);
+    expect(half.savedRestPrintedQuantity).toBe(2);
+    expect(half.savedPrintedQuantity).toBeUndefined();
+    await w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+      runId,
+      lines: [
+        { copyId, printed: 5 },
+        { copyId: restId, printed: 9 },
+      ],
+    });
+    expect(await tile(w, runId, p[0])).toMatchObject({ savedPrintedQuantity: 1, savedRestPrintedQuantity: 2 });
+  });
+
+  test("another collector, or nobody, records nothing", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 1);
+    const args = { runId, lines: [{ copyId, printed: 1 }] };
+    await expect(w.them.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Intake run not found/);
+    await expect(w.t.mutation(api.intakeRuns.recordIntakeStickerPrint, args)).rejects.toThrow(/Not authenticated/);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+  });
+
+  test("a line of another run is passed over; a bad count or too many lines is refused", async () => {
+    const { w, runId, p } = await run(1);
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const { copyId } = await save(w, runId, p[0], 2);
+    const otherRunId = await w.t.run((ctx) =>
+      ctx.db.insert("intakeRuns", { userId: ME.subject, jobId: "job-other", homeId: w.boxId, createdAt: 0, lastActivityAt: 0 }),
+    );
+    await record(w, otherRunId, copyId, 2);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
+    for (const printed of [-1, 1.5, Number.NaN]) {
+      await expect(record(w, runId, copyId, printed)).rejects.toThrow(/whole number/);
+    }
+    await expect(
+      w.me.mutation(api.intakeRuns.recordIntakeStickerPrint, {
+        runId,
+        lines: Array.from({ length: INTAKE_STICKER_LINES_MAX + 1 }, () => ({ copyId, printed: 1 })),
+      }),
+    ).rejects.toThrow(/at most 200/);
+    expect((await tile(w, runId, p[0])).savedPrintedQuantity).toBeUndefined();
   });
 });

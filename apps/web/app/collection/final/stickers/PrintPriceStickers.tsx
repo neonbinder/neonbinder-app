@@ -32,6 +32,12 @@ export interface PrintPriceStickersProps {
   className?: string;
   /** A batch print (checklist, Add Cards): cards under the seller's minimum price are left out. A single card's own print leaves it off. */
   applyMinimum?: boolean;
+  /** NEO-1102 — the copies that went to the printer, as they were when the button was pressed. Never called for a print that failed or was cancelled here. */
+  onPrinted?: (printed: readonly StickerCopy[]) => void;
+  /** NEO-1102 — with no copies, the button stays in place, held with `aria-disabled`, instead of being left out. */
+  keepWhenEmpty?: boolean;
+  /** NEO-1102 — the dialog opened or closed, for a host that may take the button away. */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -50,28 +56,41 @@ export interface PrintPriceStickersProps {
  */
 export default function PrintPriceStickers(props: PrintPriceStickersProps) {
   const listing = useListing();
-  if (!listing || props.copies.length === 0) return null;
+  if (!listing || (props.copies.length === 0 && !props.keepWhenEmpty)) return null;
   return <Control {...props} />;
 }
 
-function Control({ copies, label = "Print price stickers", nameFor, className, applyMinimum }: PrintPriceStickersProps) {
+/** A held quiet button, as DESIGN.md's outlines: faded, and no hover. */
+const HELD = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:border-control aria-disabled:hover:text-ink-2";
+
+function Control({ copies, label = "Print price stickers", nameFor, className, applyMinimum, onPrinted, onOpenChange }: PrintPriceStickersProps) {
   // The copies as they were when the seller pressed the button: the print is of that, not of a list shifting under it.
   const [asked, setAsked] = useState<readonly StickerCopy[] | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const held = copies.length === 0;
+  const ask = (next: readonly StickerCopy[] | null) => {
+    setAsked(next);
+    onOpenChange?.(next !== null);
+  };
   return (
     <>
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => setAsked(copies)}
+        onClick={() => {
+          if (!held) ask(copies);
+        }}
         aria-haspopup="dialog"
+        aria-disabled={held || undefined}
         aria-label={nameFor ? `${label}, ${nameFor}` : undefined}
-        className={className ?? QUIET_BUTTON}
+        className={`${className ?? QUIET_BUTTON}${held ? ` ${HELD}` : ""}`}
       >
         <QrCodeIcon aria-hidden="true" className="size-4" />
         {label}
       </button>
-      {asked && <StickersDialog heading={label} copies={asked} applyMinimum={applyMinimum === true} opener={buttonRef} onClose={() => setAsked(null)} />}
+      {asked && (
+        <StickersDialog heading={label} copies={asked} applyMinimum={applyMinimum === true} opener={buttonRef} onPrinted={onPrinted} onClose={() => ask(null)} />
+      )}
     </>
   );
 }
@@ -83,6 +102,7 @@ function StickersDialog({
   copies,
   applyMinimum,
   opener,
+  onPrinted,
   onClose,
 }: {
   heading: string;
@@ -90,6 +110,7 @@ function StickersDialog({
   applyMinimum: boolean;
   /** The button that opened this: focus goes back to it (a click does not always focus a button). */
   opener: RefObject<HTMLButtonElement | null>;
+  onPrinted?: (printed: readonly StickerCopy[]) => void;
   onClose: () => void;
 }) {
   const mint = usePriceStickers();
@@ -136,19 +157,24 @@ function StickersDialog({
   const canPrint = pages.length > 0 && !printing;
 
   const print = async () => {
-    if (!canPrint || printingNow.current) return;
+    if (!plan || !canPrint || printingNow.current) return;
     printingNow.current = true;
     setPrinting(true);
     setNotPrinted(false);
+    let sent = false;
     try {
       await printPriceStickers(pages);
-      onClose();
+      sent = true;
     } catch {
       setNotPrinted(true);
     } finally {
       printingNow.current = false;
       setPrinting(false);
     }
+    if (!sent) return;
+    // Outside the try: the host's bookkeeping failing is not a failed print.
+    onPrinted?.(plan.printed);
+    onClose();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

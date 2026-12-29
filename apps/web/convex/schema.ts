@@ -5345,6 +5345,12 @@ export default defineSchema({
     savedRestQuantity: v.optional(v.number()),
     savedRestHomeId: v.optional(v.id("collectionContainers")),
     savedRestPhotoSides: v.optional(v.array(v.union(v.literal("front"), v.literal("back")))),
+    // NEO-1102 — how many price stickers this run has printed for the copies
+    // on `savedCopyId`'s line, and on `savedRestCopyId`'s. A count, so copies
+    // a later scan adds to the line are still to print (saved minus printed).
+    // Only ever raised, by `recordIntakeStickerPrint`. Absent = none.
+    savedPrintedQuantity: v.optional(v.number()),
+    savedRestPrintedQuantity: v.optional(v.number()),
     // NEO-427 — the pair's scans going onto the saved line
     // (`intakePhotos.attachIntakePhotos`). "pending" from the save until the
     // attach reports, and it holds the run's listing kick; a row saved before
