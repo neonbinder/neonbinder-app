@@ -1,0 +1,216 @@
+// NEO-1098 (R1): an inventory checklist suggests a common price from the sales seen for its
+// set: one press sets it, and Undo puts back what was there.
+//
+// Ten cards of the checklist have a last sold price on the worker's fake seller sheet; an
+// Add Cards run started on that checklist reads them, and the suggestion is their median, 35¢.
+//   1. No common price yet: the line reads "Suggested common price: 35¢, from the sales
+//      we've seen for this set" beside "Use 35¢", which is not one of the quick prices.
+//      One press sets $0.35 and the suggestion goes; Undo ends with no common price again,
+//      and the suggestion back.
+//   2. With 99¢ set, Change offers the same suggestion. One press sets $0.35; Undo puts 99¢
+//      back.
+//   3. A card's drawer, opened from the same list, shows what was seen for that card by the
+//      Price of the copy being added ("Last sold we've seen $0.46 · Lowest listed we've seen
+//      $0.25"), and Back closes it.
+// A suggestion of 18¢, 25¢ or 99¢ (the line only, no second button) and one under ten cards
+// (nothing) are unit-tested (CommonPrice.test.tsx, convex/lib/priceGuide.test.ts). The tile
+// and "Prices needed" are add-cards-run-shows-the-prices-seen's.
+//
+// R7/R7a: reads the seed's 2024 Topps Chrome Base and never writes it (SET-REGISTRY.md).
+// Writes only the signed-in user's own rows: a minted box that lists nowhere (deleted), every
+// other box in-person (left so, as the listing specs leave them), Base's common price
+// (cleared), an empty scanner run (closed), the seller's sign-in (listing for the length of
+// the spec, then saved again not syncing, which drops the prices read) and the prices on the
+// worker's own fake sheet (cleared by the `bscFake` fixture). Nothing is boxed, so nothing
+// lists. Self-cleaning on any path (the finally).
+//
+// R5: every wait runs at 7 s, the read included: the line lands within it of the page's load.
+import { escapeRe } from "../../support/cards";
+import {
+  TOPPS_CHROME_2024,
+  catalogCards,
+  checklistTitle,
+  clearCommonPriceIfSet,
+  createBox,
+  deleteBoxNamed,
+  drillToCollectorBase,
+  inventoryTabs,
+  openBoxSettings,
+  pickIntakeSet,
+  putOtherBoxesInPerson,
+  backToBoxes,
+  quickPrice,
+} from "../../support/collection";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import {
+  NOT_EVERY_MARKETPLACE,
+  SUGGESTION_CARDS,
+  connectPriceSeller,
+  disconnectPriceSeller,
+  pricesSuggesting35,
+} from "../../support/price-guide";
+import { startScannerRun } from "../../support/scanner-run";
+
+test(
+  "Inventory checklist: a suggested common price from the sales seen is set with one press, and Undo puts back what was there",
+  { tag: ["@collection"] },
+  async ({ page, signIn, env, bscFake }) => {
+    const boxName = `Seen${env.ATTEMPT_TOKEN}`;
+    const title = checklistTitle(TOPPS_CHROME_2024);
+    const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    const doneButton = page.getByRole("button", { name: "Done adding photos" });
+    let tidyBox = false;
+    let connected = false;
+    let runUrl = "";
+    let priced = false;
+    let bodyPassed = false;
+
+    const openChecklist = async () => {
+      await page.goto("/inventory?tab=checklists");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      return drillToCollectorBase(page);
+    };
+    const closeRun = async () => {
+      await page.goto(runUrl);
+      await expect(doneButton).toBeVisible({ timeout: LAUNCH_GATE });
+      await doneButton.click();
+      await expect(doneButton).toHaveCount(0);
+      runUrl = "";
+    };
+
+    try {
+      // --- Ten cards of the checklist, and no common price on it -------------------------------
+      await signIn("/inventory?tab=checklists");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      const checklist = await drillToCollectorBase(page);
+      await clearCommonPriceIfSet(page, checklist, title);
+      const cards = await catalogCards(page, checklist, SUGGESTION_CARDS);
+
+      // --- A seller who lists, with nothing in a box that lists ----------------------------------
+      await inventoryTabs(page).getByRole("link", { name: "My Boxes", exact: true }).click();
+      await createBox(page, boxName);
+      tidyBox = true;
+      const settings = await openBoxSettings(page, boxName);
+      await settings.getByRole("checkbox", { name: "Listed on marketplaces", exact: true }).uncheck();
+      await page.keyboard.press("Escape");
+      await expect(settings).toBeHidden();
+      await expect(said(`${boxName} is in-person only now.`)).toBeVisible();
+      await backToBoxes(page);
+      await putOtherBoxesInPerson(page, boxName);
+      // A closed call gate would put the price read off by minutes.
+      await bscFake.clearLeftovers();
+      connected = true;
+      await connectPriceSeller(page);
+      await bscFake.setSheetPrices(pricesSuggesting35(cards));
+
+      // --- An Add Cards run on the checklist is what reads its prices ------------------------------
+      await page.goto("/inventory?tab=add");
+      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+      await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
+      await pickIntakeSet(page, TOPPS_CHROME_2024);
+      await startScannerRun(page);
+      runUrl = page.url();
+      await closeRun();
+
+      // --- 1. No common price: the suggestion, one press, Undo ---------------------------------------
+      await openChecklist();
+      const none = checklist.getByText("No common price yet", { exact: true });
+      const suggestion = checklist.getByText("Suggested common price: 35¢, from the sales we've seen for this set", { exact: true });
+      const use = checklist.getByRole("button", { name: `Use 35¢ as the common price for ${title}`, exact: true });
+      const quick = checklist.getByRole("group", { name: `Quick common prices for ${title}`, exact: true });
+      const line = (price: string) => checklist.getByText(`Common price ${price}`, { exact: true });
+      const change = checklist.getByRole("button", { name: `Change the common price for ${title}`, exact: true });
+      await expect(none).toBeVisible();
+      await expect(suggestion).toBeVisible();
+      await expect(use).toHaveText("Use 35¢");
+      await expect(use).toHaveAccessibleDescription("Suggested common price: 35¢, from the sales we've seen for this set");
+      // It stands apart from the three quick prices.
+      await expect(quick.getByRole("button")).toHaveCount(3);
+      await expect(quick.getByRole("button", { name: /^Use / })).toHaveCount(0);
+      await expectAccessible(page, { within: checklist, label: "Inventory checklist, a suggested common price" });
+
+      priced = true;
+      await use.click();
+      await expect(said(`Common price for ${title} is $0.35`)).toBeVisible();
+      await expect(line("$0.35")).toBeVisible();
+      await expect(change).toBeFocused();
+      // It is the price now, so it is no longer suggested.
+      await expect(use).toHaveCount(0);
+      await expect(suggestion).toHaveCount(0);
+      await undo.click();
+      await expect(none).toBeVisible();
+      await expect(line("$0.35")).toHaveCount(0);
+      await expect(use).toBeVisible();
+      await expect(suggestion).toBeVisible();
+
+      // --- 2. Over a price already set: Change offers it, and Undo puts that price back ----------------
+      await quickPrice(checklist, title, "99¢").click();
+      await expect(line("$0.99")).toBeVisible();
+      await expect(use).toHaveCount(0);
+      await change.click();
+      await expect(checklist.getByRole("textbox", { name: "Common price", exact: true })).toHaveValue("0.99");
+      await expect(suggestion).toBeVisible();
+      await expectAccessible(page, { within: checklist, label: "Inventory checklist, the common price field open with a suggestion" });
+      await use.click();
+      await expect(said(`Common price for ${title} is $0.35`)).toBeVisible();
+      await expect(line("$0.35")).toBeVisible();
+      await undo.click();
+      await expect(line("$0.99")).toBeVisible();
+      await expect(line("$0.35")).toHaveCount(0);
+
+      // --- 3. The card drawer, by the Price of the copy being added -------------------------------------
+      const [one] = cards;
+      await checklist.getByRole("button", { name: `Details for ${one.short}`, exact: true }).click();
+      const drawer = page.getByRole("dialog", {
+        name: new RegExp(`^2024 Topps Chrome #${escapeRe(one.number)} ${escapeRe(one.player)}`),
+      });
+      const addForm = drawer.getByRole("form", { name: "Add a copy", exact: true });
+      // The add files into a box, so the copy takes a price.
+      await expect(
+        addForm.getByRole("combobox", { name: "Where it lives" }).getByRole("option", { selected: true }),
+      ).toHaveText("Unsorted (box, for sale)");
+      const seen = "Last sold we've seen $0.46 · Lowest listed we've seen $0.25";
+      await expect(addForm.getByText(seen, { exact: true })).toBeVisible();
+      await expect(addForm.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
+      const price = addForm.getByRole("spinbutton", { name: "Price", exact: true });
+      await expect(price).toHaveAccessibleDescription(new RegExp(`${escapeRe("Last sold we've seen $0.46")}.*${escapeRe("Lowest listed we've seen $0.25")}`));
+      // To read beside the field: it fills nothing.
+      await expect(price).toHaveValue("");
+      await expectAccessible(page, { within: drawer, label: "Card drawer, the add form with the prices seen" });
+      await page.goBack();
+      await expect(drawer).toBeHidden();
+      await expect(line("$0.99")).toBeVisible();
+
+      // --- Clean up (R7) ---------------------------------------------------------------------------------
+      await clearCommonPriceIfSet(page, checklist, title);
+      priced = false;
+      await disconnectPriceSeller(page);
+      connected = false;
+      await deleteBoxNamed(page, boxName);
+      tidyBox = false;
+      bodyPassed = true;
+    } finally {
+      // Self-cleaning on any path (R7). One step failing never skips the rest; a failure is
+      // thrown only when the body passed, else noted (the body's own failure is the one to read).
+      const left: unknown[] = [];
+      const tidy = async (step: () => Promise<unknown>) => {
+        try {
+          await step();
+        } catch (e) {
+          left.push(e);
+        }
+      };
+      if (runUrl) await tidy(closeRun);
+      if (connected) {
+        await tidy(() => disconnectPriceSeller(page));
+      }
+      if (priced) await tidy(async () => clearCommonPriceIfSet(page, await openChecklist(), title));
+      if (tidyBox) await tidy(() => deleteBoxNamed(page, boxName));
+      if (left.length > 0) {
+        if (bodyPassed) throw left[0];
+        test.info().annotations.push({ type: "cleanup-failed", description: String(left[0]) });
+      }
+    }
+  },
+);
