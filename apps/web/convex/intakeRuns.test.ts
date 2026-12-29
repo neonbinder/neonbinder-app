@@ -3082,6 +3082,21 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
   });
 
+  test("NEO-1098: a wide run's prices are queued for the checklists its cards turn out to be on", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    expect(await priceQueue(w)).toEqual([]);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
   test("rows are made with no card, queued, and their verdict is never re-matched", async () => {
     const w = await world(scans);
     const runId = await startWide(w);
@@ -4887,5 +4902,53 @@ describe("NEO-1073 — the repeats still asked about, and the line's price", () 
       ),
     ).resolves.toBeNull();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+/** A seller NB lists on BSC for, so a price read is queued; with no sign-in saved, nothing reads it. */
+async function listOnBsc(w: Awaited<ReturnType<typeof world>>) {
+  await w.t.run((ctx) =>
+    ctx.db.insert("marketplaceListingStates", {
+      ownerId: ME.subject,
+      platform: "bsc",
+      listingStartedAt: 1,
+      lastUpdated: 1,
+    }),
+  );
+}
+
+const priceQueue = (w: Awaited<ReturnType<typeof world>>) =>
+  w.t.run(async (ctx) =>
+    (await ctx.db.query("priceGuideChecklists").collect()).map((r) => [r.checklistId, r.conditionKey]),
+  );
+
+describe("NEO-1098 — an Add Cards run queues a price read", () => {
+  test("starting a run in one checklist queues that checklist, under the run's condition", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    await startRun(w, w.fx.baseId);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test("a graded run reads nothing, at the start or as its cards match", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      variantId: w.fx.baseId,
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  test("with no listing sign-in there is nothing queued, and the run starts as ever", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    const runId = await startRun(w, w.fx.baseId);
+    expect((await byPair(w, runId)).size).toBe(1);
+    expect(await priceQueue(w)).toEqual([]);
   });
 });

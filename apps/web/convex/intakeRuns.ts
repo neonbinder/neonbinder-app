@@ -116,6 +116,7 @@ import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
+import { schedulePriceRead, schedulePriceReadsOnMatch } from "./lib/priceGuideWrites";
 import {
   intakeBulkGroup,
   intakeLeastSure,
@@ -649,6 +650,8 @@ export const createIntakeRun = mutation({
     });
     const run = await ctx.db.get(runId);
     if (run) await queueSync(ctx, run);
+    // NEO-1098: a new run reads its checklist's prices; a wide one as its cards match.
+    if (run?.variantId) await schedulePriceRead(ctx, run, run.variantId);
     await recordUsageEvent(ctx, {
       event: "intake_run_started",
       distinctId: userId,
@@ -3195,6 +3198,8 @@ export const syncIntakeMatches = internalMutation({
     } else if (rowsWantingCheck(run, [...byPair.values()], pairs).length > 0) {
       await scheduleCheckQueue(ctx, run._id);
     }
+    // NEO-1098: the prices of every checklist this run has matched a card in.
+    if (!more) await schedulePriceReadsOnMatch(ctx, run, [...byPair.values()]);
     return { matched, removed, more };
   },
 });
