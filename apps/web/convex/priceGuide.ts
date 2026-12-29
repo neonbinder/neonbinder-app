@@ -12,9 +12,11 @@
  * rows per card, NEO-415), so a price read holds the owner's drain lease
  * (`claimPriceRead`, marked `drainLeaseFor: "prices"`) and gives it back
  * through `listingDrain.releaseDrain`, which runs any drain asked for
- * meanwhile. Listing comes first: a price read stops between sheets as soon as
- * a drain is wanted, refuses quietly while one runs, and never writes anything
- * a drain reads.
+ * meanwhile. Listing comes first: before each sheet call a price read asks
+ * whether a drain is wanted, and if one is it stops, saves nothing of the
+ * checklist it was part way through and puts that back on the queue. It refuses
+ * quietly while a drain runs or is scheduled, and never writes anything a drain
+ * reads. A marketplace that is failing or pacing stops the whole read.
  *
  * Guidance only: nothing here writes `minPriceCents` or `variantCommonPrices`.
  * The public queries' arguments, fields and errors name no marketplace and
@@ -28,13 +30,24 @@ import { internalAction, internalMutation, query } from "./_generated/server";
 import { requireSignedIn } from "./auth";
 import { collectionCopyConditionValidator } from "./schema";
 import { COLLECTION_ERRORS, defaultConditionOf, refuse } from "./collection";
-import { listingCredentialOf, listingStateOf, newToken, pushesCounts, pushesCountsNow } from "./listingOutbox";
-import { DRAIN_CONTINUE_MS, readSheets } from "./listingDrain";
 import {
+  DRAIN_SCHEDULE_STALE_MS,
+  listingCredentialOf,
+  listingStateOf,
+  newToken,
+  pushesCounts,
+  pushesCountsNow,
+} from "./listingOutbox";
+import { DRAIN_CONTINUE_MS, isColdSheetAnswer, readSheets } from "./listingDrain";
+import {
+  BSC_SELLER_TIMEOUTS_MS,
   closeBscSellerSession,
   openBscSellerSession,
+  type BscSellerFailure,
   type BscSellerSession,
 } from "./adapters/bscSeller";
+import { BROWSER_FETCH_TIMEOUT_MS, BROWSER_LOGIN_WORST_MS } from "./lib/browserLoginTimeouts";
+import { MAX_WAIT_MS as BSC_GATE_MAX_WAIT_MS } from "./lib/bscCallGatePolicy";
 import { bscConditionFor, isBscConditionOfEra, type NbCondition } from "./lib/bscConditions";
 import type { NbVariantCard } from "./lib/bscSheetPlan";
 import { eraOfVariant } from "./lib/eraOfVariant";
@@ -43,17 +56,30 @@ import { clearPriceGuidePage, PRICE_GUIDE_CLEAR_ROWS } from "./lib/priceGuideWri
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
-/** A price read's hold on the owner's drain lease. */
-export const PRICE_READ_LEASE_MS = 3 * 60 * 1000;
-/** Extended before a sheet call only when less than this remains (past one call's 90 s). */
-export const PRICE_READ_EXTEND_UNDER_MS = 100 * 1000;
-/** How long one run of `readQueued` may start new sheets for. */
+/**
+ * The longest one sheet call can take (`adapters/bscSeller`'s `send`): the call
+ * gate's wait and the read, then after a 401 a sign-in that keeps finding the
+ * browser service busy, the token read, and the gate's wait and the read again.
+ */
+export const PRICE_SHEET_CALL_WORST_MS =
+  2 * (BSC_GATE_MAX_WAIT_MS + BSC_SELLER_TIMEOUTS_MS.sheet) + BROWSER_LOGIN_WORST_MS + BROWSER_FETCH_TIMEOUT_MS;
+/**
+ * The lease is extended before a sheet call when less than this remains, so it
+ * outlasts the call: a drain must never read beside one still in flight.
+ */
+export const PRICE_READ_EXTEND_UNDER_MS = PRICE_SHEET_CALL_WORST_MS + 30 * 1000;
+/** A price read's hold on the owner's drain lease. A killed read holds it this long. */
+export const PRICE_READ_LEASE_MS = PRICE_READ_EXTEND_UNDER_MS + 60 * 1000;
+/** How long one run of `readQueued` may start new checklists for. */
 export const PRICE_READ_BUDGET_MS = 60 * 1000;
 /** A `queuedAt` this old belongs to a read that never ran: queue it again. */
 export const PRICE_QUEUED_STALE_MS = 10 * 60 * 1000;
-/** A checklist tried this recently may still be in flight. */
+/** A checklist tried this recently is not queued again. */
 export const PRICE_TRIED_RECENT_MS = 3 * 60 * 1000;
-/** The wait before the one retry on a held lease, and before leftovers when a drain goes first. */
+/**
+ * The wait before the one retry on a held lease or a scheduled drain, before
+ * leftovers when a drain goes first, and before the one retry of a cold 503.
+ */
 export const PRICE_READ_BACKOFF_MS = 60 * 1000;
 /** Cards one `saveSheetValues` transaction writes; the rest follow on the scheduler. */
 export const PRICE_SAVE_CARDS = 500;
@@ -102,6 +128,8 @@ interface QueueArgs {
   condition?: NbCondition;
   /** The run's start: a checklist already tried or read since is left alone. */
   since: number;
+  /** A condition change: one tried since `since` but not read is queued again. */
+  retryUnread?: boolean;
 }
 
 /** True when the checklist was put on the owner's queue. */
@@ -125,15 +153,17 @@ async function queueChecklist(ctx: MutationCtx, args: QueueArgs): Promise<boolea
   }
   if (row.queuedAt !== undefined && now - row.queuedAt < PRICE_QUEUED_STALE_MS) return false;
   if (row.triedAt !== undefined && now - row.triedAt < PRICE_TRIED_RECENT_MS) return false;
-  if ((row.triedAt ?? 0) >= args.since || (row.readAt ?? 0) >= args.since) return false;
-  await ctx.db.patch(row._id, { queuedAt: now });
+  const triedAt = args.retryUnread ? 0 : (row.triedAt ?? 0);
+  if (triedAt >= args.since || (row.readAt ?? 0) >= args.since) return false;
+  await ctx.db.patch(row._id, { queuedAt: now, coldRetried: undefined });
   return true;
 }
 
 /**
  * Put one checklist on the owner's queue and start the reader. Writes nothing
  * unless the owner lists on BuySportsCards now, nor for a checklist already
- * queued, in flight, or tried or read since `since`.
+ * queued, tried in the last few minutes, or tried or read since `since` (with
+ * `retryUnread`, read since).
  */
 export const queueRead = internalMutation({
   args: {
@@ -141,6 +171,7 @@ export const queueRead = internalMutation({
     checklistId: v.id("selectorOptions"),
     condition: v.optional(collectionCopyConditionValidator),
     since: v.number(),
+    retryUnread: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -156,7 +187,7 @@ export const queueRead = internalMutation({
  * cards name their own. Scheduled by the run's match sync, apart from it.
  */
 export const queueRunReads = internalMutation({
-  args: { runId: v.id("intakeRuns") },
+  args: { runId: v.id("intakeRuns"), retryUnread: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
@@ -178,6 +209,7 @@ export const queueRunReads = internalMutation({
         checklistId,
         condition: run.defaults?.condition,
         since: run.createdAt,
+        retryUnread: args.retryUnread,
       });
       queued ||= added;
     }
@@ -204,17 +236,20 @@ async function heldState(
  * The price read's half of `listingDrain.claimDrain`: the owner's drain lease,
  * marked `drainLeaseFor: "prices"`. Refuses quietly and changes nothing when the
  * owner does not list on BuySportsCards now, has no sign-in or one that needs
- * renewing (`off`), when another run holds the lease (`busy`), or when nothing
- * is queued (`empty`). It never makes the row dormant, never clears a kick or a
- * `drainRequested`, and never logs anyone in.
+ * renewing (`off`), when another run holds the lease or a drain is scheduled
+ * and about to take it (`busy`), or when nothing is queued (`empty`). It never
+ * makes the row dormant, never clears a kick or a `drainRequested`, and never
+ * logs anyone in.
  *
  * `extend`: asked before each sheet call by the run already holding the lease.
- * It only ever lengthens that lease, and only when little of it is left.
+ * It says when a drain is wanted (`drainWanted`), and the run then starts no
+ * sheet call. Otherwise it only ever lengthens that lease, and only when not
+ * enough of it is left for one more call.
  */
 export const claimPriceRead = internalMutation({
   args: { ownerId: v.string(), leaseToken: v.string(), extend: v.optional(v.boolean()) },
   returns: v.union(
-    v.object({ claimed: v.literal(true) }),
+    v.object({ claimed: v.literal(true), drainWanted: v.optional(v.literal(true)) }),
     v.object({
       claimed: v.literal(false),
       reason: v.union(v.literal("off"), v.literal("busy"), v.literal("empty"), v.literal("lost")),
@@ -225,6 +260,7 @@ export const claimPriceRead = internalMutation({
     if (args.extend) {
       const state = await heldState(ctx, args.ownerId, args.leaseToken);
       if (!state) return { claimed: false as const, reason: "lost" as const };
+      if (state.drainRequested === true) return { claimed: true as const, drainWanted: true as const };
       if ((state.drainLeaseExpiresAt ?? 0) - now < PRICE_READ_EXTEND_UNDER_MS) {
         await ctx.db.patch(state._id, { drainLeaseExpiresAt: now + PRICE_READ_LEASE_MS, lastUpdated: now });
       }
@@ -234,9 +270,10 @@ export const claimPriceRead = internalMutation({
     if (!state || !pushesCountsNow(state)) return { claimed: false as const, reason: "off" as const };
     const credential = await listingCredentialOf(ctx, args.ownerId, "bsc");
     if (!credential.hasCredentials || credential.needsReauth) return { claimed: false as const, reason: "off" as const };
-    if (state.drainLeaseToken !== undefined && (state.drainLeaseExpiresAt ?? 0) > now) {
-      return { claimed: false as const, reason: "busy" as const };
-    }
+    const leaseHeld = state.drainLeaseToken !== undefined && (state.drainLeaseExpiresAt ?? 0) > now;
+    // A kicked or continuing drain not yet running: it goes first.
+    const drainDue = state.drainScheduledAt !== undefined && now - state.drainScheduledAt < DRAIN_SCHEDULE_STALE_MS;
+    if (leaseHeld || drainDue) return { claimed: false as const, reason: "busy" as const };
     if (!(await firstQueued(ctx, args.ownerId))) return { claimed: false as const, reason: "empty" as const };
     await ctx.db.patch(state._id, {
       drainLeaseToken: args.leaseToken,
@@ -268,6 +305,34 @@ export const nextRead = internalMutation({
     if (state.drainRequested === true) return { kind: "yield" as const };
     await ctx.db.patch(row._id, { queuedAt: undefined, triedAt: Date.now() });
     return { kind: "read" as const, checklistId: row.checklistId, conditionKey: row.conditionKey };
+  },
+});
+
+/**
+ * Puts a checklist this run took but did not read back on the queue, with no
+ * `triedAt`, so nothing skips it as already tried: a drain wanted the lease,
+ * NB's own gate held the call back, or (`cold`) BSC answered 503. A checklist
+ * has one `cold` requeue; false when it has had it.
+ */
+export const requeueRead = internalMutation({
+  args: {
+    ownerId: v.string(),
+    leaseToken: v.string(),
+    checklistId: v.id("selectorOptions"),
+    conditionKey: v.string(),
+    cold: v.optional(v.boolean()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    if (!(await heldState(ctx, args.ownerId, args.leaseToken))) return false;
+    const row = await checklistRowOf(ctx, args.ownerId, args.checklistId, args.conditionKey);
+    if (!row || (args.cold && row.coldRetried)) return false;
+    await ctx.db.patch(row._id, {
+      queuedAt: Date.now(),
+      triedAt: undefined,
+      ...(args.cold ? { coldRetried: true } : {}),
+    });
+    return true;
   },
 });
 
@@ -516,32 +581,64 @@ export const forChecklists = query({
 
 /** The lease went to someone else, or the owner stopped listing, mid-read. */
 class LeaseLost extends Error {}
+/** A drain is waiting for the lease: no further sheet call is made. */
+class DrainWanted extends Error {}
 
 /**
- * Works the owner's queue: claims the lease once, then reads one checklist's
- * sheet at a time until the queue is empty, `PRICE_READ_BUDGET_MS` is spent or a
- * drain is wanted, and reschedules what is left. A lease held elsewhere is
+ * What one checklist's read means for the rest of the queue. `yield`: a drain
+ * is waiting, and the checklist is back on the queue. `cold`: BSC answered 503,
+ * and the checklist is back on the queue for its one retry.
+ */
+type ReadOutcome = "next" | "stop" | "yield" | "cold";
+
+/**
+ * True for a failure that says nothing about BSC itself: an answer NB cannot
+ * read for this checklist, or a 4xx that is not a rate limit. Everything else
+ * (a timeout, no connection, a 429 or 5xx, NB's own pacing, no sign-in) would
+ * meet the next checklist too, and repeated failures open the call gate that
+ * every seller shares.
+ */
+function isThisChecklistsFailure(failure: BscSellerFailure): boolean {
+  if (failure.kind === "bad_response") return true;
+  const status = failure.httpStatus;
+  return failure.kind === "http" && status !== undefined && status < 500 && status !== 429;
+}
+
+/**
+ * Works the owner's queue: claims the lease once, then reads one checklist at a
+ * time, one sheet call after another, until the queue is empty, a drain is
+ * wanted, BSC stops answering, or `PRICE_READ_BUDGET_MS` is spent (checked
+ * between checklists), and reschedules what is left. A lease held elsewhere is
  * retried once after `PRICE_READ_BACKOFF_MS`, then left: the rows go stale and
- * a later run queues them again. Each sheet is tried once; nothing waits out a
- * cold BSC (the next run asks again).
+ * a later run queues them again. Each sheet is tried once per run; nothing
+ * waits out a cold BSC. A 503 is read again once, by a new run after
+ * `PRICE_READ_BACKOFF_MS` (`coldRetry`), and a second one ends it. Any other
+ * sign BSC is not answering ends it at once, with no reschedule.
  */
 export const readQueued = internalAction({
-  args: { ownerId: v.string(), retried: v.optional(v.boolean()) },
+  args: { ownerId: v.string(), retried: v.optional(v.boolean()), coldRetry: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const startedAt = Date.now();
     const { ownerId } = args;
+    const coldRetry = args.coldRetry === true;
+    const carried = coldRetry ? { coldRetry } : {};
     const leaseToken = newToken();
     const claim = await ctx.runMutation(internal.priceGuide.claimPriceRead, { ownerId, leaseToken });
     if (!claim.claimed) {
       if (claim.reason === "busy" && args.retried !== true) {
-        await ctx.scheduler.runAfter(PRICE_READ_BACKOFF_MS, internal.priceGuide.readQueued, { ownerId, retried: true });
+        await ctx.scheduler.runAfter(PRICE_READ_BACKOFF_MS, internal.priceGuide.readQueued, {
+          ownerId,
+          retried: true,
+          ...carried,
+        });
       }
       return null;
     }
 
     const held: { session?: BscSellerSession } = {};
     let leftover = false;
+    let cold = false;
     let sheets = 0;
     let drainScheduled = false;
     try {
@@ -558,8 +655,11 @@ export const readQueued = internalAction({
         if (next.kind === "none") break;
         sheets += 1;
         try {
-          const outcome = await readOne(ctx, { ownerId, leaseToken, ...next }, held);
-          if (outcome === "stop") break;
+          const { checklistId, conditionKey } = next;
+          const outcome = await readOne(ctx, { ownerId, leaseToken, checklistId, conditionKey, coldRetry }, held);
+          if (outcome === "yield") leftover = true;
+          if (outcome === "cold") cold = true;
+          if (outcome !== "next") break;
         } catch (err) {
           if (err instanceof LeaseLost) break;
           // One checklist's failure is its own: the queue goes on.
@@ -579,12 +679,17 @@ export const readQueued = internalAction({
         if (held.session) await closeBscSellerSession(ctx, held.session);
       }
     }
-    // A drain just scheduled takes the lease first.
-    if (leftover) {
+    if (cold) {
+      await ctx.scheduler.runAfter(PRICE_READ_BACKOFF_MS, internal.priceGuide.readQueued, {
+        ownerId,
+        coldRetry: true,
+      });
+    } else if (leftover) {
+      // A drain just scheduled takes the lease first.
       await ctx.scheduler.runAfter(
         drainScheduled ? PRICE_READ_BACKOFF_MS : DRAIN_CONTINUE_MS,
         internal.priceGuide.readQueued,
-        { ownerId },
+        { ownerId, ...carried },
       );
     }
     console.log(
@@ -602,15 +707,21 @@ export const readQueued = internalAction({
 
 /**
  * One queued checklist: the drain's own query scope (`variantSyncInput`), read
- * once, saved. `stop` when no later read could do better (no session, signed
- * out, paused).
+ * once, saved. Nothing of a checklist that was not read whole is saved.
  */
 async function readOne(
   ctx: ActionCtx,
-  args: { ownerId: string; leaseToken: string; checklistId: Id<"selectorOptions">; conditionKey: string },
+  args: {
+    ownerId: string;
+    leaseToken: string;
+    checklistId: Id<"selectorOptions">;
+    conditionKey: string;
+    coldRetry: boolean;
+  },
   held: { session?: BscSellerSession },
-): Promise<"next" | "stop"> {
+): Promise<ReadOutcome> {
   const { ownerId, leaseToken, checklistId, conditionKey } = args;
+  const requeue = { ownerId, leaseToken, checklistId, conditionKey };
   const input = await ctx.runQuery(internal.listingDrain.variantSyncInput, { ownerId, variantId: checklistId });
   // Only BSC's own condition keys of the set's era ever reach it.
   if (input.kind !== "ok" || !isBscConditionOfEra(conditionKey, input.era)) return "next";
@@ -631,13 +742,26 @@ async function readOne(
     if (!opened.ok) return "stop";
     held.session = opened.value;
   }
-  const sheet = await readSheets(ctx, held.session, input.requests, [conditionKey], undefined, undefined, async () => {
-    const extended = await ctx.runMutation(internal.priceGuide.claimPriceRead, { ownerId, leaseToken, extend: true });
-    if (!extended.claimed) throw new LeaseLost();
-  });
+  let sheet: Awaited<ReturnType<typeof readSheets>>;
+  try {
+    sheet = await readSheets(ctx, held.session, input.requests, [conditionKey], undefined, undefined, async () => {
+      const extended = await ctx.runMutation(internal.priceGuide.claimPriceRead, { ownerId, leaseToken, extend: true });
+      if (!extended.claimed) throw new LeaseLost();
+      if (extended.drainWanted) throw new DrainWanted();
+    });
+  } catch (err) {
+    if (!(err instanceof DrainWanted)) throw err;
+    await ctx.runMutation(internal.priceGuide.requeueRead, requeue);
+    return "yield";
+  }
   if (!sheet.ok) {
-    const { kind } = sheet.failure;
-    return kind === "signed_out" || kind === "paused" || kind === "no_token" ? "stop" : "next";
+    // NB's own gate held the call back, so this checklist was never read.
+    if (sheet.failure.kind === "paced") await ctx.runMutation(internal.priceGuide.requeueRead, requeue);
+    if (isColdSheetAnswer(sheet.failure) && !args.coldRetry) {
+      const requeued = await ctx.runMutation(internal.priceGuide.requeueRead, { ...requeue, cold: true });
+      return requeued ? "cold" : "stop";
+    }
+    return isThisChecklistsFailure(sheet.failure) ? "next" : "stop";
   }
 
   const { values, counts } = sheetPriceValues({ rows: sheet.sheet.rows, cards, condition: conditionKey });
@@ -668,17 +792,16 @@ function logReadFailed(err: unknown): void {
 
 /**
  * One more page of the clear `listingOutbox.stopListingForSite` starts when the
- * sign-in is removed. Stands down once the owner lists again, as
- * `listingSync.clearOutboxPage` does.
+ * sign-in is removed. It deletes every row created before the removal
+ * (`before`), even once the owner has connected again; rows made since stay. An
+ * older row updated since goes too, and the next read saves it again.
  */
 export const clearOwner = internalMutation({
-  args: { ownerId: v.string() },
+  args: { ownerId: v.string(), before: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const state = await listingStateOf(ctx, args.ownerId, "bsc");
-    if (state && pushesCounts(state)) return null;
-    if ((await clearPriceGuidePage(ctx, args.ownerId)) === PRICE_GUIDE_CLEAR_ROWS) {
-      await ctx.scheduler.runAfter(0, internal.priceGuide.clearOwner, { ownerId: args.ownerId });
+    if ((await clearPriceGuidePage(ctx, args.ownerId, args.before)) === PRICE_GUIDE_CLEAR_ROWS) {
+      await ctx.scheduler.runAfter(0, internal.priceGuide.clearOwner, args);
     }
     return null;
   },

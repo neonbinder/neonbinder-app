@@ -117,7 +117,11 @@ import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
 import { soldSearchUrlOf } from "./lib/priceGuide";
-import { schedulePriceRead, schedulePriceReadsOnMatch } from "./lib/priceGuideWrites";
+import {
+  schedulePriceRead,
+  schedulePriceReadsOnDefaults,
+  schedulePriceReadsOnMatch,
+} from "./lib/priceGuideWrites";
 import {
   intakeBulkGroup,
   intakeLeastSure,
@@ -872,10 +876,13 @@ export const setIntakeRunDefaults = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
+    const defaults = cleanDefaults(args.defaults);
     await ctx.db.patch(run._id, {
-      defaults: cleanDefaults(args.defaults),
+      defaults,
       lastActivityAt: Date.now(),
     });
+    // NEO-1098: a new condition reads its own prices. Only schedules.
+    await schedulePriceReadsOnDefaults(ctx, run, defaults);
     return null;
   },
 });

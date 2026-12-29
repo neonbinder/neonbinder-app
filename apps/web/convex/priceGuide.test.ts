@@ -14,12 +14,15 @@ import { skipBscGateWaits } from "../lib/testing/bsc-gate-stub";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { addedWithPrice } from "../lib/testing/common-prices";
 import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
-import { stopListingForSite } from "./listingOutbox";
+import { DRAIN_SCHEDULE_STALE_MS, kickListingDrain, stopListingForSite } from "./listingOutbox";
+import { DRAIN_CONTINUE_MS } from "./listingDrain";
+import { bscGateClock } from "./bscCallGate";
 import {
   MAX_PRICE_CARDS_READ,
   MAX_PRICE_CHECKLISTS_READ,
   PRICE_QUEUED_STALE_MS,
   PRICE_READ_BACKOFF_MS,
+  PRICE_READ_EXTEND_UNDER_MS,
   PRICE_READ_LEASE_MS,
   PRICE_SAVE_CARDS,
   PRICE_SYNC_RESTAMP_MS,
@@ -38,7 +41,12 @@ const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("./**/*.*s");
 
-const creds = vi.hoisted(() => ({ token: "tok-1" as string | null, refreshed: true, tokenCalls: 0 }));
+const creds = vi.hoisted(() => ({
+  token: "tok-1" as string | null,
+  refreshed: true,
+  tokenCalls: 0,
+  onRefresh: undefined as (() => void) | undefined,
+}));
 
 vi.mock("./credentials", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./credentials")>();
@@ -57,7 +65,10 @@ vi.mock("./credentials", async (importOriginal) => {
     refreshSiteTokenForUser: internalAction({
       args: { site: v.string(), userId: v.string() },
       returns: v.any(),
-      handler: async () => ({ refreshed: creds.refreshed }),
+      handler: async () => {
+        creds.onRefresh?.();
+        return { refreshed: creds.refreshed };
+      },
     }),
   };
 });
@@ -97,6 +108,10 @@ class FakeBsc {
   mostInFlight = 0;
   /** Status every sheet read answers instead of rows. */
   sheetStatus?: number;
+  /** Statuses the next sheet reads answer, in order; 200 = the rows. */
+  statuses: number[] = [];
+  /** What every sheet read does instead of answering with rows. */
+  sheetFailure?: () => Response;
   onSheetRead?: () => Promise<void>;
 
   /** A row per card and condition, unlisted, priced as `prices` says. */
@@ -125,7 +140,9 @@ class FakeBsc {
       } finally {
         this.inFlight -= 1;
       }
-      if (this.sheetStatus !== undefined) return new Response("", { status: this.sheetStatus });
+      if (this.sheetFailure) return this.sheetFailure();
+      const status = this.statuses.shift() ?? this.sheetStatus;
+      if (status !== undefined && status !== 200) return new Response("", { status });
       return Response.json(this.rows.filter((r) => r.condition === body.condition));
     }
     if (path === "seller/bulk-upload" && init?.method === "PUT") {
@@ -145,7 +162,11 @@ class FakeBsc {
 
 type T = ReturnType<typeof convexTest>;
 
-async function seedChecklist(t: T, opts: { refs: string[]; name?: string; year?: string; bsc?: boolean }) {
+async function seedChecklist(
+  t: T,
+  /** `sheets: 2`: two BSC sources on the checklist, so one read is two sheet calls. */
+  opts: { refs: string[]; name?: string; year?: string; bsc?: boolean; sheets?: 2 },
+) {
   return t.run(async (ctx) => {
     const linked = opts.bsc !== false;
     const row = async (
@@ -168,6 +189,12 @@ async function seedChecklist(t: T, opts: { refs: string[]; name?: string; year?:
     const year = await row("year", opts.year ?? "2021", sport);
     const set = await row("setName", opts.name ?? "Topps", year);
     const variant = await row("variantType", "Base", set, { b0: "variant" });
+    if (opts.sheets === 2) {
+      await ctx.db.patch(variant, {
+        platformData: { bsc: { b0: "slug-variantType-Base", b1: "slug-second-source" } },
+        platformFacets: { bsc: { b0: "variant", b1: "variant" } },
+      } as never);
+    }
     const cardIds: Array<Id<"cardChecklist">> = [];
     for (const [i, ref] of opts.refs.entries()) {
       cardIds.push(
@@ -257,6 +284,42 @@ const readQueued = (s: S) => s.t.action(internal.priceGuide.readQueued, { ownerI
 /** Runs what is scheduled, under the faked timers. */
 const runScheduled = (s: S) => s.t.finishAllScheduledFunctions(vi.runAllTimers);
 
+/**
+ * A clock the test moves, in place of the gate stub's own (which spies
+ * `Date.now` itself); gate waits move it too. The `afterEach` undoes it.
+ */
+function movableClock() {
+  undoGate();
+  const realNow = Date.now.bind(Date);
+  const clock = { skew: 0 };
+  vi.spyOn(Date, "now").mockImplementation(() => realNow() + clock.skew);
+  const sleep = bscGateClock.sleep;
+  bscGateClock.sleep = async (ms: number) => {
+    clock.skew += ms;
+  };
+  undoGate = () => {
+    bscGateClock.sleep = sleep;
+  };
+  return clock;
+}
+
+/** Runs what is due within `ms`, and waits for it. */
+async function afterMs(s: S, ms: number) {
+  vi.advanceTimersByTime(ms);
+  await s.t.finishInProgressScheduledFunctions();
+}
+
+/** Five checklists, all queued. */
+async function fiveQueued(s: S) {
+  const ids: Array<Id<"selectorOptions">> = [];
+  for (const name of ["One", "Two", "Three", "Four", "Five"]) {
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"], name });
+    await enqueue(s, variantId);
+    ids.push(variantId);
+  }
+  return ids;
+}
+
 /** One copy in the listed box, with its outbox row, so a drain has work. */
 async function forSale(s: S, variantId: Id<"selectorOptions">, cardId: Id<"cardChecklist">) {
   await addedWithPrice(s.t, OWNER, [cardId], () =>
@@ -294,6 +357,7 @@ beforeEach(() => {
   creds.token = "tok-1";
   creds.refreshed = true;
   creds.tokenCalls = 0;
+  creds.onRefresh = undefined;
   logged.length = 0;
   vi.spyOn(console, "log").mockImplementation((line: string) => void logged.push(String(line)));
   vi.spyOn(console, "warn").mockImplementation((line: string) => void logged.push(String(line)));
@@ -438,7 +502,7 @@ describe("claimPriceRead and the drain's lease", () => {
   const claim = (s: S, leaseToken = "price-1", extend?: boolean) =>
     s.t.mutation(internal.priceGuide.claimPriceRead, { ownerId: OWNER, leaseToken, ...(extend ? { extend } : {}) });
 
-  test("takes the lease for three minutes, marked, and leaves a kick and a request as they are", async () => {
+  test("takes the lease, marked, and leaves a kick and a request as they are", async () => {
     const s = await setup({ listing: { drainScheduledAt: 5, drainKickToken: "kick", drainRequested: true, lastDrainAt: 7 } });
     const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
     await enqueue(s, variantId);
@@ -462,6 +526,8 @@ describe("claimPriceRead and the drain's lease", () => {
       [{ listing: { testListingOff: true } }, true, "off"],
       [{ needsReauth: true }, true, "off"],
       [{ listing: { drainLeaseToken: "drain", drainLeaseExpiresAt: Date.now() + 60_000 } }, true, "busy"],
+      // NEO-1098: a kicked or continuing drain that has not run yet goes first.
+      [{ listing: { drainScheduledAt: Date.now() - 1000 } }, true, "busy"],
       [{}, false, "empty"],
     ] as const) {
       const s = await setup(opts);
@@ -471,6 +537,23 @@ describe("claimPriceRead and the drain's lease", () => {
       expect(await claim(s)).toEqual({ claimed: false, reason });
       expect(await state(s)).toEqual(before);
     }
+  });
+
+  test("a drain scheduled too long ago to still be coming does not hold a read off", async () => {
+    const s = await setup({ listing: { drainScheduledAt: Date.now() - DRAIN_SCHEDULE_STALE_MS - 1000 } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    expect(await claim(s)).toEqual({ claimed: true });
+  });
+
+  test("with a drain scheduled, the read asks again after its usual wait and calls nothing", async () => {
+    const s = await setup({ listing: { drainScheduledAt: Date.now() } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    await readQueued(s);
+    expect((await scheduled(s, "readQueued")).map((f) => f.args[0])).toEqual([{ ownerId: OWNER, retried: true }]);
+    expect(s.bsc.sheetReads).toEqual([]);
+    await cancelScheduled(s.t as never);
   });
 
   test("never makes the row dormant when the sign-in is gone", async () => {
@@ -483,9 +566,12 @@ describe("claimPriceRead and the drain's lease", () => {
     expect((await state(s))?.dormant).toBeUndefined();
   });
 
-  test("extends only when under 100 s remain, and only the run that holds it", async () => {
-    const soon = Date.now() + 30_000;
-    const later = Date.now() + 150_000;
+  test("extends only when not enough is left for one more call, and only the run that holds it", async () => {
+    // The worst single call: two gate waits and reads (15 s + 90 s), a 270 s sign-in, a 15 s token read.
+    expect(PRICE_READ_EXTEND_UNDER_MS).toBeGreaterThan(2 * (15_000 + 90_000) + 270_000 + 15_000);
+    expect(PRICE_READ_LEASE_MS).toBeGreaterThan(PRICE_READ_EXTEND_UNDER_MS);
+    const soon = Date.now() + PRICE_READ_EXTEND_UNDER_MS - 5000;
+    const later = Date.now() + PRICE_READ_EXTEND_UNDER_MS + 30_000;
     const s = await setup({ listing: { drainLeaseToken: "price-1", drainLeaseFor: "prices", drainLeaseExpiresAt: later } });
     expect(await claim(s, "price-1", true)).toEqual({ claimed: true });
     expect((await state(s))?.drainLeaseExpiresAt).toBe(later);
@@ -496,6 +582,15 @@ describe("claimPriceRead and the drain's lease", () => {
     expect(await claim(s, "price-1", true)).toEqual({ claimed: true });
     expect((await state(s))!.drainLeaseExpiresAt!).toBeGreaterThan(Date.now() + PRICE_READ_LEASE_MS - 5000);
     expect(await claim(s, "someone-else", true)).toEqual({ claimed: false, reason: "lost" });
+  });
+
+  test("the extend says a drain is wanted, and then lengthens nothing", async () => {
+    const soon = Date.now() + 30_000;
+    const s = await setup({
+      listing: { drainLeaseToken: "price-1", drainLeaseFor: "prices", drainLeaseExpiresAt: soon, drainRequested: true },
+    });
+    expect(await claim(s, "price-1", true)).toEqual({ claimed: true, drainWanted: true });
+    expect((await state(s))?.drainLeaseExpiresAt).toBe(soon);
   });
 
   test("a price lease's release stamps no lastDrainAt; a drain's still does", async () => {
@@ -604,18 +699,213 @@ describe("readQueued", () => {
     expect((await checklists(s))[0].queuedAt).toBeUndefined();
   });
 
-  test.each([503, 429, 500])("a %s is tried once: nothing saved, the lease returned, the row not dormant", async (status) => {
+  const stopsTheRead: Array<[string, (bsc: FakeBsc) => void]> = [
+    ["a 429", (bsc) => (bsc.sheetStatus = 429)],
+    ["a 500", (bsc) => (bsc.sheetStatus = 500)],
+    ["a 502", (bsc) => (bsc.sheetStatus = 502)],
+    [
+      "a timeout",
+      (bsc) =>
+        (bsc.sheetFailure = () => {
+          throw new DOMException("timed out", "TimeoutError");
+        }),
+    ],
+    [
+      "no connection",
+      (bsc) =>
+        (bsc.sheetFailure = () => {
+          throw new TypeError("fetch failed");
+        }),
+    ],
+    [
+      "NB's own pacing",
+      (bsc) => (bsc.sheetFailure = () => new Response("", { status: 429, headers: { "x-nb-bsc-breaker": "open" } })),
+    ],
+  ];
+
+  test.each(stopsTheRead)(
+    "%s ends the whole read: one call, nothing rescheduled, the unread not marked tried",
+    async (name, fail) => {
+      // NB's gate sends nothing, so that checklist is still unread and queued.
+      const unsent = name === "NB's own pacing";
+      const s = await setup();
+      const ids = await fiveQueued(s);
+      fail(s.bsc);
+      await readQueued(s);
+      expect(s.bsc.sheetReads).toHaveLength(1);
+      expect(await scheduled(s, "readQueued")).toEqual([]);
+      const rows = await checklists(s);
+      expect(rows.map((r) => [r.checklistId, r.queuedAt !== undefined, r.triedAt !== undefined])).toEqual(
+        ids.map((id, i) => [id, unsent || i !== 0, !unsent && i === 0]),
+      );
+      expect(await values(s)).toEqual([]);
+      const after = await state(s);
+      expect(after?.drainLeaseToken).toBeUndefined();
+      expect(after?.dormant).toBeUndefined();
+      await cancelScheduled(s.t as never);
+    },
+  );
+
+  test.each([
+    ["an answer NeonBinder can't read", () => new Response("not json", { status: 200 })],
+    ["a variant BSC no longer knows", () => new Response("", { status: 200 })],
+    ["a 404", () => new Response("", { status: 404 })],
+  ])("%s is that checklist's own: the next one is still read", async (_name, answer) => {
+    const s = await setup();
+    await fiveQueued(s);
+    let first = true;
+    s.bsc.sheetFailure = undefined;
+    s.bsc.onSheetRead = async () => {
+      s.bsc.sheetFailure = first ? answer : undefined;
+      first = false;
+    };
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(5);
+    expect((await checklists(s)).every((r) => r.queuedAt === undefined)).toBe(true);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a cold 503 is read once more by a new run a minute later, with the lease let go between", async () => {
     const s = await setup();
     const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
-    s.bsc.sheetStatus = status;
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 2 });
+    s.bsc.statuses = [503];
     await enqueue(s, variantId);
+    const before = Date.now();
     await readQueued(s);
+
     expect(s.bsc.sheetReads).toHaveLength(1);
     expect(await values(s)).toEqual([]);
-    const after = await state(s);
-    expect(after?.drainLeaseToken).toBeUndefined();
-    expect(after?.dormant).toBeUndefined();
-    expect(sheetLines()).toEqual([]);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    const [row] = await checklists(s);
+    expect(row.queuedAt).toBeGreaterThan(0);
+    expect(row.triedAt).toBeUndefined();
+    expect(row.coldRetried).toBe(true);
+    const [retry, ...more] = await scheduled(s, "readQueued");
+    expect(more).toEqual([]);
+    expect(retry.args[0]).toEqual({ ownerId: OWNER, coldRetry: true });
+    expect(retry.scheduledTime - before).toBeGreaterThanOrEqual(PRICE_READ_BACKOFF_MS);
+
+    await afterMs(s, PRICE_READ_BACKOFF_MS);
+    expect(s.bsc.sheetReads).toHaveLength(2);
+    expect((await values(s)).map((v) => v.lastSoldCents)).toEqual([200]);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("a second 503 stops for good: two calls for five queued checklists", async () => {
+    const s = await setup();
+    const ids = await fiveQueued(s);
+    s.bsc.sheetStatus = 503;
+    await readQueued(s);
+    await afterMs(s, PRICE_READ_BACKOFF_MS);
+    await runScheduled(s);
+
+    expect(s.bsc.sheetReads).toHaveLength(2);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+    // The first is back for its retry, the second was tried, the rest were never read.
+    expect((await checklists(s)).map((r) => [r.checklistId, r.queuedAt !== undefined, r.triedAt !== undefined])).toEqual(
+      ids.map((id, i) => [id, i !== 1, i === 1]),
+    );
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+  });
+
+  test("a checklist that has had its retry is not queued for another", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    s.bsc.sheetStatus = 503;
+    await enqueue(s, variantId, { coldRetried: true });
+    await readQueued(s);
+    expect((await checklists(s))[0].queuedAt).toBeUndefined();
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("the retry run stays the retry run when it has to wait for the lease", async () => {
+    const s = await setup({ listing: { drainLeaseToken: "drain", drainLeaseExpiresAt: Date.now() + 600_000 } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    await s.t.action(internal.priceGuide.readQueued, { ownerId: OWNER, coldRetry: true });
+    expect((await scheduled(s, "readQueued")).map((f) => f.args[0])).toEqual([
+      { ownerId: OWNER, retried: true, coldRetry: true },
+    ]);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a listing kicked in the middle of a two-sheet checklist goes out after that sheet, once; then the prices", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"], sheets: 2 });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 2 });
+    await forSale(s, variantId, cardIds[0]);
+    await cancelScheduled(s.t as never);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(row._id, { drainScheduledAt: undefined });
+    });
+    await enqueue(s, variantId);
+    s.bsc.onSheetRead = async () => {
+      s.bsc.onSheetRead = undefined;
+      expect(await s.t.run(async (ctx) => await kickListingDrain(ctx, OWNER, "bsc"))).toBe("requested");
+    };
+    await readQueued(s);
+
+    // One sheet of two, nothing saved from it, the checklist back on the queue.
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect(await values(s)).toEqual([]);
+    const [row] = await checklists(s);
+    expect(row.queuedAt).toBeGreaterThan(0);
+    expect([row.triedAt, row.readAt, row.coldRetried]).toEqual([undefined, undefined, undefined]);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    expect(await scheduled(s, "drainOwner")).toHaveLength(1);
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+
+    await afterMs(s, DRAIN_CONTINUE_MS);
+    expect(s.bsc.puts).toHaveLength(1);
+    expect(s.bsc.puts[0].listings.map((l) => [l.cardId, l.availableQuantity])).toEqual([["a", 1]]);
+    const drainReads = s.bsc.sheetReads.length;
+
+    await afterMs(s, PRICE_READ_BACKOFF_MS);
+    await runScheduled(s);
+    expect(s.bsc.puts).toHaveLength(1);
+    expect(s.bsc.sheetReads).toHaveLength(drainReads + 2);
+    expect(s.bsc.mostInFlight).toBe(1);
+    expect((await values(s)).map((v) => [v.cardId, v.lastSoldCents])).toEqual([[cardIds[0], 200]]);
+    const [done] = await checklists(s);
+    expect(done.queuedAt).toBeUndefined();
+    expect(done.readAt).toBeGreaterThan(0);
+  });
+
+  test("a sheet call that meets a 401, a slow sign-in and a slow second try ends inside the lease", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"], sheets: 2 });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 2 });
+    await enqueue(s, variantId);
+    const clock = movableClock();
+    // The first sheet is slow but answers; the second is refused, then answered.
+    s.bsc.statuses = [200, 401, 200];
+    creds.onRefresh = () => {
+      clock.skew += 270_000 + 15_000;
+    };
+    const slow: number[] = [];
+    let atTheEnd: { left: number; drain: unknown } | undefined;
+    s.bsc.onSheetRead = async () => {
+      clock.skew += 105_000;
+      slow.push(1);
+      if (slow.length < 3) return;
+      const left = (await state(s))!.drainLeaseExpiresAt! - Date.now();
+      atTheEnd = {
+        left,
+        drain: await s.t.mutation(internal.listingDrain.claimDrain, {
+          ownerId: OWNER,
+          platform: "bsc",
+          leaseToken: "drain-1",
+        }),
+      };
+    };
+    await readQueued(s);
+
+    expect(atTheEnd!.left).toBeGreaterThan(0);
+    expect(atTheEnd!.drain).toEqual({ claimed: false, reason: "busy" });
+    // The sheet was the last: read whole, so it is saved.
+    expect((await values(s)).map((v) => v.lastSoldCents)).toEqual([200]);
     await cancelScheduled(s.t as never);
   });
 
@@ -1153,12 +1443,58 @@ describe("clean-up", () => {
     expect(await owners(s)).toEqual({ values: [OTHER], checklists: [OTHER] });
   });
 
-  test("another site's sign-in leaves them, and clearOwner stands down for a seller listing again", async () => {
+  test("another site's sign-in leaves them", async () => {
     const s = await setup();
     await filled(s);
     await s.t.run(async (ctx) => await stopListingForSite(ctx, OWNER, "ebay"));
-    await s.t.mutation(internal.priceGuide.clearOwner, { ownerId: OWNER });
     expect((await owners(s)).values).toEqual([OWNER, OTHER]);
+    expect(await scheduled(s, "clearOwner")).toEqual([]);
+  });
+
+  test("connecting again before the clear ends still deletes what was there at the disconnect, and only that", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    const value = (cardId: Id<"cardChecklist">, lastSoldCents: number) =>
+      s.t.run(async (ctx) =>
+        ctx.db.insert("priceGuideValues", {
+          ownerId: OWNER,
+          source: "bsc",
+          checklistId: variantId,
+          conditionKey: "near_mint",
+          cardId,
+          lastSoldCents,
+        }),
+      );
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < PRICE_GUIDE_CLEAR_ROWS + 1; i += 1) {
+        await ctx.db.insert("priceGuideValues", {
+          ownerId: OWNER,
+          source: "bsc",
+          checklistId: variantId,
+          conditionKey: "near_mint",
+          cardId: cardIds[0],
+          lastSoldCents: 1,
+        });
+      }
+    });
+    await s.t.run(async (ctx) => await stopListingForSite(ctx, OWNER, "buysportscards"));
+    // The first page went with the disconnect; one row waits for the next.
+    const [waiting] = await values(s);
+    expect(await values(s)).toHaveLength(1);
+
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(row._id, { listingStartedAt: Date.now(), dormant: undefined });
+      // Updated after the reconnect, but from before the disconnect: it goes too.
+      await ctx.db.patch(waiting._id, { lastSoldCents: 7 });
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const before = Date.now();
+    while (Date.now() < before + 2) await Promise.resolve();
+    const since = await value(cardIds[0], 9);
+
+    await runScheduled(s);
+    expect((await values(s)).map((v) => [v._id, v.lastSoldCents])).toEqual([[since, 9]]);
   });
 
   test("the set-builder reset drains both tables", async () => {

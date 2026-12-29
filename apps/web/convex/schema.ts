@@ -8051,6 +8051,8 @@ export default defineSchema({
     triedAt: v.optional(v.number()),
     readAt: v.optional(v.number()),
     suggestedCents: v.optional(v.number()),
+    /** This queued read has had its one retry after a cold 503 (`priceGuide.requeueRead`). */
+    coldRetried: v.optional(v.boolean()),
   })
     .index("by_owner_checklist_source_condition", ["ownerId", "checklistId", "source", "conditionKey"])
     .index("by_owner_queued", ["ownerId", "queuedAt"]),

@@ -205,6 +205,7 @@ import type * as lib_batchIdReads from "../lib/batchIdReads.js";
 import type * as lib_birthDate from "../lib/birthDate.js";
 import type * as lib_borderDistance from "../lib/borderDistance.js";
 import type * as lib_boundedConcurrency from "../lib/boundedConcurrency.js";
+import type * as lib_browserLoginTimeouts from "../lib/browserLoginTimeouts.js";
 import type * as lib_bscAttributeFill from "../lib/bscAttributeFill.js";
 import type * as lib_bscAttributeTokens from "../lib/bscAttributeTokens.js";
 import type * as lib_bscCallGatePolicy from "../lib/bscCallGatePolicy.js";
@@ -809,6 +810,7 @@ declare const fullApi: ApiFromModules<{
   "lib/birthDate": typeof lib_birthDate;
   "lib/borderDistance": typeof lib_borderDistance;
   "lib/boundedConcurrency": typeof lib_boundedConcurrency;
+  "lib/browserLoginTimeouts": typeof lib_browserLoginTimeouts;
   "lib/bscAttributeFill": typeof lib_bscAttributeFill;
   "lib/bscAttributeTokens": typeof lib_bscAttributeTokens;
   "lib/bscCallGatePolicy": typeof lib_bscCallGatePolicy;

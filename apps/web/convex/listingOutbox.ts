@@ -627,7 +627,7 @@ export async function stopListingForSite(ctx: MutationCtx, ownerId: string, site
   }
   await clearListingOutbox(ctx, ownerId, platform);
   if (platform === "bsc" && (await clearPriceGuidePage(ctx, ownerId)) === PRICE_GUIDE_CLEAR_ROWS) {
-    await ctx.scheduler.runAfter(0, internal.priceGuide.clearOwner, { ownerId });
+    await ctx.scheduler.runAfter(0, internal.priceGuide.clearOwner, { ownerId, before: Date.now() });
   }
 }
 

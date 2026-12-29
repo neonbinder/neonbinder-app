@@ -3229,6 +3229,22 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     expect(await priceQueue(w)).toEqual([]);
   });
 
+  test("NEO-1098: a wide run's new condition asks for the prices of the checklists its cards are on", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await drainScheduled(w.t);
+    await forgetPriceQueue(w);
+    await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults: { condition: "Poor" } });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "poor"]]);
+  });
+
   test("rows are made with no card, queued, and their verdict is never re-matched", async () => {
     const w = await world(scans);
     const runId = await startWide(w);
@@ -5082,6 +5098,65 @@ describe("NEO-1098 — an Add Cards run queues a price read", () => {
     await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
     await drainScheduled(w.t);
     expect(await priceQueue(w)).toEqual([]);
+  });
+
+  const setDefaults = async (
+    w: Awaited<ReturnType<typeof world>>,
+    runId: Id<"intakeRuns">,
+    defaults: Doc<"intakeRuns">["defaults"] & object,
+  ) => {
+    await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults });
+    await drainScheduled(w.t);
+  };
+
+  test("a changed condition queues the run's checklist in it; a change to anything else queues nothing", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    await setDefaults(w, runId, { condition: "Near Mint", notes: "from the shoebox", costCents: 5 });
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+    await setDefaults(w, runId, { condition: "Poor" });
+    expect(await priceQueue(w)).toEqual([
+      [w.fx.baseId, "near_mint"],
+      [w.fx.baseId, "poor"],
+    ]);
+  });
+
+  test("graded to raw queues a read; raw to graded queues nothing", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
+    await setDefaults(w, runId, { condition: "Near Mint", grading: { grader: "PSA", grade: "10" } });
+    expect(await priceQueue(w)).toEqual([]);
+    await setDefaults(w, runId, { condition: "Near Mint" });
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test.each([
+    ["tried but never read since the run started", "triedAt", true],
+    ["read since the run started", "readAt", false],
+  ] as const)("a condition %s: queued again on a change to it = %s", async (_name, stamp, queued) => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    const rowId = await w.t.run(async (ctx) => {
+      await ctx.db.patch(runId, { createdAt: Date.now() - 60 * 60 * 1000 });
+      return ctx.db.insert("priceGuideChecklists", {
+        ownerId: ME.subject,
+        source: "bsc",
+        checklistId: w.fx.baseId,
+        conditionKey: "poor",
+        [stamp]: Date.now() - 10 * 60 * 1000,
+      });
+    });
+    await setDefaults(w, runId, { condition: "Poor" });
+    expect((await w.t.run((ctx) => ctx.db.get(rowId)))?.queuedAt !== undefined).toBe(queued);
   });
 
   test("with no listing sign-in there is nothing queued, and the run starts as ever", async () => {

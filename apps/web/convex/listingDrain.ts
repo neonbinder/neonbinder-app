@@ -261,7 +261,8 @@ async function markSetupIncomplete(ctx: MutationCtx, ownerId: string, now: numbe
  *     (`listingSync.syncVariant`);
  *   - another run's live lease: `busy`, and that run is asked to run once
  *     more on release (`drainRequested`). NEO-1098: a price read's lease
- *     (`drainLeaseFor`) is one of these, and gives way at its next sheet.
+ *     (`drainLeaseFor`) is one of these, and gives way before its next sheet
+ *     call.
  * A claim clears `drainScheduledAt` and `drainRequested`. NEO-433: it also
  * spends the kick's link. The run holding the kick's token is the run the
  * function id names, so the watcher starts on that id; any other run (a stale
@@ -2495,7 +2496,7 @@ export async function readSheets(
 }
 
 /** A 503 from BSC's gateway: the seller API was cold. The only answer `readSheets` retries. */
-function isColdSheetAnswer(failure: BscSellerFailure): boolean {
+export function isColdSheetAnswer(failure: BscSellerFailure): boolean {
   return failure.kind === "http" && failure.httpStatus === 503;
 }
 
