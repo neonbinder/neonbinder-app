@@ -141,6 +141,7 @@ const wide = vi.hoisted(() => {
     haveHere?: number;
     checklistId?: string;
     cardTitle?: string;
+    compsLine?: string;
   };
   const rowsOf = new WeakMap<object, unknown[]>();
   const answers = new Map<string, unknown>();
@@ -149,7 +150,7 @@ const wide = vi.hoisted(() => {
       let rows = rowsOf.get(matches);
       if (!rows) {
         rows = (matches as Row[]).map((match) => {
-          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, ...row } = match;
+          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, compsLine: _comps, ...row } = match;
           return { ...row, candidateIds: candidates.map((c) => c._id), variationIds: variations.map((c) => c._id) };
         });
         rowsOf.set(matches, rows);
@@ -167,6 +168,7 @@ const wide = vi.hoisted(() => {
             ...row.card,
             checklistId: row.checklistId ?? "list1",
             title: row.cardTitle,
+            compsLine: row.compsLine,
             haveHere: row.haveHere ?? 0,
           });
         }
@@ -9613,5 +9615,103 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     expect(screen.getByText("Saved +2")).toBeTruthy();
     expect(screen.queryByText("Saved +0")).toBeNull();
     expect(screen.queryByRole("article")).toBeNull();
+  });
+});
+
+describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
+  const CARD = "#LA-ML Makai Lemon";
+  const LINE = "2026 Stadium Club Lonestar Autographs Makai Lemon";
+  const row = (extra: Record<string, unknown> = {}) => ({
+    _id: "match1",
+    pairId: "pair1",
+    frontIndex: 0,
+    backIndex: 1,
+    cardId: "card1",
+    card: { _id: "card1", cardNumber: "LA-ML", cardName: "Makai Lemon" },
+    candidates: [],
+    variations: [],
+    band: "matched",
+    setAside: false,
+    byUser: false,
+    compsLine: LINE,
+    ...extra,
+  });
+  let writeText: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+
+  const show = (run: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(0), photo(1)] });
+    mocks.data.run = { ...(mocks.data.run as object), ...run };
+    mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
+    mocks.data.matches = [row(extra)];
+    return render(<Tab runId={runId} />);
+  };
+  const press = async (name: string) => {
+    const button = await screen.findByRole("button", { name });
+    await act(async () => void fireEvent.click(button));
+    return button;
+  };
+  /** The button's own live region. */
+  const said = (button: HTMLElement) => button.parentElement!.querySelector('[role="status"]')!.textContent;
+
+  it("copies the server's line for the card, and saves nothing", async () => {
+    show({});
+    const button = await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith(LINE);
+    expect(said(button)).toBe("Copied");
+    // Enter and Space press the button itself: the tile's card keys leave them be.
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.keyDown(button, { key: " " });
+    await frames();
+    expect(mocks.mutation("intakeRuns.saveIntakeMatch")).not.toHaveBeenCalled();
+  });
+
+  it("a refused copy shows the line itself, and selecting it doesn't jump to Count", async () => {
+    writeText.mockImplementation(() => Promise.reject(new Error("denied")));
+    show({});
+    const button = await press(`Copy ${CARD}`);
+    expect(said(button)).toBe(`Copy failed — select and copy: ${LINE}`);
+    button.focus();
+    fireEvent.click(button.parentElement!.querySelector('[role="status"]')!);
+    expect(document.activeElement).toBe(button);
+    // The title beside it still does.
+    fireEvent.click(screen.getByText(CARD, { selector: "p" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Count" }));
+  });
+
+  it("sits beside the title, outside the text that describes Count", async () => {
+    show({});
+    const button = await screen.findByRole("button", { name: `Copy ${CARD}` });
+    const count = screen.getByRole("textbox", { name: "Count" });
+    const title = document.getElementById(count.getAttribute("aria-describedby")!.split(" ")[0])!;
+    expect(title.textContent).toBe(CARD);
+    expect(title.contains(button)).toBe(false);
+  });
+
+  it("on a wide run copies the line that comes with the card", async () => {
+    show(
+      { variantId: undefined, variantName: undefined, scope: { kind: "any" }, pickTitle: "Any sport" },
+      { checklistId: "list1", cardTitle: "2026 Stadium Club Lonestar Autographs" },
+    );
+    await press(`Copy ${CARD}`);
+    expect(writeText).toHaveBeenCalledWith(LINE);
+  });
+
+  it("a card picked again starts over: no \"Copied\" left from the last one", async () => {
+    const view = show({});
+    expect(said(await press(`Copy ${CARD}`))).toBe("Copied");
+    mocks.data.matches = [row({ cardId: "card2", card: { _id: "card2", cardNumber: "LA-CP", cardName: "Cole Payton" }, byUser: true })];
+    view.rerender(<Tab runId={(mocks.data.run as { _id: never })._id} />);
+    expect(said(await screen.findByRole("button", { name: "Copy #LA-CP Cole Payton" }))).toBe("");
+  });
+
+  it("has no button while no card is picked", async () => {
+    show({}, { cardId: undefined, card: null, compsLine: undefined, band: "none", reason: "noMatch" });
+    await screen.findByRole("button", { name: /^Review / });
+    expect(screen.queryByRole("button", { name: /^Copy / })).toBeNull();
   });
 });

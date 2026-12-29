@@ -142,7 +142,9 @@ import { isWideCheck, pairCheckOf, versionLabel } from "./intakeIdentifyReads";
 import { CatalogReader, setLabel } from "./lib/catalogView";
 import { clampSearchQuery, SEARCH_QUERY_MAX_TOKENS } from "./lib/searchQueryClamp";
 import { isEmptyTitleQuery, parseTitleQuery, searchTextFor, searchWords, titleMatches } from "./lib/titleQuery";
+import { cardSubjectName } from "../lib/cards/unnamed-card";
 import { typedDisplayName } from "./variantDisplayName";
+import { variantTypeKind } from "./variantRole";
 import { variantShownParts } from "../lib/collection/variant-words";
 
 /** Pairs matched per sync before it re-queues itself for the rest. */
@@ -371,6 +373,34 @@ export async function rowTitle(reader: CatalogReader, rowId: Id<"selectorOptions
     insertDisplayName: typedDisplayName(insert),
   });
   return `${label} ${parts.insert ? `${parts.insert} ` : ""}${parts.parallel}`;
+}
+
+/**
+ * NEO-1087 — the line a collector pastes into a search for comps: year, set,
+ * variant and player ("2026 Stadium Club Lonestar Autographs Makai Lemon").
+ * Jason, 2026-12-28: "Just year/set/variant (except base) and player name",
+ * so no card number, variation or serial number, and the Base checklist adds
+ * no word of its own. A card NB has no name for ("Card #38") goes by its
+ * players' printed names. Each checklist is read once.
+ */
+function compsLineReader(reader: CatalogReader) {
+  const sets = new Map<Id<"selectorOptions">, string | undefined>();
+  return async (
+    card: Pick<Doc<"cardChecklist">, "selectorOptionId" | "cardName" | "playerLinks">,
+  ): Promise<string> => {
+    const rowId = card.selectorOptionId;
+    if (!sets.has(rowId)) {
+      const row = await reader.row(rowId);
+      if (row?.level === "variantType" && variantTypeKind(row) === "base") {
+        const set = await reader.setRef(rowId);
+        sets.set(rowId, set ? setLabel(set) : undefined);
+      } else {
+        sets.set(rowId, await rowTitle(reader, rowId));
+      }
+    }
+    const printed = (card.playerLinks ?? []).map((link) => link.nameOnCard.trim()).filter(Boolean);
+    return [sets.get(rowId), cardSubjectName(card) ?? printed.join(" / ")].filter(Boolean).join(" ");
+  };
 }
 
 /**
@@ -994,6 +1024,8 @@ const matchRowValidator = v.object({
   /** NEO-939, wide runs — the proposed card's checklist and its title. */
   checklistId: v.optional(v.id("selectorOptions")),
   cardTitle: v.optional(v.string()),
+  /** NEO-1087 — the line to copy to search for the proposed card's comps. */
+  compsLine: v.optional(v.string()),
 });
 
 /**
@@ -1400,6 +1432,11 @@ export const listIntakeMatches = query({
         ...(cardTitle !== undefined ? { cardTitle } : {}),
       };
     };
+    const compsLine = compsLineReader(reader);
+    const compsFields = async (row: Doc<"intakeMatches">) => {
+      const c = row.cardId ? await cardDoc(row.cardId) : null;
+      return c ? { compsLine: await compsLine(c) } : {};
+    };
     const many = async (ids: Id<"cardChecklist">[]) => {
       const out = [];
       for (const id of ids) {
@@ -1427,6 +1464,7 @@ export const listIntakeMatches = query({
         card: row.cardId ? await card(row.cardId) : null,
         haveHere: row.cardId ? await haveHere(row.cardId) : 0,
         ...(await wideFields(row)),
+        ...(await compsFields(row)),
       });
     }
     return out;
@@ -1481,6 +1519,8 @@ export const intakeMatchCards = query({
       ...cardSummaryValidator.fields,
       checklistId: v.id("selectorOptions"),
       title: v.optional(v.string()),
+      /** NEO-1087 — the line to copy to search for the card's comps. */
+      compsLine: v.string(),
       haveHere: v.number(),
     }),
   ),
@@ -1492,6 +1532,7 @@ export const intakeMatchCards = query({
     }
     const reader = new CatalogReader(ctx);
     const titles = new Map<Id<"selectorOptions">, string | undefined>();
+    const compsLine = compsLineReader(reader);
     const out = [];
     for (const cardId of new Set(args.cardIds)) {
       const card = await ctx.db.get(cardId);
@@ -1503,6 +1544,7 @@ export const intakeMatchCards = query({
         ...cardSummaryOf(card),
         checklistId,
         ...(title !== undefined ? { title } : {}),
+        compsLine: await compsLine(card),
         // Only the caller's own copies are counted, whatever home is named.
         haveHere: await copiesInHome(ctx, userId, args.homeId, cardId),
       });

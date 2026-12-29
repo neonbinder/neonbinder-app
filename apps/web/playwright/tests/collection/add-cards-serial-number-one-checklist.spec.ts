@@ -1,7 +1,9 @@
 // NEO-939 (R1): Add cards on ONE checklist reads each card's serial number for the
 // collector: the field says it is being read, "Save N matched" leaves the card out until
 // the read is in, the number then fills in and holds the Count at one, and the saved copy
-// carries it.
+// carries it. NEO-1087: the matched tile's copy button puts the comps search line on the
+// clipboard (year, set and player: no "Base", card number or serial number) and saves
+// nothing.
 //
 // The match itself is the ordinary single-checklist one (its percentage is still on the
 // tile), so the card is in Needs you as Matched BEFORE its serial number is known. That gap
@@ -122,7 +124,36 @@ test(
       await expect(count).toHaveAttribute("readonly", "");
       const saveMatched = waiting.getByRole("button", { name: "Save 1 matched", exact: true });
       await expect(saveMatched).toBeEnabled();
+
+      // --- NEO-1087: the line to search for comps is copied from the tile, and nothing is saved --------------
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await matched.getByRole("button", { name: `Copy ${label}`, exact: true }).click();
+      await expect(matched.getByRole("status").filter({ hasText: /^Copied$/ })).toHaveCount(1);
       await expectAccessible(page, { label: "Add cards on one checklist, a card with its serial number read" });
+      // Pasted into a field of another tab, as a collector would into a marketplace's search.
+      const pasteTab = await page.context().newPage();
+      await pasteTab.setContent('<label>Search <input type="text"></label>');
+      const search = pasteTab.getByLabel("Search");
+      await search.focus();
+      await pasteTab.keyboard.press("ControlOrMeta+V");
+      await expect(search).toHaveValue(`${setTitle} ${card.playerName}`);
+      await pasteTab.close();
+      // The browser refuses the clipboard: the tile shows the line itself, to copy by hand.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async () => Promise.reject(new DOMException("denied", "NotAllowedError")) },
+        });
+      });
+      await matched.getByRole("button", { name: `Copy ${label}`, exact: true }).click();
+      const refused = matched.getByText(`Copy failed — select and copy: ${setTitle} ${card.playerName}`, {
+        exact: true,
+      });
+      await expect(refused).toBeVisible();
+      await expectAccessible(page, { label: "Add cards on one checklist, a refused copy", within: matched });
+      // The line clears by itself: still here, so both checks above saw it.
+      await expect(refused).toBeVisible();
+      await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await saveMatched.click();
       copyLeft = true;
       await expect(saved).toHaveAccessibleName("Saved, 1");
