@@ -2742,6 +2742,71 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
     mocks.data.matches = [];
   });
 
+  describe("Print stickers for a run that ended without Done here (NEO-1089)", () => {
+    const print = () => screen.queryByRole("button", { name: "Print stickers for this run" });
+    const card = { _id: "card1", cardNumber: "47", cardName: "Le'Veon Bell" };
+    const savedRow = { _id: "m1", pairId: "p1", frontIndex: 0, backIndex: 1, cardId: "card1", card, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: "copy1", savedQuantity: 1, savedAt: 5 };
+    /** A run with one saved card, in a store that lists. */
+    const savedRun = (runId: string, options: Parameters<typeof setRun>[1], job: Record<string, unknown> = {}) => {
+      setRun(runId, options);
+      mocks.data.job = { ...(mocks.data.job as object), mode: "stream", ...job };
+      mocks.data.listing = {};
+      mocks.data.matches = [savedRow];
+    };
+    /** Open and on screen, then the idle sweep's close lands by query. */
+    const sweptWhileWatching = async (homeKind: "binder" | "box") => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind });
+      const view = render(<Tab runId={runId} />);
+      await screen.findByRole("button", { name: "Done adding photos" });
+      expect(print()).toBeNull();
+      savedRun(runId, { homeKind, open: false, closedBy: "idle" });
+      view.rerender(<Tab runId={runId} />);
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Done adding photos" })).toBeNull();
+    };
+
+    it("offers it when the idle sweep closes a box run on screen", async () => {
+      await sweptWhileWatching("box");
+      expect(print()).not.toBeNull();
+    });
+
+    it("offers it on opening a box run the idle sweep already closed", async () => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false, closedBy: "idle" });
+      render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).not.toBeNull();
+    });
+
+    it("offers nothing while the run's job loads, until the row says it ended", async () => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false, closedBy: "idle" });
+      const row = mocks.data.job;
+      mocks.data.job = undefined;
+      const view = render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).toBeNull();
+      mocks.data.job = row;
+      view.rerender(<Tab runId={runId} />);
+      await act(async () => {});
+      expect(print()).not.toBeNull();
+    });
+
+    it.each(["processing", "succeeded"])("offers nothing on a zip run that is %s", async (status) => {
+      const runId = freshRunId();
+      savedRun(runId, { homeKind: "box", open: false }, { mode: "zip", status, totalImages: 2, failedImages: 0, rejectedEntries: 0 });
+      render(<Tab runId={runId} />);
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+      expect(print()).toBeNull();
+    });
+
+    it("offers nothing on an idle-closed binder run", async () => {
+      await sweptWhileWatching("binder");
+      expect(print()).toBeNull();
+    });
+  });
+
   it("prints a run's stickers in card number order, not the order the cards were scanned (NEO-1074)", async () => {
     const saved = (n: number, cardNumber: string) => ({
       _id: `m${n}`, pairId: `p${n}`, frontIndex: n * 2, backIndex: n * 2 + 1, cardId: `card${n}`, card: { _id: `card${n}`, cardNumber, cardName: "Le'Veon Bell" }, candidates: [], variations: [], band: "matched", reason: "numberAndPlayer", confidence: 97, haveHere: 1, savedCopyId: `copy${n}`, savedQuantity: 1, savedAt: 5 + n,
