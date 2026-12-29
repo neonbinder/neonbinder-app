@@ -162,9 +162,11 @@ body is `{ error, error_class, diagnostic? }`, with no credential material.
   fake's local recorder.
 - **`POST /probe/bsc`** (`src/routes/bsc-probe.ts`): a fresh sign-in plus
   pinned catalogue and seller reads, returning statuses, parser verdicts and
-  value-free shapes, never values. Each shape lists only the paths NB's
-  parsers read (`SHAPE_PATHS`); every other key is dropped, because the prod
-  probe's shapes end up in a public drift artifact. In prod it ignores the body and signs in
+  value-free shapes, never values. Each shape lists only the paths in
+  `SHAPE_PATHS`: those NB's parsers read, plus the seller sheet's two market
+  prices (`lastSoldPrice`, `leastPriceForType`, NEO-1098). Every other key is
+  dropped, because the prod probe's shapes end up in a public drift artifact.
+  In prod it ignores the body and signs in
   with the canary account; on a fake revision it uses the body's fake
   credentials. One call a minute; honours the BSC pause flag. Contract:
   `services/fake-bsc/CONTRACT.md`, "Probe, drift and ops wiring"; verdict:
