@@ -113,3 +113,27 @@ export function npbStintsFitCareer(
   }
   return true;
 }
+
+/** What the CFL-world rule needs of a stint's team: NPB's facts plus the cfl.ca id. */
+export type CflStintTeamFacts = NpbStintTeamFacts & {
+  /** The team's cfl.ca id, when linked (`teams.externalIds.cflTeamId`). */
+  cflTeamId?: string;
+};
+
+/**
+ * NEO-1033 — `npbStintsFitCareer` in cfl.ca's slot: the same rule reading the
+ * team's `cflTeamId`, with `worldLeagueIds` the leagues of the teams the
+ * career's cfl.ca ids resolve to. It keys on data shape, never on a league name
+ * or level.
+ */
+export function cflStintsFitCareer(
+  teams: ReadonlyArray<CflStintTeamFacts | null>,
+  career: ReadonlySet<string>,
+  worldLeagueIds: ReadonlySet<string>,
+): boolean {
+  for (const t of teams) {
+    if (t === null || !isNpbWorldTeam(t, worldLeagueIds)) continue;
+    if (t.cflTeamId === undefined || !career.has(t.cflTeamId)) return false;
+  }
+  return true;
+}

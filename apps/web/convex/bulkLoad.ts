@@ -227,6 +227,11 @@
  * `"mensSoccer"` on a women's). With one team slot there is no other-gender
  * stint refusal of its own, as basketball has.
  *
+ * NEO-1033 — cfl.ca's ids. Players: `cflPlayerId` (side table, one id per
+ * person). Teams: `cflTeamId` (`teams.externalIds`, canonical text). A team list
+ * in the slot is tested as NPB's is, against the CFL world: the leagues of the
+ * teams the list's ids resolve to (`cflStintsFitCareer`).
+ *
  * ## Chunking — TWO bounds, because a row is not a unit of cost
  *
  * Each mutation is one Convex transaction, so the caller loops in chunks of at
@@ -329,6 +334,8 @@ import {
   isCfbdAthleteId,
   isCfbdCoachId,
   isCfbdTeamId,
+  isCflPlayerId,
+  isCflTeamId,
   isEspnAthleteId,
   isEspnLeagueId,
   isEspnTeamId,
@@ -349,6 +356,7 @@ import {
   sourceIdsOfPlayer,
 } from "./lib/playerSourceIds";
 import {
+  cflStintsFitCareer,
   npbStintsFitCareer,
   pickByTeams,
   stintsFitCareer,
@@ -596,6 +604,11 @@ const teamSourceIdValidator = v.union(
     slot: v.literal("espnSoccerTeamId"),
     value: v.string(),
   }),
+  // NEO-1033 — cfl.ca's team id, text on `teams.externalIds.cflTeamId`.
+  v.object({
+    slot: v.literal("cflTeamId"),
+    value: v.string(),
+  }),
 );
 
 const disagreementValidator = v.object({
@@ -705,6 +718,8 @@ const teamResultValidator = v.object({
       v.literal("nhlTeamId"),
       // NEO-956 — ESPN's soccer team id, the same way.
       v.literal("espnSoccerTeamId"),
+      // NEO-1033 — cfl.ca's team id, the same way.
+      v.literal("cflTeamId"),
     ),
   ),
   /** The incoming string that matched, when `matchedBy` is `alias`. */
@@ -955,6 +970,8 @@ const ID_SLOTS = {
   // NEO-956: ESPN's soccer athlete ids, men's and women's apart.
   espnSoccerAthleteId: { label: "ESPN men's soccer athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
   espnWomensSoccerAthleteId: { label: "ESPN women's soccer athlete id", guard: isEspnLeagueId, storage: "playerSourceIds" },
+  // NEO-1033: cfl.ca's player id, digits kept as text in the side table.
+  cflPlayerId: { label: "CFL player id", guard: isCflPlayerId, storage: "playerSourceIds" },
   nflverseTeam: { label: "nflverse team code", guard: isNflverseTeamCode, storage: "externalIds" },
   // NEO-772: CFBD's team id, a number on `teams.externalIds` like `mlbamId`.
   cfbdTeamId: { label: "CFBD team id", guard: isCfbdTeamId, storage: "externalIds" },
@@ -969,6 +986,8 @@ const ID_SLOTS = {
   nhlTeamId: { label: "NHL team id", guard: isNhlTeamId, storage: "externalIds" },
   // NEO-956: ESPN's soccer team id, canonical text on `teams.externalIds`.
   espnSoccerTeamId: { label: "ESPN soccer team id", guard: isEspnTeamId, storage: "externalIds" },
+  // NEO-1033: cfl.ca's team id, canonical text on `teams.externalIds`.
+  cflTeamId: { label: "CFL team id", guard: isCflTeamId, storage: "externalIds" },
 } as const satisfies Record<
   string,
   { label: string; guard: (x: unknown) => boolean; storage: "externalIds" | "playerSourceIds" }
@@ -985,7 +1004,8 @@ type TeamSourceId =
   | { slot: "espnWnbaTeamId"; value: string }
   | { slot: "espnCollegeBasketballTeamId"; value: string }
   | { slot: "nhlTeamId"; value: string }
-  | { slot: "espnSoccerTeamId"; value: string };
+  | { slot: "espnSoccerTeamId"; value: string }
+  | { slot: "cflTeamId"; value: string };
 type TeamLink = { slot: "mlbamId"; value: number } | TeamSourceId;
 type PlayerLinkSlot = PlayerLink["slot"];
 type TeamLinkSlot = TeamLink["slot"];
@@ -1189,6 +1209,14 @@ async function teamsHoldingLink(
       .withIndex("by_espn_soccer_team_id", (q) => q.eq("externalIds.espnSoccerTeamId", espnSoccerTeamId))
       .take(limit);
   }
+  // NEO-1033 — not unique either: a club spans NB era rows.
+  if (link.slot === "cflTeamId") {
+    const cflTeamId = link.value;
+    return await ctx.db
+      .query("teams")
+      .withIndex("by_cfl_team_id", (q) => q.eq("externalIds.cflTeamId", cflTeamId))
+      .take(limit);
+  }
   // Every other slot returned above, so an unnamed one is a compile error here
   // and never a silent read of the nflverse index.
   const nflverseLink: { slot: "nflverseTeam"; value: string } = link;
@@ -1209,7 +1237,8 @@ type TeamCareer =
   | { slot: "espnWnbaTeamId"; ids: ReadonlySet<string> }
   | { slot: "espnCollegeBasketballTeamId"; ids: ReadonlySet<string> }
   | { slot: "nhlTeamId"; ids: ReadonlySet<string> }
-  | { slot: "espnSoccerTeamId"; ids: ReadonlySet<string> };
+  | { slot: "espnSoccerTeamId"; ids: ReadonlySet<string> }
+  | { slot: "cflTeamId"; ids: ReadonlySet<string> };
 
 /** A person's career teams on a row, in one of the non-MLB team slots (`sourceTeamIds`). */
 type TeamSourceIds =
@@ -1220,7 +1249,8 @@ type TeamSourceIds =
   | { slot: "espnWnbaTeamId"; values: ReadonlyArray<string> }
   | { slot: "espnCollegeBasketballTeamId"; values: ReadonlyArray<string> }
   | { slot: "nhlTeamId"; values: ReadonlyArray<string> }
-  | { slot: "espnSoccerTeamId"; values: ReadonlyArray<string> };
+  | { slot: "espnSoccerTeamId"; values: ReadonlyArray<string> }
+  | { slot: "cflTeamId"; values: ReadonlyArray<string> };
 
 /** The row's career team ids, bounded. `mlbTeamIds` is the synonym for the MLB slot. */
 function rowTeamCareer(
@@ -1263,6 +1293,8 @@ function rowTeamCareer(
         return { slot: "nhlTeamId", ids: new Set(list.values) };
       case "espnSoccerTeamId":
         return { slot: "espnSoccerTeamId", ids: new Set(list.values) };
+      case "cflTeamId":
+        return { slot: "cflTeamId", ids: new Set(list.values) };
     }
   }
   return undefined;
@@ -1272,14 +1304,16 @@ function rowTeamCareer(
 function stintsFitTeamCareer(
   facts: ReadonlyArray<ReadStintTeamFacts | null>,
   career: TeamCareer,
-  /** NEO-827: the leagues the career's codes resolve to, read once per row; only the npb slot uses it. */
-  npbWorldLeagueIds: ReadonlySet<string>,
+  /** NEO-827, NEO-1033: the leagues the career's codes resolve to, read once per row; only the npb and cfl slots use it. */
+  worldLeagueIds: ReadonlySet<string>,
 ): boolean {
   if (career.slot === "mlbamId") return stintsFitCareer(facts, career.ids);
   if (career.slot === "cfbdTeamId") return collegeStintsFitCareer(facts, career.ids);
   if (career.slot === "npbTeamCode") {
-    return npbStintsFitCareer(facts, career.ids, npbWorldLeagueIds);
+    return npbStintsFitCareer(facts, career.ids, worldLeagueIds);
   }
+  // NEO-1033: the same league-world test, keyed on the cfl.ca team id.
+  if (career.slot === "cflTeamId") return cflStintsFitCareer(facts, career.ids, worldLeagueIds);
   // NEO-834: each league's career is tested against its own team-id slot.
   if (career.slot === "espnNbaTeamId" || career.slot === "espnWnbaTeamId") {
     return basketballStintsFitCareer(facts, career.ids, career.slot);
@@ -1302,11 +1336,13 @@ function stintsFitTeamCareer(
  * NEO-827 (Q-S1) — the NPB world of a career: the league ids of the in-sport
  * teams its npb codes resolve to (`by_npb_team_code`). It keys on data shape,
  * never a league name or level: NPB's league level (`international`) is shared
- * with KBO and CPBL. One read per distinct code across the call (`cache`);
- * `onRead` counts each.
+ * with KBO and CPBL. NEO-1033: the CFL world is read the same way from cfl.ca
+ * ids (`by_cfl_team_id`). One read per distinct slot and code across the call
+ * (`cache`); `onRead` counts each.
  */
-async function npbWorldLeagueIds(
+async function leagueWorldIds(
   ctx: QueryCtx | MutationCtx,
+  slot: "npbTeamCode" | "cflTeamId",
   codes: ReadonlySet<string>,
   sportId: Id<"selectorOptions">,
   cache: Map<string, ReadonlySet<string>>,
@@ -1314,15 +1350,16 @@ async function npbWorldLeagueIds(
 ): Promise<ReadonlySet<string>> {
   const world = new Set<string>();
   for (const code of codes) {
-    let leagues = cache.get(code);
+    const cacheKey = `${slot}\u0000${code}`;
+    let leagues = cache.get(cacheKey);
     if (leagues === undefined) {
-      const held = await teamsHoldingLink(ctx, { slot: "npbTeamCode", value: code }, 8);
+      const held = await teamsHoldingLink(ctx, { slot, value: code }, 8);
       onRead();
       const ids = new Set<string>();
       for (const t of held) {
         if (t.sportId === sportId && t.leagueId) ids.add(t.leagueId as string);
       }
-      cache.set(code, ids);
+      cache.set(cacheKey, ids);
       leagues = ids;
     }
     for (const id of leagues) world.add(id);
@@ -3695,6 +3732,8 @@ export type ReadStintTeamFacts = StintTeamFacts & {
   nhlTeamId?: string;
   /** NEO-956 — the team's ESPN soccer id, for the soccer-world fit. */
   espnSoccerTeamId?: string;
+  /** NEO-1033 — the team's cfl.ca id, for the CFL-world fit. */
+  cflTeamId?: string;
   leagueId?: string;
   /**
    * NEO-835 — the player has a playing stint (no role) on this team. Present
@@ -3787,6 +3826,10 @@ export async function readStintTeamFacts(
       // NEO-956 — the team's ESPN soccer id, for the soccer-world fit.
       ...(team.externalIds?.espnSoccerTeamId !== undefined
         ? { espnSoccerTeamId: team.externalIds.espnSoccerTeamId }
+        : {}),
+      // NEO-1033 — the team's cfl.ca id, for the CFL-world fit.
+      ...(team.externalIds?.cflTeamId !== undefined
+        ? { cflTeamId: team.externalIds.cflTeamId }
         : {}),
       ...(team.leagueId ? { leagueId: team.leagueId as string } : {}),
       ...(want.played ? { played: playedFor.has(stint.teamId) } : {}),
@@ -4367,6 +4410,8 @@ const rosterPlayerRowValidator = v.object({
       v.object({ slot: v.literal("nhlTeamId"), values: v.array(v.string()) }),
       // NEO-956 — ESPN's soccer team ids, tested against the soccer world.
       v.object({ slot: v.literal("espnSoccerTeamId"), values: v.array(v.string()) }),
+      // NEO-1033 — cfl.ca team ids, tested against the CFL world.
+      v.object({ slot: v.literal("cflTeamId"), values: v.array(v.string()) }),
     ),
   ),
   /** NEO-772 (P6), NEO-835 (D7) — set same-name candidates that hold an outside id aside; see `candidateDropValidator`. */
@@ -4435,6 +4480,8 @@ const rosterBirthYearCheckValidator = v.union(
   // NEO-956 — ESPN's soccer slots.
   v.literal("espnSoccerAthleteId"),
   v.literal("espnWomensSoccerAthleteId"),
+  // NEO-1033 — cfl.ca's player id.
+  v.literal("cflPlayerId"),
 );
 
 const rosterPlayerResultValidator = v.object({
@@ -4485,6 +4532,8 @@ const rosterPlayerResultValidator = v.object({
       // NEO-956 — ESPN's soccer slots.
       v.literal("espnSoccerAthleteId"),
       v.literal("espnWomensSoccerAthleteId"),
+      // NEO-1033 — cfl.ca's player id.
+      v.literal("cflPlayerId"),
     ),
   ),
   /** Adopt and `held`: what, if anything, confirmed the player by birth year. */
@@ -4800,7 +4849,7 @@ export async function loadRosterPlayers(
     ops += 1;
   });
   const stintFactCaches: StintFactCaches = { teams: teamCache, leagueLevels: new Map() };
-  const npbWorldCache = new Map<string, ReadonlySet<string>>();
+  const leagueWorldCache = new Map<string, ReadonlySet<string>>();
   const tally: StintTally = { added: 0, present: 0, wrongSport: 0 };
   // Preview only: the players this call WOULD have created so far.
   const wouldCreate: Array<RosterCandidate & { answersTo: Set<string> }> = [];
@@ -4863,15 +4912,23 @@ export async function loadRosterPlayers(
     // NEO-701 — the clubs MLB lists for this person: present only on the MLB link pass.
     // NEO-771 — or another source's teams, in that team slot.
     const teamCareer = rowTeamCareer(row, key);
-    // NEO-827 (Q-S1) — the NPB world: the leagues the row's npb codes resolve to,
-    // read once per row and only when the row lists npb codes.
-    let npbWorld: ReadonlySet<string> | undefined;
-    const npbWorldOfRow = async (): Promise<ReadonlySet<string>> => {
-      if (teamCareer?.slot !== "npbTeamCode") return new Set();
-      npbWorld ??= await npbWorldLeagueIds(ctx, teamCareer.ids, sportId, npbWorldCache, () => {
-        ops += 1;
-      });
-      return npbWorld;
+    // NEO-827 (Q-S1), NEO-1033 — the NPB or CFL world: the leagues the row's npb
+    // or cfl.ca team ids resolve to, read once per row and only when the row
+    // lists one of them.
+    let leagueWorld: ReadonlySet<string> | undefined;
+    const leagueWorldOfRow = async (): Promise<ReadonlySet<string>> => {
+      if (teamCareer?.slot !== "npbTeamCode" && teamCareer?.slot !== "cflTeamId") return new Set();
+      leagueWorld ??= await leagueWorldIds(
+        ctx,
+        teamCareer.slot,
+        teamCareer.ids,
+        sportId,
+        leagueWorldCache,
+        () => {
+          ops += 1;
+        },
+      );
+      return leagueWorld;
     };
     const dis: Disagreement[] = [];
     /** Hold the row: nothing is written, the operator gets the candidates and `dis`. */
@@ -5102,7 +5159,7 @@ export async function loadRosterPlayers(
             { played: otherProSlot !== undefined },
           );
           c.fits =
-            stintsFitTeamCareer(facts, teamCareer, await npbWorldOfRow()) &&
+            stintsFitTeamCareer(facts, teamCareer, await leagueWorldOfRow()) &&
             !(otherProSlot && playedInProLeague(facts, otherProSlot));
         }
       }

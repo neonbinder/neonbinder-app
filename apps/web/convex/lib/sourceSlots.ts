@@ -50,6 +50,8 @@ export const playerSourceSlotValidator = v.union(
   // women's slot are apart so a row can set the other gender aside (`candidateDrop`).
   v.literal("espnSoccerAthleteId"),
   v.literal("espnWomensSoccerAthleteId"),
+  // NEO-1033: cfl.ca's player id, digits kept as text. One id per person.
+  v.literal("cflPlayerId"),
 );
 export type PlayerSourceSlot = Infer<typeof playerSourceSlotValidator>;
 export const PLAYER_SOURCE_SLOTS = [
@@ -71,10 +73,11 @@ export const PLAYER_SOURCE_SLOTS = [
   "nhlCoachId",
   "espnSoccerAthleteId",
   "espnWomensSoccerAthleteId",
+  "cflPlayerId",
 ] as const;
 
 /** NEO-989: who a player's link comes from. `mlb` is `externalIds.mlbamId`, not a slot. */
-export type LinkProvider = "mlb" | "nflverse" | "cfbd" | "npb" | "espn" | "nhl";
+export type LinkProvider = "mlb" | "nflverse" | "cfbd" | "npb" | "espn" | "nhl" | "cfl";
 
 /**
  * NEO-989: the provider of each slot; several slots of one provider are one
@@ -102,6 +105,7 @@ export const PLAYER_SLOT_PROVIDER: Record<PlayerSourceSlot, Exclude<LinkProvider
   nhlCoachId: "nhl",
   espnSoccerAthleteId: "espn",
   espnWomensSoccerAthleteId: "espn",
+  cflPlayerId: "cfl",
 };
 
 /**
@@ -148,6 +152,7 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
   nhlCoachId: "NHL coach link",
   espnSoccerAthleteId: "men's soccer player id",
   espnWomensSoccerAthleteId: "women's soccer player id",
+  cflPlayerId: "CFL player id",
 };
 
 /**
@@ -159,7 +164,8 @@ export const SOURCE_SLOT_WORDS: Record<PlayerSourceSlot, string> = {
  * "espnCollegeBasketball" = both college coach passes. Never reuse a pro key for
  * college basketball (it would be judged under the pro flag). NEO-907: "nhl" =
  * the whole NHL night and its histories (players, draft picks and head coaches),
- * and the NHL only: another hockey league takes a key of its own.
+ * and the NHL only: another hockey league takes a key of its own. NEO-1033:
+ * "cfl" = the cfl.ca roster nightly.
  */
 export const syncSourceValidator = v.union(
   v.literal("nflverse"),
@@ -172,6 +178,7 @@ export const syncSourceValidator = v.union(
   v.literal("wehoopCollege"),
   v.literal("espnCollegeBasketball"),
   v.literal("nhl"),
+  v.literal("cfl"),
 );
 export type SyncSource = Infer<typeof syncSourceValidator>;
 export const SYNC_SOURCES = [
@@ -185,6 +192,7 @@ export const SYNC_SOURCES = [
   "wehoopCollege",
   "espnCollegeBasketball",
   "nhl",
+  "cfl",
 ] as const;
 
 /** nflverse's gsis id: two digits, a dash, seven digits ("00-0033873"). */
@@ -302,6 +310,16 @@ export function isNhlFranchiseId(x: unknown): x is string {
   return typeof x === "string" && /^[1-9]\d{0,2}$/.test(x);
 }
 
+/** A cfl.ca player id: one to eight plain digits, no leading zero, kept as text. */
+export function isCflPlayerId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d{0,7}$/.test(x);
+}
+
+/** A cfl.ca team id: one to six plain digits, no leading zero. A link only, text on `teams.externalIds.cflTeamId`. */
+export function isCflTeamId(x: unknown): x is string {
+  return typeof x === "string" && /^[1-9]\d{0,5}$/.test(x);
+}
+
 /** The guard for one player slot. */
 export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is string {
   switch (slot) {
@@ -332,6 +350,8 @@ export function isPlayerSourceValue(slot: PlayerSourceSlot, x: unknown): x is st
       return isNhlPlayerId(x);
     case "nhlCoachId":
       return isNhlCoachId(x);
+    case "cflPlayerId":
+      return isCflPlayerId(x);
   }
 }
 
@@ -348,6 +368,7 @@ export const SYNC_SOURCE_SEASON_SPAN: Record<SyncSource, 0 | 1> = {
   espnCollegeBasketball: 1,
   // NB stores an NHL season as its start year alone (2026-27 is 2026).
   nhl: 0,
+  cfl: 0,
 };
 
 /** The span of a suggestion row's source; no source is MLB, 0. */
