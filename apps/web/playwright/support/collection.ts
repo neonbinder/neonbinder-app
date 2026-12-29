@@ -158,6 +158,18 @@ export async function expectPhotosSent(page: Page, photos: number, { timeout }: 
 }
 
 /**
+ * Cards arrived on an empty Needs you lane: focus is on ONE of their Counts (NEO-760).
+ * It goes to the first card drawn and stays there, while the matcher answers the pairs of a
+ * drop in any order and the lane keeps scan order: a card matched later can be drawn ABOVE
+ * the one that has focus. So a drop of several cards names each card's Count here, never the
+ * lane's first one.
+ */
+export async function expectArrivalFocus(counts: Locator[]): Promise<void> {
+  const landed = await Promise.any(counts.map((count) => expect(count).toBeFocused().then(() => true))).catch(() => false);
+  expect(landed, "a card that arrived on the empty lane has focus on its Count").toBe(true);
+}
+
+/**
  * On Add cards (NEO-452): pick a set's variant as the run's set through the
  * "Set: ..." button and its cascade; the panel folds back into the button
  * once the variant is picked. A run needs a set before anything starts (photos

@@ -45,6 +45,96 @@ import { SerialWarning, useSerialJudge } from "./serialWarning";
 export const RING = "focus-outline";
 
 /* ------------------------------------------------------------------ */
+/* Tiles and drawer                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * NEO-1073 — "Card 2 of 3" under a tile's title, where several tiles are one
+ * card. Hidden from a screen reader: the title already ends with it.
+ */
+export function TwinLine({ which }: { which: string }) {
+  if (!which) return null;
+  return (
+    <p aria-hidden="true" className="m-0 text-xs font-semibold text-ink-2 tabular-nums">
+      {which.replace(", c", "C")}
+    </p>
+  );
+}
+
+/**
+ * NEO-1073 — a card drawer's Count and Save row, held at the bottom of its
+ * scroller while the scans scroll. It flows with the rest instead where it
+ * would take much of the drawer: a short window (400% zoom, a phone on its
+ * side), and a narrow one (320px, where a box run's row is a line per control)
+ * unless it is also tall. A phone's on-screen keyboard doesn't change either
+ * query: it covers the page without resizing it.
+ */
+export const PINNED_FOOT =
+  "-mx-5 border-t border-rule bg-raised px-5 py-3 z-10 -bottom-5 [@media(min-height:30rem)_and_(min-width:24rem)]:sticky [@media(min-height:40rem)]:sticky";
+
+/**
+ * While the row is pinned, what is scrolled to above it stops short of it
+ * (WCAG 2.4.11): its height goes on the scroller as a custom property, which
+ * `intake.css` gives as `scroll-margin-bottom` to everything outside the row.
+ * Never the scroller's `scroll-padding`: the row sits inside that, so using its
+ * own fields would scroll the drawer.
+ */
+export function usePinnedFoot() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const foot = ref.current;
+    const scroller = foot?.parentElement;
+    if (!foot || !scroller) return;
+    foot.setAttribute("data-pinned-foot", "");
+    scroller.setAttribute("data-pinned-scroller", "");
+    let height = 0;
+    const observer = new ResizeObserver(() => {
+      const pinned = getComputedStyle(foot).position === "sticky";
+      if (pinned) scroller.style.setProperty("--pinned-foot-room", `${foot.offsetHeight + 8}px`);
+      else scroller.style.removeProperty("--pinned-foot-room");
+      const grew = foot.offsetHeight > height;
+      height = foot.offsetHeight;
+      // A row that grew may now lie over the control in hand.
+      const active = document.activeElement;
+      if (grew && pinned && active instanceof HTMLElement && scroller.contains(active) && !foot.contains(active)) {
+        active.scrollIntoView?.({ block: "nearest" });
+      }
+    });
+    observer.observe(foot);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
+/**
+ * NEO-1073 — a card search in the drawer: its results open under the field,
+ * where the pinned row would hide them. The whole search is scrolled into the
+ * room above it as they change, and the highlighted one as the arrows move.
+ * The wrapper carries `data-clears-foot`, for the row's margin.
+ */
+export function useResultsInView(count: number, active: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [count]);
+  useLayoutEffect(() => {
+    const option = ref.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+    if (!option) return;
+    // Into its own list and the drawer, then clear of the row. The room is added
+    // here, not as the option's `scroll-margin`: that would count inside the list
+    // too, which is shorter than a box run's row, and push the highlight out of it.
+    option.scrollIntoView?.({ block: "nearest" });
+    const scroller = option.closest<HTMLElement>("[data-pinned-scroller]");
+    const room = Number.parseFloat(scroller?.style.getPropertyValue("--pinned-foot-room") ?? "");
+    if (!scroller || !room) return;
+    const under = option.getBoundingClientRect().bottom - (scroller.getBoundingClientRect().bottom - room);
+    if (under > 0) scroller.scrollTop += under;
+  }, [active]);
+  return ref;
+}
+
+/* ------------------------------------------------------------------ */
 /* Scan images                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -258,6 +348,8 @@ export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compac
 /** Marks a quantity field, so Enter can find the next one down the column. */
 export const QTY_ATTR = "data-intake-qty";
 export const PRICE_ATTR = "data-intake-price";
+/** NEO-1073: marks a tile's "Different Cards", so leaving the count for it saves nothing. */
+export const SPLIT_ATTR = "data-intake-split";
 
 /**
  * "Had 3 → 4": the count already in this home, and the line's count once
@@ -266,13 +358,46 @@ export const PRICE_ATTR = "data-intake-price";
  * the next card's field. Only digits type here: any other key is left to the
  * tab's shortcuts (`./keys`), so a letter acts on this card instead of
  * landing in the box.
+ *
+ * NEO-1073 — a tile's count grows as the same card is scanned again. While
+ * nothing is typed the new number is selected and said; once something is
+ * typed, the tile keeps the scans it had and the number stays.
  */
-export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; onEnter?: () => void }) {
+export function QtyField({
+  item,
+  sim,
+  onEnter,
+  describedBy,
+}: {
+  item: Item;
+  sim: IntakeSim;
+  onEnter?: () => void;
+  /** NEO-1073: the id of the card's title, so the field is heard with the card it counts. */
+  describedBy?: string;
+}) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const grown = useRef<HTMLSpanElement>(null);
+  const drawn = useRef(item.qty);
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? String(item.qty);
+  // A split makes the typed number another tile's: it goes.
+  const [split, setSplit] = useState(item.split);
+  if (split !== item.split) {
+    setSplit(item.split);
+    setDraft(null);
+  }
+  useLayoutEffect(() => {
+    if (drawn.current === item.qty) return;
+    drawn.current = item.qty;
+    if (draft !== null || document.activeElement !== field.current) return;
+    // Selected again, or typing 3 over the new 2 would read 23.
+    field.current?.select();
+    if (grown.current) grown.current.textContent = `Count is now ${item.qty}.`;
+  }, [item.qty, draft]);
   const save = (text: string) => {
     const n = Number.parseInt(text, 10);
+    sim.actions.releaseScans(item.id);
     if (Number.isFinite(n)) sim.actions.setQty(item.id, n);
     setDraft(null);
   };
@@ -283,18 +408,23 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
       </label>
       <Input
         bare
+        ref={field}
         id={id}
         {...{ [QTY_ATTR]: item.id }}
         inputMode="numeric"
         value={shown}
         disabled={!item.match.cardId}
-        onChange={(e) => setDraft(e.target.value.replace(/\D/g, ""))}
+        onChange={(e) => {
+          if (draft === null) sim.actions.keepScans(item.id, (item.scans ?? [item]).map((i) => i.id));
+          setDraft(e.target.value.replace(/\D/g, ""));
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             save(shown);
             onEnter?.();
           } else if (e.key === "Escape") {
+            sim.actions.releaseScans(item.id);
             setDraft(null);
           } else if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
@@ -304,21 +434,25 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
         // card above, the keys), the number is selected: typing replaces it.
         onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => {
+          if (grown.current) grown.current.textContent = "";
           if (draft === null) return;
-          // On to this card's price: keep the number, save with the price.
-          if ((e.relatedTarget as HTMLElement | null)?.getAttribute(PRICE_ATTR) === item.id) {
+          // On to this card's price, or its "Different Cards": keep the number, don't save.
+          const to = e.relatedTarget as HTMLElement | null;
+          if (to?.getAttribute(PRICE_ATTR) === item.id || to?.getAttribute(SPLIT_ATTR) === item.id) {
             const n = Number.parseInt(draft, 10);
             if (Number.isFinite(n)) sim.actions.holdQty(item.id, n);
+            else sim.actions.releaseScans(item.id);
             setDraft(null);
           } else save(draft);
         }}
         className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
       <span id={`${id}-hint`} className="sr-only">
         Enter saves and moves to the next card.
       </span>
+      <span ref={grown} aria-live="polite" className="sr-only" />
     </div>
   );
 }
@@ -519,18 +653,21 @@ export function PriceField({
   sim,
   defaults,
   onEnter,
+  which = "",
 }: {
   item: Item;
   sim: IntakeSim;
   defaults: Details;
   onEnter?: (priceCents: number | null) => void;
+  /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
+  which?: string;
 }) {
   // PriceInput hands over only a price or a blank (`priceProblem`).
   const parse = (text: string): number | null => (text ? Math.round(Number(text) * 100) : null);
   return (
     <PriceInput
       owner={item.id}
-      cardLabel={cardTitle(item.match.cardId)}
+      cardLabel={`${cardTitle(item.match.cardId)}${which}`}
       cents={effectiveDetails(item, defaults).priceCents}
       disabled={!item.match.cardId}
       onCommit={(text) => sim.actions.setDetails(item.id, { priceCents: parse(text) })}
@@ -671,12 +808,13 @@ export function CardPicker({ item, sim, onDone }: { item: Item; sim: IntakeSim; 
       .slice(0, 8);
   }, [q, all, item.match.candidates]);
   const [active, setActive] = useState(0);
+  const results = useResultsInView(hits.length, active);
   const pick = (cardId: string) => {
     sim.actions.pick(item.id, cardId);
     onDone?.();
   };
   return (
-    <div className="space-y-2">
+    <div ref={results} data-clears-foot className="space-y-2">
       <label htmlFor={id} className="block text-xs font-semibold text-ink-2">
         Find the card in {SET_LABEL}
       </label>
@@ -753,14 +891,6 @@ export function NeedsYou({ item, sim, onPick }: { item: Item; sim: IntakeSim; on
     );
     return <div className="space-y-2">{parts}</div>;
   }
-  if (item.rescanOf) {
-    parts.push(
-      <Prompt key="rescan" text="This card is already in this run. Is it a second copy, or the same card scanned twice?">
-        <NeonButton size="1" variant="secondary" onClick={() => sim.actions.resolveRescan(item.id, true)}>Second copy</NeonButton>
-        <NeonButton size="1" variant="negative" outline onClick={() => sim.actions.resolveRescan(item.id, false)}>Same card, drop it</NeonButton>
-      </Prompt>,
-    );
-  }
   if (item.match.suggestion) {
     parts.push(
       <Prompt key="suggest" text={item.match.reason ?? "This may be a different variant."}>
@@ -825,10 +955,36 @@ export const FIX_TOOLS = [
   { key: "d", label: "Reject card", run: (s: IntakeSim, i: Item) => s.actions.drop(i.id) },
 ] as const;
 
-export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: IntakeSim; showKeys?: boolean }) {
+export function FixTools({
+  item,
+  sim,
+  showKeys = false,
+  part,
+  scan,
+  onRun,
+}: {
+  item: Item;
+  sim: IntakeSim;
+  showKeys?: boolean;
+  /** NEO-1073: on a tile of several scans, one scan's tools, or the tool that takes the whole card. */
+  part?: "scan" | "card";
+  /** Which scan these act on ("scan 2 of 3"); part of each button's name. */
+  scan?: string;
+  /** Called before a tool runs. */
+  onRun?: (key: string) => void;
+}) {
+  const tools = part ? FIX_TOOLS.filter((t) => (t.key === "d") === (part === "card")) : FIX_TOOLS;
+  const run = (t: (typeof FIX_TOOLS)[number]) => {
+    onRun?.(t.key);
+    t.run(sim, item);
+  };
   return (
-    <div role="group" aria-label="Fix this scan" className="flex flex-wrap gap-1.5">
-      {FIX_TOOLS.map((t) =>
+    <div
+      role="group"
+      aria-label={scan ? `Fix ${scan}` : part === "card" ? "Fix this card" : "Fix this scan"}
+      className="flex flex-wrap gap-1.5"
+    >
+      {tools.map((t) =>
         t.key === "d" ? (
           // Taking the whole card out is the destructive one: pink, like every
           // other remove (Jason, 2026-10-28: "a reject card button").
@@ -837,7 +993,7 @@ export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: Int
             size="1"
             variant="negative"
             outline
-            onClick={() => t.run(sim, item)}
+            onClick={() => run(t)}
             aria-keyshortcuts={showKeys ? t.key : undefined}
             className="min-h-11 sm:min-h-8"
           >
@@ -848,7 +1004,8 @@ export function FixTools({ item, sim, showKeys = false }: { item: Item; sim: Int
           <button
             key={t.key}
             type="button"
-            onClick={() => t.run(sim, item)}
+            onClick={() => run(t)}
+            aria-label={scan ? `${t.label}, ${scan}` : undefined}
             aria-keyshortcuts={showKeys ? (t.key === t.key.toUpperCase() ? `Shift+${t.key}` : t.key) : undefined}
             className={`min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`}
           >

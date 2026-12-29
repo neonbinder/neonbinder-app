@@ -5273,7 +5273,7 @@ export default defineSchema({
     variantPinned: v.optional(v.boolean()),
     scope: v.optional(intakeScopeValidator),
     // NEO-939: the run's pick has been moved off a wide `scope`, so on one
-    // checklist a saved pair still owns its card (`intakeSavedPairOwns`).
+    // checklist its rows may still carry a wide check's notes.
     wasWide: v.optional(v.boolean()),
     defaults: v.optional(intakeDefaultsValidator),
     // Debounce latch for `syncIntakeMatches`, the same shape as
@@ -5315,14 +5315,18 @@ export default defineSchema({
     candidates: v.array(v.id("cardChecklist")),
     variations: v.array(v.id("cardChecklist")),
     byUser: v.optional(v.boolean()),
-    // Another pair of this run matched to the same card, scanned earlier: a
-    // second copy or a re-scan (a jammed feeder). The screen asks which; this
-    // only flags it.
+    // NEO-1073: no longer read or written (open scans of one card are grouped
+    // when listed, `intakeTiles`). Optional so rows from before still validate.
     repeatOfPairId: v.optional(v.id("placeholderPairs")),
-    // NEO-382 — the collector's answers on the intake screen. A repeat they
-    // called a second copy (a re-scan is set aside instead), a pair set aside
-    // ("Reject card"), and the save: the line the copies went on, how many
-    // were added, and when. A saved or set-aside row is never re-matched.
+    // NEO-382 — the collector's answers on the intake screen: "Different
+    // Cards" (NEO-1073: on every scan of the tile it was pressed on, so each
+    // saves on its own line; on a numbered card or a raw 1 of 1 it answers
+    // "Second copy"; cleared when the row's card changes or it is brought
+    // back), a pair set aside ("Reject card"), and the save: the line
+    // the copies went on, how many were added, and when. A saved or set-aside
+    // row is never re-matched. NEO-1073: of the scans saved together only the
+    // lead has `savedCopyId`; the others have `savedAt` and `savedQuantity` 0,
+    // as do all the scans of a save that raised an earlier row's line.
     repeatIsSecondCopy: v.optional(v.boolean()),
     setAside: v.optional(v.boolean()),
     savedCopyId: v.optional(v.id("collectionCopies")),
@@ -5386,8 +5390,8 @@ export default defineSchema({
     scope: v.optional(intakeScopeValidator),
   })
     .index("by_run", ["runId"])
-    // NEO-939 — the rows of one card, for its repeat flags, and the rows of
-    // one group question.
+    // NEO-1073 — the rows of one card, for its tile and the line a save
+    // raises; and (NEO-939) the rows of one group question.
     .index("by_run_and_card", ["runId", "cardId"])
     .index("by_run_and_group", ["runId", "groupKey"])
     .index("by_pair", ["pairId"])

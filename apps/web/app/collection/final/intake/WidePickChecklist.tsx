@@ -53,6 +53,8 @@ export interface SavedRow {
   pairId: Id<"placeholderPairs">;
   cardId: Id<"cardChecklist">;
   checklistId: Id<"selectorOptions">;
+  /** When its line was saved, or last raised (NEO-1073). */
+  savedAt: number;
 }
 
 /** One row of a list: a card and the collector's lines of it. */
@@ -195,7 +197,8 @@ function useNewSavedRows(savedRows: readonly SavedRow[], onSaved: (rows: SavedRo
   const handled = useRef<Set<string> | null>(null);
   const tell = useEffectEvent(onSaved);
   useEffect(() => {
-    const key = (row: SavedRow) => `${row.pairId}:${row.cardId}`;
+    // NEO-1073: a raise moves `savedAt`, and the card is read again.
+    const key = (row: SavedRow) => `${row.pairId}:${row.cardId}:${row.savedAt}`;
     if (handled.current === null) {
       handled.current = new Set(savedRows.map(key));
       return;

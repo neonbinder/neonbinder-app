@@ -50,3 +50,9 @@ agents: `git worktree add --detach <scratchpad>/baseline HEAD`, symlink
 `git worktree remove --force`. When diffing, strip line/column numbers and look
 for new *files and error codes* — adding a table to `schema.ts` renumbers
 `... 18 more ...` inside unrelated pre-existing messages.
+
+**The empty grep can lie (2026-12-28):** the root run can die with a heap
+out-of-memory (exit 134) before reporting anything, and `| grep <files>` or
+`| grep -c "error TS"` then reads as clean. Check the exit code is 1 or 2, not
+134. A fast alternative: a scratch tsconfig that `extends` the app's and
+`include`s only `src/vite-env.d.ts` plus your files.

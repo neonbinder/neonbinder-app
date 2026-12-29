@@ -9,12 +9,14 @@ import { describe, expect, test } from "vitest";
 import {
   INTAKE_MATCHED_MIN,
   INTAKE_NONE_BELOW,
+  intakeAsksRepeat,
   intakeBandFor,
   intakeBulkGroup,
+  intakeLeastSure,
   intakeNamesFor,
-  intakeRepeatChanges,
   intakeSavedPairOwns,
   intakeShownCheckState,
+  intakeTiles,
   matchIntakePair,
   normalizeIntakeCardNumber,
   type IntakeCandidate,
@@ -174,10 +176,8 @@ describe("intakeBulkGroup (NEO-939)", () => {
     expect(intakeBulkGroup({ ...open, band: "check", versionBand: "checkThis" })).toBeNull();
   });
 
-  test("no card, an unanswered repeat, set aside or saved is in neither", () => {
+  test("no card, set aside or saved is in neither", () => {
     expect(intakeBulkGroup({ band: "matched" })).toBeNull();
-    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p" })).toBeNull();
-    expect(intakeBulkGroup({ ...open, repeatOfPairId: "p", repeatIsSecondCopy: true })).toBe("matched");
     expect(intakeBulkGroup({ ...open, setAside: true })).toBeNull();
     expect(intakeBulkGroup({ ...open, savedAt: 1 })).toBeNull();
   });
@@ -197,28 +197,65 @@ describe("intakeBulkGroup (NEO-939)", () => {
   });
 });
 
-describe("repeats on a run that is or was wide (NEO-939)", () => {
-  const row = (pairId: string, frontIndex: number, savedAt?: number) => ({
-    pairId,
-    frontIndex,
+describe("intakeTiles (NEO-1073)", () => {
+  type Row = Parameters<typeof intakeTiles>[0][number] & { id: string };
+  const row = (id: string, at: number, over: Partial<Row> = {}): Row => ({
+    id,
+    _creationTime: at,
     cardId: "c1",
-    ...(savedAt ? { savedAt } : {}),
-    repeatOfPairId: undefined as string | undefined,
+    ...over,
   });
-  const flags = (changes: ReturnType<typeof intakeRepeatChanges>) =>
-    Object.fromEntries(changes.map((c) => [c.row.pairId, c.repeatOfPairId]));
-  const rows = [row("early", 4), row("late", 10, 1)];
+  const tiles = (rows: Row[], { wide = false, ownLine = [] as string[] } = {}) =>
+    intakeTiles(rows, { wide, ownLine: (cardId) => ownLine.includes(cardId) }).map((t) => t.map((r) => r.id));
+  const mark = { repeatIsSecondCopy: true };
 
-  test("a wide run and a narrowed one let a saved pair own its card; a never-wide one does not", () => {
-    expect(intakeSavedPairOwns({ scope: { kind: "any" } })).toBe(true);
-    expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
-    expect(intakeSavedPairOwns({ variantId: "v" })).toBe(false);
-    expect(intakeSavedPairOwns({})).toBe(false);
+  test("open rows of one card are one tile, in the order made; another card has its own", () => {
+    expect(tiles([row("b", 2), row("x", 3, { cardId: "c2" }), row("a", 1)])).toEqual([["a", "b"], ["x"]]);
   });
 
-  test("saved first asks about the earlier scan; otherwise scan order stands", () => {
-    expect(flags(intakeRepeatChanges(rows, true))).toEqual({ early: "late" });
-    expect(flags(intakeRepeatChanges(rows))).toEqual({ late: "early" });
+  test("no card, set aside, saved and (wide) still being checked are in no tile", () => {
+    const rows = [
+      row("a", 1, { cardId: undefined }),
+      row("b", 2, { setAside: true }),
+      row("c", 3, { savedAt: 1 }),
+      row("d", 4, { checkState: "pending", versionBand: "matched" }),
+      row("e", 5, { versionBand: "matched" }),
+      // Picked by hand: never checked, so not waiting.
+      row("f", 6, { byUser: true }),
+    ];
+    expect(tiles(rows, { wide: true })).toEqual([["e", "f"]]);
+    // On one checklist a row still being read for its serial is counted.
+    expect(tiles([row("a", 1, { checkState: "pending" }), row("b", 2, { checkAttempt: 0 })])).toEqual([["a", "b"]]);
+  });
+
+  test("a serial number or a card that keeps its own line is a tile each", () => {
+    expect(tiles([row("a", 1), row("b", 2, { serialNumber: "3/50" }), row("c", 3, { serialNumber: "" })])).toEqual([
+      ["b"],
+      ["a", "c"],
+    ]);
+    expect(tiles([row("a", 1), row("b", 2)], { ownLine: ["c1"] })).toEqual([["a"], ["b"]]);
+  });
+
+  test("\"Different Cards\" rows are a tile each; an unmarked scan joins the first of them", () => {
+    expect(tiles([row("a", 1, mark), row("b", 2, mark)])).toEqual([["a"], ["b"]]);
+    expect(tiles([row("a", 1, mark), row("b", 2, mark), row("c", 3)])).toEqual([["a", "c"], ["b"]]);
+    // An answered "second copy" from before: one tile, with its unmarked scan.
+    expect(tiles([row("a", 1), row("b", 2, mark)])).toEqual([["a", "b"]]);
+    // Brought back from set aside, the earlier one counts with the one still marked.
+    expect(tiles([row("a", 1), row("b", 2, mark), row("c", 3, mark)])).toEqual([["a", "b"], ["c"]]);
+  });
+});
+
+describe("intakeLeastSure (NEO-1073)", () => {
+  test("the least sure band wins, the earliest of equals", () => {
+    type Scan = { id: string; band: "matched" | "check"; versionBand?: "likelyBase" | "checkThis" };
+    const matched: Scan = { id: "m", band: "matched" };
+    const likely: Scan = { id: "l", band: "check", versionBand: "likelyBase" };
+    const check: Scan = { id: "c", band: "check" };
+    const checkThis: Scan = { id: "t", band: "check", versionBand: "checkThis" };
+    expect(intakeLeastSure([matched, likely]).id).toBe("l");
+    expect(intakeLeastSure([likely, checkThis, check]).id).toBe("t");
+    expect(intakeLeastSure([matched, { ...matched, id: "n" }]).id).toBe("m");
   });
 });
 
@@ -234,5 +271,53 @@ describe("intakeShownCheckState on one checklist (NEO-939)", () => {
     expect(intakeShownCheckState({ checkAttempt: 2, checkState: "done" }, false)).toBe("done");
     expect(intakeShownCheckState({ checkAttempt: 2, savedAt: 1 }, false)).toBeUndefined();
     expect(intakeShownCheckState({ checkAttempt: 2, setAside: true }, false)).toBeUndefined();
+  });
+});
+
+describe("intakeAsksRepeat (NEO-1073)", () => {
+  const scan = (frontIndex: number, extra: Record<string, unknown> = {}) => ({
+    pairId: `p${frontIndex}`,
+    frontIndex,
+    ...extra,
+  });
+  const serial = { serialNumber: "3/50" };
+  const asks = (row: ReturnType<typeof scan>, others: ReturnType<typeof scan>[], savedOwns = false, oneOfOne = false) =>
+    intakeAsksRepeat(row, [row, ...others], { oneOfOne, savedOwns });
+
+  test("only a later scan of the same serial, or of a raw 1 of 1", () => {
+    expect(asks(scan(2, serial), [scan(0, serial)])).toBe(true);
+    expect(asks(scan(0, serial), [scan(2, serial)])).toBe(false);
+    expect(asks(scan(2, serial), [scan(0, { serialNumber: "4/50" })])).toBe(false);
+    expect(asks(scan(2), [scan(0)])).toBe(false);
+    expect(asks(scan(2), [scan(0)], false, true)).toBe(true);
+    expect(asks(scan(2), [scan(0, { setAside: true })], false, true)).toBe(false);
+    expect(asks(scan(2, { repeatIsSecondCopy: true }), [scan(0)], false, true)).toBe(false);
+  });
+
+  test("a saved later scan is asked about on any run, raw 1 of 1 included", () => {
+    expect(asks(scan(0, serial), [scan(2, { ...serial, savedAt: 1 })])).toBe(true);
+    expect(asks(scan(0), [scan(2, { savedAt: 1 })], false, true)).toBe(true);
+  });
+
+  test("a saved later scan already answered \"Second copy\" asks again only where saved scans own", () => {
+    const answered = scan(2, { ...serial, savedAt: 1, repeatIsSecondCopy: true });
+    expect(asks(scan(0, serial), [answered])).toBe(false);
+    expect(asks(scan(0, serial), [answered], true)).toBe(true);
+  });
+
+  test("leading zeros don't make another serial; text that doesn't parse is compared trimmed", () => {
+    expect(asks(scan(2, { serialNumber: "3/50" }), [scan(0, { serialNumber: "03/50" })])).toBe(true);
+    expect(asks(scan(2, { serialNumber: " 003/050 " }), [scan(0, serial)])).toBe(true);
+    expect(asks(scan(2, { serialNumber: "3/51" }), [scan(0, serial)])).toBe(false);
+    expect(asks(scan(2, { serialNumber: " A3 " }), [scan(0, { serialNumber: "A3" })])).toBe(true);
+    expect(asks(scan(2, { serialNumber: "A03" }), [scan(0, { serialNumber: "A3" })])).toBe(false);
+  });
+
+  test("on a wide or narrowed run a saved scan comes first, whatever the order", () => {
+    const later = scan(2, { ...serial, savedAt: 1 });
+    expect(asks(scan(0, serial), [later], true)).toBe(true);
+    expect(intakeSavedPairOwns({ scope: {} })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v", wasWide: true })).toBe(true);
+    expect(intakeSavedPairOwns({ variantId: "v" })).toBe(false);
   });
 });

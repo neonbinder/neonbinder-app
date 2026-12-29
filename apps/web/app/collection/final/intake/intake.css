@@ -86,3 +86,13 @@
     animation: none;
   }
 }
+
+/*
+ * NEO-1073 — a card drawer's pinned row (`usePinnedFoot`): what is scrolled to
+ * above it stops short of it. The row's own fields get no margin, or using one
+ * would scroll the drawer.
+ */
+[data-pinned-scroller]
+  :is(button, input, select, textarea, a[href], summary, [tabindex], [data-clears-foot]):not([data-pinned-foot] *) {
+  scroll-margin-bottom: var(--pinned-foot-room, 0px);
+}

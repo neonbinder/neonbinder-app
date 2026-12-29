@@ -3,10 +3,13 @@
 // the run's home; any others go to the run's home (here its box), in one save.
 //
 // The collector has two smart binders whose rule is this attempt's set (A, then
-// B) and runs six photos into a box: McFadden #160, Bowe #315 and a re-scan of
-// the same Bowe card. Every tile offers both binders. The re-scan is held until
-// they say whether it is a second copy: its Fits buttons are aria-disabled with
-// Save's reason, and pressing one says why in the page notice and saves nothing.
+// B) and runs eight photos into a box: McFadden #160, Bowe #315, a Bell card the
+// set does not hold, and a re-scan of the same Bowe card. Bell has no card
+// picked: his Save is aria-disabled with its reason, pressing it says why in the
+// page notice and saves nothing, and there is no card to file, so he offers no
+// binder; he is set aside. Bowe's two scans are one tile of two (NEO-1073) that
+// offers both binders; "Different Cards" splits it, and every tile, both Bowes
+// included, still offers both.
 // Bowe's Fits A files him into A (his tile, in Saved, says "Saved +1 to A"); the
 // re-scan, asked again, no longer offers A (a binder takes one copy unless its
 // "more than one copy" setting is on, off by default, Jason 2026-12-21) and
@@ -16,21 +19,23 @@
 // $1.50 and a Count of 3 typed, Fits B files one of him into B and the other two
 // into the box on that price of his own (NEO-975; NEO-974: "Saved +1 to B, +2 to
 // <box>", still there after a reload) and closes the drawer. The re-scan has no price
-// of its own, so the set gets its 25¢ common price from the note; answered as a second
-// copy, it saves into the box as usual: no "to <binder>" on its Saved line. The shelf
+// of its own, so the set gets its 25¢ common price from the note; a card of its own
+// since the split, it saves into the box as usual: no "to <binder>" on its Saved line. The shelf
 // then has one card in each binder, Bowe in A, and each card's drawer agrees:
 // McFadden 1 in B with no price and 2 in the box at $1.50, the scan's front and back
 // on both lines; Bowe 1 in A and 1 in the box.
 //
 // Not here (unit tests: intakeRuns, RealAddCardsTab): a split refused whole because
-// the box's copies have neither a price of their own nor a common price (NEO-975).
+// the box's copies have neither a price of their own nor a common price (NEO-975); and
+// a Fits button that is itself held. Since NEO-1073 only a card picked and still
+// loading holds one, a moment no collector's step can hold open.
 //
 // The plan's second half (a binder run into a plain binder, scanning the card
 // already in A) is folded into this run as the test-coverage audit allowed: the
 // re-scan is the same card asked again after the save, so one pipeline run
 // proves the re-ask.
 //
-// The pairs are real: three 2014 Score scan pairs (`playwright/fixtures/intake/`)
+// The pairs are real: four 2014 Score scan pairs (`playwright/fixtures/intake/`)
 // go through the real pipeline and are matched in a set this spec builds, as in
 // add-cards-box-run-per-card-price.
 //
@@ -61,6 +66,7 @@ import {
   deleteOpenBox,
   drillToCollectorChecklist,
   ensureCommonPrice,
+  expectPhotosSent,
   intakeDropzone,
   inventoryTabs,
   openBoxSettings,
@@ -76,11 +82,15 @@ const scans = (...names: string[]) => names.map((n) => path.join(FIXTURES, n));
 const PIPELINE = 480_000;
 const MCFADDEN = "#160 Darren McFadden";
 const BOWE = "#315 Dwayne Bowe";
-const HELD = "Say whether this is a second copy first.";
-const RESCAN_PROMPT = "This card is already in this run";
+/** Why a card with no pick can't be saved. */
+const HELD = "Pick which card this is first.";
 
 /** How many copies a line holds, said only when it is more than one ("Raw, Excellent ×2"). */
 const MANY = /×\d+$/;
+
+/** Bowe's two scans once "Different Cards" split them: the tile and every control on it say which card (NEO-1073). */
+const BOWE_1 = `${BOWE}, card 1 of 2`;
+const BOWE_2 = `${BOWE}, card 2 of 2`;
 
 /** A "Fits: <binder>" button: its name leads with the words on it (WCAG 2.5.3), then the card it files. */
 const fitsButton = (scope: Locator, binder: string, card: string) =>
@@ -214,21 +224,24 @@ test(
       // The run bar's note is up for as long as it is missing.
       const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
 
-      // --- Six photos: McFadden, Bowe, and the same Bowe card again -------------------------
+      // --- Eight photos: McFadden, Bowe, Bell (not in the set), and the same Bowe card again ---
       await intakeDropzone(page).setInputFiles(
         scans(
           "01-mcfadden-front.jpg",
           "02-mcfadden-back.jpg",
           "03-bowe-front.jpg",
           "04-bowe-back.jpg",
+          "05-bell-front.jpg",
+          "06-bell-back.jpg",
           "07-bowe-again-front.jpg",
           "08-bowe-again-back.jpg",
         ),
       );
       // Sending and reading are the pipeline's legs: its exception.
-      await expect(said("Sent 6 photos.")).toBeVisible({ timeout: PIPELINE });
+      await expectPhotosSent(page, 8, { timeout: PIPELINE });
       await expect(page).toHaveURL(/[?&]run=/);
       const runStatus = page.getByRole("status").filter({ hasText: /^(Working on your photos\.|Everything is read\..*|Done reading\..*|\d+ saved\..*)$/ });
+      // NEO-1073: four pairs, three tiles: the Bowe card scanned twice waits once.
       await expect(runStatus).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
 
       const waiting = page.getByRole("region", { name: /^Needs you, \d+$/ });
@@ -236,19 +249,62 @@ test(
       const tile = (label: string) => waiting.getByRole("article", { name: label, exact: true });
       const mcfadden = tile(MCFADDEN);
       const bowe = tile(BOWE);
-      const rescan = bowe.filter({ hasText: RESCAN_PROMPT });
-      const firstBowe = bowe.filter({ hasNotText: RESCAN_PROMPT });
+      // Bowe's scans once "Different Cards" split them.
+      const firstBowe = tile(BOWE_1);
+      const rescan = tile(BOWE_2);
+      // Bell's photos are the third pair, 5 and 6; the set has no card of his, by number or by name.
+      const unmatched = waiting.getByRole("article", { name: /^Unmatched photo 5\b/ });
+      const differentCards = waiting.getByRole("button", { name: "Different Cards", exact: true });
       const COUNT = /^(Count|Had \d+ →)$/;
       const firstCount = waiting.getByRole("textbox", { name: COUNT }).first();
       await expect(mcfadden.getByText(/^Matched \d+%$/)).toBeVisible();
-      await expect(firstBowe.getByText(/^Matched \d+%$/)).toBeVisible();
-      await expect(rescan).toHaveCount(1);
+      await expect(bowe.getByText(/^Matched \d+%$/)).toBeVisible();
+      await expect(waiting).toHaveAccessibleName("Needs you, 3");
+
+      // --- A card with no pick can't be saved, and has nothing to file ----------------------
+      await expect(unmatched.getByText("No card picked", { exact: true })).toBeVisible();
+      const heldSave = unmatched.getByRole("button", { name: /^Save Unmatched photo 5\b/ });
+      await expect(heldSave).toHaveAttribute("aria-disabled", "true");
+      await expect(heldSave).toHaveAccessibleDescription(HELD);
+      // The binders have answered for the cards beside it, so none here means none.
+      for (const [t, card] of [
+        [mcfadden, MCFADDEN],
+        [bowe, BOWE],
+      ] as const) {
+        for (const binder of [binderA, binderB]) await expect(fitsButton(t, binder, card)).toBeVisible();
+      }
+      await expect(unmatched.getByRole("button", { name: /^Fits: / })).toHaveCount(0);
+      await expectAccessible(page, { within: waiting, label: "Add cards, tiles with Fits buttons beside a card with no pick" });
+      // Held says why and saves nothing (aria-disabled: by keyboard, GUIDE gotcha).
+      await heldSave.focus();
+      await page.keyboard.press("Enter");
+      await expect(said(HELD)).toBeVisible();
+      await expect(waiting).toHaveAccessibleName("Needs you, 3");
+      await expect(saved).toHaveAccessibleName("Saved, 0");
+      // It is not this set's card: d sets it aside.
+      await heldSave.focus();
+      await page.keyboard.press("d");
+      await expect(waiting).toHaveAccessibleName("Needs you, 2");
+      await expect(saved.getByRole("button", { name: /^Bring back Unmatched photo 5\b/ })).toBeVisible();
+
+      // --- NEO-1073: Bowe's two scans are one tile of two; "Different Cards" splits them -------
+      await expect(bowe).toHaveCount(1);
+      await expect(bowe.getByRole("textbox", { name: COUNT })).toHaveValue("2");
+      await expect(differentCards).toHaveCount(1);
+      await bowe.getByRole("button", { name: "Different Cards", exact: true }).click();
+      await expect(waiting).toHaveAccessibleName("Needs you, 3");
+      // Neither is the plain "#315 Dwayne Bowe" any more: each says which card it is.
+      await expect(rescan).toBeVisible();
+      await expect(bowe).toHaveCount(0);
+      await expect(firstBowe.getByRole("textbox", { name: COUNT })).toBeFocused();
+      await expect(rescan.getByRole("textbox", { name: COUNT })).toHaveValue("1");
+      await expect(differentCards).toHaveCount(0);
 
       // --- Every tile offers both binders, words on the button, by name --------------------
       for (const [t, card] of [
         [mcfadden, MCFADDEN],
-        [firstBowe, BOWE],
-        [rescan, BOWE],
+        [firstBowe, BOWE_1],
+        [rescan, BOWE_2],
       ] as const) {
         for (const binder of [binderA, binderB]) {
           const fits = fitsButton(t, binder, card);
@@ -262,26 +318,22 @@ test(
         await fits.scrollIntoViewIfNeeded();
         await expect(fits).toBeInViewport({ ratio: 1 });
       }
-      // The card you can save offers them ready; the re-scan holds them with Save's reason.
-      await expect(fitsButton(firstBowe, binderA, BOWE)).not.toHaveAttribute("aria-disabled", "true");
-      for (const binder of [binderA, binderB]) {
-        const held = fitsButton(rescan, binder, BOWE);
-        await expect(held).toHaveAttribute("aria-disabled", "true");
-        await expect(held).toHaveAccessibleDescription(HELD);
+      // Every card here can be saved, so each offers them ready, both split scans included.
+      for (const [t, card] of [
+        [mcfadden, MCFADDEN],
+        [firstBowe, BOWE_1],
+        [rescan, BOWE_2],
+      ] as const) {
+        for (const binder of [binderA, binderB]) {
+          await expect(fitsButton(t, binder, card)).not.toHaveAttribute("aria-disabled", "true");
+        }
       }
-      await expectAccessible(page, { within: waiting, label: "Add cards, tiles with Fits buttons (one held)" });
-
-      // A held Fits says why and saves nothing (aria-disabled: by keyboard, GUIDE gotcha).
-      await fitsButton(rescan, binderA, BOWE).focus();
-      await page.keyboard.press("Enter");
-      await expect(said(HELD)).toBeVisible();
-      await expect(waiting).toHaveAccessibleName("Needs you, 3");
-      await expect(saved).toHaveAccessibleName("Saved, 0");
+      await expectAccessible(page, { within: waiting, label: "Add cards, a split card's tiles with Fits buttons" });
 
       // --- Bowe's Fits A files him into A ------------------------------------------------------
       // One copy (its Count as it came), so nothing goes to the box and the line names A alone.
       await expect(firstBowe.getByRole("textbox", { name: COUNT })).toHaveValue("1");
-      await fitsButton(firstBowe, binderA, BOWE).click();
+      await fitsButton(firstBowe, binderA, BOWE_1).click();
       savedLines("315", 1);
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
@@ -295,10 +347,12 @@ test(
       await expect(mcfadden.getByRole("textbox", { name: COUNT })).toBeFocused();
       await expectAccessible(page, { within: saved, label: "Add cards, a card saved to a smart binder" });
 
-      // Asked again after the save: A holds Bowe now (one copy by default), B still fits.
-      await expect(fitsButton(rescan, binderB, BOWE)).toBeVisible();
-      await expect(fitsButton(rescan, binderA, BOWE)).toHaveCount(0);
-      await expect(rescan.getByRole("button", { name: /^Fits: / })).toHaveCount(1);
+      // Asked again after the save: A holds Bowe now (one copy by default), B still fits. The
+      // re-scan is the only Bowe tile left, so it is plainly him again.
+      await expect(rescan).toHaveCount(0);
+      await expect(fitsButton(bowe, binderB, BOWE)).toBeVisible();
+      await expect(fitsButton(bowe, binderA, BOWE)).toHaveCount(0);
+      await expect(bowe.getByRole("button", { name: /^Fits: / })).toHaveCount(1);
       // A card nothing was saved for keeps its answer.
       await expect(fitsButton(mcfadden, binderA, MCFADDEN)).toBeVisible();
       await expect(fitsButton(mcfadden, binderB, MCFADDEN)).toBeVisible();
@@ -310,8 +364,8 @@ test(
       await expect(page.getByRole("heading", { level: 1, name: "Add Cards", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(fitsButton(mcfadden, binderA, MCFADDEN)).toBeVisible();
-      await expect(fitsButton(rescan, binderB, BOWE)).toBeVisible();
-      await expect(fitsButton(rescan, binderA, BOWE)).toHaveCount(0);
+      await expect(fitsButton(bowe, binderB, BOWE)).toBeVisible();
+      await expect(fitsButton(bowe, binderA, BOWE)).toHaveCount(0);
 
       // --- McFadden's drawer there: three copies, and Fits B files one, boxes two and closes it ---
       // NEO-975: still no common price, so the two for the box have only the price typed below to stand on.
@@ -353,16 +407,16 @@ test(
       await expect(splitLine).toBeVisible();
       await expect(inA.getByText(`Saved +1 to ${binderA}`, { exact: true })).toBeVisible();
 
-      // --- The re-scan, a second copy, saves into the box as usual ------------------------------
+      // --- The re-scan, split off as its own card, saves into the box as usual -------------------
       // It has no price of its own, so the set gets its common price first: 25¢ from the note, still up.
       await ensureCommonPrice(page, priceNote, title);
-      await rescan.getByRole("button", { name: "Second copy" }).click();
-      // Answered, it reads like any Bowe tile, and it is the only one left.
-      const lastBowe = bowe;
-      await expect(lastBowe).toHaveCount(1);
-      await expect(fitsButton(lastBowe, binderB, BOWE)).not.toHaveAttribute("aria-disabled", "true");
-      await expect(fitsButton(lastBowe, binderA, BOWE)).toHaveCount(0);
-      await lastBowe.getByRole("button", { name: `Save ${BOWE}`, exact: true }).click();
+      // The only Bowe tile left, for the one copy it scanned: the copy in A is no line of the box's.
+      await expect(bowe).toHaveCount(1);
+      await expect(bowe.getByRole("textbox", { name: "Count", exact: true })).toHaveValue("1");
+      await expect(differentCards).toHaveCount(0);
+      await expect(fitsButton(bowe, binderB, BOWE)).not.toHaveAttribute("aria-disabled", "true");
+      await expect(fitsButton(bowe, binderA, BOWE)).toHaveCount(0);
+      await bowe.getByRole("button", { name: `Save ${BOWE}`, exact: true }).click();
       savedLines("315", 1);
       await expect(saved).toHaveAccessibleName("Saved, 3");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
