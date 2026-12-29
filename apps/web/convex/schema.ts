@@ -6853,8 +6853,10 @@ export default defineSchema({
      * read calls it until a minute after `failedAt` (`priceGuide`). `again`:
      * the second failure in a row, so the wait is just over five minutes and
      * only something queued since asks again.
-     * `readDue`: a read is already scheduled for the end of that minute. A
-     * drain and a Sync never read it.
+     * `readDue`: a read is already scheduled for the end of that minute.
+     * It also holds the time a read was put off to because the shared call gate
+     * was not clear: no read of this seller's failed, and `failedAt` is a minute
+     * before that time. A drain and a Sync never read it.
      */
     priceHold: v.optional(v.object({ failedAt: v.number(), again: v.boolean(), readDue: v.boolean() })),
     /**
