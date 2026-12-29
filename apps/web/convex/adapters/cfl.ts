@@ -14,10 +14,12 @@
  *  - `{ ok: true, data } | { ok: false, error, status? }`, never a throw.
  *
  * A club is read whole or not at all. An error status or body, an answer for
- * another team, no players, or ONE row without a usable id or name fails that
- * club, and the other clubs are still read. The one row left out on its own is
- * a name over NB's player name limit (`rosterNameIsUsable`, as the other
- * nightlies drop it): its id is reported in `overLongIds`.
+ * another team, no players, more than `MAX_PLAYERS_PER_CLUB`, or ONE row
+ * without a usable id or name fails that club. Two kinds of row are left out on
+ * their own: a repeat of an id already read (the first row stands, as
+ * `lib/npb/parse.ts` does it), and a name over NB's player name limit
+ * (`rosterNameIsUsable`, as the other nightlies drop it), whose id is reported
+ * in `overLongIds`.
  *
  * Facts only: the id (as text), the name and the birth date. Headshots,
  * height, weight, draft fields and the rest are never returned. Names pass
@@ -27,7 +29,6 @@
  */
 
 import { isBirthDate } from "../lib/birthDate";
-import { CFL_CLUBS, type CflClub } from "../lib/cflSync/clubs";
 import { cflPlayerName } from "../lib/cflSync/names";
 import { isCflPlayerId, isCflTeamId } from "../lib/sourceSlots";
 import { rosterNameIsUsable } from "../mlbSyncWrites";
@@ -60,11 +61,6 @@ export type CflRoster = {
   overLongIds: string[];
 };
 
-export type CflClubRoster = CflRoster & { club: CflClub };
-export type CflClubFailure = { club: CflClub; error: string; status?: number };
-/** Every club asked for is in exactly one of the two lists. */
-export type CflRosters = { rosters: CflClubRoster[]; failed: CflClubFailure[] };
-
 export type CflOptions = {
   /** Injected in tests. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
@@ -89,7 +85,13 @@ export type CflClient = {
 export const MIN_INTERVAL_MS = 2_000;
 export const DEFAULT_TIMEOUT_MS = 20_000;
 /** A club's answer was under 0.1 MB when the feed was sampled. */
-export const MAX_BYTES = 2 * 1024 * 1024;
+export const MAX_BYTES = 512 * 1024;
+/**
+ * The most rows one club's answer may hold (82 to 104 when sampled). Over it,
+ * the feed has likely stopped honouring `active_only`, and former players would
+ * be given stints the night's safety stop does not count.
+ */
+export const MAX_PLAYERS_PER_CLUB = 250;
 /** Waits before the first and second retry of a 429 / 5xx. */
 export const RETRY_WAITS_MS = [5_000, 20_000] as const;
 /** The longest a `Retry-After` is honoured. Longer means stop, not wait. */
@@ -133,14 +135,18 @@ function rosterOf(body: unknown, teamId: string): CflResult<CflRoster> {
   if (!isRecord(body.team) || idText(body.team.team_id) !== teamId) return fail("the answer was not for this team");
   if (!Array.isArray(body.players)) return fail("players is not a list");
   if (body.players.length === 0) return fail("players is empty");
+  if (body.players.length > MAX_PLAYERS_PER_CLUB) return fail("players is over the size limit");
 
   const players: CflPlayer[] = [];
   const overLongIds: string[] = [];
+  const seen = new Set<string>();
   for (const [index, row] of (body.players as unknown[]).entries()) {
     const at = `row ${index + 1} of ${body.players.length}`;
     if (!isRecord(row)) return fail(`${at} is not an object`);
     const cflPlayerId = idText(row.ID);
     if (!isCflPlayerId(cflPlayerId)) return fail(`${at} has no valid player id`);
+    if (seen.has(cflPlayerId)) continue;
+    seen.add(cflPlayerId);
     const fullName = cflPlayerName(row.firstname, row.lastname);
     if (fullName === null) return fail(`${at} has no valid name`);
     if (!rosterNameIsUsable(fullName)) {
@@ -248,18 +254,4 @@ export function createCflClient(opts: CflOptions = {}): CflClient {
       });
     },
   };
-}
-
-/**
- * Every club's roster, one call each in order, through one client. A failed
- * club is listed with why and the rest are still read.
- */
-export async function readCflRosters(client: CflClient, clubs: ReadonlyArray<CflClub> = CFL_CLUBS): Promise<CflRosters> {
-  const out: CflRosters = { rosters: [], failed: [] };
-  for (const club of clubs) {
-    const got = await client.getRoster(club.teamId);
-    if (got.ok) out.rosters.push({ club, ...got.data });
-    else out.failed.push({ club, error: got.error, ...(got.status === undefined ? {} : { status: got.status }) });
-  }
-  return out;
 }

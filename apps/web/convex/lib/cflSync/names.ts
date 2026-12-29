@@ -21,6 +21,9 @@ const SUFFIXES: ReadonlyMap<string, string> = new Map([
   ["IV", "IV"],
 ]);
 
+/** Half of a surrogate pair on its own: with the `u` flag a whole pair is one character and does not match. */
+const LONE_SURROGATE = /\p{Cs}/u;
+
 const capitalise = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
 
 /** Whether one word of a surname is printed in capitals. A suffix is only one when it follows another word. */
@@ -48,10 +51,12 @@ export function titleCaseSurname(surname: string): string {
 
 /**
  * `First Last` from the feed's two parts, both cleansed. Null when either part
- * is missing or empty. The name's length is not judged here.
+ * is missing, empty or not well-formed text (a lone surrogate, which Convex
+ * would refuse to store). The name's length is not judged here.
  */
 export function cflPlayerName(first: unknown, last: unknown): string | null {
   if (typeof first !== "string" || typeof last !== "string") return null;
+  if (LONE_SURROGATE.test(first) || LONE_SURROGATE.test(last)) return null;
   const given = cleanseExternalName(first);
   const family = cleanseExternalName(last);
   if (given === "" || family === "") return null;

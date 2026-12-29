@@ -5,23 +5,20 @@
  */
 import { describe, expect, test } from "vitest";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
-import type { CflClub } from "../lib/cflSync/clubs";
+import { CFL_CLUBS } from "../lib/cflSync/clubs";
 import {
   CFL_URLS,
   MAX_BYTES,
+  MAX_PLAYERS_PER_CLUB,
   MIN_INTERVAL_MS,
   RETRY_WAITS_MS,
   createCflClient,
-  readCflRosters,
   type CflOptions,
 } from "./cfl";
 
 type Call = { url: string; init: RequestInit | undefined };
 
 const TEAM = "990001";
-const CLUB_A: CflClub = { teamId: "990001", name: "Fixture Foxes" };
-const CLUB_B: CflClub = { teamId: "990002", name: "Fixture Badgers" };
-const CLUB_C: CflClub = { teamId: "990003", name: "Fixture Otters" };
 
 const player = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   ID: 99000001,
@@ -143,12 +140,21 @@ describe("a name over NB's player name limit", () => {
     expect(r.ok && r.data.overLongIds).toEqual(["99000002"]);
   });
 
-  test("is carried on the club's roster, even when it was the only row", async () => {
+  test("does not fail the club even when it was the only row", async () => {
     const rows = [player({ lastname: surname(MAX_PLAYER_NAME_LENGTH + 1) })];
     const h = harness(() => json(roster(990001, rows)));
-    expect(await readCflRosters(h.client, [CLUB_A])).toEqual({
-      rosters: [{ club: CLUB_A, players: [], overLongIds: ["99000001"] }],
-      failed: [],
+    expect(await h.client.getRoster(TEAM)).toEqual({
+      ok: true,
+      data: { players: [], overLongIds: ["99000001"] },
+    });
+  });
+
+  test("its id is reported once however often the feed repeats it", async () => {
+    const long = player({ lastname: surname(MAX_PLAYER_NAME_LENGTH + 1) });
+    const h = harness(() => json(roster(990001, [long, long, player()])));
+    expect(await h.client.getRoster(TEAM)).toEqual({
+      ok: true,
+      data: { players: [], overLongIds: ["99000001"] },
     });
   });
 
@@ -156,6 +162,55 @@ describe("a name over NB's player name limit", () => {
     const rows = [player({ ID: 0, lastname: surname(MAX_PLAYER_NAME_LENGTH + 1) })];
     const h = harness(() => json(roster(990001, rows)));
     expect((await h.client.getRoster(TEAM)).ok).toBe(false);
+  });
+});
+
+/** `count` rows with distinct ids from 99000001. */
+const squad = (count: number): Record<string, unknown>[] =>
+  Array.from({ length: count }, (_, i) => player({ ID: 99000001 + i }));
+
+describe("a repeated player id", () => {
+  test.each([
+    ["near the start", 1],
+    ["past row 25", 40],
+  ])("%s keeps the first row and drops the repeat", async (_where, at) => {
+    const rows = squad(50);
+    rows.splice(at, 0, player({ lastname: "FERRENT", birthdate: "2000-01-01" }));
+    const h = harness(() => json(roster(990001, rows)));
+    const r = await h.client.getRoster(TEAM);
+    expect(r.ok && r.data.players).toHaveLength(50);
+    expect(r.ok && r.data.players.filter((p) => p.cflPlayerId === "99000001")).toEqual([
+      { cflPlayerId: "99000001", fullName: "Abe Quill", birthDate: "1999-02-03" },
+    ]);
+  });
+
+  test("is skipped before its name is read, so a nameless repeat does not fail the club", async () => {
+    const h = harness(() => json(roster(990001, [player(), player({ firstname: undefined, lastname: null })])));
+    const r = await h.client.getRoster(TEAM);
+    expect(r.ok && r.data.players).toHaveLength(1);
+  });
+
+  test("is the same id whether written as a number or as text", async () => {
+    const h = harness(() => json(roster(990001, [player(), player({ ID: "99000001" })])));
+    const r = await h.client.getRoster(TEAM);
+    expect(r.ok && r.data.players).toHaveLength(1);
+  });
+});
+
+describe("the player cap", () => {
+  test("a club at the cap is read", async () => {
+    expect(MAX_PLAYERS_PER_CLUB).toBe(250);
+    const h = harness(() => json(roster(990001, squad(MAX_PLAYERS_PER_CLUB))));
+    const r = await h.client.getRoster(TEAM);
+    expect(r.ok && r.data.players).toHaveLength(MAX_PLAYERS_PER_CLUB);
+  });
+
+  test("one row over it fails the club", async () => {
+    const h = harness(() => json(roster(990001, squad(MAX_PLAYERS_PER_CLUB + 1))));
+    expect(await h.client.getRoster(TEAM)).toEqual({
+      ok: false,
+      error: "cfl.ca response was not usable (roster 990001): players is over the size limit",
+    });
   });
 });
 
@@ -217,7 +272,7 @@ describe("a club fails whole", () => {
     ["an empty last name", { lastname: " " }],
     ["a last name that is not text", { lastname: 12 }],
   ])("one row with %s", async (_what, over) => {
-    expect(await failure(roster(990001, [good, player(over)]))).toContain("row 2 of 2 has no valid name");
+    expect(await failure(roster(990001, [good, player({ ID: 99000002, ...over })]))).toContain("row 2 of 2 has no valid name");
   });
 
   test("a row that is not an object", async () => {
@@ -277,32 +332,30 @@ describe("pacing and retries", () => {
   });
 });
 
-describe("readCflRosters", () => {
-  test("one club failing does not stop the others, and the result says which and why", async () => {
+describe("several clubs through one client", () => {
+  test("one club failing does not stop the others, and the calls stay paced", async () => {
     const h = harness((call) => (asked(call) === 990002 ? json({}, 404) : json(roster(asked(call)))));
-    const out = await readCflRosters(h.client, [CLUB_A, CLUB_B, CLUB_C]);
-    expect(out.rosters.map((r) => r.club)).toEqual([CLUB_A, CLUB_C]);
-    expect(out.rosters[0].players).toHaveLength(1);
-    expect(out.failed).toEqual([
-      { club: CLUB_B, error: "cfl.ca request failed (roster 990002): HTTP 404", status: 404 },
-    ]);
+    const results = [];
+    for (const id of ["990001", "990002", "990003"]) results.push(await h.client.getRoster(id));
+    expect(results.map((r) => r.ok)).toEqual([true, false, true]);
+    expect(results[1]).toEqual({ ok: false, error: "cfl.ca request failed (roster 990002): HTTP 404", status: 404 });
+    expect(h.starts[1] - h.starts[0]).toBeGreaterThanOrEqual(MIN_INTERVAL_MS);
+    expect(h.starts[2] - h.starts[1]).toBeGreaterThanOrEqual(MIN_INTERVAL_MS);
   });
 
-  test("a bad row fails its own club only", async () => {
+  test("a bad row fails its own club only, with no status", async () => {
     const h = harness((call) =>
       json(roster(asked(call), asked(call) === 990001 ? [player({ ID: null })] : [player()])),
     );
-    const out = await readCflRosters(h.client, [CLUB_A, CLUB_B]);
-    expect(out.rosters.map((r) => r.club)).toEqual([CLUB_B]);
-    expect(out.failed.map((f) => f.club)).toEqual([CLUB_A]);
-    expect(out.failed[0]).not.toHaveProperty("status");
+    const bad = await h.client.getRoster("990001");
+    expect(bad.ok).toBe(false);
+    expect(bad).not.toHaveProperty("status");
+    expect((await h.client.getRoster("990002")).ok).toBe(true);
   });
 
-  test("by default it asks the nine clubs, in order", async () => {
+  test("each of the nine club ids is asked for", async () => {
     const h = harness((call) => json(roster(asked(call))));
-    const out = await readCflRosters(h.client);
+    for (const club of CFL_CLUBS) expect((await h.client.getRoster(club.teamId)).ok).toBe(true);
     expect(h.calls.map(asked)).toEqual([1, 6, 7, 8, 11, 13, 17, 19, 20]);
-    expect(out.rosters).toHaveLength(9);
-    expect(out.failed).toEqual([]);
   });
 });

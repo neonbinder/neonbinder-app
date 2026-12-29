@@ -71,6 +71,16 @@ describe("cflPlayerName", () => {
     expect(cflPlayerName("  Abe\u200B ", " QUILL   FERRENT ")).toBe("Abe Quill Ferrent");
   });
 
+  test("a lone surrogate in either part is no name", () => {
+    expect(cflPlayerName("Ab\uD800e", "Ferrent")).toBeNull();
+    expect(cflPlayerName("Abe", "FERRENT\uDC00")).toBeNull();
+    expect(cflPlayerName("Abe", "\uDC00\uD800")).toBeNull();
+  });
+
+  test("a whole surrogate pair is well-formed text", () => {
+    expect(cflPlayerName("Abe", "Ferrent\u{1F3C8}")).toBe("Abe Ferrent\u{1F3C8}");
+  });
+
   test("a missing, empty or non-text part is no name", () => {
     expect(cflPlayerName("Abe", "")).toBeNull();
     expect(cflPlayerName(" ", "Ferrent")).toBeNull();

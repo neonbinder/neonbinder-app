@@ -12,5 +12,6 @@ from a test clock seam):
   seam set further ahead fails every club with "starts in <year>; expected a
   whole year between 1800 and ..." and the run reads as `partial`.
 - One source id repeated within a call throws "appears more than once in this
-  call", which fails that whole team. An adapter that does not dedupe by id
-  inherits this.
+  call", which fails that whole team. So dedupe by id in the source read (keep the
+  first row), as `lib/npb/parse.ts`, `adapters/nhlGameRosters.ts` and
+  `adapters/cfl.ts` do.

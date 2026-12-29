@@ -273,11 +273,11 @@ describe("isPlayerSourceValue", () => {
 
 describe("NEO-1033: cfl.ca ids", () => {
   test("a player id is one to eight plain digits with no leading zero, as text", () => {
-    for (const ok of ["1", "4021", "188898", "99000001"]) {
+    for (const ok of ["1", "4021", "990042", "99000001"]) {
       expect(isCflPlayerId(ok)).toBe(true);
       expect(isPlayerSourceValue("cflPlayerId", ok)).toBe(true);
     }
-    for (const bad of ["", "0", "0188898", "-1000", "990000011", "188898.0", " 188898", "18a", 188898]) {
+    for (const bad of ["", "0", "0990042", "-1000", "990000011", "990042.0", " 990042", "18a", 990042]) {
       expect(isCflPlayerId(bad)).toBe(false);
       expect(isPlayerSourceValue("cflPlayerId", bad)).toBe(false);
     }

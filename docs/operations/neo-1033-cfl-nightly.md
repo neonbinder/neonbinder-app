@@ -106,8 +106,10 @@ moves only on an `ok` real run.
   run throws after finishing, so it reaches Sentry.
 - `failed`: every club failed, or the safety stop held the night.
 - A club is read whole or not at all: an error answer, an answer for another
-  team, no players, or one row without a usable id or name fails that club.
-  Tomorrow reads it again.
+  team, no players, more than 250 rows, or one row without a usable id or name
+  fails that club. Tomorrow reads it again.
+- A player id listed twice in one club is read once (the first row). A name over
+  NB's player name limit leaves out that one row, counted in `held`.
 
 ## 3. The safety stop
 
@@ -165,8 +167,6 @@ Player Management.
 
 - A feed whose shape changes fails every club until the adapter is fixed. Nothing
   is written.
-- One club that lists the same player id twice writes nothing that night: the
-  loader refuses a repeated id in one call.
 - Capitalised surnames are title-cased; only `Mc`, `O'`, hyphens, spaces and the
   usual suffixes are handled (`lib/cflSync/names.ts`).
 - New head coaches are a manual yearly task.
