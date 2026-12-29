@@ -22,6 +22,8 @@ import { resolveBscTarget } from "./lib/bscHttp";
 import {
   FAKE_BSC_PASSWORD,
   MAX_FAKE_BSC_FAULT_RULES,
+  MAX_FAKE_BSC_SHEET_PRICES,
+  MAX_FAKE_BSC_SHEET_PRICE_DOLLARS,
   convexSlugOf,
   fakeBscCredentialKeyFor,
   fakeBscMode,
@@ -52,7 +54,7 @@ const FAILED: ControlResult = { ok: false, status: 503, error: "fake did not ans
 
 function recorder(fn: string) {
   return internalAction({
-    args: { ns: v.optional(v.string()), prefix: v.optional(v.string()), rules: v.optional(v.any()), order: v.optional(v.any()) },
+    args: { ns: v.optional(v.string()), prefix: v.optional(v.string()), rules: v.optional(v.any()), order: v.optional(v.any()), prices: v.optional(v.any()) },
     returns: v.any(),
     handler: async (_ctx, args) => {
       calls.push({ fn, args });
@@ -68,6 +70,7 @@ const stubFakeBsc = {
   resetPrefix: recorder("resetPrefix"),
   setFaults: recorder("setFaults"),
   addOrder: recorder("addOrder"),
+  setSheetPrices: recorder("setSheetPrices"),
 };
 
 const modules = {
@@ -534,5 +537,53 @@ describe("resetFakeBscForDeploymentFromCli", () => {
     nextResult = FAILED;
     const t = convexTest(schema, modules);
     await expect(t.action(internal.testing.resetFakeBscForDeploymentFromCli, {})).rejects.toThrow(/fake did not answer/);
+  });
+});
+
+describe("setMyBscSheetPrices (NEO-1098)", () => {
+  const price = { cardId: "bsc-card-1", condition: "near_mint", lastSoldPrice: 13.5, leastPriceForType: 0.46 };
+  const set = (t: ReturnType<typeof convexTest>, prices: unknown[], subject = USER_A) =>
+    t.withIdentity({ subject }).action(api.testing.setMyBscSheetPrices, { prices: prices as never });
+
+  test("sets the prices on the caller's own namespace, and an empty list clears them", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    expect(await set(t, [price], USER_B)).toEqual({ prices: 1 });
+    expect(await set(t, [])).toEqual({ prices: 0 });
+    expect(calls).toEqual([
+      { fn: "setSheetPrices", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), prices: [price] } },
+      { fn: "setSheetPrices", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), prices: [] } },
+    ]);
+  });
+
+  test("throws when the fake refuses them", async () => {
+    useFakeEnv();
+    nextResult = FAILED;
+    const t = convexTest(schema, modules);
+    await expect(set(t, [price])).rejects.toThrow(/did not set the sheet prices/);
+  });
+
+  test("refuses off a testing deployment, an anonymous caller, and a deployment on the real BSC", async () => {
+    const t = convexTest(schema, modules);
+    await expect(set(t, [price])).rejects.toThrow(/not enabled/);
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    await expect(t.action(api.testing.setMyBscSheetPrices, { prices: [price] })).rejects.toThrow(/Not authenticated/);
+    await expect(set(t, [price])).rejects.toThrow(/real BuySportsCards/);
+    expect(calls).toEqual([]);
+  });
+
+  test.each([
+    ["more than the fake takes in one call", Array.from({ length: MAX_FAKE_BSC_SHEET_PRICES + 1 }, (_, i) => ({ cardId: `c${i}`, lastSoldPrice: 1 }))],
+    ["a card id that is not one", [{ cardId: "../x", lastSoldPrice: 1 }]],
+    ["the condition 'all'", [{ cardId: "c", condition: "all", lastSoldPrice: 1 }]],
+    ["neither price", [{ cardId: "c" }]],
+    ["a negative price", [{ cardId: "c", lastSoldPrice: -1 }]],
+    ["a price past the bound", [{ cardId: "c", leastPriceForType: MAX_FAKE_BSC_SHEET_PRICE_DOLLARS + 1 }]],
+    ["the same card and condition twice", [{ cardId: "c", lastSoldPrice: 1 }, { cardId: "c", lastSoldPrice: 2 }]],
+  ])("refuses %s, sending nothing", async (_name, prices) => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    await expect(set(t, prices)).rejects.toThrow();
+    expect(calls).toEqual([]);
   });
 });

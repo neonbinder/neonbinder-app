@@ -126,6 +126,7 @@ describe("outside fake mode", () => {
     expect(await t.action(internal.fakeBsc.resetNamespace, { ns })).toEqual({ ok: true, skipped: true });
     expect(await t.action(internal.fakeBsc.resetPrefix, { prefix: PREFIX })).toEqual({ ok: true, skipped: true });
     expect(await t.action(internal.fakeBsc.setFaults, { ns, rules: [] })).toEqual({ ok: true, skipped: true });
+    expect(await t.action(internal.fakeBsc.setSheetPrices, { ns, prices: [] })).toEqual({ ok: true, skipped: true });
     expect(await t.action(internal.fakeBsc.misses, { ns })).toEqual({ ok: true, skipped: true, misses: [] });
     expect(await t.action(internal.fakeBsc.reportMisses, {})).toEqual({ ok: true, skipped: true, misses: [] });
     expect(await t.action(internal.fakeBsc.writeCaptureStatus, {})).toEqual({ ok: true, skipped: true, missing: [] });
@@ -139,6 +140,9 @@ describe("outside fake mode", () => {
       ok: false,
     });
     expect(await t.action(internal.fakeBsc.resetPrefix, { prefix: "other-" })).toMatchObject({ ok: false });
+    expect(
+      await t.action(internal.fakeBsc.setSheetPrices, { ns: "other-slug-0123456789ab", prices: [] }),
+    ).toMatchObject({ ok: false });
   });
 });
 
@@ -243,6 +247,27 @@ describe("writeCaptureStatus in fake mode", () => {
   test("a refused health call is an error with its status", async () => {
     const { result } = run(() => new Response("", { status: 403 }));
     expect(await result).toEqual({ ok: false, status: 403, error: "http" });
+  });
+});
+
+describe("setSheetPrices in fake mode (NEO-1098)", () => {
+  test("posts the namespace and its prices to the fake's /__fake/sheet-prices, with the caller key", async () => {
+    vi.stubEnv("NEONBINDER_BSC_API_BASE", "https://neonbinder-fake-bsc-0000-uc.a.run.app");
+    vi.stubEnv("NEONBINDER_FAKE_BSC_KEY", "caller-key");
+    vi.stubEnv("TESTING_RESET_SECRET", "armed");
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-otter-123.convex.cloud");
+    const spy = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", spy);
+    const ns = `${PREFIX}0123456789ab`;
+    const prices = [{ cardId: "bsc-card-1", lastSoldPrice: 13.5 }];
+    expect(await convexTest(schema, modules).action(internal.fakeBsc.setSheetPrices, { ns, prices })).toEqual({
+      ok: true,
+      skipped: false,
+    });
+    expect(String(spy.mock.calls[0][0])).toBe("https://neonbinder-fake-bsc-0000-uc.a.run.app/__fake/sheet-prices");
+    expect(spy.mock.calls[0][1]?.method).toBe("POST");
+    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({ ns, prices });
+    expect(new Headers(spy.mock.calls[0][1]?.headers).get("x-nb-fake-bsc-key")).toBe("caller-key");
   });
 });
 
