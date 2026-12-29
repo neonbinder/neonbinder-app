@@ -1,0 +1,977 @@
+/**
+ * NEO-1098 — price guidance (`priceGuide.ts`) and the listing drain's save,
+ * against a fake BSC seller sheet: what is queued, how the price read shares
+ * the drain's lease (two sheet reads for one seller never overlap; a Sync press
+ * during a read is never lost), what a save writes, that a price can never
+ * fail a listing, and the clean-up paths. No test reaches a live server.
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { skipBscGateWaits } from "../lib/testing/bsc-gate-stub";
+import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { addedWithPrice } from "../lib/testing/common-prices";
+import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
+import { stopListingForSite } from "./listingOutbox";
+import {
+  PRICE_QUEUED_STALE_MS,
+  PRICE_READ_BACKOFF_MS,
+  PRICE_READ_LEASE_MS,
+  PRICE_SAVE_CARDS,
+  PRICE_SYNC_RESTAMP_MS,
+  PRICE_TRIED_RECENT_MS,
+} from "./priceGuide";
+import { PRICE_GUIDE_CLEAR_ROWS } from "./lib/priceGuideWrites";
+
+vi.mock("posthog-node", () => ({
+  PostHog: class {
+    capture() {}
+    async shutdown() {}
+  },
+}));
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const creds = vi.hoisted(() => ({ token: "tok-1" as string | null, refreshed: true, tokenCalls: 0 }));
+
+vi.mock("./credentials", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    getSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => {
+        creds.tokenCalls += 1;
+        return creds.token === null ? null : { token: creds.token };
+      },
+    }),
+    refreshSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => ({ refreshed: creds.refreshed }),
+    }),
+  };
+});
+
+// Cache the mocked module before anything can race its first import.
+await import("./credentials");
+
+/** convex-test ids fail the real SKU codec's checksum (see `listingDrain.test.ts`). */
+vi.mock("./lib/listingSku", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/listingSku")>();
+  return {
+    ...actual,
+    buildListingSku: (p: { cardId: string; bscCondition: string; boxId: string }) =>
+      `NB1-${p.cardId}-${p.bscCondition}-${p.boxId}`,
+  };
+});
+
+const OWNER = "collector_prices_001";
+const OTHER = "collector_prices_002";
+const ME = { subject: OWNER };
+const NOW = Date.now();
+
+// ── A fake BSC seller sheet ──────────────────────────────────────────────────
+
+type SheetRow = Record<string, unknown> & {
+  cardId: string;
+  condition: string;
+  availableQuantity: number;
+  card: { id: string; cardNo: string };
+};
+
+class FakeBsc {
+  rows: SheetRow[] = [];
+  sheetReads: Array<{ condition: string; filters: Record<string, string[]> }> = [];
+  puts: Array<{ listings: SheetRow[] }> = [];
+  inFlight = 0;
+  mostInFlight = 0;
+  /** Status every sheet read answers instead of rows. */
+  sheetStatus?: number;
+  onSheetRead?: () => Promise<void>;
+
+  /** A row per card and condition, unlisted, priced as `prices` says. */
+  add(ref: string, condition: string, extra: Record<string, unknown> = {}) {
+    this.rows.push({
+      productId: `p-${ref}-${condition}`,
+      productType: "raw",
+      cardId: ref,
+      price: "0",
+      condition,
+      availableQuantity: 0,
+      card: { id: ref, cardNo: ref },
+      ...extra,
+    });
+  }
+
+  fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const path = String(url).replace("https://api-prod.buysportscards.com/", "");
+    if (path === "seller/bulk-upload/results" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { condition: string; filters: Record<string, string[]> };
+      this.sheetReads.push({ condition: body.condition, filters: body.filters });
+      this.inFlight += 1;
+      this.mostInFlight = Math.max(this.mostInFlight, this.inFlight);
+      try {
+        await this.onSheetRead?.();
+      } finally {
+        this.inFlight -= 1;
+      }
+      if (this.sheetStatus !== undefined) return new Response("", { status: this.sheetStatus });
+      return Response.json(this.rows.filter((r) => r.condition === body.condition));
+    }
+    if (path === "seller/bulk-upload" && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as { listings: SheetRow[] };
+      this.puts.push(body);
+      for (const l of body.listings) {
+        const row = this.rows.find((r) => r.cardId === l.cardId && r.condition === l.condition);
+        if (row) Object.assign(row, { availableQuantity: l.availableQuantity, price: l.price, sellerSku: l.sellerSku });
+      }
+      return Response.json([]);
+    }
+    throw new Error(`unexpected BSC path ${path}`);
+  }) as typeof fetch;
+}
+
+// ── Seeding ──────────────────────────────────────────────────────────────────
+
+type T = ReturnType<typeof convexTest>;
+
+async function seedChecklist(t: T, opts: { refs: string[]; name?: string; year?: string; bsc?: boolean }) {
+  return t.run(async (ctx) => {
+    const linked = opts.bsc !== false;
+    const row = async (
+      level: "sport" | "year" | "setName" | "variantType",
+      value: string,
+      parentId?: Id<"selectorOptions">,
+      facets?: Record<string, string>,
+    ) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        platformData: linked ? { bsc: { b0: `slug-${level}-${value}` } } : {},
+        ...(linked && facets ? { platformFacets: { bsc: facets } } : {}),
+        isCustom: false,
+        children: [],
+        ...(parentId ? { parentId } : {}),
+        lastUpdated: NOW,
+      } as never);
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", opts.year ?? "2021", sport);
+    const set = await row("setName", opts.name ?? "Topps", year);
+    const variant = await row("variantType", "Base", set, { b0: "variant" });
+    const cardIds: Array<Id<"cardChecklist">> = [];
+    for (const [i, ref] of opts.refs.entries()) {
+      cardIds.push(
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: variant,
+          cardNumber: String(i + 1),
+          cardName: `Player ${i + 1}`,
+          listingTitle: `Card ${i + 1}`,
+          sportId: sport,
+          platformData: ref ? { bsc: { ref, src: "b0" } } : {},
+          isCustom: false,
+          sortOrder: i,
+          lastUpdated: NOW,
+        } as never),
+      );
+    }
+    return { variantId: variant, setId: set, cardIds };
+  });
+}
+
+async function setup(opts: { listing?: Record<string, unknown> | null; needsReauth?: boolean } = {}) {
+  const t = convexTest(schema, modules);
+  const me = t.withIdentity(ME);
+  await me.mutation(api.collectionContainers.ensureSystem, {});
+  const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box A" })).containerId;
+  await t.run(async (ctx) => {
+    await ctx.db.insert("userProfiles", {
+      userId: OWNER,
+      marketplaceAccountIds: { bscSellerId: "seller-1" },
+      siteCredentials: [
+        { site: "buysportscards", hasCredentials: true, ...(opts.needsReauth ? { needsReauth: true } : {}) },
+      ],
+    } as never);
+    if (opts.listing !== null) {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: OWNER,
+        platform: "bsc",
+        listingStartedAt: NOW,
+        lastUpdated: NOW,
+        ...(opts.listing ?? {}),
+      });
+    }
+  });
+  const bsc = new FakeBsc();
+  vi.stubGlobal("fetch", bsc.fetch);
+  return { t, me, box, bsc };
+}
+type S = Awaited<ReturnType<typeof setup>>;
+
+const state = (s: S) =>
+  s.t.run(async (ctx) =>
+    ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", OWNER).eq("platform", "bsc"))
+      .unique(),
+  );
+const checklists = (s: S) => s.t.run(async (ctx) => await ctx.db.query("priceGuideChecklists").collect());
+const values = (s: S) => s.t.run(async (ctx) => await ctx.db.query("priceGuideValues").collect());
+const copies = (s: S) => s.t.run(async (ctx) => await ctx.db.query("collectionCopies").collect());
+const commonPrices = (s: S) => s.t.run(async (ctx) => await ctx.db.query("variantCommonPrices").collect());
+const scheduled = (s: S, name: string) =>
+  s.t.run(async (ctx) =>
+    (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+      (f) => f.name.includes(name) && f.state.kind === "pending",
+    ),
+  );
+
+/** A queued row, written as `queueRead` writes it, with no reader scheduled. */
+const enqueue = (
+  s: S,
+  checklistId: Id<"selectorOptions">,
+  over: Record<string, unknown> = {},
+  conditionKey = "near_mint",
+) =>
+  s.t.run(async (ctx) =>
+    ctx.db.insert("priceGuideChecklists", {
+      ownerId: OWNER,
+      source: "bsc",
+      checklistId,
+      conditionKey,
+      queuedAt: Date.now(),
+      ...over,
+    }),
+  );
+
+const readQueued = (s: S) => s.t.action(internal.priceGuide.readQueued, { ownerId: OWNER });
+/** Runs what is scheduled, under the faked timers. */
+const runScheduled = (s: S) => s.t.finishAllScheduledFunctions(vi.runAllTimers);
+
+/** One copy in the listed box, with its outbox row, so a drain has work. */
+async function forSale(s: S, variantId: Id<"selectorOptions">, cardId: Id<"cardChecklist">) {
+  await addedWithPrice(s.t, OWNER, [cardId], () =>
+    s.me.mutation(api.collection.addLineItem, {
+      cardId,
+      details: { quantity: 1, condition: "Near Mint", homeId: s.box, minPriceCents: 500 } as never,
+    }),
+  );
+  await s.t.run(async (ctx) => {
+    const existing = await ctx.db
+      .query("listingOutbox")
+      .withIndex("by_owner_platform_card", (q) => q.eq("ownerId", OWNER).eq("platform", "bsc").eq("cardId", cardId))
+      .unique();
+    if (!existing) {
+      await ctx.db.insert("listingOutbox", { ownerId: OWNER, platform: "bsc", cardId, variantId, seq: 1, changedAt: NOW });
+    }
+  });
+}
+
+function stubCtx(t: T, extra: Partial<DrainCtx> = {}): DrainCtx {
+  return {
+    runQuery: ((ref: never, args: never) => (t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runQuery"],
+    runMutation: ((ref: never, args: never) => (t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runMutation"],
+    runAction: ((ref: never, args: never) => (t.action as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runAction"],
+    ...extra,
+  };
+}
+
+const logged: string[] = [];
+let undoGate: () => void;
+
+beforeEach(() => {
+  // Scheduled functions wait until a test runs or cancels them.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  creds.token = "tok-1";
+  creds.refreshed = true;
+  creds.tokenCalls = 0;
+  logged.length = 0;
+  vi.spyOn(console, "log").mockImplementation((line: string) => void logged.push(String(line)));
+  vi.spyOn(console, "warn").mockImplementation((line: string) => void logged.push(String(line)));
+  undoGate = skipBscGateWaits();
+});
+afterEach(() => {
+  undoGate();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const sheetLines = () =>
+  logged.filter((l) => l.includes('"price_guide_sheet"')).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+// ── Queueing ─────────────────────────────────────────────────────────────────
+
+describe("queueRead", () => {
+  const queue = (s: S, checklistId: Id<"selectorOptions">, extra: Record<string, unknown> = {}) =>
+    s.t.mutation(internal.priceGuide.queueRead, { ownerId: OWNER, checklistId, since: Date.now(), ...extra });
+
+  test("queues the checklist under the run's condition in the set's era, and starts the reader", async () => {
+    const s = await setup();
+    const modern = await seedChecklist(s.t, { refs: ["a"] });
+    const vintage = await seedChecklist(s.t, { refs: ["a"], name: "Old", year: "1975" });
+    await queue(s, modern.variantId, { condition: "Good" });
+    await queue(s, vintage.variantId, { condition: "Good" });
+    expect((await checklists(s)).map((r) => [r.checklistId, r.conditionKey, r.source])).toEqual([
+      [modern.variantId, "very_good", "bsc"],
+      [vintage.variantId, "good", "bsc"],
+    ]);
+    expect((await scheduled(s, "readQueued")).map((f) => f.args[0])).toEqual([{ ownerId: OWNER }, { ownerId: OWNER }]);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("with no run condition, takes the owner's default", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const profile = (await ctx.db.query("userProfiles").collect())[0];
+      await ctx.db.patch(profile._id, { preferences: { defaultCondition: "Very Good" } } as never);
+    });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await queue(s, variantId);
+    expect((await checklists(s))[0].conditionKey).toBe("very_good");
+    await cancelScheduled(s.t as never);
+  });
+
+  test.each([
+    ["has no listing state", { listing: null }],
+    ["is held off by the test marker", { listing: { testListingOff: true } }],
+    ["is dormant", { listing: { dormant: "sellerConflict" } }],
+    ["never started listing", { listing: { listingStartedAt: undefined } }],
+  ])("writes and schedules nothing when the owner %s", async (_name, opts) => {
+    const s = await setup(opts);
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await queue(s, variantId, { condition: "Near Mint" });
+    expect(await checklists(s)).toEqual([]);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("one read per checklist and condition: queued, in flight, or read since the run started", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    const now = Date.now();
+    const cases: Array<[Record<string, unknown>, number, boolean]> = [
+      [{ queuedAt: now - 1000 }, now, false],
+      [{ queuedAt: now - PRICE_QUEUED_STALE_MS - 1000 }, now, true],
+      [{ triedAt: now - 1000 }, now, false],
+      [{ triedAt: now - PRICE_TRIED_RECENT_MS - 1000 }, now, true],
+      [{ triedAt: now - PRICE_TRIED_RECENT_MS - 1000 }, now - PRICE_TRIED_RECENT_MS - 5000, false],
+      [{ readAt: now - 1000 }, now - 2000, false],
+      [{ readAt: now - 2000 }, now - 1000, true],
+    ];
+    for (const [row, since, queued] of cases) {
+      const id = await enqueue(s, variantId, { queuedAt: undefined, ...row });
+      await queue(s, variantId, { condition: "Near Mint", since });
+      const after = await s.t.run(async (ctx) => await ctx.db.get(id));
+      expect([row, after?.queuedAt !== (row.queuedAt as number | undefined)]).toEqual([row, queued]);
+      await s.t.run(async (ctx) => await ctx.db.delete(id));
+      await cancelScheduled(s.t as never);
+    }
+  });
+
+  test("queueRunReads queues each checklist a run's cards are on, and nothing for a graded run", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["b"], name: "Two" });
+    const runFor = (defaults: Record<string, unknown>) =>
+      s.t.run(async (ctx) => {
+        const runId = await ctx.db.insert("intakeRuns", {
+          userId: OWNER,
+          jobId: `job-${JSON.stringify(defaults)}`,
+          homeId: s.box,
+          scope: { kind: "any" },
+          defaults,
+          createdAt: Date.now(),
+          lastActivityAt: Date.now(),
+        } as never);
+        const pairId = await ctx.db.insert("placeholderPairs", {
+          jobId: "j",
+          userId: OWNER,
+          frontIndex: 0,
+          backIndex: 1,
+          confidence: "exact",
+          mechanism: "manual",
+          score: 1,
+        } as never);
+        for (const cardId of [one.cardIds[0], two.cardIds[0], two.cardIds[0], undefined]) {
+          await ctx.db.insert("intakeMatches", {
+            runId,
+            userId: OWNER,
+            pairId,
+            frontIndex: 0,
+            backIndex: 1,
+            readKey: "",
+            cardId,
+            confidence: 0,
+            band: "none",
+            reason: "noMatch",
+            candidates: [],
+            variations: [],
+          } as never);
+        }
+        return runId;
+      });
+    await s.t.mutation(internal.priceGuide.queueRunReads, { runId: await runFor({ grading: { grader: "PSA", grade: "10" } }) });
+    expect(await checklists(s)).toEqual([]);
+    await s.t.mutation(internal.priceGuide.queueRunReads, { runId: await runFor({ condition: "Poor" }) });
+    expect((await checklists(s)).map((r) => [r.checklistId, r.conditionKey])).toEqual([
+      [one.variantId, "poor"],
+      [two.variantId, "poor"],
+    ]);
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+});
+
+// ── The lease ────────────────────────────────────────────────────────────────
+
+describe("claimPriceRead and the drain's lease", () => {
+  const claim = (s: S, leaseToken = "price-1", extend?: boolean) =>
+    s.t.mutation(internal.priceGuide.claimPriceRead, { ownerId: OWNER, leaseToken, ...(extend ? { extend } : {}) });
+
+  test("takes the lease for three minutes, marked, and leaves a kick and a request as they are", async () => {
+    const s = await setup({ listing: { drainScheduledAt: 5, drainKickToken: "kick", drainRequested: true, lastDrainAt: 7 } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    const before = Date.now();
+    expect(await claim(s)).toEqual({ claimed: true });
+    const after = await state(s);
+    expect(after).toMatchObject({
+      drainLeaseToken: "price-1",
+      drainLeaseFor: "prices",
+      drainScheduledAt: 5,
+      drainKickToken: "kick",
+      drainRequested: true,
+      lastDrainAt: 7,
+    });
+    expect(after!.drainLeaseExpiresAt! - before).toBeGreaterThanOrEqual(PRICE_READ_LEASE_MS);
+    expect(after!.drainLeaseExpiresAt! - before).toBeLessThan(PRICE_READ_LEASE_MS + 5000);
+  });
+
+  test("refuses quietly and changes nothing: not listing, a stale sign-in, a held lease, nothing queued", async () => {
+    for (const [opts, queued, reason] of [
+      [{ listing: { testListingOff: true } }, true, "off"],
+      [{ needsReauth: true }, true, "off"],
+      [{ listing: { drainLeaseToken: "drain", drainLeaseExpiresAt: Date.now() + 60_000 } }, true, "busy"],
+      [{}, false, "empty"],
+    ] as const) {
+      const s = await setup(opts);
+      const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+      if (queued) await enqueue(s, variantId);
+      const before = await state(s);
+      expect(await claim(s)).toEqual({ claimed: false, reason });
+      expect(await state(s)).toEqual(before);
+    }
+  });
+
+  test("never makes the row dormant when the sign-in is gone", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const profile = (await ctx.db.query("userProfiles").collect())[0];
+      await ctx.db.patch(profile._id, { siteCredentials: [] });
+    });
+    expect(await claim(s)).toEqual({ claimed: false, reason: "off" });
+    expect((await state(s))?.dormant).toBeUndefined();
+  });
+
+  test("extends only when under 100 s remain, and only the run that holds it", async () => {
+    const soon = Date.now() + 30_000;
+    const later = Date.now() + 150_000;
+    const s = await setup({ listing: { drainLeaseToken: "price-1", drainLeaseFor: "prices", drainLeaseExpiresAt: later } });
+    expect(await claim(s, "price-1", true)).toEqual({ claimed: true });
+    expect((await state(s))?.drainLeaseExpiresAt).toBe(later);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(row._id, { drainLeaseExpiresAt: soon });
+    });
+    expect(await claim(s, "price-1", true)).toEqual({ claimed: true });
+    expect((await state(s))!.drainLeaseExpiresAt!).toBeGreaterThan(Date.now() + PRICE_READ_LEASE_MS - 5000);
+    expect(await claim(s, "someone-else", true)).toEqual({ claimed: false, reason: "lost" });
+  });
+
+  test("a price lease's release stamps no lastDrainAt; a drain's still does", async () => {
+    for (const [leaseFor, stamped] of [
+      ["prices", false],
+      [undefined, true],
+    ] as const) {
+      const s = await setup({
+        listing: { drainLeaseToken: "t", drainLeaseFor: leaseFor, drainLeaseExpiresAt: Date.now() + 1000, lastDrainAt: 7 },
+      });
+      await s.t.mutation(internal.listingDrain.releaseDrain, {
+        ownerId: OWNER,
+        platform: "bsc",
+        leaseToken: "t",
+        next: "done",
+      });
+      const after = await state(s);
+      expect(after?.lastDrainAt === 7).toBe(!stamped);
+      expect(after?.drainLeaseToken).toBeUndefined();
+      expect(after?.drainLeaseFor).toBeUndefined();
+    }
+  });
+
+  test("a drain claiming over a dead price read's lease takes the mark off", async () => {
+    const s = await setup({
+      listing: { drainLeaseToken: "dead", drainLeaseFor: "prices", drainLeaseExpiresAt: Date.now() - 1 },
+    });
+    expect(
+      await s.t.mutation(internal.listingDrain.claimDrain, { ownerId: OWNER, platform: "bsc", leaseToken: "drain-1" }),
+    ).toEqual({ claimed: true });
+    expect((await state(s))?.drainLeaseFor).toBeUndefined();
+    await cancelScheduled(s.t as never);
+  });
+
+  test("Sync status shows no sync running while a price read holds the lease", async () => {
+    const s = await setup({
+      listing: { drainLeaseToken: "p", drainLeaseFor: "prices", drainLeaseExpiresAt: Date.now() + 60_000 },
+    });
+    const running = async () =>
+      (await s.me.query(api.listingSync.syncStatus, {})).platforms.find((p) => p.platform === "bsc")?.running;
+    expect(await running()).toBeNull();
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("marketplaceListingStates").collect())[0];
+      await ctx.db.patch(row._id, { drainLeaseFor: undefined });
+    });
+    expect(await running()).not.toBeNull();
+  });
+});
+
+// ── The read ─────────────────────────────────────────────────────────────────
+
+describe("readQueued", () => {
+  test("reads the queued checklist once, saves its values, and gives the lease back", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b", ""] });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 13.5, leastPriceForType: 0.46 });
+    s.bsc.add("b", "near_mint");
+    await enqueue(s, variantId);
+    await readQueued(s);
+
+    expect(s.bsc.sheetReads.map((r) => r.condition)).toEqual(["near_mint"]);
+    expect((await values(s)).map((v) => [v.ownerId, v.cardId, v.conditionKey, v.lastSoldCents, v.lowestListedCents])).toEqual([
+      [OWNER, cardIds[0], "near_mint", 1350, 46],
+    ]);
+    const [row] = await checklists(s);
+    expect(row.queuedAt).toBeUndefined();
+    expect(row.triedAt).toBeGreaterThan(0);
+    expect(row.readAt).toBeGreaterThan(0);
+    expect(row.suggestedCents).toBeUndefined();
+    const after = await state(s);
+    expect(after?.drainLeaseToken).toBeUndefined();
+    expect(after?.drainLeaseFor).toBeUndefined();
+    expect(after?.lastDrainAt).toBeUndefined();
+    expect(sheetLines()).toEqual([
+      {
+        msg: "price_guide_sheet",
+        platform: "bsc",
+        operation: "saveSheetPrices",
+        path: "priceRead",
+        rows: 2,
+        withLastSold: 1,
+        withLowestListed: 1,
+      },
+    ]);
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("works the whole queue under one claim", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["b"], name: "Two" });
+    await enqueue(s, one.variantId);
+    await enqueue(s, two.variantId);
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(2);
+    expect(creds.tokenCalls).toBe(1);
+    expect((await checklists(s)).every((r) => r.queuedAt === undefined && r.readAt !== undefined)).toBe(true);
+  });
+
+  test("a checklist with no BSC link is taken off the queue and nothing is read", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"], bsc: false });
+    await enqueue(s, variantId);
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toEqual([]);
+    expect((await checklists(s))[0].queuedAt).toBeUndefined();
+  });
+
+  test.each([503, 429, 500])("a %s is tried once: nothing saved, the lease returned, the row not dormant", async (status) => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    s.bsc.sheetStatus = status;
+    await enqueue(s, variantId);
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect(await values(s)).toEqual([]);
+    const after = await state(s);
+    expect(after?.drainLeaseToken).toBeUndefined();
+    expect(after?.dormant).toBeUndefined();
+    expect(sheetLines()).toEqual([]);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("stops at a refused sign-in, leaving the rest queued", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["b"], name: "Two" });
+    s.bsc.sheetStatus = 401;
+    creds.refreshed = false;
+    await enqueue(s, one.variantId);
+    await enqueue(s, two.variantId);
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect((await checklists(s)).map((r) => r.queuedAt !== undefined)).toEqual([false, true]);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+  });
+
+  test("a lease held elsewhere is retried once after a wait, then left", async () => {
+    const s = await setup({ listing: { drainLeaseToken: "drain", drainLeaseExpiresAt: Date.now() + 600_000 } });
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await enqueue(s, variantId);
+    const before = Date.now();
+    await readQueued(s);
+    const retries = await scheduled(s, "readQueued");
+    expect(retries.map((f) => f.args[0])).toEqual([{ ownerId: OWNER, retried: true }]);
+    expect(retries[0].scheduledTime - before).toBeGreaterThanOrEqual(PRICE_READ_BACKOFF_MS);
+    await cancelScheduled(s.t as never);
+    await s.t.action(internal.priceGuide.readQueued, { ownerId: OWNER, retried: true });
+    expect(await scheduled(s, "readQueued")).toEqual([]);
+    expect(s.bsc.sheetReads).toEqual([]);
+  });
+
+  test("a price read never overlaps a drain's sheet read, either way round", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    s.bsc.add("a", "near_mint");
+    await forSale(s, variantId, cardIds[0]);
+    await enqueue(s, variantId);
+
+    // A drain that starts while the price read is reading is turned away.
+    let during: Awaited<ReturnType<typeof drainOwnerImpl>> | undefined;
+    s.bsc.onSheetRead = async () => {
+      s.bsc.onSheetRead = undefined;
+      during = await drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "bsc" });
+    };
+    await readQueued(s);
+    expect(during).toMatchObject({ claimed: false, stoppedFor: "notClaimed" });
+    expect(s.bsc.puts).toEqual([]);
+    // ...and is run as soon as the read gives the lease back.
+    expect(await scheduled(s, "drainOwner")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+
+    // A price read that starts while the drain is reading is turned away too.
+    await s.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) {
+        await ctx.db.patch(row._id, { queuedAt: Date.now() });
+      }
+    });
+    const reads = s.bsc.sheetReads.length;
+    s.bsc.onSheetRead = async () => {
+      s.bsc.onSheetRead = undefined;
+      await readQueued(s);
+    };
+    await drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "bsc" });
+    // The drain's own read and its confirm; no third from the price read.
+    expect(s.bsc.sheetReads).toHaveLength(reads + 2);
+    expect(s.bsc.mostInFlight).toBe(1);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("a Sync press during a price read is not lost: the read gives way, and the drain lists", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["b"], name: "Two" });
+    s.bsc.add("a", "near_mint");
+    await forSale(s, one.variantId, one.cardIds[0]);
+    await enqueue(s, one.variantId);
+    await enqueue(s, two.variantId);
+    s.bsc.onSheetRead = async () => {
+      s.bsc.onSheetRead = undefined;
+      expect(await s.me.mutation(api.listingSync.syncVariant, { variantId: one.variantId })).toEqual({ queued: true });
+    };
+    await readQueued(s);
+
+    // It stopped before the second checklist and handed over.
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect((await checklists(s)).map((r) => r.queuedAt !== undefined)).toEqual([false, true]);
+    expect((await state(s))?.lastDrainAt).toBeUndefined();
+    expect(await scheduled(s, "drainOwner")).toHaveLength(1);
+    const [again] = await scheduled(s, "readQueued");
+    expect(again.scheduledTime - Date.now()).toBeGreaterThan(PRICE_READ_BACKOFF_MS - 5000);
+    await cancelScheduled(s.t as never);
+
+    await s.t.action(internal.listingDrain.drainOwner, { ownerId: OWNER, platform: "bsc" });
+    expect(s.bsc.puts).toHaveLength(1);
+    expect(s.bsc.puts[0].listings.map((l) => [l.cardId, l.availableQuantity])).toEqual([["a", 1]]);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("starts no new sheet after a minute, and reschedules what is left", async () => {
+    const s = await setup();
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["b"], name: "Two" });
+    await enqueue(s, one.variantId);
+    await enqueue(s, two.variantId);
+    undoGate(); // its own Date.now spy
+    undoGate = () => {};
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    s.bsc.onSheetRead = async () => {
+      skew += 61_000;
+    };
+    await readQueued(s);
+    expect(s.bsc.sheetReads).toHaveLength(1);
+    expect(await scheduled(s, "readQueued")).toHaveLength(1);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("never writes a price into the owner's copies or common prices", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 99, leastPriceForType: 98 });
+    await forSale(s, variantId, cardIds[0]);
+    const before = [await copies(s), await commonPrices(s)];
+    await enqueue(s, variantId);
+    await readQueued(s);
+    await drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "bsc" });
+    expect([await copies(s), await commonPrices(s)]).toEqual(before);
+    expect(s.bsc.puts[0].listings[0].price).toBe(5);
+    await cancelScheduled(s.t as never);
+  });
+});
+
+// ── The drain's save ─────────────────────────────────────────────────────────
+
+describe("the drain saves the sheets it reads", () => {
+  async function listed() {
+    const s = await setup();
+    const seeded = await seedChecklist(s.t, { refs: ["a", "b"] });
+    s.bsc.add("a", "near_mint", { lastSoldPrice: 2, leastPriceForType: 1 });
+    // Not held by NB, and not listed: its price is still saved.
+    s.bsc.add("b", "near_mint", { lastSoldPrice: 4 });
+    await forSale(s, seeded.variantId, seeded.cardIds[0]);
+    return { s, ...seeded };
+  }
+  const drain = (s: S) => s.t.action(internal.listingDrain.drainOwner, { ownerId: OWNER, platform: "bsc" });
+  const listedOk = async (s: S) => {
+    expect(s.bsc.puts).toHaveLength(1);
+    expect(s.bsc.puts[0].listings.map((l) => [l.cardId, l.availableQuantity])).toEqual([["a", 1]]);
+    expect(await s.t.run(async (ctx) => await ctx.db.query("listingOutbox").collect())).toEqual([]);
+    const [record] = await s.t.run(async (ctx) => await ctx.db.query("marketplaceListingSyncs").collect());
+    expect(record).toMatchObject({ status: "idle", counts: { listed: 1, pushed: 1 } });
+    expect(record.lastError).toBeUndefined();
+  };
+
+  test("every card on the sheet, once per condition read, with the drain's log line", async () => {
+    const { s, variantId, cardIds } = await listed();
+    await drain(s);
+    await listedOk(s);
+    await runScheduled(s);
+    expect((await values(s)).map((v) => [v.cardId, v.checklistId, v.lastSoldCents, v.lowestListedCents])).toEqual([
+      [cardIds[0], variantId, 200, 100],
+      [cardIds[1], variantId, 400, undefined],
+    ]);
+    expect((await checklists(s))[0]).toMatchObject({ conditionKey: "near_mint", checklistId: variantId });
+    // One line for the sheet, not one more for the read-back.
+    expect(sheetLines()).toEqual([
+      {
+        msg: "price_guide_sheet",
+        platform: "bsc",
+        operation: "saveSheetPrices",
+        path: "drain",
+        rows: 2,
+        withLastSold: 2,
+        withLowestListed: 1,
+      },
+    ]);
+  });
+
+  test("a save that cannot be scheduled changes nothing about the listing", async () => {
+    const { s } = await listed();
+    const runAfter = vi.fn(async () => {
+      throw new Error("scheduler down");
+    });
+    const report = await drainOwnerImpl(stubCtx(s.t, { scheduler: { runAfter } as never }), {
+      ownerId: OWNER,
+      platform: "bsc",
+    });
+    expect(runAfter).toHaveBeenCalled();
+    expect(report.stoppedFor).toBe("done");
+    await listedOk(s);
+    expect(logged.some((l) => l.includes("price_guide_save_failed"))).toBe(true);
+    await cancelScheduled(s.t as never);
+  });
+
+  test("unreadable market prices leave the row listable", async () => {
+    const { s } = await listed();
+    for (const row of s.bsc.rows) Object.assign(row, { lastSoldPrice: "n/a", leastPriceForType: -3 });
+    await drain(s);
+    await listedOk(s);
+    await runScheduled(s);
+    expect(await values(s)).toEqual([]);
+  });
+});
+
+// ── Saving ───────────────────────────────────────────────────────────────────
+
+describe("saveSheetValues", () => {
+  const save = (
+    s: S,
+    checklistId: Id<"selectorOptions">,
+    cardIds: Array<Id<"cardChecklist">>,
+    entries: Array<{ cardId: Id<"cardChecklist">; lastSoldCents?: number; lowestListedCents?: number }>,
+    from: "priceRead" | "drain" = "priceRead",
+  ) =>
+    s.t.mutation(internal.priceGuide.saveSheetValues, {
+      ownerId: OWNER,
+      checklistId,
+      conditionKey: "near_mint",
+      from,
+      values: entries,
+      cardIds,
+    });
+
+  test("keeps a last sold BSC no longer sends, clears a lowest listed, and makes no empty row", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b", "c"] });
+    const [a, b, c] = cardIds;
+    await save(s, variantId, cardIds, [
+      { cardId: a, lastSoldCents: 100, lowestListedCents: 90 },
+      { cardId: b, lastSoldCents: 200, lowestListedCents: 190 },
+      { cardId: c },
+    ]);
+    expect((await values(s)).map((v) => v.cardId)).toEqual([a, b]);
+    await save(s, variantId, cardIds, [{ cardId: a }, { cardId: b, lastSoldCents: 0, lowestListedCents: 50 }]);
+    expect((await values(s)).map((v) => [v.lastSoldCents, v.lowestListedCents])).toEqual([
+      [100, undefined],
+      [200, 50],
+    ]);
+  });
+
+  test("a card not on the sheet is untouched", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b"] });
+    await save(s, variantId, cardIds, [{ cardId: cardIds[0], lowestListedCents: 90 }]);
+    await save(s, variantId, cardIds, [{ cardId: cardIds[1], lowestListedCents: 80 }]);
+    expect((await values(s)).map((v) => v.lowestListedCents)).toEqual([90, 80]);
+  });
+
+  test("a price read always stamps readAt; a drain only on a change or after an hour", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    const entry = [{ cardId: cardIds[0], lastSoldCents: 100 }];
+    await save(s, variantId, cardIds, entry, "drain");
+    const readAt = async () => (await checklists(s))[0].readAt!;
+    const stamp = (at: number) =>
+      s.t.run(async (ctx) => {
+        const [row] = await ctx.db.query("priceGuideChecklists").collect();
+        await ctx.db.patch(row._id, { readAt: at });
+      });
+    const recent = Date.now() - 1000;
+    await stamp(recent);
+    await save(s, variantId, cardIds, entry, "drain");
+    expect(await readAt()).toBe(recent);
+    await save(s, variantId, cardIds, entry, "priceRead");
+    expect(await readAt()).toBeGreaterThan(recent);
+    const old = Date.now() - PRICE_SYNC_RESTAMP_MS - 1000;
+    await stamp(old);
+    await save(s, variantId, cardIds, entry, "drain");
+    expect(await readAt()).toBeGreaterThan(old);
+    await stamp(recent);
+    await save(s, variantId, cardIds, [{ cardId: cardIds[0], lastSoldCents: 300 }], "drain");
+    expect(await readAt()).toBeGreaterThan(recent);
+  });
+
+  test("500 cards a transaction; the last drops cards gone from the checklist and takes the median", async () => {
+    const s = await setup();
+    const refs = Array.from({ length: PRICE_SAVE_CARDS + 3 }, (_, i) => `r${i}`);
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs });
+    const entries = cardIds.map((cardId, i) => ({ cardId, lastSoldCents: i + 1 }));
+    await save(s, variantId, cardIds, entries);
+    expect(await values(s)).toHaveLength(PRICE_SAVE_CARDS);
+    await runScheduled(s);
+    expect(await values(s)).toHaveLength(cardIds.length);
+    expect((await checklists(s))[0].suggestedCents).toBe(Math.round((1 + cardIds.length) / 2));
+    // A card gone from the checklist takes its row with it.
+    await save(s, variantId, cardIds.slice(0, 10), entries.slice(0, 10));
+    expect(await values(s)).toHaveLength(10);
+    expect((await checklists(s))[0].suggestedCents).toBe(6);
+  });
+
+  test("drops the save when the owner is no longer connected", async () => {
+    const s = await setup({ listing: { listingStartedAt: undefined, dormant: "noCredentials" } });
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    await save(s, variantId, cardIds, [{ cardId: cardIds[0], lastSoldCents: 100 }]);
+    expect(await values(s)).toEqual([]);
+    expect(await checklists(s)).toEqual([]);
+  });
+});
+
+// ── Clean-up ─────────────────────────────────────────────────────────────────
+
+describe("clean-up", () => {
+  async function filled(s: S, rows = 3) {
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    await s.t.run(async (ctx) => {
+      for (const ownerId of [OWNER, OTHER]) {
+        await ctx.db.insert("priceGuideChecklists", { ownerId, source: "bsc", checklistId: variantId, conditionKey: "near_mint" });
+        for (let i = 0; i < (ownerId === OWNER ? rows : 1); i += 1) {
+          await ctx.db.insert("priceGuideValues", {
+            ownerId,
+            source: "bsc",
+            checklistId: variantId,
+            conditionKey: "near_mint",
+            cardId: cardIds[0],
+            lastSoldCents: 100,
+          });
+        }
+      }
+    });
+  }
+  const owners = async (s: S) => ({
+    values: [...new Set((await values(s)).map((v) => v.ownerId))],
+    checklists: (await checklists(s)).map((c) => c.ownerId),
+  });
+
+  test("removing the sign-in deletes that seller's prices, a page at a time, and nobody else's", async () => {
+    const s = await setup();
+    await filled(s, PRICE_GUIDE_CLEAR_ROWS + 5);
+    await s.t.run(async (ctx) => await stopListingForSite(ctx, OWNER, "buysportscards"));
+    await runScheduled(s);
+    expect(await owners(s)).toEqual({ values: [OTHER], checklists: [OTHER] });
+  });
+
+  test("another site's sign-in leaves them, and clearOwner stands down for a seller listing again", async () => {
+    const s = await setup();
+    await filled(s);
+    await s.t.run(async (ctx) => await stopListingForSite(ctx, OWNER, "ebay"));
+    await s.t.mutation(internal.priceGuide.clearOwner, { ownerId: OWNER });
+    expect((await owners(s)).values).toEqual([OWNER, OTHER]);
+  });
+
+  test("the set-builder reset drains both tables", async () => {
+    vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+    const s = await setup();
+    await filled(s);
+    await s.t.mutation(internal.selectorOptions.resetMarketplaceListingBatch, {});
+    expect(await owners(s)).toEqual({ values: [], checklists: [] });
+  });
+
+  test("a test user's reset deletes their own, past one batch, counted with their listing rows", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const s = await setup({ listing: null });
+    await filled(s, PRICE_GUIDE_CLEAR_ROWS + 5);
+    const counts = await s.me.action(api.testing.resetMyTestState, {});
+    expect(counts.marketplaceListing).toBe(PRICE_GUIDE_CLEAR_ROWS + 6);
+    expect(await owners(s)).toEqual({ values: [OTHER], checklists: [OTHER] });
+  });
+});

@@ -1177,8 +1177,10 @@ async function platformStatus(
   // running record with a live lease; most recent first).
   const runningRecord = records.find(live) ?? null;
   // A dead run's lease stands through its grace, but nothing is running (NEO-433).
+  // NEO-1098: a price read holds the same lease, and no sync is running.
   const drainLive =
     state?.drainLeaseToken !== undefined &&
+    state.drainLeaseFor === undefined &&
     (state.drainLeaseExpiresAt ?? 0) > now &&
     state.drainRunDeadAt === undefined;
   let running: PlatformStatus["running"] = null;
