@@ -65,7 +65,7 @@ import {
   type TeamSuggestionTier,
 } from "./lib/teamFill";
 // NEO-335 Phase 2: the set's league (C2b) and a listing's team name as choices.
-import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { effectiveSetLeagueIds, setLeagueLoader } from "./lib/selectorLeagues";
 import { pickTeamForYear } from "../lib/teams/team-era";
 import { MAX_CARD_TEAMS } from "./features/cardAttention";
 // NEO-345: BSC attribute tokens read into NB's vocabulary, and the closed
@@ -189,6 +189,17 @@ export const backfillTeamToOnCardIds = internalMutation({
     const setYearCache = new Map<string, number | undefined>();
     // NEO-569 — team and set league reads, shared across the batch.
     const leagueCache = newCardLeagueCache();
+    // NEO-991 — one set-league loader per set, shared across the batch.
+    const setLeagueLoaders = new Map<string, () => Promise<ReadonlySet<string>>>();
+    const setLeaguesFor = (selectorOptionId: Id<"selectorOptions">) => {
+      const key = selectorOptionId as string;
+      let loader = setLeagueLoaders.get(key);
+      if (!loader) {
+        loader = setLeagueLoader(ctx, selectorOptionId);
+        setLeagueLoaders.set(key, loader);
+      }
+      return loader;
+    };
     const setYearFor = async (
       selectorOptionId: Id<"selectorOptions">,
     ): Promise<number | undefined> => {
@@ -273,7 +284,10 @@ export const backfillTeamToOnCardIds = internalMutation({
         sportId,
         teamString,
         setYear,
-        { cardPlayerIds: [row.playerIds ?? []] },
+        {
+          cardPlayerIds: [row.playerIds ?? []],
+          setLeagueIds: setLeaguesFor(row.selectorOptionId),
+        },
       );
 
       if (!resolvedTeamId) {
@@ -768,6 +782,9 @@ export const applyBscTeamResolution = internalMutation({
       row.selectorOptionId,
     );
 
+    // NEO-991: among several same-name rows, the set's league picks first.
+    const setLeagueIds = setLeagueLoader(ctx, row.selectorOptionId);
+
     // NEO-333: WHOLE NAME FIRST (Jason, 2026-10-10). The raw string as one
     // team name or alias; exactly one hit settles the card, ANY hit means the
     // split is never consulted, and only a whole string matching nothing
@@ -783,6 +800,7 @@ export const applyBscTeamResolution = internalMutation({
       const { teamId: wholeTeamId, candidates: wholeCandidates } =
         await resolveCardTeamName(ctx, sportId, rawTeamName, setYear, {
           cardPlayerIds: [row.playerIds ?? []],
+          setLeagueIds,
         });
       if (wholeTeamId) {
         await ctx.db.patch(row._id, {
@@ -830,7 +848,7 @@ export const applyBscTeamResolution = internalMutation({
         sportId,
         teamName,
         setYear,
-        { cardPlayerIds: [row.playerIds ?? []] },
+        { cardPlayerIds: [row.playerIds ?? []], setLeagueIds },
       );
       if (!teamId) {
         allResolved = false;

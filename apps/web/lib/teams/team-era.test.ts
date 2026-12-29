@@ -18,12 +18,15 @@ import {
   eraLabel,
   eraOverlapReason,
   erasOverlap,
+  inDifferentLeagues,
   isWellFormedEra,
   pickCardTeam,
   pickTeamForYear,
+  pickTeamInLeague,
   stintOverlapsEra,
   teamEraProblem,
   teamOptionLabel,
+  teamOptionLabels,
   teamsActiveInYear,
 } from "./team-era";
 
@@ -781,5 +784,92 @@ describe("teamEraProblem", () => {
     expect(teamEraProblem({ from: 2001, to: 1990 }, NOW)).toBe(
       "A team cannot stop playing before it starts.",
     );
+  });
+});
+
+describe("inDifferentLeagues (NEO-991)", () => {
+  test.each([
+    ["a", "b", true],
+    ["a", "a", false],
+    ["a", undefined, false],
+    [undefined, "b", false],
+    ["a", null, false],
+    [undefined, undefined, false],
+  ])("%s and %s", (a, b, expected) => {
+    expect(inDifferentLeagues(a, b)).toBe(expected);
+  });
+});
+
+describe("pickTeamInLeague (NEO-991)", () => {
+  const men = { leagueId: "men" };
+  const women = { leagueId: "women" };
+  const set = (...ids: string[]) => new Set(ids);
+
+  test("takes the one row in the set's league", () => {
+    expect(pickTeamInLeague([men, women], 2026, set("women"))).toBe(women);
+  });
+
+  test("a set with no year keeps every row, so the league still picks", () => {
+    expect(pickTeamInLeague([men, women], undefined, set("men"))).toBe(men);
+  });
+
+  test("two rows in the set's league are no answer, even beside a third outside it", () => {
+    expect(pickTeamInLeague([women, { ...women }, men], 2026, set("women"))).toBeNull();
+  });
+
+  test("an unleagued row is never in the league", () => {
+    expect(pickTeamInLeague([UNDATED, women], 2026, set("women"))).toBe(women);
+    expect(pickTeamInLeague([UNDATED, {}], 2026, set("women"))).toBeNull();
+  });
+
+  test("several set leagues are any of them, and two rows in them is no answer", () => {
+    expect(pickTeamInLeague([men, women], 2026, set("men", "women"))).toBeNull();
+    expect(pickTeamInLeague([men, women], 2026, set("cup", "women"))).toBe(women);
+  });
+
+  test("no set league, or neither row in it, is no answer", () => {
+    expect(pickTeamInLeague([men, women], 2026, set())).toBeNull();
+    expect(pickTeamInLeague([men, women], 2026, set("cup"))).toBeNull();
+  });
+
+  test("years that already separate two rows keep deciding", () => {
+    const old = { ...OLD_JETS, leagueId: "women" };
+    const now = { ...NEW_JETS, leagueId: "men" };
+    expect(pickTeamInLeague([old, now], 2026, set("women"))).toBeNull();
+  });
+
+  test("the in-league row must itself survive the year", () => {
+    const old = { ...OLD_JETS, leagueId: "women" };
+    expect(pickTeamInLeague([old, men, {}], 2026, set("women"))).toBeNull();
+  });
+});
+
+describe("teamOptionLabels (NEO-991)", () => {
+  test("adds the league only where two labels would read the same", () => {
+    expect(
+      teamOptionLabels([
+        { name: "Arsenal", league: "EPL" },
+        { name: "Arsenal", league: "WSL" },
+        { name: "Chelsea", league: "EPL" },
+      ]),
+    ).toEqual(["Arsenal · EPL", "Arsenal · WSL", "Chelsea"]);
+  });
+
+  test("leaves rows the years or nothing can tell apart", () => {
+    expect(
+      teamOptionLabels([
+        { name: "Winnipeg Jets", yearsActive: OLD_JETS.yearsActive, league: "NHL" },
+        { name: "Winnipeg Jets", yearsActive: NEW_JETS.yearsActive, league: "NHL" },
+      ]),
+    ).toEqual(["Winnipeg Jets · 1972–1996", "Winnipeg Jets · 2011–present"]);
+    expect(
+      teamOptionLabels([
+        { name: "Arsenal", league: "EPL" },
+        { name: "Arsenal", league: "EPL" },
+      ]),
+    ).toEqual(["Arsenal", "Arsenal"]);
+    expect(
+      teamOptionLabels([{ name: "Arsenal" }, { name: "Arsenal", league: "WSL" }]),
+    ).toEqual(["Arsenal", "Arsenal · WSL"]);
   });
 });

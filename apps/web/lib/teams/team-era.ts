@@ -264,6 +264,43 @@ export function pickTeamForYear<T extends TeamEraRow>(
 }
 
 /**
+ * NEO-991 — are these two teams' leagues both known and not the same one?
+ *
+ * A team with no league is unknown rather than elsewhere, so it is never "in a
+ * different league" from anything.
+ */
+export function inDifferentLeagues(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  return !!a && !!b && a !== b;
+}
+
+/**
+ * NEO-991 — which of a name's rows the SET'S LEAGUE means, or `null` when the
+ * league does not say (the year and the players then decide, as before).
+ *
+ * The row is taken only when two or more rows survive the set year (an undated
+ * row always survives), exactly one of ALL the rows is in the set's leagues,
+ * and that row is one of the survivors. A row with no league is never in them;
+ * several set leagues mean any of them. Where the years already leave one row,
+ * the years keep deciding.
+ */
+export function pickTeamInLeague<T extends TeamEraRow & { leagueId?: string }>(
+  rows: readonly T[],
+  setYear: number | undefined,
+  leagueIds: ReadonlySet<string>,
+): T | null {
+  const survivors = teamsActiveInYear(rows, setYear);
+  if (survivors.length < 2) return null;
+  const inLeague = rows.filter(
+    (row) => row.leagueId !== undefined && leagueIds.has(row.leagueId),
+  );
+  if (inLeague.length !== 1) return null;
+  return survivors.includes(inLeague[0]) ? inLeague[0] : null;
+}
+
+/**
  * NEO-602 — one season of a player's career on a team, as the era rules read it.
  *
  * The shape of `players.teamYears[]`, with the team id as a plain string so
@@ -513,4 +550,26 @@ export function teamOptionLabel(
 ): string {
   const era = eraLabel(years);
   return era ? `${fullName} · ${era}` : fullName;
+}
+
+/**
+ * NEO-991 — `teamOptionLabel` for a list of choices. The league is added only
+ * to a label that would otherwise read the same as another one in the list,
+ * and only where the leagues tell those apart.
+ */
+export function teamOptionLabels(
+  rows: ReadonlyArray<{ name: string; yearsActive?: TeamEra; league?: string }>,
+): string[] {
+  const base = rows.map((row) => teamOptionLabel(row.name, row.yearsActive));
+  // The leagues under each label, gathered once: Team Management labels a list
+  // of thousands.
+  const leagues = new Map<string, Set<string | undefined>>();
+  base.forEach((label, i) => {
+    const seen = leagues.get(label) ?? new Set<string | undefined>();
+    leagues.set(label, seen.add(rows[i].league));
+  });
+  return base.map((label, i) => {
+    const league = rows[i].league;
+    return league && (leagues.get(label)?.size ?? 0) > 1 ? `${label} · ${league}` : label;
+  });
 }

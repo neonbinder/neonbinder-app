@@ -34,7 +34,10 @@
  * overlap without nesting both count. The distinct team rows that played the
  * season (`teamsActiveInYear`, the strict rule `resolveTeamForSetYear` applies
  * without `allowPastEra`; an undated row is not excluded) are counted by id:
- * the same team by its name and by an alias is one.
+ * the same team by its name and by an alias is one. NEO-991: where one run
+ * names several teams and the set's league holds exactly one of them
+ * (`pickTeamInLeague`), only that one is counted; a set with no league counts
+ * them all, so it fills nothing.
  *
  * ## Bounds (each means "no fill", never a guess)
  *
@@ -67,7 +70,7 @@
 
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { teamsActiveInYear } from "../../lib/teams/team-era";
+import { pickTeamInLeague, teamsActiveInYear } from "../../lib/teams/team-era";
 import { findDefaultLeagueId, bornSetLeagueIds } from "../leagues";
 import { matchesBrandPrefix } from "../selectorSyncMatch";
 import { nameTokens, normalizeEntityName } from "./entityNearMatch";
@@ -252,12 +255,14 @@ export type SetTeamFill = {
  * The team `setName` names under `scope`, or null. `ops` is the reads spent
  * (see the module note). Reads the runs longest first; one inside a longer run
  * that named a team is not read or counted; the distinct rows that played the
- * season are counted by id, and exactly one fills.
+ * season are counted by id, and exactly one fills. `setLeagueIds` are the
+ * leagues on the set itself (NEO-991, the module note).
  */
 export async function teamFillForSetName(
   ctx: QueryCtx | MutationCtx,
   scope: BrandScope,
   setName: string,
+  setLeagueIds?: ReadonlyArray<Id<"leagues">>,
 ): Promise<{ fill: SetTeamFill | null; ops: number }> {
   if (scope.sportId === undefined || scope.year === undefined) return { fill: null, ops: 0 };
   const spans = setNameSpans(setName);
@@ -266,6 +271,7 @@ export async function teamFillForSetName(
   let ops = 0;
   const named: NameSpan[] = [];
   const counted = new Map<string, Doc<"teams">>();
+  const leagues = new Set<string>(setLeagueIds ?? []);
   for (const span of spans) {
     // The brand's own words never pick a team.
     if (brand && span.from >= brand.from && span.to <= brand.to) continue;
@@ -278,8 +284,12 @@ export async function teamFillForSetName(
     if (read.rows.length >= TEAM_ERA_SCAN_LIMIT) return { fill: null, ops };
     if (read.rows.length === 0) continue;
     named.push(span);
+    // NEO-991: the set's league may say which of one run's teams is meant.
+    const inLeague = pickTeamInLeague(read.rows, scope.year, leagues);
     // STRICT: no `allowPastEra`. Only teams that played the season count.
-    for (const row of teamsActiveInYear(read.rows, scope.year)) counted.set(row._id, row);
+    for (const row of inLeague ? [inLeague] : teamsActiveInYear(read.rows, scope.year)) {
+      counted.set(row._id, row);
+    }
     // Counted rows only grow, so two can never become one.
     if (counted.size > 1) return { fill: null, ops };
   }

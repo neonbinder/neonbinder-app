@@ -455,7 +455,7 @@ import {
   CARD_PLAYER_TEAM_MAX_CARDS,
   CARD_PLAYER_TEAM_MAX_PLAYERS_PER_CARD,
 } from "./lib/teamRow";
-import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
+import { setLeagueLoader } from "./lib/selectorLeagues";
 import {
   // NEO-331: names resolve link-only; only a New League answer (which carries
   // its level) creates. The sport default is never applied here: an
@@ -1895,7 +1895,7 @@ const gateTeamAnswerValidator = v.object({
       teamId: v.id("teams"),
       rowSportId: v.id("selectorOptions"),
       fullName: v.string(),
-      via: v.union(v.literal("year"), v.literal("players")),
+      via: v.union(v.literal("year"), v.literal("players"), v.literal("league")),
       agreesWithYear: v.boolean(),
     }),
   ),
@@ -1928,7 +1928,7 @@ type GateTeamAnswer = {
     teamId: Id<"teams">;
     rowSportId: Id<"selectorOptions">;
     fullName: string;
-    via: "year" | "players";
+    via: "year" | "players" | "league";
     agreesWithYear: boolean;
   } | null;
   ambiguous: boolean;
@@ -1949,11 +1949,14 @@ async function resolveGateTeamAnswer(
     cardPlayerIds?: Array<Array<Id<"players">>>;
     /** NEO-591 — the set's leagues, for a printed PLACE; see `resolveCardTeamName`. */
     placeLeagueIds?: () => Promise<ReadonlySet<string>>;
+    /** NEO-991 — the set's leagues, for a name several rows answer to. */
+    setLeagueIds?: () => Promise<ReadonlySet<string>>;
   },
 ): Promise<GateTeamAnswer> {
   const pick = await resolveCardTeamName(ctx, args.sportId, args.name, args.setYear, {
     ...(args.cardPlayerIds ? { cardPlayerIds: args.cardPlayerIds } : {}),
     ...(args.placeLeagueIds ? { placeLeagueIds: args.placeLeagueIds } : {}),
+    ...(args.setLeagueIds ? { setLeagueIds: args.setLeagueIds } : {}),
   });
   const ambiguous = pick.candidates.length > 1;
   const candidateTeamIds =
@@ -2056,18 +2059,14 @@ export const resolveGateTeamNames = internalQuery({
         });
       }
     }
-    let leagueIds: Promise<ReadonlySet<string>> | undefined;
-    const selectorOptionId = args.selectorOptionId;
-    const placeLeagueIds = selectorOptionId
-      ? () =>
-          (leagueIds ??= effectiveSetLeagueIds(ctx, selectorOptionId).then(
-            (ids) => new Set<string>(ids),
-          ))
+    // One loader, read by the place leg and the set-league rule alike.
+    const setLeagueIds = args.selectorOptionId
+      ? setLeagueLoader(ctx, args.selectorOptionId)
       : undefined;
     return await mapBounded(args.asks, (ask) =>
       resolveGateTeamAnswer(ctx, {
         sportId: args.sportId,
-        ...(placeLeagueIds ? { placeLeagueIds } : {}),
+        ...(setLeagueIds ? { placeLeagueIds: setLeagueIds, setLeagueIds } : {}),
         name: ask.name,
         ...(args.setYear !== undefined ? { setYear: args.setYear } : {}),
         ...(ask.cardPlayerIds ? { cardPlayerIds: ask.cardPlayerIds } : {}),
@@ -22730,20 +22729,18 @@ export const commitCardChecklistPrelude = internalMutation({
       cardPlayerIdCache.set(key, found);
       return found;
     };
-    // NEO-591 — the set's leagues for a printed PLACE, read once and only when
-    // a name no team answers to is asked (the gate reads the same, per query).
-    let setLeagueIds: Promise<ReadonlySet<string>> | undefined;
-    const placeLeagueIds = () =>
-      (setLeagueIds ??= effectiveSetLeagueIds(ctx, args.selectorOptionId).then(
-        (ids) => new Set<string>(ids),
-      ));
+    // The set's leagues, read once and only when they can matter: a printed
+    // PLACE no team answers to (NEO-591), or a name several rows answer to
+    // (NEO-991). The gate reads the same, per query.
+    const setLeagueIds = setLeagueLoader(ctx, args.selectorOptionId);
     // NEO-591 — one place search per name per call: the create-decision branch
     // and the resolve phase both ask `resolveTeamSilently` about a name, and
     // the search is a bounded read. Emptied when a team is written (below).
     const placeCache = new Map<string, Promise<Doc<"teams">[]>>();
     const resolveTeamSilently = async (name: string): Promise<Id<"teams"> | null> => {
       const pick = await resolveCardTeamName(ctx, args.sportId, name, setYear, {
-        placeLeagueIds,
+        placeLeagueIds: setLeagueIds,
+        setLeagueIds,
         placeCache,
         loadCardPlayerIds: async () => {
           const entry = playersByTeamKey.get(normalizeTeamName(name.trim()));

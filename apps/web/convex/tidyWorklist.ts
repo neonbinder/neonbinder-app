@@ -62,6 +62,7 @@ import {
 } from "./features/cardAttention";
 import { leafDefaultPrintRun, liveAttentionFor } from "./features/cardAttentionLive";
 import { loadTagMap } from "./lib/attributeTagStore";
+import { teamChoiceLabels } from "./lib/teamRow";
 import { careerGapPairs, careerGapsByCardFrom, type CareerGapPair } from "./lib/careerGapPairs";
 import { COVERAGE_PAIRS_PER_INTERNAL_READ } from "./careerCoverage";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
@@ -534,12 +535,14 @@ export const worklistNameEvidence = internalQuery({
         };
       }
       if (item.candidateTeamIds && item.candidateTeamIds.length > 0) {
-        const teams: Array<{ teamId: string; name: string }> = [];
+        const rows: Array<Doc<"teams">> = [];
         for (const teamId of item.candidateTeamIds) {
           const team = await ctx.db.get(teamId);
-          if (team) teams.push({ teamId, name: teamFullName(team) });
+          if (team) rows.push(team);
         }
-        evidence.candidateTeams = teams;
+        // NEO-991 — two teams of one name are told apart by league.
+        const names = await teamChoiceLabels(ctx, rows, { years: false });
+        evidence.candidateTeams = rows.map((team, i) => ({ teamId: team._id, name: names[i] }));
       }
       out.push({ key: item.key, evidence });
     }
@@ -608,6 +611,17 @@ export const worklistTeamEvidence = internalQuery({
         const team = await ctx.db.get(id as Id<"teams">);
         names.set(id, team ? teamFullName(team) : "Team");
       }
+      // NEO-991 — two teams of one name are told apart by league.
+      const count = new Map<string, number>();
+      for (const name of names.values()) count.set(name, (count.get(name) ?? 0) + 1);
+      const shared: Array<Doc<"teams">> = [];
+      for (const [id, name] of names) {
+        if ((count.get(name) ?? 0) < 2) continue;
+        const team = await ctx.db.get(id as Id<"teams">);
+        if (team) shared.push(team);
+      }
+      const labels = await teamChoiceLabels(ctx, shared, { years: false });
+      shared.forEach((team, i) => names.set(team._id, labels[i]));
       const players: Array<{ playerId: string; name: string }> = [];
       for (const id of playerIds) {
         const player = await ctx.db.get(id as Id<"players">);

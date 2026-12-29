@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_TEAMS } from "../../../../convex/features/cardAttention";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "../../../../convex/lib/teamLine";
+import { teamOptionLabels } from "../../../../lib/teams/team-era";
+import { useStaleWhileLoading } from "../../../../src/hooks/useStaleWhileLoading";
 import NeonButton from "../../../modules/NeonButton";
 import { useFieldToast } from "../../CardDetailFields";
 import EntityLinkSearch from "../../EntityLinkSearch";
@@ -123,12 +125,29 @@ export default function TeamTile({
   useInlinePart(searchFor !== null, closeSearch, searchScopeRef);
   const gaps = attention.items.flatMap((i) => (i.kind === "careerGap" ? [i] : []));
   const setYear = useSetYear(leafId, gaps.length > 0);
+  const teamsOnCard = row.teamOnCardIds ?? [];
+  // The career teams a gap team can be swapped for (NEO-672); none for a team that is no gap.
+  const swapsFor = (teamId: string) => {
+    const gap = gaps.find((g) => g.teamId === teamId);
+    if (!gap) return [];
+    const stints = context?.players.find((p) => p.playerId === gap.playerId)?.stints ?? [];
+    return careerSwapOptions({ stints, teamsOnCard, setYear });
+  };
+  // Every team name the tile writes: the card's teams and their swaps.
+  const teamLabel = useTileTeamLabels(
+    (context?.teams ?? [])
+      .filter((t) => t.onCard)
+      .flatMap((t) => [
+        { teamId: t.teamId as string, name: t.name },
+        ...swapsFor(t.teamId).map((o) => ({ teamId: o.teamId, name: o.teamName })),
+      ]),
+    sportId,
+  );
 
   if (attention.items.some((i) => i.kind === "sourcesDisagree" && i.field === "teams")) {
     return <TidyTile heading="Team" level="waiting" waitingText="Waiting on the spelling above" />;
   }
 
-  const teamsOnCard = row.teamOnCardIds ?? [];
   const nameOpen = attention.items.some((i) => i.kind === "teamName");
   const noTeam = attention.items.some((i) => i.kind === "noTeam");
   const confirmedNone = teamsOnCard.length === 0 && row.teamNoneConfirmedAt !== undefined;
@@ -259,53 +278,54 @@ export default function TeamTile({
       ))}
 
       {unrowed.map((team) => {
-        const gap = gaps.find((g) => g.teamId === team.teamId);
-        const stints = ctx.players.find((p) => p.playerId === gap?.playerId)?.stints ?? [];
-        const swaps =
-          gap && searchFor === null ? careerSwapOptions({ stints, teamsOnCard, setYear }) : [];
+        const teamText = teamLabel(team.teamId, team.name);
+        const swaps = searchFor === null ? swapsFor(team.teamId) : [];
         const swapLabelId = `swap-for-${row._id}-${team.teamId}`;
         return (
           <div
             key={team.teamId}
             role="group"
-            aria-label={`Team ${team.name}`}
+            aria-label={`Team ${teamText}`}
             className="grid gap-1.5"
           >
             <EditLine
-              editLabel={`Edit ${team.name}`}
+              editLabel={`Edit ${teamText}`}
               busy={write.busy}
               onEdit={(opener) => openSearch({ kind: "change", teamId: team.teamId }, opener)}
               textClass="text-sm font-medium text-ink"
             >
-              {team.name}
+              {teamText}
             </EditLine>
             {swaps.length > 0 && (
               // Its own inset with a rule down the side, so on a two-team card the
               // pills belong to the team above and never head the next team's row.
               <div className="mb-1 ml-1 grid gap-1 border-l-2 border-neon-blue-text/40 pl-2.5">
                 <p id={swapLabelId} className="text-xs text-ink-2 wrap-anywhere">
-                  Swap {team.name} for
+                  Swap {teamText} for
                 </p>
                 <ul role="list" className="flex flex-wrap gap-1.5" aria-labelledby={swapLabelId}>
-                  {swaps.map((option) => (
-                    <li key={option.teamId} className="max-w-full">
-                      <TeamChip
-                        label={option.teamName}
-                        on={false}
-                        variant="action"
-                        suffix={option.years}
-                        accessibleName={`Swap ${team.name} for ${option.teamName} · ${option.years}`}
-                        busy={write.busy}
-                        onClick={() =>
-                          void swapTeam(
-                            team.teamId,
-                            option.teamId as Id<"teams">,
-                            `Swapped ${team.name} for ${option.teamName}.`,
-                          )
-                        }
-                      />
-                    </li>
-                  ))}
+                  {swaps.map((option) => {
+                    const optionText = teamLabel(option.teamId, option.teamName);
+                    return (
+                      <li key={option.teamId} className="max-w-full">
+                        <TeamChip
+                          label={optionText}
+                          on={false}
+                          variant="action"
+                          suffix={option.years}
+                          accessibleName={`Swap ${teamText} for ${optionText} · ${option.years}`}
+                          busy={write.busy}
+                          onClick={() =>
+                            void swapTeam(
+                              team.teamId,
+                              option.teamId as Id<"teams">,
+                              `Swapped ${teamText} for ${optionText}.`,
+                            )
+                          }
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -429,6 +449,42 @@ export default function TeamTile({
       )}
     </TidyTile>
   );
+}
+
+const NONE: never[] = [];
+
+/**
+ * NEO-991 — how the tile writes a team's name: the league is added only where
+ * another team the tile writes has the same name. Rows and leagues are read
+ * only then.
+ */
+function useTileTeamLabels(
+  written: ReadonlyArray<{ teamId: string; name: string }>,
+  sportId: Id<"selectorOptions"> | undefined,
+): (teamId: string, name: string) => string {
+  const names = new Map(written.map((t) => [t.teamId, t.name] as const));
+  const counts = new Map<string, number>();
+  for (const name of names.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const shared = [...names].filter(([, name]) => (counts.get(name) ?? 0) > 1);
+  const ids = shared.map(([id]) => id as Id<"teams">).sort();
+  const rowsLive = useQuery(api.teams.getManyByIds, ids.length > 0 ? { ids } : "skip");
+  const leaguesLive = useQuery(api.leagues.list, sportId && ids.length > 0 ? { sportId } : "skip");
+  // Held over a reload, or two names would read the same while it runs.
+  const rows = useStaleWhileLoading(ids.length > 0 ? rowsLive : NONE, sportId ?? "");
+  const leagues = useStaleWhileLoading(sportId && ids.length > 0 ? leaguesLive : NONE, sportId ?? "");
+
+  const leagueById = new Map(
+    (leagues ?? []).map((l) => [l._id as string, l.abbreviation ?? l.name] as const),
+  );
+  const leagueIdByTeam = new Map((rows ?? []).map((t) => [t._id as string, t.leagueId] as const));
+  const labels = teamOptionLabels(
+    shared.map(([id, name]) => {
+      const leagueId = leagueIdByTeam.get(id);
+      return { name, league: leagueId ? leagueById.get(leagueId) : undefined };
+    }),
+  );
+  const labelById = new Map(shared.map(([id], i) => [id, labels[i]] as const));
+  return (teamId, name) => labelById.get(teamId) ?? name;
 }
 
 /** "Apply to the other Jimmie Foxx card" / "Apply to all 4 other Johnny Bench & Pete Rose cards". Never offered on a card with no player. */
