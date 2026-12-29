@@ -31,6 +31,12 @@ export interface Listing {
   card: Record<string, unknown> | null;
 }
 
+/** The market values a test gave a card's seller-sheet row, in dollars (NEO-1098). */
+export interface SheetPrice {
+  lastSoldPrice?: number;
+  leastPriceForType?: number;
+}
+
 export interface Miss {
   key: string;
   kind: "catalogue" | "needs-model";
@@ -58,6 +64,12 @@ export interface NamespaceState {
   faults: FaultRule[];
   misses: Map<string, Miss>;
   lastSeen: number;
+  /**
+   * `POST /__fake/sheet-prices` (NEO-1098), keyed `listingKey(cardId,
+   * condition)`, with an empty condition for "every condition". Cleared with
+   * the rest by a reset.
+   */
+  sheetPrices?: Map<string, SheetPrice>;
   /** The fake eBay's sellers for this namespace (NEO-555, `src/ebay/state.ts`); cleared with the rest by a reset. */
   ebay?: Partial<Record<EbaySeller, EbaySellerState>>;
   /** The fake MySlabs seller account for this namespace (NEO-749, `src/myslabs/state.ts`); cleared with the rest by a reset. */

@@ -111,6 +111,9 @@ const sheetRowPaths = (row: string): string[] => [
   `${row}.sellerImgFront`,
   `${row}.sellerImgBack`,
   `${row}.productId`,
+  // NEO-1098: BSC leaves these off a card with no sales; `accept` ignores them.
+  `${row}.lastSoldPrice`,
+  `${row}.leastPriceForType`,
 ];
 
 /**
@@ -130,7 +133,8 @@ const sheetRowPaths = (row: string): string[] => [
  *   card-listing  fetchBscCardTeamNameAttempt: id, teamName, playerAttribute.
  *   profile       sellerProfile.sellerId / sellerStoreName (bsc-adapter,
  *                 bscSeller.fetchBscSellerId).
- *   seller sheet  lib/bscSheetPlan.narrowBscSheetRow, bare array or {results}.
+ *   seller sheet  lib/bscSheetPlan.narrowBscSheetRow, bare array or {results},
+ *                 plus the market prices lastSoldPrice and leastPriceForType.
  *   order history lib/bscOrders.parseBscOrderHistoryPage.
  */
 export const SHAPE_PATHS = Object.freeze({
