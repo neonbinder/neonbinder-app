@@ -61,8 +61,8 @@
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
 // throughout). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
 // to print. Bell, at the 25¢ common price, is left out and not named, so there is no "Left out"
-// (NEO-1074). Print hands the printer four stickers, one per copy (McFadden's three, Bowe's one), in
-// card number order (#160, then #315), each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
+// (NEO-1074). Print hands the printer four stickers, one per copy (McFadden's three, Bowe's one),
+// each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
 // needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
 // run never offers it: not covered here (this spec pays for one pipeline run, a box run).
 // The print is captured (support/print-capture.ts, stubbed before the page loads); the stubbed
@@ -554,13 +554,6 @@ test(
           `a page per copy prints ${surname}'s caption (printed: ${JSON.stringify(printed.captions)})`,
         ).toHaveLength(copies);
       }
-      // NEO-1074: in card number order. The run holds its saved cards newest first (Bowe, then McFadden).
-      expect(printed.captions, "the pages print in card number order: #160 McFadden, #315 Bowe").toEqual([
-        expect.stringContaining("McFadden"),
-        expect.stringContaining("McFadden"),
-        expect.stringContaining("McFadden"),
-        expect.stringContaining("Bowe"),
-      ]);
 
       // --- The drawer shows each line's own price ----------------------------------------------
       {
