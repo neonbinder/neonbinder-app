@@ -8,8 +8,8 @@ men's and women's). Written with the code; the PR ships it with the flag off.
 **Code:** `apps/web/convex/soccerSync.ts` (cron entry, lease, plan, safety stop,
 apply), `soccerSyncWrites.ts` (every read and write), `adapters/espnSoccer.ts`
 (the calls and the league list), `lib/soccerSync/` (sport row, passes, the
-women's name-match rule, the sync-state rows), `lib/sourceRosterWrites.ts` (the
-writers shared with the other sports).
+women's name-match rule, the two-clubs rule, the sync-state rows),
+`lib/sourceRosterWrites.ts` (the writers shared with the other sports).
 
 Nothing in this document names a deployment or an account. ESPN's calls need no
 key. Only the facts the night writes (a name, a birth date, a team-season, an id)
@@ -35,6 +35,18 @@ reach NB; everything else is dropped at the adapter.
   season and `lastRun.season` stays absent. Each roster answers with its own
   label, the season's start year, which is NB's stint year as it is. Every stint
   is a closed `{S, S}` that extends through the shared path.
+- **Two clubs at once: nothing is written.** ESPN sometimes gives two namesakes
+  one athlete id. A person listed on the rosters of two or more different clubs
+  in one pass gets nothing that night, from either club: no new player, link,
+  stint, extension, birth date or question, and his held id is not replaced.
+  `lastRun.detail.failures` names him and his clubs (section 2), so the right
+  club can be found by research; `held` counts him once.
+  - A club is its ESPN team id, so one club in two competitions is one club.
+  - Men's and women's ids are separate.
+  - Only a roster the pass writes from counts (section 8). National teams are
+    not read, so they never count.
+  - A transfer ESPN lists only at the new club is written as usual.
+  - A namesake with his own id is handled as usual.
 - **Only a season that is on.** A club is written only while today is inside the
   dates ESPN gives for that season. Outside them nothing is written for it and
   the league is noted. A roster that says its squad is from another season than
@@ -112,10 +124,19 @@ makes the plan's reads and writes nothing but its summary.
 (`playersCreated`, `stintsAdded`, `stintsExtended`, `birthDatesFilled`,
 `teamsWaiting`, `held`, `suggestionsRaised`, `failedFetches`, ...). A real run
 also carries `detail.planCounts`, what its plan counted. `detail.failures` lists
-the failures, then the notes, then the waiting clubs, then the folded notes (one
-per league for empty rosters, other-season rosters and wrong capitals), up to 25
-lines of 500 characters. When there are more, the 25th line reads
-`and N more line(s)`; `teamsWaiting` counts every waiting club.
+the failures, then the people on two clubs, then the notes, then the waiting
+clubs, then the folded notes (one per league for empty rosters, other-season
+rosters and wrong capitals), up to 25 lines of 500 characters. When there are
+more, the 25th line reads `and N more line(s)`; `teamsWaiting` counts every
+waiting club.
+
+The people on two clubs read `Held: ESPN lists N person(s) on two or more clubs
+at once; nothing was written for them: <name> (<athlete id>) at <club> (<id>),
+<club> (<id>); ...`, over as many lines as they need. A dry run lists them too.
+The plan reads the leagues one at a time, so `planCounts` (and a dry run's
+counts) can still include a person whose second club is in a later league; the
+real run's `counts` do not.
+
 `lastSuccessStartedAt` moves only on an `ok` real run of that pass.
 `leagueSeasons` is described above; a dry run and a stopped run record it too.
 A held night's lease shows as `leaseHeldUntil` on `mensClubs`.
@@ -187,6 +208,15 @@ Management.
 
 ## 8. Known limits
 
+- A person is seen on two clubs only when both rosters are ones the pass writes
+  from that night. A club no NB team holds (not read), a failed or empty roster,
+  another season's squad or a season that is not on does not count, so the other
+  club writes him that night. A roster that could not be read is not a second
+  club, as with every other failure.
+- While ESPN still lists a transferred player at his old club too, he is held
+  until ESPN drops him from it.
+- The rule stops new writes only. A stint, player or link an earlier night or a
+  load wrote is left as it is.
 - There is no automatic resume: a club or league that failed waits for the next
   night.
 - Women's clubs that no NB team holds wait every night, and nothing is written
