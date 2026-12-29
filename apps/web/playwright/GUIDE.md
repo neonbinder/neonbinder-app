@@ -353,7 +353,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   (`slow`, `tooManyRequests`, `unavailable`, `hangs`, `answersUnavailable`,
   `answersEmpty`), and the
   `BscFake` class behind the `bscFake` fixture (`setFaults`, `addOrder`, `pollNow`,
-  `clear`; teardown is automatic). The fake keeps ONE fault list per worker for both
+  `setSheetPrices` (NEO-1098: the market prices on the worker's fake seller sheet,
+  set before the Add Cards run that reads them), `clear`; teardown is automatic). The fake keeps ONE fault list per worker for both
   sites and each post replaces it, so the class holds each site's rules and always
   posts them merged (`setSiteFaults`). See "BuySportsCards is the fake" under
   Worker-state seeding.

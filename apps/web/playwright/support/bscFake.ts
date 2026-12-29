@@ -212,6 +212,18 @@ export type BscOrderItem =
   | { cardId: string; condition: string; quantity: number; priceCents?: number; sellerSku?: string }
   | { listedCardNumber: string; quantity: number; priceCents?: number };
 
+/**
+ * NEO-1098: one card's market prices on the worker's fake seller sheet, in dollars
+ * (`api.testing.setMyBscSheetPrices`). `nbCardId` is the NB card, read off its
+ * drawer's address bar (`catalogCards` in ./collection.ts). No `condition` = every one.
+ */
+export interface BscSheetPrice {
+  nbCardId: string;
+  condition?: string;
+  lastSoldPrice?: number;
+  leastPriceForType?: number;
+}
+
 /** An order a buyer places, in NB's terms (`api.testing.addMyBscOrder`). */
 export interface BscOrder {
   orderNo?: string;
@@ -222,8 +234,8 @@ export interface BscOrder {
 }
 
 const STATUS = /^\[testing-bsc-fake\] /;
-export const DONE = /^\[testing-bsc-fake\] (Fault rules set|Order added|Order shipped|Cleared|Polled)/;
-export const FAILED = /^\[testing-bsc-fake\] (Error:|Give exactly|\?(rules|order|clear|poll|ship)=|Testing mode)/;
+export const DONE = /^\[testing-bsc-fake\] (Fault rules set|Order added|Order shipped|Sheet prices set|Cleared|Polled)/;
+export const FAILED = /^\[testing-bsc-fake\] (Error:|Give exactly|\?(rules|order|clear|poll|ship|prices)=|Testing mode)/;
 
 /**
  * The control a spec drives through the `bscFake` fixture. One per test, bound
@@ -232,6 +244,7 @@ export const FAILED = /^\[testing-bsc-fake\] (Error:|Give exactly|\?(rules|order
 export class BscFake {
   private rulesSet = false;
   private gateAtRisk = false;
+  private pricesSet = false;
   /** The worker's rules per site, as last posted (the fake holds them merged). */
   private readonly rules: Record<FakeSite, readonly FakeFaultRule[]> = { bsc: [], ebay: [], myslabs: [] };
 
@@ -304,6 +317,21 @@ export class BscFake {
   }
 
   /**
+   * NEO-1098: replace the market prices on the worker's fake seller sheet (at most 500).
+   * NB reads them when an Add Cards run starts on the cards' checklist, so set them
+   * BEFORE the run. A sheet that says nothing about a card's last sale never takes back
+   * one NB already saved; removing the sign-in drops everything saved. Teardown clears
+   * the fake's side.
+   *
+   * Contract: ENTRY the worker is signed in. EXIT the fake's sheet says exactly `prices`.
+   */
+  async setSheetPrices(prices: readonly BscSheetPrice[]): Promise<void> {
+    this.pricesSet = true;
+    await this.hop(`prices=${encodeURIComponent(JSON.stringify(prices))}`, `Sheet prices set: ${prices.length}\\.`);
+    this.pricesSet = prices.length > 0;
+  }
+
+  /**
    * Run the worker's BuySportsCards sales poll now and wait for it (`api.testing.pollMySalesNow`).
    * Passes whether it or the cron's poll stores the order: assert the screen after it, never the count.
    */
@@ -328,6 +356,15 @@ export class BscFake {
   }
 
   /**
+   * NEO-1098: drop whatever an EARLIER spec left on this worker, faults and its own call
+   * gate, whether or not this test set any. NB puts off a price read for up to 15 minutes
+   * after a 429 or a run of failures, so a spec that waits on prices starts here.
+   */
+  async clearLeftovers(): Promise<void> {
+    await this.hop("clear=all", "Cleared");
+  }
+
+  /**
    * NEO-644: cancel the background BSC team lookups this worker's test user
    * queued (`clear=lane`, `api.testing.cancelMyBscTeamChecks`), and no other
    * worker's. The lane is one slot per deployment, so a spec that leaves cards
@@ -349,9 +386,13 @@ export class BscFake {
     return Number(n);
   }
 
-  /** The fixture's teardown: `clear()`, and it throws if the fake or the gate could not be cleared. */
+  /** The fixture's teardown: `clear()` and the sheet prices, and it throws if any could not be cleared. */
   async teardown(): Promise<void> {
-    await this.clear();
+    try {
+      await this.clear();
+    } finally {
+      if (this.pricesSet) await this.setSheetPrices([]);
+    }
   }
 
   /** Opens the hop, waits for its line to read `expected` (a regex source) and returns that line's text. */
