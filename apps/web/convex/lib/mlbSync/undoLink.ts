@@ -24,6 +24,9 @@
  * place of `{S, S}`, with `S` the season's ending-year label. Everything else
  * is the same.
  *
+ * NEO-956: ESPN's soccer leagues do not share a season label, so one link has no
+ * single `S`. `planUndoLinkBySeason` is the same rule with `S` given per team.
+ *
  * Pure: no `ctx`, no server module. Takes only types from `_generated`.
  */
 import type { Id } from "../../_generated/dataModel";
@@ -61,6 +64,17 @@ const yearOfDate = (birthDate: string): number | undefined => {
   return Number.isInteger(year) ? year : undefined;
 };
 
+/** Rules 1 and 2: the birth date goes, and the birth year when it is the date's. */
+const birthTakeBack = (
+  player: UndoPlayer,
+): Pick<UndoLinkPlan, "clearBirthDate" | "clearBirthYear"> => ({
+  clearBirthDate: player.birthDate !== undefined,
+  clearBirthYear:
+    player.birthDate !== undefined &&
+    player.birthYear !== undefined &&
+    player.birthYear === yearOfDate(player.birthDate),
+});
+
 /**
  * The stints a link may have added: playing, one season, that season `S`
  * (`{S, S}`, or `{S-1, S}` for a source whose season has `span` 1).
@@ -87,12 +101,6 @@ export function planUndoLink(input: {
   span?: SeasonSpan;
 }): UndoLinkPlan {
   const { player, season, mlbTeamIds, span } = input;
-  const clearBirthDate = player.birthDate !== undefined;
-  const clearBirthYear =
-    player.birthDate !== undefined &&
-    player.birthYear !== undefined &&
-    player.birthYear === yearOfDate(player.birthDate);
-
   const removeStintIndexes: number[] = [];
   const removedStints: UndoStint[] = [];
   (player.teamYears ?? []).forEach((stint, index) => {
@@ -101,5 +109,27 @@ export function planUndoLink(input: {
       removedStints.push(stint);
     }
   });
-  return { clearBirthDate, clearBirthYear, removeStintIndexes, removedStints };
+  return { ...birthTakeBack(player), removeStintIndexes, removedStints };
+}
+
+/**
+ * NEO-956: `planUndoLink` with one season per team. `seasonOfTeam` holds the
+ * teams that carry the source's club id, each with the stint year the source
+ * last read it under. A team that is not in it keeps its stints.
+ */
+export function planUndoLinkBySeason(input: {
+  player: UndoPlayer;
+  seasonOfTeam: ReadonlyMap<Id<"teams">, number>;
+}): UndoLinkPlan {
+  const { player, seasonOfTeam } = input;
+  const removeStintIndexes: number[] = [];
+  const removedStints: UndoStint[] = [];
+  (player.teamYears ?? []).forEach((stint, index) => {
+    const season = seasonOfTeam.get(stint.teamId);
+    if (season !== undefined && isLinkSeasonStint(stint, season)) {
+      removeStintIndexes.push(index);
+      removedStints.push(stint);
+    }
+  });
+  return { ...birthTakeBack(player), removeStintIndexes, removedStints };
 }

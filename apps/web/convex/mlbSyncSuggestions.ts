@@ -69,6 +69,7 @@ import { basketballSportId, findBasketballSportId } from "./lib/basketballSync/s
 import { findFootballSportId, footballSportId } from "./lib/footballSync/sportRow";
 import { findHockeySportId, hockeySportId } from "./lib/hockeySync/sportRow";
 import { findSoccerSportId, soccerSportId } from "./lib/soccerSync/sportRow";
+import type { SoccerSyncPass } from "./lib/soccerSync/state";
 import { sourceWordsOf } from "../lib/mlb-sync/source-words";
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isBirthDateSettled } from "./lib/settledBirthDate";
@@ -79,7 +80,7 @@ import {
   classifySeasonSpan,
   type SeasonSpan,
 } from "./lib/collegeSync/seasonSpan";
-import { isLinkSeasonStint, planUndoLink } from "./lib/mlbSync/undoLink";
+import { isLinkSeasonStint, planUndoLink, planUndoLinkBySeason } from "./lib/mlbSync/undoLink";
 import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { ruledOutAtSeason } from "../lib/players/stint-age";
@@ -2483,7 +2484,10 @@ type UndoPlan = ReturnType<typeof planUndoLink>;
  * (`espnMcbbAthleteId`, `espnWcbbAthleteId`), the same rule read for the college
  * basketball team slot with the source's two-year season, `{L-1, L}`. `nhl`
  * (NEO-907) is the NHL player id (`nhlPlayerId`), the same rule read for the
- * NHL team slot in the stint year the NHL roster pass last read. The
+ * NHL team slot in the stint year the NHL roster pass last read.
+ * `mensSoccer` and `womensSoccer` (NEO-956) are ESPN's soccer athlete ids
+ * (`espnSoccerAthleteId`, `espnWomensSoccerAthleteId`), the same rule read for
+ * the soccer team slot with each club's own stint year (`soccerLink`). The
  * ESPN id is a link only, and a coach key's stints (NFL, college, NBA, WNBA or
  * NHL) are manager stints, which that rule always keeps, so none of them
  * contributes a plan.
@@ -2501,7 +2505,48 @@ type HeldLinks = {
   mcbb?: { season: number; plan: UndoPlan };
   wcbb?: { season: number; plan: UndoPlan };
   nhl?: { season: number; plan: UndoPlan };
+  mensSoccer?: { season: number; plan: UndoPlan };
+  womensSoccer?: { season: number; plan: UndoPlan };
 };
+
+/**
+ * NEO-956 — one soccer side of `readHeldLinks`. ESPN's soccer leagues do not
+ * share a season label, so each club's stint year is the one its pass last read
+ * it under (`soccerSyncState.leagueSeasons`, by the team's `espnSoccerTeamId`).
+ * The calendar year only while the pass has recorded no club at all; a club
+ * missing from a filled list keeps its stint.
+ *
+ * `season` is what the "Who is this?" question carries: the removed stint's own
+ * year when exactly one goes, else the latest of those that go, and with none
+ * to go the latest year the pass recorded.
+ */
+async function soccerLink(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  pass: SoccerSyncPass,
+): Promise<{ season: number; plan: UndoPlan }> {
+  const row = await ctx.db
+    .query("soccerSyncState")
+    .withIndex("by_pass", (q) => q.eq("pass", pass))
+    .first();
+  const recorded = new Map<string, number>();
+  for (const entry of row?.leagueSeasons ?? []) {
+    for (const club of entry.clubs) recorded.set(club, entry.season);
+  }
+  const calendarYear = new Date().getUTCFullYear();
+  const seasonOfTeam = new Map<Id<"teams">, number>();
+  for (const teamId of new Set((player.teamYears ?? []).map((stint) => stint.teamId))) {
+    const code = (await ctx.db.get(teamId))?.externalIds?.espnSoccerTeamId;
+    if (code === undefined) continue;
+    const season = recorded.size === 0 ? calendarYear : recorded.get(code);
+    if (season !== undefined) seasonOfTeam.set(teamId, season);
+  }
+  const plan = planUndoLinkBySeason({ player, seasonOfTeam });
+  // A removed stint is `{S, S}`, so its `toYear` is its season.
+  const taken = plan.removedStints.map((stint) => stint.toYear!);
+  const years = taken.length > 0 ? taken : [...recorded.values()];
+  return { season: years.length > 0 ? Math.max(...years) : calendarYear, plan };
+}
 
 /** NEO-835 — one college basketball side of `readHeldLinks`: the source's span, its pass's season. */
 async function collegeBasketballLink(
@@ -2610,6 +2655,12 @@ async function readHeldLinks(
       }),
     };
   }
+  if (held.espnSoccerAthleteId !== undefined) {
+    links.mensSoccer = await soccerLink(ctx, player, "mensClubs");
+  }
+  if (held.espnWomensSoccerAthleteId !== undefined) {
+    links.womensSoccer = await soccerLink(ctx, player, "womensClubs");
+  }
   return links;
 }
 
@@ -2634,6 +2685,8 @@ function combinedTakeBack(links: HeldLinks): {
     links.mcbb?.plan,
     links.wcbb?.plan,
     links.nhl?.plan,
+    links.mensSoccer?.plan,
+    links.womensSoccer?.plan,
   ].filter(
     (plan): plan is UndoPlan => plan !== undefined,
   );
@@ -2813,7 +2866,8 @@ async function raiseSourceQuestion(
  * Take every sync link off a player, in one transaction: what the MLB Undo
  * link did (NEO-699), what each football take-off did (NEO-771; the college
  * one, NEO-772; the npb.jp one, NEO-827; the NBA and WNBA ones, NEO-834; the
- * college basketball ones, NEO-835; the NHL one, NEO-907) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
+ * college basketball ones, NEO-835; the NHL one, NEO-907; the men's and women's
+ * soccer ones, NEO-956) and the Wikidata id, as one operation. Nothing is stored about what a link added, so
  * this is the rule in `planUndoLink` (the same one the preview shows), once
  * per side that holds an id:
  *  - the MLB id and the Wikidata id come off `externalIds`; the football ids
@@ -2947,6 +3001,17 @@ export const removeSyncLinks = mutation({
     if (links.nhl && nhlValue !== undefined) {
       const key = { slot: "nhlPlayerId" as const, value: nhlValue };
       if (await raiseSourceQuestion(ctx, player, "nhl", key, links.nhl)) asked = true;
+    }
+    // NEO-956: ESPN's soccer athlete ids, men's and women's, one id per person each.
+    const mensSoccerValue = links.held.espnSoccerAthleteId;
+    if (links.mensSoccer && mensSoccerValue !== undefined) {
+      const key = { slot: "espnSoccerAthleteId" as const, value: mensSoccerValue };
+      if (await raiseSourceQuestion(ctx, player, "espnSoccer", key, links.mensSoccer)) asked = true;
+    }
+    const womensSoccerValue = links.held.espnWomensSoccerAthleteId;
+    if (links.womensSoccer && womensSoccerValue !== undefined) {
+      const key = { slot: "espnWomensSoccerAthleteId" as const, value: womensSoccerValue };
+      if (await raiseSourceQuestion(ctx, player, "espnSoccer", key, links.womensSoccer)) asked = true;
     }
     return { status: "removed" as const, asked };
   },
