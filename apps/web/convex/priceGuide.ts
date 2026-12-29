@@ -5,7 +5,8 @@
  * An Add Cards run queues the checklists it uses (`queueRead`, one row per
  * owner, checklist and condition), and `readQueued` works the owner's queue one
  * sheet at a time. The listing drain saves the same values from the sheets it
- * already reads (`saveSheetValues`).
+ * already reads (`saveSheetValues`). The screens read them back with `forCards`
+ * and `forChecklists`, each only ever the caller's own rows.
  *
  * Two sheet reads for one seller must never overlap (BSC answers them with two
  * rows per card, NEO-415), so a price read holds the owner's drain lease
@@ -16,15 +17,17 @@
  * a drain reads.
  *
  * Guidance only: nothing here writes `minPriceCents` or `variantCommonPrices`.
- * Internal functions only so far.
+ * The public queries' arguments, fields and errors name no marketplace and
+ * return no marketplace condition key.
  */
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
-import { internalAction, internalMutation } from "./_generated/server";
+import { internalAction, internalMutation, query } from "./_generated/server";
+import { requireSignedIn } from "./auth";
 import { collectionCopyConditionValidator } from "./schema";
-import { defaultConditionOf } from "./collection";
+import { COLLECTION_ERRORS, defaultConditionOf, refuse } from "./collection";
 import { listingCredentialOf, listingStateOf, newToken, pushesCounts, pushesCountsNow } from "./listingOutbox";
 import { DRAIN_CONTINUE_MS, readSheets } from "./listingDrain";
 import {
@@ -56,6 +59,10 @@ export const PRICE_READ_BACKOFF_MS = 60 * 1000;
 export const PRICE_SAVE_CARDS = 500;
 /** A drain that changed nothing stamps `readAt` again only after this long. */
 export const PRICE_SYNC_RESTAMP_MS = 60 * 60 * 1000;
+/** Cards one `forCards` call may ask about. */
+export const MAX_PRICE_CARDS_READ = 100;
+/** Checklists one `forChecklists` call may ask about. */
+export const MAX_PRICE_CHECKLISTS_READ = 200;
 
 const SOURCE = "bsc" as const;
 
@@ -277,8 +284,8 @@ const sheetPriceValidator = v.object({
  * (`lib/priceGuide.sheetPriceValues`), from a price read or from the drain.
  * Dropped when the owner is no longer connected. Only the cards in `values`
  * change, and only when a value differs: an absent or zero last sold keeps the
- * stored one, an absent lowest listed clears it, and a card with neither gets no
- * row. `PRICE_SAVE_CARDS` cards a transaction, the rest on the scheduler. The
+ * stored one, an absent or zero lowest listed (nothing is listed) clears it, and
+ * a card with neither gets no row. `PRICE_SAVE_CARDS` cards a transaction, the rest on the scheduler. The
  * last one drops the rows of cards no longer in `cardIds` (the whole
  * checklist), works out the suggestion and stamps the checklist row: a price
  * read always, a drain only on a change or after `PRICE_SYNC_RESTAMP_MS`.
@@ -310,7 +317,8 @@ export const saveSheetValues = internalMutation({
         .collect();
       const row = stored.find((r) => r.source === SOURCE && r.conditionKey === conditionKey);
       const lastSoldCents = value.lastSoldCents ? value.lastSoldCents : row?.lastSoldCents;
-      const { lowestListedCents } = value;
+      // A lowest listed of 0 is BuySportsCards saying nothing is listed.
+      const lowestListedCents = value.lowestListedCents || undefined;
       if (!row) {
         if (lastSoldCents === undefined && lowestListedCents === undefined) continue;
         await ctx.db.insert("priceGuideValues", {
@@ -381,6 +389,126 @@ export const saveSheetValues = internalMutation({
     if (args.from === "drain" && !changed && fresh && checklist.suggestedCents === suggestedCents) return null;
     await ctx.db.patch(checklist._id, { readAt: now, suggestedCents });
     return null;
+  },
+});
+
+// ── The screens' reads ─────────────────────────────────────────────────────
+
+/**
+ * The keys an NB condition's values are saved under, the modern and the vintage
+ * one. The two vocabularies share no key, so either match is exact and neither
+ * needs the card's year read.
+ */
+function conditionKeysOf(condition: NbCondition): ReadonlySet<string> {
+  return new Set([bscConditionFor(condition, "modern"), bscConditionFor(condition, "vintage")]);
+}
+
+export const cardPriceValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  /** As asked; absent when the caller gave none and the default was used. */
+  condition: v.optional(collectionCopyConditionValidator),
+  lastSoldCents: v.optional(v.number()),
+  lowestListedCents: v.optional(v.number()),
+  readAt: v.optional(v.number()),
+});
+
+/**
+ * The caller's saved values for up to `MAX_PRICE_CARDS_READ` cards, each in the
+ * condition given, else the caller's default, and in no other. A card with no
+ * value in it, and an id that is not a card id, are left out. The same card may
+ * be asked about in two conditions; the same pair is answered once.
+ */
+export const forCards = query({
+  args: {
+    cards: v.array(v.object({ cardId: v.string(), condition: v.optional(collectionCopyConditionValidator) })),
+  },
+  returns: v.array(cardPriceValidator),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    if (args.cards.length > MAX_PRICE_CARDS_READ) {
+      refuse(COLLECTION_ERRORS.limit, `Ask for at most ${MAX_PRICE_CARDS_READ} cards at once.`);
+    }
+    if (args.cards.length === 0) return [];
+    const fallback = await defaultConditionOf(ctx, ownerId);
+    const readAtByChecklist = new Map<string, number | undefined>();
+    const asked = new Set<string>();
+    const out: (typeof cardPriceValidator.type)[] = [];
+    for (const { cardId: raw, condition } of args.cards) {
+      const cardId = ctx.db.normalizeId("cardChecklist", raw);
+      if (!cardId) continue;
+      const pair = `${cardId}|${condition ?? ""}`;
+      if (asked.has(pair)) continue;
+      asked.add(pair);
+      const keys = conditionKeysOf(condition ?? fallback);
+      // Newest first, so a card's newest row is the one read.
+      const stored = await ctx.db
+        .query("priceGuideValues")
+        .withIndex("by_owner_card", (q) => q.eq("ownerId", ownerId).eq("cardId", cardId))
+        .order("desc")
+        .collect();
+      const row = stored.find((r) => r.source === SOURCE && keys.has(r.conditionKey));
+      if (!row || (row.lastSoldCents === undefined && row.lowestListedCents === undefined)) continue;
+      const checklist = `${row.checklistId}|${row.conditionKey}`;
+      if (!readAtByChecklist.has(checklist)) {
+        const read = await checklistRowOf(ctx, ownerId, row.checklistId, row.conditionKey);
+        readAtByChecklist.set(checklist, read?.readAt);
+      }
+      const readAt = readAtByChecklist.get(checklist);
+      out.push({
+        cardId,
+        ...(condition !== undefined ? { condition } : {}),
+        ...(row.lastSoldCents !== undefined ? { lastSoldCents: row.lastSoldCents } : {}),
+        ...(row.lowestListedCents !== undefined ? { lowestListedCents: row.lowestListedCents } : {}),
+        ...(readAt !== undefined ? { readAt } : {}),
+      });
+    }
+    return out;
+  },
+});
+
+export const checklistPriceValidator = v.object({
+  checklistId: v.id("selectorOptions"),
+  suggestedCents: v.number(),
+  readAt: v.number(),
+});
+
+/**
+ * The suggested common price of up to `MAX_PRICE_CHECKLISTS_READ` of the
+ * caller's checklists: the caller's default condition's, else that of the most
+ * recently read condition that has one. A checklist with no suggestion, and an
+ * id that is not one, are left out.
+ */
+export const forChecklists = query({
+  args: { checklistIds: v.array(v.string()) },
+  returns: v.array(checklistPriceValidator),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    if (args.checklistIds.length > MAX_PRICE_CHECKLISTS_READ) {
+      refuse(COLLECTION_ERRORS.limit, `Ask for at most ${MAX_PRICE_CHECKLISTS_READ} checklists at once.`);
+    }
+    if (args.checklistIds.length === 0) return [];
+    const keys = conditionKeysOf(await defaultConditionOf(ctx, ownerId));
+    const out: (typeof checklistPriceValidator.type)[] = [];
+    for (const raw of new Set(args.checklistIds)) {
+      const checklistId = ctx.db.normalizeId("selectorOptions", raw);
+      if (!checklistId) continue;
+      const rows = await ctx.db
+        .query("priceGuideChecklists")
+        .withIndex("by_owner_checklist_source_condition", (q) =>
+          q.eq("ownerId", ownerId).eq("checklistId", checklistId).eq("source", SOURCE),
+        )
+        .collect();
+      const suggested = rows
+        .flatMap((row) =>
+          row.suggestedCents !== undefined && row.readAt !== undefined
+            ? [{ conditionKey: row.conditionKey, suggestedCents: row.suggestedCents, readAt: row.readAt }]
+            : [],
+        )
+        .sort((a, b) => b.readAt - a.readAt);
+      const best = suggested.find((row) => keys.has(row.conditionKey)) ?? suggested[0];
+      if (best) out.push({ checklistId, suggestedCents: best.suggestedCents, readAt: best.readAt });
+    }
+    return out;
   },
 });
 

@@ -16,6 +16,8 @@ import { addedWithPrice } from "../lib/testing/common-prices";
 import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
 import { stopListingForSite } from "./listingOutbox";
 import {
+  MAX_PRICE_CARDS_READ,
+  MAX_PRICE_CHECKLISTS_READ,
   PRICE_QUEUED_STALE_MS,
   PRICE_READ_BACKOFF_MS,
   PRICE_READ_LEASE_MS,
@@ -857,6 +859,18 @@ describe("saveSheetValues", () => {
     ]);
   });
 
+  test("a lowest listed of 0 is nothing listed: it clears the stored one and starts no row", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b"] });
+    const [a, b] = cardIds;
+    await save(s, variantId, cardIds, [{ cardId: a, lastSoldCents: 100, lowestListedCents: 90 }]);
+    await save(s, variantId, cardIds, [
+      { cardId: a, lowestListedCents: 0 },
+      { cardId: b, lowestListedCents: 0 },
+    ]);
+    expect((await values(s)).map((v) => [v.cardId, v.lastSoldCents, v.lowestListedCents])).toEqual([[a, 100, undefined]]);
+  });
+
   test("a card not on the sheet is untouched", async () => {
     const s = await setup();
     const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b"] });
@@ -913,6 +927,195 @@ describe("saveSheetValues", () => {
     await save(s, variantId, cardIds, [{ cardId: cardIds[0], lastSoldCents: 100 }]);
     expect(await values(s)).toEqual([]);
     expect(await checklists(s)).toEqual([]);
+  });
+});
+
+// ── The screens' reads ───────────────────────────────────────────────────────
+
+/** One saved value row, and by default its checklist's read state. */
+const seedValue = (
+  s: S,
+  row: {
+    ownerId?: string;
+    checklistId: Id<"selectorOptions">;
+    cardId: Id<"cardChecklist">;
+    conditionKey?: string;
+    lastSoldCents?: number;
+    lowestListedCents?: number;
+  },
+) =>
+  s.t.run(async (ctx) =>
+    ctx.db.insert("priceGuideValues", { ownerId: OWNER, source: "bsc", conditionKey: "near_mint", ...row }),
+  );
+const seedRead = (
+  s: S,
+  row: {
+    ownerId?: string;
+    checklistId: Id<"selectorOptions">;
+    conditionKey?: string;
+    readAt?: number;
+    suggestedCents?: number;
+  },
+) =>
+  s.t.run(async (ctx) =>
+    ctx.db.insert("priceGuideChecklists", { ownerId: OWNER, source: "bsc", conditionKey: "near_mint", ...row }),
+  );
+
+/** `setup` saves no preference, so the default is "Excellent" until a test picks one. */
+const preferCondition = (s: S, defaultCondition: string) =>
+  s.t.run(async (ctx) => {
+    const profile = (await ctx.db.query("userProfiles").collect())[0];
+    await ctx.db.patch(profile._id, { preferences: { defaultCondition } } as never);
+  });
+
+describe("forCards", () => {
+  const forCards = (s: S, cards: Array<{ cardId: string; condition?: "Near Mint" | "Good" | "Poor" | "Very Good" }>) =>
+    s.me.query(api.priceGuide.forCards, { cards });
+
+  test("answers in the condition asked, else the default, with when it was read and no source or key", async () => {
+    const s = await setup();
+    await preferCondition(s, "Near Mint");
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b"] });
+    const [a, b] = cardIds;
+    await seedValue(s, { checklistId: variantId, cardId: a, lastSoldCents: 46, lowestListedCents: 25 });
+    await seedValue(s, { checklistId: variantId, cardId: a, conditionKey: "very_good", lastSoldCents: 10 });
+    await seedValue(s, { checklistId: variantId, cardId: b, lowestListedCents: 99 });
+    await seedRead(s, { checklistId: variantId, readAt: 1000 });
+    await seedRead(s, { checklistId: variantId, conditionKey: "very_good", readAt: 2000 });
+
+    expect(await forCards(s, [{ cardId: a }, { cardId: b }])).toStrictEqual([
+      { cardId: a, lastSoldCents: 46, lowestListedCents: 25, readAt: 1000 },
+      { cardId: b, lowestListedCents: 99, readAt: 1000 },
+    ]);
+    // The same card in two conditions is two answers; the same pair is one.
+    expect(
+      await forCards(s, [
+        { cardId: a, condition: "Good" },
+        { cardId: a, condition: "Near Mint" },
+        { cardId: a, condition: "Good" },
+      ]),
+    ).toStrictEqual([
+      { cardId: a, condition: "Good", lastSoldCents: 10, readAt: 2000 },
+      { cardId: a, condition: "Near Mint", lastSoldCents: 46, lowestListedCents: 25, readAt: 1000 },
+    ]);
+    await preferCondition(s, "Very Good");
+    expect(await forCards(s, [{ cardId: a }])).toStrictEqual([{ cardId: a, lastSoldCents: 10, readAt: 2000 }]);
+  });
+
+  test("with no preference saved, the default is Excellent's", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], conditionKey: "excellent", lastSoldCents: 7 });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], lastSoldCents: 46 });
+    expect(await forCards(s, [{ cardId: cardIds[0] }])).toStrictEqual([{ cardId: cardIds[0], lastSoldCents: 7 }]);
+  });
+
+  test("a vintage key answers the same NB condition", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"], year: "1975" });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], conditionKey: "nm", lastSoldCents: 300 });
+    expect(await forCards(s, [{ cardId: cardIds[0], condition: "Near Mint" }])).toStrictEqual([
+      { cardId: cardIds[0], condition: "Near Mint", lastSoldCents: 300 },
+    ]);
+  });
+
+  test("leaves out another condition, a card with no value, a row with none, and an id that is not one", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b", "c"] });
+    const [a, b, c] = cardIds;
+    await seedValue(s, { checklistId: variantId, cardId: a, lastSoldCents: 46 });
+    await seedValue(s, { checklistId: variantId, cardId: b });
+    expect(
+      await forCards(s, [{ cardId: a, condition: "Poor" }, { cardId: b }, { cardId: c }, { cardId: "nonsense" }, { cardId: variantId }]),
+    ).toEqual([]);
+    expect(await forCards(s, [])).toEqual([]);
+  });
+
+  test("a card's newest row in the condition is the one read", async () => {
+    const s = await setup();
+    await preferCondition(s, "Near Mint");
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a"] });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], lastSoldCents: 100 });
+    await seedValue(s, { checklistId: variantId, cardId: cardIds[0], lastSoldCents: 200 });
+    expect(await forCards(s, [{ cardId: cardIds[0] }])).toMatchObject([{ lastSoldCents: 200 }]);
+  });
+
+  test("never another seller's rows, and takes no owner", async () => {
+    const s = await setup();
+    await preferCondition(s, "Near Mint");
+    const { variantId, cardIds } = await seedChecklist(s.t, { refs: ["a", "b"] });
+    const [a, b] = cardIds;
+    await seedValue(s, { ownerId: OTHER, checklistId: variantId, cardId: a, lastSoldCents: 1 });
+    await seedRead(s, { ownerId: OTHER, checklistId: variantId, readAt: 1000 });
+    await seedValue(s, { checklistId: variantId, cardId: b, lastSoldCents: 2 });
+    // Mine is newer than theirs on the same card, and theirs newer than mine.
+    await seedValue(s, { ownerId: OTHER, checklistId: variantId, cardId: b, lastSoldCents: 3 });
+    expect(await forCards(s, [{ cardId: a }, { cardId: b }])).toStrictEqual([{ cardId: b, lastSoldCents: 2 }]);
+    await expect(
+      s.me.query(api.priceGuide.forCards, { cards: [{ cardId: a }], ownerId: OTHER } as never),
+    ).rejects.toThrow();
+  });
+
+  test("at most 100, and only signed in", async () => {
+    const s = await setup();
+    const many = Array.from({ length: MAX_PRICE_CARDS_READ + 1 }, () => ({ cardId: "x" }));
+    await expect(forCards(s, many)).rejects.toThrow(/at most 100 cards/);
+    expect(await forCards(s, many.slice(1))).toEqual([]);
+    await expect(s.t.query(api.priceGuide.forCards, { cards: [] })).rejects.toThrow(/Not authenticated/);
+  });
+});
+
+describe("forChecklists", () => {
+  const forChecklists = (s: S, checklistIds: string[]) => s.me.query(api.priceGuide.forChecklists, { checklistIds });
+
+  test("the default condition's suggestion, else the most recently read one that has one", async () => {
+    const s = await setup();
+    await preferCondition(s, "Near Mint");
+    const one = await seedChecklist(s.t, { refs: ["a"] });
+    const two = await seedChecklist(s.t, { refs: ["a"], name: "Two" });
+    const three = await seedChecklist(s.t, { refs: ["a"], name: "Three" });
+    const none = await seedChecklist(s.t, { refs: ["a"], name: "None" });
+    const vintage = await seedChecklist(s.t, { refs: ["a"], name: "Old", year: "1975" });
+    await seedRead(s, { checklistId: one.variantId, readAt: 1000, suggestedCents: 25 });
+    await seedRead(s, { checklistId: one.variantId, conditionKey: "poor", readAt: 9000, suggestedCents: 5 });
+    // The default's row holds no suggestion: the newest that does.
+    await seedRead(s, { checklistId: two.variantId, readAt: 9000 });
+    await seedRead(s, { checklistId: two.variantId, conditionKey: "poor", readAt: 1000, suggestedCents: 5 });
+    await seedRead(s, { checklistId: two.variantId, conditionKey: "excellent", readAt: 2000, suggestedCents: 18 });
+    await seedRead(s, { checklistId: three.variantId, conditionKey: "very_good", readAt: 3000, suggestedCents: 12 });
+    await seedRead(s, { checklistId: none.variantId, readAt: 1000 });
+    await seedRead(s, { checklistId: vintage.variantId, conditionKey: "nm", readAt: 1000, suggestedCents: 99 });
+    await seedRead(s, { checklistId: vintage.variantId, conditionKey: "vg", readAt: 2000, suggestedCents: 50 });
+
+    const ids = [one, two, three, none, vintage].map((c) => c.variantId as string);
+    expect(await forChecklists(s, [...ids, ids[0], "nonsense"])).toStrictEqual([
+      { checklistId: one.variantId, suggestedCents: 25, readAt: 1000 },
+      { checklistId: two.variantId, suggestedCents: 18, readAt: 2000 },
+      { checklistId: three.variantId, suggestedCents: 12, readAt: 3000 },
+      { checklistId: vintage.variantId, suggestedCents: 99, readAt: 1000 },
+    ]);
+    expect(await forChecklists(s, [])).toEqual([]);
+  });
+
+  test("never another seller's", async () => {
+    const s = await setup();
+    const { variantId } = await seedChecklist(s.t, { refs: ["a"] });
+    await seedRead(s, { ownerId: OTHER, checklistId: variantId, readAt: 9000, suggestedCents: 1 });
+    expect(await forChecklists(s, [variantId])).toEqual([]);
+    await seedRead(s, { checklistId: variantId, conditionKey: "poor", readAt: 1000, suggestedCents: 2 });
+    expect(await forChecklists(s, [variantId])).toStrictEqual([{ checklistId: variantId, suggestedCents: 2, readAt: 1000 }]);
+    await expect(
+      s.me.query(api.priceGuide.forChecklists, { checklistIds: [variantId], ownerId: OTHER } as never),
+    ).rejects.toThrow();
+  });
+
+  test("at most 200, only signed in, and it writes no common price", async () => {
+    const s = await setup();
+    const many = Array.from({ length: MAX_PRICE_CHECKLISTS_READ + 1 }, () => "x");
+    await expect(forChecklists(s, many)).rejects.toThrow(/at most 200 checklists/);
+    expect(await forChecklists(s, many.slice(1))).toEqual([]);
+    await expect(s.t.query(api.priceGuide.forChecklists, { checklistIds: [] })).rejects.toThrow(/Not authenticated/);
+    expect(await commonPrices(s)).toEqual([]);
   });
 });
 
