@@ -9640,7 +9640,7 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     const view = show({});
     expect(said(await press(`Copy ${CARD}`))).toBe("Copied");
     mocks.data.matches = [row({ cardId: "card2", card: { _id: "card2", cardNumber: "LA-CP", cardName: "Cole Payton" }, byUser: true })];
-    view.rerender(<Tab runId={mocks.data.run!._id as never} />);
+    view.rerender(<Tab runId={(mocks.data.run as { _id: never })._id} />);
     expect(said(await screen.findByRole("button", { name: "Copy #LA-CP Cole Payton" }))).toBe("");
   });
 

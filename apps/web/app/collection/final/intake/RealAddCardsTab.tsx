@@ -4442,7 +4442,6 @@ function ReviewTile({
   onCheckGone,
   runId,
   wide,
-  setName,
   name,
   which,
   serials,
