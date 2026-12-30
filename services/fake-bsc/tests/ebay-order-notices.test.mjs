@@ -356,11 +356,17 @@ describe("fake eBay: consented scopes", () => {
   });
 
   it("the consent control refuses a scope it does not know", async () => {
-    for (const scope of ["", `${SCOPE}/sell.marketing`, 5, [SHIPPING], null]) {
+    for (const scope of ["", `${SCOPE}/sell.marketing`, `${SHIPPING}.readonly`, 5, [SHIPPING], null]) {
       const r = await fake.call("POST", "/__fake/ebay/consent", { body: { ns: "scope-ns-4", scope } });
       assert.equal(r.status, 400, JSON.stringify(scope));
       assert.deepEqual(r.body, { error: "scope" });
     }
+  });
+
+  it("an app token cannot be asked for a seller scope", async () => {
+    const r = await tokenCall(fake, { grant_type: "client_credentials", scope: `${SCOPE}/sell.inventory` });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "invalid_scope");
   });
 });
 
@@ -463,15 +469,19 @@ describe("fake eBay: ITEM_MARKED_SHIPPED", () => {
     assert.equal((await notice({ ns, orderId: "00-00000-00000", topic: "ITEM_MARKED_SHIPPED" })).status, 404);
   });
 
-  it("an order injected as FULFILLED has empty tracking and carrier", async () => {
+  it("an order injected as FULFILLED has empty tracking and carrier, and shipped when it was last modified", async () => {
     const ns = "ship-ns-4";
     const { token } = await session(fake, ns, WITH_SHIPPING);
     await ebay(fake, "POST", SUBS, { token, body: shippedSub() });
     const orderId = (await addOrder(ns, { fulfillmentStatus: "FULFILLED" })).orderIds[0];
-    const { data } = (await verified(await notice({ ns, orderId, topic: "ITEM_MARKED_SHIPPED" }))).notification;
+    const addedBy = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { data, eventDate } = (await verified(await notice({ ns, orderId, topic: "ITEM_MARKED_SHIPPED" }))).notification;
     assert.equal(data.trackingNumber, "");
     assert.equal(data.carrier, "");
-    assert.ok(!Number.isNaN(Date.parse(data.shippedDate)));
+    // Adding the order was its last change; the notice goes out later.
+    assert.ok(Date.parse(data.shippedDate) <= addedBy, "not the time of the notice");
+    assert.equal(eventDate, data.shippedDate);
   });
 
   it("the default notice is the order notice, byte for byte as before; another topic is 400", async () => {
