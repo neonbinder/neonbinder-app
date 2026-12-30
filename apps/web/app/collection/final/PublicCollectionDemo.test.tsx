@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -65,6 +65,11 @@ const openTab = (name: string, section = "Collection sections") =>
   fireEvent.click(within(screen.getByRole("navigation", { name: section })).getByRole("link", { name }));
 const sideSwitch = () => screen.getByRole("group", { name: "Collection or Inventory" });
 
+// The page loads the tab on first use: load it here, or the first test to open one waits out the load.
+beforeAll(async () => {
+  await import("./inventory/listing/SyncStatusTab");
+  await import("./inventory/listing/SyncStatusDemo");
+}, 60_000);
 beforeEach(() => {
   window.sessionStorage.clear();
 });

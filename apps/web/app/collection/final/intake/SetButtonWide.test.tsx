@@ -3,7 +3,7 @@
  * green button at every level, "Any sport" at the top of the sports, and an
  * insert with parallels offering both readings.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
@@ -13,6 +13,10 @@ vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSigne
 
 const AUTOS = "2024 Topps Chrome Chrome Rookie Autographs";
 
+// The page loads the tab on first use: load it here, or the first test to open one waits out the load.
+beforeAll(async () => {
+  await import("./AddCardsTab");
+}, 60_000);
 beforeEach(() => window.sessionStorage.clear());
 afterEach(() => {
   cleanup();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
@@ -79,6 +79,10 @@ const commonBox = (title: string) =>
   within(prices$()).getByRole("textbox", { name: `Common price for ${title}` }) as HTMLInputElement;
 const quick = (title: string, label: string) => screen.getByRole("button", { name: `Set the common price for ${title} to ${label}` });
 
+// The page loads the tab on first use: load it here, or the first test to open one waits out the load.
+beforeAll(async () => {
+  await import("./AddCardsTab");
+}, 60_000);
 beforeEach(() => {
   window.sessionStorage.clear();
   unpriceRefractor();

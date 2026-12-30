@@ -1,5 +1,5 @@
 import { TakeDownDeclined } from "@/lib/marketplace/take-down";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { Theme } from "@radix-ui/themes";
@@ -432,6 +432,11 @@ const statuses = () => screen.getAllByRole("status").map((s) => s.textContent);
 /** Resolves once a frame has run after the caller's: the status line writes its words in one (NEO-529), so a "says nothing" check is only meaningful after this. */
 const afterFrame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
 
+// The page loads these tabs on first use: load them here, or the first test to open one waits out the load.
+beforeAll(async () => {
+  await import("./inventory/listing/SalesTab");
+  await import("./inventory/listing/SyncStatusTab");
+}, 60_000);
 beforeEach(() => {
   window.sessionStorage.clear();
 });
