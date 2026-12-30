@@ -2925,11 +2925,11 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     return answer;
   }
   /** A box run in a store that lists, open unless said, holding `rows`. */
-  function show(rows: unknown[], options: Parameters<typeof setRun>[1] = {}, toPrint?: ToPrint) {
+  function show(rows: unknown[], options: Parameters<typeof setRun>[1] = {}, toPrint?: ToPrint, job: Record<string, unknown> = {}) {
     const runId = freshRunId();
     const put = (next: unknown[], opts: Parameters<typeof setRun>[1] = {}, left = stillToPrint(next)) => {
       setRun(runId, { homeKind: "box", ...options, ...opts });
-      mocks.data.job = { ...(mocks.data.job as object), mode: "stream" };
+      mocks.data.job = { ...(mocks.data.job as object), mode: "stream", ...job };
       mocks.data.matches = next;
       mocks.data.toPrint = left;
     };
@@ -3209,6 +3209,34 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
     await answer([saved(1, { savedPrintedQuantity: 1 }), saved(2, { savedPrintedQuantity: 1 })]);
     expect(newButton()).toBeNull();
     expect(allButton()).not.toBeNull();
+  });
+
+  // NEO-1106 — a zip run (a job with no mode is one too) counts as finished once it succeeded or failed.
+  describe.each([
+    ["a zip", "zip"],
+    ["a no-mode", undefined],
+  ])("on %s run", (_name, mode) => {
+    const openZip = async (rows: unknown[], status: string) => {
+      show(rows, { open: false }, undefined, { mode, status, totalImages: 4, failedImages: 0, rejectedEntries: 0 });
+      await screen.findByRole("heading", { name: "Pairing & matching" });
+    };
+
+    it.each(["succeeded", "failed"])("is offered once it %s, only with something printed and something new", async (status) => {
+      await openZip([saved(1, { savedPrintedQuantity: 1 }), saved(2)], status);
+      expect(newButton()).not.toBeNull();
+      expect(held()).toBe(false);
+      expect(allButton()).not.toBeNull();
+      cleanup();
+      await openZip([saved(1), saved(2)], status);
+      expect(newButton()).toBeNull();
+      expect(allButton()).not.toBeNull();
+    });
+
+    it("is not offered while it is processing", async () => {
+      await openZip([saved(1, { savedPrintedQuantity: 1 }), saved(2)], "processing");
+      expect(newButton()).toBeNull();
+      expect(allButton()).toBeNull();
+    });
   });
 
   it("goes at Done when nothing has printed, and stays at Done when some have and some have not", async () => {

@@ -13,7 +13,7 @@
 //
 // Not covered here: a card saved while the zip is still being worked on (no user step
 // holds a zip there), a zip that failed, and a binder run. RealAddCardsTab.test.tsx has
-// each of them, by the job's status; add-cards-from-photos-real-scans has a binder run.
+// each of them, by the job's status.
 //
 // Fixture: `fixtures/intake/high-res/bowe-50mp.zip`, as it is (its README has the
 // generation commands): the 2014 Score Dwayne Bowe #315 scans, front and back. It is the
