@@ -11,6 +11,9 @@
  * creates a team, and closes nothing: a player who moves keeps the season at
  * both clubs. National teams and managers are not read.
  *
+ * A person NB holds nobody for by the id, and finds by name alone, is asked
+ * about rather than linked when the clubs differ (`lib/soccerSync/nameMatch.ts`).
+ *
  * ## Shape of a night
  *
  *   one step per league (`ESPN_SOCCER_LEAGUES` order: men's domestic, men's
@@ -367,8 +370,9 @@ function recordSeason(carry: SoccerCarry, league: string, season: number, club: 
 
 /**
  * The women's leagues' club lists, read once a night: a woman's match by name is
- * trusted only when the player already played at one of these clubs. A list that
- * cannot be read here is read again by its own league's step, which records it.
+ * trusted only when the player already played at one of these clubs, or at the
+ * row's own (`lib/soccerSync/nameMatch.ts`). A list that cannot be read here is
+ * read again by its own league's step, which records it.
  */
 async function womensClubsStep(client: EspnSoccerClient, carry: SoccerCarry, tally: Tally<SoccerSyncPass>): Promise<void> {
   const lists: NonNullable<SoccerCarry["womensLists"]> = [];
