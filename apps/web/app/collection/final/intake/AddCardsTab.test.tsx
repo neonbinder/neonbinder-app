@@ -809,6 +809,50 @@ describe("the demo's repeat scans (NEO-1073)", () => {
     );
   }, 30_000);
 
+  it("NEO-1098: a price typed back to the common one is none on any scan of the tile", async () => {
+    await at(
+      45_000,
+      async () => {
+        const [tile] = ohtani();
+        const type = async (value: string) => {
+          await act(async () => void fireEvent.change(priceOf(ohtani()[0]), { target: { value } }));
+          await act(async () => void fireEvent.blur(priceOf(ohtani()[0])));
+        };
+        await type("1.00");
+        await press(within(tile).getByRole("button", { name: "Review" }));
+        const tools = within(screen.getByRole("dialog")).getByRole("group", { name: "Fix scan 1 of 2" });
+        await press(within(tools).getByRole("button", { name: "Re-crop front, scan 1 of 2" }));
+        await press(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+        // The scan comes back behind the other one, which now leads the tile.
+        await later(10_000);
+        expect(ohtani()).toHaveLength(1);
+        expect(priceOf(ohtani()[0]).value).toBe("1.00");
+        await type("0.25");
+        expect(priceOf(ohtani()[0]).value).toBe("0.25");
+        // Following the common price, so no price of its own is left.
+        await press(quick(BASE_TITLE, "99¢"));
+        expect(priceOf(ohtani()[0]).value).toBe("0.99");
+      },
+      "inventory",
+    );
+  }, 30_000);
+
+  it("NEO-1098: the common price typed in the drawer is none of the card's own", async () => {
+    await at(
+      10_500,
+      async () => {
+        await press(within(ohtani()[0]).getByRole("button", { name: "Review" }));
+        const field = within(screen.getByRole("dialog")).getByRole("textbox", { name: "Min price" }) as HTMLInputElement;
+        for (const value of ["3", "0.25"]) await act(async () => void fireEvent.change(field, { target: { value } }));
+        expect(field.value).toBe("0.25");
+        await press(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+        await press(quick(BASE_TITLE, "99¢"));
+        expect(priceOf(ohtani()[0]).value).toBe("0.99");
+      },
+      "inventory",
+    );
+  }, 30_000);
+
   it("starts a box repeat at the saved line's price, and a different one starts a new line", async () => {
     await at(
       10_500,

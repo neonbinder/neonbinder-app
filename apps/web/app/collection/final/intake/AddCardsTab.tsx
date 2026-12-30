@@ -248,6 +248,12 @@ export default function AddCardsTab() {
     effectiveDetails(withLinePrice({ ...item, details: { ...item.details, priceCents: null } }), defaultsFor(item)).priceCents;
   /** NEO-1098: as the signed-in tab's `tilePrice`, the price a field started at is never the card's own. */
   const ownPrice = (item: Item, cents: number | null) => (cents === prefillOf(item) ? null : cents);
+  /** A tile's price kept, as the signed-in tab's `keepPrice`: none of its own clears every scan's. */
+  const keepPrice = (item: Item, cents: number | null) => {
+    const own = ownPrice(item, cents);
+    for (const scan of own === null ? (item.scans ?? [item]) : [item]) sim.actions.setDetails(scan.id, { priceCents: own });
+    return own;
+  };
   /** The price a save files on its line: the card's own or the run's, never the common price standing in. */
   const linePriceOf = (item: Item) => item.details.priceCents ?? setup.defaults.priceCents;
   const raisedBy = (item: Item): Item | null => {
@@ -453,9 +459,10 @@ export default function AddCardsTab() {
     const item = find(id);
     // NEO-975: a blank falls back to the Default Price for Run, else the checklist's common price.
     if (item && kind === "box" && (shown ?? defaultsFor(item).priceCents) === null) return holdPress(item);
-    const priceCents = item ? ownPrice(item, shown) : shown;
-    sim.actions.setDetails(id, { priceCents });
-    if (item) save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
+    if (item) {
+      const priceCents = keepPrice(item, shown);
+      save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
+    }
     nextQty(id);
   };
 
@@ -750,7 +757,7 @@ export default function AddCardsTab() {
                         onEnter={() => nextQty(i.id)}
                         onSplit={merges(i) ? () => splitTile(i) : undefined}
                         onPriceEnter={kind === "box" ? (cents) => savePriced(i.id, cents) : undefined}
-                        ownPrice={(cents) => ownPrice(i, cents)}
+                        onKeepPrice={(cents) => keepPrice(i, cents)}
                         defaults={defaultsFor(i)}
                         editOf={editOf}
                         onOpenPhoto={openPhoto}
@@ -785,6 +792,7 @@ export default function AddCardsTab() {
             homes={homes}
             kind={kind}
             onClose={closeDrawer}
+            onKeepPrice={(cents) => keepPrice(open, cents)}
             editOf={editOf}
             onOpenPhoto={openPhoto}
             onSplit={merges(open) ? () => splitTile(open) : undefined}
@@ -1011,7 +1019,7 @@ function ReviewTile({
   onEnter,
   onSplit,
   onPriceEnter,
-  ownPrice,
+  onKeepPrice,
   defaults,
   editOf,
   onOpenPhoto,
@@ -1030,8 +1038,8 @@ function ReviewTile({
   onSplit: (() => void) | undefined;
   /** NEO-481: a box run's price field; absent for a binder, which never shows a price. */
   onPriceEnter: ((priceCents: number | null) => void) | undefined;
-  /** The card's own price for what its field holds. */
-  ownPrice: (cents: number | null) => number | null;
+  /** Keep what the price field holds, without saving. */
+  onKeepPrice: (cents: number | null) => void;
   defaults: Details;
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
   onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
@@ -1100,11 +1108,10 @@ function ReviewTile({
         {onPriceEnter && (
           <PriceField
             item={item}
-            sim={sim}
             defaults={defaults}
             which={which}
             seen={salesSeen}
-            own={ownPrice}
+            onKeep={onKeepPrice}
             onEnter={onPriceEnter}
           />
         )}
@@ -1135,6 +1142,7 @@ function Drawer({
   homes,
   kind,
   onClose,
+  onKeepPrice,
   editOf,
   onOpenPhoto,
   onSplit,
@@ -1146,6 +1154,8 @@ function Drawer({
   homes: { id: string; name: string }[];
   kind: "binder" | "box";
   onClose: () => void;
+  /** As the tile's: keep what the price field holds. */
+  onKeepPrice: (cents: number | null) => void;
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
   onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
   onSplit: (() => void) | undefined;
@@ -1217,7 +1227,12 @@ function Drawer({
           label="This card goes in"
           onChange={(id) => sim.actions.moveHome(item.id, id)}
         />
-        <DetailsFields kind={kind} value={details} onChange={(p) => sim.actions.setDetails(item.id, p)} dense />
+        <DetailsFields
+          kind={kind}
+          value={details}
+          onChange={(p) => (p.priceCents !== undefined ? onKeepPrice(p.priceCents) : sim.actions.setDetails(item.id, p))}
+          dense
+        />
         <div ref={foot} className={`flex flex-wrap items-center gap-3 ${PINNED_FOOT}`}>
           <QtyField item={item} sim={sim} onEnter={onClose} />
           <NeonButton

@@ -664,18 +664,16 @@ export function PriceInput({
  */
 export function PriceField({
   item,
-  sim,
   defaults,
-  own,
+  onKeep,
   onEnter,
   which = "",
   seen,
 }: {
   item: Item;
-  sim: IntakeSim;
   defaults: Details;
-  /** The card's own price for what the field holds: what it started at is none. */
-  own: (cents: number | null) => number | null;
+  /** Keep what the field holds, without saving. */
+  onKeep: (cents: number | null) => void;
   onEnter?: (priceCents: number | null) => void;
   /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
   which?: string;
@@ -691,7 +689,7 @@ export function PriceField({
       cents={effectiveDetails(item, defaults).priceCents}
       disabled={!item.match.cardId}
       seen={seen}
-      onCommit={(text) => sim.actions.setDetails(item.id, { priceCents: own(parse(text)) })}
+      onCommit={(text) => onKeep(parse(text))}
       onEnter={(text) => onEnter?.(parse(text))}
     />
   );
