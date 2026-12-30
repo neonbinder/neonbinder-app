@@ -12,7 +12,9 @@
  *   app access token    2 h          {k:"eapp", exp, iat}
  *
  * `s` is the seller: "main", or "alt" (a second eBay account for the same NB
- * user, for the account-switch case). Only `/__fake/reset-all` revokes
+ * user, for the account-switch case). A user token or code whose consent named
+ * its scopes also carries `sc`; without it the scopes are NB's five
+ * (`DEFAULT_CONSENT_SCOPES`). Only `/__fake/reset-all` revokes
  * anything (in memory, like the identity's revocations).
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
@@ -37,6 +39,8 @@ interface Payload {
   k: Kind;
   ns?: string;
   s?: EbaySeller;
+  /** The token's scopes, when the consent named them. */
+  sc?: string[];
   exp: number;
   iat: number;
   /** Random, so two codes minted in the same millisecond differ (single use is per value). */
@@ -46,6 +50,8 @@ interface Payload {
 export interface EbayUser {
   ns: string;
   seller: EbaySeller;
+  /** Absent: the consent recorded none, so NB's five. */
+  scopes?: readonly string[];
 }
 
 export interface EbayTokens {
@@ -110,18 +116,21 @@ export function createEbayTokens(opts: { secret?: string; now?: () => number } =
       if (p.k !== kind || typeof p.exp !== "number" || typeof p.iat !== "number") return null;
       if (p.exp <= now() || p.iat <= revokedAt) return null;
       if (kind !== "eapp" && (typeof p.ns !== "string" || !isSeller(p.s))) return null;
+      if (p.sc !== undefined && !(Array.isArray(p.sc) && p.sc.every((x) => typeof x === "string"))) return null;
       return p;
     } catch {
       return null;
     }
   };
 
-  const user = (p: Payload | null): EbayUser | null => (p && p.ns !== undefined && p.s !== undefined ? { ns: p.ns, seller: p.s } : null);
+  const user = (p: Payload | null): EbayUser | null =>
+    p && p.ns !== undefined && p.s !== undefined ? { ns: p.ns, seller: p.s, ...(p.sc ? { scopes: p.sc } : {}) } : null;
+  const claims = (u: EbayUser): { ns: string; s: EbaySeller; sc?: string[] } => ({ ns: u.ns, s: u.seller, ...(u.scopes ? { sc: [...u.scopes] } : {}) });
 
   return {
     mintCode(u) {
       const expiresAt = now() + AUTH_CODE_TTL_S * 1000;
-      return { code: seal({ k: "ecode", ns: u.ns, s: u.seller, exp: expiresAt, n: b64u(randomBytes(9)) }), expiresAt };
+      return { code: seal({ k: "ecode", ...claims(u), exp: expiresAt, n: b64u(randomBytes(9)) }), expiresAt };
     },
     redeemCode(code) {
       const p = unseal(code, "ecode");
@@ -138,12 +147,12 @@ export function createEbayTokens(opts: { secret?: string; now?: () => number } =
     },
     mintUserTokens(u) {
       return {
-        accessToken: seal({ k: "eat", ns: u.ns, s: u.seller, exp: now() + ACCESS_TOKEN_TTL_S * 1000 }),
-        refreshToken: seal({ k: "ert", ns: u.ns, s: u.seller, exp: now() + REFRESH_TOKEN_TTL_S * 1000 }),
+        accessToken: seal({ k: "eat", ...claims(u), exp: now() + ACCESS_TOKEN_TTL_S * 1000 }),
+        refreshToken: seal({ k: "ert", ...claims(u), exp: now() + REFRESH_TOKEN_TTL_S * 1000 }),
       };
     },
     mintAccess(u) {
-      return seal({ k: "eat", ns: u.ns, s: u.seller, exp: now() + ACCESS_TOKEN_TTL_S * 1000 });
+      return seal({ k: "eat", ...claims(u), exp: now() + ACCESS_TOKEN_TTL_S * 1000 });
     },
     mintApp() {
       return seal({ k: "eapp", exp: now() + APP_TOKEN_TTL_S * 1000 });

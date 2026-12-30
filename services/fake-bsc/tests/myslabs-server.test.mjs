@@ -1255,14 +1255,14 @@ describe("fake MySlabs: logs, misses, resets", () => {
 
   it("an unmodelled path is a 501 unrecorded and a method-and-template miss", async () => {
     const tok = await seller(fake, "miss-ns-w0");
-    const r = await ms(fake, "PATCH", `${V2}/payments/777/tracking`, { token: tok, body: { tracking_number: "SECRET" } });
+    const r = await ms(fake, "PATCH", `${V2}/payments/not-a-time-777/tracking`, { token: tok, body: { tracking_number: "SECRET" } });
     assert.equal(r.status, 501);
     assert.equal(r.headers.get("x-nb-fake"), "unrecorded");
     const m = (await fake.call("GET", "/__fake/misses?ns=miss-ns-w0")).body.misses;
     assert.equal(m.length, 1);
     assert.equal(m[0].kind, "needs-model");
     assert.equal(m[0].method, "PATCH");
-    assert.ok(!JSON.stringify(m).includes("777"));
+    assert.ok(!JSON.stringify(m).includes("not-a-time-777"));
     assert.ok(!JSON.stringify(m).includes("SECRET"));
   });
 
