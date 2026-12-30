@@ -6,13 +6,15 @@
 //   1. No common price yet: the line reads "Suggested common price: 35¢, from the sales
 //      we've seen for this checklist" beside "Use 35¢", which is not one of the quick prices.
 //      One press sets $0.35 and the suggestion goes; Undo ends with no common price again,
-//      and the suggestion back.
+//      and the suggestion back. A card's drawer then holds its add for a common price and
+//      suggests the same, in the form that has that card's seen prices.
 //   2. With 99¢ set, Change offers the same suggestion. One press sets $0.35; Undo puts 99¢
 //      back.
 //   3. A card's drawer, opened from the same list, has a button for each price seen for that
 //      card by the Price of the copy being added: "$0.46" (last sold) and "$0.25" (lowest
 //      listed). A press fills the Price and adds nothing, and Back closes the drawer.
-// "Doesn't cover every marketplace." is read once wherever either shows, and nowhere else.
+// "Doesn't cover every marketplace." is read once wherever either shows, and nowhere else; in a
+// form that shows both, by the suggestion.
 // A suggestion of 18¢, 25¢ or 99¢ (the line only, no second button) and one under ten cards
 // (nothing) are unit-tested (CommonPrice.test.tsx, convex/lib/priceGuide.test.ts). The tile
 // and "Prices needed" are add-cards-run-shows-the-prices-seen's.
@@ -45,6 +47,7 @@ import {
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
+  SEEN_PRICE_BUTTON,
   SUGGESTION_CARDS,
   connectPriceSeller,
   disconnectPriceSeller,
@@ -119,7 +122,8 @@ test(
       // --- 1. No common price: the suggestion, one press, Undo ---------------------------------------
       await openChecklist();
       const none = checklist.getByText("No common price yet", { exact: true });
-      const suggestion = checklist.getByText("Suggested common price: 35¢, from the sales we've seen for this checklist", { exact: true });
+      const suggestedLine = "Suggested common price: 35¢, from the sales we've seen for this checklist";
+      const suggestion = checklist.getByText(suggestedLine, { exact: true });
       const use = checklist.getByRole("button", { name: `Use 35¢ as the common price for ${title}`, exact: true });
       const quick = checklist.getByRole("group", { name: `Quick common prices for ${title}`, exact: true });
       const line = (price: string) => checklist.getByText(`Common price ${price}`, { exact: true });
@@ -127,7 +131,7 @@ test(
       await expect(none).toBeVisible();
       await expect(suggestion).toBeVisible();
       await expect(use).toHaveText("Use 35¢");
-      await expect(use).toHaveAccessibleDescription("Suggested common price: 35¢, from the sales we've seen for this checklist");
+      await expect(use).toHaveAccessibleDescription(suggestedLine);
       // It stands apart from the three quick prices.
       await expect(quick.getByRole("button")).toHaveCount(3);
       await expect(quick.getByRole("button", { name: /^Use / })).toHaveCount(0);
@@ -150,6 +154,27 @@ test(
       await expect(use).toBeVisible();
       await expect(suggestion).toBeVisible();
 
+      // A card's drawer with its add held: the form has the card's seen prices and the suggestion,
+      // and the caveat once, by the suggestion.
+      const [one] = cards;
+      const openDetails = checklist.getByRole("button", { name: `Details for ${one.short}`, exact: true });
+      const drawer = page.getByRole("dialog", {
+        name: new RegExp(`^2024 Topps Chrome #${escapeRe(one.number)} ${escapeRe(one.player)}`),
+      });
+      const addForm = drawer.getByRole("form", { name: "Add a copy", exact: true });
+      const hold = addForm.getByRole("group", { name: "Price tag first", exact: true });
+      await openDetails.click();
+      await expect(hold.getByText(suggestedLine, { exact: true })).toBeVisible();
+      await expect(addForm.getByRole("button", { name: SEEN_PRICE_BUTTON })).toHaveCount(2);
+      await expect(visibleCaveat(drawer)).toHaveCount(1);
+      await expect(visibleCaveat(hold)).toHaveCount(1);
+      // Fully on screen before axe reads it (the drawer slides in).
+      await expect(drawer).toBeInViewport({ ratio: 0.99 });
+      await expectAccessible(page, { within: addForm, label: "Card drawer, an add held for a common price with one suggested" });
+      await page.goBack();
+      await expect(drawer).toBeHidden();
+      await expect(none).toBeVisible();
+
       // --- 2. Over a price already set: Change offers it, and Undo puts that price back ----------------
       await quickPrice(checklist, title, "99¢").click();
       await expect(line("$0.99")).toBeVisible();
@@ -166,14 +191,9 @@ test(
       await expect(line("$0.35")).toHaveCount(0);
 
       // --- 3. The card drawer, by the Price of the copy being added -------------------------------------
-      const [one] = cards;
       const quantity = checklist.getByRole("textbox", { name: `Quantity of ${one.short}`, exact: true });
       const had = await quantity.inputValue();
-      await checklist.getByRole("button", { name: `Details for ${one.short}`, exact: true }).click();
-      const drawer = page.getByRole("dialog", {
-        name: new RegExp(`^2024 Topps Chrome #${escapeRe(one.number)} ${escapeRe(one.player)}`),
-      });
-      const addForm = drawer.getByRole("form", { name: "Add a copy", exact: true });
+      await openDetails.click();
       // The add files into a box, so the copy takes a price.
       await expect(
         addForm.getByRole("combobox", { name: "Where it lives" }).getByRole("option", { selected: true }),

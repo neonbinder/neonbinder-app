@@ -9840,9 +9840,12 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
 
   it("NEO-1098: a graded run asks as graded and shows none", async () => {
     mocks.data.sales = new Map([["card1|", { lastSoldCents: 46 }]]);
-    show({ defaults: { grading: { grader: "PSA", grade: "10" } } });
+    show({ homeKind: "box", defaults: { grading: { grader: "PSA", grade: "10" } } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
-    expect(screen.queryByText("Doesn't cover every marketplace.")).toBeNull();
+    // A box run: the price field is there, with nothing seen beside it.
+    expect(screen.getByRole("textbox", { name: `Price, ${CARD}` })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /(last sold|lowest listed), fills/ })).toBeNull();
+    expect(screen.queryByText(CAVEAT)).toBeNull();
     expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: undefined, graded: true }]);
   });
 });

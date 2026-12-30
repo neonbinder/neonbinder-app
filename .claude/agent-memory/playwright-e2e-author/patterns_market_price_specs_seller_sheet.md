@@ -28,6 +28,10 @@ checklist starts the read, and the run can be closed at once.
 - **Selected after a press** is proved by typing over it, never by reading the selection.
 - **The caveat has hidden copies**: count `visibleCaveat(page)`, never the bare text. It sits by
   a suggestion while one shows, else at the end of Needs you; Undo of the common price flips it.
+- **Two suggestions on one page**: in a wide box run, Save on a tile with no price is refused and
+  opens the group `Price tag first, <card>` with the checklist's suggestion again, under Prices
+  needed. **Suggestion and seen prices in one form**: the card drawer's add form with no common
+  price set. Plant `price-caveat.css`: each `display: none` rule maps to one of those counts.
 - **The demo needs no seller**: every raw demo card has the same two values. Its lowest listed
   equals the demo's common price (0.25), so empty the field first, or press last sold too.
 - **Add Cards' Review drawer is not in the URL**: `goBack` leaves the run. Use its Close button.

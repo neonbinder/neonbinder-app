@@ -24,7 +24,6 @@ function panel(homes: readonly Container[], defaultTo?: string, onMove = vi.fn()
         copy={copy}
         line="Raw"
         card="#1 Gooden"
-        card="#1 Gooden"
         shift="unsell"
         homes={homes}
         defaultTo={defaultTo}
@@ -92,7 +91,6 @@ function sellPanel({ copy: over = {}, shift = "sell", homes = [BOX], price = { c
       <MovePanel
         copy={{ id: "copy-1", quantity: 1, homeKind: "binder", ...over } as unknown as Copy}
         line="Raw"
-        card="#1 Gooden"
         card="#1 Gooden"
         shift={shift}
         homes={homes}

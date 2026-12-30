@@ -14,7 +14,9 @@
 // The checklist has no common price, so "Prices needed" asks for one, in the run's bar above
 // the lanes; ten of its cards have a last sold price, so its row suggests their median, 35¢.
 // "Doesn't cover every marketplace." is read once: by that suggestion while there is one, else
-// at the end of Needs you. Review is modal, so it says it once itself, under its price.
+// at the end of Needs you. Saving the card with no price is refused, and its "Price tag first"
+// note suggests the same 35¢: with two suggestions on the page, only the first (Prices needed)
+// says it. Review is modal, so it says it once itself, under its price.
 //
 // NO MODEL IS CALLED for the card check: what it reads and says is recorded per pair
 // (support/wide-pick.ts). The photos are the real 2014 Score scans of the other intake specs
@@ -230,11 +232,30 @@ test(
       await expect(visibleCaveat(prices)).toHaveCount(1);
       await expectAccessible(page, { label: "Add cards, the prices seen on waiting cards and a suggested common price" });
 
+      // --- A refused save suggests it too: two suggestions, and the first still says the caveat alone -------------
+      const note = page.getByRole("group", { name: `Price tag first, ${neither.short}`, exact: true });
+      await neitherTile.getByRole("button", { name: `Save ${neither.short}`, exact: true }).click();
+      await expect(
+        note.getByText(
+          `Price tag first! ${neither.short} is in ${title}, which has no common price yet. Set one, or price this card, then save it again.`,
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(note.getByText(suggested, { exact: true })).toBeVisible();
+      await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(prices)).toHaveCount(1);
+      await expect(visibleCaveat(note)).toHaveCount(0);
+      await expectAccessible(page, { within: note, label: "Add cards, a refused card's note with a suggested common price" });
+      await nothingSaved();
+
       // --- With no suggestion left, the caveat ends Needs you instead; Undo brings both back ----------------------
       priced = true;
       await use.click();
       await expect(prices.getByText("Priced at $0.35", { exact: true })).toBeVisible();
       await expect(prices.getByText(suggested, { exact: true })).toHaveCount(0);
+      // The refused card's note has nothing left to ask.
+      await expect(note).toHaveCount(0);
       await expect(visibleCaveat(page)).toHaveCount(1);
       await expect(visibleCaveat(waiting)).toHaveCount(1);
       // The lane's last words, after its last card.
