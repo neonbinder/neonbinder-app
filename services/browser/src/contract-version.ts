@@ -49,7 +49,7 @@
  *
  * See services/browser/README.md ("Release contract") for the full rule.
  */
-export const CONTRACT_VERSION = 3;
+export const CONTRACT_VERSION = 4;
 
 /*
  * HISTORY
@@ -87,4 +87,13 @@ export const CONTRACT_VERSION = 3;
  *      them, which would read as a missing credential, not a missing route.
  *      Convex's REQUIRED_CONTRACT_VERSION stays 1; only the MySlabs calls
  *      check for 3. `/health` gains `myslabsFake` (informational).
+ *
+ *   4 (NEO-1118): `POST /webhooks/ebay/verify` accepts `fake` (boolean, only
+ *      `true` counts): check the notice against the fake eBay's key, never in
+ *      prod. A field the service must ACT on, hence the bump. Production
+ *      Convex never sends it, so nothing changes there in any release order.
+ *      An older service ignores it and asks real eBay, which does not know
+ *      the fake's key: it answers `{valid:false}` for a genuine fake-signed
+ *      notice. Only test deployments can meet that. Convex's
+ *      REQUIRED_CONTRACT_VERSION stays 1.
  */

@@ -1,7 +1,7 @@
 /**
  * NEO-555 — the hop a spec uses to set up and read its fake eBay seller
  * (`/testing/ebay-fake`). It must take exactly one of ?seller= / ?order= /
- * ?poll=1 / ?item=<number>, call nothing on a malformed ask, and print a status line the
+ * ?poll=1 / ?item=<number> / ?fulfil= / ?notice=<orderId>, call nothing on a malformed ask, and print a status line the
  * Playwright helper classifies. Every success line starts `[testing-ebay-fake]`
  * and every refusal starts `Error:`, `Give exactly`, a `?param=` or `Testing
  * mode`, as the BSC hop's do.
@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   pollNow: vi.fn(),
   readItem: vi.fn(),
   fulfilOrder: vi.fn(),
+  sendNotice: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -29,6 +30,7 @@ vi.mock("@/convex/_generated/api", () => ({
       pollMySalesNow: "testing:pollMySalesNow",
       readMyEbayItem: "testing:readMyEbayItem",
       fulfilMyEbayOrder: "testing:fulfilMyEbayOrder",
+      sendMyEbayOrderNotice: "testing:sendMyEbayOrderNotice",
     },
   },
 }));
@@ -42,13 +44,14 @@ vi.mock("convex/react", () => ({
       "testing:pollMySalesNow": mocks.pollNow,
       "testing:readMyEbayItem": mocks.readItem,
       "testing:fulfilMyEbayOrder": mocks.fulfilOrder,
+      "testing:sendMyEbayOrderNotice": mocks.sendNotice,
     })[ref],
 }));
 
 import TestingEbayFakePage from "./page";
 
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil|notice)=|Testing mode)/;
 const enc = (v: unknown) => encodeURIComponent(JSON.stringify(v));
 
 function renderPage(query: string) {
@@ -72,6 +75,7 @@ const noAction = () => {
   expect(mocks.pollNow).not.toHaveBeenCalled();
   expect(mocks.readItem).not.toHaveBeenCalled();
   expect(mocks.fulfilOrder).not.toHaveBeenCalled();
+  expect(mocks.sendNotice).not.toHaveBeenCalled();
 };
 
 describe("TestingEbayFakePage", () => {
@@ -83,6 +87,7 @@ describe("TestingEbayFakePage", () => {
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     mocks.readItem = vi.fn(async () => ({ packageType: "LETTER", weightOz: 3, cardThickness: "35pt" }));
     mocks.fulfilOrder = vi.fn(async () => ({ fulfilled: true }));
+    mocks.sendNotice = vi.fn(async () => ({ status: 200 }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -165,10 +170,11 @@ describe("TestingEbayFakePage", () => {
       ["seller and poll together", `?seller=${enc({})}&poll=1`],
       ["order and poll together", `?order=${enc({})}&poll=1`],
       ["item and poll together", "?item=1&poll=1"],
+      ["notice and poll together", "?notice=11-1&poll=1"],
     ])("%s: exactly one of seller, order, poll or item", async (_name, query) => {
       renderPage(query);
       const line = await statusText();
-      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order=, ?poll=1, ?item= or ?fulfil=.");
+      expect(line).toBe("[testing-ebay-fake] Give exactly one of ?seller=, ?order=, ?poll=1, ?item=, ?fulfil= or ?notice=.");
       expect(FAILED.test(line)).toBe(true);
       expect(DONE.test(line)).toBe(false);
       noAction();
@@ -210,6 +216,34 @@ describe("TestingEbayFakePage", () => {
     renderPage(`?item=${encodeURIComponent(value)}`);
     const line = await statusText();
     expect(line).toBe("[testing-ebay-fake] Give exactly ?item=<card number>.");
+    expect(FAILED.test(line)).toBe(true);
+    noAction();
+  });
+
+  it("?notice= sends that order's notice and says the webhook answered 200, without polling (NEO-1118)", async () => {
+    renderPage("?notice=11-22222-33333");
+    const line = await statusText();
+    expect(line).toBe("[testing-ebay-fake] Notice sent: the webhook answered 200.");
+    expect(DONE.test(line)).toBe(true);
+    expect(FAILED.test(line)).toBe(false);
+    expect(mocks.sendNotice).toHaveBeenCalledWith({ orderId: "11-22222-33333" });
+    expect(mocks.pollNow).not.toHaveBeenCalled();
+    expect(mocks.addOrder).not.toHaveBeenCalled();
+  });
+
+  it.each([412, 500, 503])("?notice= prints a FAILED line when the webhook answers %i", async (status) => {
+    mocks.sendNotice = vi.fn(async () => ({ status }));
+    renderPage("?notice=11-1");
+    const line = await statusText();
+    expect(line).toBe(`[testing-ebay-fake] Error: the order notice webhook answered ${status}.`);
+    expect(FAILED.test(line)).toBe(true);
+    expect(DONE.test(line)).toBe(false);
+  });
+
+  it.each(["", "   "])("?notice=%j names no order and is refused", async (value) => {
+    renderPage(`?notice=${encodeURIComponent(value)}`);
+    const line = await statusText();
+    expect(line).toBe("[testing-ebay-fake] Give exactly ?notice=<order id>.");
     expect(FAILED.test(line)).toBe(true);
     noAction();
   });

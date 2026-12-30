@@ -360,7 +360,9 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
 - `support/ebayFake.ts` (NEO-555): the fake eBay seller's controls, the `ebayFake`
   fixture: `holdShippingPolicy` (a shipping policy the seller holds; a held name is
   already done), `addOrder`, `pollNow` (the sales poll now, either order with the
-  cron), `setFaults` with `EBAY_PATH` and the `ebayFault` builders (`error` for an
+  cron), `sendOrderNotice` (NEO-1118: eBay's signed order notice to this deployment's own
+  webhook; NB checks sales 5 s later, so the sale on screen is the proof, never the 200),
+  `setFaults` with `EBAY_PATH` and the `ebayFault` builders (`error` for an
   eBay error body, `unauthorized` for a 401 NB renews from). Its rules share
   `bscFake`'s list and teardown. `EBAY_POLICY` names the fixed shipping policies the
   main seller is given. Seller state stays on the fake until the pass's reset; the

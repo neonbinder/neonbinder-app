@@ -136,6 +136,7 @@ import type * as crons from "../crons.js";
 import type * as dashboard from "../dashboard.js";
 import type * as drillPath from "../drillPath.js";
 import type * as ebayConnect from "../ebayConnect.js";
+import type * as ebayOrderNotices from "../ebayOrderNotices.js";
 import type * as enrichmentFixtures from "../enrichmentFixtures.js";
 import type * as executorSessions from "../executorSessions.js";
 import type * as fakeBsc from "../fakeBsc.js";
@@ -268,6 +269,7 @@ import type * as lib_easypostWebhookSignature from "../lib/easypostWebhookSignat
 import type * as lib_ebayEnv from "../lib/ebayEnv.js";
 import type * as lib_ebayLeagueCheck from "../lib/ebayLeagueCheck.js";
 import type * as lib_ebayListing from "../lib/ebayListing.js";
+import type * as lib_ebayNotice from "../lib/ebayNotice.js";
 import type * as lib_entityNearMatch from "../lib/entityNearMatch.js";
 import type * as lib_eraOfVariant from "../lib/eraOfVariant.js";
 import type * as lib_executorClient from "../lib/executorClient.js";
@@ -754,6 +756,7 @@ declare const fullApi: ApiFromModules<{
   dashboard: typeof dashboard;
   drillPath: typeof drillPath;
   ebayConnect: typeof ebayConnect;
+  ebayOrderNotices: typeof ebayOrderNotices;
   enrichmentFixtures: typeof enrichmentFixtures;
   executorSessions: typeof executorSessions;
   fakeBsc: typeof fakeBsc;
@@ -886,6 +889,7 @@ declare const fullApi: ApiFromModules<{
   "lib/ebayEnv": typeof lib_ebayEnv;
   "lib/ebayLeagueCheck": typeof lib_ebayLeagueCheck;
   "lib/ebayListing": typeof lib_ebayListing;
+  "lib/ebayNotice": typeof lib_ebayNotice;
   "lib/entityNearMatch": typeof lib_entityNearMatch;
   "lib/eraOfVariant": typeof lib_eraOfVariant;
   "lib/executorClient": typeof lib_executorClient;

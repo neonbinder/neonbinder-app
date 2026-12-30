@@ -25,11 +25,12 @@ import { BscEndpoints, FAKE_BSC_KEY_ENV, bscTarget, resolveBscEndpoints } from "
 export type EbayEnvironment = "sandbox" | "production";
 
 /**
- * NEO-555: where a FAKE eBay session's calls go. Built only by the route's
- * per-key resolver (routes/ebay-oauth.ts `resolveEbayConfigForKey`), which
- * refuses to build one in prod or without a valid fake URL. `hosts` replace
- * EBAY_HOSTS for this config; `callerHeaders` adds the fake's caller key and
- * ID token to every call (fakeBscCallerHeaders). Never read from a request.
+ * NEO-555: where a FAKE eBay session's calls go. Built only by
+ * routes/ebay-oauth.ts (`fakeEbayConfig`), for a fake credential key or, on the
+ * notification verify route, `fake: true` (NEO-1118); it refuses to build one
+ * in prod or without a valid fake URL. `hosts` replace EBAY_HOSTS for this
+ * config; `callerHeaders` adds the fake's caller key and ID token to every call
+ * (fakeBscCallerHeaders). Neither is ever read from a request.
  */
 export interface EbayFakeTarget {
   hosts: { api: string; apiz: string };
@@ -98,7 +99,7 @@ export function resolveFakeEbayTarget(
 }
 
 /** The api/apiz hosts a config's calls go to: the fake's, else its environment's. */
-function hostsFor(config: EbayOAuthConfig): { api: string; apiz: string } {
+export function hostsFor(config: EbayOAuthConfig): { api: string; apiz: string } {
   return config.fake ? config.fake.hosts : EBAY_HOSTS[config.environment];
 }
 
@@ -108,7 +109,7 @@ function hostsFor(config: EbayOAuthConfig): { api: string; apiz: string } {
  * fault of ours, so it is `client`, with the cause dropped: the underlying
  * error can name an audience.
  */
-async function callerHeadersFor(config: EbayOAuthConfig): Promise<Record<string, string>> {
+export async function callerHeadersFor(config: EbayOAuthConfig): Promise<Record<string, string>> {
   if (!config.fake) return {};
   try {
     return await config.fake.callerHeaders();

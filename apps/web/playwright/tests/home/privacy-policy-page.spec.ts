@@ -22,7 +22,7 @@ test(
     await expect(h1).toHaveText("Privacy Policy");
     await expect(h1).toHaveCount(1);
     // NEO-973: the date moves with the text.
-    await expect(page.getByText("Last updated December 26, 2026", { exact: true })).toBeVisible();
+    await expect(page.getByText("Last updated December 30, 2026", { exact: true })).toBeVisible();
     // NEO-764: the buyer's tracking link, in the shipping labels part of the policy.
     await expect(
       page.getByText(
@@ -92,6 +92,12 @@ test(
       .click();
     await expect(page).toHaveURL(/\/privacy#ebay$/);
     await expect(ebay.getByRole("heading", { level: 2, name: "eBay", exact: true })).toBeInViewport();
+    // NEO-1118: eBay's word that an order was paid is only a cue, and is not kept.
+    await expect(
+      ebay.getByText(
+        "hear from eBay when an order on your account is paid. We use that only as a cue to read your orders, and we don't keep what eBay sent;",
+      ),
+    ).toBeVisible();
 
     // The MySlabs section (NEO-749), reached the same way: what NeonBinder does
     // with a MySlabs key and its webhook.

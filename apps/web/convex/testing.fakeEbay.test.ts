@@ -18,7 +18,13 @@ import { api } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
-import { fakeBscNamespaceFor, fakeEbayMode } from "./testing";
+import {
+  EBAY_ORDER_NOTICE_ATTEMPTS,
+  EBAY_ORDER_NOTICE_RETRY_MS,
+  ebayOrderNoticeClock,
+  fakeBscNamespaceFor,
+  fakeEbayMode,
+} from "./testing";
 
 const USER_A = "user_ebayfake_aaaa";
 const USER_B = "user_ebayfake_bbbb";
@@ -37,6 +43,8 @@ const calls: Call[] = [];
 /** What the stand-in answers next; `fakeBsc.ts` reports failure in its result, it never throws. */
 let nextResult: unknown = { ok: true, skipped: false };
 const FAILED = { ok: false, status: 409, error: "a fulfillment policy with that name already exists" };
+/** A notice whose spacing a re-serialisation would not keep. */
+const NOTICE = { body: '{"metadata":{"topic":"ORDER_CONFIRMATION"}, "n": 1}', signature: "c2lnbmF0dXJl" };
 
 function recorder(fn: string, answer?: () => unknown) {
   return internalAction({
@@ -46,6 +54,7 @@ function recorder(fn: string, answer?: () => unknown) {
       optedIn: v.optional(v.boolean()),
       fulfillmentPolicies: v.optional(v.any()),
       order: v.optional(v.any()),
+      orderId: v.optional(v.string()),
       rules: v.optional(v.any()),
     },
     returns: v.any(),
@@ -64,7 +73,21 @@ const stubFakeBsc = {
   ebayConsent: recorder("ebayConsent", () => ({ code: "fake-code-1" })),
   ebaySeller: recorder("ebaySeller"),
   ebayOrders: recorder("ebayOrders"),
+  ebayOrderNotice: recorder("ebayOrderNotice", () => ({ ok: true, skipped: false, ...NOTICE })),
   setFaults: recorder("setFaults"),
+};
+
+/** What the stand-in subscribe reports (`ebayOrderNotices.ensureOrderNotices`). */
+let subscribeOutcome = "subscribed";
+const stubEbayOrderNotices = {
+  ensureOrderNotices: internalAction({
+    args: { ownerId: v.string() },
+    returns: v.string(),
+    handler: async (_ctx, args) => {
+      calls.push({ fn: "ensureOrderNotices", args });
+      return subscribeOutcome;
+    },
+  }),
 };
 
 const modules = {
@@ -72,6 +95,7 @@ const modules = {
     "./**/*.*s",
   ),
   "./fakeBsc.ts": async () => stubFakeBsc,
+  "./ebayOrderNotices.ts": async () => stubEbayOrderNotices,
 };
 
 function useFakeEnv(): void {
@@ -83,6 +107,7 @@ const as = (t: ReturnType<typeof convexTest>, user = USER_A) => t.withIdentity({
 beforeEach(() => {
   calls.length = 0;
   nextResult = { ok: true, skipped: false };
+  subscribeOutcome = "subscribed";
 });
 
 afterEach(() => {
@@ -334,6 +359,113 @@ describe("addMyEbayOrder", () => {
     useFakeEnv();
     await expect(as(convexTest(schema, modules)).action(api.testing.addMyEbayOrder, { order: bad })).rejects.toThrow();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("sendMyEbayOrderNotice (NEO-1118)", () => {
+  const SITE = "https://happy-otter-123.convex.site";
+  const NO_SUBSCRIPTION = { ok: false, status: 409, error: "http" };
+  const realSleep = ebayOrderNoticeClock.sleep;
+  let sleeps: number[] = [];
+  let onSleep: () => void = () => {};
+
+  beforeEach(() => {
+    sleeps = [];
+    onSleep = () => {};
+    ebayOrderNoticeClock.sleep = async (ms) => {
+      sleeps.push(ms);
+      onSleep();
+    };
+  });
+  afterEach(() => {
+    ebayOrderNoticeClock.sleep = realSleep;
+  });
+
+  function arm(status = 200) {
+    useFakeEnv();
+    vi.stubEnv("CONVEX_SITE_URL", SITE);
+    const spy = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status }));
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+  const send = (user = USER_A, orderId = "11-1") =>
+    as(convexTest(schema, modules), user).action(api.testing.sendMyEbayOrderNotice, { orderId });
+
+  lockedLikeTheOtherTestingControls("sendMyEbayOrderNotice", (t, user) =>
+    callAs(t, user).action(api.testing.sendMyEbayOrderNotice, { orderId: "11-1" }),
+  );
+
+  test("subscribes the caller, then POSTs the fake's exact body and signature to this deployment's own webhook", async () => {
+    const spy = arm();
+    expect(await send(USER_B)).toEqual({ status: 200 });
+    expect(calls).toEqual([
+      { fn: "ensureOrderNotices", args: { ownerId: USER_B } },
+      { fn: "ebayOrderNotice", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), orderId: "11-1" } },
+    ]);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe(`${SITE}/webhooks/ebay/order-confirmation`);
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(NOTICE.body);
+    const headers = new Headers(init?.headers);
+    expect(headers.get("x-ebay-signature")).toBe(NOTICE.signature);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(sleeps).toEqual([]);
+  });
+
+  test("answers the webhook's status when it refuses", async () => {
+    arm(412);
+    expect(await send()).toEqual({ status: 412 });
+  });
+
+  test("waits out a 409 until the subscription lands", async () => {
+    const spy = arm();
+    nextResult = NO_SUBSCRIPTION;
+    let waited = 0;
+    onSleep = () => {
+      waited += 1;
+      if (waited < 2) nextResult = NO_SUBSCRIPTION;
+    };
+    expect(await send()).toEqual({ status: 200 });
+    expect(calls.map((c) => c.fn)).toEqual(["ensureOrderNotices", "ebayOrderNotice", "ebayOrderNotice", "ebayOrderNotice"]);
+    expect(sleeps).toEqual([EBAY_ORDER_NOTICE_RETRY_MS, EBAY_ORDER_NOTICE_RETRY_MS]);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test("gives up after a few seconds of 409s with a clear error, and posts nothing", async () => {
+    const spy = arm();
+    nextResult = NO_SUBSCRIPTION;
+    onSleep = () => {
+      nextResult = NO_SUBSCRIPTION;
+    };
+    subscribeOutcome = "no_session";
+    await expect(send()).rejects.toThrow(/no order notice subscription for this seller \(subscribe: no_session\)/);
+    expect(calls.filter((c) => c.fn === "ebayOrderNotice")).toHaveLength(EBAY_ORDER_NOTICE_ATTEMPTS);
+    expect(calls.filter((c) => c.fn === "ensureOrderNotices")).toHaveLength(1);
+    expect(sleeps).toHaveLength(EBAY_ORDER_NOTICE_ATTEMPTS - 1);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("any other refusal is not retried", async () => {
+    const spy = arm();
+    nextResult = { ok: false, status: 404, error: "http", detail: "unknown order" };
+    await expect(send()).rejects.toThrow(/did not make the order notice: unknown order \(404\)/);
+    expect(calls.map((c) => c.fn)).toEqual(["ensureOrderNotices", "ebayOrderNotice"]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("refuses something that is not an order id, asking the fake nothing", async () => {
+    arm();
+    await expect(send(USER_A, "11 1")).rejects.toThrow(/not an eBay order id/);
+    expect(calls).toEqual([]);
+  });
+
+  test("says so when the webhook cannot be reached, without naming it", async () => {
+    arm();
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error(`connect failed ${SITE}`))));
+    const message = await send().catch((e: unknown) => String(e));
+    expect(message).toMatch(/could not be reached/);
+    expect(message).not.toContain(SITE);
   });
 });
 

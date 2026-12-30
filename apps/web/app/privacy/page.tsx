@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-26", label: "December 26, 2026" };
+const LAST_UPDATED = { iso: "2026-12-30", label: "December 30, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -437,6 +437,10 @@ export default function PrivacyPage() {
               <li>
                 read your orders, so sales come back to your boxes. We read every order on the account,
                 including ones for listings NeonBinder didn&apos;t make, so you can pack those too;
+              </li>
+              <li>
+                hear from eBay when an order on your account is paid. We use that only as a cue to read
+                your orders, and we don&apos;t keep what eBay sent;
               </li>
               <li>read your eBay user id and username, so we know which account is yours.</li>
             </List>

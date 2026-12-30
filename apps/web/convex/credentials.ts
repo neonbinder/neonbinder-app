@@ -17,7 +17,14 @@ import {
 import type { CredentialTestProperties } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured, fakeEbayRequested } from "./lib/ebayEnv";
-import { withdrawOffer, type EbaySellerSession } from "./adapters/ebaySeller";
+import {
+  EBAY_ORDER_NOTICE_TOPIC,
+  deleteSubscription,
+  getSubscriptions,
+  withdrawOffer,
+  type EbaySellerSession,
+} from "./adapters/ebaySeller";
+import { ebayOrderNoticeDestinationId, ebayVerifyRequestJson } from "./lib/ebayNotice";
 import { fakeMyslabsRequested, myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
 import { deleteSlab, type MyslabsSellerSession } from "./adapters/myslabsSeller";
 import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
@@ -2929,10 +2936,46 @@ async function withdrawLiveEbayListings(
   return { ended, notEnded };
 }
 
+/** NEO-1118: how long Disconnect waits on eBay for the whole order-notice step. */
+const EBAY_ORDER_NOTICE_DROP_MS = 10_000;
+
+/**
+ * NEO-1118: ends this seller's order-notice subscription while Disconnect
+ * still holds a token. Best effort: it never fails Disconnect, and a
+ * subscription left behind sends notices that match no profile. Every call
+ * together is held to `EBAY_ORDER_NOTICE_DROP_MS`, so a slow eBay cannot hold
+ * Disconnect or its credential lock. Nothing is asked while order notices are
+ * off (no destination id).
+ */
+async function dropOrderNoticeSubscription(
+  ctx: Pick<ActionCtx, "runAction">,
+  session: EbaySellerSession | null,
+): Promise<void> {
+  if (!session || session.dead || ebayOrderNoticeDestinationId() === null) return;
+  const startedAt = Date.now();
+  let ok = false;
+  const deadline = startedAt + EBAY_ORDER_NOTICE_DROP_MS;
+  try {
+    const listed = await getSubscriptions(ctx, session, deadline);
+    if (listed.ok) {
+      ok = true;
+      for (const subscription of listed.value) {
+        if (subscription.topicId !== EBAY_ORDER_NOTICE_TOPIC) continue;
+        const dropped = await deleteSubscription(ctx, session, subscription.subscriptionId, deadline);
+        ok = ok && dropped.ok;
+      }
+    }
+  } catch {
+    ok = false;
+  }
+  logEbayCredentialCall("disconnect_order_notice", startedAt, ok ? "ok" : "failed");
+}
+
 /**
  * Disconnect, all under the owner's eBay credential lock (`delete`), so no
  * publish's token refresh or second connect runs beside it: every live NB
- * listing is withdrawn on eBay and marked ended, the stored session goes
+ * listing is withdrawn on eBay and marked ended, the order-notice
+ * subscription is dropped (NEO-1118, best effort), the stored session goes
  * (`DELETE /credentials/<key>`; 404 is already gone) with the saved sign-in,
  * the link rows go except any still live, and the settings and the profile's
  * eBay user id go (`ebayConnect.forgetEbayConnection`). The caller stopped
@@ -2959,6 +3002,7 @@ export const disconnectEbayAndWithdraw = internalAction({
         }
         const withdrawn = await withdrawLiveEbayListings(ctx, args.userId, session);
         logEbayCredentialCall("disconnect_withdraw", startedAt, session ? "ok" : "no_session");
+        await dropOrderNoticeSubscription(ctx, session);
         try {
           const response = await browserFetch(`/credentials/${credKey("ebay", args.userId)}`, {
             method: "DELETE",
@@ -2996,9 +3040,14 @@ export const disconnectEbayAndWithdraw = internalAction({
  * as Convex received it. `unavailable` covers the service or eBay being
  * down, an older service, and an answer NB cannot read: the caller answers
  * eBay with a 500 so eBay retries.
+ *
+ * NEO-1118: `allowFake` adds `fake: true` to the request, on a fake-mode
+ * deployment only, so the service checks against the fake eBay's key. Only
+ * the order-notice endpoint passes it; the account-deletion handler never
+ * does.
  */
 export const verifyEbayNotification = internalAction({
-  args: { signatureHeader: v.string(), body: v.string() },
+  args: { signatureHeader: v.string(), body: v.string(), allowFake: v.optional(v.boolean()) },
   returns: v.union(v.literal("valid"), v.literal("invalid"), v.literal("unavailable"), v.literal("notConfigured")),
   handler: async (_ctx, args): Promise<"valid" | "invalid" | "unavailable" | "notConfigured"> => {
     const startedAt = Date.now();
@@ -3007,7 +3056,7 @@ export const verifyEbayNotification = internalAction({
       response = await browserFetch("/webhooks/ebay/verify", {
         method: "POST",
         headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
-        body: JSON.stringify({ signatureHeader: args.signatureHeader, body: args.body }),
+        body: ebayVerifyRequestJson(args.signatureHeader, args.body, args.allowFake === true),
       });
     } catch {
       logEbayCredentialCall("verify_notification", startedAt, "network");

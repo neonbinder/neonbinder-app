@@ -47,3 +47,4 @@
 - [Follow-by-id test stops before landing](follow-by-id-test-stops-before-landing.md) — moved-mid-job tests must resolve the job; done branch reads the old slot
 - [New field + legacy fallback](new-field-with-legacy-fallback-vacuous.md) — identical fixtures let the fallback pass both variants; make them disagree
 - [Stubbed print never ends](stubbed-print-never-ends-post-print-bookkeeping.md) — post-print record/close/focus is unrun unless the spec fires afterprint on the print frame
+- [Redaction fixtures never reach the printer](redaction-fixtures-never-reach-the-printer.md) — private values only in unprinted fields; scrubber can be identity

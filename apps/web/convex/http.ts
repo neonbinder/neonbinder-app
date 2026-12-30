@@ -11,6 +11,7 @@ import { serveCatalogPhoto } from "./catalogPhotos";
 import { handleEasypostWebhook } from "./shipmentTracking";
 import { handleMyslabsWebhook } from "./myslabsWebhook";
 import { ebayDeletionChallenge, ebayDeletionNotice } from "./ebayConnect";
+import { ebayOrderNoticeChallenge, ebayOrderNotice } from "./ebayOrderNotices";
 
 const http = httpRouter();
 
@@ -152,6 +153,21 @@ http.route({
   path: "/webhooks/ebay/account-deletion",
   method: "POST",
   handler: ebayDeletionNotice,
+});
+
+// ─── eBay order notices (NEO-1118) ───────────────────────────────────────────
+// `ORDER_CONFIRMATION`, its own destination and token, apart from the route
+// above. GET answers the challenge; a POST that verifies only asks for that
+// seller's sales poll to run now. See `ebayOrderNotices.ts`.
+http.route({
+  path: "/webhooks/ebay/order-confirmation",
+  method: "GET",
+  handler: ebayOrderNoticeChallenge,
+});
+http.route({
+  path: "/webhooks/ebay/order-confirmation",
+  method: "POST",
+  handler: ebayOrderNotice,
 });
 
 export default http;

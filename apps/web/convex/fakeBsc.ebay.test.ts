@@ -367,6 +367,53 @@ describe("ebayOrders", () => {
   });
 });
 
+describe("ebayOrderNotice (NEO-1118)", () => {
+  // Spacing and key order a re-serialisation would not keep.
+  const BODY = '{"metadata":{"topic":"ORDER_CONFIRMATION"}, "notification":{}}';
+
+  test("asks the fake for the order's notice and hands back its body and signature untouched", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ body: BODY, signature: "c2lnbmF0dXJl" }));
+    const out = await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, orderId: "11-1" });
+    expect(out).toEqual({ ok: true, skipped: false, body: BODY, signature: "c2lnbmF0dXJl" });
+    expect(urlOf(spy)).toBe(`${FAKE_ORIGIN}/__fake/ebay/order-notice`);
+    expect(bodyOf(spy)).toEqual({ ns: NS, orderId: "11-1" });
+  });
+
+  test("passes the fake's 409 (no subscription yet) back with its status", async () => {
+    armFake();
+    stubFetch(() => Response.json({ error: "no subscription" }, { status: 409 }));
+    expect(await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, seller: "alt", orderId: "11-1" })).toEqual({
+      ok: false,
+      status: 409,
+      error: "http",
+      detail: "no subscription",
+    });
+  });
+
+  test("an answer without a body and a signature is unreadable", async () => {
+    armFake();
+    stubFetch(() => Response.json({ body: BODY }));
+    expect(await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, orderId: "11-1" })).toEqual({
+      ok: false,
+      error: "unreadable answer",
+    });
+  });
+
+  test("sends nothing for another deployment's namespace, a bad order id or a real eBay", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({}));
+    expect(await t().action(internal.fakeBsc.ebayOrderNotice, { ns: OTHER_NS, orderId: "11-1" })).toMatchObject({ ok: false });
+    expect(await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, orderId: "11 1" })).toMatchObject({ ok: false });
+    armFake({ EBAY_ENVIRONMENT: "sandbox", EBAY_CLIENT_ID: "c", EBAY_RU_NAME: "r" });
+    expect(await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, orderId: "11-1" })).toMatchObject({
+      ok: true,
+      skipped: true,
+    });
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
 describe("setFaults for eBay paths", () => {
   const rule = (over: Record<string, unknown> = {}) =>
     ({

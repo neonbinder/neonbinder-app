@@ -1392,3 +1392,178 @@ export async function getShippingFulfillments(
   if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: undefined } : r;
   return { ok: true, value: readEbayShippingFulfillments(r.value.body) };
 }
+
+// ── Notification API: order-notice subscriptions (NEO-1118) ────────────────
+//
+// eBay's Commerce Notification API, with the seller's user token:
+// https://developer.ebay.com/api-docs/commerce/notification/resources/methods
+// One subscription per seller and topic. NB stores no subscription id: it
+// lists them when it needs one.
+
+export const EBAY_ORDER_NOTICE_TOPIC = "ORDER_CONFIRMATION";
+/** The payload schema NB subscribes to. */
+export const EBAY_ORDER_NOTICE_SCHEMA_VERSION = "1.0";
+
+/** The errorIds NB acts on. */
+export const EBAY_NOTIFICATION_ERRORS = {
+  /** Not authorized for the topic (the seller's consent lacks its scope). */
+  notAuthorized: 195011,
+  subscriptionExists: 195012,
+  destinationDisabled: 195015,
+} as const;
+
+const SUBSCRIPTION_PATH = "/commerce/notification/v1/subscription";
+const SUBSCRIPTION_PAGE_LIMIT = "100";
+/** Pages one listing follows; NB subscribes to one topic, so one page is the real answer. */
+const SUBSCRIPTION_PAGES_MAX = 5;
+const SUBSCRIPTIONS_PER_PAGE_MAX = 100;
+const SUBSCRIPTION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DESTINATION_ID_MAX = 128;
+const CONTINUATION_TOKEN_MAX = 2048;
+
+export interface EbaySubscriptionView {
+  subscriptionId: string;
+  topicId: string;
+  /** eBay's `ENABLED` or `DISABLED`. */
+  status: string;
+  /** Where eBay sends this subscription's notices, or null when it does not say. */
+  destinationId: string | null;
+}
+
+function readSubscription(raw: unknown): EbaySubscriptionView | null {
+  if (!isRecord(raw)) return null;
+  const { subscriptionId, topicId, status, destinationId } = raw;
+  if (typeof subscriptionId !== "string" || !SUBSCRIPTION_ID_RE.test(subscriptionId)) return null;
+  if (typeof topicId !== "string" || typeof status !== "string") return null;
+  return {
+    subscriptionId,
+    topicId: topicId.slice(0, 64),
+    status: status.slice(0, 32),
+    destinationId:
+      typeof destinationId === "string" && destinationId.length > 0
+        ? destinationId.slice(0, DESTINATION_ID_MAX)
+        : null,
+  };
+}
+
+/** `send` inside a caller's deadline: the call waits only for what is left of it, and none is made after it. */
+async function sendBy(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  opts: SendOptions,
+  deadline: number | undefined,
+): Promise<EbayResult<SendValue>> {
+  if (deadline === undefined) return await send(ctx, session, opts);
+  const left = deadline - Date.now();
+  if (left <= 0) return { ok: false, failure: failure("timeout", EBAY_SAYS.timeout) };
+  return await send(ctx, session, { ...opts, timeoutMs: Math.min(opts.timeoutMs, left) });
+}
+
+/** The `continuation_token` out of a page's `next` link, or null when there is none to read. */
+function continuationTokenOf(next: string, base: string): string | null {
+  try {
+    const token = new URL(next, base).searchParams.get("continuation_token");
+    return token && token.length <= CONTINUATION_TOKEN_MAX ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `GET /commerce/notification/v1/subscription`, every page. No
+ * `subscriptions` list means none. Only the link's continuation token is used:
+ * the request always goes to the configured API host. `deadline` (epoch ms)
+ * bounds every page together.
+ */
+export async function getSubscriptions(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  deadline?: number,
+): Promise<EbayResult<EbaySubscriptionView[]>> {
+  const out: EbaySubscriptionView[] = [];
+  let token: string | null = null;
+  for (let page = 0; page < SUBSCRIPTION_PAGES_MAX; page += 1) {
+    const r: EbayResult<SendValue> = await sendBy(ctx, session, {
+      operation: "getSubscriptions",
+      method: "GET",
+      path: SUBSCRIPTION_PATH,
+      query: { limit: SUBSCRIPTION_PAGE_LIMIT, ...(token !== null ? { continuation_token: token } : {}) },
+      timeoutMs: EBAY_TIMEOUTS_MS.read,
+      maxBytes: EBAY_MAX_BYTES.small,
+    }, deadline);
+    if (!r.ok) return r;
+    const body = isRecord(r.value.body) ? r.value.body : {};
+    const list = Array.isArray(body.subscriptions) ? body.subscriptions : [];
+    for (const raw of list.slice(0, SUBSCRIPTIONS_PER_PAGE_MAX)) {
+      const subscription = readSubscription(raw);
+      if (subscription) out.push(subscription);
+    }
+    if (typeof body.next !== "string" || body.next.length === 0) break;
+    token = continuationTokenOf(body.next, session.config.apiBase);
+    if (token === null) return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable) };
+  }
+  return { ok: true, value: out };
+}
+
+/** `POST /commerce/notification/v1/subscription`: this seller's order notices to NB's destination. */
+export async function createSubscription(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  destinationId: string,
+): Promise<EbayResult<null>> {
+  const r = await send(ctx, session, {
+    operation: "createSubscription",
+    method: "POST",
+    path: SUBSCRIPTION_PATH,
+    json: {
+      topicId: EBAY_ORDER_NOTICE_TOPIC,
+      destinationId,
+      status: "ENABLED",
+      payload: { deliveryProtocol: "HTTPS", format: "JSON", schemaVersion: EBAY_ORDER_NOTICE_SCHEMA_VERSION },
+    },
+    timeoutMs: EBAY_TIMEOUTS_MS.write,
+    maxBytes: EBAY_MAX_BYTES.small,
+  });
+  return r.ok ? { ok: true, value: null } : r;
+}
+
+/** An id eBay never gave never reaches a path. */
+function badSubscriptionId(): EbayResult<null> {
+  return { ok: false, failure: failure("bad_response", EBAY_SAYS.unreadable) };
+}
+
+/** `POST /commerce/notification/v1/subscription/{id}/enable`. */
+export async function enableSubscription(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  subscriptionId: string,
+): Promise<EbayResult<null>> {
+  if (!SUBSCRIPTION_ID_RE.test(subscriptionId)) return badSubscriptionId();
+  const r = await send(ctx, session, {
+    operation: "enableSubscription",
+    method: "POST",
+    path: `${SUBSCRIPTION_PATH}/${encodeURIComponent(subscriptionId)}/enable`,
+    timeoutMs: EBAY_TIMEOUTS_MS.write,
+    maxBytes: EBAY_MAX_BYTES.small,
+  });
+  return r.ok ? { ok: true, value: null } : r;
+}
+
+/** `DELETE /commerce/notification/v1/subscription/{id}`. A 404 is already gone. */
+export async function deleteSubscription(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  subscriptionId: string,
+  deadline?: number,
+): Promise<EbayResult<null>> {
+  if (!SUBSCRIPTION_ID_RE.test(subscriptionId)) return badSubscriptionId();
+  const r = await sendBy(ctx, session, {
+    operation: "deleteSubscription",
+    method: "DELETE",
+    path: `${SUBSCRIPTION_PATH}/${encodeURIComponent(subscriptionId)}`,
+    timeoutMs: EBAY_TIMEOUTS_MS.write,
+    maxBytes: EBAY_MAX_BYTES.small,
+  }, deadline);
+  if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: null } : r;
+  return { ok: true, value: null };
+}
