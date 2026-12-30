@@ -44,6 +44,11 @@ export interface EbayConnectionState {
   settings: EbaySettings;
   setupComplete: boolean;
   missing: EbaySetupGap[];
+  /**
+   * NEO-1124: a working connection that eBay won't tell NB about shipped orders
+   * on until the collector connects again (absent in fixtures that predate it).
+   */
+  needsShippedReconnect?: boolean;
   /** The latest Set me up run, step by step (absent in fixtures that predate it). */
   setupProgress?: EbaySetupProgress | null;
 }

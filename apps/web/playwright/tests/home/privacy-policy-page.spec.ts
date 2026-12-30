@@ -92,10 +92,10 @@ test(
       .click();
     await expect(page).toHaveURL(/\/privacy#ebay$/);
     await expect(ebay.getByRole("heading", { level: 2, name: "eBay", exact: true })).toBeInViewport();
-    // NEO-1118: eBay's word that an order was paid is only a cue, and is not kept.
+    // NEO-1118, NEO-1124: eBay's word that an order was paid or shipped is only a cue, and is not kept.
     await expect(
       ebay.getByText(
-        "hear from eBay when an order on your account is paid. We use that only as a cue to read your orders, and we don't keep what eBay sent;",
+        "hear from eBay when an order on your account is paid or marked shipped. We use that only as a cue to read your orders, and we don't keep what eBay sent;",
       ),
     ).toBeVisible();
 

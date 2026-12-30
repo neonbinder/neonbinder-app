@@ -439,8 +439,8 @@ export default function PrivacyPage() {
                 including ones for listings NeonBinder didn&apos;t make, so you can pack those too;
               </li>
               <li>
-                hear from eBay when an order on your account is paid. We use that only as a cue to read
-                your orders, and we don&apos;t keep what eBay sent;
+                hear from eBay when an order on your account is paid or marked shipped. We use that only as
+                a cue to read your orders, and we don&apos;t keep what eBay sent;
               </li>
               <li>read your eBay user id and username, so we know which account is yours.</li>
             </List>

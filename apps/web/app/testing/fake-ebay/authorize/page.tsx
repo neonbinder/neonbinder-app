@@ -12,6 +12,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 //   Agree                           mint a code for the main fake seller
 //   Agree as another eBay account   mint a code for the second fake seller (an account switch)
 //   Decline                         send the collector home with eBay's "no"
+// (an Agree grants the URL's `scope`, as eBay's page would, NEO-1124)
 // and each REPLACES this entry with /profile/ebay, carrying `code` and `state`
 // (or `error=access_denied` and `state`) exactly as eBay's return does, so
 // Back never lands on a consent screen whose code is spent.
@@ -37,6 +38,8 @@ export default function FakeEbayAuthorizePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const state = searchParams.get("state");
+  // NEO-1124: what NeonBinder asked for, so the stand-in seller grants it.
+  const scope = searchParams.get("scope");
   const enabled = import.meta.env.VITE_CLERK_TESTING_ENABLED === "true";
   const [busy, setBusy] = useState<Answer | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -72,7 +75,10 @@ export default function FakeEbayAuthorizePage() {
     const pressed = which === "alt" ? altRef.current : agreeRef.current;
     pressed?.focus({ preventScroll: true });
     try {
-      const { code } = await mintConsent(which === "alt" ? { seller: "alt" } : {});
+      const { code } = await mintConsent({
+        ...(which === "alt" ? { seller: "alt" as const } : {}),
+        ...(scope ? { scope } : {}),
+      });
       goHome({ code, state });
     } catch {
       inFlight.current = false;

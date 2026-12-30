@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   readItem: vi.fn(),
   fulfilOrder: vi.fn(),
   sendNotice: vi.fn(),
+  oldConsent: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -31,6 +32,7 @@ vi.mock("@/convex/_generated/api", () => ({
       readMyEbayItem: "testing:readMyEbayItem",
       fulfilMyEbayOrder: "testing:fulfilMyEbayOrder",
       sendMyEbayOrderNotice: "testing:sendMyEbayOrderNotice",
+      putMyEbayOnOldConsent: "testing:putMyEbayOnOldConsent",
     },
   },
 }));
@@ -45,13 +47,15 @@ vi.mock("convex/react", () => ({
       "testing:readMyEbayItem": mocks.readItem,
       "testing:fulfilMyEbayOrder": mocks.fulfilOrder,
       "testing:sendMyEbayOrderNotice": mocks.sendNotice,
+      "testing:putMyEbayOnOldConsent": mocks.oldConsent,
     })[ref],
 }));
 
 import TestingEbayFakePage from "./page";
 
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent|Old consent set)/;
 const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil|notice)=|Testing mode)/;
+const OLD_CONSENT_DONE = "[testing-ebay-fake] Old consent set: eBay is connected without shipping.";
 const enc = (v: unknown) => encodeURIComponent(JSON.stringify(v));
 
 function renderPage(query: string) {
@@ -76,6 +80,7 @@ const noAction = () => {
   expect(mocks.readItem).not.toHaveBeenCalled();
   expect(mocks.fulfilOrder).not.toHaveBeenCalled();
   expect(mocks.sendNotice).not.toHaveBeenCalled();
+  expect(mocks.oldConsent).not.toHaveBeenCalled();
 };
 
 describe("TestingEbayFakePage", () => {
@@ -88,6 +93,7 @@ describe("TestingEbayFakePage", () => {
     mocks.readItem = vi.fn(async () => ({ packageType: "LETTER", weightOz: 3, cardThickness: "35pt" }));
     mocks.fulfilOrder = vi.fn(async () => ({ fulfilled: true }));
     mocks.sendNotice = vi.fn(async () => ({ status: 200 }));
+    mocks.oldConsent = vi.fn(async () => ({ connected: true }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -230,6 +236,46 @@ describe("TestingEbayFakePage", () => {
     expect(mocks.pollNow).not.toHaveBeenCalled();
     expect(mocks.addOrder).not.toHaveBeenCalled();
   });
+
+  it.each(["ITEM_MARKED_SHIPPED", "ORDER_CONFIRMATION"])("?notice=&topic=%s sends that notice (NEO-1124)", async (topic) => {
+    renderPage(`?notice=11-1&topic=${topic}`);
+    expect(await statusText()).toBe("[testing-ebay-fake] Notice sent: the webhook answered 200.");
+    expect(mocks.sendNotice).toHaveBeenCalledWith({ orderId: "11-1", topic });
+  });
+
+  it("?notice= with a topic it does not know is refused (NEO-1124)", async () => {
+    renderPage("?notice=11-1&topic=SHIPPED");
+    const line = await statusText();
+    expect(line).toBe("[testing-ebay-fake] Give exactly &topic=ITEM_MARKED_SHIPPED, or no topic.");
+    expect(FAILED.test(line)).toBe(true);
+    noAction();
+  });
+
+  it.each([
+    ["", {}],
+    ["&seller=alt", { seller: "alt" }],
+    ["&listing=0", { listing: false }],
+    ["&seller=alt&listing=0", { seller: "alt", listing: false }],
+  ])("?oldConsent=1%s reconnects on the old consent (NEO-1124)", async (extra, args) => {
+    renderPage(`?oldConsent=1${extra}`);
+    const line = await statusText();
+    expect(line).toBe(OLD_CONSENT_DONE);
+    expect(DONE.test(line)).toBe(true);
+    expect(FAILED.test(line)).toBe(false);
+    expect(mocks.oldConsent).toHaveBeenCalledWith(args);
+    expect(mocks.setSeller).not.toHaveBeenCalled();
+  });
+
+  it.each(["?oldConsent=0", "?oldConsent=1&seller=main", "?oldConsent=1&listing=1"])(
+    "%s is refused (NEO-1124)",
+    async (query) => {
+      renderPage(query);
+      const line = await statusText();
+      expect(line).toBe("[testing-ebay-fake] Give exactly ?oldConsent=1, with &seller=alt or &listing=0 if wanted.");
+      expect(FAILED.test(line)).toBe(true);
+      noAction();
+    },
+  );
 
   it.each([412, 500, 503])("?notice= prints a FAILED line when the webhook answers %i", async (status) => {
     mocks.sendNotice = vi.fn(async () => ({ status }));

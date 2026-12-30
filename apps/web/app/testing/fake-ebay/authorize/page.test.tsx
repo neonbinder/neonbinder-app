@@ -78,7 +78,7 @@ describe("FakeEbayAuthorizePage", () => {
     renderAt(CONSENT);
     fireEvent.click(button("Agree"));
     await waitFor(() => expect(here).toBe(`/profile/ebay?code=fake-code-1&state=${encodeURIComponent(STATE)}`));
-    expect(mocks.mint).toHaveBeenCalledWith({});
+    expect(mocks.mint).toHaveBeenCalledWith({ scope: "s" });
     // Replaced, not pushed: Back leaves for the page before the consent screen.
     act(() => history?.());
     await waitFor(() => expect(here).toBe("/profile/credentials?platform=ebay"));
@@ -88,7 +88,19 @@ describe("FakeEbayAuthorizePage", () => {
     renderAt(CONSENT);
     fireEvent.click(button("Agree as another eBay account"));
     await waitFor(() => expect(here).toContain("/profile/ebay?code="));
-    expect(mocks.mint).toHaveBeenCalledWith({ seller: "alt" });
+    expect(mocks.mint).toHaveBeenCalledWith({ seller: "alt", scope: "s" });
+  });
+
+  it("passes the consent URL's scope as written, and none when the URL has none (NEO-1124)", async () => {
+    const scope = "https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/commerce.shipping";
+    renderAt(`${AUTHORIZE}?scope=${encodeURIComponent(scope)}&state=${STATE}`);
+    fireEvent.click(button("Agree"));
+    await waitFor(() => expect(mocks.mint).toHaveBeenCalledWith({ scope }));
+    cleanup();
+    mocks.mint.mockClear();
+    renderAt(`${AUTHORIZE}?state=${STATE}`);
+    fireEvent.click(button("Agree"));
+    await waitFor(() => expect(mocks.mint).toHaveBeenCalledWith({}));
   });
 
   it("Decline sends eBay's no with the state, mints nothing, and replaces this entry", async () => {
