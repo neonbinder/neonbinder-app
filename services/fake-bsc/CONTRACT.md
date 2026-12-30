@@ -1013,10 +1013,15 @@ a wrong pair answers 401 `{error: "invalid_client"}`.
 | `client_credentials` | `scope?` (only `https://api.ebay.com/oauth/api_scope`) | `{access_token, expires_in: 7200, token_type: "Application Access Token"}` |
 
 - Refusals are RFC 6749 bodies `{error, error_description}`: a bad, spent or
-  expired code or refresh token is 400 `invalid_grant`; a scope outside NB's
-  five (`EBAY_SCOPES`) and their `.readonly` forms is 400 `invalid_scope`;
-  any other grant is 400 `unsupported_grant_type`; a missing field is 400
-  `invalid_request`.
+  expired code or refresh token is 400 `invalid_grant`; a scope the session
+  was not granted (below) is 400 `invalid_scope`; any other grant is 400
+  `unsupported_grant_type`; a missing field is 400 `invalid_request`.
+- **Scopes (NEO-1124).** A session holds what its consent named (`scope` on
+  `/__fake/ebay/consent`, sealed into the code and both tokens), else NB's
+  five (`EBAY_SCOPES`); `commerce.shipping` is never among the five. A refresh
+  with no `scope` keeps the session's scopes. A refresh with `scope` may name
+  any of them, or a `sell.*` one's `.readonly` form; its access token holds
+  only what it named. The refresh token is unchanged either way.
 - Stateless and sealed, like the BSC identity: AES-256-GCM under an HKDF key
   derived from `FAKE_BSC_ADMIN_KEY` (its own label), so a stored session
   survives every restart. Tokens are opaque strings starting `v^1.1#fake#`.
@@ -1032,9 +1037,12 @@ a wrong pair answers 401 `{error: "invalid_client"}`.
 
 ### Consent and seller seeding (test controls, rules 1 and 2)
 
-- `POST /__fake/ebay/consent {ns, seller?: "main"|"alt"}` answers `{code,
-  expiresIn: 300}`: a single-use authorization code for that namespace's
-  seller, which the normal code grant exchanges. This replaces the eBay
+- `POST /__fake/ebay/consent {ns, seller?: "main"|"alt", scope?}` answers
+  `{code, expiresIn: 300}`: a single-use authorization code for that
+  namespace's seller, which the normal code grant exchanges. `scope` is the
+  consent URL's space-separated list (the five, their `.readonly` forms and
+  `commerce.shipping`; anything else is 400 `{error: "scope"}`); without it
+  the session holds the five. This replaces the eBay
   consent page in fake mode (PR B's testing route
   `/testing/fake-ebay/authorize` calls it and hands the code to the usual
   completeConnect path).
@@ -1077,7 +1085,7 @@ seller's user token (an app token is the 401); the topic takes an app token.
 
 | Call | Answer |
 |---|---|
-| `GET topic/ORDER_CONFIRMATION` | 200 `{topicId, description, status: "ENABLED", scope: "USER", filterable: false, supportedPayloads: [{deliveryProtocol: "HTTPS", format: ["JSON"], schemaVersion: "1.0", deprecated: false}]}`. `authorizationScopes` and `context` are left out until captured. Any other topic id is a `needs-model` 501 |
+| `GET topic/ORDER_CONFIRMATION` or `topic/ITEM_MARKED_SHIPPED` | 200 `{topicId, description, status: "ENABLED", scope: "USER", filterable: false, supportedPayloads: [{deliveryProtocol: "HTTPS", format: ["JSON"], schemaVersion: "1.0", deprecated: false}]}`. `authorizationScopes` and `context` are left out until captured. Any other topic id is a `needs-model` 501 |
 | `GET subscription` | 200 `{href, limit: 20, total, subscriptions: [{subscriptionId, topicId, destinationId, status, creationDate, payload: {deliveryProtocol, format, schemaVersion}}]}`. With none, `total: 0` and an empty list (UNVERIFIED: eBay may leave the list out, so a reader must take a missing list as empty). Query parameters are ignored |
 | `POST subscription` `{topicId, destinationId, status: "ENABLED"\|"DISABLED", payload: {deliveryProtocol: "HTTPS", format: "JSON", schemaVersion: "1.0"}}` | 201, no body, `Location` ending in the new subscription id |
 | `POST subscription/{id}/enable` | 204 (also when already enabled, UNVERIFIED) |
@@ -1093,7 +1101,8 @@ fake's, and the order of the checks is the fake's):
 
 | Status | errorId | When |
 |---|---|---|
-| 400 | 195027 | topic id missing or not `ORDER_CONFIRMATION` |
+| 400 | 195027 | topic id missing, or neither `ORDER_CONFIRMATION` nor `ITEM_MARKED_SHIPPED` |
+| 403 | 195011 | creating `ITEM_MARKED_SHIPPED` with a user token without `commerce.shipping` |
 | 400 | 195007 | destination id missing or not the fake's |
 | 400 | 195006 | status missing or not `ENABLED`/`DISABLED` |
 | 400 | 195010 | delivery protocol not `HTTPS` |
@@ -1102,20 +1111,21 @@ fake's, and the order of the checks is the fake's):
 | 409 | 195012 | the seller already has a subscription to the topic |
 | 404 | 195013 | enable or delete of an unknown subscription |
 
-403 195011 (not authorized for the topic), 409 195015 (destination not
-enabled) and 500 195000 are never raised by the fake's own state: script them
-with an `ebayError` fault (the 195000 text stays the public key route's).
+409 195015 (destination not enabled) and 500 195000 are never raised by the
+fake's own state, and 403 195011 only as above: script them with an
+`ebayError` fault (the 195000 text stays the public key route's).
 
 Subscriptions belong to the seller's state: `/__fake/reset` drops them.
 
 #### `POST /__fake/ebay/order-notice` (rules 1 and 2)
 
-`{ns, seller?: "main"|"alt", orderId}` answers `{body, signature}` for an
-order the seller holds. `body` is the exact JSON string to post to the app;
+`{ns, seller?: "main"|"alt", orderId, topic?}` answers `{body, signature}` for
+an order the seller holds. `topic` is `ORDER_CONFIRMATION` (the default) or
+`ITEM_MARKED_SHIPPED`; anything else is 400. `body` is the exact JSON string to post to the app;
 `signature` is its `X-EBAY-SIGNATURE` header value, signed with the key the
 public key route serves. 409 unless the seller has an `ENABLED`
-`ORDER_CONFIRMATION` subscription, 404 for an unknown order, 400 for a
-malformed body. The body (UNVERIFIED shape):
+subscription to the topic, 404 for an unknown order, 400 for a malformed body.
+The order body (UNVERIFIED shape):
 
 ```ts
 { metadata: { topic: "ORDER_CONFIRMATION", schemaVersion: "1.0", deprecated: false },
@@ -1123,6 +1133,20 @@ malformed body. The body (UNVERIFIED shape):
     data: { user: { userId, username },
             order: { orderId, orderLineItems: [{ orderLineItemId, listingId, quantity }] } } } }
 ```
+
+`ITEM_MARKED_SHIPPED` (NEO-1124) is also 409 unless the order is `FULFILLED`.
+Its body has no `data.user` (UNVERIFIED shape):
+
+```ts
+{ metadata: { topic: "ITEM_MARKED_SHIPPED", schemaVersion: "1.0", deprecated: false },
+  notification: { notificationId, eventDate /* shippedDate */, publishDate, publishAttemptCount: 1,
+    data: { publicUserId /* the order notice's data.user.userId */, username, orderId,
+            lineItemId, itemId, transactionId /* = lineItemId */, trackingNumber, carrier, shippedDate } } }
+```
+
+It names the order's first line and its latest shipping fulfilment. An order
+injected as `FULFILLED` with no fulfilment has `trackingNumber` and `carrier`
+`""`, and `shippedDate` is its `lastModifiedDate`.
 
 ### Seller state and the synthesised answers
 

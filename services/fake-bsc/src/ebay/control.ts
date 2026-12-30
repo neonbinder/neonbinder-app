@@ -9,7 +9,8 @@ import { isNamespace } from "../namespace";
 import type { StateStore } from "../state";
 import { AUTH_CODE_TTL_S, isSeller, type EbaySeller, type EbayTokens } from "./tokens";
 import type { NotificationKey } from "./notificationKey";
-import { orderNoticeBody } from "./notifications";
+import { EBAY_ORDER_TOPIC_ID, EBAY_SHIPPED_TOPIC_ID, isEbayTopicId, orderNoticeBody, shippedNoticeBody } from "./notifications";
+import { readScopeList } from "./oauth";
 import { sellerOf } from "./state";
 import { addEbayFulfillment, addEbayOrder, readFakeEbayFulfillment, readFakeEbayOrder, seedFulfillmentPolicies, SELLING_POLICY_MANAGEMENT, type FakeEbayOrder, type SeedFulfillmentPolicy } from "./synth";
 
@@ -64,7 +65,13 @@ export function mountEbayControls(router: Router, deps: { state: StateStore; tok
       res.status(400).json({ error: "body needs {ns, seller?: \"main\"|\"alt\"}" });
       return;
     }
-    const { code } = tokens.mintCode({ ns: b.ns, seller });
+    // The consent URL's `scope`; without it the session holds NB's five.
+    const scopes = b.scope === undefined ? undefined : readScopeList(b.scope);
+    if (scopes === null) {
+      res.status(400).json({ error: "scope" });
+      return;
+    }
+    const { code } = tokens.mintCode({ ns: b.ns, seller, ...(scopes ? { scopes } : {}) });
     res.json({ code, expiresIn: AUTH_CODE_TTL_S });
   });
 
@@ -166,8 +173,8 @@ export function mountEbayControls(router: Router, deps: { state: StateStore; tok
   });
 
   /**
-   * The ORDER_CONFIRMATION notice for an order, signed with the key row 16
-   * serves. The caller posts it wherever it wants it delivered: the fake
+   * The notice for an order (`topic`, default ORDER_CONFIRMATION), signed with
+   * the key row 16 serves. The caller posts it wherever it wants it delivered: the fake
    * itself never calls out.
    */
   if (notificationKey) {
@@ -178,7 +185,13 @@ export function mountEbayControls(router: Router, deps: { state: StateStore; tok
         res.status(400).json({ error: "body needs {ns, seller?, orderId}" });
         return;
       }
-      const out = orderNoticeBody(sellerOf(state.get(b.ns), seller), b.orderId, now());
+      const topic = b.topic === undefined ? EBAY_ORDER_TOPIC_ID : b.topic;
+      if (!isEbayTopicId(topic)) {
+        res.status(400).json({ error: `topic must be ${EBAY_ORDER_TOPIC_ID} or ${EBAY_SHIPPED_TOPIC_ID}` });
+        return;
+      }
+      const build = topic === EBAY_SHIPPED_TOPIC_ID ? shippedNoticeBody : orderNoticeBody;
+      const out = build(sellerOf(state.get(b.ns), seller), b.orderId, now());
       if (!out.ok) {
         res.status(out.status).json({ error: out.error });
         return;

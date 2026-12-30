@@ -186,6 +186,7 @@ export function ebayRouter(deps: EbayRouterDeps): Router {
       body: Buffer.isBuffer(req.body) ? undefined : req.body,
       raw: { contentType: req.get("content-type"), bytes: Buffer.isBuffer(req.body) ? req.body : undefined },
       now: now(),
+      scopes: user.scopes,
     });
     if (answer === "needs-model") {
       needsModel(res, method, path, owner);
