@@ -9765,11 +9765,14 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     // In the one list, after the run's shortcuts.
     expect(names.slice(-2)).toEqual([lastSold, lowestListed]);
     expect(names.slice(0, -2).every((name) => name.includes("quick price"))).toBe(true);
-    // No sentence on the card, and the caveat once, by the lane's bulk saves.
+    // No sentence on the card, and the caveat once, after the lane's last card.
     expect(within(tile).queryByText(/we've seen/)).toBeNull();
     expect(within(tile).queryByText(CAVEAT)).toBeNull();
     expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
-    expect(within(lane()).getByText(CAVEAT).getAttribute("data-price-caveat")).toBe("footnote");
+    const footnote = within(lane()).getByText(CAVEAT);
+    expect(footnote.getAttribute("data-price-caveat")).toBe("footnote");
+    expect(tile.compareDocumentPosition(footnote)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(footnote).toBe(lane().lastElementChild);
     expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: "Good", graded: false }]);
     expect(soldLink()).toBeNull();
   });

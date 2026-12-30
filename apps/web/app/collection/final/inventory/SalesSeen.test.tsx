@@ -110,14 +110,9 @@ describe("useSelectAfterFill", () => {
 });
 
 describe("PriceCaveat", () => {
-  it("says it, marked by where it is, or holds its line with nothing to say", () => {
-    const { container, rerender } = render(<PriceCaveat place="footnote" />);
+  it("says it, marked by where it is", () => {
+    render(<PriceCaveat place="footnote" />);
     expect(screen.getByText(NOT_EVERY_MARKETPLACE).getAttribute("data-price-caveat")).toBe("footnote");
-    rerender(<PriceCaveat place="footnote" empty />);
-    const held = container.querySelector("p")!;
-    expect(held.textContent).toBe("");
-    expect(held.classList.contains("min-h-4")).toBe(true);
-    expect(container.querySelector("[data-price-caveat]")).toBeNull();
   });
 });
 

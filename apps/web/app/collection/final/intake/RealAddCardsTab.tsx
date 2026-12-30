@@ -3156,15 +3156,11 @@ function RunWorkspace({
                   Save {likelyBase.length} Likely Base
                 </NeonButton>
               )}
-              {/* NEO-1098: once for every tile's seen prices. A box run's line is held, so no card moves as they land. */}
-              {price && (
-                <PriceCaveat
-                  place="footnote"
-                  empty={!review.some((r) => seenPrices(salesSeenOf(r)).length > 0)}
-                  className="-mt-1 basis-full"
-                />
-              )}
             </div>
+          }
+          footer={
+            // NEO-1098: once for every tile's seen prices (a box run's), under the last card.
+            price && review.some((r) => seenPrices(salesSeenOf(r)).length > 0) && <PriceCaveat place="footnote" className="mt-2 px-1" />
           }
         >
           {review.map((row) => (
@@ -4154,6 +4150,7 @@ function Lane({
   review = false,
   headingId,
   action,
+  footer,
   children,
 }: {
   label: string;
@@ -4162,6 +4159,8 @@ function Lane({
   /** The heading's id, for focus moves that name it (every lane heading takes programmatic focus). */
   headingId?: string;
   action?: ReactNode;
+  /** Said after the last tile, outside the list. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const [focused, setFocused] = useState(false);
@@ -4208,6 +4207,7 @@ function Lane({
         // No overflow of any kind: a scroll container here would need a Tab stop.
         <div>{list}</div>
       )}
+      {footer}
     </section>
   );
 }
@@ -5280,7 +5280,8 @@ function Drawer({
             <kbd className="mr-1 font-mono">d</kbd>Set aside
           </NeonButton>
         </div>
-        <div ref={foot} className={`flex flex-wrap items-center gap-3 ${PINNED_FOOT}`}>
+        {/* Top-aligned: a seen price's caption hangs below the line Count, Price and the buttons share. */}
+        <div ref={foot} className={`flex flex-wrap items-start gap-3 ${PINNED_FOOT}`}>
           <CountField
             row={row}
             actions={actions}

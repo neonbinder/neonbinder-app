@@ -708,7 +708,10 @@ describe("the demo's seen prices (NEO-1098)", () => {
       expect(within(tile).queryByText(/we've seen/)).toBeNull();
       expect(within(tile).queryByText(CAVEAT)).toBeNull();
       expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
-      expect(review().getByText(CAVEAT).getAttribute("data-price-caveat")).toBe("footnote");
+      const footnote = review().getByText(CAVEAT);
+      expect(footnote.getAttribute("data-price-caveat")).toBe("footnote");
+      // After the last card.
+      expect(footnote).toBe(screen.getByRole("region", { name: /^Needs you, / }).lastElementChild);
       const waiting = review().getAllByRole("listitem").length;
       await act(async () => void fireEvent.click(buttons[0]));
       expect(field().value).toBe("0.46");

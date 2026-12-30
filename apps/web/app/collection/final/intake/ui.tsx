@@ -548,6 +548,7 @@ export function PriceInput({
   };
   const errorId = `${id}-error`;
   const quick = shortcuts ? priceShortcutsFor(shortcuts.runCents) : [];
+  const hasSeen = seenPrices(seen).length > 0;
   // The field shows the price at once (its row follows), then holds focus so Enter saves.
   const fill = (priceCents: number) => {
     const text = (priceCents / 100).toFixed(2);
@@ -605,11 +606,19 @@ export function PriceInput({
             Enter keeps the price, saves and moves to the next card.
           </span>
         </div>
-        {(quick.length > 0 || seenPrices(seen).length > 0) && (
+        {(quick.length > 0 || hasSeen) && (
           // flex-auto: sized by its buttons (so it still wraps under the field when
           // they don't fit), then takes the row's spare width and spreads them with
           // equal space around each; gap-1.5 is the least they ever keep apart.
-          <div className="flex max-w-80 flex-auto flex-wrap items-start justify-around gap-x-1.5 gap-y-1">
+          // With seen prices (NEO-1098) they pack from the left instead, one even
+          // gap apart, and may wrap among themselves.
+          <div
+            className={
+              hasSeen
+                ? "flex max-w-80 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                : "flex max-w-72 flex-auto items-center justify-around gap-1.5"
+            }
+          >
             {quick.map((s) => {
               const button = (
                 <NeonButton

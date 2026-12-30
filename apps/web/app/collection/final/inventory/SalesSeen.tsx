@@ -78,21 +78,19 @@ export default function SeenPriceButtons({
  * `NOT_EVERY_MARKETPLACE`, once a page. `place` is what `price-caveat.css` goes
  * by: the "suggestion" one (by the suggested common price) wins, so a
  * "footnote" (a run's lane) or a "form" one (under a price field's buttons)
- * steps aside while it shows. With nothing to say it holds its line empty, so
- * what is under it never moves when the prices land.
+ * steps aside while it shows. It takes no room unless it is said: a caller
+ * renders it only with something to say it about.
  */
 export function PriceCaveat({
   place,
-  empty = false,
   className = "",
 }: {
   place: "suggestion" | "footnote" | "form";
-  empty?: boolean;
   className?: string;
 }) {
   return (
-    <p data-price-caveat={empty ? undefined : place} className={`m-0 min-h-4 text-xs text-ink-3 ${className}`}>
-      {empty ? null : NOT_EVERY_MARKETPLACE}
+    <p data-price-caveat={place} className={`m-0 text-xs text-ink-3 ${className}`}>
+      {NOT_EVERY_MARKETPLACE}
     </p>
   );
 }

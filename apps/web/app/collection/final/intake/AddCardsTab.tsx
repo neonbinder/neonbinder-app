@@ -653,10 +653,6 @@ export default function AddCardsTab() {
                   Save {sim.counts.likelyBase} Likely Base
                 </NeonButton>
               )}
-              {/* NEO-1098: once for every tile's seen prices; a box run's line is held either way. */}
-              {isReview && kind === "box" && (
-                <PriceCaveat place="footnote" empty={!items.some((i) => seenPrices(seenOf(i)).length > 0)} className="mb-2" />
-              )}
               {pile && (
                 <div className="mb-2 empty:hidden">
                   <LoosePile sim={intake} dense />
@@ -715,6 +711,10 @@ export default function AddCardsTab() {
                   </li>
                 ))}
               </ul>
+              {/* NEO-1098: once for every tile's seen prices (a box run's), under the last card. */}
+              {isReview && kind === "box" && items.some((i) => seenPrices(seenOf(i)).length > 0) && (
+                <PriceCaveat place="footnote" className="mt-2 px-1" />
+              )}
             </section>
           );
         })}
