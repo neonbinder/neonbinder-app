@@ -99,9 +99,10 @@ reach NB; everything else is dropped at the adapter.
   - A birth year that differs from the one player of that name is two people,
     as before: the night creates the second one.
   - When two ESPN people share a name, one at the NB player's own club and one
-    elsewhere, the one at his club is linked and the other is asked about (a
-    birth year unlike the one NB holds still makes him another person, as
-    above).
+    elsewhere, and only the name matches the one elsewhere, the one at his club
+    is linked (unless the NB player also has a stint at another top-league
+    club) and the other is asked about. A birth year unlike the one NB holds
+    still makes the other a second person, as above.
 - **A changed id (NEO-817).** A row whose id nobody holds takes the place of the
   id NB holds for the one person it fits, under the shared rule
   (`lib/newestId.ts`; the full conditions are in `neo-907-nhl-nightly.md`,
