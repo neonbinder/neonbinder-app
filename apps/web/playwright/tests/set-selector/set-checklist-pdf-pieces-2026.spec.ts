@@ -59,7 +59,8 @@ test(
     // The "/100" of "Red /100" is the print run, never part of the parallel's name.
     await expect(sections.getByRole("rowheader", { name: /\/\s*\d/ })).toHaveCount(0);
     // Every printed line was read, the names stacked over several lines included.
-    await expect(preview.getByRole("heading", { level: 3, name: /^Skipped lines/ })).toHaveCount(0);
+    await expect(preview.getByRole("heading", { level: 3, name: "Skipped lines (0)", exact: true })).toBeVisible();
+    await expect(preview.getByText("None. Every line made it.", { exact: true })).toBeVisible();
     await expectAccessible(page, { within: preview, label: "Checklist preview of a Card Type and Variation PDF" });
 
     await preview.getByRole("button", { name: "Save checklist" }).click();

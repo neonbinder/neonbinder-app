@@ -15,6 +15,7 @@ import {
 } from "./foil-colour-layout";
 import { 
   ABOVE_THE_HEADER,
+  COLUMN_HEADINGS_AGAIN,
   type ChecklistCellRecord,
   type PublishedChecklistParse,
  } from "./parse-published-checklist";
@@ -149,6 +150,15 @@ describe("parsePublishedChecklist: the foil × colour layout", () => {
       subset: "1989 Pro Set Base Prismatic RWB",
     });
     expect(names(parse).some((n) => n?.includes("/"))).toBe(false);
+  });
+
+  it("skips a heading row pasted again (NEO-1131)", () => {
+    const lines = text.split("\n");
+    const twice = [...lines.slice(0, 3), lines[0], ...lines.slice(3)].join("\n");
+    const once = parsePublishedChecklist(text, { mode: "set" });
+    const parse = parsePublishedChecklist(twice, { mode: "set" });
+    expect(parse.rows).toEqual(once.rows);
+    expect(parse.skipped.map((s) => [s.line, s.reason])).toEqual([[4, COLUMN_HEADINGS_AGAIN]]);
   });
 
   it("reads a tab-delimited file the same way", () => {

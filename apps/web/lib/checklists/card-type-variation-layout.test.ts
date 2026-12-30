@@ -17,6 +17,7 @@ import {
   NO_CARD_TYPE_ON_LINE,
   VARIATION_WITHOUT_NAME,
   badVariationRunReason,
+  cardTypeVariationHeader,
   readVariation,
   variationTwiceReason,
 } from "./card-type-variation-layout";
@@ -58,6 +59,29 @@ describe("readVariation: the /n is the print run, never part of the name", () =>
   it("shortens a long cell in its reason", () => {
     const reason = badVariationRunReason(`${"x".repeat(60)} /0`);
     expect(reason).toContain(`“${"x".repeat(40)}…”`);
+  });
+});
+
+describe("cardTypeVariationHeader (the signature)", () => {
+  const kindOf = (cell: string) => ({ Number: "number", Name: "players", Team: "teams" })[cell] ?? null;
+
+  it("finds each column", () => {
+    expect(cardTypeVariationHeader(["Number", "Name", "Team", "Card Type", "Variation", "Variation"], kindOf)).toEqual({
+      number: 0,
+      name: 1,
+      team: 2,
+      cardType: 3,
+      variations: [4, 5],
+    });
+  });
+
+  it.each([
+    ["no number", ["Name", "Card Type", "Variation"]],
+    ["no name", ["Number", "Card Type", "Variation"]],
+    ["no Card Type", ["Number", "Name", "Variation"]],
+    ["no Variation", ["Number", "Name", "Card Type"]],
+  ])("is not it with %s heading", (_label, cells) => {
+    expect(cardTypeVariationHeader(cells, kindOf)).toBeNull();
   });
 });
 
@@ -217,8 +241,6 @@ describe("the layout, as text and as a spreadsheet", () => {
   it.each([
     ["no Variation column", "Number,Name,Card Type\n1,Mike Trout,Base"],
     ["no Card Type column", "Number,Name,Variation\n1,Mike Trout,Red /5"],
-    ["no number column", "Name,Card Type,Variation\nMike Trout,Base,Red /5"],
-    ["no name column", "Number,Card Type,Variation\n1,Base,Red /5"],
   ])("leaves a file with %s to the reader it always had", (_label, text) => {
     expect(parsePublishedChecklist(text).subsets).toBeUndefined();
   });
@@ -296,6 +318,27 @@ describe("a PDF of the layout", () => {
     expect(read.rows.map((r) => [r.subset, r.number, r.players, r.printRun])).toEqual([
       ["Base", "1", ["George Washington"], undefined],
       ["Base Red", "1", ["George Washington"], 5],
+    ]);
+  });
+
+  it("keeps a run left of the name in its own column when the number is not there", () => {
+    const heads = ["Card Type", "Name", "Number", "Variation"];
+    const at = [50, 120, 250, 300];
+    const items = [run("Base", 50, 62), run("George Washington", 120, 180), run("1", 250, 254), run("White", 300, 315)];
+    const read = parsePublishedChecklistCells(
+      {
+        format: "pdf",
+        records: [
+          { line: 1, cells: heads, xs: at },
+          { line: 2, cells: items.map((r) => r.text), xs: at, items },
+        ],
+      },
+      { mode: "set" },
+    );
+    expect(read.skipped).toEqual([]);
+    expect(read.rows.map((r) => [r.subset, r.number, r.players])).toEqual([
+      ["Base", "1", ["George Washington"]],
+      ["Base White", "1", ["George Washington"]],
     ]);
   });
 
