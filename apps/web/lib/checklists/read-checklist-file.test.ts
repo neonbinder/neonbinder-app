@@ -137,6 +137,15 @@ describe("readChecklistFile", () => {
       expect(records.map((r) => r.items)).toEqual([header.items, ordinary.items]);
     });
 
+    it("carries the runs of every line when one line names Card Type and Variation columns (NEO-1131)", async () => {
+      // No gap is hidden on any line: only the header asks for the runs.
+      const names = ["Number", "Name", "Card Type", "Variation"];
+      const xs = [53, 132.6, 260, 340];
+      const header = { cells: names, xs, items: names.map((n, i) => run(n, xs[i], xs[i] + 35)) };
+      const records = recordsOf(await pdfOf([header, ordinary]));
+      expect(records.map((r) => r.items)).toEqual([header.items, ordinary.items]);
+    });
+
     it("carries the runs of every line when one line merged a gap of a font height or more", async () => {
       // 17.5 pt apart: over one 10 pt font height, under the 20 pt cell gap.
       const merged = {
