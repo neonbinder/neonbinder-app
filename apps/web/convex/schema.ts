@@ -34,6 +34,7 @@ import {
   hockeySyncPassValidator,
 } from "./lib/hockeySync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
+import { soccerLeagueSeasonValidator, soccerSyncPassValidator } from "./lib/soccerSync/state";
 import { cflSyncPassValidator } from "./lib/cflSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -4475,6 +4476,23 @@ export default defineSchema({
     .index("by_pass", ["pass"]),
 
   /**
+   * NEO-956 - the soccer nightly's ops state, one row per pass (men's clubs,
+   * women's clubs). `lastRun.season` stays absent: leagues do not share a label,
+   * so each club's is in `leagueSeasons`. Only `mensClubs` holds the run lease.
+   * Internal only, NOT drained by the set-builder reset, and holding no
+   * NB-catalogue id (`lib/soccerSync/state.ts`).
+   */
+  soccerSyncState: defineTable({
+    pass: soccerSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(syncLastRunValidator),
+    leagueSeasons: v.optional(v.array(soccerLeagueSeasonValidator)),
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  })
+    // The one read: a pass's row at the start of a run and at the end.
+    .index("by_pass", ["pass"]),
+
+  /**
    * NEO-1033 — the cfl.ca nightly's ops state, one row per pass, with its own
    * lease. A sibling of `npbSyncState`, not a pass on `footballSyncState`. Its
    * `lastRun` carries the `season` the night read (a calendar year), so the
@@ -5371,6 +5389,12 @@ export default defineSchema({
     savedRestQuantity: v.optional(v.number()),
     savedRestHomeId: v.optional(v.id("collectionContainers")),
     savedRestPhotoSides: v.optional(v.array(v.union(v.literal("front"), v.literal("back")))),
+    // NEO-1102 — how many price stickers this run has printed for the copies
+    // on `savedCopyId`'s line, and on `savedRestCopyId`'s. A count, so copies
+    // a later scan adds to the line are still to print (saved minus printed).
+    // Only ever raised, by `recordIntakeStickerPrint`. Absent = none.
+    savedPrintedQuantity: v.optional(v.number()),
+    savedRestPrintedQuantity: v.optional(v.number()),
     // NEO-427 — the pair's scans going onto the saved line
     // (`intakePhotos.attachIntakePhotos`). "pending" from the save until the
     // attach reports, and it holds the run's listing kick; a row saved before

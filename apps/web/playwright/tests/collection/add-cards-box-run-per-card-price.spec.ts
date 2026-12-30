@@ -57,7 +57,7 @@
 // attempt's own set, which stands with the set. The per-card price is the card's
 // own (`intakeMatches.minPriceCents`, then the copy's `minPriceCents`). Self-cleaning on any path (the finally).
 //
-// NEO-831: once the run is done, a box run offers "Print stickers for this run" for the cards it
+// NEO-831: once the run is done, a box run offers "Print all stickers" for the cards it
 // saved, never before Done (the embedded checklist's own "Print price stickers" is there
 // throughout), and still after a reload of the ended run (NEO-1089). Its dialog, named the same, has the two cards priced over the default $0.90 minimum
 // to print. Bell, at the 25¢ common price, is left out and not named, so there is no "Left out"
@@ -65,8 +65,16 @@
 // each page decoding to a sticker link with its card's caption (support/price-stickers.ts). The sticker link
 // needs a public name, so the spec saves one first (`env.TEST_USERNAME`, fresh per test). A binder
 // run never offers it: not covered here (this spec pays for one pipeline run, a box run).
-// The print is captured (support/print-capture.ts, stubbed before the page loads); the stubbed
-// dialog never ends, so the next step loads a fresh page.
+//
+// NEO-1102: "Print new stickers" beside "Done adding photos" prints the run's copies not
+// printed yet, and the run stays open. With nothing saved it is there, held. With the three
+// saved it prints McFadden and Bowe; Bell, at 25¢, never counts as new, so it is held again.
+// McFadden's two later copies (one more on his $2.00 line, his $3.00 line) are new; Cancel
+// counts nothing as printed. Once done and reloaded it still has just those two beside "Print
+// all stickers", and printing them takes it away, focus going to "Print all stickers".
+//
+// The prints are captured (support/print-capture.ts, stubbed before the page loads) and the
+// new-sticker ones closed; the last is left open, so the next step loads a fresh page.
 //
 // R3: the set builder through `support/set-builder.ts`, the run's set through
 // `pickIntakeSet`, the box through `createBox` / `deleteOpenBox`, the print through
@@ -81,7 +89,7 @@ import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, ensureCommonPrice, expectArrivalFocus, expectPhotosSent, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { stubPrintDialog } from "../../support/print-capture";
+import { stubClosablePrintDialog } from "../../support/print-capture";
 import { printPriceStickers } from "../../support/price-stickers";
 import { VARIANT_TYPES_SYNC, columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
@@ -111,18 +119,25 @@ const NARROW = 220;
 const SHORT = 520;
 
 test(
-  "Add cards into a box: a card saves at its own price or the run's Min price with no common price set, one with neither is refused until it is, and the done run prints their price stickers",
+  "Add cards into a box: a card saves at its own price or the run's Min price with no common price set, one with neither is refused until it is, and their price stickers print: the new ones while the run is open, all of them once it is done",
   { tag: ["@collection"] },
   async ({ page, browser, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
     const boxName = `Price${env.ATTEMPT_TOKEN}`;
     const mcfadden = { cardNumber: "160", playerName: "Darren McFadden" };
     const bowe = { cardNumber: "315", playerName: "Dwayne Bowe" };
+    // NEO-1056: "Darren McFadden" doesn't fit 20 beside "Base #160", so the number stays and the
+    // set's year comes back; "Base 315 Dwayne Bowe" is 20, so that name is kept.
+    const MCFADDEN_CAPTION = `2024 Base #${mcfadden.cardNumber}`;
+    const BOWE_CAPTION = `Base ${bowe.cardNumber} ${bowe.playerName}`;
     // What Bell's back reads (add-cards-from-photos-real-scans shows it).
     const bell = { cardNumber: "174", playerName: "Le'Veon Bell" };
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const doneButton = page.getByRole("button", { name: "Done adding photos" });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
+    // NEO-1102: the run's copies not printed yet. Its dialog has the button's own name.
+    const newPrint = page.getByRole("button", { name: "Print new stickers", exact: true });
+    const newStickers = page.getByRole("dialog", { name: "Print new stickers", exact: true });
     let tidyBox = false;
     let doneClicked = false;
     const copiesLeft = new Set<string>();
@@ -166,7 +181,16 @@ test(
 
     try {
       // --- The seller's public name: the sticker link carries it --------------------------------
-      await stubPrintDialog(page);
+      const printDialog = await stubClosablePrintDialog(page);
+      // Prints the open "Print new stickers" dialog, checks its pages' captions (in card number
+      // order), then closes the browser's print dialog, which closes this one.
+      const printNew = async (captions: string[]) => {
+        const print = newStickers.getByRole("button", { name: "Print", exact: true });
+        const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => print.click());
+        expect(printed.captions, "a page for each new copy").toEqual(captions);
+        printDialog.close();
+        await expect(newStickers).toHaveCount(0);
+      };
       await signIn("/profile/public");
       await expect(page.getByRole("heading", { name: "Profile Settings" })).toBeVisible({ timeout: LAUNCH_GATE });
       await page.getByLabel(/^Username/).fill(env.TEST_USERNAME);
@@ -277,7 +301,10 @@ test(
         expect(width, `${card}'s tile is wide enough for $10`).toBeGreaterThanOrEqual(TEN_FITS_TILE_PX);
         for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(t, label, card)).toBeVisible();
       }
-      // The whole board under the note, the four quick prices on every tile included.
+      // NEO-1102: nothing is saved, so nothing is new to print: the button is there, held.
+      await expect(newPrint).toBeVisible();
+      await expect(newPrint).toBeDisabled();
+      // The whole board under the note, the four quick prices on every tile and the held button included.
       await expectAccessible(page, { label: "Add cards into a box, no common price: the note over unpriced cards with quick prices" });
 
       if (!isMobile) {
@@ -478,6 +505,19 @@ test(
       await expect(saved).toHaveAccessibleName("Saved, 3");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
 
+      // --- NEO-1102: the new stickers print with the run still open ------------------------------------
+      // McFadden and Bowe are over the $0.90 minimum; Bell, at 25¢, is not, and is not counted.
+      await newPrint.click();
+      await expect(newStickers.getByRole("status")).toHaveText("2 stickers to print");
+      await expect(newStickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
+      await expectAccessible(page, { within: newStickers, label: "Add cards, Print new stickers during the run" });
+      await printNew([MCFADDEN_CAPTION, BOWE_CAPTION]);
+      // Bell has no sticker, and still nothing is new. The run goes on.
+      await expect(newPrint).toBeDisabled();
+      await expect(newPrint).toBeFocused();
+      await expect(doneButton).toBeVisible();
+      await expect(runClosedNote).toHaveCount(0);
+
       // --- NEO-1073: McFadden scanned again: his line's own $2.00, and Enter raises that line -----------
       const mcfaddenPair = scans("01-mcfadden-front.jpg", "02-mcfadden-back.jpg");
       const savedMcfadden = (words: RegExp) =>
@@ -518,9 +558,17 @@ test(
       await expect(savedMcfadden(/^Saved \+2\b/)).toHaveCount(1);
       await expect(savedMcfadden(/^Saved \+1\b/)).toHaveCount(1);
 
-      // NEO-831: "Print stickers for this run" waits for the run to be done. The embedded
+      // NEO-1102: two are new, the copy added to his $2.00 line and the one on his $3.00 line, not the
+      // one of his already printed, nor Bowe. Cancel prints nothing, so both are new still (after Done, below).
+      await newPrint.click();
+      await expect(newStickers.getByRole("status")).toHaveText("2 stickers to print");
+      await newStickers.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(newStickers).toHaveCount(0);
+      await expect(newPrint).toBeEnabled();
+
+      // NEO-831: "Print all stickers" waits for the run to be done. The embedded
       // checklist's own "Print price stickers" is there throughout, inside its region.
-      const runPrint = page.getByRole("button", { name: "Print stickers for this run", exact: true });
+      const runPrint = page.getByRole("button", { name: "Print all stickers", exact: true });
       const checklistPrint = page
         .getByRole("region", { name: `Checklist, 2024 ${setName} Base`, exact: true })
         .getByRole("button", { name: "Print price stickers", exact: true });
@@ -539,29 +587,37 @@ test(
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(runClosedNote).toBeVisible();
       await expect(runPrint).toBeVisible();
+      // NEO-1102: two are still new, so that button stands beside it.
+      await expect(newPrint).toBeEnabled();
       await expectAccessible(page, { label: "Add cards into a box, an ended run reopened with its stickers offered" });
+
+      // NEO-1102: what printed is the server's to remember: still two after the reload, both McFadden's.
+      // With them printed nothing is new, so the button goes and the keyboard is on the one left.
+      await newPrint.click();
+      await expect(newStickers.getByRole("status")).toHaveText("2 stickers to print");
+      await printNew([MCFADDEN_CAPTION, MCFADDEN_CAPTION]);
+      await expect(newPrint).toHaveCount(0);
+      await expect(runPrint).toBeFocused();
 
       // Its dialog: the two cards over the $0.90 minimum print. Bell, at 25¢, doesn't, and under the
       // minimum is not a reason it lists, so there is no "Left out" (NEO-1074).
       await runPrint.click();
-      const stickers = page.getByRole("dialog", { name: "Print stickers for this run", exact: true });
+      const stickers = page.getByRole("dialog", { name: "Print all stickers", exact: true });
       await expect(stickers.getByRole("status")).toHaveText("4 stickers to print");
       await expect(stickers.getByRole("checkbox", { name: "Print the price" })).toBeChecked();
       await expect(stickers.getByRole("region", { name: "Left out" })).toHaveCount(0);
       const printIt = stickers.getByRole("button", { name: "Print", exact: true });
       await expect(printIt).toBeFocused();
-      await expectAccessible(page, { within: stickers, label: "Add cards, Print stickers for this run" });
+      await expectAccessible(page, { within: stickers, label: "Add cards, Print all stickers" });
       const printed = await printPriceStickers(page, browser, new URL(env.APP_URL).origin, () => printIt.click());
       // A page for each copy of the cards that print (McFadden's two at $2.00 and one at $3.00, Bowe's one),
       // each under its own card's caption.
-      // NEO-1056: "Darren McFadden" doesn't fit 20 beside "Base #160", so the number stays and the
-      // set's year comes back; "Base 315 Dwayne Bowe" is 20, so that name is kept.
       expect(printed.pages, "one page per copy over the minimum").toHaveLength(4);
       // A card's copies share its sticker code, whatever each line's price.
       expect(new Set(printed.tokens).size, "two cards, two sticker codes").toBe(2);
       for (const [caption, copies] of [
-        [`2024 Base #${mcfadden.cardNumber}`, 3],
-        [`Base ${bowe.cardNumber} ${bowe.playerName}`, 1],
+        [MCFADDEN_CAPTION, 3],
+        [BOWE_CAPTION, 1],
       ] as const) {
         expect(
           printed.captions.filter((c) => c === caption),

@@ -126,6 +126,7 @@ import {
   intakeBulkGroup,
   intakeLeastSure,
   intakeNamesFor,
+  intakePrintedCount,
   intakeShownCheckState,
   intakeAsksRepeat,
   intakeSavedPairOwns,
@@ -134,6 +135,7 @@ import {
   normalizeIntakeCardNumber,
   type IntakeCandidate,
 } from "./lib/intakeMatch";
+import { canCopyBeNewSticker, StickerMemo, stickerMinimumCents } from "./lib/saleStickerResolve";
 import {
   deleteIntakeCheck,
   forgetWideCheckNotes,
@@ -2091,6 +2093,106 @@ export const saveIntakeMatch = mutation({
     // (`recordIntakePhotos`) makes the settle check.
     await queueIntakePhotoAttach(ctx, row._id, 1);
     return { copyId: result.copyId, alreadySaved: false };
+  },
+});
+
+/**
+ * NEO-1102 — a box run's saved lines that still have price stickers to print:
+ * the copies the run put on each line less those printed. Three never count,
+ * each judged live by where the line is now (`canCopyBeNewSticker`): one that
+ * no longer exists, one not in one of the owner's boxes (the binder line of a
+ * "Fits" save until it is moved into a box, or a line moved to a binder since),
+ * and one `saleStickers.mint` would hold back as under the seller's minimum
+ * price. Every other reason a sticker can't print leaves the line here, so the
+ * print says it. `anyPrinted`: a sticker of this run has printed. Only
+ * unprinted lines are read; a binder run has none to read.
+ */
+export async function stickersStillToPrint(
+  ctx: QueryCtx,
+  run: Doc<"intakeRuns">,
+): Promise<{ anyPrinted: boolean; lines: { copyId: Id<"collectionCopies">; unprinted: number; saved: number }[] }> {
+  const lines: { copyId: Id<"collectionCopies">; unprinted: number; saved: number }[] = [];
+  let anyPrinted = false;
+  const home = await ctx.db.get(run.homeId);
+  if (home?.kind !== "box") return { anyPrinted, lines };
+  const rows = await runMatchRows(ctx, run._id);
+  const minimumCents = await stickerMinimumCents(ctx, run.userId);
+  const memo = new StickerMemo();
+  const add = async (copyId: Id<"collectionCopies">, saved: number, printed: number) => {
+    const unprinted = saved - printed;
+    if (unprinted <= 0) return;
+    if (!(await canCopyBeNewSticker(ctx, run.userId, copyId, minimumCents, memo))) return;
+    lines.push({ copyId, unprinted, saved });
+  };
+  for (const row of rows) {
+    if ((row.savedPrintedQuantity ?? 0) > 0 || (row.savedRestPrintedQuantity ?? 0) > 0) anyPrinted = true;
+    if (row.savedCopyId) await add(row.savedCopyId, row.savedQuantity ?? 1, row.savedPrintedQuantity ?? 0);
+    if (row.savedRestCopyId) await add(row.savedRestCopyId, row.savedRestQuantity ?? 1, row.savedRestPrintedQuantity ?? 0);
+  }
+  return { anyPrinted, lines };
+}
+
+/** NEO-1102 — `stickersStillToPrint` for the caller's own run; nothing for anyone else's. */
+export const listIntakeStickersToPrint = query({
+  args: { runId: v.id("intakeRuns") },
+  returns: v.object({
+    anyPrinted: v.boolean(),
+    lines: v.array(v.object({ copyId: v.id("collectionCopies"), unprinted: v.number(), saved: v.number() })),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await getCurrentUserId(ctx);
+    const run = userId ? await ownedRun(ctx, args.runId, userId) : null;
+    if (!run) return { anyPrinted: false, lines: [] };
+    return await stickersStillToPrint(ctx, run);
+  },
+});
+
+/** NEO-1102 — the most lines one `recordIntakeStickerPrint` takes: what `saleStickers.mint` prints at once. */
+export const INTAKE_STICKER_LINES_MAX = 200;
+
+/**
+ * NEO-1102 — price stickers of this run's saved lines went to the printer.
+ * `printed` is how many the line has had in all once this print is counted
+ * (never how many to add), so a repeat or a late retry changes nothing: the
+ * row keeps the larger number, never past the copies the run put on the line.
+ * A line the run didn't save is passed over.
+ */
+export const recordIntakeStickerPrint = mutation({
+  args: {
+    runId: v.id("intakeRuns"),
+    lines: v.array(v.object({ copyId: v.id("collectionCopies"), printed: v.number() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const run = await requireOwnedRun(ctx, args.runId);
+    if (args.lines.length > INTAKE_STICKER_LINES_MAX) {
+      refuse(COLLECTION_ERRORS.limit, `Record at most ${INTAKE_STICKER_LINES_MAX} lines at once.`);
+    }
+    for (const { copyId, printed } of args.lines) {
+      if (!Number.isInteger(printed) || printed < 0) {
+        refuse(COLLECTION_ERRORS.invalid, "A sticker count is a whole number.");
+      }
+      const own = await ctx.db
+        .query("intakeMatches")
+        .withIndex("by_saved_copy", (q) => q.eq("savedCopyId", copyId))
+        .filter((q) => q.eq(q.field("runId"), run._id))
+        .first();
+      if (own) {
+        const count = intakePrintedCount(own.savedPrintedQuantity, printed, own.savedQuantity);
+        if (count !== own.savedPrintedQuantity) await ctx.db.patch(own._id, { savedPrintedQuantity: count });
+        continue;
+      }
+      const rest = await ctx.db
+        .query("intakeMatches")
+        .withIndex("by_saved_rest_copy", (q) => q.eq("savedRestCopyId", copyId))
+        .filter((q) => q.eq(q.field("runId"), run._id))
+        .first();
+      if (rest) {
+        const count = intakePrintedCount(rest.savedRestPrintedQuantity, printed, rest.savedRestQuantity);
+        if (count !== rest.savedRestPrintedQuantity) await ctx.db.patch(rest._id, { savedRestPrintedQuantity: count });
+      }
+    }
+    return null;
   },
 });
 

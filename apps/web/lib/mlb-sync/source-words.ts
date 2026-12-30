@@ -18,6 +18,7 @@ export const SOURCE_WORDS = {
   wehoopCollege: { name: "wehoop", sport: "basketball" },
   espnCollegeBasketball: { name: "ESPN", sport: "basketball" },
   nhl: { name: "NHL", sport: "hockey" },
+  espnSoccer: { name: "ESPN", sport: "soccer" },
   cfl: { name: "CFL", sport: "football" },
 } as const satisfies Record<string, SourceWords>;
 

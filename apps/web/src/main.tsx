@@ -92,6 +92,7 @@ const TestSeedFootballStintLabel = lazy(() => import("@/app/testing/seed-footbal
 const TestSeedFootballLinks = lazy(() => import("@/app/testing/seed-football-links/page"));
 const TestSeedBasketballSuggestion = lazy(() => import("@/app/testing/seed-basketball-suggestion/page"));
 const TestSeedHockeySuggestion = lazy(() => import("@/app/testing/seed-hockey-suggestion/page"));
+const TestSeedSoccerSuggestion = lazy(() => import("@/app/testing/seed-soccer-suggestion/page"));
 const TestStoreIntakeRecording = lazy(() => import("@/app/testing/store-intake-recording/page"));
 const TestClearStockPhotoConsent = lazy(() => import("@/app/testing/clear-stock-photo-consent/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
@@ -294,6 +295,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/seed-football-links" element={<Deferred><TestSeedFootballLinks /></Deferred>} />
           <Route path="/testing/seed-basketball-suggestion" element={<Deferred><TestSeedBasketballSuggestion /></Deferred>} />
           <Route path="/testing/seed-hockey-suggestion" element={<Deferred><TestSeedHockeySuggestion /></Deferred>} />
+          <Route path="/testing/seed-soccer-suggestion" element={<Deferred><TestSeedSoccerSuggestion /></Deferred>} />
           {/* NEO-939: stores one scanned pair's recorded model answers and prints the file prefix to upload it under. */}
           <Route path="/testing/store-intake-recording" element={<Deferred><TestStoreIntakeRecording /></Deferred>} />
           {/* NEO-976: forgets the caller's answer to the stock photo question, for the spec that drives it. */}

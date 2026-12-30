@@ -287,3 +287,78 @@ describe("the dialog", () => {
     await expectAccessibleInBothModes(dialog, { label: "price stickers dialog" });
   });
 });
+
+describe("NEO-1102: what printed, and a button kept while there is nothing", () => {
+  const dialogReady = async (status: string) => {
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toBe(status));
+    return dialog;
+  };
+  const print = async (dialog: HTMLElement) => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+
+  it("hands the host the copies that printed, only once the print has gone through", async () => {
+    let finish = () => {};
+    vi.mocked(printPriceStickers).mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+    const onPrinted = vi.fn();
+    show({ onPrinted });
+    const dialog = await dialogReady("3 stickers to print");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    await waitFor(() => expect(printPriceStickers).toHaveBeenCalledTimes(1));
+    expect(onPrinted).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onPrinted).toHaveBeenCalledTimes(1);
+    expect(onPrinted).toHaveBeenCalledWith([copies[1], copies[0]]);
+  });
+
+  it("leaves out of what printed a copy the server refused", async () => {
+    mint.mockResolvedValue({ username: "slugger", stickers: [ok("c1", "tok-1", 38), no("c2", "no_price")] });
+    const onPrinted = vi.fn();
+    show({ onPrinted });
+    await print(await dialogReady("2 stickers to print"));
+    expect(onPrinted).toHaveBeenCalledWith([copies[0]]);
+  });
+
+  it("reports nothing for Cancel or a print that failed", async () => {
+    vi.mocked(printPriceStickers).mockRejectedValueOnce(new Error("no printer"));
+    const onPrinted = vi.fn();
+    show({ onPrinted });
+    const dialog = await dialogReady("3 stickers to print");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(STICKERS_NOT_PRINTED);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onPrinted).not.toHaveBeenCalled();
+  });
+
+  it("with keepWhenEmpty, stays in place held and opens nothing", () => {
+    show({ copies: [], keepWhenEmpty: true });
+    expect(opener().getAttribute("aria-disabled")).toBe("true");
+    expect((opener() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(opener());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it("with keepWhenEmpty, is still left out of the demo", () => {
+    show({ copies: [], keepWhenEmpty: true }, false);
+    expect(screen.queryByRole("button", { name: "Print price stickers" })).toBeNull();
+  });
+
+  it("is not held when there is something to print", () => {
+    show({ keepWhenEmpty: true });
+    expect(opener().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("tells the host when its dialog opens and closes", async () => {
+    const onOpenChange = vi.fn();
+    show({ onOpenChange });
+    const dialog = await open();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenLastCalledWith(false));
+  });
+});

@@ -7,7 +7,8 @@ one), stamped 2400 dpi so the frame measures 2.5 x 3.5 in and the service reads
 it as one card without a pixel pass (`scan_meta.is_card_sized_scan`: 200 dpi
 floor, square density, 3% size tolerance). Entries are 2.4 MB and 1.9 MB, stored
 with `zip -0`, far under the 32 MiB entry cap. Used by
-`tests/collection/add-cards-zip-over-50mp-photos-process.spec.ts`.
+`tests/collection/add-cards-zip-over-50mp-photos-process.spec.ts` and, as a zip
+whose two photos pair, by `tests/collection/add-cards-zip-box-run-print-all-stickers.spec.ts`.
 
 ## The JFIF unit byte must be 1
 

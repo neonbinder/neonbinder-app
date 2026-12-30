@@ -88,6 +88,54 @@ export async function stubPrintDialog(page: Page): Promise<void> {
   }, PRINT_REPORT);
 }
 
+/** What the print frame awaits: the test closing the print dialog. */
+const DIALOG_CLOSED = "e2ePrintDialogClosed";
+
+/** A stubbed print dialog the test can close. */
+export interface ClosablePrintDialog {
+  /**
+   * End the print on screen, as closing the browser's print window does: the
+   * print frame gets its `afterprint`, so the app takes the frame down and
+   * carries on. Read the printed document first; it goes with the frame.
+   */
+  close(): void;
+}
+
+/**
+ * {@link stubPrintDialog} for a spec that carries on past the print (NEO-1102).
+ *
+ * The plain stub never ends a print: `printHtmlDocument` waits for the print
+ * frame's `afterprint`, so the app stays on "Printing…". Here each print frame
+ * (the app prints from an `srcdoc` iframe) also waits, from its load on, for the
+ * test to call `close()`, then fires `afterprint` on itself. That event is what
+ * the browser sends when its print window closes, so this stands in for the same
+ * native dialog and is no hook into the app (GUIDE hard rule 2). Call it before
+ * the page loads, in place of `stubPrintDialog`.
+ */
+export async function stubClosablePrintDialog(page: Page): Promise<ClosablePrintDialog> {
+  let open: Array<() => void> = [];
+  await page.exposeBinding(DIALOG_CLOSED, () => new Promise<void>((resolve) => open.push(resolve)));
+  await page.addInitScript((name) => {
+    if (window === window.top || location.href !== "about:srcdoc") return;
+    window.addEventListener(
+      "load",
+      () => {
+        const closed = (window as unknown as Record<string, () => Promise<void>>)[name]();
+        void closed.then(() => window.dispatchEvent(new Event("afterprint")));
+      },
+      { once: true },
+    );
+  }, DIALOG_CLOSED);
+  await stubPrintDialog(page);
+  return {
+    close() {
+      expect(open.length, "a print is open to close").toBeGreaterThan(0);
+      for (const resolve of open) resolve();
+      open = [];
+    },
+  };
+}
+
 /**
  * Run `trigger` (the click that prints) and return what was handed to the
  * printer. Call {@link stubPrintDialog} before the page loads. The listener is

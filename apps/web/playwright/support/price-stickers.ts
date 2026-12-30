@@ -18,7 +18,7 @@
  * The print is captured with support/print-capture.ts (`stubPrintDialog` before
  * the page loads). The stubbed dialog never fires `afterprint`, so the print
  * dialog stays on "Printing…" after the capture; a spec that prints again
- * reloads first.
+ * reloads first, or stubs with `stubClosablePrintDialog` and closes it.
  */
 import type { Browser, BrowserContext, Locator, Page, TestInfo } from "@playwright/test";
 import { expect } from "@playwright/test";

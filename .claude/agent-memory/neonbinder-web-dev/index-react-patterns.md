@@ -90,3 +90,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Done line on a subscribed row](reference_done_line_on_a_subscribed_row.md) — hold the pressed row above the section gate or the subscription unmounts it; sr-only suffix in parentheses, never a leading comma
 - [Button beside a blur-saving field](reference_button_beside_a_blur_saving_field.md) — preventDefault on mousedown + relatedTarget marker = hold, or the press saves first
 - [Server-grouped rows under a typed field](reference_server_grouped_rows_under_a_typed_field.md) — keep the drawn lead and the typed value's members when the query regroups; mock the derived field in tests
+- [Conditional dialog button stays while open](pattern_conditional_dialog_button_stays_while_open.md) — live data can unmount an open dialog; report open state, hand focus on
