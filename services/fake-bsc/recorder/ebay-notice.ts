@@ -68,6 +68,8 @@ const idOf = (v: unknown): string | null => (typeof v === "string" && ID_RE.test
 const ok2xx = (s: number) => s >= 200 && s < 300;
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.map(obj) : []);
+/** A list answer that can be relied on. A 2xx with no JSON object is not an empty list: it says nothing. */
+const readable = (r: EbayResponse): boolean => ok2xx(r.status) && !!r.body && typeof r.body === "object" && !Array.isArray(r.body);
 
 /** A short code, scope URL or path as eBay sent it; anything else (an email has an `@`) is not shown. */
 function safe(v: unknown): string {
@@ -76,7 +78,7 @@ function safe(v: unknown): string {
 }
 
 /** A path segment this long may be a key or a token, so it is not shown. */
-const HIDDEN_SEGMENT_LENGTH = 24;
+const HIDDEN_SEGMENT_LENGTH = 20;
 
 /** The path of a destination's endpoint. The host names a deployment, so it is never shown. */
 export function endpointPath(endpoint: unknown): string {
@@ -234,7 +236,7 @@ async function removeProbeSubscriptions(api: EbayApi, createdId: string | null, 
   for (let i = 1; i <= CLEANUP_TRIES; i++) {
     try {
       const r = await api.attempt(N.subscriptions);
-      if (!ok2xx(r.status)) {
+      if (!readable(r)) {
         report(`  ${answerLine(N.subscriptions, r)}`);
         if (directOk) return { gone: true, deleted };
         continue;
@@ -258,7 +260,7 @@ async function removeProbeSubscriptions(api: EbayApi, createdId: string | null, 
 
 /** Why the list read before the probe forbids the POST, or null. */
 function probeBlocker(before: EbayResponse): string | null {
-  if (!ok2xx(before.status)) return null;
+  if (!readable(before)) return null;
   const others = list(obj(before.body).subscriptions).some((s) => s.topicId === EBAY_ORDER_TOPIC_ID && s.destinationId !== PROBE_DESTINATION_ID);
   if (others) return `this seller already has an ${EBAY_ORDER_TOPIC_ID} subscription to another destination`;
   return obj(before.body).next ? "the subscription list has more pages, so it cannot be checked" : null;
@@ -276,7 +278,7 @@ async function probe(deps: NoticeCheckDeps, schemaVersion: string, before: EbayR
     return true;
   }
   // Null when the list could not be read: then no id from eBay's answer is trusted.
-  const preIds = ok2xx(before.status) ? new Set(list(obj(before.body).subscriptions).map((s) => s.subscriptionId)) : null;
+  const preIds = readable(before) ? new Set(list(obj(before.body).subscriptions).map((s) => s.subscriptionId)) : null;
   const exit = deps.exit ?? ((code: number) => process.exit(code));
   // As in the production capture: the first stop signal must not skip the delete.
   let signals = 0;
@@ -378,7 +380,8 @@ export function endpointProblem(v: string): string | null {
     return "is not a URL";
   }
   if (u.protocol !== "https:") return "must be https";
-  if (u.username || u.password || u.search || u.hash) return "must carry no user, query or fragment";
+  // A bare `?` or `#` leaves search and hash empty but stays in `href`.
+  if (u.username || u.password || /[?#]/.test(v)) return "must carry no user, query or fragment";
   // eBay refuses localhost and internal addresses.
   if (u.hostname === "localhost" || /^[0-9.]+$/.test(u.hostname) || u.hostname.startsWith("[")) return "must name a public host, not an address or localhost";
   return null;
@@ -448,7 +451,7 @@ export async function runNoticeSetup(deps: NoticeSetupDeps): Promise<NoticeSetup
     }
 
     const before = await call(N.destinations);
-    if (!ok2xx(before.status)) {
+    if (!readable(before)) {
       report("the destinations could not be read; no destination was created");
       return failed;
     }

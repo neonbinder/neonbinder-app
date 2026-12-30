@@ -329,6 +329,14 @@ describe("ebay-notice check --probe-subscribe", () => {
     assert.equal(subs.length, 1);
   });
 
+  it("a 200 list with no JSON object is unreadable, not empty: no delete by the id a 2xx names", async () => {
+    const routes = checkRoutes([], { [`GET ${BASE}/subscription`]: () => ({ status: 200 }), [`POST ${BASE}/subscription`]: () => ({ status: 201, location: `${SUB_URL}/real` }) });
+    const { out, stub, text } = await check(routes, { probe: true });
+    assert.equal(out.ok, false);
+    assert.match(text, /NOT deleted/);
+    assert.ok(!stub.calls.some((c) => c.method === "DELETE"));
+  });
+
   it("after an unreadable list, deletes what the list read afterwards shows at the probe's destination", async () => {
     const subs = [otherSub()];
     const answer = () => (subs.push(probeSub()), { status: 201, location: `${SUB_URL}/real` });
@@ -553,9 +561,18 @@ describe("ebay-notice setup", () => {
     assert.ok(!text.includes("destination id: .."));
   });
 
-  it("hides a path segment of 24 characters or more", () => {
-    assert.equal(endpointPath(`https://${HOST}/webhooks/${"k".repeat(24)}/x`), "/webhooks/<hidden>/x");
-    assert.equal(endpointPath(`https://${HOST}/webhooks/${"k".repeat(23)}`), `/webhooks/${"k".repeat(23)}`);
+  it("creates no destination when the list answers 200 with no JSON object", async () => {
+    for (const body of [undefined, []]) {
+      const { out, stub, text } = await setup(setupRoutes({}, { [`GET ${BASE}/destination`]: () => ({ status: 200, body }) }));
+      assert.deepEqual(out, { ok: false, destinationId: null });
+      assert.match(text, /destinations could not be read; no destination was created/);
+      assert.deepEqual(writes(stub), []);
+    }
+  });
+
+  it("hides a path segment of 20 characters or more", () => {
+    assert.equal(endpointPath(`https://${HOST}/webhooks/${"k".repeat(20)}/x`), "/webhooks/<hidden>/x");
+    assert.equal(endpointPath(`https://${HOST}/webhooks/${"k".repeat(19)}`), `/webhooks/${"k".repeat(19)}`);
   });
 
   it("takes a verification token of 32 to 80 letters, digits, _ or -", () => {
@@ -566,6 +583,7 @@ describe("ebay-notice setup", () => {
   it("refuses an endpoint over 500 characters or with a fragment", () => {
     assert.match(endpointProblem(`https://a.example.com/${"x".repeat(500)}`), /too long/);
     assert.match(endpointProblem("https://a.example.com/x#f"), /fragment/);
+    for (const bare of ["https://a.example.com/x?", "https://a.example.com/x#"]) assert.match(endpointProblem(bare), /query or fragment/, bare);
   });
 
   it("takes only a public https endpoint", () => {

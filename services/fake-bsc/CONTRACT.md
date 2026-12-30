@@ -1632,7 +1632,7 @@ it the sandbox's `--creds-file` or prompt.
   `GET topic/ORDER_CONFIRMATION`, `config` and `destination` (app token) and
   `subscription` (user token). Prints each status and error id, the topic's
   scopes, context and schema versions, the destinations' count, status and
-  endpoint **path** (a segment of 24 characters or more shows as
+  endpoint **path** (a segment of 20 characters or more shows as
   `<hidden>`), the subscriptions' topic, status and schema version, and
   what each answer means. Never a token, secret, email, verification token,
   user id or endpoint host.
