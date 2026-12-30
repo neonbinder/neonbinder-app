@@ -1300,7 +1300,8 @@ function AddCardsScreen({
       const back = barReturn.current;
       barReturn.current = null;
       const onPriceLine = !!document.activeElement?.closest(`[${PRICE_ROW_ATTR}]`);
-      if (!(focusFell() || (back && onPriceLine)) || back?.()) return;
+      // A card that can't be gone back to leaves the keyboard where it is, unless it fell.
+      if (!(focusFell() || (back && onPriceLine)) || back?.() || !focusFell()) return;
       (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -4639,6 +4640,10 @@ function ReviewTile({
   const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
   const titleId = useId();
+  /** NEO-1098: the serial field has the keyboard, so it stays however its card reads meanwhile. */
+  const [serialHeld, setSerialHeld] = useState(false);
+  const serialShown =
+    serialHeld || asksForSerial(row) || serials.shown(row) !== "" || serials.refused(row.pairId) !== undefined;
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(bandRow, selected)}`}>
       <div className="flex flex-wrap gap-2">
@@ -4787,8 +4792,15 @@ function ReviewTile({
       )}
       {/* NEO-1098: asked only of a card that has a serial to give; typed or refused text is never
           hidden. The review panel always asks. */}
-      {(asksForSerial(row) || serials.shown(row) !== "" || serials.refused(row.pairId) !== undefined) && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+      {serialShown ? (
+        <div
+          className="mt-2 flex flex-wrap items-center gap-2"
+          onFocus={() => setSerialHeld(true)}
+          onBlur={(e) => {
+            // The window losing focus blurs the field with the keyboard still in it.
+            if (e.target !== document.activeElement) setSerialHeld(false);
+          }}
+        >
           <SerialField
             row={row}
             label={label}
@@ -4799,10 +4811,16 @@ function ReviewTile({
             }}
           />
         </div>
+      ) : (
+        // In the field's place while the scan may still give one; a wide pick's checks say their own progress.
+        !wide && row.checkState === "pending" && <p className="mx-0 mb-0 mt-2 text-xs text-ink-3">{SERIAL_READING_LINE}</p>
       )}
     </article>
   );
 }
+
+/** NEO-1098 — a tile with no serial field while its card is still being checked. */
+export const SERIAL_READING_LINE = "Still reading the serial number.";
 
 /** NEO-925 — the Fits row while its answer is on its way. */
 export const FITS_CHECKING_LINE = "Checking your binders…";
