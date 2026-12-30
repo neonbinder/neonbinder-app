@@ -423,6 +423,131 @@ describe("Common Prices: the box", () => {
     expect(field("2031 Alpha Base").value).toBe("0.50");
   });
 
+  const alpha = () => field("2031 Alpha Base");
+  const forAll = () => act(async () => void fireEvent.click(button(/^Use \$0\.25 for all of these/)));
+
+  it("a batch's refused row is left alone when a newer price for it is queued", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta"), line("v-d", "Delta", 99)];
+    render(ui());
+    focus(alpha());
+    type("2031 Alpha Base", "0.25");
+    await forAll();
+    await act(async () => void fireEvent.click(quick("2031 Delta Base", "18¢")));
+    await act(async () => writes[0].refuse(refusal("No go.")));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    // The batch ends with Delta's write ahead of Alpha's newer one.
+    await act(async () => writes[1].land());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(alpha().getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByText("Waiting to save")).toBeTruthy();
+  });
+
+  it("a batch's row sent again isn't counted with the rows that share its reason", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta"), line("v-c", "Cargo")];
+    render(ui());
+    focus(alpha());
+    type("2031 Alpha Base", "0.25");
+    await forAll();
+    await act(async () => writes[0].refuse(refusal("No go.")));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    await act(async () => writes[1].refuse(refusal("No go.")));
+    await act(async () => writes[2].land());
+    // Beta is the only one still refused for it, so it says so itself.
+    expect(screen.getByRole("alert").textContent).toBe("Didn't save: No go.");
+    expect(field("2031 Beta Base").getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+  });
+
+  it("a batch's refused row typed in before the batch ends isn't marked again", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta")];
+    render(ui());
+    focus(alpha());
+    type("2031 Alpha Base", "0.25");
+    await forAll();
+    await act(async () => writes[0].refuse(refusal("No go.")));
+    type("2031 Alpha Base", "0.5");
+    await act(async () => writes[1].land());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(alpha().getAttribute("aria-invalid")).toBeNull();
+    expect(alpha().value).toBe("0.5");
+  });
+
+  it("a write landing leaves \"That isn't a price\" on a box that still holds the bad text", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta")];
+    render(ui());
+    await act(async () => void fireEvent.click(quick("2031 Beta Base", "99¢")));
+    focus(alpha());
+    type("2031 Alpha Base", "0.25");
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", "a quarter");
+    await enter("2031 Alpha Base");
+    const marked = () => {
+      expect(screen.getByRole("alert").textContent).toBe("That isn't a price. Try 0.25 or 1.50.");
+      expect(alpha().getAttribute("aria-invalid")).toBe("true");
+      expect(alpha().value).toBe("a quarter");
+    };
+    // Its own write starting, then landing.
+    await act(async () => writes[0].land());
+    marked();
+    await act(async () => writes[1].land());
+    marked();
+    expect(screen.queryByText(/Saving|Waiting/)).toBeNull();
+  });
+
+  it("the price on its way, retyped another way, leaves no draft stuck in the box", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(alpha());
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", ".5");
+    await enter("2031 Alpha Base");
+    expect(alpha().value).toBe("0.50");
+    await act(async () => writes[0].land());
+    expect(write.set).toHaveBeenCalledTimes(1);
+    // With no draft left, the box follows the saved price again.
+    await act(async () => reprice("v-a", 0.75));
+    expect(alpha().value).toBe("0.75");
+  });
+
+  it("the price on its way, pressed over a bad one, clears the mark on it", async () => {
+    held();
+    feed.results = [line("v-a", "Alpha")];
+    render(ui());
+    await act(async () => void fireEvent.click(quick("2031 Alpha Base", "99¢")));
+    type("2031 Alpha Base", "abc");
+    await enter("2031 Alpha Base");
+    await act(async () => void fireEvent.click(quick("2031 Alpha Base", "99¢")));
+    expect(alpha().value).toBe("0.99");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(alpha().getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("the saved price put back after a failed write isn't marked wrong; the reason stays", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(alpha());
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", "");
+    await act(async () => writes[0].refuse(refusal("Try again in a minute.")));
+    leave();
+    await act(async () => {});
+    expect(alpha().value).toBe("0.25");
+    expect(screen.getByRole("alert").textContent).toBe("Didn't save: Try again in a minute.");
+    expect(alpha().getAttribute("aria-invalid")).toBeNull();
+    expect(alpha().classList.contains("border-notice-danger-ink")).toBe(false);
+    expect(alpha().getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    expect(write.set).toHaveBeenCalledTimes(1);
+  });
+
   it("a replaced clear that is refused leaves the newer clear's blank box", async () => {
     const writes = held();
     feed.results = [line("v-a", "Alpha", 25)];

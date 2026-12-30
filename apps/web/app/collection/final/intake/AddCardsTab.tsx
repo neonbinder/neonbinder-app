@@ -50,7 +50,7 @@ import {
 } from "./sim";
 import { demoVariantId, sameLineItem } from "../store";
 import { PriceList, type PriceLine } from "./CommonPrices";
-import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
+import { goToCommonPrices, PRICE_ROW_ATTR, PRICE_UNSENT_ATTR } from "./goToCommonPrices";
 import { KIND_ORDER } from "./WidePickChecklist";
 import {
   AddSources,
@@ -243,6 +243,11 @@ export default function AddCardsTab() {
     return price == null ? item : { ...item, details: { ...item.details, priceCents: price } };
   };
   const tiles = sim.items.map(withLinePrice);
+  /** What a tile's price field starts at: its line's price, else the run's, else the common price. */
+  const prefillOf = (item: Item) =>
+    effectiveDetails(withLinePrice({ ...item, details: { ...item.details, priceCents: null } }), defaultsFor(item)).priceCents;
+  /** NEO-1098: as the signed-in tab's `tilePrice`, the price a field started at is never the card's own. */
+  const ownPrice = (item: Item, cents: number | null) => (cents === prefillOf(item) ? null : cents);
   /** The price a save files on its line: the card's own or the run's, never the common price standing in. */
   const linePriceOf = (item: Item) => item.details.priceCents ?? setup.defaults.priceCents;
   const raisedBy = (item: Item): Item | null => {
@@ -403,7 +408,11 @@ export default function AddCardsTab() {
     if (tile?.stage !== "review") return;
     requestAnimationFrame(() => {
       const at = document.activeElement;
-      if (at && at !== document.body && !at.closest(`[${PRICE_ROW_ATTR}]`)) return;
+      // Another checklist's line keeps it, and so does a price not saved yet.
+      if (at && at !== document.body) {
+        if (at.closest(`[${PRICE_ROW_ATTR}]`)?.getAttribute(PRICE_ROW_ATTR) !== back.checklist) return;
+        if (at.hasAttribute(PRICE_UNSENT_ATTR)) return;
+      }
       focusTile(tile.id, true);
     });
   });
@@ -440,10 +449,11 @@ export default function AddCardsTab() {
   };
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
-  const savePriced = (id: string, priceCents: number | null) => {
+  const savePriced = (id: string, shown: number | null) => {
     const item = find(id);
     // NEO-975: a blank falls back to the Default Price for Run, else the checklist's common price.
-    if (item && kind === "box" && (priceCents ?? defaultsFor(item).priceCents) === null) return holdPress(item);
+    if (item && kind === "box" && (shown ?? defaultsFor(item).priceCents) === null) return holdPress(item);
+    const priceCents = item ? ownPrice(item, shown) : shown;
     sim.actions.setDetails(id, { priceCents });
     if (item) save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
     nextQty(id);
@@ -740,6 +750,7 @@ export default function AddCardsTab() {
                         onEnter={() => nextQty(i.id)}
                         onSplit={merges(i) ? () => splitTile(i) : undefined}
                         onPriceEnter={kind === "box" ? (cents) => savePriced(i.id, cents) : undefined}
+                        ownPrice={(cents) => ownPrice(i, cents)}
                         defaults={defaultsFor(i)}
                         editOf={editOf}
                         onOpenPhoto={openPhoto}
@@ -1000,6 +1011,7 @@ function ReviewTile({
   onEnter,
   onSplit,
   onPriceEnter,
+  ownPrice,
   defaults,
   editOf,
   onOpenPhoto,
@@ -1018,6 +1030,8 @@ function ReviewTile({
   onSplit: (() => void) | undefined;
   /** NEO-481: a box run's price field; absent for a binder, which never shows a price. */
   onPriceEnter: ((priceCents: number | null) => void) | undefined;
+  /** The card's own price for what its field holds. */
+  ownPrice: (cents: number | null) => number | null;
   defaults: Details;
   editOf: (itemId: string, side: "front" | "back") => PhotoEdit | undefined;
   onOpenPhoto: (scanId: string, side: "front" | "back", opener: HTMLElement) => void;
@@ -1084,7 +1098,15 @@ function ReviewTile({
         </NeonButton>
         <QtyField item={item} sim={sim} onEnter={onEnter} describedBy={titleId} />
         {onPriceEnter && (
-          <PriceField item={item} sim={sim} defaults={defaults} which={which} seen={salesSeen} onEnter={onPriceEnter} />
+          <PriceField
+            item={item}
+            sim={sim}
+            defaults={defaults}
+            which={which}
+            seen={salesSeen}
+            own={ownPrice}
+            onEnter={onPriceEnter}
+          />
         )}
         {onSplit && (
           <NeonButton

@@ -17,7 +17,13 @@ import {
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
 import { PriceCaveat } from "../inventory/SalesSeen";
-import { COMMON_PRICES_ATTR, PRICE_FIELD_ATTR, PRICE_ROW_ATTR, SHOW_PRICE_ROW_EVENT } from "./goToCommonPrices";
+import {
+  COMMON_PRICES_ATTR,
+  PRICE_FIELD_ATTR,
+  PRICE_ROW_ATTR,
+  PRICE_UNSENT_ATTR,
+  SHOW_PRICE_ROW_EVENT,
+} from "./goToCommonPrices";
 import { startWrite, usePageApi } from "../pageApi";
 import { checklistName, compareChecklists, distinctName, LoadBoundary, useAllPages, type ChecklistName } from "./WidePickChecklist";
 
@@ -142,6 +148,8 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
   const writes = useCollectionActions();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [states, setStates] = useState<Record<string, RowState>>({});
+  /** The box text of each row's write still on its way. */
+  const [sending, setSending] = useState<Record<string, string>>({});
   const [shared, setShared] = useState<Shared[]>([]);
   /** Rows written from here: shown collapsed or not, and kept while they save or fail. */
   const [sent, setSent] = useState<Record<string, PriceLine>>({});
@@ -236,21 +244,38 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
       delete next[variantId];
       return next;
     });
+  const settled = (variantId: string) =>
+    setSending((now) => {
+      const next = { ...now };
+      delete next[variantId];
+      return next;
+    });
+  /** A write starting or landing: a row marked meanwhile, for newer text, keeps its mark. */
+  const progressRow = (variantId: string, state: RowState | null) =>
+    setStates((now) => {
+      if (now[variantId]?.kind === "failed") return now;
+      const next = { ...now };
+      if (state) next[variantId] = state;
+      else delete next[variantId];
+      return next;
+    });
 
   /** One price to each target in turn, after anything already queued; a refusal is said on its row and the rest go on. */
   const save = (targets: readonly PriceLine[], price: number | null, all: boolean) => {
     if (targets.length === 0) return;
     const text = fixed(price);
-    const sending = new Set<string>(targets.map((t) => t.variantId));
+    const ids = new Set<string>(targets.map((t) => t.variantId));
     const write = { price };
-    for (const id of sending) pending.current.set(id, write);
-    setDrafts((now) => ({ ...now, ...Object.fromEntries([...sending].map((id) => [id, text])) }));
+    for (const id of ids) pending.current.set(id, write);
+    const texts = Object.fromEntries([...ids].map((id) => [id, text]));
+    setDrafts((now) => ({ ...now, ...texts }));
+    setSending((now) => ({ ...now, ...texts }));
     setSent((now) => ({ ...now, ...Object.fromEntries(targets.map((t) => [t.variantId, t])) }));
-    setStates((now) => ({ ...now, ...Object.fromEntries([...sending].map((id) => [id, { kind: "waiting" } as const])) }));
+    setStates((now) => ({ ...now, ...Object.fromEntries([...ids].map((id) => [id, { kind: "waiting" } as const])) }));
     // Only what is being sent again leaves a shared reason; the rest still didn't save.
     setShared((now) =>
       now
-        .map((one) => ({ ...one, variantIds: one.variantIds.filter((id) => !sending.has(id)) }))
+        .map((one) => ({ ...one, variantIds: one.variantIds.filter((id) => !ids.has(id)) }))
         .filter((one) => one.variantIds.length > 0),
     );
 
@@ -264,7 +289,7 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
         const id = line.variantId;
         // A later write of this row owns what the row shows.
         const latest = () => pending.current.get(id) === write;
-        setRow(id, { kind: "saving" });
+        progressRow(id, { kind: "saving" });
         try {
           const { undo } = await writes.setCommonPrice(id, price);
           undos.push(undo);
@@ -272,13 +297,15 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
           setSent((now) => ({ ...now, [id]: { ...line, priceCents: price === null ? null : Math.round(price * 100) } }));
           if (latest()) {
             pending.current.delete(id);
+            settled(id);
             dropDraft(id, text);
-            setRow(id, null);
+            progressRow(id, null);
           }
         } catch (error) {
           // A later write of this row is on its way: it says how that one goes.
           if (!latest()) continue;
           pending.current.delete(id);
+          settled(id);
           const reason = writeErrorMessage(error);
           if (isCommonPriceInUseRefusal(error)) {
             // Cards of it are boxed: the old price goes back, with the server's words.
@@ -292,11 +319,21 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
       }
 
       // A reason of its own goes on its row; one that several share is said once.
+      // A row typed in or restored since its refusal isn't marked again.
+      const sayOnRow = (variantId: string, message: string) =>
+        setStates((now) => {
+          const state = now[variantId];
+          if (state?.kind !== "failed" || state.message !== null) return now;
+          return { ...now, [variantId]: { ...state, message } };
+        });
       setShared((now) => {
         const together = new Map(now.map((one) => [one.reason, one.variantIds]));
-        for (const [reason, variantIds] of reasons) {
+        for (const [reason, refusedIds] of reasons) {
+          // A row sent again since is that write's to report.
+          const variantIds = refusedIds.filter((id) => !pending.current.has(id));
+          if (variantIds.length === 0) continue;
           const already = together.get(reason);
-          if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}`, refused: text });
+          if (!already && variantIds.length === 1) sayOnRow(variantIds[0], `Didn't save: ${reason}`);
           else together.set(reason, [...(already ?? []), ...variantIds]);
         }
         return [...together].map(([reason, variantIds]) => ({ reason, variantIds }));
@@ -329,7 +366,11 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
     const queued = pending.current.get(id);
     const current = queued ? queued.price : dollarsOf(line.priceCents);
     if (price === current) {
-      if (!queued) {
+      if (queued) {
+        // Already on its way: the box holds it as queued, however it was retyped.
+        setDrafts((now) => ({ ...now, [id]: fixed(queued.price) }));
+        if (states[id]?.kind === "failed") setRow(id, null);
+      } else {
         dropDraft(id);
         setRow(id, null);
       }
@@ -413,6 +454,8 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
               describedBy={line.priceCents === null ? describedBy : undefined}
               suggestion={suggestions.get(id)}
               value={drafts[id] ?? fixed(dollarsOf(line.priceCents))}
+              drafted={drafts[id] !== undefined}
+              unsent={drafts[id] !== undefined && drafts[id] !== sending[id]}
               onFocus={() => setFocused(line)}
               onType={(text) => {
                 setDrafts((now) => ({ ...now, [id]: text }));
@@ -501,6 +544,8 @@ function PriceRow({
   describedBy,
   suggestion,
   value,
+  drafted,
+  unsent,
   onFocus,
   onType,
   onBlur,
@@ -517,6 +562,10 @@ function PriceRow({
   describedBy: string | undefined;
   suggestion: SuggestedPrice | undefined;
   value: string;
+  /** False while the box shows the saved price, which is never marked wrong. */
+  drafted: boolean;
+  /** The box's text is neither saved nor on its way. */
+  unsent: boolean;
   onFocus: () => void;
   onType: (text: string) => void;
   onBlur: () => void;
@@ -529,7 +578,7 @@ function PriceRow({
   const field = useRef<HTMLInputElement>(null);
   const failed = state?.kind === "failed";
   const own = failed ? state.message : null;
-  const invalid = failed && !state.kept;
+  const invalid = failed && !state.kept && drafted;
   const progress = state?.kind === "waiting" ? "Waiting to save" : state?.kind === "saving" ? "Saving…" : null;
   const where = [line.name.where, line.cards > 0 ? `${line.cards} ${line.cards === 1 ? "card" : "cards"} in this run` : ""]
     .filter(Boolean)
@@ -566,6 +615,7 @@ function PriceRow({
             bare
             ref={field}
             {...{ [PRICE_FIELD_ATTR]: line.variantId }}
+            {...{ [PRICE_UNSENT_ATTR]: unsent ? "" : undefined }}
             aria-label={`Common price for ${name}`}
             type="text"
             inputMode="decimal"

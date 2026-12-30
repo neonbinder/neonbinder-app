@@ -2,6 +2,8 @@
 export const COMMON_PRICES_ATTR = "data-common-prices";
 export const PRICE_ROW_ATTR = "data-common-price-row";
 export const PRICE_FIELD_ATTR = "data-price-field";
+/** On a price box while it holds text that isn't saved or on its way: leaving it would save it. */
+export const PRICE_UNSENT_ATTR = "data-price-unsent";
 /** Sent to the list, its detail a checklist's id: a collapsed list opens when that row is hidden. */
 export const SHOW_PRICE_ROW_EVENT = "common-prices-show-row";
 

@@ -157,7 +157,7 @@ import {
 import { DRAWER_PARAM } from "../drawerParams";
 import CommonPrices from "./CommonPrices";
 import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
-import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
+import { goToCommonPrices, PRICE_ROW_ATTR, PRICE_UNSENT_ATTR } from "./goToCommonPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
 import { asksForSerial } from "@/convex/lib/serialAsk";
@@ -1299,7 +1299,9 @@ function AddCardsScreen({
     const frame = requestAnimationFrame(() => {
       const back = barReturn.current;
       barReturn.current = null;
-      const onPriceLine = !!document.activeElement?.closest(`[${PRICE_ROW_ATTR}]`);
+      const at = document.activeElement;
+      // A box holding a price not saved yet keeps the keyboard: leaving it would save it.
+      const onPriceLine = !!at?.closest(`[${PRICE_ROW_ATTR}]`) && !at.hasAttribute(PRICE_UNSENT_ATTR);
       // A card that can't be gone back to leaves the keyboard where it is, unless it fell.
       if (!(focusFell() || (back && onPriceLine)) || back?.() || !focusFell()) return;
       (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();

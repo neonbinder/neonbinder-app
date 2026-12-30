@@ -5643,6 +5643,36 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         expect(document.activeElement?.closest("[data-pair-id], article, li")?.textContent).toContain("Le'Veon Bell");
       });
 
+      it.each([
+        ["a newer price half typed in it keeps the keyboard, unsaved", "1"],
+        ["nothing typed since goes back to the card", null],
+      ])("NEO-1098: a refused save's price landing with the box in hand: %s", async (_name, newer) => {
+        const { runId, rerender } = boxWithMin(undefined);
+        const refuse = heldSave();
+        fireEvent.click(yes());
+        await frames();
+        await refuse();
+        const box = barBox() as HTMLInputElement;
+        expect(document.activeElement).toBe(box);
+        let land!: () => void;
+        mocks.setCommon.mockImplementationOnce(
+          () => new Promise((resolve) => (land = () => resolve({ undo: async () => {} }))),
+        );
+        fireEvent.change(box, { target: { value: "0.25" } });
+        await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
+        if (newer) fireEvent.change(box, { target: { value: newer } });
+        mocks.data.gate = PRICED;
+        mocks.data.common = { v1: 0.25 };
+        await act(async () => land());
+        rerender(<Tab runId={runId} />);
+        await frames();
+        if (newer) {
+          expect(document.activeElement).toBe(box);
+          expect(box.value).toBe(newer);
+        } else expect(document.activeElement).not.toBe(box);
+        expect(mocks.setCommon).toHaveBeenCalledTimes(1);
+      });
+
       it("Save N matched: the priced card saves, the rest are said once and focus goes to the bar", async () => {
         const runId = freshRunId();
         setRun(runId, { images: [0, 1, 2, 3, 4, 5].map(photo), homeKind: "box" });

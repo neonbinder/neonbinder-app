@@ -238,6 +238,22 @@ describe("the demo's Add cards tab and the common price (NEO-844, NEO-1098)", ()
     });
   }, 30_000);
 
+  it("NEO-1098: a price landing over a newer one still in its box leaves the keyboard there", async () => {
+    await waiting(async () => {
+      await press(onTile(tile()).yes());
+      const box = commonBox(REFRACTOR_TITLE);
+      expect(document.activeElement).toBe(box);
+      fireEvent.change(box, { target: { value: "0.5" } });
+      // Typed on before the write lands.
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.change(box, { target: { value: "1" } });
+      await aFrame();
+      await aFrame();
+      expect(document.activeElement).toBe(box);
+      expect(box.value).toBe("1");
+    });
+  }, 30_000);
+
   it("NEO-975: a card with a price of its own saves, the rest are said once, and no common price is written", async () => {
     await waiting(async () => {
       const before = matched();
@@ -461,6 +477,48 @@ describe("the demo's wide pick (NEO-939)", () => {
       expect(lines()).toEqual([REFRACTOR_TITLE, BASE_TITLE]);
       expect(commonBox(REFRACTOR_TITLE).value).toBe("");
       expect(within(list()).getByText("Baseball, Topps · 1 card in this run")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
+
+  it("NEO-1098: a price set from another checklist's box leaves the keyboard in that box", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("inventory");
+      await ready();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      const needsYou = () => within(screen.getByRole("region", { name: /^Needs you/ }));
+      await act(async () => void fireEvent.click(needsYou().getAllByRole("button", { name: "Review" })[1]));
+      const drawer = within(screen.getByRole("dialog"));
+      await act(async () => void fireEvent.click(drawer.getByRole("button", { name: "Wrong card? Find it" })));
+      await act(async () => void fireEvent.change(drawer.getByRole("combobox", { name: /^Find the card in/ }), { target: { value: "refractor" } }));
+      await act(async () => void fireEvent.click(within(drawer.getByRole("listbox", { name: "Cards" })).getAllByRole("option")[0]));
+      await act(async () => void fireEvent.click(drawer.getByRole("button", { name: "Close" })));
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      // The one card with no price anywhere: its Yes is refused.
+      const unpricedTile = needsYou()
+        .getAllByRole("textbox", { name: /^Price, / })
+        .find((field) => (field as HTMLInputElement).value === "" && !(field as HTMLInputElement).disabled)!
+        .closest("li")!;
+      await act(async () => void fireEvent.click(within(unpricedTile).getByRole("button", { name: "Yes" })));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(document.activeElement).toBe(commonBox(REFRACTOR_TITLE));
+      const other = commonBox(BASE_TITLE);
+      await act(async () => other.focus());
+      await act(async () => void fireEvent.click(quick(REFRACTOR_TITLE, "99¢")));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(commonBox(REFRACTOR_TITLE).value).toBe("0.99");
+      expect(document.activeElement).toBe(other);
     } finally {
       vi.useRealTimers();
     }
@@ -703,6 +761,49 @@ describe("the demo's repeat scans (NEO-1073)", () => {
         expect(within(tile).getByRole("button", { name: "Different Cards" })).toBeTruthy();
         await enter(qty(tile));
         expect(savedOhtani()).toHaveLength(1);
+      },
+      "inventory",
+    );
+  }, 30_000);
+
+  const priceOf = (tile: HTMLElement) => within(tile).getByRole("textbox", { name: /^Price, / }) as HTMLInputElement;
+
+  it("NEO-1098: Enter on a price left at the common price keeps none of the card's own", async () => {
+    await at(
+      10_500,
+      async () => {
+        expect(priceOf(ohtani()[0]).value).toBe("0.25");
+        await enter(priceOf(ohtani()[0]));
+        await press(quick(BASE_TITLE, "99¢"));
+        await later(35_000);
+        expect(priceOf(ohtani()[0]).value).toBe("0.99");
+      },
+      "inventory",
+    );
+  }, 30_000);
+
+  it("NEO-1098: a repeat saved by Enter on its untouched price joins the line saved without one", async () => {
+    await at(
+      10_500,
+      async () => {
+        await enter(qty(ohtani()[0]));
+        await later(35_000);
+        await enter(priceOf(ohtani()[0]));
+        expect(savedOhtani()).toHaveLength(1);
+      },
+      "inventory",
+    );
+  }, 30_000);
+
+  it("NEO-1098: the common price typed into a tile and left is none of the card's own", async () => {
+    await at(
+      10_500,
+      async () => {
+        const field = priceOf(ohtani()[0]);
+        for (const value of ["0.2", "0.25"]) await act(async () => void fireEvent.change(field, { target: { value } }));
+        await act(async () => void fireEvent.blur(field));
+        await press(quick(BASE_TITLE, "99¢"));
+        expect(priceOf(ohtani()[0]).value).toBe("0.99");
       },
       "inventory",
     );
