@@ -96,8 +96,9 @@ describe("eBay OpenAPI conformance", () => {
 
   it("covers the operations NB reads (no silent skip)", () => {
     const checked = Object.entries(answers).filter(([n, a]) => a.status >= 200 && a.status < 300 && a.body !== undefined && oasFor(n));
-    // 2xx answers with a body and a published schema: everything but the token endpoint, the opt_in 409
-    // and `enable` (the sandbox answers it 200 with no body).
+    // 2xx answers with a body and a schema in the fixture: everything but the token endpoint, the opt_in 409,
+    // `enable` (the sandbox answers it 200 with no body) and the Notification API's getTopic and
+    // getSubscriptions reads (NEO-1118), whose paths ebay-order-notices.test.mjs checks instead.
     assert.equal(checked.length, 20, `checked ${checked.length} answers`);
   });
 

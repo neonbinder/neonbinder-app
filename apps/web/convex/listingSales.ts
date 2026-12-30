@@ -86,6 +86,11 @@
  *
  * The cursor moves only when a poll read everything back to it and every
  * order it fetched was stored, so a failed poll is simply redone.
+ *
+ * NEO-1118 — an eBay order notice can ask for one seller's poll to run now
+ * (`requestEbayNudge` → `runEbayNudge`): the same poll under the same lease,
+ * with `holdCursor`, so it moves neither the cursor nor the read version and
+ * the cron still reads the same window again.
  */
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -1721,10 +1726,17 @@ export interface PollReport {
   error: string | null;
 }
 
-/** The poll itself, as a plain function so a test can drive it with a stub ctx. */
+/**
+ * The poll itself, as a plain function so a test can drive it with a stub ctx.
+ * `holdCursor` (NEO-1118, the nudged poll): the poll reads, stores and applies
+ * as always, but `finishPoll` gets neither a cursor nor a read version. A poll
+ * run seconds after a sale could otherwise move the cursor past a slightly
+ * older order eBay has not listed yet; the cron reads that window again.
+ */
 export async function pollOwnerImpl(
   ctx: PollCtx,
   args: { ownerId: string; platform: Platform },
+  opts: { holdCursor?: boolean } = {},
 ): Promise<PollReport> {
   const startedAt = Date.now();
   const report: PollReport = { ordersRead: 0, ordersStored: 0, linesApplied: 0, cursorAt: null, error: null };
@@ -1736,14 +1748,17 @@ export async function pollOwnerImpl(
   // owner unstamped (first in line every tick) or their drain unkicked.
   let finished = false;
   let standDown = false;
-  const finish: PollFinish = async (cursorAt, failure, opts) => {
+  const finish: PollFinish = async (readTo, failure, finishOpts) => {
     const error = failure === null ? undefined : typeof failure === "string" ? failure : failure.message;
+    // NEO-1118: a held cursor is not moved, however far the read got.
+    const cursorAt = opts.holdCursor ? undefined : readTo;
     report.error = error ?? null;
     report.cursorAt = cursorAt ?? null;
     finished = true;
     // NEO-520: the read version is stamped on a complete read (a cursor) or
-    // when the caller says the catch-up ran out; never on a failure.
-    const stamp = cursorAt !== undefined || opts?.catchUpExhausted === true;
+    // when the caller says the catch-up ran out; never on a failure (or, for
+    // NEO-1118, with the cursor held).
+    const stamp = !opts.holdCursor && (cursorAt !== undefined || finishOpts?.catchUpExhausted === true);
     await ctx.runMutation(internal.listingSales.finishPoll, {
       ...args,
       ...(cursorAt !== undefined ? { cursorAt } : {}),
@@ -2435,12 +2450,13 @@ export const releasePoll = internalMutation({
 /**
  * One owner's poll under the owner's poll lease. Returns the report, or null
  * when another poll still holds the lease after `waitMs` (default: no wait).
- * The lease is released whatever the poll does.
+ * The lease is released whatever the poll does. `holdCursor` is passed on to
+ * `pollOwnerImpl`.
  */
 export async function pollOwnerGuarded(
   ctx: PollCtx,
   args: { ownerId: string; platform: Platform },
-  opts: { waitMs?: number; stepMs?: number; pause?: (ms: number) => Promise<void> } = {},
+  opts: { waitMs?: number; stepMs?: number; pause?: (ms: number) => Promise<void>; holdCursor?: boolean } = {},
 ): Promise<PollReport | null> {
   const token = crypto.randomUUID();
   const pause = opts.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -2452,7 +2468,7 @@ export async function pollOwnerGuarded(
     waited += stepMs;
   }
   try {
-    return await pollOwnerImpl(ctx, args);
+    return await pollOwnerImpl(ctx, args, { holdCursor: opts.holdCursor });
   } finally {
     await ctx.runMutation(internal.listingSales.releasePoll, { ...args, token });
   }
@@ -2470,5 +2486,174 @@ export const pollOwner = internalAction({
       );
     }
     return null;
+  },
+});
+
+// ── NEO-1118: an eBay order notice asks for the poll now ───────────────────
+
+/** A notice waits this long for its poll, so a burst of notices shares one. */
+export const EBAY_NUDGE_DELAY_MS = 5_000;
+/** How long a nudge that found another poll running waits before it tries again. */
+export const EBAY_NUDGE_RETRY_MS = 30_000;
+/** How long a nudge keeps trying for the lease: as long as a lease can be held. */
+export const EBAY_NUDGE_GIVE_UP_MS = POLL_LEASE_MS;
+/** After a nudged poll, one more look this long later, for an order eBay lists late. */
+export const EBAY_NUDGE_SECOND_LOOK_MS = 60_000;
+/** The least time between one owner's nudges. */
+export const EBAY_NUDGE_SPACING_MS = 30_000;
+
+function ebayStateOf(ctx: Pick<QueryCtx, "db">, ownerId: string) {
+  return ctx.db
+    .query("marketplaceListingStates")
+    .withIndex("by_owner_platform", (q) => q.eq("ownerId", ownerId).eq("platform", "ebay"))
+    .unique();
+}
+
+/**
+ * Whether a nudge is still to run for this owner at `now` (the caller's clock:
+ * a query's result is cached, so it does not read one of its own).
+ */
+export const ebayNudgePending = internalQuery({
+  args: { ownerId: v.string(), now: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await ebayStateOf(ctx, args.ownerId);
+    return state?.pollNudgeAt !== undefined && args.now < state.pollNudgeAt;
+  },
+});
+
+/**
+ * The owner's eBay listing state when a nudged poll may run at `now`, else
+ * null: the cron's own rules, and a saved sign-in that does not need renewing
+ * (the cron's hourly try covers that).
+ */
+async function ebayNudgeableState(ctx: Pick<QueryCtx, "db">, ownerId: string, now: number) {
+  if (!platformReachable("ebay")) return null;
+  const state = await ebayStateOf(ctx, ownerId);
+  if (!state || !pollsSales(state)) return null;
+  const credential = await listingCredentialOf(ctx, ownerId, "ebay");
+  if (credential.needsReauth || pollGate(credential, state, now) !== "poll") return null;
+  return state;
+}
+
+/** `ebayNudgeableState` for `runEbayNudge`, which asks again when it runs. */
+export const ebayNudgeAllowed = internalQuery({
+  args: { ownerId: v.string(), now: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => (await ebayNudgeableState(ctx, args.ownerId, args.now)) !== null,
+});
+
+/**
+ * Asks for this owner's eBay poll to run shortly, and at least
+ * `EBAY_NUDGE_SPACING_MS` after the last one. The caller has verified the
+ * notice; nothing from it reaches here. "skipped": no poll is allowed now
+ * (`ebayNudgeableState`). "pending": a nudge not yet run already covers it.
+ */
+export const requestEbayNudge = internalMutation({
+  args: { ownerId: v.string() },
+  returns: v.union(v.literal("scheduled"), v.literal("pending"), v.literal("skipped")),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    const state = await ebayNudgeableState(ctx, args.ownerId, now);
+    if (state === null) return "skipped" as const;
+    if (state.pollNudgeAt !== undefined && now < state.pollNudgeAt) return "pending" as const;
+    const dueAt = Math.max(now + EBAY_NUDGE_DELAY_MS, (state.pollNudgeAt ?? 0) + EBAY_NUDGE_SPACING_MS);
+    await ctx.db.patch(state._id, { pollNudgeAt: dueAt });
+    await ctx.scheduler.runAt(dueAt, internal.listingSales.runEbayNudge, {
+      ownerId: args.ownerId,
+      dueAt,
+      firstDueAt: dueAt,
+      secondLook: false,
+    });
+    return "scheduled" as const;
+  },
+});
+
+/** Puts off a nudge that found another poll or a sync running, and marks it pending until then. */
+export const deferEbayNudge = internalMutation({
+  args: { ownerId: v.string(), firstDueAt: v.number(), secondLook: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const state = await ebayStateOf(ctx, args.ownerId);
+    if (!state) return null;
+    const dueAt = Date.now() + EBAY_NUDGE_RETRY_MS;
+    await ctx.db.patch(state._id, { pollNudgeAt: dueAt });
+    await ctx.scheduler.runAt(dueAt, internal.listingSales.runEbayNudge, { ...args, dueAt });
+    return null;
+  },
+});
+
+/**
+ * One nudged poll: the owner's ordinary eBay poll under the poll lease, with
+ * the cursor held. A lease held by another poll, which may have read eBay
+ * before the notice, or by a running eBay sync puts the nudge off rather than
+ * dropping it, for up to `EBAY_NUDGE_GIVE_UP_MS` from `firstDueAt` (the cron
+ * covers the rest). After the first look one more is scheduled; it is skipped
+ * if a newer nudge is pending by then. Whether the owner may still be polled
+ * is asked again here (`ebayNudgeableState`); if not, nothing is read and no
+ * second look is scheduled.
+ */
+export const runEbayNudge = internalAction({
+  args: {
+    ownerId: v.string(),
+    /** When this run was due. */
+    dueAt: v.number(),
+    /** When this look was first due, before any wait for the lease. */
+    firstDueAt: v.number(),
+    secondLook: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const startedAt = Date.now();
+    const done = (outcome: "polled" | "covered" | "skipped" | "deferred" | "gave_up") => {
+      console.log(
+        JSON.stringify({
+          msg: "listing_sales_nudge",
+          platform: "ebay",
+          operation: "runEbayNudge",
+          outcome,
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+      return null;
+    };
+    if (args.secondLook) {
+      // Never earlier than this run's own due time, so a put-off second look
+      // does not take its own mark for another nudge.
+      const covered = await ctx.runQuery(internal.listingSales.ebayNudgePending, {
+        ownerId: args.ownerId,
+        now: Math.max(startedAt, args.dueAt),
+      });
+      if (covered) return done("covered");
+    }
+    const putOff = async () => {
+      if (startedAt - args.firstDueAt >= EBAY_NUDGE_GIVE_UP_MS) return done("gave_up");
+      await ctx.runMutation(internal.listingSales.deferEbayNudge, {
+        ownerId: args.ownerId,
+        firstDueAt: args.firstDueAt,
+        secondLook: args.secondLook,
+      });
+      return done("deferred");
+    };
+    const allowed = await ctx.runQuery(internal.listingSales.ebayNudgeAllowed, {
+      ownerId: args.ownerId,
+      now: startedAt,
+    });
+    if (!allowed) return done("skipped");
+    // A sync stores a set's new listing ids only after its publish step: a sale
+    // read before then is refused as `linkMismatch` for good.
+    if (await ctx.runQuery(internal.ebayConnect.ebayDrainRunning, { ownerId: args.ownerId })) return await putOff();
+    const report = await pollOwnerGuarded(ctx, { ownerId: args.ownerId, platform: "ebay" }, { holdCursor: true });
+    if (report === null) return await putOff();
+    if (!args.secondLook) {
+      const dueAt = Date.now() + EBAY_NUDGE_SECOND_LOOK_MS;
+      await ctx.scheduler.runAt(dueAt, internal.listingSales.runEbayNudge, {
+        ownerId: args.ownerId,
+        dueAt,
+        firstDueAt: dueAt,
+        secondLook: true,
+      });
+    }
+    return done("polled");
   },
 });

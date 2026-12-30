@@ -10,6 +10,10 @@ import {
   bulkCreateOrReplaceInventoryItems,
   bulkUpdatePriceQuantity,
   createPolicy,
+  createSubscription,
+  deleteSubscription,
+  enableSubscription,
+  getSubscriptions,
   ebayErrorDetailsOf,
   ebayRefusalLine,
   errorIdsOf,
@@ -1616,5 +1620,78 @@ describe("the fake eBay (NEO-555)", () => {
     expect(headersOf(1).get("authorization")).toBe("Bearer tok-2");
     expect(headersOf(1).get("x-nb-fake-bsc-key")).toBe("caller-key");
     expect(headersOf(1).get("x-nb-fake-id-token")).toBe("id-token-1");
+  });
+});
+
+// NEO-1118: the order-notice subscription calls (Commerce Notification API).
+describe("order-notice subscriptions", () => {
+  const ctx = { runAction: vi.fn() };
+  const PATH = "/commerce/notification/v1/subscription";
+  const sub = (over: Record<string, unknown> = {}) => ({
+    subscriptionId: "s-1",
+    topicId: "ORDER_CONFIRMATION",
+    destinationId: "d-1",
+    status: "ENABLED",
+    ...over,
+  });
+
+  test("a missing subscriptions list means none", async () => {
+    answers = [json({ total: 0 })];
+    expect(await getSubscriptions(ctx, session())).toEqual({ ok: true, value: [] });
+    expect(seen[0].url.pathname).toBe(PATH);
+    expect(seen[0].url.searchParams.get("limit")).toBe("100");
+  });
+
+  test("follows the continuation token on the configured host, whatever host the link names", async () => {
+    answers = [
+      json({ subscriptions: [sub()], next: `https://elsewhere.invalid${PATH}?limit=100&continuation_token=abc` }),
+      json({ subscriptions: [sub({ subscriptionId: "s-2", status: "DISABLED" })] }),
+    ];
+    const r = await getSubscriptions(ctx, session());
+    expect(r.ok && r.value.map((s) => [s.subscriptionId, s.status])).toEqual([["s-1", "ENABLED"], ["s-2", "DISABLED"]]);
+    expect(seen[1].url.origin).toBe("https://api.sandbox.ebay.com");
+    expect(seen[1].url.searchParams.get("continuation_token")).toBe("abc");
+  });
+
+  test("a next link with no token fails the listing", async () => {
+    answers = [json({ subscriptions: [], next: `${PATH}?limit=100` })];
+    const r = await getSubscriptions(ctx, session());
+    expect(!r.ok && r.failure.kind).toBe("bad_response");
+  });
+
+  test("an entry whose id could not go in a path is left out", async () => {
+    answers = [json({ subscriptions: [sub({ subscriptionId: "../x" }), sub({ topicId: 3 }), sub()] })];
+    const r = await getSubscriptions(ctx, session());
+    expect(r.ok && r.value.map((s) => s.subscriptionId)).toEqual(["s-1"]);
+  });
+
+  test("create, enable and delete send their method, path and body", async () => {
+    answers = [new Response(null, { status: 201 }), new Response(null, { status: 204 }), new Response(null, { status: 204 })];
+    expect((await createSubscription(ctx, session(), "d-1")).ok).toBe(true);
+    expect((await enableSubscription(ctx, session(), "s-1")).ok).toBe(true);
+    expect((await deleteSubscription(ctx, session(), "s-1")).ok).toBe(true);
+    expect(seen.map((c) => [c.init.method, c.url.pathname])).toEqual([
+      ["POST", PATH],
+      ["POST", `${PATH}/s-1/enable`],
+      ["DELETE", `${PATH}/s-1`],
+    ]);
+    expect(seen[0].json).toEqual({
+      topicId: "ORDER_CONFIRMATION",
+      destinationId: "d-1",
+      status: "ENABLED",
+      payload: { deliveryProtocol: "HTTPS", format: "JSON", schemaVersion: "1.0" },
+    });
+  });
+
+  test("a bad id never reaches a path", async () => {
+    answers = [];
+    expect((await enableSubscription(ctx, session(), "../../order")).ok).toBe(false);
+    expect((await deleteSubscription(ctx, session(), "a/b")).ok).toBe(false);
+    expect(seen).toEqual([]);
+  });
+
+  test("deleting one that is already gone is done", async () => {
+    answers = [json({ errors: [{ errorId: 195013 }] }, 404)];
+    expect((await deleteSubscription(ctx, session(), "s-1")).ok).toBe(true);
   });
 });

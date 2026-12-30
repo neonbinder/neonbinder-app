@@ -34,7 +34,11 @@ import {
   hockeySyncPassValidator,
 } from "./lib/hockeySync/state";
 import { npbSyncPassValidator } from "./lib/npbSync/state";
-import { soccerLeagueSeasonValidator, soccerSyncPassValidator } from "./lib/soccerSync/state";
+import {
+  soccerHeldPersonValidator,
+  soccerLeagueSeasonValidator,
+  soccerSyncPassValidator,
+} from "./lib/soccerSync/state";
 import { cflSyncPassValidator } from "./lib/cflSync/state";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 import { stintRoleValidator } from "./lib/stintRole";
@@ -4487,6 +4491,8 @@ export default defineSchema({
     lastSuccessStartedAt: v.optional(v.number()),
     lastRun: v.optional(syncLastRunValidator),
     leagueSeasons: v.optional(v.array(soccerLeagueSeasonValidator)),
+    // People ESPN listed on two clubs at once, at most SOCCER_HELD_MAX.
+    heldPeople: v.optional(v.array(soccerHeldPersonValidator)),
     lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
   })
     // The one read: a pass's row at the start of a run and at the end.
@@ -6916,6 +6922,13 @@ export default defineSchema({
      */
     pollLeaseToken: v.optional(v.string()),
     pollLeaseExpiresAt: v.optional(v.number()),
+    /**
+     * NEO-1118 (eBay only): when the next poll asked for by an order notice is
+     * due (ms). While it is in the future, further notices are covered by that
+     * run (`listingSales.requestEbayNudge`). Never cleared: a past value means
+     * nothing is pending.
+     */
+    pollNudgeAt: v.optional(v.number()),
     /** A kick landed while a drain ran: its release runs the next one at once. */
     drainRequested: v.optional(v.boolean()),
     /**

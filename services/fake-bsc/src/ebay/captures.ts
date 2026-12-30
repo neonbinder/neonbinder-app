@@ -22,6 +22,12 @@ export const EBAY_CAPTURE_ENDPOINTS: readonly string[] = Object.freeze([
   endpointName("identityUser"),
   endpointName("publicKey"),
   endpointName("getImage"),
+  // Order notices (NEO-1118), stored by `recorder ebay-notice check`
+  endpointName("getTopic"),
+  endpointName("listSubscriptions"),
+  endpointName("createSubscription", REFUSED),
+  endpointName("createSubscription"),
+  endpointName("deleteSubscription"),
   // The token endpoint, per grant (row 14)
   endpointName("token", "authorization_code"),
   endpointName("token", "refresh_token"),
@@ -99,6 +105,21 @@ export const EBAY_CONDITIONAL_WRITE_CAPTURES: readonly string[] = Object.freeze(
   endpointName("deleteOffer"),
 ]);
 
+/**
+ * What `recorder ebay-notice check --fake` may store (NEO-1118). None is
+ * required: every one depends on what the account and app answer (the probe's
+ * refusal only with `--probe-subscribe`, a create and delete only if eBay
+ * unexpectedly accepts it), and no `ebay-capture` run stores them. `setup`
+ * stores nothing: the fake models neither the config nor the destination.
+ */
+export const EBAY_ORDER_NOTICE_CAPTURES: readonly string[] = Object.freeze([
+  endpointName("getTopic"),
+  endpointName("listSubscriptions"),
+  endpointName("createSubscription", REFUSED),
+  endpointName("createSubscription"),
+  endpointName("deleteSubscription"),
+]);
+
 export function isEbayCaptureEndpoint(v: unknown): v is string {
   return typeof v === "string" && SET.has(v);
 }
@@ -133,6 +154,8 @@ interface OptionalRule {
 const CAPTURE_OPTIONAL: Record<string, readonly OptionalRule[]> = {
   // Account state: the sandbox seller's user answer has no `status`; NB reads userId and username only.
   [endpointName("identityUser")]: [{ path: "status" }],
+  // An account with no subscription may answer with no list at all.
+  [endpointName("listSubscriptions")]: [{ path: "subscriptions", parentOnly: true }],
   // A return policy made some other way (Seller Hub, the older API) has no `default` on its category type.
   [endpointName("listReturnPolicies")]: [{ path: "returnPolicies[].categoryTypes[].default" }],
   // `listing` exists only once an offer has been published; the capture's offer was not. NB reads

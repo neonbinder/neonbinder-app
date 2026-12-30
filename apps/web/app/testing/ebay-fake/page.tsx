@@ -14,6 +14,10 @@ import { api } from "@/convex/_generated/api";
 //                                                  {orderId, trackingNumber, carrierCode, shippedDateMs?, seller?: "alt"}
 //   /testing/ebay-fake?item=<cardNumber>           read what NB sent eBay for the caller's one listed card with that
 //                                                  printed number: package type, weight in oz, Card Thickness aspect (NEO-773)
+//   /testing/ebay-fake?notice=<orderId>            have eBay's order notice for one of the caller's fake orders
+//                                                  delivered to this deployment's own webhook (NEO-1118)
+//                                                  (needs eBay seeded with listing on: a `testOff` seller is
+//                                                  never nudged, and the webhook still answers 200)
 // This page waits for the Convex client to pick up the Clerk session, calls
 // the matching auth-scoped testing action (the caller's own fake eBay seller
 // only), prints the outcome and STAYS: the spec reads the status line, then
@@ -32,18 +36,23 @@ type Op =
   | { kind: "order"; order: Record<string, unknown> }
   | { kind: "fulfil"; fulfil: Record<string, unknown> }
   | { kind: "poll" }
-  | { kind: "item"; cardNumber: string };
+  | { kind: "item"; cardNumber: string }
+  | { kind: "notice"; orderId: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "order", "poll", "item", "fulfil"] as const).filter((k) => params.has(k));
-  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1, ?item= or ?fulfil=.";
+  const asked = (["seller", "order", "poll", "item", "fulfil", "notice"] as const).filter((k) => params.has(k));
+  if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1, ?item=, ?fulfil= or ?notice=.";
   const [which] = asked;
   if (which === "item") {
     const cardNumber = params.get("item") ?? "";
     return cardNumber.trim() === "" ? "Give exactly ?item=<card number>." : { kind: "item", cardNumber };
+  }
+  if (which === "notice") {
+    const orderId = params.get("notice") ?? "";
+    return orderId.trim() === "" ? "Give exactly ?notice=<order id>." : { kind: "notice", orderId };
   }
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
   let parsed: unknown;
@@ -64,6 +73,7 @@ function TestingEbayFakeContent() {
   const pollNow = useAction(api.testing.pollMySalesNow);
   const readItem = useAction(api.testing.readMyEbayItem);
   const fulfilOrder = useAction(api.testing.fulfilMyEbayOrder);
+  const sendNotice = useAction(api.testing.sendMyEbayOrderNotice);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -107,6 +117,14 @@ function TestingEbayFakeContent() {
           setStatus("Fulfilling the order...");
           await fulfilOrder(op.fulfil as Parameters<typeof fulfilOrder>[0]);
           setStatus("Order fulfilled.");
+        } else if (op.kind === "notice") {
+          setStatus("Sending the order notice...");
+          const done = await sendNotice({ orderId: op.orderId });
+          setStatus(
+            done.status === 200
+              ? "Notice sent: the webhook answered 200."
+              : `Error: the order notice webhook answered ${done.status}.`,
+          );
         } else if (op.kind === "item") {
           setStatus("Reading the item...");
           const done = await readItem({ cardNumber: op.cardNumber });
@@ -123,7 +141,7 @@ function TestingEbayFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem, fulfilOrder]);
+  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem, fulfilOrder, sendNotice]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

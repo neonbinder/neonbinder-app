@@ -134,3 +134,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Undo of a running background pass](reference_undo_of_a_running_background_pass.md) — stamp unreached rows past `at`, stop the chain by re-reading its first row
 - [Loader team fit runs before the name-match hook](reference_loader_team_fit_runs_before_name_match_hook.md) — prove a nameMatchMayLink rule with no stints or a non-world-league team, then break it
 - [New sync source slot: silent edits](pattern_new_sync_source_slot_silent_edits.md) — teams validator, stint-facts copy, world condition, sweep flag, held/take-back/raise: no compiler, test each
+- [Debounced scheduled run: due-time mark](pattern_debounced_scheduled_run_due_time_mark.md) — a put-off run compares against max(now, dueAt); step the chain with fake timers

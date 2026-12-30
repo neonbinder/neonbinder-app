@@ -29,7 +29,7 @@ recorder (a person)      ──► <FAKE>/__fake/recordings     sanitised catalo
 | `src/synth/`, `src/state.ts` | Per-namespace state and the synthesised seller and order endpoints. |
 | `src/faults.ts` | Fault rules (429, 503, delay, hang, reset; eBay and MySlabs kinds, among them `myslabsLostCreate`). |
 | `src/captures.ts`, `src/shape.ts`, `src/drift.ts` | Write captures, shape signatures and the drift check. |
-| `src/ebay/` | The fake eBay: routes, sealed OAuth tokens, per-seller state and synthesis, error ids, notification key, eBay drift and capture names. |
+| `src/ebay/` | The fake eBay: routes, sealed OAuth tokens and their scopes, per-seller state and synthesis, error ids, notification key, order and shipped notices, eBay drift and capture names. |
 | `src/myslabs/` | The fake MySlabs (NEO-749): token, slabs, lists, sales controls, faults, capture names. Inert until Convex is wired to it. |
 | `src/identity/` | The B2C identity endpoints (separate owner; see CONTRACT.md "Identity"). |
 | `recorder/` | The local recorder: fills the catalogue from real BSC, and captures write shapes. `ebay-*.ts` are its eBay commands (below). |
@@ -394,6 +394,24 @@ node dist/recorder/cli.js ebay-capture --prod --fake <url> --client-id <id> \
 node dist/recorder/cli.js ebay-undo --prod <the four credential flags> --sku NBCAPTURE-PRD-<yyyymmdd> --yes
 node dist/recorder/cli.js ebay-undo --sandbox --creds-file <path> --sku NBCAPTURE-SBX-<yyyymmdd> --yes
 ```
+
+Order notices (NEO-1118), with the same credential flags:
+
+```bash
+# reads only; --probe-subscribe adds one write meant to create nothing
+# (not sent if the topic already has a subscription elsewhere)
+node dist/recorder/cli.js ebay-notice check --prod --client-id <id> --cert-secret <name> \
+  --session-secret <name> --project <id> [--fake <url>] [--probe-subscribe] --yes
+
+# once: the alert email (only if none) and the destination; prints its id.
+# A production run needs Jason's go, and takes --confirm-prod beside --confirm.
+EBAY_ORDER_NOTICE_VERIFICATION_TOKEN="$(<read it from where it is kept>)" \
+  node dist/recorder/cli.js ebay-notice setup --prod <the four credential flags> \
+  --endpoint <https url> --alert-email <email> --confirm \
+  --confirm-prod "neonbinder-order-notices"
+```
+
+CONTRACT.md "Recorder: eBay order notices" has what each sends and prints.
 
 Tokens come from the refresh grant only: the recorder never mints a token in
 the developer portal and never runs a consent. Credential values are never

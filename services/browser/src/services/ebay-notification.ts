@@ -1,16 +1,18 @@
 import { createPublicKey, createVerify, KeyObject } from "node:crypto";
 import {
-  EBAY_HOSTS,
   EBAY_REQUEST_TIMEOUT_MS,
   EbayOAuthConfig,
   EbayOAuthDeps,
   EbayOAuthError,
+  callerHeadersFor,
   fetchApplicationToken,
+  hostsFor,
 } from "./ebay-oauth";
 
 /**
- * NEO-415 — verify an eBay Notification API push (the Marketplace Account
- * Deletion topic) is really from eBay.
+ * NEO-415 — verify an eBay Notification API push (Marketplace Account Deletion,
+ * and NEO-1118 order confirmation) is really from eBay. On a test deployment a
+ * fake config (NEO-1118) checks it against the fake eBay's key instead.
  *
  * The steps follow eBay's own event-notification SDK
  * (github.com/eBay/event-notification-nodejs-sdk, lib/validator.js,
@@ -126,20 +128,47 @@ function verifyBytes(key: KeyObject, data: string, signature: string): boolean {
   }
 }
 
+/** Everything remembered about ONE eBay: the real one, or the fake. */
+interface VerifierCache {
+  appTokens: Map<string, { token: string; expiresAt: number }>;
+  appTokenInFlight: Map<string, Promise<string>>;
+  keys: Map<string, { key: KeyObject; fetchedAt: number }>;
+  /** environment:kid → epoch ms until which eBay's "no such key" stands. */
+  unknownKids: Map<string, number>;
+  /** Start times of recent uncached key fetches, for the per-minute cap. */
+  recentKeyFetches: number[];
+}
+
+function emptyCache(): VerifierCache {
+  return {
+    appTokens: new Map(),
+    appTokenInFlight: new Map(),
+    keys: new Map(),
+    unknownKids: new Map(),
+    recentKeyFetches: [],
+  };
+}
+
 /**
  * One verifier per router: it owns the app-token and public-key caches, so
  * tests get fresh state and production keeps one per process.
  */
 export class EbayNotificationVerifier {
-  private appTokens = new Map<string, { token: string; expiresAt: number }>();
-  private appTokenInFlight = new Map<string, Promise<string>>();
-  private keys = new Map<string, { key: KeyObject; fetchedAt: number }>();
-  /** environment:kid → epoch ms until which eBay's "no such key" stands. */
-  private unknownKids = new Map<string, number>();
-  /** Start times of recent uncached key fetches, for the per-minute cap. */
-  private recentKeyFetches: number[] = [];
+  /**
+   * NEO-1118: two separate caches, never one map with a prefixed slot. A fake
+   * config is labelled `environment: "production"`, so anything shared would
+   * let the fake's key answer for a real kid. The key-fetch budget and the
+   * size caps are separate too, so fake traffic cannot spend or evict
+   * anything a real push depends on.
+   */
+  private readonly realCache = emptyCache();
+  private readonly fakeCache = emptyCache();
 
   constructor(private readonly deps: EbayOAuthDeps = {}) {}
+
+  private cacheFor(config: EbayOAuthConfig): VerifierCache {
+    return config.fake ? this.fakeCache : this.realCache;
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -151,15 +180,16 @@ export class EbayNotificationVerifier {
   }
 
   private async appToken(config: EbayOAuthConfig): Promise<string> {
+    const cache = this.cacheFor(config);
     const slot = this.appTokenSlot(config);
-    const cached = this.appTokens.get(slot);
+    const cached = cache.appTokens.get(slot);
     if (cached && cached.expiresAt - APP_TOKEN_LEEWAY_MS > this.now()) return cached.token;
-    const pending = this.appTokenInFlight.get(slot);
+    const pending = cache.appTokenInFlight.get(slot);
     if (pending) return pending;
     const minting = (async () => {
       try {
         const result = await fetchApplicationToken(config, this.deps);
-        this.appTokens.set(slot, { token: result.accessToken, expiresAt: result.expiresAt });
+        cache.appTokens.set(slot, { token: result.accessToken, expiresAt: result.expiresAt });
         return result.accessToken;
       } catch (err) {
         // Any refusal of OUR app credentials is an outage to the caller, not
@@ -172,10 +202,10 @@ export class EbayNotificationVerifier {
         }
         throw err;
       } finally {
-        this.appTokenInFlight.delete(slot);
+        cache.appTokenInFlight.delete(slot);
       }
     })();
-    this.appTokenInFlight.set(slot, minting);
+    cache.appTokenInFlight.set(slot, minting);
     return minting;
   }
 
@@ -186,25 +216,27 @@ export class EbayNotificationVerifier {
    * be fetched, including when the per-minute fetch budget is spent.
    */
   private async publicKey(config: EbayOAuthConfig, kid: string): Promise<KeyObject | null> {
+    const cache = this.cacheFor(config);
     const slot = `${config.environment}:${kid}`;
     const now = this.now();
-    const cached = this.keys.get(slot);
+    const cached = cache.keys.get(slot);
     if (cached && now - cached.fetchedAt < KEY_TTL_MS) return cached.key;
-    const unknownUntil = this.unknownKids.get(slot);
+    const unknownUntil = cache.unknownKids.get(slot);
     if (unknownUntil !== undefined) {
       if (unknownUntil > now) return null;
-      this.unknownKids.delete(slot);
+      cache.unknownKids.delete(slot);
     }
-    this.takeKeyFetchBudget(now);
+    this.takeKeyFetchBudget(cache, now);
 
-    const url = `${EBAY_HOSTS[config.environment].api}${PUBLIC_KEY_PATH}${encodeURIComponent(kid)}`;
+    const url = `${hostsFor(config).api}${PUBLIC_KEY_PATH}${encodeURIComponent(kid)}`;
     let res: Response | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await this.appToken(config);
+      const caller = await callerHeadersFor(config);
       try {
         res = await (this.deps.fetchImpl ?? fetch)(url, {
           method: "GET",
-          headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+          headers: { ...caller, Authorization: `Bearer ${token}`, Accept: "application/json" },
           redirect: "error",
           signal: AbortSignal.timeout(this.deps.timeoutMs ?? EBAY_REQUEST_TIMEOUT_MS),
         });
@@ -213,11 +245,11 @@ export class EbayNotificationVerifier {
       }
       // 401: our cached app token went stale early. Drop it, mint once more.
       if (res.status !== 401) break;
-      this.appTokens.delete(this.appTokenSlot(config));
+      cache.appTokens.delete(this.appTokenSlot(config));
     }
     if (!res) throw new EbayOAuthError("unavailable");
     if (res.status === 400 || res.status === 404) {
-      this.rememberUnknownKid(slot);
+      this.rememberUnknownKid(cache, slot);
       return null;
     }
     if (!res.ok) throw new EbayOAuthError("unavailable", { upstreamStatus: res.status });
@@ -236,18 +268,22 @@ export class EbayNotificationVerifier {
     }
     let key: KeyObject;
     try {
-      key = createPublicKey(formatEbayPublicKey(body.key));
+      // eBay sends the PEM on one line, which is what formatEbayPublicKey
+      // expects. The fake eBay sends an ordinary multi-line PEM, which that
+      // would leave with blank lines OpenSSL refuses, so join it first.
+      const served = config.fake ? body.key.replace(/[\r\n]/g, "") : body.key;
+      key = createPublicKey(formatEbayPublicKey(served));
     } catch {
       throw new EbayOAuthError("malformed", { upstreamStatus: res.status });
     }
     if (key.asymmetricKeyType !== "ec") return null;
 
-    if (this.keys.size >= MAX_CACHED_KEYS && !this.keys.has(slot)) {
+    if (cache.keys.size >= MAX_CACHED_KEYS && !cache.keys.has(slot)) {
       // Oldest first: Map iteration is insertion order.
-      const oldest = this.keys.keys().next().value;
-      if (oldest !== undefined) this.keys.delete(oldest);
+      const oldest = cache.keys.keys().next().value;
+      if (oldest !== undefined) cache.keys.delete(oldest);
     }
-    this.keys.set(slot, { key, fetchedAt: this.now() });
+    cache.keys.set(slot, { key, fetchedAt: this.now() });
     return key;
   }
 
@@ -256,22 +292,22 @@ export class EbayNotificationVerifier {
    * minute's budget is gone. Only timestamps within [now - window, now] count,
    * so a clock that moves backwards cannot wedge the budget shut.
    */
-  private takeKeyFetchBudget(now: number): void {
-    this.recentKeyFetches = this.recentKeyFetches.filter(
+  private takeKeyFetchBudget(cache: VerifierCache, now: number): void {
+    cache.recentKeyFetches = cache.recentKeyFetches.filter(
       (t) => t <= now && now - t < KEY_FETCH_WINDOW_MS,
     );
-    if (this.recentKeyFetches.length >= UNCACHED_KEY_FETCHES_PER_MINUTE) {
+    if (cache.recentKeyFetches.length >= UNCACHED_KEY_FETCHES_PER_MINUTE) {
       throw new EbayOAuthError("unavailable");
     }
-    this.recentKeyFetches.push(now);
+    cache.recentKeyFetches.push(now);
   }
 
-  private rememberUnknownKid(slot: string): void {
-    if (this.unknownKids.size >= MAX_NEGATIVE_KIDS && !this.unknownKids.has(slot)) {
-      const oldest = this.unknownKids.keys().next().value;
-      if (oldest !== undefined) this.unknownKids.delete(oldest);
+  private rememberUnknownKid(cache: VerifierCache, slot: string): void {
+    if (cache.unknownKids.size >= MAX_NEGATIVE_KIDS && !cache.unknownKids.has(slot)) {
+      const oldest = cache.unknownKids.keys().next().value;
+      if (oldest !== undefined) cache.unknownKids.delete(oldest);
     }
-    this.unknownKids.set(slot, this.now() + NEGATIVE_KID_TTL_MS);
+    cache.unknownKids.set(slot, this.now() + NEGATIVE_KID_TTL_MS);
   }
 
   /**
@@ -281,12 +317,9 @@ export class EbayNotificationVerifier {
    * throws (`EbayOAuthError`, kind unavailable or malformed).
    */
   async verify(config: EbayOAuthConfig, signatureHeader: string, body: string): Promise<boolean> {
-    // NEO-555 N3: the Marketplace Account Deletion push comes from real eBay
-    // and is checked against real eBay's key. A fake-key config (which the
-    // verify route never builds) is refused outright: nothing here resolves,
-    // reads or fetches anything from the fake, and the hosts below stay
-    // EBAY_HOSTS whatever the config carries.
-    if (config.fake) throw new EbayOAuthError("client");
+    // Which eBay vouches for the key is the config's (NEO-555 N3, NEO-1118):
+    // a config without `fake` goes to EBAY_HOSTS and nowhere else; the route
+    // builds a fake one only for `fake: true` on a process allowed the fake.
     if (body.length > MAX_NOTIFICATION_BODY_LENGTH) return false;
     const parsed = parseSignatureHeader(signatureHeader);
     if (!parsed) return false;

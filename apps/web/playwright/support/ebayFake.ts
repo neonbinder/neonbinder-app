@@ -14,9 +14,9 @@
  *
  * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
  * worker's second page on `/testing/ebay-fake?...` (the NEO-555 hop, which calls
- * `api.testing.setMyEbaySeller` / `addMyEbayOrder` / `pollMySalesNow` as that
- * worker), read its status line and close it. The spec's own page is never
- * moved. Faults go through the BuySportsCards hop, because the fake keeps ONE
+ * `api.testing.setMyEbaySeller` / `addMyEbayOrder` / `pollMySalesNow` /
+ * `sendMyEbayOrderNotice` as that worker), read its status line and close it. The
+ * spec's own page is never moved. Faults go through the BuySportsCards hop, because the fake keeps ONE
  * rule list per worker for both sites (./bscFake.ts header): `setFaults` here
  * replaces the eBay rules and keeps any BuySportsCards ones.
  *
@@ -211,8 +211,8 @@ export interface EbayOrder {
 }
 
 const STATUS = /^\[testing-ebay-fake\] /;
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil|notice)=|Testing mode)/;
 /**
  * NEO-773: the hop's line for `?item=`, "none" where eBay's item has nothing
  * ("Item read: package LETTER, weight 3 oz, card thickness 35pt.").
@@ -282,6 +282,19 @@ export class EbayFake {
    */
   async pollNow(): Promise<void> {
     await this.hop("poll=1", "Polled");
+  }
+
+  /**
+   * NEO-1118: eBay's order notice for one of the seller's fake orders, delivered to
+   * this deployment's own webhook (`api.testing.sendMyEbayOrderNotice`). It runs no
+   * sales poll itself: NB does, about 5 s after a notice it accepts.
+   *
+   * Contract: ENTRY eBay is connected with listing ON and `orderId` (as given to
+   * `addOrder`) is on the main seller. EXIT the webhook answered 200, which proves
+   * nothing on its own (NB answers 200 to a notice it drops): assert the sale.
+   */
+  async sendOrderNotice(orderId: string): Promise<void> {
+    await this.hop(`notice=${encodeURIComponent(orderId)}`, "Notice sent: the webhook answered 200");
   }
 
   /**

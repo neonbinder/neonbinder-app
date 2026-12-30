@@ -56,6 +56,7 @@
 - [playerIds key pin reads any line](reference_playerids_key_pin_reads_any_line.md) — playerLinksPin flags any `^playerIds:` line in selectorOptions.ts, types and runQuery args too; keep such keys inline
 - [Client wizard gate reads unknown lists](reference_client_wizard_gate_reads_unknown_lists.md) — a batchId with empty unknowns commits silently; a decided-only batch needs its own result field
 - [Preprocess pytest runs without torch](reference_preprocess_pytest_runs_without_torch.md) — tests/unit runs on a Mac (uv 3.12 venv minus torch/transformers/accelerate); rembg+ORT install too, lite model for real-mask checks
+- [Fake timers behind httpActions](reference_fake_timers_hold_scheduled_work_behind_http_actions.md) — full useFakeTimers + t.fetch + rate-limiter works; scheduled work only recorded
 - [Unstub globals before real timers](reference_unstub_globals_before_real_timers.md) — stubGlobal(setTimeout) after useFakeTimers: undo it first or the fake stays and the network guard's afterAll times out
 - [New pool enqueue breaks convex-test](reference_new_pool_enqueue_breaks_convex_test.md) — spy enqueueAction; run the lane by hand via the real onComplete; a scheduled enqueue fails silently
 - [eBay inventory offset is a page number](reference_ebay_inventory_offset_is_a_page_number.md) — unlike getOrders; follow the next link, fail on an unreadable one
@@ -149,3 +150,4 @@
 - [A pre-action re-check masks planner mutations](reference_pre_action_recheck_masks_planning_mutations.md) — break both; hook the gap via runQuery on drainHeld
 - [New copy field for the listing folds](reference_new_copy_field_for_the_listing_folds.md) — several hand-built copy shapes; a missed optional field fails silently
 - [eBay drain plans match targets by identity](reference_ebay_drain_plans_match_targets_by_identity.md) — copying plan.target breaks `p.target === t`; grep before rewriting
+- [AbortSignal.timeout ignores fake timers](reference_abort_signal_timeout_ignores_fake_timers.md) — spy it with a setTimeout-backed controller

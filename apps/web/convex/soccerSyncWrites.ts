@@ -49,17 +49,18 @@ import { emptyCounts, lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCo
 import { classifyStint } from "./lib/mlbSync/stints";
 import { truncateSyncError } from "./lib/mlbSyncSuggestion";
 import { playersBySourceId } from "./lib/playerSourceIds";
+import { soccerNameMatchMayLink } from "./lib/soccerSync/nameMatch";
 import { SOCCER_PASS_FACTS, SOCCER_SYNC_SOURCE } from "./lib/soccerSync/passes";
 import { SOCCER_SYNC_SPORT, soccerSportId } from "./lib/soccerSync/sportRow";
 import {
   mergeLeagueSeasons,
   SOCCER_LEASE_PASS,
   SOCCER_NIGHT_PASSES,
+  soccerHeldPersonValidator,
   soccerLeagueSeasonValidator,
   soccerSyncPassValidator,
   type SoccerSyncPass,
 } from "./lib/soccerSync/state";
-import { womensNameMatchMayLink } from "./lib/soccerSync/womensMatch";
 import { applyRosterRows, type RosterSource } from "./lib/sourceRosterWrites";
 import { playerBelongsToSport } from "./players";
 
@@ -101,7 +102,7 @@ async function planOrApply(
 
 /**
  * One pass's description for the shared roster path (`applyRosterRows`), built
- * per call: the women's match rule needs the row's own team.
+ * per call: the name-match rule needs the row's own team.
  *
  * `miscased` names are never renamed from: a person NB holds by his id raises
  * no name question for one (`peopleNeedingWork` keeps everyone else with such a
@@ -123,9 +124,10 @@ export function soccerRosterSource(
     // ESPN has one id for a person: no second source to bridge by.
     bridgeSlots: [],
     candidateDrop: facts.candidateDrop,
-    ...(pass === "womensClubs"
-      ? { nameMatchMayLink: womensNameMatchMayLink(teamId, opts.womensClubs ?? new Set()) }
-      : {}),
+    nameMatchMayLink: soccerNameMatchMayLink(
+      teamId,
+      pass === "womensClubs" ? (opts.womensClubs ?? new Set()) : undefined,
+    ),
     planLinks: (results, nightShared) => planBasketballPlayerLinks(facts.rosterSlot, results, nightShared),
     planPerson: (live, row, season) => {
       const plan = planPerson(live, row, season);
@@ -265,8 +267,9 @@ async function passRowOf(ctx: QueryCtx | MutationCtx, pass: SoccerSyncPass): Pro
  * description (football's steps 1-4; nothing closes anything).
  *  1. what each person does to a career NB holds, found by his ESPN athlete id;
  *  2. who he is: the loader's preview, the link rule, questions, the write. A
- *     woman found by name alone is linked only when she already played at a
- *     women's club or at this one (`lib/soccerSync/womensMatch.ts`);
+ *     person only the name finds, whose clubs differ, is asked about, and a
+ *     woman must also have played at a women's club or at this one
+ *     (`lib/soccerSync/nameMatch.ts`);
  *  3. a season that continues a stint extends it;
  *  4. a birth date that disagrees and a name NB does not know are questions for
  *     a person NB already held by id.
@@ -414,6 +417,25 @@ export const finishRun = internalMutation({
   },
 });
 
+/**
+ * Keep who each pass holds for being on two clubs, for the next night. A real
+ * run writes it once, when its plan has read every league.
+ */
+export const recordHeldPeople = internalMutation({
+  args: {
+    mensClubs: v.array(soccerHeldPersonValidator),
+    womensClubs: v.array(soccerHeldPersonValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    for (const pass of SOCCER_NIGHT_PASSES) {
+      const row = await soccerPassRow(ctx, pass);
+      await ctx.db.patch(row._id, { heldPeople: args[pass].length > 0 ? args[pass] : undefined });
+    }
+    return null;
+  },
+});
+
 /** Ops: the pass rows, for reading `lastRun`. Internal only. */
 export const readState = internalQuery({
   args: {},
@@ -423,6 +445,7 @@ export const readState = internalQuery({
       lastSuccessStartedAt: v.optional(v.number()),
       lastRun: v.optional(syncLastRunValidator),
       leagueSeasons: v.optional(v.array(soccerLeagueSeasonValidator)),
+      heldPeople: v.optional(v.array(soccerHeldPersonValidator)),
       leaseHeldUntil: v.optional(v.number()),
     }),
   ),
@@ -435,6 +458,7 @@ export const readState = internalQuery({
         ...(row?.lastSuccessStartedAt !== undefined ? { lastSuccessStartedAt: row.lastSuccessStartedAt } : {}),
         ...(row?.lastRun ? { lastRun: row.lastRun } : {}),
         ...(row?.leagueSeasons ? { leagueSeasons: row.leagueSeasons } : {}),
+        ...(row?.heldPeople ? { heldPeople: row.heldPeople } : {}),
         ...(row?.lease ? { leaseHeldUntil: row.lease.expiresAt } : {}),
       });
     }

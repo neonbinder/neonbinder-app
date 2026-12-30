@@ -40,6 +40,19 @@ import {
   type CaptureSink,
   type Picture,
 } from "./ebay-capture";
+import {
+  alertEmailProblem,
+  endpointProblem,
+  noticeCheckPlan,
+  noticeSetupPlan,
+  PROBE_CONFIRM_WORD,
+  PROBE_FLAG,
+  runNoticeCheck,
+  runNoticeSetup,
+  SETUP_PROD_PHRASE,
+  VERIFICATION_TOKEN_VAR,
+  verificationTokenProblem,
+} from "./ebay-notice";
 import { imageMetadataProblem } from "./capture-write";
 import { MyslabsApi, MyslabsStop } from "./myslabs-api";
 import {
@@ -367,7 +380,7 @@ export function readProdCredFlags(flags: Map<string, string | true>): { clientId
  * the real thing: the controlling terminal, the credential readers, the fake.
  */
 export interface EbayCliDeps {
-  /** The production capture's typed-SKU confirmation. */
+  /** The typed confirmation before a production write (capture, notice probe). */
   typeToConfirm?: (question: string, expected: string) => Promise<boolean>;
   /** Reads the credentials and builds the client: the only step that reads a credential. */
   ebayApi?: (env: EbayEnv, flags: Map<string, string | true>) => Promise<EbayApi>;
@@ -523,6 +536,89 @@ export async function ebayUndo(flags: Map<string, string | true>, deps: Pick<Eba
   }
 }
 
+// ── eBay order notices (NEO-1118, CONTRACT.md "Recorder: eBay order notices") ──
+
+/** The verification token is never a flag (the other eBay secrets: `EBAY_FORBIDDEN`). */
+const NOTICE_FORBIDDEN = new Set(["--verification-token"]);
+
+export interface EbayNoticeDeps extends Pick<EbayCliDeps, "ebayApi" | "sink" | "typeToConfirm" | "exit"> {
+  /** Where `setup` reads the verification token (default: this process's environment). */
+  env?: Record<string, string | undefined>;
+}
+
+async function ebayNoticeCheck(flags: Map<string, string | true>, deps: EbayNoticeDeps): Promise<number> {
+  const env: EbayEnv = flags.get("--prod") === true ? "production" : "sandbox";
+  const probe = flags.get(PROBE_FLAG) === true;
+  if (flags.has(PROBE_FLAG) && !probe) throw new Error(`${PROBE_FLAG} takes no value`);
+  say(`would send these to eBay ${env}:`);
+  noticeCheckPlan(probe).forEach((l, i) => say(`  ${i + 1}. ${l}`));
+  if (flags.get("--yes") !== true) {
+    say("dry run: nothing sent; add --yes to send it");
+    return 0;
+  }
+  // Before any credential is read: missing fake keys throw here.
+  const sink = flags.has("--fake") ? (deps.sink ?? fakeClient)(flags) : null;
+  if (!sink) say("no --fake: the shapes are not stored");
+  // A production write is confirmed on the terminal, as `ebay-capture --prod` is.
+  if (probe && env === "production") {
+    const typed = await (deps.typeToConfirm ?? typeOnTerminal)(`This sends a write to your eBay account. Type ${PROBE_CONFIRM_WORD} to go on: `, PROBE_CONFIRM_WORD);
+    if (!typed) {
+      say("not confirmed; nothing sent");
+      return 0;
+    }
+  }
+  const api = await (deps.ebayApi ?? ebayApi)(env, flags);
+  try {
+    const out = await runNoticeCheck({ api, sink, probe, report: say, ...(deps.exit ? { exit: deps.exit } : {}) });
+    return out.ok ? 0 : 2;
+  } finally {
+    api.forget();
+  }
+}
+
+async function ebayNoticeSetup(flags: Map<string, string | true>, deps: EbayNoticeDeps): Promise<number> {
+  const env: EbayEnv = flags.get("--prod") === true ? "production" : "sandbox";
+  const endpoint = str(flags, "--endpoint");
+  const alertEmail = str(flags, "--alert-email");
+  if (!endpoint || !alertEmail) throw new Error("ebay-notice setup needs --endpoint <https url> and --alert-email <email>");
+  // Problems never quote the value.
+  const bad = endpointProblem(endpoint);
+  if (bad) throw new Error(`--endpoint ${bad}`);
+  const badEmail = alertEmailProblem(alertEmail);
+  if (badEmail) throw new Error(`--alert-email ${badEmail}`);
+  const token = (deps.env ?? process.env)[VERIFICATION_TOKEN_VAR] ?? "";
+  say(`would send these to eBay ${env}:`);
+  noticeSetupPlan(endpoint).forEach((l, i) => say(`  ${i + 1}. ${l}`));
+  say(`${VERIFICATION_TOKEN_VAR} is ${token ? "set" : "NOT set"} in this process's environment (never printed)`);
+  if (flags.get("--confirm") !== true) {
+    say("refused: nothing sent without --confirm");
+    return 1;
+  }
+  const badToken = verificationTokenProblem(token);
+  if (badToken) throw new Error(`${VERIFICATION_TOKEN_VAR} ${badToken}`);
+  // Before any credential is read. A phrase rather than a terminal prompt, so
+  // that an approved run can be made where there is no terminal.
+  if (env === "production" && flags.get("--confirm-prod") !== SETUP_PROD_PHRASE) {
+    say(`refused: nothing sent. A production run needs Jason's go; with it, add --confirm-prod "${SETUP_PROD_PHRASE}"`);
+    return 1;
+  }
+  const api = await (deps.ebayApi ?? ebayApi)(env, flags);
+  try {
+    const out = await runNoticeSetup({ api, endpoint, alertEmail, verificationToken: token, report: say });
+    return out.ok ? 0 : 2;
+  } finally {
+    api.forget();
+  }
+}
+
+export async function ebayNotice(action: string | undefined, flags: Map<string, string | true>, deps: EbayNoticeDeps = {}): Promise<number> {
+  refuseEbaySecrets(flags);
+  for (const f of flags.keys()) if (NOTICE_FORBIDDEN.has(f)) throw new Error(`${f} is not accepted: set ${VERIFICATION_TOKEN_VAR} in this one process's environment`);
+  if (action === "check") return ebayNoticeCheck(flags, deps);
+  if (action === "setup") return ebayNoticeSetup(flags, deps);
+  throw new Error("ebay-notice needs check or setup");
+}
+
 // ── MySlabs (CONTRACT.md, "Recorder: MySlabs") ─────────────────────────────
 
 /** A credential is never a flag: they come from this process's environment only. */
@@ -651,6 +747,8 @@ export async function myslabsUndo(flags: Map<string, string | true>, deps: Pick<
 }
 
 async function main(argv: string[]): Promise<number> {
+  // The one command with a sub-command: `parseArgs` takes flags only.
+  if (argv[0] === "ebay-notice") return ebayNotice(argv[1], parseArgs(["ebay-notice", ...argv.slice(2)]).flags);
   const { command, flags } = parseArgs(argv);
   if (command === "record") return record(flags);
   if (command === "capture-write") return captureWrite(flags);
@@ -668,6 +766,8 @@ async function main(argv: string[]): Promise<number> {
       "     | ebay-capture --fake <url> [--creds-file <path>] [--public-key-id <kid>] [--yes]\n" +
       "     | ebay-capture --prod --fake <url> --client-id <id> --cert-secret <name> --session-secret <name> --project <id> [--picture <file>] [--yes]\n" +
       "     | ebay-undo (--sandbox [--creds-file <path>] | --prod --client-id ... --cert-secret ... --session-secret ... --project ...) --sku <NBCAPTURE-...> [--yes]\n" +
+      "     | ebay-notice check [--prod --client-id ... --cert-secret ... --session-secret ... --project ... | --creds-file <path>] [--fake <url>] [--probe-subscribe] [--yes]\n" +
+      "     | ebay-notice setup [the same credential flags] --endpoint <https url> --alert-email <email> [--confirm] [--confirm-prod <phrase>, with --prod]   (EBAY_ORDER_NOTICE_VERIFICATION_TOKEN in the environment)\n" +
       "     | myslabs-capture --image-url <https url> (--fake <url> | --out <dir>) [--yes]      (MYSLABS_CLIENT_ID and MYSLABS_CLIENT_SECRET in the environment)\n" +
       "     | myslabs-undo [--slab-id <n,n>] [--yes]                                              (same environment)",
   );

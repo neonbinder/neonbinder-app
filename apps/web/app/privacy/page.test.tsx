@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 29, 2026").getAttribute("datetime")).toBe("2026-12-29");
+    expect(screen.getByText("December 30, 2026").getAttribute("datetime")).toBe("2026-12-30");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -132,6 +132,14 @@ describe("PrivacyPage", () => {
     screen.getByRole("heading", { level: 2, name: "eBay" });
     const nav = within(screen.getByRole("navigation", { name: "Policy sections" }));
     expect(nav.getByRole("link", { name: "eBay" }).getAttribute("href")).toBe("#ebay");
+  });
+
+  it("says eBay's paid-order notice is only a cue to read orders, and is not kept (NEO-1118)", () => {
+    renderPrivacy();
+    const section = within(screen.getByRole("region", { name: "eBay" }));
+    section.getByText(
+      /hear from eBay when an order on your account is paid\. We use that only as a cue to read\s+your orders, and we don.t keep what eBay sent;/,
+    );
   });
 
   it("covers MySlabs: the pasted key lives in Secret Manager, no buyer data is kept, and Disconnect forgets the key (NEO-749)", () => {

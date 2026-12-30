@@ -12,6 +12,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ebayErrorBody } from "./errors";
 import type { EbayOp } from "./paths";
+import { createSubscription, deleteSubscription, enableSubscription, listSubscriptions } from "./notifications";
 import {
   MAX_FULFILLMENTS,
   MAX_IMAGES,
@@ -53,6 +54,8 @@ export interface SellerCall {
   /** The raw multipart body and its content type (media upload). */
   raw?: { contentType: string | undefined; bytes: Buffer | undefined };
   now: number;
+  /** The user token's scopes (absent: the consent recorded none). */
+  scopes?: readonly string[];
 }
 
 /** The answer, or "needs-model" when the fake has no model for this request (a 501 miss). */
@@ -1010,6 +1013,14 @@ export function answerSeller(s: EbaySellerState, call: SellerCall): SellerResult
       return orders(s, call.query);
     case "shippingFulfillments":
       return ID_RE.test(p.orderId) ? shippingFulfillments(s, p.orderId) : err(404, 32100);
+    case "listSubscriptions":
+      return listSubscriptions(s);
+    case "createSubscription":
+      return createSubscription(s, call.body, call.now, call.scopes);
+    case "enableSubscription":
+      return enableSubscription(s, p.subscriptionId);
+    case "deleteSubscription":
+      return deleteSubscription(s, p.subscriptionId);
     default:
       return "needs-model";
   }

@@ -49,6 +49,14 @@ import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } fr
 import { platformSettings } from "./listingSync";
 import { ebayAuthorizeUrl, ebayConfig, ebayConfigured, type EbayEnvironment } from "./lib/ebayEnv";
 import {
+  answerEbayChallenge,
+  ebayOrderNoticeDestinationId,
+  ebaySiteEndpointUrl,
+  readEbayNoticeBody,
+  MAX_VERIFIABLE_NOTICE_CHARS,
+  ebaySignatureHeader,
+} from "./lib/ebayNotice";
+import {
   EBAY_DEFAULT_CARD_WEIGHT_OZ,
   EBAY_MAX_CARD_WEIGHT_OZ,
   EBAY_MARKETPLACE_ID,
@@ -512,6 +520,21 @@ export const kickEbayDrain = internalMutation({
   },
 });
 
+/**
+ * NEO-1118: asks eBay for this seller's order notices, in the background.
+ * Connect never waits on it and never fails because of it; the daily cron
+ * (`ebayOrderNotices.ensureAllOrderNotices`) covers anything missed. Nothing
+ * is scheduled while order notices are off (no destination id).
+ */
+async function scheduleOrderNotices(ctx: Pick<ActionCtx, "scheduler">, ownerId: string): Promise<void> {
+  if (ebayOrderNoticeDestinationId() === null) return;
+  try {
+    await ctx.scheduler.runAfter(0, internal.ebayOrderNotices.ensureOrderNotices, { ownerId });
+  } catch {
+    console.warn(JSON.stringify({ msg: "ebay_order_subscription", platform: "ebay", operation: "schedule", outcome: "failed" }));
+  }
+}
+
 /** eBay sent the collector back with a consent code: exchange it and connect. */
 export const completeConnect = action({
   args: { code: v.string(), state: v.string() },
@@ -537,6 +560,7 @@ export const completeConnect = action({
     const result = await ctx.runAction(internal.credentials.connectEbay, { userId: ownerId, code, listing: "save" });
     if (!result.ok) return { ok: false, error: CONNECT_ERRORS[result.error] };
     await ctx.runMutation(internal.ebayConnect.kickEbayDrain, { ownerId });
+    await scheduleOrderNotices(ctx, ownerId);
     return { ok: true, ebayUsername: result.username };
   },
 });
@@ -1318,21 +1342,9 @@ export const setCardWeight = mutation({
 function deletionEndpointUrl(): string | null {
   const explicit = process.env.EBAY_DELETION_ENDPOINT_URL?.trim();
   if (explicit) return explicit;
-  const site = process.env.CONVEX_SITE_URL?.trim();
-  return site ? `${site.replace(/\/+$/, "")}/webhooks/ebay/account-deletion` : null;
+  return ebaySiteEndpointUrl("/webhooks/ebay/account-deletion");
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-const JSON_HEADERS = { "content-type": "application/json", "cache-control": "no-store" };
-/** What NB reads of a notice at all. */
-const MAX_NOTICE_BYTES = 64 * 1024;
-/** Below what the verifier takes (`services/browser`, its JSON body limit); a real notice is well under 1 KB. */
-const MAX_VERIFIABLE_NOTICE_CHARS = 4096;
-const MAX_SIGNATURE_HEADER_CHARS = 4096;
 const EBAY_USER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 /** Owners one eBay account can match (seller conflicts are off on sandbox testing deployments). */
 const MAX_DELETION_OWNERS = 50;
@@ -1343,15 +1355,7 @@ const DELETION_RETRY_MAX_MS = 60 * 60_000;
 
 /** GET: eBay's endpoint-validation challenge. */
 export const ebayDeletionChallenge = httpAction(async (_ctx, req) => {
-  const token = process.env.EBAY_DELETION_VERIFICATION_TOKEN?.trim();
-  const endpoint = deletionEndpointUrl();
-  if (!token || !endpoint) return new Response(JSON.stringify({ error: "not_configured" }), { status: 503, headers: JSON_HEADERS });
-  const challengeCode = new URL(req.url).searchParams.get("challenge_code") ?? "";
-  if (challengeCode.length === 0 || challengeCode.length > 512) {
-    return new Response(JSON.stringify({ error: "bad_request" }), { status: 400, headers: JSON_HEADERS });
-  }
-  const challengeResponse = await sha256Hex(challengeCode + token + endpoint);
-  return new Response(JSON.stringify({ challengeResponse }), { status: 200, headers: JSON_HEADERS });
+  return await answerEbayChallenge(req, process.env.EBAY_DELETION_VERIFICATION_TOKEN?.trim(), deletionEndpointUrl());
 });
 
 /** The eBay user id an account-deletion notice names, or null when it is not one. */
@@ -1388,13 +1392,8 @@ function logNotice(outcome: string, startedAt: number, extra: Record<string, num
 /** POST: a seller deleted their eBay account. Verified before anything is scheduled (see above). */
 export const ebayDeletionNotice = httpAction(async (ctx, req) => {
   const startedAt = Date.now();
-  const declared = Number(req.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_NOTICE_BYTES) {
-    logNotice("too_large", startedAt);
-    return new Response(null, { status: 413 });
-  }
-  const raw = await req.text().catch(() => "");
-  if (raw.length > MAX_NOTICE_BYTES) {
+  const raw = await readEbayNoticeBody(req);
+  if (raw === null) {
     logNotice("too_large", startedAt);
     return new Response(null, { status: 413 });
   }
@@ -1414,12 +1413,8 @@ export const ebayDeletionNotice = httpAction(async (ctx, req) => {
     logNotice("not_configured", startedAt);
     return new Response(null, { status: 503 });
   }
-  const signatureHeader = req.headers.get("x-ebay-signature") ?? "";
-  if (
-    signatureHeader.length === 0 ||
-    signatureHeader.length > MAX_SIGNATURE_HEADER_CHARS ||
-    raw.length > MAX_VERIFIABLE_NOTICE_CHARS
-  ) {
+  const signatureHeader = ebaySignatureHeader(req);
+  if (signatureHeader === null || raw.length > MAX_VERIFIABLE_NOTICE_CHARS) {
     logNotice("invalid", startedAt);
     return new Response(null, { status: 412 });
   }

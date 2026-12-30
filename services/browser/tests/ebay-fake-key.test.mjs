@@ -17,7 +17,10 @@
  *   2. A bare key is unchanged, with or without a fake URL in the process.
  *   3. The 72 h expiry applies to a fake eBay secret and to nothing else.
  *   4. /health reports ebayFake and ebayTarget and nothing else changed.
- *   5. N3: the notification verifier never resolves or fetches the fake.
+ *   5. N3 (amended by NEO-1118): the notification verifier reaches the fake
+ *      only for `fake: true` on a process allowed the fake, with caches apart
+ *      from the real eBay's. Signed with the fake's OWN key module
+ *      (services/fake-bsc/src/ebay/notificationKey.ts).
  *
  * Nothing here touches the network or Secret Manager. Placeholders only;
  * every credential-shaped value carries a SENTINEL so the leak checks search
@@ -25,8 +28,12 @@
  */
 import { describe, it, before, after, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { createServer } from "node:http";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
 
@@ -764,48 +771,258 @@ describe("GET /health reports ebayFake and ebayTarget", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6. N3: the notification never goes to the fake
+// 6. N3 + NEO-1118: which eBay vouches for a notification
 // ---------------------------------------------------------------------------
 
-describe("the eBay notification verifier never resolves or fetches the fake (N3)", () => {
-  const header = Buffer.from(JSON.stringify({ alg: "ECDSA", kid: "kid-1", signature: "c2lnbmF0dXJl", digest: "SHA1" })).toString("base64");
-
-  it("refuses a fake-key config outright, with no call", async () => {
-    const verifier = new EbayNotificationVerifier({ fetchImpl: stubFetch, now: () => NOW });
-    const target = resolveFakeEbayTarget({ ENVIRONMENT: "dev", ...FAKE_ENV });
-    assert.equal(target.ok, true);
-    const { config } = resolveEbayConfigForKey(FAKE_KEY, { ENVIRONMENT: "dev", ...FAKE_ENV });
-    assert.ok(config.fake, "this is a fake-key config");
-
-    await assert.rejects(verifier.verify(config, header, "{}"), (err) => err instanceof EbayOAuthError && err.kind === "client");
-    assert.deepEqual(calls, []);
+describe("POST /webhooks/ebay/verify and the fake eBay (N3, NEO-1118)", () => {
+  const REAL_APP_TOKEN = "v^1.1#i^1#REAL-APPTOKEN-SENTINEL-0001";
+  const FAKE_APP_TOKEN = "v^1.1#i^1#FAKE-APPTOKEN-SENTINEL-0001";
+  const basic = (id, secret) => `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`;
+  const NOTICE = JSON.stringify({
+    metadata: { topic: "ORDER_CONFIRMATION", schemaVersion: "1.0", deprecated: false },
+    notification: { notificationId: "n-1", data: { order: { orderId: "11-11111-11111" } } },
   });
 
-  it("POST /webhooks/ebay/verify in a fake-wired process talks to the sandbox only, whatever the body carries", async () => {
-    // The app-token call is answered; the public-key GET 404s, so the verdict
-    // is {valid:false}. Either way, the only hosts are eBay's.
-    const res = await post("/webhooks/ebay/verify", {
-      signatureHeader: header,
-      body: "{}",
-      key: FAKE_KEY,
-      fake: true,
-    });
+  let scratch;
+  let fakeKey; // the fake eBay's own signer
+  let realKey; // stands in for real eBay: the same kid, a different keypair
+  let ebay; // calls + which key each side serves
+  let srv;
+  let url;
 
-    assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { valid: false });
+  before(async () => {
+    // Types stripped into a temp .mjs: no install or module type of the fake's.
+    scratch = mkdtempSync(join(tmpdir(), "nb-fake-ebay-key-"));
+    const source = fileURLToPath(new URL("../../fake-bsc/src/ebay/notificationKey.ts", import.meta.url));
+    const out = join(scratch, "notificationKey.mjs");
+    writeFileSync(out, stripTypeScriptTypes(readFileSync(source, "utf8")));
+    const { notificationKey } = await import(pathToFileURL(out).href);
+    fakeKey = notificationKey("fake-admin-key-placeholder");
+    realKey = notificationKey("another-admin-key-placeholder");
+    assert.equal(fakeKey.kid, realKey.kid, "same kid, so only the caches keep them apart");
+  });
+
+  after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  async function verifyFetch(target, init = {}) {
+    const headers = new Headers(init.headers);
+    const call = {
+      url: String(target),
+      authorization: headers.get("authorization"),
+      callerKey: headers.get("x-nb-fake-bsc-key"),
+    };
+    ebay.calls.push(call);
+    const fake = call.url.startsWith(`${FAKE_ORIGIN}/`);
+    if (call.url.endsWith("/identity/v1/oauth2/token")) {
+      return json(200, { access_token: fake ? FAKE_APP_TOKEN : REAL_APP_TOKEN, expires_in: 7200 });
+    }
+    const kid = call.url.split("/commerce/notification/v1/public_key/")[1];
+    const key = fake ? ebay.fakeSide : ebay.realSide;
+    // The fake answers as services/fake-bsc/src/ebay/router.ts does, with an
+    // ordinary multi-line PEM; eBay sends the PEM on one line.
+    const pem = key && (fake ? key.publicPem : key.publicPem.replace(/\n/g, ""));
+    return key && kid === key.kid
+      ? json(200, { algorithm: "ECDSA", digest: "SHA1", key: pem })
+      : json(404, {});
+  }
+
+  // A router per test, so every test starts with empty caches.
+  beforeEach(async () => {
+    ebay = { calls: [], fakeSide: fakeKey, realSide: realKey };
+    const app = express();
+    app.use(express.json({ limit: "10kb" }));
+    app.use(createEbayOAuthRouter({ fetchImpl: verifyFetch, env: () => env, now: () => NOW }));
+    srv = createServer(app);
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    url = `http://127.0.0.1:${srv.address().port}/webhooks/ebay/verify`;
+  });
+
+  afterEach(async () => {
+    const text = logs.join("\n");
+    for (const s of [REAL_APP_TOKEN, FAKE_APP_TOKEN, "11-11111-11111", fakeKey.kid]) {
+      assert.ok(!text.includes(s), "no token, notice content or kid in a log line");
+    }
+    await new Promise((resolve) => srv.close(resolve));
+  });
+
+  async function verify(signatureHeader, extra = {}, body = NOTICE) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signatureHeader, body, ...extra }),
+    });
+    const text = await res.text();
+    return { status: res.status, text, body: JSON.parse(text) };
+  }
+
+  const fakeSigned = (body = NOTICE) => fakeKey.signatureHeader(body);
+  const realSigned = (body = NOTICE) => realKey.signatureHeader(body);
+  const fakeCalls = () => ebay.calls.filter((c) => c.url.startsWith(`${FAKE_ORIGIN}/`));
+  const realCalls = () => ebay.calls.filter((c) => !c.url.startsWith(`${FAKE_ORIGIN}/`));
+
+  function assertOnlyReal(calls, host = "https://api.sandbox.ebay.com/") {
     assert.ok(calls.length >= 1, "it did reach eBay");
     for (const c of calls) {
-      assert.match(c.url, /^https:\/\/api\.sandbox\.ebay\.com\//);
-      assert.equal(c.callerKey, null);
-      assert.ok(!c.url.includes("127.0.0.1"), "never the fake");
+      assert.ok(c.url.startsWith(host), c.url);
+      assert.equal(c.callerKey, null, "no fake caller header on a real call");
+      assert.ok(c.authorization !== `Bearer ${FAKE_APP_TOKEN}`, "no fake token on a real call");
+      assert.notEqual(c.authorization, basic(FAKE_EBAY_CLIENT_ID, FAKE_EBAY_CLIENT_SECRET));
     }
-    assert.equal(lines("ebay_oauth_call")[0].target, undefined);
+  }
+
+  it("the service states contract 4 or later, the first that knows `fake`", () => {
+    assert.ok(CONTRACT_VERSION >= 4);
   });
 
-  it("with no eBay app configured it is 503 and calls nothing, even with a fake URL set", async () => {
+  for (const [name, extra] of [
+    ["no flag", {}],
+    ["fake: false", { fake: false }],
+    ["no flag but a fake credential key in the body", { key: FAKE_KEY }],
+  ]) {
+    it(`${name}: real eBay only, never the fake, in a fake-wired dev process`, async () => {
+      const res = await verify(fakeSigned(), extra);
+      assert.deepEqual(res.body, { valid: false }, "a fake signature is not eBay's");
+      assertOnlyReal(ebay.calls);
+      const [line] = lines("ebay_oauth_call");
+      assert.equal(line.environment, "sandbox");
+      assert.equal(line.target, undefined);
+    });
+  }
+
+  it("with no flag and no eBay app configured it is 503 and calls nothing, even with a fake URL set", async () => {
     env = { ENVIRONMENT: "dev", ...FAKE_ENV };
-    const res = await post("/webhooks/ebay/verify", { signatureHeader: header, body: "{}" });
+    const res = await verify(fakeSigned());
     assert.equal(res.status, 503);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(ebay.calls, []);
   });
+
+  it("fake: true in dev: a fake-signed notice is valid, and only the fake is called", async () => {
+    const res = await verify(fakeSigned(), { fake: true });
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { valid: true });
+    assert.deepEqual(
+      ebay.calls.map((c) => c.url),
+      [
+        `${FAKE_ORIGIN}/ebay/api/identity/v1/oauth2/token`,
+        `${FAKE_ORIGIN}/ebay/api/commerce/notification/v1/public_key/${fakeKey.kid}`,
+      ],
+    );
+    const [token, key] = ebay.calls;
+    assert.equal(token.authorization, basic(FAKE_EBAY_CLIENT_ID, FAKE_EBAY_CLIENT_SECRET));
+    assert.equal(key.authorization, `Bearer ${FAKE_APP_TOKEN}`);
+    for (const c of ebay.calls) assert.equal(c.callerKey, CALLER_KEY, "the fake's caller key on every call");
+
+    const [line] = lines("ebay_oauth_call");
+    assert.equal(line.environment, "fake", "never says production outward");
+    assert.equal(line.target, "fake");
+    assert.equal(line.valid, true);
+  });
+
+  it("fake: true needs no eBay app in the process", async () => {
+    env = { ENVIRONMENT: "dev", ...FAKE_ENV };
+    assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+    assert.equal(realCalls().length, 0);
+  });
+
+  it("fake: true: a tampered body and a signature from another key are both invalid", async () => {
+    const tampered = NOTICE.replace("11-11111-11111", "22-22222-22222");
+    const res = await verify(fakeSigned(NOTICE), { fake: true }, tampered);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { valid: false });
+    assert.deepEqual((await verify(realSigned(), { fake: true })).body, { valid: false });
+    assert.equal(realCalls().length, 0, "a failed fake check never falls back to real eBay");
+  });
+
+  it("cache separation, fake first: the fake's cached key and token never serve a real notice", async () => {
+    // The real app is PRODUCTION: a fake config carries that same label.
+    env = { ENVIRONMENT: "dev", ...PRODUCTION_ENV, ...FAKE_ENV };
+    assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+    ebay.calls.length = 0;
+
+    assert.deepEqual((await verify(fakeSigned())).body, { valid: false });
+    assertOnlyReal(ebay.calls, "https://api.ebay.com/");
+    assert.equal(ebay.calls.length, 2, "its own token and its own key were fetched");
+    assert.deepEqual((await verify(realSigned())).body, { valid: true });
+  });
+
+  it("cache separation, real first: the real cached key and token never serve a fake notice", async () => {
+    env = { ENVIRONMENT: "dev", ...PRODUCTION_ENV, ...FAKE_ENV };
+    assert.deepEqual((await verify(realSigned())).body, { valid: true });
+    ebay.calls.length = 0;
+
+    assert.deepEqual((await verify(realSigned(), { fake: true })).body, { valid: false });
+    assert.equal(realCalls().length, 0);
+    assert.equal(fakeCalls().length, 2, "its own token and its own key were fetched");
+    assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+    ebay.calls.length = 0;
+    // Both cached now: each still answers with its own key, with no call.
+    assert.deepEqual((await verify(realSigned())).body, { valid: true });
+    assert.deepEqual((await verify(fakeSigned())).body, { valid: false });
+    assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+    assert.deepEqual(ebay.calls, []);
+  });
+
+  it("cache separation: an unknown kid remembered on one side is still asked on the other", async () => {
+    env = { ENVIRONMENT: "dev", ...PRODUCTION_ENV, ...FAKE_ENV };
+    ebay.realSide = null;
+    assert.deepEqual((await verify(fakeSigned())).body, { valid: false });
+    assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+
+    ebay.realSide = realKey;
+    ebay.fakeSide = null;
+    const other = Buffer.from(JSON.stringify({ kid: "kid-only-real", signature: "c2lnbmF0dXJl" })).toString("base64");
+    assert.deepEqual((await verify(other, { fake: true })).body, { valid: false });
+    ebay.calls.length = 0;
+    assert.deepEqual((await verify(other)).body, { valid: false });
+    assert.equal(realCalls().filter((c) => c.url.endsWith("/public_key/kid-only-real")).length, 1);
+  });
+
+  it("fake kids cannot spend the real key-fetch budget", async () => {
+    const header = (kid) => Buffer.from(JSON.stringify({ kid, signature: "c2lnbmF0dXJl" })).toString("base64");
+    for (let i = 0; i < 5; i++) await verify(header(`flood-${i}`), { fake: true });
+    assert.equal((await verify(header("flood-over"), { fake: true })).status, 502);
+    env = { ENVIRONMENT: "dev", ...PRODUCTION_ENV, ...FAKE_ENV };
+    assert.deepEqual((await verify(realSigned())).body, { valid: true });
+  });
+
+  for (const [name, patch, status, errorClass, reason] of [
+    ["prod", { ENVIRONMENT: "prod" }, 400, "bad_request", "fake_key_in_prod"],
+    ["a padded prod", { ENVIRONMENT: " prod " }, 400, "bad_request", "fake_key_in_prod"],
+    ["no fake URL", { NEONBINDER_FAKE_BSC_URL: "" }, 503, "ebay_not_configured", "fake_key_no_fake_url"],
+    ["a bad fake URL", { NEONBINDER_FAKE_BSC_URL: "https://evil.example.com" }, 503, "ebay_not_configured", "fake_key_bad_fake_url"],
+    ["no caller key", { NEONBINDER_FAKE_BSC_KEY: "" }, 503, "ebay_not_configured", "fake_key_no_caller_key"],
+  ]) {
+    it(`fake: true with ${name}: refused (${status} ${errorClass}) with no call, even with the key cached`, async () => {
+      assert.deepEqual((await verify(fakeSigned(), { fake: true })).body, { valid: true });
+      ebay.calls.length = 0;
+      logs.length = 0;
+      env = { ENVIRONMENT: "dev", ...PRODUCTION_ENV, ...FAKE_ENV, ...patch };
+
+      const res = await verify(fakeSigned(), { fake: true });
+
+      assert.equal(res.status, status);
+      assert.deepEqual(res.body, { error_class: errorClass });
+      assert.deepEqual(ebay.calls, [], "neither the fake nor real eBay");
+      const [warning] = lines("ebay_fake_key_refused");
+      assert.equal(warning.operation, "verify");
+      assert.equal(warning.reason, reason);
+      assert.equal(lines("ebay_oauth_call")[0].error_class, reason);
+    });
+  }
+
+  it("prod with no flag is unchanged: real eBay production, even with a stray fake URL", async () => {
+    env = { ENVIRONMENT: "prod", ...PRODUCTION_ENV, ...FAKE_ENV };
+    assert.deepEqual((await verify(realSigned())).body, { valid: true });
+    assertOnlyReal(ebay.calls, "https://api.ebay.com/");
+  });
+
+  for (const [name, fake] of [["\"true\"", "true"], ["1", 1], ["null", null], ["an array", [true]], ["an object", {}]]) {
+    it(`fake: ${name} is a caller bug: 400 bad_request, nothing called`, async () => {
+      const res = await verify(fakeSigned(), { fake });
+      assert.equal(res.status, 400);
+      assert.deepEqual(res.body, { error_class: "bad_request" });
+      assert.deepEqual(ebay.calls, []);
+    });
+  }
 });

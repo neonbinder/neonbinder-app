@@ -10,6 +10,11 @@ export type EbayOp =
   | "token"
   | "identityUser"
   | "publicKey"
+  | "getTopic"
+  | "listSubscriptions"
+  | "createSubscription"
+  | "enableSubscription"
+  | "deleteSubscription"
   | "optedInPrograms"
   | "optIn"
   | "listPaymentPolicies"
@@ -51,6 +56,11 @@ export const EBAY_ROUTES: readonly Route[] = [
   { op: "token", method: "POST", template: `${API}/identity/v1/oauth2/token` },
   { op: "identityUser", method: "GET", template: "ebay/apiz/commerce/identity/v1/user" },
   { op: "publicKey", method: "GET", template: `${API}/commerce/notification/v1/public_key/:publicKeyId` },
+  { op: "getTopic", method: "GET", template: `${API}/commerce/notification/v1/topic/:topicId` },
+  { op: "listSubscriptions", method: "GET", template: `${API}/commerce/notification/v1/subscription` },
+  { op: "createSubscription", method: "POST", template: `${API}/commerce/notification/v1/subscription` },
+  { op: "enableSubscription", method: "POST", template: `${API}/commerce/notification/v1/subscription/:subscriptionId/enable` },
+  { op: "deleteSubscription", method: "DELETE", template: `${API}/commerce/notification/v1/subscription/:subscriptionId` },
   { op: "optedInPrograms", method: "GET", template: `${API}/sell/account/v1/program/get_opted_in_programs` },
   { op: "optIn", method: "POST", template: `${API}/sell/account/v1/program/opt_in` },
   { op: "listPaymentPolicies", method: "GET", template: `${API}/sell/account/v1/payment_policy` },

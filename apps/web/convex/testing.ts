@@ -49,6 +49,7 @@ import {
 // before any read of its stored credentials.
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
+import { EBAY_ORDER_NOTICE_ROUTE, ebaySiteEndpointUrl } from "./lib/ebayNotice";
 import { myslabsConfig } from "./lib/myslabsEnv";
 import { buildMyslabsSku, myslabsConditionOf, myslabsListingKey, myslabsSkuOwnerPart } from "./lib/myslabsListing";
 import { deleteSlab, openMyslabsSellerSession } from "./adapters/myslabsSeller";
@@ -1975,6 +1976,68 @@ export const pollMySalesNow = action({
     if (report === null) throw new Error("A sales check is already running; press again in a moment");
     if (report.error !== null) throw new Error(`The sales check failed: ${report.error}`);
     return { ordersRead: report.ordersRead, ordersStored: report.ordersStored, linesApplied: report.linesApplied };
+  },
+});
+
+/** NEO-1118: the fake refuses a notice until the seller's subscription has landed. */
+export const EBAY_ORDER_NOTICE_ATTEMPTS = 6;
+export const EBAY_ORDER_NOTICE_RETRY_MS = 1_000;
+
+/** How `sendMyEbayOrderNotice` waits between attempts; a test replaces `sleep`. */
+export const ebayOrderNoticeClock = {
+  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+/**
+ * NEO-1118 — eBay telling NB about one of the caller's fake orders: asks the
+ * fake for the signed ORDER_CONFIRMATION notice and POSTs that exact body,
+ * with its `X-EBAY-SIGNATURE`, to this deployment's own order notice endpoint,
+ * as eBay would. It never polls or nudges itself, so a spec that waits for the
+ * sale afterwards proves the real path. Answers only the endpoint's status; the
+ * endpoint also answers 200 to a notice it drops.
+ *
+ * The spec needs listing ON for eBay (seed with `listing: true`): a seller
+ * seeded `testOff` is never nudged, though the endpoint still answers 200.
+ *
+ * It first subscribes the caller (`ensureOrderNotices`), because a seeded
+ * connection, unlike Connect in the UI, schedules no subscription.
+ */
+export const sendMyEbayOrderNotice = action({
+  args: { orderId: v.string() },
+  returns: v.object({ status: v.number() }),
+  handler: async (ctx, args): Promise<{ status: number }> => {
+    const { ns, userId } = await callerFakeEbayNamespace(ctx);
+    checkFakeEbayOrder({ orderId: args.orderId, lines: [{ quantity: 1 }] });
+    const endpoint = ebaySiteEndpointUrl(EBAY_ORDER_NOTICE_ROUTE);
+    if (endpoint === null) throw new Error("This deployment has no site URL to send an order notice to");
+
+    const subscribed: string = await ctx.runAction(internal.ebayOrderNotices.ensureOrderNotices, { ownerId: userId });
+
+    let made: unknown;
+    for (let attempt = 1; ; attempt += 1) {
+      made = await ctx.runAction(internal.fakeBsc.ebayOrderNotice, { ns, orderId: args.orderId });
+      if ((made as { status?: unknown }).status !== 409) break;
+      if (attempt >= EBAY_ORDER_NOTICE_ATTEMPTS) {
+        throw new Error(
+          `The fake eBay has no order notice subscription for this seller (subscribe: ${subscribed}); connect eBay, then send the notice again`,
+        );
+      }
+      await ebayOrderNoticeClock.sleep(EBAY_ORDER_NOTICE_RETRY_MS);
+    }
+    requireFakeEbayDone(made, "make the order notice");
+    const { body, signature } = made as { body: string; signature: string };
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-ebay-signature": signature },
+        body,
+      });
+    } catch {
+      throw new Error("The order notice endpoint could not be reached");
+    }
+    return { status: response.status };
   },
 });
 

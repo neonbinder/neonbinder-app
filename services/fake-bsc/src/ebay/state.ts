@@ -114,6 +114,17 @@ export interface EbayOrder {
   refunds: EbayRefund[];
 }
 
+/** One Notification API subscription of the seller's (`notifications.ts`). */
+export interface EbaySubscription {
+  subscriptionId: string;
+  topicId: string;
+  destinationId: string;
+  status: "ENABLED" | "DISABLED";
+  schemaVersion: string;
+  /** ISO 8601 UTC with milliseconds. */
+  creationDate: string;
+}
+
 export interface EbaySellerState {
   seller: EbaySeller;
   userId: string;
@@ -129,6 +140,7 @@ export interface EbaySellerState {
   offerBySku: Map<string, string>;
   images: Map<string, EbayImage>;
   orders: Map<string, EbayOrder>;
+  subscriptions: Map<string, EbaySubscription>;
 }
 
 export const MAX_POLICIES = 50;
@@ -185,6 +197,7 @@ export function newSellerState(ns: string, seller: EbaySeller): EbaySellerState 
     offerBySku: new Map(),
     images: new Map(),
     orders: new Map(),
+    subscriptions: new Map(),
   };
 }
 
