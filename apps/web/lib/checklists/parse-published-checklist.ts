@@ -76,6 +76,12 @@
  * cards' `printRun`. Tried only where no header was found, so every other
  * file reads exactly as before.
  *
+ * NEO-1131: a file whose header names a number, a name, a "Card Type" and one
+ * or more "Variation" columns is read by `card-type-variation-layout.ts`: each
+ * card type a section, each of its variations a parallel section with its
+ * `printRun`. Its header would also pass for a plain number-and-name one, so it
+ * is looked for first.
+ *
  * NEO-496, whole-set checklists, spreadsheets and PDFs:
  *  - The header row is looked for in the first `HEADER_SEARCH_LINES`
  *    non-blank lines; lines above it are skipped as `ABOVE_THE_HEADER`
@@ -110,6 +116,13 @@ import {
   type FoilColourRead,
   type FoilColourRecord,
 } from "./foil-colour-layout";
+import {
+  alignCardTypePdf,
+  cardTypeVariationHeader,
+  readCardTypeVariationLayout,
+  type CardTypeDeps,
+  type CardTypeHeader,
+} from "./card-type-variation-layout";
 import { cleanseExternalName } from "../entities/cleanse-name";
 import { entityNameCompareKey } from "../entities/normalize-name";
 import {
@@ -224,9 +237,10 @@ export type PublishedChecklistRow = {
   subset?: string;
   /**
    * NEO-616: the print run this card has in the parallel its `subset` names
-   * (Pro Set's foil × colour layout, `foil-colour-layout.ts`). Present only
-   * on a row of such a parallel section, a whole number from 1 up; never on
-   * a plain card.
+   * (Pro Set's foil × colour layout, `foil-colour-layout.ts`, and NEO-1131's
+   * Variation columns, `card-type-variation-layout.ts`). Present only on a
+   * row of such a parallel section, a whole number from 1 up; never on a
+   * plain card.
    */
   printRun?: number;
   /**
@@ -804,11 +818,13 @@ function asNamePart(text: string): string {
 /**
  * The players a cell names, at most one past `MAX_CARD_PLAYERS` (enough for
  * `overLimit` to skip the row), and the unnumbered print run its last token
- * gave (NEO-714), which is off the names.
+ * gave (NEO-714), which is off the names. `slashOnly` (NEO-1131): the file sets
+ * people apart with "/", so "&" and "and" are part of a name.
  */
 function readPlayers(
   cell: string,
   nameTags: NameTagSet,
+  slashOnly = false,
 ): { names: string[]; unnumberedPrintRun?: number; codes: string[] } {
   const split = splitCellPrintRun(cell, cleanNamePart);
   // NEO-871: a trailing run of staff codes comes off before the cell is split.
@@ -821,12 +837,12 @@ function readPlayers(
     takeTrailingStaffCodes(split.name, withoutCardTypeLetters(nameTags)).name,
     taken.name,
   );
-  const lastPart = judged === "" ? 0 : splitNames(taken.name, true).length;
+  const lastPart = judged === "" ? 0 : splitNames(taken.name, !slashOnly).length;
   let seen = 0;
   return {
     names: splitNames(
       taken.name,
-      true,
+      !slashOnly,
       (name) => !isNotAPerson(++seen === lastPart ? asNamePart(`${name}${judged}`) : name),
       MAX_CARD_PLAYERS,
     )
@@ -1658,7 +1674,7 @@ function rowFromColumns(
   setYear: string | null,
   nameTags: NameTagSet,
   numberCells: "column" | "free" = "column",
-  options: { keepBrackets?: boolean } = {},
+  options: { keepBrackets?: boolean; slashOnly?: boolean } = {},
 ): CellsRead {
   let number: string | null = null;
   let noNumber = false;
@@ -1719,7 +1735,7 @@ function rowFromColumns(
           ? cleanColumnNumber(cell)
           : cleanNumber(cell);
     } else if (column === "players") {
-      const read = readPlayers(cell, nameTags);
+      const read = readPlayers(cell, nameTags, options.slashOnly);
       const named = read.names;
       players.push(...named);
       takeCodes(read.codes);
@@ -2082,6 +2098,12 @@ export function parsePublishedChecklist(
   const out = new ParseCollector(mode);
   if (firstIndex === -1) return { rows: [], skipped: [], format: "lines" };
 
+  // NEO-1131: the Card Type + Variation header also reads as a plain one, so
+  // it is looked for first.
+  const cardTypes = readLayoutText(lines, firstIndex, mode, cardTypeHeader, (found, records) =>
+    readCardTypeVariationLayout(found, records, cardTypeDeps(setYear, nameTags, mode)),
+  );
+  if (cardTypes) return cardTypes;
   // The header is looked for in the first `HEADER_SEARCH_LINES` non-blank
   // lines, so a title or a credit above it does not hide it. An over-long
   // line is never a header; it is skipped below like any other.
@@ -2098,7 +2120,10 @@ export function parsePublishedChecklist(
     }
   }
   if (!header) {
-    const foilColour = readFoilColourText(lines, firstIndex, setYear, nameTags, mode);
+    // NEO-616: Pro Set's foil × colour layout, only where no other header was found.
+    const foilColour = readLayoutText(lines, firstIndex, mode, foilColourHeader, (found, records) =>
+      readFoilColourLayout(found, records, foilColourDeps(setYear, nameTags, mode)),
+    );
     if (foilColour) return foilColour;
   }
   if (!header) header = detectPositional(lines, firstIndex);
@@ -2168,25 +2193,52 @@ function foilColourDeps(setYear: string | null, nameTags: NameTagSet, mode: "lea
   };
 }
 
+/** The Card Type + Variation header (NEO-1131), by this parser's own heading spellings. */
+function cardTypeHeader(cells: readonly string[]): CardTypeHeader | null {
+  return cardTypeVariationHeader(cells, columnOf);
+}
+
 /**
- * NEO-616: a pasted or text-file checklist in Pro Set's foil × colour layout,
- * or null when it is not one. Called only where no other header was found.
+ * Whether a line is the Card Type + Variation header (NEO-1131). Such a PDF is
+ * read from its text runs, so `read-checklist-file.ts` hands them over.
  */
-function readFoilColourText(
+export function isCardTypeHeader(cells: readonly string[]): boolean {
+  return cardTypeHeader(cells) !== null;
+}
+
+/** What the Card Type + Variation reader borrows from this parser. */
+function cardTypeDeps(setYear: string | null, nameTags: NameTagSet, mode: "leaf" | "set"): CardTypeDeps {
+  return {
+    mode,
+    maxName: PUBLISHED_CHECKLIST_MAX_NAME,
+    readCard: (cells, options) => {
+      const read = rowFromColumns(POSITIONAL, cells, setYear, nameTags, "column", options);
+      return "reason" in read ? read : { row: read.row };
+    },
+    overLimit,
+  };
+}
+
+/**
+ * A pasted or text-file checklist in a layout with its own reader (foil ×
+ * colour, NEO-616; Card Type + Variation, NEO-1131), or null when `headerOf`
+ * finds no header of it or `readLayout` turns the file down.
+ */
+function readLayoutText<H>(
   lines: readonly string[],
   firstIndex: number,
-  setYear: string | null,
-  nameTags: NameTagSet,
   mode: "leaf" | "set",
+  headerOf: (cells: readonly string[]) => H | null,
+  readLayout: (header: H, records: readonly FoilColourRecord[]) => FoilColourRead | null,
 ): PublishedChecklistParse | null {
   for (const delimiter of ["\t", ","] as const) {
-    let found: FoilColourHeader | null = null;
+    let found: H | null = null;
     let headerIndex = -1;
     for (let i = firstIndex, seen = 0; i < lines.length && seen < HEADER_SEARCH_LINES; i++) {
       if (lines[i].trim() === "") continue;
       seen++;
       if (lines[i].length > PUBLISHED_CHECKLIST_MAX_LINE || !lines[i].includes(delimiter)) continue;
-      found = foilColourHeader(splitDelimited(lines[i], delimiter));
+      found = headerOf(splitDelimited(lines[i], delimiter));
       if (found) {
         headerIndex = i;
         break;
@@ -2213,7 +2265,7 @@ function readFoilColourText(
         records.push({ ...base, text: raw, cells: splitDelimited(raw, delimiter) });
       }
     }
-    const read = readFoilColourLayout(found, records, foilColourDeps(setYear, nameTags, mode));
+    const read = readLayout(found, records);
     if (!read) continue;
     const out = new ParseCollector(mode);
     out.takeFoilColour(read);
@@ -2328,6 +2380,16 @@ function pdfColumnAnchors(records: readonly ChecklistCellRecord[]) {
   };
 }
 
+/** The font height a line is given when its text runs were not kept. */
+const PSEUDO_SIZE = 10;
+
+/** A PDF line's text runs, or stand-ins made from its cells when it kept none. */
+function runsOfRecord(record: ChecklistCellRecord): PdfTextRun[] {
+  return record.items && record.items.length > 0 && record.items.length <= PDF_MAX_LINE_ITEMS
+    ? [...record.items]
+    : runsFromCells(record.cells, record.xs ?? [], PSEUDO_SIZE);
+}
+
 const POSITIONAL: ReadonlyArray<Column> = ["number", "players", "teams"];
 
 /**
@@ -2398,6 +2460,42 @@ function readCellsRun(
     ...(record.page !== undefined ? { page: record.page } : {}),
     ...(record.sheet !== undefined ? { sheet: record.sheet } : {}),
   });
+
+  // NEO-1131: looked for first, since its header also reads as a plain one.
+  for (let i = 0; i < Math.min(records.length, HEADER_SEARCH_LINES); i++) {
+    const found = cardTypeHeader(records[i].cells);
+    if (!found) continue;
+    const lines = records.flatMap((record, k) => {
+      if (k === i) return [];
+      const skip =
+        k < i ? ABOVE_THE_HEADER : isCardTypeHeader(record.cells) ? COLUMN_HEADINGS_AGAIN : undefined;
+      return [
+        {
+          source: record,
+          record: {
+            line: record.line,
+            text: textOf(record),
+            at: atOf(record),
+            cells: record.cells,
+            ...(skip !== undefined ? { skip } : {}),
+          },
+        },
+      ];
+    });
+    const headerXs = records[i].xs;
+    const aligned =
+      format === "pdf" && headerXs !== undefined && headerXs.length === records[i].cells.length
+        ? alignCardTypePdf(
+            found,
+            headerXs,
+            lines.map(({ source, record }) => ({ record, runs: runsOfRecord(source) })),
+          )
+        : lines.map(({ record }) => record);
+    out.takeFoilColour(
+      readCardTypeVariationLayout(found, aligned, cardTypeDeps(setYear, nameTags, out.modeOf())),
+    );
+    return null;
+  }
 
   let headerAt = -1;
   let columns: Array<Column | null> | null = null;
@@ -2655,17 +2753,12 @@ function readNamedColumns(
   });
   const textOf = (record: ChecklistCellRecord) =>
     clip(record.cells.filter((c) => c.trim() !== "").join(" | "));
-  const PSEUDO_SIZE = 10;
 
   const runsCache = new Map<number, PdfTextRun[]>();
   const runsOf = (i: number): PdfTextRun[] => {
     let runs = runsCache.get(i);
     if (!runs) {
-      const record = records[i];
-      runs =
-        record.items && record.items.length > 0 && record.items.length <= PDF_MAX_LINE_ITEMS
-          ? [...record.items]
-          : runsFromCells(record.cells, record.xs ?? [], PSEUDO_SIZE);
+      runs = runsOfRecord(records[i]);
       runsCache.set(i, runs);
     }
     return runs;

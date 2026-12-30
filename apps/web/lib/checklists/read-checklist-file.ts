@@ -21,6 +21,7 @@
 import {
   PUBLISHED_CHECKLIST_MAX_TEXT,
   parsePublishedChecklist,
+  isCardTypeHeader,
   isLastFirstHeader,
   parsePublishedChecklistCells,
   type ChecklistCellsInput,
@@ -247,7 +248,9 @@ export async function readChecklistFile(
   }
   const last = out.lines[out.lines.length - 1];
   const withRuns = out.lines.some(
-    (l) => l.items !== undefined && (hidesAColumnGap(l.items) || isLastFirstHeader(l.cells)),
+    (l) =>
+      l.items !== undefined &&
+      (hidesAColumnGap(l.items) || isLastFirstHeader(l.cells) || isCardTypeHeader(l.cells)),
   );
   return {
     ok: true,
@@ -257,7 +260,8 @@ export async function readChecklistFile(
         format: "pdf",
         // The text runs go along only for a document that names Last Name and
         // First Name columns, or whose cells merged a gap wider than a word
-        // space (NEO-591): any other PDF is read as cells alone, as before.
+        // space (NEO-591), or that names Card Type and Variation columns
+        // (NEO-1131): any other PDF is read as cells alone, as before.
         records: out.lines.map((l) => ({
           line: l.line,
           page: l.page,
