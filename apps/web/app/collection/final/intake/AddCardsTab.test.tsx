@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes } from "react-router";
 import { Theme } from "@radix-ui/themes";
 import PublicCollectionDemo from "../PublicCollectionDemo";
+import { demoVariantId, initialCollectionState, PUBLIC_STORAGE_KEY } from "../store";
+import { SET_ID } from "./sim";
 
 /**
  * NEO-844, NEO-975 — the demo's Add cards tab holds a box the way the server
@@ -11,21 +13,35 @@ import PublicCollectionDemo from "../PublicCollectionDemo";
  * and setting a common price lifts it. Binders are never held. The set cascade has its own tests, so a stand-in picks the variant here.
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }) }));
-// The demo seeds 25¢ on every checklist; this stand-in leaves Refractor unpriced, to reach the hold.
-vi.mock("./sim", async (importActual) => {
-  const actual = await importActual<typeof import("./sim")>();
-  return { ...actual, COMMON_PRICES: { ...actual.COMMON_PRICES, Refractor: null } };
-});
 vi.mock("./SetButton", () => ({
-  default: ({ onPick }: { onPick: (pick: { title: string; variant: string | null; wide: boolean } | null) => void }) => (
+  default: ({
+    onPick,
+  }: {
+    onPick: (pick: { title: string; variant: string | null; checklistId: string | null; wide: boolean } | null) => void;
+  }) => (
     <>
-      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Refractor", variant: "Refractor", wide: false })}>
+      <button
+        type="button"
+        onClick={() =>
+          onPick({
+            title: "2024 Topps Chrome Refractor",
+            variant: "Refractor",
+            checklistId: "2024-topps-chrome-baseball|Parallels|Refractor",
+            wide: false,
+          })
+        }
+      >
         Pick Refractor
       </button>
-      <button type="button" onClick={() => onPick({ title: "2024 Topps Chrome Base", variant: "Base", wide: false })}>
+      <button
+        type="button"
+        onClick={() =>
+          onPick({ title: "2024 Topps Chrome Base", variant: "Base", checklistId: "2024-topps-chrome-baseball|Base|", wide: false })
+        }
+      >
         Pick Base
       </button>
-      <button type="button" onClick={() => onPick({ title: "2024 Baseball", variant: null, wide: true })}>
+      <button type="button" onClick={() => onPick({ title: "2024 Baseball", variant: null, checklistId: null, wide: true })}>
         Pick 2024
       </button>
     </>
@@ -49,45 +65,84 @@ const ready = async () => {
   await act(async () => {});
 };
 
-beforeEach(() => window.sessionStorage.clear());
+const REFRACTOR = demoVariantId(SET_ID, { type: "Parallels", name: "Refractor" });
+const BASE_TITLE = "2024 Topps Chrome Base";
+const REFRACTOR_TITLE = "2024 Topps Chrome Refractor";
+/** The demo seeds 25¢ on every checklist; this leaves Refractor without one, to reach the hold. */
+const unpriceRefractor = () => {
+  const state = initialCollectionState();
+  delete state.commonPrices![REFRACTOR];
+  window.sessionStorage.setItem(PUBLIC_STORAGE_KEY, JSON.stringify(state));
+};
+const prices$ = () => screen.getByRole("region", { name: "Common Prices" });
+const commonBox = (title: string) =>
+  within(prices$()).getByRole("textbox", { name: `Common price for ${title}` }) as HTMLInputElement;
+const quick = (title: string, label: string) => screen.getByRole("button", { name: `Set the common price for ${title} to ${label}` });
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  unpriceRefractor();
+});
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
 });
 
-describe("the demo's Add cards tab and the common price (NEO-844)", () => {
-  it("the demo seeds 25¢ on every checklist", async () => {
-    const actual = await vi.importActual<typeof import("./sim")>("./sim");
-    expect(Object.keys(actual.COMMON_PRICES)).toEqual(["Base", "Refractor", "Gold Refractor", "Chrome Rookie Autographs"]);
-    expect(Object.values(actual.COMMON_PRICES)).toEqual([25, 25, 25, 25]);
-  });
-
-  it("a box with a common price for the picked variant shows no note", async () => {
+describe("the demo's Add cards tab and the common price (NEO-844, NEO-1098)", () => {
+  it("a box's run bar has the Common Prices line of the checklist it opens on: its price, the quick ones, the suggestion", async () => {
     renderTab("inventory");
     await ready();
-    expect(screen.queryByText(/Price tag first/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Pick Base" }));
+    expect(commonBox(BASE_TITLE).value).toBe("0.25");
+    expect(within(prices$()).getByText("Baseball, Topps")).toBeTruthy();
+    const group = within(prices$()).getByRole("group", { name: `Quick common prices for ${BASE_TITLE}` });
+    expect([...group.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢", "$2", "$5", "$10"]);
+    expect(quick(BASE_TITLE, "35¢, the suggested common price")).toBeTruthy();
     expect(screen.queryByText(/Price tag first/)).toBeNull();
   });
 
-  it("a variant with no common price shows the note and the three quick prices, and a choice lifts it", async () => {
+  it("a variant with no common price shows the note, whose choices are its line's, and a choice lifts it", async () => {
     renderTab("inventory");
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" }));
     const note = screen.getByText(NOTE);
-    expect(note).toBeTruthy();
-    const choices = within(note.closest("div")!.parentElement!);
-    expect(choices.getByRole("button", { name: "Set the common price for Refractor to 18¢" })).toBeTruthy();
-    expect(choices.getByRole("button", { name: "Set the common price for Refractor to 99¢" })).toBeTruthy();
-    fireEvent.click(choices.getByRole("button", { name: "Set the common price for Refractor to 25¢" }));
+    // The sentence alone: no buttons of its own.
+    expect(within(note.closest("div")!.parentElement!).queryAllByRole("button")).toEqual([]);
+    expect(commonBox(REFRACTOR_TITLE).value).toBe("");
+    expect(commonBox(REFRACTOR_TITLE).getAttribute("aria-describedby")).toBeTruthy();
+    await act(async () => void fireEvent.click(quick(REFRACTOR_TITLE, "25¢")));
     expect(screen.queryByText(NOTE)).toBeNull();
+    // The line stays once priced.
+    expect(commonBox(REFRACTOR_TITLE).value).toBe("0.25");
     await waitFor(() =>
-      expect(screen.getAllByRole("status").some((s) => s.textContent === "Common price for Refractor is $0.25")).toBe(true),
+      expect(screen.getAllByRole("status").some((s) => s.textContent === `Common price for ${REFRACTOR_TITLE} is $0.25`)).toBe(
+        true,
+      ),
     );
     // Picking away and back keeps it: the price is the visitor's for the visit.
     fireEvent.click(screen.getByRole("button", { name: "Pick Base" }));
     fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" }));
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("Defaults holds no common price, and neither a pick nor a choice fills the Default Price for Run", async () => {
+    renderTab("inventory");
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Pick Refractor" }));
+    await act(async () => void fireEvent.click(quick(REFRACTOR_TITLE, "99¢")));
+    fireEvent.click(screen.getByRole("button", { name: /^Defaults:/ }));
+    // By its name alone: the help is its description, read once.
+    const run = screen.getByRole("textbox", { name: "Default Price for Run" }) as HTMLInputElement;
+    expect(run.value).toBe("");
+    expect(document.getElementById(run.getAttribute("aria-describedby")!)!.textContent).toBe(
+      "Leave it blank to use the common price.",
+    );
+    expect(screen.queryByText(/Your common price for|common card price/)).toBeNull();
+  });
+
+  it("a binder run has no Common Prices", async () => {
+    renderTab("collection");
+    await ready();
+    expect(screen.queryByRole("region", { name: "Common Prices" })).toBeNull();
   });
 
   /** Refractor picked in a box, with the scripted cards read and waiting. */
@@ -144,7 +199,7 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
       await press(screen.getByRole("button", { name: `Save ${before} matched` }));
       expect(matched()).toBe(before);
       expect(said()).toContain(`${before} cards need a price first. Set a common price, or price each one.`);
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Set the common price for Refractor to 18¢" }));
+      expect(document.activeElement).toBe(commonBox(REFRACTOR_TITLE));
     });
   }, 30_000);
 
@@ -194,6 +249,18 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     await waiting(async () => {
       const card = tile();
       await enter(onTile(card).price(), "3");
+      expect(card.isConnected).toBe(false);
+      expect(said()).not.toContain(HELD_LINE);
+    });
+  }, 30_000);
+
+  it("NEO-1098: a tile with no price of its own and no run default shows its checklist's common price", async () => {
+    await waiting(async () => {
+      expect(onTile(tile()).price().value).toBe("");
+      await press(quick(REFRACTOR_TITLE, "99¢"));
+      const card = tile();
+      expect(onTile(card).price().value).toBe("0.99");
+      await press(onTile(card).yes());
       expect(card.isConnected).toBe(false);
       expect(said()).not.toContain(HELD_LINE);
     });
@@ -330,6 +397,39 @@ describe("the demo's wide pick (NEO-939)", () => {
       expect(screen.queryByRole("button", { name: LIKELY })).toBeNull();
     });
   });
+
+  it("NEO-1098: a box's wide pick lists a Common Prices line for each checklist its waiting cards fall in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab("inventory");
+      await ready();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      // One waiting card picked as a parallel, before the pick widens.
+      await act(async () =>
+        void fireEvent.click(
+          within(screen.getByRole("region", { name: /^Needs you/ })).getAllByRole("button", { name: "Review" })[1],
+        ),
+      );
+      const drawer = within(screen.getByRole("dialog"));
+      await act(async () => void fireEvent.click(drawer.getByRole("button", { name: "Wrong card? Find it" })));
+      await act(async () => void fireEvent.change(drawer.getByRole("combobox", { name: /^Find the card in/ }), { target: { value: "refractor" } }));
+      await act(async () => void fireEvent.click(within(drawer.getByRole("listbox", { name: "Cards" })).getAllByRole("option")[0]));
+      await act(async () => void fireEvent.click(drawer.getByRole("button", { name: "Close" })));
+      const list = () => screen.getByRole("region", { name: "Common Prices" });
+      const lines = () => within(list()).getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
+      // A single checklist's run has its one line, whatever a card turned out to be.
+      expect(lines()).toEqual([BASE_TITLE]);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Pick 2024" })));
+      // A wide pick lists each card's own, the unpriced first.
+      expect(lines()).toEqual([REFRACTOR_TITLE, BASE_TITLE]);
+      expect(commonBox(REFRACTOR_TITLE).value).toBe("");
+      expect(within(list()).getByText("Baseball, Topps · 1 card in this run")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 30_000);
 
   it("names the checklist on each tile of a wide pick, and on none of a single checklist's", async () => {
     await whenRead(async () => {
@@ -711,9 +811,9 @@ describe("the demo's seen prices (NEO-1098)", () => {
       expect(buttons.map((b) => b.textContent)).toEqual(["$0.46", "$0.25"]);
       expect(within(tile).queryByText(/we've seen/)).toBeNull();
       expect(within(tile).queryByText(CAVEAT)).toBeNull();
-      expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
+      // NEO-1098: the run bar's suggestion says it too; `price-caveat.css` then shows only that one.
+      expect(screen.getAllByText(CAVEAT).map((c) => c.getAttribute("data-price-caveat"))).toEqual(["suggestion", "footnote"]);
       const footnote = review().getByText(CAVEAT);
-      expect(footnote.getAttribute("data-price-caveat")).toBe("footnote");
       // After the last card.
       expect(footnote).toBe(screen.getByRole("region", { name: /^Needs you, / }).lastElementChild);
       const waiting = review().getAllByRole("listitem").length;

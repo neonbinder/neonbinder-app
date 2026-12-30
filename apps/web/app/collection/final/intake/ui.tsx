@@ -15,14 +15,12 @@ import {
 import type { Card } from "../../prototypes/_shared/types";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
 import {
-  COMMON_PRICES,
   DEFAULT_DETAILS,
   SET_LABEL,
   STAGE_LABEL,
   bandOf,
   cardTitle,
   cardsForPicking,
-  money,
   type Band,
   type Details,
   type IntakeSim,
@@ -1143,19 +1141,20 @@ export function DetailsFields({
         />
       </label>
       {kind === "box" && (
-        <label className="flex flex-col gap-1 text-xs text-ink-3">
-          {runDefaults ? "Default Price for Run" : "Min price"}
-          <Input bare
-            className={field}
-            inputMode="decimal"
-            value={value.priceCents === null ? "" : (value.priceCents / 100).toFixed(2)}
-            onChange={(e) => onChange({ priceCents: e.target.value ? Math.round(Number(e.target.value) * 100) : null })}
-            aria-describedby={`${id}-price`}
-          />
-          <span id={`${id}-price`} className="text-xs">
-            {runDefaults ? "Leave it blank to use the common price." : "Defaults to your common price"}
-          </span>
-        </label>
+        // The help sits outside the label: inside it, it was read twice (name and description).
+        <div className="flex flex-col gap-1 text-xs text-ink-3">
+          <label className="flex flex-col gap-1">
+            {runDefaults ? "Default Price for Run" : "Min price"}
+            <Input bare
+              className={field}
+              inputMode="decimal"
+              value={value.priceCents === null ? "" : (value.priceCents / 100).toFixed(2)}
+              onChange={(e) => onChange({ priceCents: e.target.value ? Math.round(Number(e.target.value) * 100) : null })}
+              aria-describedby={`${id}-price`}
+            />
+          </label>
+          <span id={`${id}-price`}>{runDefaults ? "Leave it blank to use the common price." : "Defaults to your common price"}</span>
+        </div>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">
         Location
@@ -1176,19 +1175,12 @@ export function DetailsFields({
 export interface Setup {
   /** The binder or box every card starts in; each card can move. */
   homeId: string;
-  /** The picked variant's name ("Base", "Refractor"), or null when the set was skipped. */
-  variant: string | null;
   defaults: Details;
-  commonPrices: Record<string, number | null>;
 }
 
 export function initialSetup(homeId: string): Setup {
-  return {
-    homeId,
-    variant: "Base",
-    defaults: { ...DEFAULT_DETAILS, priceCents: COMMON_PRICES.Base },
-    commonPrices: { ...COMMON_PRICES },
-  };
+  // NEO-1098: no Default Price for Run until one is typed; a card with none sells at its checklist's common price.
+  return { homeId, defaults: { ...DEFAULT_DETAILS, priceCents: null } };
 }
 
 /** A home the cards can go to: one of the side's binders or boxes. */
@@ -1250,38 +1242,6 @@ export function HomeSelect({
               ))
           : options(homes)}
       </select>
-    </div>
-  );
-}
-
-/** Asks for the common price when the picked variant has none yet. */
-export function CommonPrice({ setup, onChange }: { setup: Setup; onChange: (s: Setup) => void }) {
-  const id = useId();
-  if (!setup.variant) return null;
-  const current = setup.commonPrices[setup.variant];
-  return (
-    <div className={`rounded-md border px-3 py-2 ${current === null ? "border-notice-warn-rule bg-notice-warn-bg" : "border-rule"}`}>
-      <label htmlFor={id} className={`block text-sm ${current === null ? "text-notice-warn-ink" : "text-ink-2"}`}>
-        {current === null
-          ? `You haven't set a common card price for ${setup.variant} yet. What's the lowest you'll take?`
-          : `Your common price for ${setup.variant}`}
-      </label>
-      <Input bare
-        id={id}
-        inputMode="decimal"
-        placeholder="0.18"
-        defaultValue={current === null ? "" : (current / 100).toFixed(2)}
-        onBlur={(e) => {
-          const cents = e.target.value ? Math.round(Number(e.target.value) * 100) : null;
-          onChange({
-            ...setup,
-            commonPrices: { ...setup.commonPrices, [setup.variant!]: cents },
-            defaults: { ...setup.defaults, priceCents: cents },
-          });
-        }}
-        className={`mt-1 w-24 rounded-md border border-field-rule bg-field px-2 py-1 text-sm text-ink ${RING}`}
-      />
-      <span className="ml-2 text-xs text-ink-3">Saved per variant, for you only. Current: {money(current)}</span>
     </div>
   );
 }

@@ -67,7 +67,7 @@ interface PanelRow {
 // Naming a checklist
 // ---------------------------------------------------------------------------
 
-const KIND_ORDER: Record<VariantKind, number> = { base: 0, insert: 1, parallel: 2, other: 3 };
+export const KIND_ORDER: Record<VariantKind, number> = { base: 0, insert: 1, parallel: 2, other: 3 };
 
 /** How a checklist is named and ordered here. */
 export interface ChecklistName {

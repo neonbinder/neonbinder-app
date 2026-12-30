@@ -107,7 +107,7 @@ describe("demo SetButton settles live (NEO-781)", () => {
     wait(799);
     expect(onPick).not.toHaveBeenCalled();
     wait(1);
-    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome Refractor", variant: "Refractor", wide: false });
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ title: "2024 Topps Chrome Refractor", variant: "Refractor", wide: false }));
     expect(screen.getByRole("button", { name: "Drill elsewhere" })).toBeTruthy();
     expect(screen.getByText("Cards are matched in 2024 Topps Chrome Refractor.")).toBeTruthy();
   });
@@ -192,7 +192,7 @@ describe("demo SetButton above a single checklist (NEO-939)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Drill to the set" }));
     fireEvent.click(screen.getByRole("button", { name: "Use 2024 Topps Chrome" }));
     expect(onPick).toHaveBeenCalledTimes(1);
-    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome", variant: null, wide: true });
+    expect(onPick).toHaveBeenCalledWith({ title: "2024 Topps Chrome", variant: null, checklistId: null, wide: true });
     expect(screen.queryByRole("button", { name: "Drill to the set" })).toBeNull();
     expect(screen.getByRole("button", { name: "Set: 2024 Topps Chrome" })).toBeTruthy();
     openPanel();
