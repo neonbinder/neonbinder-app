@@ -154,8 +154,9 @@ them too.
 The plan counts each roster as it reads it, before it knows who is held, so what
 `planCounts` and a dry run's counts say would be written **always includes the
 held people** (once per club for stints), and the safety stop is judged on those
-numbers. The real run's `counts` of what was written do not. `held` counts each
-held person once in both.
+numbers. The real run's `counts` of what was written do not. A real run's
+`counts.held` counts each held person once; `held` in `planCounts` and in a dry
+run can be higher, when NB also has a question about that person.
 
 `lastSuccessStartedAt` moves only on an `ok` real run of that pass.
 `leagueSeasons` is described above; a dry run and a stopped run record it too.
@@ -233,8 +234,9 @@ Management.
   empty roster or another season's squad does not count, so on such a first
   night the other club writes him.
 - A held person whose recorded club is never read again stays held: the club
-  left every listed league, NB no longer links it, or ESPN keeps its roster
-  empty. To release him, take his entry out of `heldPeople` by hand.
+  left every listed league, NB no longer links it, ESPN keeps its roster empty,
+  or its roster keeps answering another season's squad. To release him, take his
+  entry out of `heldPeople` by hand.
 - `heldPeople` keeps at most 300 people a pass and 6 clubs a person, those held
   from before first. Anyone past that is held only on the nights ESPN shows him
   on two clubs.

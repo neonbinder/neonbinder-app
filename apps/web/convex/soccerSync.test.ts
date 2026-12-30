@@ -988,6 +988,7 @@ describe("soccerSync: a person ESPN lists on two clubs at once", () => {
     return w;
   }
 
+  const storedHeld = async (t: T, pass: "mensClubs" | "womensClubs" = "mensClubs") => (await state(t))[pass].heldPeople;
   test.each([
     ["one league", true],
     ["two leagues", false],
@@ -1096,6 +1097,8 @@ describe("soccerSync: a person ESPN lists on two clubs at once", () => {
     expect((await holderOf(t, "espnSoccerAthleteId", "9400201"))?.name).toBe("Orin Fallowfield");
     expect(await heldLines(t)).toEqual([]);
     expect(await heldLines(t, "womensClubs")).toEqual([expect.stringContaining("Rowena Thistledown (9400201)")]);
+    expect((await storedHeld(t, "womensClubs"))?.map((p) => p.athleteId)).toContain("9400201");
+    expect(await storedHeld(t)).toBeUndefined();
   });
 
   test.each([
@@ -1130,7 +1133,6 @@ describe("soccerSync: a person ESPN lists on two clubs at once", () => {
     expect(await heldLines(t)).toEqual([heldLine]);
   });
 
-  const storedHeld = async (t: T, pass: "mensClubs" | "womensClubs" = "mensClubs") => (await state(t))[pass].heldPeople;
   const corwinHeld = {
     athleteId: TWICE,
     name: "Corwin Ashbell",
@@ -1223,6 +1225,28 @@ describe("soccerSync: a person ESPN lists on two clubs at once", () => {
     } finally {
       Object.assign(DEFAULT_SAFETY_THRESHOLDS, real);
     }
+  });
+
+  test("a plan that halted itself leaves the earlier record as it was", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("soccerSyncState", { pass: "mensClubs", heldPeople: [corwinHeld] });
+    });
+    await t.mutation(internal.soccerSyncWrites.takeLease, { runId: "halted-run", now: Date.now() });
+    // Both of his clubs were read and neither pairing was seen, so a plan that
+    // ran to its end would release him.
+    const end = t.action(internal.soccerSync.step, {
+      run: { runId: "halted-run", startedAt: Date.now(), dryRun: false, override: false },
+      step: { kind: "end" },
+      carry: {
+        ...freshSoccerCarry("plan"),
+        halted: "Invented halt",
+        seenRosters: corwinHeld.clubs.map((club) => ({ ...club, pass: "mensClubs" as const, ids: "" })),
+      },
+    });
+    await expect(end).rejects.toThrow("Invented halt");
+    expect(await storedHeld(t)).toEqual([corwinHeld]);
   });
 
   test.each([

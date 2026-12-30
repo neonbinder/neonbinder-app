@@ -42,7 +42,9 @@
  *
  * The plan finds these people by reading the rosters it then counts, so its
  * counts (and a dry run's) always include them, once per club for stints. The
- * safety stop is judged on those numbers. `held` counts each person once.
+ * safety stop is judged on those numbers. A real run's `counts.held` counts each
+ * held person once; the plan's and a dry run's can be higher when NB also has a
+ * question about that person.
  *
  * ## Failure rules
  *
@@ -326,8 +328,10 @@ function screenPeople(carry: SoccerCarry, tally: Tally<SoccerSyncPass>, pass: So
 
 /**
  * The end of the plan: tonight's people on two clubs, with those an earlier
- * night held whose clubs were not all read tonight. Each counts as `held` once,
- * whatever else set his rows aside.
+ * night held whose clubs were not all read tonight. A row already screened is
+ * not added to `held` again, so the real run's `counts.held` counts each person
+ * once; the plan's and a dry run's can be higher when NB also has a question
+ * about him.
  */
 async function settleHeld(ctx: ActionCtx, carry: SoccerCarry): Promise<void> {
   const state: Array<{ pass: SoccerSyncPass; heldPeople?: SoccerHeldPerson[] }> = await ctx.runQuery(
