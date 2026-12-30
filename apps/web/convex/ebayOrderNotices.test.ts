@@ -1301,6 +1301,28 @@ describe("the reconnect that grants shipped notices", () => {
     });
   });
 
+  // The service's own check let the other seller through: NB's record is the backstop.
+  test("another account stored by the service over a working sign-in with no listings is refused and its session discarded", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t, { listing: false });
+    await connectedAt(t, EARLIER);
+    connectAnswer = () => json({ username: "other", ebayUserId: "someoneElse1", environment: "sandbox", expiresAt: 1 });
+    const attempt = await begin(t);
+    expect(await complete(t, attempt.state)).toEqual({
+      ok: false,
+      error:
+        "That's a different eBay account, so nothing changed. Sign in to eBay with the account you connected here, then try again.",
+    });
+    const profile = await t.run(async (ctx) => ctx.db.query("userProfiles").first());
+    expect(profile?.marketplaceAccountIds?.ebayUserId).toBe(EBAY_USER);
+    expect((await settingsRow(t))?.connectedAt).toBe(EARLIER);
+    expect((await settingsRow(t))?.shippedConsent).toBeUndefined();
+    // The service holds the other seller's session by now, so NB deletes it and forgets the sign-in.
+    expect(events).toContain("forget-session");
+    expect(await credential(t)).toBeNull();
+  });
+
   test.each([
     ["another account", () => json({ error_class: "account_mismatch" }, 409)],
     ["eBay refusing the consent", () => json({ error_class: "consent_refused" }, 401)],
