@@ -1619,7 +1619,9 @@ function AddCardsScreen({
                 run={run}
                 matches={matches}
                 jobOpen={job?.status === "collecting"}
-                streamEnded={job?.mode === "stream" && job.status !== "collecting"}
+                runEnded={
+                  job?.mode === "stream" ? job.status !== "collecting" : job?.status === "succeeded" || job?.status === "failed"
+                }
                 sendingPhotos={held.sending}
                 closedByUser={closedByUser}
                 doneRef={watchFocus}
@@ -2152,7 +2154,7 @@ function RunWorkspace({
   run,
   matches,
   jobOpen,
-  streamEnded,
+  runEnded,
   sendingPhotos,
   closedByUser,
   doneRef,
@@ -2163,8 +2165,11 @@ function RunWorkspace({
   /** The run's match rows (`useRunMatches`), read above so the panel below shares them. */
   matches: IntakeMatchRow[] | undefined;
   jobOpen: boolean;
-  /** The job row says this run collected photos and has stopped, whoever closed it (NEO-1089). Never a zip run. */
-  streamEnded: boolean;
+  /**
+   * The job row says this run has stopped: a stream that no longer collects, whoever closed it (NEO-1089),
+   * or a zip (which includes a job with no mode) that succeeded or failed (NEO-1106). False while it loads.
+   */
+  runEnded: boolean;
   /** Photos are on their way up; closing the job now would refuse the rest. */
   sendingPhotos: boolean;
   /** The job says the collector closed it, on this screen or anywhere else (NEO-459). */
@@ -2351,7 +2356,7 @@ function RunWorkspace({
   // NEO-1102 — "Print new stickers" stands through an open run. On a finished
   // one it shows only while something is new and something has already printed.
   // It is never taken from under its own open dialog.
-  const stickersFinished = done || streamEnded;
+  const stickersFinished = done || runEnded;
   const [newStickersOpen, setNewStickersOpen] = useState(false);
   const offerNewStickers =
     newStickersOpen ||
@@ -3105,7 +3110,8 @@ function RunWorkspace({
             </span>
           )}
           {/* NEO-831 — a finished box run's saved cards, a sticker each. Never a binder run's.
-              NEO-1089 — finished is Done here, or a job row that stopped collecting (a timeout, a reload). */}
+              NEO-1089 — finished is Done here, or a job row that stopped collecting (a timeout, a reload).
+              NEO-1106 — or a zip that succeeded or failed. */}
           {stickersFinished && run.homeKind === "box" && (
             <span ref={runStickers} className="contents">
               <PrintPriceStickers
