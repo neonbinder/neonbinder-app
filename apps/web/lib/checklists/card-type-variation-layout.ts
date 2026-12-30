@@ -48,6 +48,7 @@ import {
   type FoilColourRecord,
 } from "./foil-colour-layout";
 import type { PublishedChecklistRow } from "./parse-published-checklist";
+import { PDF_MAX_HEADER_CELLS } from "./pdf-column-groups";
 import { joinRuns, lineSize, type PdfTextRun } from "./pdf-text-runs";
 
 /** Said for a line whose Card Type cell is blank: the variations hang off it. */
@@ -67,6 +68,11 @@ export function badVariationRunReason(cell: string): string {
 export function variationTwiceReason(parallel: string): string {
   return `Two print runs for ${parallel} on this line`;
 }
+
+/** The most lines one name is stacked over; more is not a name. */
+const MAX_STACKED_LINES = 40;
+/** The longest card type looked for on the end of a name (a longer one names no section). */
+const MAX_FUSED_TYPE = 120;
 
 /** The columns the header names. */
 export type CardTypeHeader = {
@@ -102,6 +108,7 @@ export function cardTypeVariationHeader(
   cells: readonly string[],
   kindOf: (cell: string) => string | null,
 ): CardTypeHeader | null {
+  if (cells.length > PDF_MAX_HEADER_CELLS) return null; // a PDF line is measured against each
   const cardType = cells.findIndex((c) => fold(c) === "card type");
   if (cardType < 0) return null;
   const variations = cells.flatMap((c, i) => (fold(c) === "variation" ? [i] : []));
@@ -162,7 +169,8 @@ export function readCardTypeVariationLayout(
     const read = deps.readCard(
       [
         PREFIX_ONLY.test(printed) ? "NNO" : printed,
-        cell(header.name).replace(/\s*[\r\n]+\s*/g, " / "),
+        // Split, not a `\s*` pattern, which is quadratic on a long run of spaces.
+        cell(header.name).split(/[\r\n]+/).map((line) => line.trim()).join(" / "),
         cell(header.team),
       ],
       { slashOnly },
@@ -305,6 +313,7 @@ export function alignCardTypePdf(
 
     const nameOnly = cells.every((c, i) => (c !== "") === (i === header.name));
     if (nameOnly && Math.abs(runs[0].x - nameX) <= size) {
+      if (stacked.length === MAX_STACKED_LINES) dropStacked();
       const end = Math.max(...runs.map((r) => r.end));
       const text = cells[header.name];
       stacked.push({ record, text, end, charWidth: (end - runs[0].x) / text.length });
@@ -323,13 +332,16 @@ export function alignCardTypePdf(
     out.push({ ...record, cells });
   }
   dropStacked();
-  const longestFirst = [...cardTypes].sort((a, b) => b.length - a.length);
   for (const cells of fused) {
     const name = cells[header.name];
-    const type = longestFirst.find((t) => name.length > t.length && name.endsWith(t));
-    if (type === undefined) continue;
-    cells[header.name] = name.slice(0, -type.length).trim();
-    cells[header.cardType] = type;
+    // The longest ending that is a card type ("Quad Relic" before "Relic").
+    for (let from = Math.max(1, name.length - MAX_FUSED_TYPE); from < name.length; from++) {
+      const type = name.slice(from);
+      if (!cardTypes.has(type)) continue;
+      cells[header.name] = name.slice(0, from).trim();
+      cells[header.cardType] = type;
+      break;
+    }
   }
   return out;
 }

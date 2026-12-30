@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { sharedPrintRun } from "../../convex/lib/variantPrintRun";
+import { PARALLEL_NAME_TOO_LONG } from "./foil-colour-layout";
 import {
   NAME_WITHOUT_A_CARD,
   NO_CARD_TYPE_ON_LINE,
@@ -48,8 +49,15 @@ describe("readVariation: the /n is the print run, never part of the name", () =>
     ["/100", { reason: VARIATION_WITHOUT_NAME }],
     ["1/1", { reason: VARIATION_WITHOUT_NAME }],
     ["Red /0", { reason: badVariationRunReason("Red /0") }],
+    ["Red /1,000,000", { name: "Red", printRun: 1_000_000 }],
+    ["Red /1,000,001", { reason: badVariationRunReason("Red /1,000,001") }],
   ])("%s", (cell, expected) => {
     expect(readVariation(cell)).toEqual(expected);
+  });
+
+  it("shortens a long cell in its reason", () => {
+    const reason = badVariationRunReason(`${"x".repeat(60)} /0`);
+    expect(reason).toContain(`“${"x".repeat(40)}…”`);
   });
 });
 
@@ -127,9 +135,90 @@ describe("the layout, as text and as a spreadsheet", () => {
     expect(parse.subsets).toEqual(["Base", "Base Red"]);
   });
 
+  it.each([",", "\t"])("skips a heading row pasted again, split by %j", (delimiter) => {
+    const text = [HEADER, rows[0], HEADER, rows[2]].map((r) => r.join(delimiter)).join("\n");
+    const parse = parsePublishedChecklist(text, { mode: "set" });
+    expect(parse.skipped.map((s) => [s.line, s.reason])).toEqual([[3, COLUMN_HEADINGS_AGAIN]]);
+    expect(parse.subsets).toEqual([
+      "Base",
+      "Single Relic",
+      "Base White",
+      "Base Red",
+      "Single Relic Silver",
+      "Single Relic Black",
+      "Single Relic Red",
+    ]);
+  });
+
+  it("leaves out a card with no name, and its parallels with it", () => {
+    const parse = parsePublishedChecklist(csv([["1", "", "Base", "White"], ["2", "John Adams", "Base", "White"]]), {
+      mode: "set",
+    });
+    expect(parse.skipped.map((s) => s.line)).toEqual([2]);
+    expect(parse.rows.map((r) => [r.subset, r.number])).toEqual([["Base", "2"], ["Base White", "2"]]);
+  });
+
+  it("leaves out a card type too long to name a section, and only the parallel when that is what is too long", () => {
+    const long = "x".repeat(118);
+    const parse = parsePublishedChecklist(
+      csv([
+        ["1", "George Washington", `${long}xxx`, "White"],
+        ["2", "John Adams", "Base", long, "Red /5"],
+      ]),
+      { mode: "set" },
+    );
+    expect(parse.skipped.map((s) => s.line)).toEqual([2, 3]);
+    expect(parse.skipped[1].reason).toBe(PARALLEL_NAME_TOO_LONG);
+    expect(parse.rows.map((r) => [r.subset, r.number])).toEqual([["Base", "2"], ["Base Red", "2"]]);
+  });
+
+  it("reads one parallel printed twice on a line once", () => {
+    const parse = parsePublishedChecklist(csv([["1", "George Washington", "Base", "Red /5", "Red /5"]]), { mode: "set" });
+    expect(parse.skipped).toEqual([]);
+    expect(parse.rows.map((r) => [r.subset, r.printRun])).toEqual([["Base", undefined], ["Base Red", 5]]);
+  });
+
+  it("reads headings, card types and variations whatever their case and spacing", () => {
+    const text = csv(
+      [["1", "George Washington", "Base", "Red /5"], ["2", "John Adams", " BASE ", "red /5"]],
+      ["NUMBER", "NAME", "CARD  TYPE", "VARIATION"],
+    );
+    expect(sectionsOf({ kind: "text", text })).toEqual([
+      ["Base", [["1", undefined], ["2", undefined]]],
+      ["Base Red", [["1", 5], ["2", 5]]],
+    ]);
+  });
+
+  it("is not the layout past 64 columns", () => {
+    const wide = (n: number) => [...HEADER.slice(0, 3), ...Array<string>(n - 3).fill("Variation")];
+    const row = ["1", "George Washington", "Base", "White"];
+    expect(parsePublishedChecklist(csv([row], wide(64))).subsets).toEqual(["Base"]);
+    expect(parsePublishedChecklist(csv([row], wide(65))).subsets).toBeUndefined();
+  });
+
+  it("reads names padded with long runs of spaces in linear time", () => {
+    const line = ["1", `A${" ".repeat(1900)}B`, "Base", "Red"];
+    const start = performance.now();
+    parsePublishedChecklist(csv(Array<string[]>(1000).fill(line)), { mode: "set" });
+    // 3.4 s when the line-break pattern rescanned the spaces; about 0.04 s now.
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it("reads each line of a spreadsheet's name cell as a person", () => {
+    const records = [HEADER, ["1", "Nzinga of Ndongo and Matamba\nJohn Adams", "Dual Relic", "Silver", "", ""]].map(
+      (cells, i) => ({ line: i + 1, cells }),
+    );
+    expect(parsePublishedChecklistCells({ format: "xlsx", records }).rows[0].players).toEqual([
+      "Nzinga of Ndongo and Matamba",
+      "John Adams",
+    ]);
+  });
+
   it.each([
     ["no Variation column", "Number,Name,Card Type\n1,Mike Trout,Base"],
     ["no Card Type column", "Number,Name,Variation\n1,Mike Trout,Red /5"],
+    ["no number column", "Name,Card Type,Variation\nMike Trout,Base,Red /5"],
+    ["no name column", "Number,Card Type,Variation\n1,Base,Red /5"],
   ])("leaves a file with %s to the reader it always had", (_label, text) => {
     expect(parsePublishedChecklist(text).subsets).toBeUndefined();
   });
@@ -174,6 +263,47 @@ describe("a PDF of the layout", () => {
     const read = parse([{ items: [run("Charles Dickens", 100, 145)] }, { page: 2, items: card("1", "George Washington") }]);
     expect(read.rows[0].players).toEqual(["George Washington"]);
     expect(read.skipped.map((s) => s.reason)).toEqual([NAME_WITHOUT_A_CARD]);
+  });
+
+  it("says so when a lone name is the last line, or sits above a line with no number", () => {
+    const lone = { items: [run("Charles Dickens", 100, 145)] };
+    const last = parse([{ items: card("1", "George Washington") }, lone]);
+    expect(last.skipped.map((s) => s.reason)).toEqual([NAME_WITHOUT_A_CARD]);
+    const unnumbered = parse([
+      { items: card("1", "George Washington") },
+      lone,
+      { items: [run("John Adams", 100, 145), run("Base", 250, 262)] },
+    ]);
+    expect(unnumbered.skipped.map((s) => s.reason)).toContain(NAME_WITHOUT_A_CARD);
+    expect(unnumbered.rows.some((r) => r.players.includes("Charles Dickens"))).toBe(false);
+  });
+
+  it("stops taking lone lines for one name after 40 of them", () => {
+    const lone = Array.from({ length: 41 }, (_, i) => ({ items: [run(`Person ${i}`, 100, 145)] }));
+    const read = parse([...lone, { items: card("1", "George Washington") }]);
+    expect(read.skipped.map((s) => s.reason)).toEqual(Array<string>(40).fill(NAME_WITHOUT_A_CARD));
+    expect(read.rows[0].players).toEqual(["Person 40", "George Washington"]);
+  });
+
+  it("reads the columns in another order, and lines that kept no text runs", () => {
+    const heads = ["Name", "Number", "Card Type", "Variation"];
+    const at = [50, 200, 250, 300];
+    const cells = ["George Washington", "1", "Base", "Red /5"];
+    const read = parsePublishedChecklistCells(
+      { format: "pdf", records: [{ line: 1, cells: heads, xs: at }, { line: 2, cells, xs: at }] },
+      { mode: "set" },
+    );
+    expect(read.rows.map((r) => [r.subset, r.number, r.players, r.printRun])).toEqual([
+      ["Base", "1", ["George Washington"], undefined],
+      ["Base Red", "1", ["George Washington"], 5],
+    ]);
+  });
+
+  it("takes the longer of two card types a fused name ends in", () => {
+    const typed = (n: string, type: string) => [run(`${n} John Adams`, 90, 160), run(type, 250, 280), run("Silver", 300, 315)];
+    const fused = [run("3 Princess DianaQuad Relic", 90, 280), run("Silver", 300, 315)];
+    const read = parse([{ items: typed("1", "Relic") }, { items: typed("2", "Quad Relic") }, { items: fused }]);
+    expect(read.rows.find((r) => r.number === "3")).toMatchObject({ players: ["Princess Diana"], subset: "Quad Relic" });
   });
 
   it("takes a fused card type off a name only when the file prints that type elsewhere", () => {

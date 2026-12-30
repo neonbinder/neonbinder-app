@@ -2262,7 +2262,10 @@ function readLayoutText<H>(
       } else if (COUNT_LINE.test(raw.trim())) {
         records.push({ ...base, text: raw, cells: [], skip: LOOKS_LIKE_A_COUNT });
       } else {
-        records.push({ ...base, text: raw, cells: splitDelimited(raw, delimiter) });
+        const cells = splitDelimited(raw, delimiter);
+        // Pasted pages repeat the header; it is no card, as in a PDF or a spreadsheet.
+        const again = headerOf(cells) !== null;
+        records.push({ ...base, text: raw, cells, ...(again ? { skip: COLUMN_HEADINGS_AGAIN } : {}) });
       }
     }
     const read = readLayout(found, records);
