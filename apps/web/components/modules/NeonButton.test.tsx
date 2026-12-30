@@ -12,6 +12,7 @@ const HUE: Record<NeonButtonVariant, string> = {
   primary: "green",
   secondary: "blue",
   tertiary: "purple",
+  quaternary: "yellow",
   negative: "pink",
 };
 
@@ -91,6 +92,30 @@ describe("NeonButton variants", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it("`dashed` marks an outline for the dashed edge, and does nothing to a fill", () => {
+    render(
+      <>
+        <NeonButton variant="quaternary" outline dashed>
+          Seen
+        </NeonButton>
+        <NeonButton variant="quaternary" outline>
+          Quick
+        </NeonButton>
+        <NeonButton variant="quaternary" dashed>
+          Fill
+        </NeonButton>
+      </>,
+    );
+    const seen = screen.getByRole("button", { name: "Seen" });
+    expect(seen.className).toContain("neon-button-dashed");
+    expect(seen.className).toContain("focus-outline");
+    // The same paint as a solid outline: the class only changes how the edge is drawn.
+    expect(prop(seen, "--nb-edge")).toBe("var(--neon-yellow-text)");
+    for (const name of ["Quick", "Fill"]) {
+      expect(screen.getByRole("button", { name }).className).not.toContain("neon-button-dashed");
+    }
+  });
+
   it("forwards its ref to the button", () => {
     const ref = { current: null as HTMLButtonElement | null };
     render(<NeonButton ref={ref}>Focus me</NeonButton>);
@@ -162,6 +187,19 @@ describe("NeonButton disabled", () => {
       expect(button.style.cursor).toBe("not-allowed");
     });
   }
+
+  it("a disabled dashed outline fades like any outline, with no solid ring over its dashes", () => {
+    render(
+      <NeonButton variant="tertiary" outline dashed disabled>
+        Seen
+      </NeonButton>,
+    );
+    const button = screen.getByRole("button", { name: "Seen" });
+    expect(button.style.opacity).toBe("0.5");
+    expect(button.style.boxShadow).toBe("none");
+    expect(button.style.color).toBe("var(--neon-purple-text)");
+    expect(button.style.cursor).toBe("not-allowed");
+  });
 
   it("an enabled button sets no disabled look", () => {
     render(<NeonButton aria-disabled={false}>Go</NeonButton>);

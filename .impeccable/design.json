@@ -117,6 +117,14 @@
       "css": ".ds-btn-tertiary { display: inline-flex; align-items: center; padding: 8px 16px; border: none; border-radius: 6px; background: #A44AFF; color: #000; font-family: Lexend, Arial, sans-serif; font-size: 0.875rem; line-height: 1.5rem; cursor: pointer; transition: background-color 150ms; } .ds-btn-tertiary:hover { background: rgb(164 74 255 / 0.85); } .ds-btn-tertiary:focus-visible { outline: 2px solid #00C2FF; outline-offset: 2px; }"
     },
     {
+      "name": "Quaternary Button",
+      "kind": "button",
+      "refersTo": "button-quaternary",
+      "description": "NeonButton variant=\"quaternary\": a fourth action, where violet is already taken. `dashed` draws an outline's edge dashed, meaning a price we've seen: last sold is a dashed tertiary outline, lowest listed a dashed quaternary outline (dark values shown).",
+      "html": "<button class=\"ds-btn ds-btn-quaternary-dashed\">$0.25</button>",
+      "css": ".ds-btn-quaternary-dashed { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px dashed #FFE600; border-radius: 6px; background: transparent; color: #FFE600; font-family: Lexend, Arial, sans-serif; font-size: 0.75rem; line-height: 1rem; cursor: pointer; transition: background-color 150ms; } .ds-btn-quaternary-dashed:hover { background: #FFE600; color: #000; } .ds-btn-quaternary-dashed:focus-visible { outline: 2px solid #00C2FF; outline-offset: 2px; }"
+    },
+    {
       "name": "Text Field",
       "kind": "input",
       "refersTo": "input",

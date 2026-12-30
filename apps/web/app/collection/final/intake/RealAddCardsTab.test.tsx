@@ -7261,7 +7261,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     await waitFor(() => expect(screen.queryByText("Checking your binders…")).toBeNull());
   });
 
-  it("on a box run the Fits row sits under Save, above the card's Price", async () => {
+  it("on a box run the card's Price is on Save's row (NEO-1098), and the Fits row sits under both", async () => {
     mocks.oneOff.mockResolvedValue(fitsAnswer({ card1: [{ id: "b1", name: "Rookies" }] }));
     mocks.data.common = { v1: 0.25 };
     show([1], (n) => rowOf(n), "box");
@@ -7270,10 +7270,11 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     const saveButton = within(tile).getByRole("button", { name: `Save ${label(1)}` });
     const price = within(tile).getByRole("textbox", { name: `Price, ${label(1)}` });
     const follows = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    expect(follows(saveButton, fits)).toBe(true);
-    expect(follows(fits, price)).toBe(true);
-    // Its own row, not the Save row.
-    expect(price.closest("div.flex")).not.toBe(saveButton.closest("div.flex"));
+    // Read and tabbed in the order drawn: Save, the price beside it, then the Fits row.
+    expect(follows(saveButton, price)).toBe(true);
+    expect(follows(price, fits)).toBe(true);
+    expect(saveButton.parentElement!.contains(price)).toBe(true);
+    expect(saveButton.parentElement!.contains(fits)).toBe(false);
   });
 
   it("passes axe in light and dark with several binders, a cameo and a held card", async () => {
@@ -10397,6 +10398,63 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(soldLink()).toBeNull();
   });
 
+  const keyOf = () => lane().querySelector<HTMLElement>("[data-seen-price-key]");
+  /** The key's words a sighted collector sees. */
+  const keyed = () =>
+    Array.from(keyOf()?.children ?? [])
+      .filter((el) => !el.className.includes("invisible"))
+      .map((el) => el.textContent);
+
+  it("NEO-1098: a tile's seen prices carry no captions; the column has one key, beside the Save buttons", async () => {
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: lowestListed });
+    const tile = screen.getByRole("article", { name: CARD });
+    expect(within(tile).queryByText("Last sold")).toBeNull();
+    expect(within(tile).queryByText("Lowest listed")).toBeNull();
+    expect(keyed()).toEqual(["Last sold", "Lowest listed"]);
+    expect(keyOf()!.parentElement).toBe(within(lane()).getByRole("button", { name: /^Save \d+ matched$/ }).parentElement);
+  });
+
+  it("NEO-1098: the key shows only what a card there shows, and only on a box run", async () => {
+    mocks.data.sales = new Map([["card1|Good", { lowestListedCents: 25 }]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: lowestListed });
+    expect(keyed()).toEqual(["Lowest listed"]);
+    cleanup();
+    mocks.data.sales = new Map();
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    // Its room is held for the prices to land in.
+    expect(keyOf()).not.toBeNull();
+    expect(keyed()).toEqual([]);
+    cleanup();
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
+    show({ defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(keyOf()).toBeNull();
+  });
+
+  it("NEO-1098: a tile reads × and $, its fields keeping their names, on one row with Save", async () => {
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    const tile = within(screen.getByRole("article", { name: CARD }));
+    const count = tile.getByRole("textbox", { name: "Count" }) as HTMLInputElement;
+    const price = tile.getByRole("textbox", { name: `Price, ${CARD}` }) as HTMLInputElement;
+    expect(count.labels![0].textContent).toBe("×");
+    expect(price.labels![0].textContent).toBe("$");
+    expect(tile.queryByText("Count")).toBeNull();
+    expect(tile.queryByText("Price $")).toBeNull();
+    const row = tile.getByRole("button", { name: `Save ${CARD}` }).parentElement!;
+    expect(row.contains(count)).toBe(true);
+    expect(row.contains(price)).toBe(true);
+    // The drawer keeps its words.
+    fireEvent.click(tile.getByRole("button", { name: `Review ${CARD}` }));
+    const drawer = within(await screen.findByRole("dialog"));
+    expect((drawer.getByRole("textbox", { name: "Count" }) as HTMLInputElement).labels![0].textContent).toBe("Count");
+    expect((drawer.getByRole("textbox", { name: `Price, ${CARD}` }) as HTMLInputElement).labels![0].textContent).toBe("Price $");
+  });
+
   it("NEO-1098: a press fills the price with that exact amount, keeps it, and saves no card", async () => {
     mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
     show({ homeKind: "box", defaults: { condition: "Good" } });
@@ -10431,6 +10489,9 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     show({ homeKind: "box", defaults: { condition: "Good" } });
     fireEvent.click(await screen.findByRole("button", { name: `Review ${CARD}` }));
     const drawer = await screen.findByRole("dialog");
+    // No column key in the drawer: each button keeps its caption.
+    expect(within(drawer).getByText("Last sold")).toBeTruthy();
+    expect(within(drawer).getByText("Lowest listed")).toBeTruthy();
     const caveat = within(drawer).getByText(CAVEAT);
     expect(caveat.getAttribute("data-price-caveat")).toBe("form");
     expect(caveat.className).toContain("w-full");

@@ -1,8 +1,10 @@
 /**
  * NEO-1098 — what recent sales say about one card, as quick prices: the amount
- * on a button with "Last sold" or "Lowest listed" under it. A press fills the
- * price field it sits by and never saves. That this is not every marketplace is
- * said once a page (`PriceCaveat`).
+ * on a dashed button, purple for last sold and yellow for lowest listed, last
+ * sold always first. Which is which is said under each button, or once by a key
+ * (`SeenPriceKey`) over a column of them. A press fills the price field it sits
+ * by and never saves. That this is not every marketplace is said once a page
+ * (`PriceCaveat`).
  */
 import { useLayoutEffect, useState, type RefObject } from "react";
 import NeonButton from "@/components/modules/NeonButton";
@@ -13,33 +15,37 @@ import "./price-caveat.css";
 export const NOT_EVERY_MARKETPLACE = "Doesn't cover every marketplace.";
 
 const SEEN = [
-  { key: "lastSoldCents", caption: "Last sold" },
-  { key: "lowestListedCents", caption: "Lowest listed" },
+  { key: "lastSoldCents", caption: "Last sold", variant: "tertiary", swatch: "border-neon-purple-text" },
+  { key: "lowestListedCents", caption: "Lowest listed", variant: "quaternary", swatch: "border-neon-yellow-text" },
 ] as const;
 
 /** The values there are to show, last sold first; none for no value. */
 export function seenPrices(prices: CardPrices | undefined) {
-  return SEEN.flatMap(({ key, caption }) => {
-    const cents = prices?.[key];
-    return cents ? [{ key, caption, cents }] : [];
+  return SEEN.flatMap((of) => {
+    const cents = prices?.[of.key];
+    return cents ? [{ ...of, cents }] : [];
   });
 }
 
 /**
- * One captioned button per value, the two kept together so they wrap as a pair.
- * Nothing at all with no value, and while one loads. The caption is for the
- * eye: the button's name already says it.
+ * One button per value, the two kept together so they wrap as a pair. Nothing
+ * at all with no value, and while one loads. `captions` says which is which
+ * under each button; a column with a key turns them off. The caption is for the
+ * eye: the button's name already says it. So is the tooltip.
  */
 export default function SeenPriceButtons({
   prices,
   card,
   disabled = false,
+  captions = true,
   onFill,
 }: {
   prices: CardPrices | undefined;
   /** Which card, for the button's name. */
   card: string;
   disabled?: boolean;
+  /** `false` where a `SeenPriceKey` says which colour is which. */
+  captions?: boolean;
   /** Put this exact amount in the price field. */
   onFill: (cents: number) => void;
 }) {
@@ -47,22 +53,31 @@ export default function SeenPriceButtons({
   if (seen.length === 0) return null;
   return (
     <span className="flex items-start gap-1.5">
-      {seen.map(({ key, caption, cents }) => {
+      {seen.map(({ key, caption, variant, cents }) => {
         const amount = (cents / 100).toFixed(2);
+        const button = (
+          <NeonButton
+            key={key}
+            type="button"
+            size="1"
+            variant={variant}
+            outline
+            dashed
+            disabled={disabled}
+            aria-label={`$${amount} ${caption.toLowerCase()}, fills ${amount}, for ${card}`}
+            className="tabular-nums max-sm:min-h-11 sm:min-h-8"
+            onClick={() => onFill(cents)}
+          >
+            ${amount}
+            {/* The tooltip sits over the button, on a child a screen reader never meets:
+                on the button itself it would be read out after the name. */}
+            <span aria-hidden="true" title={caption} className="absolute inset-0" />
+          </NeonButton>
+        );
+        if (!captions) return button;
         return (
           <span key={key} className="flex flex-col items-center gap-0.5">
-            <NeonButton
-              type="button"
-              size="1"
-              variant="tertiary"
-              outline
-              disabled={disabled}
-              aria-label={`$${amount} ${caption.toLowerCase()}, fills ${amount}, for ${card}`}
-              className="tabular-nums max-sm:min-h-11 sm:min-h-8"
-              onClick={() => onFill(cents)}
-            >
-              ${amount}
-            </NeonButton>
+            {button}
             {/* `w-min` stacks the two words, so the caption is never wider than its button. */}
             <span aria-hidden="true" className="w-min text-center text-xs leading-3.5 text-ink-3">
               {caption}
@@ -71,6 +86,33 @@ export default function SeenPriceButtons({
         );
       })}
     </span>
+  );
+}
+
+/**
+ * Which colour is which, once over a column of cards: a swatch drawn like the
+ * button, then its words. Only what some card there shows is seen. The room for
+ * both is always taken, so nothing below moves when the prices land; an unseen
+ * entry goes first, leaving the seen one at the edge. For the eye: each button's
+ * name already says which it is.
+ */
+export function SeenPriceKey({
+  cards,
+  className = "",
+}: {
+  cards: readonly (CardPrices | undefined)[];
+  className?: string;
+}) {
+  const used = new Set<string>(cards.flatMap((prices) => seenPrices(prices).map((p) => p.key)));
+  return (
+    <p aria-hidden="true" data-seen-price-key className={`m-0 flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs text-ink-3 ${className}`}>
+      {SEEN.map(({ key, caption, swatch }) => (
+        <span key={key} className={`inline-flex items-center gap-1.5 whitespace-nowrap ${used.has(key) ? "" : "invisible -order-1"}`}>
+          <span className={`h-3 w-4.5 rounded-sm border border-dashed ${swatch}`} />
+          {caption}
+        </span>
+      ))}
+    </p>
   );
 }
 

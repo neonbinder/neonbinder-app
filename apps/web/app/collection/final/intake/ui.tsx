@@ -348,6 +348,9 @@ export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compac
 /* Quantity                                                            */
 /* ------------------------------------------------------------------ */
 
+/** NEO-1098: a tile's count box, three digits wide. */
+export const COMPACT_QTY_BOX = "w-9 px-1 text-center";
+
 /** Marks a quantity field, so Enter can find the next one down the column. */
 export const QTY_ATTR = "data-intake-qty";
 export const PRICE_ATTR = "data-intake-price";
@@ -371,12 +374,15 @@ export function QtyField({
   sim,
   onEnter,
   describedBy,
+  compact = false,
 }: {
   item: Item;
   sim: IntakeSim;
   onEnter?: () => void;
   /** NEO-1073: the id of the card's title, so the field is heard with the card it counts. */
   describedBy?: string;
+  /** NEO-1098: a tile's: "×" for the word, and a narrow box. The field keeps its name. */
+  compact?: boolean;
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -404,16 +410,18 @@ export function QtyField({
     if (Number.isFinite(n)) sim.actions.setQty(item.id, n);
     setDraft(null);
   };
+  const times = compact && !(item.had > 0);
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <label htmlFor={id} className="whitespace-nowrap text-ink-3">
-        {item.had > 0 ? `Had ${item.had} →` : "Qty"}
+    <div className={`flex items-center text-sm ${compact ? "gap-1" : "gap-2"}`}>
+      <label htmlFor={id} aria-hidden={times || undefined} className="whitespace-nowrap text-ink-3">
+        {item.had > 0 ? `Had ${item.had} →` : times ? "×" : "Qty"}
       </label>
       <Input
         bare
         ref={field}
         id={id}
         {...{ [QTY_ATTR]: item.id }}
+        aria-label={times ? "Qty" : undefined}
         inputMode="numeric"
         value={shown}
         disabled={!item.match.cardId}
@@ -448,7 +456,7 @@ export function QtyField({
             setDraft(null);
           } else save(draft);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
+        className={`${compact ? COMPACT_QTY_BOX : "w-14 px-2 text-right"} rounded-md border border-field-rule bg-field py-1 tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
         aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
@@ -503,8 +511,13 @@ const TEN_FITS = "hidden @[9rem]:contents";
  * saves the card), and returns focus to the field. `$10` shows only where its
  * `@container` ancestor is wide enough.
  *
- * `seen` (NEO-1098): the card's last sold and lowest listed prices, a captioned
- * button each in the same list. A press is a shortcut's, with the exact amount.
+ * `seen` (NEO-1098): the card's last sold and lowest listed prices, a button
+ * each in the same list, captioned. A press is a shortcut's, with the exact amount.
+ *
+ * `tile` (NEO-1098): a column tile's. "$" for "Price $", no captions (the column
+ * has a key), and no wrapper of its own around the message, so the field and its
+ * buttons are one flex item of the tile's action row, wrapping there as a unit,
+ * with a refusal on a row of its own under them.
  */
 export function PriceInput({
   owner,
@@ -513,6 +526,7 @@ export function PriceInput({
   disabled = false,
   shortcuts,
   seen,
+  tile = false,
   onCommit,
   onEnter,
 }: {
@@ -527,6 +541,8 @@ export function PriceInput({
   shortcuts?: { runCents: number | null };
   /** NEO-1098: what recent sales say about the card; `undefined`: nothing to show. */
   seen?: CardPrices;
+  /** NEO-1098: laid out for a column tile (see above). */
+  tile?: boolean;
   /** Focus left with a change: keep it, don't save. Only ever handed a price (or a blank). */
   onCommit: (text: string) => void;
   /** Enter: keep it and save the card. Only ever handed a price (or a blank). */
@@ -558,101 +574,120 @@ export function PriceInput({
     onCommit(text);
     filled();
   };
+  // A tile's row is one line when it fits, so the room for seen prices is held whether
+  // or not they have landed: the line never breaks anew under the collector's hand.
+  // `tile` with no shortcuts (the demo) has its sample prices at once: nothing to hold.
+  const tileRoom = !shortcuts ? "" : quick.length > 0 ? "w-[17rem]" : "w-32";
+  const line = (
+    <>
+      <div className={`flex items-center ${tile ? "gap-0.5" : "gap-1"}`}>
+        <label htmlFor={id} aria-hidden={tile || undefined} className="whitespace-nowrap text-ink-3">
+          {tile ? "$" : "Price $"}
+        </label>
+        <Input
+          bare
+          ref={field}
+          id={id}
+          {...{ [PRICE_ATTR]: owner }}
+          aria-label={`Price, ${cardLabel}`}
+          inputMode="decimal"
+          value={shown}
+          disabled={disabled}
+          aria-invalid={problem ? true : undefined}
+          onChange={(e) => {
+            const text = e.target.value.replace(/[^\d.]/g, "");
+            setDraft(text);
+            if (problem && !priceProblem(text)) setProblem(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              settle(shown, onEnter);
+            } else if (e.key === "Escape") {
+              if (draft !== null) e.stopPropagation();
+              setDraft(null);
+              setProblem(null);
+            } else if (e.key.length === 1 && !/[\d.]/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+            }
+          }}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={() => {
+            if (draft !== null) settle(draft, onCommit);
+          }}
+          className={`${tile ? "w-[3.75rem] px-1" : "w-16 px-2"} rounded-md border bg-field py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${
+            problem ? "border-notice-danger-ink" : "border-field-rule"
+          } ${RING}`}
+          aria-describedby={[problem ? errorId : null, `${id}-hint`].filter(Boolean).join(" ")}
+          aria-keyshortcuts="p"
+        />
+        <span id={`${id}-hint`} className="sr-only">
+          Enter keeps the price, saves and moves to the next card.
+        </span>
+      </div>
+      {(quick.length > 0 || hasSeen || (tile && !!shortcuts)) && (
+        // The quick prices pack from the left, one even gap apart, and may wrap
+        // among themselves. NEO-1098: seen prices arrive late, so beside $
+        // buttons the width is held for them (17rem, else the whole row),
+        // whatever is in it: the $ buttons never move when they land. With no
+        // $ buttons (the demo; a run price of $10 or more) there is nothing to
+        // hold still, and the content sizes it (a tile holds the pair's room
+        // then too, for its own line).
+        <div
+          className={
+            tile
+              ? `flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 ${tileRoom}`
+              : quick.length > 0
+                ? "flex max-w-96 flex-[1_1_min(17rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                : "flex max-w-96 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+          }
+        >
+          {quick.map((s) => {
+            const button = (
+              <NeonButton
+                key={s.label}
+                size="1"
+                variant="secondary"
+                outline
+                disabled={disabled}
+                aria-label={`${s.label} quick price, fills ${(s.cents / 100).toFixed(2)}, for ${cardLabel}`}
+                className="max-sm:min-h-11 sm:min-h-8"
+                onClick={() => fill(s.cents)}
+              >
+                {s.label}
+              </NeonButton>
+            );
+            return s.label === "$10" ? (
+              <span key={s.label} className={TEN_FITS}>
+                {button}
+              </span>
+            ) : (
+              button
+            );
+          })}
+          <SeenPriceButtons prices={seen} card={cardLabel} disabled={disabled} captions={!tile} onFill={fill} />
+        </div>
+      )}
+    </>
+  );
+  const refusal = problem && (
+    <span id={errorId} role="alert" className={`text-xs text-notice-danger-ink ${tile ? "basis-full" : "max-w-48"}`}>
+      {problem}
+    </span>
+  );
+  if (tile) {
+    return (
+      <>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">{line}</div>
+        {refusal}
+      </>
+    );
+  }
   return (
     <div className="flex flex-col gap-0.5 text-sm">
       {/* Top-aligned: a seen price's caption hangs below the line its button shares. */}
-      <div className="flex flex-wrap items-start gap-1">
-        <div className="flex items-center gap-1">
-          <label htmlFor={id} className="whitespace-nowrap text-ink-3">
-            Price $
-          </label>
-          <Input
-            bare
-            ref={field}
-            id={id}
-            {...{ [PRICE_ATTR]: owner }}
-            aria-label={`Price, ${cardLabel}`}
-            inputMode="decimal"
-            value={shown}
-            disabled={disabled}
-            aria-invalid={problem ? true : undefined}
-            onChange={(e) => {
-              const text = e.target.value.replace(/[^\d.]/g, "");
-              setDraft(text);
-              if (problem && !priceProblem(text)) setProblem(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                settle(shown, onEnter);
-              } else if (e.key === "Escape") {
-                if (draft !== null) e.stopPropagation();
-                setDraft(null);
-                setProblem(null);
-              } else if (e.key.length === 1 && !/[\d.]/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                e.preventDefault();
-              }
-            }}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={() => {
-              if (draft !== null) settle(draft, onCommit);
-            }}
-            className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${
-              problem ? "border-notice-danger-ink" : "border-field-rule"
-            } ${RING}`}
-            aria-describedby={[problem ? errorId : null, `${id}-hint`].filter(Boolean).join(" ")}
-            aria-keyshortcuts="p"
-          />
-          <span id={`${id}-hint`} className="sr-only">
-            Enter keeps the price, saves and moves to the next card.
-          </span>
-        </div>
-        {(quick.length > 0 || hasSeen) && (
-          // The quick prices pack from the left, one even gap apart, and may wrap
-          // among themselves. NEO-1098: seen prices arrive late, so beside $
-          // buttons the width is held for them (17rem, else the whole row),
-          // whatever is in it: the $ buttons never move when they land. With no
-          // $ buttons (the demo; a run price of $10 or more) there is nothing to
-          // hold still, and the content sizes it.
-          <div
-            className={
-              quick.length > 0
-                ? "flex max-w-96 flex-[1_1_min(17rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
-                : "flex max-w-96 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
-            }
-          >
-            {quick.map((s) => {
-              const button = (
-                <NeonButton
-                  key={s.label}
-                  size="1"
-                  variant="secondary"
-                  outline
-                  disabled={disabled}
-                  aria-label={`${s.label} quick price, fills ${(s.cents / 100).toFixed(2)}, for ${cardLabel}`}
-                  className="max-sm:min-h-11 sm:min-h-8"
-                  onClick={() => fill(s.cents)}
-                >
-                  {s.label}
-                </NeonButton>
-              );
-              return s.label === "$10" ? (
-                <span key={s.label} className={TEN_FITS}>
-                  {button}
-                </span>
-              ) : (
-                button
-              );
-            })}
-            <SeenPriceButtons prices={seen} card={cardLabel} disabled={disabled} onFill={fill} />
-          </div>
-        )}
-      </div>
-      {problem && (
-        <span id={errorId} role="alert" className="max-w-48 text-xs text-notice-danger-ink">
-          {problem}
-        </span>
-      )}
+      <div className="flex flex-wrap items-start gap-1">{line}</div>
+      {refusal}
     </div>
   );
 }
@@ -669,6 +704,7 @@ export function PriceField({
   onEnter,
   which = "",
   seen,
+  tile = false,
 }: {
   item: Item;
   defaults: Details;
@@ -679,6 +715,8 @@ export function PriceField({
   which?: string;
   /** NEO-1098: the card's seen prices (samples here). */
   seen?: CardPrices;
+  /** NEO-1098: laid out for a column tile (`PriceInput`). */
+  tile?: boolean;
 }) {
   // PriceInput hands over only a price or a blank (`priceProblem`).
   const parse = (text: string): number | null => (text ? Math.round(Number(text) * 100) : null);
@@ -689,6 +727,7 @@ export function PriceField({
       cents={effectiveDetails(item, defaults).priceCents}
       disabled={!item.match.cardId}
       seen={seen}
+      tile={tile}
       onCommit={(text) => onKeep(parse(text))}
       onEnter={(text) => onEnter?.(parse(text))}
     />

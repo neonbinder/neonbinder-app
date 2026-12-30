@@ -1,18 +1,19 @@
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import SeenPriceButtons, {
   EbaySoldLink,
   NOT_EVERY_MARKETPLACE,
   PriceCaveat,
+  SeenPriceKey,
   seenPrices,
   useSalesSeen,
   useSelectAfterFill,
 } from "./SalesSeen";
 import { cardPricesKey, CollectionStoreContext, type CardPrices, type CardPricesAsk, type CollectionStoreValue } from "../data/store";
 
-/** NEO-1098 — the seen prices as captioned quick prices, the one caveat, and the eBay sold link. */
+/** NEO-1098 — the seen prices as quick prices, their captions and key, the one caveat, and the eBay sold link. */
 afterEach(cleanup);
 
 const LAST = "$0.46 last sold, fills 0.46, for #1 Gooden";
@@ -39,16 +40,17 @@ describe("seenPrices", () => {
 });
 
 describe("SeenPriceButtons", () => {
-  it("shows each value as a button with its caption under it, the caption hidden from a screen reader", () => {
+  it("shows each value as a dashed button with its caption under it, the caption hidden from a screen reader", () => {
     buttons({ lastSoldCents: 46, lowestListedCents: 25 });
-    for (const [name, amount, caption] of [
-      [LAST, "$0.46", "Last sold"],
-      [LOWEST, "$0.25", "Lowest listed"],
+    for (const [name, amount, caption, hue] of [
+      [LAST, "$0.46", "Last sold", "purple"],
+      [LOWEST, "$0.25", "Lowest listed", "yellow"],
     ]) {
       const button = screen.getByRole("button", { name });
       expect(button.textContent).toBe(amount);
-      // NEO-1098: the seen prices are the purple ones, outlined like their neighbours.
-      expect(button.getAttribute("style")).toContain("--nb-ink: var(--neon-purple-text)");
+      // NEO-1098: last sold purple, lowest listed yellow, both outlined and dashed.
+      expect(button.getAttribute("style")).toContain(`--nb-ink: var(--neon-${hue}-text)`);
+      expect(button.className).toContain("neon-button-dashed");
       expect(button.getAttribute("style")).toContain("--nb-fill: transparent");
       expect(button.getAttribute("type")).toBe("button");
       expect(button.nextElementSibling!.textContent).toBe(caption);
@@ -57,6 +59,33 @@ describe("SeenPriceButtons", () => {
     // The two together and nothing else: no sentence, and no caveat on the card.
     expect(screen.getAllByRole("button")).toHaveLength(2);
     expect(screen.queryByText(NOT_EVERY_MARKETPLACE)).toBeNull();
+  });
+
+  it("says which in a tooltip that leaves the name alone and is not read out with it", () => {
+    buttons({ lastSoldCents: 46, lowestListedCents: 25 });
+    for (const [name, caption] of [
+      [LAST, "Last sold"],
+      [LOWEST, "Lowest listed"],
+    ]) {
+      const button = screen.getByRole("button", { name });
+      // Not on the button, where it would become its description.
+      expect(button.getAttribute("title")).toBeNull();
+      expect(button.getAttribute("aria-describedby")).toBeNull();
+      const tooltip = within(button).getByTitle(caption);
+      expect(tooltip.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("with `captions` off, is the two buttons and no words, last sold still first", () => {
+    render(
+      <Theme>
+        <SeenPriceButtons prices={{ lowestListedCents: 25, lastSoldCents: 46 }} card="#1 Gooden" captions={false} onFill={vi.fn()} />
+      </Theme>,
+    );
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([LAST, LOWEST]);
+    expect(screen.queryByText("Last sold")).toBeNull();
+    expect(screen.queryByText("Lowest listed")).toBeNull();
+    expect(screen.getByTitle("Last sold")).toBeTruthy();
   });
 
   it("shows the one value there is, and nothing at all for none", () => {
@@ -75,6 +104,40 @@ describe("SeenPriceButtons", () => {
     buttons({ lastSoldCents: 46, lowestListedCents: 25 }, onFill);
     fireEvent.click(screen.getByRole("button", { name: LOWEST }));
     expect(onFill.mock.calls).toEqual([[25]]);
+  });
+});
+
+describe("SeenPriceKey", () => {
+  const key = (cards: (CardPrices | undefined)[]) => {
+    const { container } = render(<SeenPriceKey cards={cards} />);
+    const root = container.querySelector("[data-seen-price-key]")!;
+    expect(root.getAttribute("aria-hidden")).toBe("true");
+    const entry = (words: string) => within(root as HTMLElement).getByText(words);
+    return { last: entry("Last sold"), lowest: entry("Lowest listed") };
+  };
+  const unseen = (el: HTMLElement) => el.className.split(" ").includes("invisible");
+
+  it("shows a dashed swatch in each button's colour, last sold first", () => {
+    const { last, lowest } = key([{ lastSoldCents: 46 }, { lowestListedCents: 25 }]);
+    expect([unseen(last), unseen(lowest)]).toEqual([false, false]);
+    expect(last.nextElementSibling).toBe(lowest);
+    expect(last.firstElementChild!.className).toContain("border-dashed border-neon-purple-text");
+    expect(lowest.firstElementChild!.className).toContain("border-dashed border-neon-yellow-text");
+  });
+
+  it("shows only the entries a card uses, the other keeping its room", () => {
+    let entries = key([{ lowestListedCents: 25 }, undefined]);
+    expect([unseen(entries.last), unseen(entries.lowest)]).toEqual([true, false]);
+    // Out of the way of the seen one, which stays at the right edge.
+    expect(entries.last.className).toContain("-order-1");
+    cleanup();
+    entries = key([{ lastSoldCents: 46 }]);
+    expect([unseen(entries.last), unseen(entries.lowest)]).toEqual([false, true]);
+  });
+
+  it("shows neither while nothing is seen, and still holds its room", () => {
+    const { last, lowest } = key([undefined, {}, { lastSoldCents: 0 }]);
+    expect([unseen(last), unseen(lowest)]).toEqual([true, true]);
   });
 });
 

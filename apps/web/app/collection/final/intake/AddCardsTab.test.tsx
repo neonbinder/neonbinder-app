@@ -1009,6 +1009,15 @@ describe("the demo's seen prices (NEO-1098)", () => {
       expect(buttons.map((b) => b.textContent)).toEqual(["$0.46", "$0.25"]);
       expect(within(tile).queryByText(/we've seen/)).toBeNull();
       expect(within(tile).queryByText(CAVEAT)).toBeNull();
+      // No captions on the tile: the column's key says which colour is which.
+      expect(within(tile).queryByText("Last sold")).toBeNull();
+      const key = screen.getByRole("region", { name: /^Needs you, / }).querySelector("[data-seen-price-key]")!;
+      expect(Array.from(key.children, (el) => el.textContent)).toEqual(["Last sold", "Lowest listed"]);
+      expect(key.parentElement!.textContent).toMatch(/^Save \d+ matched/);
+      // "×" and "$" to look at; the fields keep their names.
+      const count = within(tile).getByRole("textbox", { name: /^(Qty|Had \d+ →)$/ }) as HTMLInputElement;
+      expect(count.labels![0].textContent).toMatch(/^(×|Had \d+ →)$/);
+      expect(field().labels![0].textContent).toBe("$");
       // NEO-1098: the run bar's suggestion says it too; `price-caveat.css` then shows only that one.
       expect(screen.getAllByText(CAVEAT).map((c) => c.getAttribute("data-price-caveat"))).toEqual(["suggestion", "footnote"]);
       const footnote = review().getByText(CAVEAT);
@@ -1027,6 +1036,7 @@ describe("the demo's seen prices (NEO-1098)", () => {
       expect(review().getAllByRole("listitem").length).toBeGreaterThan(0);
       expect(screen.queryByRole("button", { name: SEEN })).toBeNull();
       expect(screen.queryByText(CAVEAT)).toBeNull();
+      expect(document.querySelector("[data-seen-price-key]")).toBeNull();
     });
   });
 });

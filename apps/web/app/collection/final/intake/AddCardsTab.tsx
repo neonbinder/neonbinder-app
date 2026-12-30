@@ -23,7 +23,7 @@ import CardPhotoViewer from "@/components/modules/CardPhotoViewer/CardPhotoViewe
 import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
-import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
+import { EbaySoldLink, PriceCaveat, SeenPriceKey, seenPrices } from "../inventory/SalesSeen";
 import { soldSearchUrlOf } from "@/convex/lib/priceGuide";
 import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
@@ -691,29 +691,32 @@ export default function AddCardsTab() {
                 <span className="text-sm font-bold tabular-nums text-ink-2">{count}</span>
               </header>
               {isReview && (
-                // Always there, so the cards below it never shift when it would appear.
-                <NeonButton
-                  size="1"
-                  variant="primary"
-                  className="mb-2 max-sm:min-h-11"
-                  disabled={sim.counts.matched === 0}
-                  onClick={intake.actions.saveAllConfident}
-                >
-                  Save {sim.counts.matched} matched
-                </NeonButton>
-              )}
-              {isReview && wide && (
-                // Always there on a wide run, for the same reason.
-                <NeonButton
-                  size="1"
-                  variant="secondary"
-                  outline
-                  className="mb-2 max-sm:min-h-11"
-                  disabled={sim.counts.likelyBase === 0}
-                  onClick={intake.actions.saveLikelyBase}
-                >
-                  Save {sim.counts.likelyBase} Likely Base
-                </NeonButton>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  {/* Always there, so the cards below never shift when one would appear. */}
+                  <NeonButton
+                    size="1"
+                    variant="primary"
+                    className="max-sm:min-h-11"
+                    disabled={sim.counts.matched === 0}
+                    onClick={intake.actions.saveAllConfident}
+                  >
+                    Save {sim.counts.matched} matched
+                  </NeonButton>
+                  {wide && (
+                    <NeonButton
+                      size="1"
+                      variant="secondary"
+                      outline
+                      className="max-sm:min-h-11"
+                      disabled={sim.counts.likelyBase === 0}
+                      onClick={intake.actions.saveLikelyBase}
+                    >
+                      Save {sim.counts.likelyBase} Likely Base
+                    </NeonButton>
+                  )}
+                  {/* NEO-1098: which colour is which, for a box run's seen prices. */}
+                  {kind === "box" && <SeenPriceKey cards={items.map(seenOf)} className="ml-auto" />}
+                </div>
               )}
               {pile && (
                 <div className="mb-2 empty:hidden">
@@ -1104,9 +1107,10 @@ function ReviewTile({
         <NeonButton size="1" variant="secondary" outline onClick={onOpen} aria-keyshortcuts="o">
           Review
         </NeonButton>
-        <QtyField item={item} sim={sim} onEnter={onEnter} describedBy={titleId} />
+        <QtyField compact item={item} sim={sim} onEnter={onEnter} describedBy={titleId} />
         {onPriceEnter && (
           <PriceField
+            tile
             item={item}
             defaults={defaults}
             which={which}

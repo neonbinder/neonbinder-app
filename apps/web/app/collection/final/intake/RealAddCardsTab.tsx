@@ -146,6 +146,7 @@ import {
   HomeSelect,
   PINNED_FOOT,
   PRICE_ATTR,
+  COMPACT_QTY_BOX,
   PriceInput,
   QTY_ATTR,
   RING,
@@ -156,7 +157,7 @@ import {
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import CommonPrices from "./CommonPrices";
-import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
+import { EbaySoldLink, PriceCaveat, SeenPriceKey, seenPrices } from "../inventory/SalesSeen";
 import { goToCommonPrices, PRICE_ROW_ATTR, PRICE_UNSENT_ATTR } from "./goToCommonPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
@@ -3272,7 +3273,7 @@ function RunWorkspace({
           review
           action={
             // Always there, so the cards below never shift when one would appear.
-            <div className="mb-2 flex flex-wrap gap-2">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
               <NeonButton size="1" variant="primary" className="max-sm:min-h-11" disabled={matched.length === 0} onClick={() => saveAll(matched)}>
                 Save {matched.length} matched
               </NeonButton>
@@ -3281,6 +3282,8 @@ function RunWorkspace({
                   Save {likelyBase.length} Likely Base
                 </NeonButton>
               )}
+              {/* NEO-1098: which colour is which, for a box run's seen prices. */}
+              {price && <SeenPriceKey cards={review.map(salesSeenOf)} className="ml-auto" />}
             </div>
           }
           footer={
@@ -4753,6 +4756,7 @@ function ReviewTile({
           Review
         </NeonButton>
         <CountField
+          compact
           row={row}
           actions={actions}
           disabled={!canSave}
@@ -4761,6 +4765,23 @@ function ReviewTile({
           describedBy={row.cardPending ? `${titleId} ${reasonId}` : titleId}
         />
         {onSplit && <SplitButton size="1" describedBy={titleId} onSplit={onSplit} />}
+        {/* A box run's own price, on the same line when it fits and as one piece below when it doesn't
+            (NEO-1098): the binder's copy takes no price; copies left for the box do (NEO-974). */}
+        {price && (
+          <PriceInput
+            tile
+            owner={row.pairId}
+            cardLabel={label}
+            cents={price.shown(row)}
+            disabled={!row.cardId}
+            shortcuts={{ runCents: price.run(row) }}
+            seen={salesSeen}
+            onCommit={(text) => price.keep(row, text)}
+            onEnter={(text) => {
+              if (price.enter(row, text)) onSaved();
+            }}
+          />
+        )}
       </div>
       {/* Under Save, so the top card's Save stays put when the answer lands. */}
       <FitsRow
@@ -4774,24 +4795,6 @@ function ReviewTile({
           if (actions.fileIn(row, binder) && canSave) onSaved();
         }}
       />
-      {/* A box run's own price, under the Fits row: the binder's copy takes no price; copies left for the box do (NEO-974). */}
-      {price && (
-        // A block, not a flex row: the price line needs the tile's whole width to keep its buttons beside the box.
-        <div className="mt-2">
-          <PriceInput
-            owner={row.pairId}
-            cardLabel={label}
-            cents={price.shown(row)}
-            disabled={!row.cardId}
-            shortcuts={{ runCents: price.run(row) }}
-            seen={salesSeen}
-            onCommit={(text) => price.keep(row, text)}
-            onEnter={(text) => {
-              if (price.enter(row, text)) onSaved();
-            }}
-          />
-        </div>
-      )}
       {/* NEO-1098: asked only of a card that has a serial to give; typed or refused text is never
           hidden. The review panel always asks. */}
       {serialShown ? (
@@ -5030,6 +5033,7 @@ function CountField({
   held,
   onEnter,
   describedBy,
+  compact = false,
 }: {
   row: IntakeMatchRow;
   actions: RowActions;
@@ -5039,6 +5043,8 @@ function CountField({
   onEnter?: () => void;
   /** The id of the card's title, so the field is heard with the card it counts. */
   describedBy?: string;
+  /** NEO-1098: a tile's: "×" for the word, and a narrow box. The field keeps its name. */
+  compact?: boolean;
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -5069,16 +5075,18 @@ function CountField({
   }, [count, draft, typed]);
   /** NEO-939: the card is still loading. Held with aria-disabled, as Save is, so focus stays. */
   const pending = !!row.cardPending;
+  const times = compact && !(row.haveHere > 0);
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <label htmlFor={id} className="whitespace-nowrap text-ink-3">
-        {row.haveHere > 0 ? `Had ${row.haveHere} →` : "Count"}
+    <div className={`flex items-center text-sm ${compact ? "gap-1" : "gap-2"}`}>
+      <label htmlFor={id} aria-hidden={times || undefined} className="whitespace-nowrap text-ink-3">
+        {row.haveHere > 0 ? `Had ${row.haveHere} →` : times ? "×" : "Count"}
       </label>
       <Input
         bare
         ref={field}
         id={id}
         {...{ [QTY_ATTR]: row.pairId }}
+        aria-label={times ? "Count" : undefined}
         inputMode="numeric"
         value={shown}
         disabled={disabled && !pending}
@@ -5127,7 +5135,7 @@ function CountField({
           else actions.releaseScans(row);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
+        className={`${compact ? COMPACT_QTY_BOX : "w-14 px-2 text-right"} rounded-md border border-field-rule bg-field py-1 tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
         aria-describedby={[describedBy, `${id}-hint`, held ? `${id}-one` : null].filter(Boolean).join(" ")}
         aria-keyshortcuts="Enter"
       />

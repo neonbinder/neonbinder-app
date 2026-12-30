@@ -63,3 +63,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [space-y loses to a childs m-0](reference_space_y_loses_to_a_childs_margin_reset.md) — Tailwind v4 space-y is :where(); m-0 on a child kills the gap; use flex gap
 - [Say a line once per page by CSS](pattern_say_a_line_once_per_page_by_css.md) — data attribute plus :has(); first-in-document selector; dialogs excluded
 - [Percent flex-basis in a shrink-to-fit row wraps](reference_shrink_to_fit_flex_row_wraps_a_percent_basis_child.md) — wraps despite room; block wrapper, screenshot it
+- [Tooltip and dashed edge on a named button](reference_tooltip_and_dashed_edge_on_a_named_button.md) — title is read after aria-label; overlay child; dash is ::after, not shadow/outline

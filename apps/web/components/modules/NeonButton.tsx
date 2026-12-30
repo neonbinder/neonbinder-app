@@ -11,19 +11,26 @@ import React, { forwardRef } from "react";
  * - `primary`   Neon Green: the main action (Save, Next, Create).
  * - `secondary` Neon Blue: a second action beside the main one.
  * - `tertiary`  Neon Purple: a third action, beside green and blue.
+ * - `quaternary` Neon Yellow: a fourth, where purple is already taken (NEO-1098:
+ *               the lowest listed price beside the last sold one).
  * - `negative`  Show-Sign Pink: back out (Cancel, Close) or take something
  *               away (Delete, Remove, Discard, Abort, Clear).
  *
- * `outline` draws any of the four as an outline instead of a fill: the hue as
+ * `outline` draws any of the five as an outline instead of a fill: the hue as
  * text and edge on a clear ground, filling with the neon (and its ink) under
  * the pointer, as the collection's pack tray always has. A quiet neutral
  * action (Back, Style the spine) is `secondary outline`.
+ *
+ * `dashed` draws an outline's edge dashed (NEO-1098, Jason: a price we've seen,
+ * against the solid quick prices). A fill has no edge, so it does nothing there.
  */
-export type NeonButtonVariant = "primary" | "secondary" | "tertiary" | "negative";
+export type NeonButtonVariant = "primary" | "secondary" | "tertiary" | "quaternary" | "negative";
 
 export interface NeonButtonProps extends Omit<ButtonProps, "color" | "variant"> {
   variant?: NeonButtonVariant;
   outline?: boolean;
+  /** An outline's edge drawn dashed. */
+  dashed?: boolean;
   children: React.ReactNode;
 }
 
@@ -46,6 +53,12 @@ const HUES: Record<NeonButtonVariant, { fill: string; hover: string; ink: string
     hover: "var(--neon-purple-hover)",
     ink: "var(--on-neon-purple)",
     text: "var(--neon-purple-text)",
+  },
+  quaternary: {
+    fill: "var(--neon-yellow)",
+    hover: "var(--neon-yellow-hover)",
+    ink: "var(--on-neon-yellow)",
+    text: "var(--neon-yellow-text)",
   },
   negative: {
     fill: "var(--neon-pink)",
@@ -104,11 +117,12 @@ export function neonButtonPaint(variant: NeonButtonVariant, outline = false): Ne
  * so each mode gets its own grey. An outline fades to half. Set inline, so it
  * outranks the hover and Radix's grey disabled fill.
  */
-function disabledStyle(paint: NeonButtonPaint, filled: boolean): React.CSSProperties {
+function disabledStyle(paint: NeonButtonPaint, filled: boolean, dashed: boolean): React.CSSProperties {
   const off: React.CSSProperties = {
     backgroundColor: paint["--nb-fill"],
     color: paint["--nb-ink"],
-    boxShadow: `inset 0 0 0 1px ${paint["--nb-edge"]}`,
+    // A dashed edge is drawn by the class; a shadow here would rule over it solid.
+    boxShadow: dashed ? "none" : `inset 0 0 0 1px ${paint["--nb-edge"]}`,
     cursor: "not-allowed",
   };
   if (!filled) return { ...off, opacity: 0.5 };
@@ -116,22 +130,24 @@ function disabledStyle(paint: NeonButtonPaint, filled: boolean): React.CSSProper
 }
 
 const NeonButton = forwardRef<HTMLButtonElement, NeonButtonProps>(function NeonButton(
-  { variant = "primary", outline = false, size = "2", className, style, children, ...props },
+  { variant = "primary", outline = false, dashed = false, size = "2", className, style, children, ...props },
   ref,
 ) {
   const paint = neonButtonPaint(variant, outline);
   const ariaDisabled = props["aria-disabled"];
   const isDisabled = Boolean(props.disabled) || ariaDisabled === true || ariaDisabled === "true";
+  const dash = outline && dashed;
+  const base = dash ? "neon-button neon-button-dashed focus-outline" : "neon-button focus-outline";
   return (
     <Button
       {...props}
       ref={ref}
       size={size}
       variant="solid"
-      className={className ? `neon-button focus-outline ${className}` : "neon-button focus-outline"}
+      className={className ? `${base} ${className}` : base}
       style={{
         ...(paint as React.CSSProperties),
-        ...(isDisabled ? disabledStyle(paint, !outline) : null),
+        ...(isDisabled ? disabledStyle(paint, !outline, dash) : null),
         ...style,
       }}
     >
