@@ -166,6 +166,12 @@ test(
         await expect(priceOf(t, card)).toHaveAccessibleDescription("Enter keeps the price, saves and moves to the next card.");
         await expect(visibleCaveat(t)).toHaveCount(0);
       }
+      // Which colour is which is said once, by the lane's key, and by no tile.
+      for (const words of ["Last sold", "Lowest listed"]) {
+        const inLane = waiting.getByText(words, { exact: true });
+        await expect(inLane).toHaveCount(1);
+        await expect(inLane).toBeVisible();
+      }
 
       // --- A press fills the price, selected, and saves nothing ------------------------------------------------
       const nothingSaved = async () => {

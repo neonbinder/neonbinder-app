@@ -2,9 +2,9 @@
  * NEO-1098 — what recent sales say about one card, as quick prices: the amount
  * on a dashed button, purple for last sold and yellow for lowest listed, last
  * sold always first. Which is which is said under each button, or once by a key
- * (`SeenPriceKey`) over a column of them. A press fills the price field it sits
- * by and never saves. That this is not every marketplace is said once a page
- * (`PriceCaveat`).
+ * (`SeenPriceKey`) over a column of them, where each value also keeps its side.
+ * A press fills the price field it sits by and never saves. That this is not
+ * every marketplace is said once a page (`PriceCaveat`).
  */
 import { useLayoutEffect, useState, type RefObject } from "react";
 import NeonButton from "@/components/modules/NeonButton";
@@ -15,8 +15,15 @@ import "./price-caveat.css";
 export const NOT_EVERY_MARKETPLACE = "Doesn't cover every marketplace.";
 
 const SEEN = [
-  { key: "lastSoldCents", caption: "Last sold", variant: "tertiary", swatch: "border-neon-purple-text" },
-  { key: "lowestListedCents", caption: "Lowest listed", variant: "quaternary", swatch: "border-neon-yellow-text" },
+  { key: "lastSoldCents", caption: "Last sold", variant: "tertiary", swatch: "border-neon-purple-text", dotted: false },
+  {
+    key: "lowestListedCents",
+    caption: "Lowest listed",
+    variant: "quaternary",
+    swatch: "border-neon-yellow-text forced-colors-dotted",
+    // Forced colours takes the hues away, so this one's edge is dotted there.
+    dotted: true,
+  },
 ] as const;
 
 /** The values there are to show, last sold first; none for no value. */
@@ -30,8 +37,9 @@ export function seenPrices(prices: CardPrices | undefined) {
 /**
  * One button per value, the two kept together so they wrap as a pair. Nothing
  * at all with no value, and while one loads. `captions` says which is which
- * under each button; a column with a key turns them off. The caption is for the
- * eye: the button's name already says it. So is the tooltip.
+ * under each button; a column with a key turns them off, and a missing value
+ * then keeps its slot, so last sold is always the left one. The caption is for
+ * the eye: the button's name already says it. So is the tooltip.
  */
 export default function SeenPriceButtons({
   prices,
@@ -49,11 +57,13 @@ export default function SeenPriceButtons({
   /** Put this exact amount in the price field. */
   onFill: (cents: number) => void;
 }) {
-  const seen = seenPrices(prices);
-  if (seen.length === 0) return null;
+  if (seenPrices(prices).length === 0) return null;
   return (
     <span className="flex items-start gap-1.5">
-      {seen.map(({ key, caption, variant, cents }) => {
+      {SEEN.map(({ key, caption, variant, dotted }) => {
+        const cents = prices?.[key];
+        // About a price button wide.
+        if (!cents) return captions ? null : <span key={key} aria-hidden="true" data-seen-price-slot className="invisible w-12 shrink-0" />;
         const amount = (cents / 100).toFixed(2);
         const button = (
           <NeonButton
@@ -63,6 +73,7 @@ export default function SeenPriceButtons({
             variant={variant}
             outline
             dashed
+            forcedColorsDotted={dotted}
             disabled={disabled}
             aria-label={`$${amount} ${caption.toLowerCase()}, fills ${amount}, for ${card}`}
             className="tabular-nums max-sm:min-h-11 sm:min-h-8"

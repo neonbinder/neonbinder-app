@@ -575,9 +575,11 @@ export function PriceInput({
     filled();
   };
   // A tile's row is one line when it fits, so the room for seen prices is held whether
-  // or not they have landed: the line never breaks anew under the collector's hand.
+  // or not they have landed: the line doesn't break anew under the collector's hand.
+  // It is a minimum, so wider prices grow it, up to the tile. `100cqw` (the tile's
+  // inside), not `100%`: a percentage would not count towards the line's own width.
   // `tile` with no shortcuts (the demo) has its sample prices at once: nothing to hold.
-  const tileRoom = !shortcuts ? "" : quick.length > 0 ? "w-[17rem]" : "w-32";
+  const tileRoom = !shortcuts ? "" : quick.length > 0 ? "min-w-[min(17rem,100cqw)]" : "min-w-[min(8rem,100cqw)]";
   const line = (
     <>
       <div className={`flex items-center ${tile ? "gap-0.5" : "gap-1"}`}>
@@ -628,8 +630,8 @@ export function PriceInput({
       {(quick.length > 0 || hasSeen || (tile && !!shortcuts)) && (
         // The quick prices pack from the left, one even gap apart, and may wrap
         // among themselves. NEO-1098: seen prices arrive late, so beside $
-        // buttons the width is held for them (17rem, else the whole row),
-        // whatever is in it: the $ buttons never move when they land. With no
+        // buttons the width is held for them (at least 17rem, or the whole
+        // row): with ordinary prices the $ buttons don't move when they land. With no
         // $ buttons (the demo; a run price of $10 or more) there is nothing to
         // hold still, and the content sizes it (a tile holds the pair's room
         // then too, for its own line).

@@ -511,6 +511,15 @@ body {
 .rt-BaseButton.neon-button.neon-button-dashed:not(:disabled, [aria-disabled="true"]):active::after {
   border-color: var(--nb-edge-hover);
 }
+/* NEO-1098 — forced colours replaces the hues, so where two dashed edges must
+ * read apart one is dotted: NeonButton's `forcedColorsDotted`, and the class
+ * its key's swatch takes. */
+@media (forced-colors: active) {
+  .rt-BaseButton.neon-button.neon-button-dashed.neon-button-forced-dotted::after,
+  .forced-colors-dotted {
+    border-style: dotted;
+  }
+}
 
 /* NEO-645 — the Tidy Up walk is worked by thumb as often as by mouse, and
  * Radix's size-1 button is 24px high. On a coarse pointer the walk's size-1

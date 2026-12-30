@@ -23,6 +23,8 @@ import React, { forwardRef } from "react";
  *
  * `dashed` draws an outline's edge dashed (NEO-1098, Jason: a price we've seen,
  * against the solid quick prices). A fill has no edge, so it does nothing there.
+ * `forcedColorsDotted` draws that edge dotted in forced colours, where the hue
+ * that told two dashed buttons apart is gone.
  */
 export type NeonButtonVariant = "primary" | "secondary" | "tertiary" | "quaternary" | "negative";
 
@@ -31,6 +33,8 @@ export interface NeonButtonProps extends Omit<ButtonProps, "color" | "variant"> 
   outline?: boolean;
   /** An outline's edge drawn dashed. */
   dashed?: boolean;
+  /** A dashed edge drawn dotted in forced colours. */
+  forcedColorsDotted?: boolean;
   children: React.ReactNode;
 }
 
@@ -130,14 +134,15 @@ function disabledStyle(paint: NeonButtonPaint, filled: boolean, dashed: boolean)
 }
 
 const NeonButton = forwardRef<HTMLButtonElement, NeonButtonProps>(function NeonButton(
-  { variant = "primary", outline = false, dashed = false, size = "2", className, style, children, ...props },
+  { variant = "primary", outline = false, dashed = false, forcedColorsDotted = false, size = "2", className, style, children, ...props },
   ref,
 ) {
   const paint = neonButtonPaint(variant, outline);
   const ariaDisabled = props["aria-disabled"];
   const isDisabled = Boolean(props.disabled) || ariaDisabled === true || ariaDisabled === "true";
   const dash = outline && dashed;
-  const base = dash ? "neon-button neon-button-dashed focus-outline" : "neon-button focus-outline";
+  const dots = dash && forcedColorsDotted ? " neon-button-forced-dotted" : "";
+  const base = dash ? `neon-button neon-button-dashed${dots} focus-outline` : "neon-button focus-outline";
   return (
     <Button
       {...props}

@@ -88,6 +88,53 @@ describe("SeenPriceButtons", () => {
     expect(screen.getByTitle("Last sold")).toBeTruthy();
   });
 
+  const bare = (prices: CardPrices | undefined) =>
+    render(
+      <Theme>
+        <SeenPriceButtons prices={prices} card="#1 Gooden" captions={false} onFill={vi.fn()} />
+      </Theme>,
+    );
+  /** What the pair holds, left to right: a button's amount, or the empty slot. */
+  const slots = (container: HTMLElement) =>
+    Array.from(container.querySelector("[data-seen-price-slot]")?.parentElement?.children ?? [], (el) =>
+      el.tagName === "BUTTON" ? el.textContent : "slot",
+    );
+
+  it.each([
+    ["only a last sold price leaves the right slot empty", { lastSoldCents: 46 }, ["$0.46", "slot"]],
+    ["only a lowest listed price leaves the left slot empty", { lowestListedCents: 25 }, ["slot", "$0.25"]],
+  ])("with `captions` off, %s", (_case, prices, expected) => {
+    const { container } = bare(prices);
+    expect(slots(container)).toEqual(expected);
+    const slot = container.querySelector("[data-seen-price-slot]")!;
+    expect(slot.getAttribute("aria-hidden")).toBe("true");
+    expect(slot.className.split(" ")).toContain("invisible");
+    expect(slot.textContent).toBe("");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("with `captions` off, holds no slot with both values, and renders nothing with none", () => {
+    expect(bare({ lastSoldCents: 46, lowestListedCents: 25 }).container.querySelector("[data-seen-price-slot]")).toBeNull();
+    cleanup();
+    for (const none of [undefined, {}, { lastSoldCents: 0 }]) {
+      const { container } = bare(none);
+      expect(container.querySelector("[data-seen-price-slot]")).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("with captions, holds no slot for the missing value", () => {
+    const { container } = buttons({ lowestListedCents: 25 });
+    expect(container.querySelector("[data-seen-price-slot]")).toBeNull();
+  });
+
+  it("marks lowest listed, and not last sold, to be dotted in forced colours", () => {
+    buttons({ lastSoldCents: 46, lowestListedCents: 25 });
+    expect(screen.getByRole("button", { name: LOWEST }).className).toContain("neon-button-forced-dotted");
+    expect(screen.getByRole("button", { name: LAST }).className).not.toContain("neon-button-forced-dotted");
+  });
+
   it("shows the one value there is, and nothing at all for none", () => {
     buttons({ lastSoldCents: 125 });
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -123,6 +170,12 @@ describe("SeenPriceKey", () => {
     expect(last.nextElementSibling).toBe(lowest);
     expect(last.firstElementChild!.className).toContain("border-dashed border-neon-purple-text");
     expect(lowest.firstElementChild!.className).toContain("border-dashed border-neon-yellow-text");
+  });
+
+  it("marks the lowest listed swatch, as its button, to be dotted in forced colours", () => {
+    const { last, lowest } = key([{ lastSoldCents: 46, lowestListedCents: 25 }]);
+    expect(lowest.firstElementChild!.className).toContain("forced-colors-dotted");
+    expect(last.firstElementChild!.className).not.toContain("forced-colors-dotted");
   });
 
   it("shows only the entries a card uses, the other keeping its room", () => {

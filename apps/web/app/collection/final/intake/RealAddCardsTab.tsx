@@ -4764,7 +4764,6 @@ function ReviewTile({
           onEnter={onSaved}
           describedBy={row.cardPending ? `${titleId} ${reasonId}` : titleId}
         />
-        {onSplit && <SplitButton size="1" describedBy={titleId} onSplit={onSplit} />}
         {/* A box run's own price, on the same line when it fits and as one piece below when it doesn't
             (NEO-1098): the binder's copy takes no price; copies left for the box do (NEO-974). */}
         {price && (
@@ -4782,6 +4781,8 @@ function ReviewTile({
             }}
           />
         )}
+        {/* After the price: a second scan arriving doesn't push the field to another line mid-type. */}
+        {onSplit && <SplitButton size="1" describedBy={titleId} onSplit={onSplit} />}
       </div>
       {/* Under Save, so the top card's Save stays put when the answer lands. */}
       <FitsRow

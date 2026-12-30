@@ -9787,6 +9787,31 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
       expect(priceField().value).toBe(priceCents === null ? "1.00" : "0.25");
     });
 
+    it("Different Cards comes after the price field and its buttons", () => {
+      show(merged([1, 2]), { homeKind: "box" });
+      const before = [count(1), priceField(), screen.getByRole("button", { name: `$1 quick price, fills 0.99, for ${LABEL}` })];
+      for (const control of before) expect(control.compareDocumentPosition(different()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(different().closest("article")).toBe(priceField().closest("article"));
+    });
+
+    it("NEO-1098: a key entry goes when the last card with that price leaves the column", () => {
+      const three = { cardId: "card3", card: card(3) };
+      const view = show([scan(1), scan(3, three)], { homeKind: "box" });
+      const { condition } = mocks.data.salesAsked.at(-1)![0];
+      mocks.data.sales = new Map([
+        [`card1|${condition ?? ""}`, { lowestListedCents: 25 }],
+        [`card3|${condition ?? ""}`, { lastSoldCents: 46 }],
+      ]);
+      view.again();
+      const keyed = () =>
+        Array.from(document.querySelector("[data-seen-price-key]")!.children)
+          .filter((el) => !el.className.includes("invisible"))
+          .map((el) => el.textContent);
+      expect(keyed()).toEqual(["Last sold", "Lowest listed"]);
+      view.serve([scan(1)]);
+      expect(keyed()).toEqual(["Lowest listed"]);
+    });
+
     it("the quick prices still go by the run's price, not the line's", () => {
       show(merged([1, 2], {}, { linePriceCents: 1200 }), { homeKind: "box" });
       expect(screen.getByRole("button", { name: `$1 quick price, fills 0.99, for ${LABEL}` })).toBeTruthy();
