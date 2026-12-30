@@ -18,7 +18,7 @@ import type { Band } from "./sim";
  * run's matches. Pure, so the stage rules are tested without Convex.
  *
  * Every photo is in exactly one lane, left to right as the pipeline works
- * (the screen draws Pairing and Matching as one column, "Pairing & matching"):
+ * (the screen draws Reading, Pairing and Matching as one column, "Reading & matching"):
  *
  *   Reading:  uploaded, not cropped and read yet;
  *   Pairing:  read (or failed) and not in a pair: the loose pile;

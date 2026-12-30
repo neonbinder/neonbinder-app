@@ -241,7 +241,7 @@ describe("the demo's lanes (NEO-943)", () => {
   it("draws pairing and matching as one column", async () => {
     renderTab("collection");
     await ready();
-    expect(screen.getByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Reading & matching" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Pairing" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Matching" })).toBeNull();
   });
@@ -263,13 +263,13 @@ describe("the demo's lanes (NEO-943)", () => {
 
   it("counts a loose scan in the lane and the counter strip", async () => {
     await at10s(() => {
-      const lane = screen.getByRole("region", { name: /^Pairing & matching, / });
+      const lane = screen.getByRole("region", { name: /^Reading & matching, / });
       expect(within(lane).getByRole("heading", { name: /^Waiting for a partner/ }).textContent).toBe("Waiting for a partner (1)");
       // The loose scan's tile and the pairs still in pairing or matching.
       const tiles = within(lane).getAllByRole("listitem").length;
       expect(tiles).toBeGreaterThan(1);
-      expect(lane.getAttribute("aria-label")).toBe(`Pairing & matching, ${tiles}`);
-      expect(screen.getByText("Pairing & matching", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe(
+      expect(lane.getAttribute("aria-label")).toBe(`Reading & matching, ${tiles}`);
+      expect(screen.getByText("Reading & matching", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe(
         String(tiles),
       );
     });
@@ -283,11 +283,15 @@ describe("the demo's lanes (NEO-943)", () => {
           .filter((el) => Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && /scan_\d{4}[ab]\.jpg/.test(n.textContent!)))
           .map((el) => ({ drawn: el.closest(".sr-only") === null }));
 
-      const lane = screen.getByRole("region", { name: /^Pairing & matching, / });
+      const lane = screen.getByRole("region", { name: /^Reading & matching, / });
       expect(within(lane).getByRole("heading", { name: /^Waiting for a partner/ })).toBeTruthy();
       const tiles = within(lane).getAllByRole("listitem");
       expect(tiles.length).toBeGreaterThan(1);
-      for (const tile of tiles) {
+      // NEO-1098: a photo still being read shares the column, and says its file name.
+      // The loose scan and the pairs are those that say theirs to a screen reader.
+      const paired = tiles.filter((t) => fileNames(t).some((n) => !n.drawn));
+      expect(paired.length).toBeGreaterThan(1);
+      for (const tile of paired) {
         const names = fileNames(tile);
         expect(names.length).toBeGreaterThan(0);
         expect(names.filter((n) => n.drawn)).toEqual([]);

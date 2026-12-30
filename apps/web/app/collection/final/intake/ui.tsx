@@ -188,7 +188,7 @@ export function ScanImage({
   side: "front" | "back";
   size?: keyof typeof SIZE_WIDTH;
   stage?: Stage;
-  /** NEO-943 — Pairing & matching shows the picture alone; the file name stays for a screen reader. */
+  /** NEO-943 — Reading & matching shows the picture alone; the file name stays for a screen reader. */
   hideFileName?: boolean;
   /** NEO-481 — the collector's turn and crop from the viewer, drawn over the scan (demo only). */
   edit?: PhotoEdit;
@@ -309,8 +309,11 @@ export function StageBadge({ stage }: { stage: Stage }) {
 export function StageCounters({ sim, compact = false }: { sim: IntakeSim; compact?: boolean }) {
   const c = sim.counts;
   const cells: { label: string; value: number; tone: string }[] = [
-    { label: "Reading", value: c.by.uploading + c.by.reading, tone: "text-neon-blue-text" },
-    { label: "Pairing & matching", value: c.by.pairing + c.loose + c.by.matching, tone: "text-neon-purple-text" },
+    {
+      label: "Reading & matching",
+      value: c.by.uploading + c.by.reading + c.by.pairing + c.loose + c.by.matching,
+      tone: "text-neon-blue-text",
+    },
     { label: "Needs you", value: c.by.review, tone: "text-notice-warn-ink" },
     { label: "Saved", value: c.by.saved, tone: "text-neon-green-text" },
   ];
@@ -609,15 +612,15 @@ export function PriceInput({
         {(quick.length > 0 || hasSeen) && (
           // The quick prices pack from the left, one even gap apart, and may wrap
           // among themselves. NEO-1098: seen prices arrive late, so beside $
-          // buttons the width is held for them (16rem, else the whole row),
+          // buttons the width is held for them (19rem, else the whole row),
           // whatever is in it: the $ buttons never move when they land. With no
           // $ buttons (the demo; a run price of $10 or more) there is nothing to
           // hold still, and the content sizes it.
           <div
             className={
               quick.length > 0
-                ? "flex max-w-80 flex-[1_1_min(16rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
-                : "flex max-w-80 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                ? "flex max-w-96 flex-[1_1_min(19rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                : "flex max-w-96 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
             }
           >
             {quick.map((s) => {

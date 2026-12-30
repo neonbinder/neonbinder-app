@@ -252,7 +252,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * wrong offers "Start a new run"; one where nothing reached the lanes hides them.
  *
  * Every photo on the screen opens the card photo viewer (NEO-481): a loose
- * photo, a pair in Pairing & matching or Needs you, the review drawer's, and a Saved
+ * photo, a pair in Reading & matching or Needs you, the review drawer's, and a Saved
  * tile's, failed and unread photos too ("Crop by hand"), where auto crop most
  * often misses. There the collector turns a photo a quarter turn or crops it
  * by hand, and saving makes a new image file (the viewer is a dialog, so it
@@ -311,7 +311,7 @@ function liveOpener(key: string): HTMLElement | null {
 
 /**
  * A stable place for focus that lost its own: "Done adding photos" when it is
- * drawn, else the Pairing & matching column's heading. Used after a Back the user answered
+ * drawn, else the Reading & matching column's heading. Used after a Back the user answered
  * "Stay" (`useLeaveGuard`), and when a close takes away the control that held
  * focus (NEO-459). False while neither is drawn yet (the page is still loading),
  * so the leave guard tries again.
@@ -356,7 +356,7 @@ interface ReturningPhoto {
 /**
  * NEO-446: where focus goes after Bring back, called each time the lanes change.
  * Its button stays mounted until the photo repaints, so this waits on the lanes
- * rather than a timer. Then the photo's tile takes focus, or the Pairing & matching heading
+ * rather than a timer. Then the photo's tile takes focus, or the Reading & matching heading
  * if it came back as something else. A done photo can re-pair a moment after
  * that and take the tile with it, which also falls to the heading. Focus the
  * collector has moved elsewhere is left alone. Answers what to keep watching.
@@ -1991,8 +1991,7 @@ function RecentRuns({
 const doneRuns = new Set<string>();
 
 const LANE_LABEL = {
-  reading: "Cropping & reading",
-  pairing: "Pairing & matching",
+  reading: "Reading & matching",
   review: "Needs you",
   saved: "Saved",
 } as const;
@@ -2001,7 +2000,7 @@ const LANE_LABEL = {
 const MAX_PRICE_READS = 200;
 
 /**
- * NEO-939 — a wide pick's card moves from "Pairing & matching" to "Needs you"
+ * NEO-939 — a wide pick's card moves from "Reading & matching" to "Needs you"
  * once its check answers, taking the focused scan button with it. Focus follows
  * the same scan, else the column it was in; never the page body. A ref callback's
  * cleanup, so it reads focus before the tile is removed.
@@ -2184,7 +2183,7 @@ function RunWorkspace({
   /** The job says the collector closed it, on this screen or anywhere else (NEO-459). */
   closedByUser: boolean;
   doneRef: Ref<HTMLButtonElement>;
-  /** This commit's close just moved focus to the Pairing & matching heading (NEO-459). */
+  /** This commit's close just moved focus to the Reading & matching heading (NEO-459). */
   focusParked: RefObject<boolean>;
   /** NEO-975: send focus to the run's own common price choices; `back` returns to the card. */
   onPriceBar: (back: () => boolean, typedSince: TypedSince) => void;
@@ -3028,7 +3027,7 @@ function RunWorkspace({
     if (done && clear) doneRuns.delete(run._id);
   }, [done, clear, run._id]);
   // A Back answered "Stay" leaves focus nowhere (the page may have remounted):
-  // park it on "Done adding photos" when it is drawn, else the Pairing & matching heading.
+  // park it on "Done adding photos" when it is drawn, else the Reading & matching heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
 
   // NEO-760: cards arriving on an empty lane take focus to the first card's Count, from the
@@ -3059,8 +3058,7 @@ function RunWorkspace({
           <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
             {(
               [
-                ["Reading", lanes.reading.length, "text-neon-blue-text"],
-                ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
+                ["Reading & matching", working + lanes.loose.length, "text-neon-blue-text"],
                 ["Needs you", review.length, "text-notice-warn-ink"],
                 ["Saved", lanes.saved.length, "text-neon-green-text"],
               ] as const
@@ -3177,22 +3175,12 @@ function RunWorkspace({
         />
       )}
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
-        <Lane label={LANE_LABEL.reading} count={lanes.reading.length}>
-          {lanes.reading.map((i) => (
-            <li key={i.entryIndex} className="intake-arrive">
-              <PhotoTile
-                image={i}
-                label={labels.get(i.entryIndex) ?? i.originalName}
-                onOpen={(url, opener) =>
-                  openPhoto({ kind: "local", url, label: labels.get(i.entryIndex) ?? i.originalName, side: "front" }, opener, i.entryIndex)
-                }
-              />
-            </li>
-          ))}
-        </Lane>
-        {/* Loose photos and their pair button first (they may need the collector), then the pairs being matched. */}
-        <Lane label={LANE_LABEL.pairing} count={lanes.loose.length + lanes.matching.length} headingId={PAIRING_HEADING_ID}>
+      {/* NEO-1098: "Needs you" is the wide one: its price line, buttons and all, fits on one row. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)_minmax(0,1fr)]">
+        {/* NEO-1098: everything still working, in one column. Loose photos and their pair button first (they
+            may need the collector), then the pairs being matched, then the photos being read, which come and
+            go and so sit where they move nothing. */}
+        <Lane label={LANE_LABEL.reading} count={working + lanes.loose.length} headingId={PAIRING_HEADING_ID}>
           <LoosePile
             jobId={run.jobId}
             loose={lanes.loose}
@@ -3262,6 +3250,17 @@ function RunWorkspace({
               </li>
             );
           })}
+          {lanes.reading.map((i) => (
+            <li key={i.entryIndex} className="intake-arrive">
+              <PhotoTile
+                image={i}
+                label={labels.get(i.entryIndex) ?? i.originalName}
+                onOpen={(url, opener) =>
+                  openPhoto({ kind: "local", url, label: labels.get(i.entryIndex) ?? i.originalName, side: "front" }, opener, i.entryIndex)
+                }
+              />
+            </li>
+          ))}
         </Lane>
         <Lane
           label={LANE_LABEL.review}
@@ -3603,7 +3602,7 @@ const TILE_ROW = "flex flex-wrap items-center gap-2 rounded-md border-2 bg-surfa
 const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
 
 /**
- * NEO-943 — a Pairing & matching tile and its picture, as tall as Needs you's.
+ * NEO-943 — a Reading & matching tile and its picture, as tall as Needs you's.
  * The tile is a size container so the picture can be capped at the lane's own
  * width (`cqw`): a percentage can't, inside the shrink-wrapped thumb button.
  * Once loaded, the `<img>` takes its height from whichever cap bites first, so

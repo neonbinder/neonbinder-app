@@ -2,7 +2,7 @@
  * NEO-370 — the intake tab's leave-guard wiring. After "Done adding photos"
  * the tab arms `useLeaveGuard` until every column but Saved clears; the Done
  * memory (`doneRuns`) outlives a remount; a refused close disarms; a Back
- * answered "Stay" parks focus on Done, else the Pairing & matching heading.
+ * answered "Stay" parks focus on Done, else the Reading & matching heading.
  *
  * The guard itself is the real hook (its own test pins the DOM mechanics);
  * the wrapper below only records the options the tab hands it.
@@ -571,7 +571,7 @@ function setRun(
     lastActivityAt: 0,
   };
   mocks.data.job = { status: open ? "collecting" : "closed", streamClosedBy: closedBy };
-  // One read photo that is in no pair sits in the Pairing & matching column: not clear.
+  // One read photo that is in no pair sits in the Reading & matching column: not clear.
   mocks.data.images = images;
   mocks.data.pairs = [];
   mocks.data.matches = [];
@@ -834,7 +834,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     const runId = freshRunId();
     setRun(runId, { open: false, closedBy: "user", homeKind: "box" });
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     await act(async () => {});
     clickLink();
     expect(confirm).not.toHaveBeenCalled();
@@ -846,7 +846,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     const runId = freshRunId();
     setRun(runId, { open: false, closedBy: "user", homeKind: "box", images: [] });
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     await act(async () => {});
     clickLink();
     expect(confirm).not.toHaveBeenCalled();
@@ -859,7 +859,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     setRun(runId, { homeKind: "box" });
     mocks.data.job = undefined;
     const view = render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     setRun(runId, { open: false, closedBy: "user", homeKind: "box" });
     view.rerender(<Tab runId={runId} />);
     await act(async () => {});
@@ -888,7 +888,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     unmount();
     setRun(runId, { open: false, closedBy: "user" });
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     clickLink();
     expect(confirm).toHaveBeenCalledWith(LEAVE_INTAKE_LINE);
   });
@@ -903,7 +903,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
 
     setRun(runId, { open: false, closedBy: "user" }); // a card brought back from Set aside
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     clickLink();
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -921,7 +921,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     view.unmount();
 
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     await act(async () => {});
     expect(syncLink()).toBeNull();
   });
@@ -939,7 +939,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
     view.unmount();
 
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
     await act(async () => {});
     expect(syncLink()).toBeNull();
   });
@@ -983,21 +983,21 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       const runId = freshRunId();
       setRun(runId, { open: false, closedBy: "user" });
       render(<Tab runId={runId} />);
-      await screen.findByRole("heading", { name: "Pairing & matching" });
+      await screen.findByRole("heading", { name: "Reading & matching" });
       await act(async () => {});
       expect(closedLine()).toBeNull();
     });
   });
 
   describe("focus when the close takes the control that held it", () => {
-    it("from Done adding photos, lands on the Pairing & matching heading", async () => {
+    it("from Done adding photos, lands on the Reading & matching heading", async () => {
       const { land } = await closedWhileWatching("user");
       act(() => screen.getByRole("button", { name: "Done adding photos" }).focus());
       await land();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
     });
 
-    it("from inside the Scanner code panel, lands on the Pairing & matching heading", async () => {
+    it("from inside the Scanner code panel, lands on the Reading & matching heading", async () => {
       mocks.mutation("intakeScanner.scannerCodeForIntakeRun").mockResolvedValue("AB3X7K");
       const { land } = await closedWhileWatching("user");
       fireEvent.click(screen.getByRole("button", { name: "Use a scanner" }));
@@ -1005,7 +1005,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       act(() => icon.focus());
       await land();
       expect(screen.queryByRole("group", { name: "Scanner code" })).toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
     });
 
     it("leaves focus alone when the collector is working elsewhere on the screen", async () => {
@@ -1027,7 +1027,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       const { land } = await closedWhileWatching("idle");
       act(() => screen.getByRole("button", { name: "Done adding photos" }).focus());
       await land();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
     });
 
     it("an idle sweep's close parks focus from the drop zone too, and still arms nothing and says nothing", async () => {
@@ -1035,7 +1035,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       const { land } = await closedWhileWatching("idle", { homeKind: "box" });
       act(() => screen.getByLabelText(ZONE_NAME).focus());
       await land();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
       expect(closedLine()).toBeNull();
       expect(syncLink()).toBeNull();
       clickLink();
@@ -1059,7 +1059,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       setRun(runId, { open: false });
       view.rerender(<Tab runId={runId} />);
       await act(async () => {});
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
     });
 
     it("Done leaving without a close (its job reloading) doesn't leave a later close grabbing focus", async () => {
@@ -1088,7 +1088,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
       act(() => screen.getByRole("button", { name: "Done adding photos" }).focus());
       vi.useFakeTimers(NOW);
       await land();
-      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Pairing & matching" }));
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading & matching" }));
       expect(closedLine()).toBeNull();
       act(() => {
         vi.advanceTimersByTime(SPEECH_AFTER_FOCUS_MS - 1);
@@ -1265,11 +1265,11 @@ describe("RealAddCardsTab parkFocus", () => {
     expect(document.activeElement).toBe(done);
   });
 
-  it("falls back to the Pairing & matching column heading when Done is no longer drawn", async () => {
+  it("falls back to the Reading & matching column heading when Done is no longer drawn", async () => {
     const runId = freshRunId();
     setRun(runId, { open: false });
     render(<Tab runId={runId} />);
-    const heading = await screen.findByRole("heading", { name: "Pairing & matching" });
+    const heading = await screen.findByRole("heading", { name: "Reading & matching" });
     expect(screen.queryByRole("button", { name: "Done adding photos" })).toBeNull();
 
     let parked: boolean | undefined;
@@ -2817,7 +2817,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
       const runId = freshRunId();
       savedRun(runId, { homeKind: "box", open: false, closedBy: "idle" });
       render(<Tab runId={runId} />);
-      await screen.findByRole("heading", { name: "Pairing & matching" });
+      await screen.findByRole("heading", { name: "Reading & matching" });
       expect(print()).not.toBeNull();
     });
 
@@ -2827,7 +2827,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
       const row = mocks.data.job;
       mocks.data.job = undefined;
       const view = render(<Tab runId={runId} />);
-      await screen.findByRole("heading", { name: "Pairing & matching" });
+      await screen.findByRole("heading", { name: "Reading & matching" });
       expect(print()).toBeNull();
       mocks.data.job = row;
       view.rerender(<Tab runId={runId} />);
@@ -2844,7 +2844,7 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
         const runId = freshRunId();
         savedRun(runId, { homeKind, open: false }, { mode, status, totalImages: 2, failedImages: 0, rejectedEntries: 0 });
         render(<Tab runId={runId} />);
-        await screen.findByRole("heading", { name: "Pairing & matching" });
+        await screen.findByRole("heading", { name: "Reading & matching" });
       };
 
       it.each(["pending", "uploaded", "extracting", "processing", "pairing"])("offers nothing while it is %s", async (status) => {
@@ -3241,7 +3241,7 @@ describe("NEO-1102: Print new stickers, mid-run", () => {
   ])("on %s run", (_name, mode) => {
     const openZip = async (rows: unknown[], status: string) => {
       show(rows, { open: false }, undefined, { mode, status, totalImages: 4, failedImages: 0, rejectedEntries: 0 });
-      await screen.findByRole("heading", { name: "Pairing & matching" });
+      await screen.findByRole("heading", { name: "Reading & matching" });
     };
 
     it.each(["succeeded", "failed"])("is offered once it %s, only with something printed and something new", async (status) => {
@@ -3670,7 +3670,7 @@ describe("NEO-427: a Saved tile says where its photos are", () => {
 /* ------------------------------------------------------------------ */
 
 describe("NEO-943: pairing and matching share one column", () => {
-  const shared = () => screen.getByRole("region", { name: /^Pairing & matching, / });
+  const shared = () => screen.getByRole("region", { name: /^Reading & matching, / });
   /** What a sighted collector reads in `el`: its text less the screen-reader-only words. */
   const shownText = (el: Element) => {
     const copy = el.cloneNode(true) as Element;
@@ -3684,10 +3684,10 @@ describe("NEO-943: pairing and matching share one column", () => {
     setRun(runId, { images: [photo(0), photo(1), photo(2), photo(3)] });
     mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
 
     const lane = shared();
-    expect(lane.getAttribute("aria-label")).toBe("Pairing & matching, 3");
+    expect(lane.getAttribute("aria-label")).toBe("Reading & matching, 3");
     const tiles = within(lane).getAllByRole("listitem");
     expect(tiles).toHaveLength(4);
     expect(tiles[0].textContent).toContain("scan-2.jpg");
@@ -3700,9 +3700,30 @@ describe("NEO-943: pairing and matching share one column", () => {
     expect(screen.queryByRole("heading", { name: "Pairing" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Matching" })).toBeNull();
     // The count strip has the one entry too.
-    expect(screen.getByText("Pairing & matching", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe("3");
+    expect(screen.getByText("Reading & matching", { selector: "dt" }).parentElement?.querySelector("dd")?.textContent).toBe("3");
     expect(screen.queryByText("Pairing", { selector: "dt" })).toBeNull();
     expect(screen.queryByText("Matching", { selector: "dt" })).toBeNull();
+  });
+
+  it("NEO-1098: takes the photos still being read too, after the loose pile and the pairs, and counts all of them once", async () => {
+    const runId = freshRunId();
+    // 0 and 1 are a pair being matched, 2 is loose, 3 is still being read.
+    setRun(runId, { images: [photo(0), photo(1), photo(2), { ...photo(3), status: "processing" }] });
+    mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
+    render(<Tab runId={runId} />);
+    await screen.findByRole("heading", { name: "Reading & matching" });
+
+    expect(shared().getAttribute("aria-label")).toBe("Reading & matching, 3");
+    const tiles = within(shared()).getAllByRole("listitem");
+    expect(tiles.at(-1)!.textContent).toContain("scan-3.jpg");
+    expect(tiles.at(-1)!.textContent).toContain("Cropping & reading");
+    expect(tiles.at(-2)!.textContent).toContain("Matching…");
+    // Three columns, and a count for each.
+    expect(screen.getAllByRole("region", { name: /^(Reading & matching|Needs you|Saved), / })).toHaveLength(3);
+    const counts = screen.getByRole("group", { name: "Run counts" });
+    expect([...counts.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["Reading & matching", "Needs you", "Saved"]);
+    expect(counts.querySelector("dd")?.textContent).toBe("3");
+    expect(screen.queryByRole("heading", { name: "Cropping & reading" })).toBeNull();
   });
 
   it("says each pair is being matched; a screen reader also hears the player and number, else the photo's name", async () => {
@@ -3714,7 +3735,7 @@ describe("NEO-943: pairing and matching share one column", () => {
       { frontIndex: 4, backIndex: 5 },
     ];
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
 
     const tiles = within(shared()).getAllByRole("listitem");
     // The words beside each thumbnail.
@@ -3738,7 +3759,7 @@ describe("NEO-943: pairing and matching share one column", () => {
       ],
     });
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
 
     const lane = shared();
     const lines = (button: Element) => Array.from(button.children, (line) => line.textContent);
@@ -3759,7 +3780,7 @@ describe("NEO-943: pairing and matching share one column", () => {
     setRun(runId, { images: [photo(0), photo(1), photo(2)] });
     mocks.data.pairs = [{ frontIndex: 0, backIndex: 1 }];
     render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
+    await screen.findByRole("heading", { name: "Reading & matching" });
 
     const pictures = () => Array.from(shared().querySelectorAll("img"));
     expect(pictures()).toHaveLength(2);
@@ -3782,25 +3803,25 @@ describe("NEO-943: pairing and matching share one column", () => {
       setRun(runId, { images: [...loose, 4, 5, 6, 7, 8, 9].map(photo) });
       mocks.data.pairs = pairs;
     };
-    const list = () => screen.queryByRole("group", { name: "Pairing & matching list" });
+    const list = () => screen.queryByRole("group", { name: "Reading & matching list" });
 
     show([1, 2, 3]);
     const view = render(<Tab runId={runId} />);
-    await screen.findByRole("heading", { name: "Pairing & matching" });
-    expect(shared().getAttribute("aria-label")).toBe("Pairing & matching, 6");
+    await screen.findByRole("heading", { name: "Reading & matching" });
+    expect(shared().getAttribute("aria-label")).toBe("Reading & matching, 6");
     expect(list()).toBeNull();
     const tile = within(shared()).getByRole("button", { name: /scan-1\.jpg$/, pressed: false });
 
     show([0, 1, 2, 3]);
     view.rerender(<Tab runId={runId} />);
-    expect(screen.getByRole("region", { name: "Pairing & matching, 7" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Reading & matching, 7" })).toBeTruthy();
     expect(list()!.getAttribute("tabindex")).toBe("0");
     expect(within(list()!).getByRole("button", { name: "Select 2 to Pair" })).toBeTruthy();
     expect(within(list()!).getAllByText("Matching…")).toHaveLength(3);
     expect(within(shared()).getByRole("button", { name: /scan-1\.jpg$/, pressed: false })).toBe(tile);
 
     await expectAccessibleInBothModes(view.container, {
-      label: "Intake, a scrolling Pairing & matching lane",
+      label: "Intake, a scrolling Reading & matching lane",
       rerender: () => view.rerender(<Tab runId={runId} />),
     });
   });
@@ -3809,7 +3830,7 @@ describe("NEO-943: pairing and matching share one column", () => {
 describe("a lane that scrolls takes the keyboard (NEO-452)", () => {
   const reading = (count: number) =>
     Array.from({ length: count }, (_, i) => ({ ...photo(i), status: "processing" }));
-  const list = () => screen.queryByRole("group", { name: "Cropping & reading list" });
+  const list = () => screen.queryByRole("group", { name: "Reading & matching list" });
 
   it("has no Tab stop until it can scroll, then a named one around the same list", () => {
     const runId = freshRunId();
@@ -3817,7 +3838,7 @@ describe("a lane that scrolls takes the keyboard (NEO-452)", () => {
     const view = render(<Tab runId={runId} />);
     expect(list()).toBeNull();
     // No scroll container at all below the threshold: axe would ask for a Tab stop on one.
-    const lane = screen.getByRole("region", { name: "Cropping & reading, 6" });
+    const lane = screen.getByRole("region", { name: "Reading & matching, 6" });
     expect(lane.querySelector('[class*="overflow-"]')).toBeNull();
     const tile = screen.getByText("scan-0.jpg");
 
@@ -4004,7 +4025,7 @@ describe("RealAddCardsTab while the shelf or the open run loads (NEO-416)", () =
   });
 });
 
-describe("NEO-441: the Pairing & matching column's button says what it needs next", () => {
+describe("NEO-441: the Reading & matching column's button says what it needs next", () => {
   const SELECT_TWO = "Select 2 to Pair";
   const SELECT_PARTNER = "Select Partner";
   const PAIR = "Pair Images";
@@ -4188,9 +4209,9 @@ describe("NEO-446: setting a loose photo aside", () => {
     expect(back.parentElement?.className).toContain("flex-col");
   });
 
-  it("a photo set aside leaves Pairing & matching, can't be picked to pair, and is listed with Bring back", async () => {
+  it("a photo set aside leaves Reading & matching, can't be picked to pair, and is listed with Bring back", async () => {
     const { runId } = openWith([photo(0), { ...tooBig(1), setAside: true }]);
-    expect(stat("Pairing & matching")).toBe("1");
+    expect(stat("Reading & matching")).toBe("1");
     expect(screen.queryByRole("button", { name: "Set aside scan-1.jpg" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again: scan-1.jpg" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^scan-1\.jpg/ })).toBeNull();
@@ -4220,7 +4241,7 @@ describe("NEO-446: setting a loose photo aside", () => {
 
     setRun(runId, { images: [{ ...photo(0), setAside: true }] });
     rerender(<Tab runId={runId} />);
-    await waitFor(() => expect(stat("Pairing & matching")).toBe("0"));
+    await waitFor(() => expect(stat("Reading & matching")).toBe("0"));
     clickLink();
     expect(confirm).not.toHaveBeenCalled();
   });
@@ -4357,7 +4378,7 @@ describe("NEO-446: setting a loose photo aside", () => {
       await waitFor(() => expect(document.activeElement).toBe(tile(1)));
     });
 
-    it("falls to the Pairing & matching heading when the photo comes back in a pair", async () => {
+    it("falls to the Reading & matching heading when the photo comes back in a pair", async () => {
       const { repaint } = await pressBack();
       repaint([photo(0), photo(1)], [{ frontIndex: 0, backIndex: 1 }]);
       await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -4586,7 +4607,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
       );
       expect(lines().some((l) => l.includes("all in"))).toBe(false);
       expect(screen.getByRole("button", { name: "Start a new run" })).toBeTruthy();
-      expect(screen.queryByRole("heading", { name: "Pairing & matching" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Reading & matching" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Done adding photos" })).toBeNull();
       expect(screen.queryByLabelText(ZONE_NAME)).toBeNull();
     });
@@ -4601,7 +4622,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
       open(runId);
       expect(lines()).toContain(MOST_UNREAD);
       expect(screen.getByRole("button", { name: "Start a new run" })).toBeTruthy();
-      expect(await screen.findByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Reading & matching" })).toBeTruthy();
     });
 
     describe("NEO-484: a partial failure where most failed photos wouldn't open", () => {
@@ -4628,7 +4649,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
         expect(lines()).toContain(MOST_UNOPENED);
         expect(lines()).not.toContain(MOST_UNREAD);
         expect(screen.getByRole("button", { name: "Start a new run" })).toBeTruthy();
-        expect(await screen.findByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+        expect(await screen.findByRole("heading", { name: "Reading & matching" })).toBeTruthy();
       });
 
       it("a mix with no majority that wouldn't open keeps the plain line", () => {
@@ -4657,7 +4678,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
       open(runId);
       expect(lines()).toContain("This run's photos are all in. To add more, start a new run.");
       expect(screen.queryByRole("button", { name: "Start a new run" })).toBeNull();
-      expect(await screen.findByRole("heading", { name: "Pairing & matching" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Reading & matching" })).toBeTruthy();
     });
 
     it("a zip still unpacking says so, calmly", () => {
@@ -4733,7 +4754,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
       expect(lines()).toContain("Our photo reader hit a snag. That's on us. Start a new run and send them again.");
       expect(screen.getByRole("button", { name: "Start a new run" })).toBeTruthy();
       // The lanes stay: they may hold saved cards.
-      expect(screen.queryByRole("heading", { name: "Pairing & matching" })).not.toBeNull();
+      expect(screen.queryByRole("heading", { name: "Reading & matching" })).not.toBeNull();
     });
 
     it("the line passes axe in both modes, with and without the button", async () => {
@@ -5874,10 +5895,10 @@ describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
     const checklist = await screen.findByRole("region", { name: "Checklist stand-in" });
     expect(checklist.getAttribute("data-variant")).toBe("v1");
     expect(checklist.textContent).toBe("1988 Topps Base");
-    // After the drop zone and after the lanes (the Pairing & matching lane is on the board), at the bottom of the tab.
+    // After the drop zone and after the lanes (the Reading & matching lane is on the board), at the bottom of the tab.
     const zone = screen.getByLabelText("Drag your card photos here, or browse your files");
     expect(zone.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const pairing = await screen.findByRole("heading", { name: "Pairing & matching" });
+    const pairing = await screen.findByRole("heading", { name: "Reading & matching" });
     expect(pairing.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -8525,7 +8546,7 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
   const save = () => mocks.mutation("intakeRuns.saveIntakeMatch");
   const button = (name: string) => screen.getByRole("button", { name });
 
-  it("holds a card being checked in Pairing & matching", () => {
+  it("holds a card being checked in Reading & matching", () => {
     show([rowOf(1), rowOf(2, { checkState: "pending", versionBand: undefined, bulkGroup: undefined })]);
     expect(button("Save #1 Player 1")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Save #2 Player 2" })).toBeNull();

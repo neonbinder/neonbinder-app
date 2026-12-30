@@ -81,8 +81,8 @@ import "./intake.css";
  * in the demo store, so they show up in the binder or box straight away.
  *
  * One screen, the full width. The run's setup is a control bar that stays
- * editable the whole run; below it one lane per stage (pairing and matching
- * share one, "Pairing & matching"), and every card
+ * editable the whole run; below it three lanes (reading, pairing and matching
+ * share one, "Reading & matching"), and every card
  * travels left to right as the (scripted) pipeline works on it.
  *
  * Built for speed:
@@ -107,12 +107,11 @@ import "./intake.css";
  */
 
 const LANES: { stages: Stage[]; label: string }[] = [
-  { stages: ["uploading", "reading"], label: STAGE_LABEL.reading },
-  { stages: ["pairing", "matching"], label: "Pairing & matching" },
+  { stages: ["uploading", "reading", "pairing", "matching"], label: "Reading & matching" },
   { stages: ["review"], label: STAGE_LABEL.review },
   { stages: ["saved"], label: STAGE_LABEL.saved },
 ];
-const REVIEW_LANE = 2;
+const REVIEW_LANE = 1;
 
 /** A lane's tile, for focus and scrolling. */
 const TILE_ATTR = "data-intake-tile";
@@ -609,7 +608,7 @@ export default function AddCardsTab() {
         </dl>
       </details>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)_minmax(0,1fr)]">
         {LANES.map((lane, n) => {
           const items = lanes[n];
           const isReview = n === REVIEW_LANE;
@@ -872,7 +871,7 @@ function MiniTile({
 }) {
   const title = item.stage === "saved" ? cardTitle(item.match.cardId) : (item.read.player ?? "Reading…");
   const wideSaved = wide && item.stage === "saved";
-  // NEO-943: in Pairing & matching the file name is for a screen reader only.
+  // NEO-943: in Reading & matching the file name is for a screen reader only.
   const inPairing = item.stage === "pairing" || item.stage === "matching";
   // The scan opens the viewer; the words beside it select the card. A narrow
   // lane (three or more columns at desktop) has no room for both on a row, so
