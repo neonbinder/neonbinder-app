@@ -160,6 +160,7 @@ import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
 import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
+import { asksForSerial } from "@/convex/lib/serialAsk";
 import WidePickChecklist from "./WidePickChecklist";
 import { CheckActions, DrawerVersions, GroupQuestion, Prompt } from "./wideChecks";
 import AddCardsChecklist from "./AddCardsChecklist";
@@ -4783,17 +4784,21 @@ function ReviewTile({
           />
         </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <SerialField
-          row={row}
-          label={label}
-          serials={serials}
-          reading={!wide && row.checkState === "pending"}
-          onEnter={() => {
-            if (actions.save(row) && canSave) onSaved();
-          }}
-        />
-      </div>
+      {/* NEO-1098: asked only of a card that has a serial to give; typed or refused text is never
+          hidden. The review panel always asks. */}
+      {(asksForSerial(row) || serials.shown(row) !== "" || serials.refused(row.pairId) !== undefined) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <SerialField
+            row={row}
+            label={label}
+            serials={serials}
+            reading={!wide && row.checkState === "pending"}
+            onEnter={() => {
+              if (actions.save(row) && canSave) onSaved();
+            }}
+          />
+        </div>
+      )}
     </article>
   );
 }

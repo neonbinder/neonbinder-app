@@ -169,7 +169,7 @@ const wide = vi.hoisted(() => {
       let rows = rowsOf.get(matches);
       if (!rows) {
         rows = (matches as Row[]).map((match) => {
-          const { card: _card, candidates, variations, haveHere: _have, checklistId: _list, cardTitle: _title, compsLine: _comps, soldSearchUrl: _sold, ...row } = match;
+          const { card: _card, candidates, variations, haveHere: _have, hasPrintRun: _run, checklistId: _list, cardTitle: _title, compsLine: _comps, soldSearchUrl: _sold, ...row } = match;
           return { ...row, candidateIds: candidates.map((c) => c._id), variationIds: variations.map((c) => c._id) };
         });
         rowsOf.set(matches, rows);
@@ -189,6 +189,7 @@ const wide = vi.hoisted(() => {
             title: row.cardTitle,
             compsLine: row.compsLine,
             soldSearchUrl: row.soldSearchUrl,
+            hasPrintRun: row.hasPrintRun,
             haveHere: row.haveHere ?? 0,
           });
         }
@@ -4855,6 +4856,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
+    hasPrintRun: true,
     ...extra,
   });
   /** One pair waiting in Needs you (or Saved, with `savedAt`), on a binder or box run. */
@@ -6029,6 +6031,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
+    hasPrintRun: true,
     ...extra,
   });
   const pairsOf = (ns: number[]) => ns.map((n) => ({ frontIndex: n * 2, backIndex: n * 2 + 1 }));
@@ -6915,6 +6918,7 @@ describe("NEO-925: a card names the smart binders it fits, and files there in on
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
+    hasPrintRun: true,
     ...extra,
   });
   const smart = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
@@ -8522,6 +8526,7 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
+    hasPrintRun: true,
     checkState: "done",
     versionBand: "matched",
     bulkGroup: "matched",
@@ -8689,6 +8694,44 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
     mocks.data.matches = rows(7);
     view.rerender(<Tab runId={runId} />);
     expect(handed()).toEqual([{ pairId: "pair1", cardId: "card1", checklistId: "list1", savedAt: 7 }]);
+  });
+
+  describe("NEO-1098: which tiles ask for a serial number", () => {
+    const serialBox = () => screen.queryByRole("textbox", { name: "Serial number, #1 Player 1" });
+    const drawerSerial = () => {
+      fireEvent.click(button("Review #1 Player 1"));
+      return within(screen.getByRole("dialog", { name: "#1 Player 1" })).queryByRole("textbox", { name: "Serial number, #1 Player 1" });
+    };
+
+    it("asks for none where nothing has a print run and no serial was read; the review panel still asks", () => {
+      show([rowOf(1, { hasPrintRun: false })]);
+      expect(serialBox()).toBeNull();
+      expect(drawerSerial()).not.toBeNull();
+    });
+
+    it("asks where the card or its checklist has a print run", () => {
+      show([rowOf(1, { hasPrintRun: true })]);
+      expect(serialBox()).not.toBeNull();
+    });
+
+    it("asks where a serial was read off the card, and still once it is cleared", () => {
+      const view = show([rowOf(1, { hasPrintRun: false, serialNumber: "3/50" })]);
+      expect((serialBox() as HTMLInputElement).value).toBe("3/50");
+      mocks.data.matches = [rowOf(1, { hasPrintRun: false, serialNumber: "" })];
+      view.again();
+      expect((serialBox() as HTMLInputElement).value).toBe("");
+    });
+
+    it("never hides what the collector typed in the review panel", () => {
+      mocks.mutation("intakeRuns.setIntakeMatchSerial").mockReturnValue(new Promise(() => {}));
+      show([rowOf(1, { hasPrintRun: false })]);
+      const inDrawer = drawerSerial()!;
+      fireEvent.change(inDrawer, { target: { value: "7/25" } });
+      fireEvent.blur(inDrawer);
+      fireEvent.click(within(screen.getByRole("dialog", { name: "#1 Player 1" })).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog", { name: "#1 Player 1" })).toBeNull();
+      expect((serialBox() as HTMLInputElement).value).toBe("7/25");
+    });
   });
 
   it("sends a serial number typed just before Save, as one copy", () => {
@@ -9417,6 +9460,7 @@ describe("NEO-1073: a card scanned more than once is one tile", () => {
     reason: "numberAndPlayer",
     confidence: 97,
     haveHere: 0,
+    hasPrintRun: true,
     ...extra,
   });
   const tileOf = (ns: number[], extra: Record<string, unknown> = {}) => ({

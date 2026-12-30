@@ -112,6 +112,7 @@ export function joinWideRows(
       variations: many(variationIds),
       card: card ? summary(card) : null,
       haveHere: card?.haveHere ?? 0,
+      hasPrintRun: card?.hasPrintRun ?? false,
       ...(card
         ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine, soldSearchUrl: card.soldSearchUrl }
         : {}),

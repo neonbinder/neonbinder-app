@@ -117,6 +117,8 @@ import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
 import { soldSearchUrlOf } from "./lib/priceGuide";
+import { bornCardPrintRun } from "./features/deriveCardFeatures";
+import { validPrintRun } from "./lib/variantPrintRun";
 import {
   schedulePriceRead,
   schedulePriceReadsOnDefaults,
@@ -1046,6 +1048,8 @@ const matchRowValidator = v.object({
   /** NEO-939, wide runs — the proposed card's checklist and its title. */
   checklistId: v.optional(v.id("selectorOptions")),
   cardTitle: v.optional(v.string()),
+  /** NEO-1098 — the proposed card, or its checklist, has a print run (`asksForSerial`). */
+  hasPrintRun: v.boolean(),
   /** NEO-1087 — the line to copy to search for the proposed card's comps. */
   compsLine: v.optional(v.string()),
   /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
@@ -1396,6 +1400,19 @@ function matchStateReader(
   };
 }
 
+/**
+ * NEO-1098 — the card has a print run: the one a new card would be born with
+ * (`bornCardPrintRun`: its own, else its checklist's default), or the one its
+ * checklist shows (NEO-616, `selectorOptions.printRun`).
+ */
+async function hasPrintRun(reader: CatalogReader, card: Doc<"cardChecklist">): Promise<boolean> {
+  const at = await reader.row(card.selectorOptionId);
+  return (
+    validPrintRun(bornCardPrintRun(card.printRun, at?.features)) !== undefined ||
+    validPrintRun(at?.printRun) !== undefined
+  );
+}
+
 function cardSummaryOf(c: Doc<"cardChecklist">) {
   return { _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation };
 }
@@ -1461,6 +1478,10 @@ export const listIntakeMatches = query({
       const c = row.cardId ? await cardDoc(row.cardId) : null;
       return c ? compsFieldsOf(await compsLine(c)) : {};
     };
+    const printRunOf = async (row: Doc<"intakeMatches">) => {
+      const c = row.cardId ? await cardDoc(row.cardId) : null;
+      return c ? await hasPrintRun(reader, c) : false;
+    };
     const many = async (ids: Id<"cardChecklist">[]) => {
       const out = [];
       for (const id of ids) {
@@ -1489,6 +1510,7 @@ export const listIntakeMatches = query({
         haveHere: row.cardId ? await haveHere(row.cardId) : 0,
         ...(await wideFields(row)),
         ...(await compsFields(row)),
+        hasPrintRun: await printRunOf(row),
       });
     }
     return out;
@@ -1547,6 +1569,8 @@ export const intakeMatchCards = query({
       compsLine: v.string(),
       /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
       soldSearchUrl: v.optional(v.string()),
+      /** NEO-1098 — the card, or its checklist, has a print run (`asksForSerial`). */
+      hasPrintRun: v.boolean(),
       haveHere: v.number(),
     }),
   ),
@@ -1571,6 +1595,7 @@ export const intakeMatchCards = query({
         checklistId,
         ...(title !== undefined ? { title } : {}),
         ...compsFieldsOf(await compsLine(card)),
+        hasPrintRun: await hasPrintRun(reader, card),
         // Only the caller's own copies are counted, whatever home is named.
         haveHere: await copiesInHome(ctx, userId, args.homeId, cardId),
       });

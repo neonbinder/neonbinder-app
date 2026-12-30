@@ -3576,6 +3576,7 @@ describe("NEO-939 — a pick wider than one checklist", () => {
         variations: list(variationIds),
         card: row.cardId ? summary(row.cardId) : null,
         haveHere: card?.haveHere ?? 0,
+        hasPrintRun: card?.hasPrintRun ?? false,
         ...(card
           ? {
               checklistId: card.checklistId,
@@ -3613,6 +3614,41 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       return (await ctx.meta.getTransactionMetrics()).databaseQueries.used;
     });
     expect(ranges).toBeLessThan(10);
+  });
+
+  test("NEO-1098: a card says it has a print run from itself, its checklist's default or the run its checklist shows", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    // Read through both queries: the tile's one list, and the wide run's card read.
+    const answer = async () => {
+      const [card] = await w.me.query(api.intakeRuns.intakeMatchCards, { homeId: w.boxId, cardIds: [w.fx.strawberry2] });
+      const [row] = await w.me.query(api.intakeRuns.listIntakeMatches, { runId });
+      expect(row.hasPrintRun).toBe(card.hasPrintRun);
+      return card.hasPrintRun;
+    };
+    const set = (card: { printRun?: number }, checklist: { printRun?: number; features?: Record<string, string> }) =>
+      w.me.run(async (ctx) => {
+        await ctx.db.patch(w.fx.strawberry2, { printRun: undefined, ...card });
+        const id = (await ctx.db.get(w.fx.strawberry2))!.selectorOptionId;
+        await ctx.db.patch(id, { printRun: undefined, features: undefined, ...checklist });
+      });
+
+    await set({}, {});
+    expect(await answer()).toBe(false);
+    await set({ printRun: 99 }, {});
+    expect(await answer()).toBe(true);
+    await set({}, { features: { defaultPrintRun: "25" } });
+    expect(await answer()).toBe(true);
+    await set({}, { printRun: 5 });
+    expect(await answer()).toBe(true);
+    // A stored default that is no number reads as none.
+    await set({}, { features: { defaultPrintRun: "lots" } });
+    expect(await answer()).toBe(false);
   });
 
   test("the rows and cards reads show nothing to anyone else, and cap one batch", async () => {
