@@ -950,6 +950,20 @@ describe("soccerSync: a man found by name alone", () => {
     expect(await questions(t)).toMatchObject(atAClubToo ? [{ kind: "playerIdentity", targetId: man }] : []);
   });
 
+  // Accepted existing behaviour, not a goal. The NB player here stands for a woman: no league row says
+  // men or women, so her national side looks like any other, and the same holds for a player with no
+  // stints at all.
+  test("a men's row links a same-name woman with only national-team stints and no birth date (accepted)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const womensSide = await addNationalTeam(t, w.sportId);
+    const woman = await seedPlayer(t, w.sportId, "Corwin Ashbell", { teamYears: [stintAt(womensSide)] });
+    installEspn(standardWorld());
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400101"))?._id).toBe(woman);
+    expect(await questions(t)).toEqual([]);
+  });
+
   test("a managing stint at the row's club is not playing there: asked", async () => {
     const r = await nightWith((w) => ({ teamYears: [stintAt(w.rovers, "manager"), stintAt(w.wanderers)] }));
     expect(r.holder).toBeNull();

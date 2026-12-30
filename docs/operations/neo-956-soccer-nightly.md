@@ -92,6 +92,9 @@ reach NB; everything else is dropped at the adapter.
     club. A man whose only playing stints are with national sides has no club
     to differ: linked. With only the name matching and a club stint elsewhere as
     well, he is asked about.
+    This holds also when the national side is a women's one, so a man may be
+    linked to a woman of the same name whom NB holds only national-team stints
+    and no birth year for; Remove Sync Links takes it back.
   - A man with no playing stint at all has no club to differ: linked.
   - **Women are held to one thing more:** she is linked only when she already
     played at a women's club or at that club, also when the birth date agrees.
