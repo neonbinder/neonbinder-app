@@ -615,8 +615,8 @@ export const saveSheetValues = internalMutation({
       .order("desc")
       .collect();
     const inChecklist = new Set<string>(args.cardIds);
-    const counted = new Set<string>();
-    const lastSold: number[] = [];
+    // One entry a card: its newest row's values.
+    const counted = new Map<string, Doc<"priceGuideValues">>();
     for (const row of rows) {
       if (!inChecklist.has(row.cardId)) {
         await ctx.db.delete(row._id);
@@ -624,11 +624,9 @@ export const saveSheetValues = internalMutation({
         continue;
       }
       // Newest first, so a card's newest row is the one counted.
-      if (counted.has(row.cardId)) continue;
-      counted.add(row.cardId);
-      if (row.lastSoldCents !== undefined) lastSold.push(row.lastSoldCents);
+      if (!counted.has(row.cardId)) counted.set(row.cardId, row);
     }
-    const suggestedCents = suggestedPriceCents(lastSold);
+    const suggestedCents = suggestedPriceCents([...counted.values()]);
 
     const checklist = await checklistRowOf(ctx, ownerId, checklistId, conditionKey);
     if (!checklist) {

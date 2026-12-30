@@ -8101,8 +8101,9 @@ export default defineSchema({
    *
    * Per owner, checklist and condition: `queuedAt` while a read waits (the
    * queue `priceGuide.readQueued` drains), `triedAt` when one last started,
-   * `readAt` when values were last saved, and `suggestedCents`, the median last
-   * sold over the checklist's cards (`lib/priceGuide.suggestedPriceCents`).
+   * `readAt` when values were last saved, and `suggestedCents`, the common price
+   * suggested from the checklist's cards' last sold and lowest listed
+   * (`lib/priceGuide.suggestedPriceCents`).
    */
   priceGuideChecklists: defineTable({
     ownerId: v.string(),

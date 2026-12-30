@@ -1760,16 +1760,35 @@ describe("saveSheetValues", () => {
     const s = await setup();
     const refs = Array.from({ length: PRICE_SAVE_CARDS + 3 }, (_, i) => `r${i}`);
     const { variantId, cardIds } = await seedChecklist(s.t, { refs });
-    const entries = cardIds.map((cardId, i) => ({ cardId, lastSoldCents: i + 1 }));
+    // Over the suggestion's floor, so the median itself shows.
+    const entries = cardIds.map((cardId, i) => ({ cardId, lastSoldCents: 100 + i + 1 }));
     await save(s, variantId, cardIds, entries);
     expect(await values(s)).toHaveLength(PRICE_SAVE_CARDS);
     await runScheduled(s);
     expect(await values(s)).toHaveLength(cardIds.length);
-    expect((await checklists(s))[0].suggestedCents).toBe(Math.round((1 + cardIds.length) / 2));
+    expect((await checklists(s))[0].suggestedCents).toBe(100 + Math.round((1 + cardIds.length) / 2));
     // A card gone from the checklist takes its row with it.
     await save(s, variantId, cardIds.slice(0, 10), entries.slice(0, 10));
     expect(await values(s)).toHaveLength(10);
-    expect((await checklists(s))[0].suggestedCents).toBe(6);
+    expect((await checklists(s))[0].suggestedCents).toBe(106);
+  });
+
+  test("a card counts once, at the lower of its newest row's two values, from either", async () => {
+    const s = await setup();
+    const { variantId, cardIds } = await seedChecklist(s.t, {
+      refs: Array.from({ length: 10 }, (_, i) => `r${i}`),
+    });
+    const stored = async () => (await checklists(s))[0].suggestedCents;
+    // Nine with only a listing, one with neither: nine cards, no suggestion.
+    await save(s, variantId, cardIds, cardIds.slice(0, 9).map((cardId) => ({ cardId, lowestListedCents: 60 })));
+    expect(await stored()).toBeUndefined();
+    await save(s, variantId, cardIds, [
+      ...cardIds.slice(0, 9).map((cardId) => ({ cardId, lastSoldCents: 90, lowestListedCents: 40 })),
+      { cardId: cardIds[9], lastSoldCents: 40 },
+    ]);
+    expect(await stored()).toBe(40);
+    await save(s, variantId, cardIds, cardIds.map((cardId) => ({ cardId, lastSoldCents: 90, lowestListedCents: 28 })));
+    expect(await stored()).toBe(18);
   });
 
   test("withdraws a stored suggestion once a later save leaves nine priced cards", async () => {

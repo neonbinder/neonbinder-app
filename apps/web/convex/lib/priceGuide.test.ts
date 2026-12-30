@@ -36,25 +36,62 @@ const sheet = (rows: Array<{ ref: string; condition?: string; extra?: Record<str
 afterEach(() => vi.restoreAllMocks());
 
 describe("suggestedPriceCents", () => {
-  const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const sold = (cents: readonly number[]) => cents.map((lastSoldCents) => ({ lastSoldCents }));
+  /** Last sold 1..n cents, over `from`; above the floor's reach when `from` is. */
+  const range = (n: number, from = 0) => sold(Array.from({ length: n }, (_, i) => from + i + 1));
+  const ten = (card: { lastSoldCents?: number; lowestListedCents?: number }) => Array.from({ length: 10 }, () => card);
 
-  test("nothing under ten cards with a value", () => {
+  test("nothing under ten cards with a value, either value counting a card once", () => {
     expect(PRICE_SUGGESTION_MIN_CARDS).toBe(10);
     expect(suggestedPriceCents([])).toBeUndefined();
     expect(suggestedPriceCents(range(9))).toBeUndefined();
     expect(suggestedPriceCents(range(10))).toBeDefined();
+    const nine = [
+      ...sold([40, 40, 40]),
+      ...ten({ lowestListedCents: 40 }).slice(0, 3),
+      ...ten({ lastSoldCents: 50, lowestListedCents: 40 }).slice(0, 3),
+    ];
+    expect(suggestedPriceCents(nine)).toBeUndefined();
+    expect(suggestedPriceCents([...nine, { lowestListedCents: 40 }])).toBe(40);
+    // A card with neither, and one with two zeros, do not make up the ten.
+    expect(suggestedPriceCents([...nine, {}, { lastSoldCents: 0, lowestListedCents: 0 }])).toBeUndefined();
+  });
+
+  test("a card with both counts at the lower one, whichever it is", () => {
+    expect(suggestedPriceCents(ten({ lastSoldCents: 30, lowestListedCents: 90 }))).toBe(30);
+    expect(suggestedPriceCents(ten({ lastSoldCents: 90, lowestListedCents: 30 }))).toBe(30);
+  });
+
+  test("a card with only one counts at that one", () => {
+    expect(suggestedPriceCents(ten({ lastSoldCents: 34 }))).toBe(34);
+    expect(suggestedPriceCents(ten({ lowestListedCents: 34 }))).toBe(34);
+  });
+
+  test("a 0 is no value, so it never wins as the lower", () => {
+    expect(suggestedPriceCents(ten({ lastSoldCents: 40, lowestListedCents: 0 }))).toBe(40);
+    expect(suggestedPriceCents(ten({ lastSoldCents: 0, lowestListedCents: 40 }))).toBe(40);
   });
 
   test("an even count averages the middle two, rounded; an odd count takes the middle", () => {
-    expect(suggestedPriceCents(range(10))).toBe(6); // (5 + 6) / 2 = 5.5
-    expect(suggestedPriceCents(range(11))).toBe(6);
-    expect(suggestedPriceCents([25, 25, 25, 25, 25, 27, 27, 27, 27, 27])).toBe(26);
+    expect(suggestedPriceCents(range(10, 100))).toBe(106); // (105 + 106) / 2 = 105.5
+    expect(suggestedPriceCents(range(11, 100))).toBe(106);
+  });
+
+  test("28 or less is suggested as 18; 29 and up as computed", () => {
+    for (const cents of [5, 18, 25, 28]) {
+      expect(suggestedPriceCents(ten({ lastSoldCents: cents }))).toBe(18);
+    }
+    expect(suggestedPriceCents(ten({ lowestListedCents: 28 }))).toBe(18);
+    expect(suggestedPriceCents(ten({ lastSoldCents: 29 }))).toBe(29);
+    expect(suggestedPriceCents(ten({ lastSoldCents: 35 }))).toBe(35);
+    // The floor is applied after rounding: 28.5 rounds to 29 and stays.
+    expect(suggestedPriceCents(sold([28, 28, 28, 28, 28, 29, 29, 29, 29, 29]))).toBe(29);
   });
 
   test("sorts by number, and one dear card does not drag it", () => {
-    const values = [9, 100_000, 10, 8, 7, 6, 5, 4, 3, 2, 1];
-    expect(suggestedPriceCents(values)).toBe(6);
-    expect(values[1]).toBe(100_000); // the input is left as it was
+    const values = sold([109, 100_000, 110, 108, 107, 106, 105, 104, 103, 102, 101]);
+    expect(suggestedPriceCents(values)).toBe(106);
+    expect(values[1]).toEqual({ lastSoldCents: 100_000 }); // the input is left as it was
   });
 });
 
