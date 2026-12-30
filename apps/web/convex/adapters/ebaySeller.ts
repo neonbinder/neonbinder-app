@@ -1418,6 +1418,7 @@ const SUBSCRIPTION_PAGE_LIMIT = "100";
 const SUBSCRIPTION_PAGES_MAX = 5;
 const SUBSCRIPTIONS_PER_PAGE_MAX = 100;
 const SUBSCRIPTION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DESTINATION_ID_MAX = 128;
 const CONTINUATION_TOKEN_MAX = 2048;
 
 export interface EbaySubscriptionView {
@@ -1425,14 +1426,37 @@ export interface EbaySubscriptionView {
   topicId: string;
   /** eBay's `ENABLED` or `DISABLED`. */
   status: string;
+  /** Where eBay sends this subscription's notices, or null when it does not say. */
+  destinationId: string | null;
 }
 
 function readSubscription(raw: unknown): EbaySubscriptionView | null {
   if (!isRecord(raw)) return null;
-  const { subscriptionId, topicId, status } = raw;
+  const { subscriptionId, topicId, status, destinationId } = raw;
   if (typeof subscriptionId !== "string" || !SUBSCRIPTION_ID_RE.test(subscriptionId)) return null;
   if (typeof topicId !== "string" || typeof status !== "string") return null;
-  return { subscriptionId, topicId: topicId.slice(0, 64), status: status.slice(0, 32) };
+  return {
+    subscriptionId,
+    topicId: topicId.slice(0, 64),
+    status: status.slice(0, 32),
+    destinationId:
+      typeof destinationId === "string" && destinationId.length > 0
+        ? destinationId.slice(0, DESTINATION_ID_MAX)
+        : null,
+  };
+}
+
+/** `send` inside a caller's deadline: the call waits only for what is left of it, and none is made after it. */
+async function sendBy(
+  ctx: SessionCtx,
+  session: EbaySellerSession,
+  opts: SendOptions,
+  deadline: number | undefined,
+): Promise<EbayResult<SendValue>> {
+  if (deadline === undefined) return await send(ctx, session, opts);
+  const left = deadline - Date.now();
+  if (left <= 0) return { ok: false, failure: failure("timeout", EBAY_SAYS.timeout) };
+  return await send(ctx, session, { ...opts, timeoutMs: Math.min(opts.timeoutMs, left) });
 }
 
 /** The `continuation_token` out of a page's `next` link, or null when there is none to read. */
@@ -1448,23 +1472,25 @@ function continuationTokenOf(next: string, base: string): string | null {
 /**
  * `GET /commerce/notification/v1/subscription`, every page. No
  * `subscriptions` list means none. Only the link's continuation token is used:
- * the request always goes to the configured API host.
+ * the request always goes to the configured API host. `deadline` (epoch ms)
+ * bounds every page together.
  */
 export async function getSubscriptions(
   ctx: SessionCtx,
   session: EbaySellerSession,
+  deadline?: number,
 ): Promise<EbayResult<EbaySubscriptionView[]>> {
   const out: EbaySubscriptionView[] = [];
   let token: string | null = null;
   for (let page = 0; page < SUBSCRIPTION_PAGES_MAX; page += 1) {
-    const r: EbayResult<SendValue> = await send(ctx, session, {
+    const r: EbayResult<SendValue> = await sendBy(ctx, session, {
       operation: "getSubscriptions",
       method: "GET",
       path: SUBSCRIPTION_PATH,
       query: { limit: SUBSCRIPTION_PAGE_LIMIT, ...(token !== null ? { continuation_token: token } : {}) },
       timeoutMs: EBAY_TIMEOUTS_MS.read,
       maxBytes: EBAY_MAX_BYTES.small,
-    });
+    }, deadline);
     if (!r.ok) return r;
     const body = isRecord(r.value.body) ? r.value.body : {};
     const list = Array.isArray(body.subscriptions) ? body.subscriptions : [];
@@ -1528,15 +1554,16 @@ export async function deleteSubscription(
   ctx: SessionCtx,
   session: EbaySellerSession,
   subscriptionId: string,
+  deadline?: number,
 ): Promise<EbayResult<null>> {
   if (!SUBSCRIPTION_ID_RE.test(subscriptionId)) return badSubscriptionId();
-  const r = await send(ctx, session, {
+  const r = await sendBy(ctx, session, {
     operation: "deleteSubscription",
     method: "DELETE",
     path: `${SUBSCRIPTION_PATH}/${encodeURIComponent(subscriptionId)}`,
     timeoutMs: EBAY_TIMEOUTS_MS.write,
     maxBytes: EBAY_MAX_BYTES.small,
-  });
+  }, deadline);
   if (!r.ok) return r.failure.httpStatus === 404 ? { ok: true, value: null } : r;
   return { ok: true, value: null };
 }

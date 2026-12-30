@@ -533,6 +533,17 @@ describe("POST: the checks, in order", () => {
   });
 });
 
+test("two owners on one account with only the first pending: verified, and the second is nudged", async () => {
+  const t = newTest();
+  await seedSeller(t);
+  await seedSeller(t, { owner: "collector_notice_002" });
+  expect(await t.mutation(internal.listingSales.requestEbayNudge, { ownerId: OWNER })).toBe("scheduled");
+  expect((await post(t)).status).toBe(200);
+  expect(verifyCalls()).toHaveLength(1);
+  const jobs = await scheduled(t, "runEbayNudge");
+  expect(jobs.map((j) => (j.args[0] as { ownerId: string }).ownerId)).toEqual([OWNER, "collector_notice_002"]);
+});
+
 describe("rate limits", () => {
   test(`a seller's notices past ${ORDER_NOTICES_PER_SELLER_PER_MINUTE} a minute are dropped with a 200`, async () => {
     const t = newTest();
@@ -546,16 +557,27 @@ describe("rate limits", () => {
 
   test(`past ${ORDER_NOTICES_PER_MINUTE} a minute overall, another seller's notice is dropped`, async () => {
     const t = newTest();
-    const sellers = ORDER_NOTICES_PER_MINUTE / ORDER_NOTICES_PER_SELLER_PER_MINUTE + 1;
+    const sellers = Math.ceil(ORDER_NOTICES_PER_MINUTE / ORDER_NOTICES_PER_SELLER_PER_MINUTE) + 1;
     for (let s = 0; s < sellers; s += 1) await seedSeller(t, { owner: `owner-${s}`, ebayUserId: `EB-${s}` });
     verifyAnswer = () => json({ valid: false });
-    for (let s = 0; s < sellers - 1; s += 1) {
-      for (let i = 0; i < ORDER_NOTICES_PER_SELLER_PER_MINUTE; i += 1) {
-        expect((await post(t, notice({ userId: `EB-${s}` }))).status).toBe(412);
-      }
+    for (let i = 0; i < ORDER_NOTICES_PER_MINUTE; i += 1) {
+      const s = Math.floor(i / ORDER_NOTICES_PER_SELLER_PER_MINUTE);
+      expect((await post(t, notice({ userId: `EB-${s}` }))).status).toBe(412);
     }
     expect((await post(t, notice({ userId: `EB-${sellers - 1}` }))).status).toBe(200);
     expect(verifyCalls()).toHaveLength(ORDER_NOTICES_PER_MINUTE);
+    expect(outcomes("ebay_order_notice").at(-1)).toBe("rate_limited");
+  });
+
+  test("a seller over their own limit does not spend the overall one", async () => {
+    const t = newTest();
+    await seedSeller(t, { owner: "owner-a", ebayUserId: "EB-A" });
+    await seedSeller(t, { owner: "owner-b", ebayUserId: "EB-B" });
+    verifyAnswer = () => json({ valid: false });
+    for (let i = 0; i < 30; i += 1) await post(t, notice({ userId: "EB-A" }));
+    expect(verifyCalls()).toHaveLength(ORDER_NOTICES_PER_SELLER_PER_MINUTE);
+    expect((await post(t, notice({ userId: "EB-B" }))).status).toBe(412);
+    expect(verifyCalls()).toHaveLength(ORDER_NOTICES_PER_SELLER_PER_MINUTE + 1);
   });
 });
 
@@ -658,6 +680,55 @@ describe("ensureOrderNotices", () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining("destination_disabled"));
   });
 
+  test.each([
+    ["409 with 195015", () => refusal(409, 195015), "destination_disabled"],
+    ["403", () => refusal(403), "needs_consent"],
+    ["500", () => refusal(500), "failed"],
+  ])("enabling a disabled one answered %s reads as %s", async (_label, answer, outcome) => {
+    const t = newTest();
+    const error = vi.spyOn(console, "error");
+    ebay.list = () => json({ subscriptions: [subscription({ status: "DISABLED" })] });
+    ebay.enable = answer;
+    expect(await ensure(t)).toBe(outcome);
+    if (outcome === "destination_disabled") {
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("destination_disabled"));
+    } else {
+      expect(error).not.toHaveBeenCalled();
+    }
+  });
+
+  test.each(["ENABLED", "DISABLED"])(
+    "a %s one naming another destination is deleted and created for ours",
+    async (status) => {
+      const t = newTest();
+      ebay.list = () => json({ subscriptions: [subscription({ status, destinationId: "dest-other" })] });
+      expect(await ensure(t)).toBe("subscribed");
+      expect(writes().map((c) => [c.method, c.path])).toEqual([
+        ["DELETE", `${SUBSCRIPTION_PATH}/sub-1`],
+        ["POST", SUBSCRIPTION_PATH],
+      ]);
+      expect(writes()[1].json.destinationId).toBe(DESTINATION);
+    },
+  );
+
+  test.each([
+    ["403", () => refusal(403), "needs_consent"],
+    ["500", () => refusal(500), "failed"],
+  ])("a delete of one pointing elsewhere answered %s creates nothing", async (_label, answer, outcome) => {
+    const t = newTest();
+    ebay.list = () => json({ subscriptions: [subscription({ destinationId: "dest-other" })] });
+    ebay.remove = answer;
+    expect(await ensure(t)).toBe(outcome);
+    expect(writes().map((c) => c.method)).toEqual(["DELETE"]);
+  });
+
+  test("one with no destination id is taken as ours", async () => {
+    const t = newTest();
+    ebay.list = () => json({ subscriptions: [subscription({ destinationId: undefined })] });
+    expect(await ensure(t)).toBe("already");
+    expect(writes()).toEqual([]);
+  });
+
   test("a refused list creates nothing", async () => {
     const t = newTest();
     ebay.list = () => refusal(403, 195011);
@@ -757,6 +828,60 @@ describe("Disconnect", () => {
     expect(events).toEqual(["forget-session"]);
   });
 
+  test("makes no subscription call without a session", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    // The service holds no eBay session for this seller.
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(url)).pathname.endsWith("/token")) return json({ error: "not found" }, 404);
+      return fakeFetch(url, init);
+    });
+    expect(await disconnect(t)).toEqual({ ok: true, notEnded: 0 });
+    expect(ebayCalls()).toEqual([]);
+    expect(events).toEqual(["forget-session"]);
+  });
+
+  test.each([
+    ["the list hangs", "list"],
+    ["the list is slow and then the delete hangs", "delete"],
+  ])("waits about 10 s at most on eBay when %s, and still forgets the session", async (_label, hangs) => {
+    const t = newTest();
+    await seedSeller(t);
+    // `AbortSignal.timeout` on the faked clock.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    const hang = (signal: AbortSignal) =>
+      new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(url));
+      if (u.origin !== BROWSER && u.pathname.startsWith(SUBSCRIPTION_PATH)) {
+        const method = init?.method ?? "GET";
+        events.push(method);
+        if (method === "GET" && hangs === "delete") {
+          await new Promise((resolve) => setTimeout(resolve, 8_000));
+          return json({ subscriptions: [subscription()] });
+        }
+        return hang(init!.signal as AbortSignal);
+      }
+      return fakeFetch(url, init);
+    });
+
+    let answer: unknown = null;
+    const done = disconnect(t).then((r) => (answer = r));
+    for (let i = 0; i < 1_000 && !events.includes("GET"); i += 1) await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(events).not.toContain("forget-session");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(answer).toEqual({ ok: true, notEnded: 0 });
+    expect(events).toEqual(hangs === "delete" ? ["GET", "DELETE", "forget-session"] : ["GET", "forget-session"]);
+  });
+
   test("account deletion makes no subscription call", async () => {
     const t = newTest();
     await seedSeller(t);
@@ -805,6 +930,15 @@ describe("ensureAllOrderNotices (the daily cron and the backfill)", () => {
     expect(await scheduled(t, "ensureOrderNotices")).toEqual([]);
   });
 
+  test("does nothing when eBay isn't wired here", async () => {
+    const t = newTest();
+    await seedMix(t);
+    vi.stubEnv("EBAY_CLIENT_ID", "");
+    expect(await run(t)).toEqual({ scheduled: 0, isDone: true });
+    expect(await scheduled(t, "ensureOrderNotices")).toEqual([]);
+    expect(await scheduled(t, "ensureAllOrderNotices")).toEqual([]);
+  });
+
   test("pages through every seller", async () => {
     const t = newTest();
     await t.run(async (ctx) => {
@@ -819,6 +953,7 @@ describe("ensureAllOrderNotices (the daily cron and the backfill)", () => {
     expect(await run(t)).toEqual({ scheduled: ORDER_NOTICE_SELLERS_PER_PAGE, isDone: false });
     const next = await scheduled(t, "ensureAllOrderNotices");
     expect(next).toHaveLength(1);
+    expect(next[0].scheduledTime).toBe(NOW + ORDER_NOTICE_SELLERS_PER_PAGE * ORDER_NOTICE_STAGGER_MS);
     const cursor = (next[0].args[0] as { cursor: string }).cursor;
     expect(await t.mutation(internal.ebayOrderNotices.ensureAllOrderNotices, { cursor })).toEqual({
       scheduled: 1,

@@ -18,6 +18,7 @@ import {
   EBAY_NUDGE_GIVE_UP_MS,
   EBAY_NUDGE_RETRY_MS,
   EBAY_NUDGE_SECOND_LOOK_MS,
+  EBAY_NUDGE_SPACING_MS,
   MAX_HISTORY_PAGES,
   POLL_LEASE_MS,
 } from "./listingSales";
@@ -71,6 +72,8 @@ const raw = (orderId: string, modified: number) => ({
 let listed: ReturnType<typeof raw>[] = [];
 let reads: string[] = [];
 let alwaysMore = false;
+/** When set, eBay answers every read with this status. */
+let failStatus: number | null = null;
 /** Runs inside a poll's read of eBay. */
 let duringRead: (() => Promise<void>) | null = null;
 let logged: string[] = [];
@@ -81,6 +84,7 @@ beforeEach(() => {
   listed = [];
   reads = [];
   alwaysMore = false;
+  failStatus = null;
   duringRead = null;
   logged = [];
   vi.stubEnv("EBAY_CLIENT_ID", "cid");
@@ -96,6 +100,7 @@ beforeEach(() => {
     const hook = duringRead;
     duringRead = null;
     await hook?.();
+    if (failStatus !== null) return Response.json({}, { status: failStatus });
     const since = Date.parse(/lastmodifieddate:\[(.+)\.\.\]/.exec(filter)![1]);
     const orders = listed.filter((o) => Date.parse(o.lastModifiedDate) >= since);
     return Response.json({ orders, ...(alwaysMore ? { next: "https://next" } : {}), total: orders.length });
@@ -185,8 +190,33 @@ describe("requestEbayNudge", () => {
     await advance(t, EBAY_NUDGE_DELAY_MS);
     expect(await pending(t)).toBe(false);
     expect(await request(t)).toBe("scheduled");
-    await advance(t, EBAY_NUDGE_DELAY_MS);
+    await advance(t, EBAY_NUDGE_SPACING_MS);
     expect(reads).toHaveLength(2);
+  });
+
+  test("a notice in the gap after a nudge runs at the end of the gap, and later ones share it", async () => {
+    const t = await seed();
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    expect(await request(t)).toBe("scheduled");
+    expect((await state(t)).pollNudgeAt).toBe(NOW + EBAY_NUDGE_DELAY_MS + EBAY_NUDGE_SPACING_MS);
+    await advance(t, 1_000);
+    expect(await request(t)).toBe("pending");
+    expect(await scheduled(t)).toHaveLength(2); // that run, and the first one's second look
+
+    await advance(t, EBAY_NUDGE_SPACING_MS - 1_001);
+    expect(reads).toHaveLength(1);
+    await advance(t, 1);
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a notice long after the last nudge waits only the usual delay", async () => {
+    const t = await seed();
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    await advance(t, EBAY_NUDGE_SECOND_LOOK_MS);
+    expect(await request(t)).toBe("scheduled");
+    expect((await state(t)).pollNudgeAt).toBe(Date.now() + EBAY_NUDGE_DELAY_MS);
   });
 
   test("nothing is pending for an owner never nudged, or with no listing state", async () => {
@@ -278,7 +308,7 @@ describe("a notice while a poll is running", () => {
     expect(during).toEqual(["scheduled"]);
     expect(reads).toHaveLength(1);
 
-    await advance(t, EBAY_NUDGE_DELAY_MS);
+    await advance(t, EBAY_NUDGE_SPACING_MS);
     expect(reads).toHaveLength(2);
   });
 
@@ -328,7 +358,110 @@ describe("a notice while a poll is running", () => {
   });
 });
 
+const holdDrain = (t: T, expiresAt = Date.now() + 60 * 60 * 1000) =>
+  setState(t, { drainLeaseToken: "sync", drainLeaseExpiresAt: expiresAt });
+const freeDrain = (t: T) => setState(t, { drainLeaseToken: undefined, drainLeaseExpiresAt: undefined });
+
+describe("a notice while the eBay sync is running", () => {
+  test("the nudge is put off like a held lease, and polls once the sync has released", async () => {
+    const t = await seed();
+    await holdDrain(t);
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    expect(reads).toHaveLength(0);
+    expect(outcomes()).toEqual(["deferred"]);
+    expect((await state(t)).pollNudgeAt).toBe(NOW + EBAY_NUDGE_DELAY_MS + EBAY_NUDGE_RETRY_MS);
+    expect((await state(t)).pollLeaseToken).toBeUndefined();
+
+    await freeDrain(t);
+    await advance(t, EBAY_NUDGE_RETRY_MS);
+    expect(reads).toHaveLength(1);
+    expect(outcomes()).toEqual(["deferred", "polled"]);
+  });
+
+  test("a sync lease that ran out does not hold it", async () => {
+    const t = await seed();
+    await holdDrain(t, NOW + 1_000);
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    expect(outcomes()).toEqual(["polled"]);
+  });
+
+  test("gives up once a sync has run for the whole limit", async () => {
+    const t = await seed();
+    await holdDrain(t);
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    const retries = EBAY_NUDGE_GIVE_UP_MS / EBAY_NUDGE_RETRY_MS;
+    for (let i = 0; i < retries; i += 1) await advance(t, EBAY_NUDGE_RETRY_MS);
+    expect(outcomes()).toEqual([...Array<string>(retries).fill("deferred"), "gave_up"]);
+    expect(reads).toHaveLength(0);
+    expect(await scheduled(t)).toHaveLength(0);
+  });
+
+  test("the cron's poll runs all the same", async () => {
+    const t = await seed();
+    await holdDrain(t);
+    await t.action(internal.listingSales.pollOwner, { ownerId: OWNER, platform: "ebay" });
+    expect(reads).toHaveLength(1);
+  });
+});
+
+describe("a nudge asks again whether the owner may be polled", () => {
+  const setCredential = (t: T, credential: Record<string, unknown>) =>
+    t.run(async (ctx) => {
+      const profile = await ctx.db.query("userProfiles").first();
+      await ctx.db.patch(profile!._id, {
+        siteCredentials: [{ site: "ebay", hasCredentials: true, ...credential }],
+      } as never);
+    });
+
+  test.each<[string, (t: T) => Promise<unknown>]>([
+    ["throttled", (t) => setState(t, { throttledUntil: Date.now() + 60 * 60 * 1000 })],
+    ["eBay paused", async () => vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "ebay")],
+    ["a sign-in that needs renewing", (t) => setCredential(t, { needsReauth: true })],
+    ["no longer listing", (t) => setState(t, { listingStartedAt: undefined })],
+  ])("put off, then %s: nothing is read and nothing more is scheduled", async (_name, arm) => {
+    const t = await seed();
+    await holdLease(t);
+    await request(t);
+    await advance(t, EBAY_NUDGE_DELAY_MS);
+    await freeLease(t);
+    await arm(t);
+    await advance(t, EBAY_NUDGE_RETRY_MS);
+    expect(outcomes()).toEqual(["deferred", "skipped"]);
+    expect(reads).toHaveLength(0);
+    expect(await scheduled(t)).toHaveLength(0);
+  });
+});
+
+test("an eBay failure leaves the cursor and read version alone and still schedules the second look", async () => {
+  const t = await seed({ state: { orderReadVersion: undefined } });
+  failStatus = 500;
+  await request(t);
+  await advance(t, EBAY_NUDGE_DELAY_MS);
+  expect(reads).toHaveLength(1);
+  const after = await state(t);
+  expect(after.orderCursorAt).toBe(NOW);
+  expect(after.orderReadVersion).toBeUndefined();
+  const next = await scheduled(t);
+  expect(next).toHaveLength(1);
+  expect(next[0].args[0]).toMatchObject({ secondLook: true });
+});
+
 describe("the second look", () => {
+  test("its own due time, a moment ahead of the clock, is not another nudge", async () => {
+    const t = await seed({ state: { pollNudgeAt: NOW + 50 } });
+    await t.action(internal.listingSales.runEbayNudge, {
+      ownerId: OWNER,
+      dueAt: NOW + 50,
+      firstDueAt: NOW + 50,
+      secondLook: true,
+    });
+    expect(outcomes()).toEqual(["polled"]);
+    expect(reads).toHaveLength(1);
+  });
+
   test("runs once, a minute after the first, and no more", async () => {
     const t = await seed();
     await request(t);

@@ -3743,6 +3743,12 @@ describe("NEO-415: eBay connection surface", () => {
     ["listingDrainEbay.ts", "recheckOverListings", "internalMutation"],
     ["listingDrainMyslabs.ts", "claimMyslabsLinkCopies", "internalMutation"],
     ["listingDrain.ts", "recordConditionsPushed", "internalMutation"],
+    // NEO-1118: the order notice's nudged poll. None is callable by a client.
+    ["listingSales.ts", "ebayNudgeAllowed", "internalQuery"],
+    ["listingSales.ts", "ebayNudgePending", "internalQuery"],
+    ["listingSales.ts", "requestEbayNudge", "internalMutation"],
+    ["listingSales.ts", "deferEbayNudge", "internalMutation"],
+    ["listingSales.ts", "runEbayNudge", "internalAction"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");
     expect(src).toContain(`export const ${fn} = ${kind}({`);

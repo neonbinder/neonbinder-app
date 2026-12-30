@@ -18,7 +18,7 @@
  *   another topic, or no usable seller id               200, dropped
  *   eBay paused, or no profile holds that seller id     200, dropped
  *   a check is already pending for the seller           200
- *   over 10 a minute for the seller, or 30 overall      200, dropped
+ *   over 10 a minute for the seller, or 15 overall      200, dropped
  *   not configured                                      503
  *   signature header missing or oversized               412
  *   too long for the verifier                           200, dropped
@@ -26,6 +26,10 @@
  *     verification not configured                       412 / 500 / 503
  *   otherwise: the poll is asked for                    200
  * Logs carry the outcome and duration only: no seller, order or notice ids.
+ *
+ * The overall limit holds its worst minute (a full bucket plus a minute's
+ * refill) to 30 of the browser service's 60 webhook calls a minute, which
+ * account-deletion checks share.
  *
  * Subscriptions: each seller is subscribed with their own token
  * (`ensureOrderNotices`), after Connect and by the daily cron
@@ -54,6 +58,7 @@ import {
   EBAY_NOTIFICATION_ERRORS,
   EBAY_ORDER_NOTICE_TOPIC,
   createSubscription,
+  deleteSubscription,
   enableSubscription,
   getSubscriptions,
   openEbaySellerSession,
@@ -62,7 +67,7 @@ import {
 
 /** Notices for one seller, and for everyone, that reach the verifier in a minute. */
 export const ORDER_NOTICES_PER_SELLER_PER_MINUTE = 10;
-export const ORDER_NOTICES_PER_MINUTE = 30;
+export const ORDER_NOTICES_PER_MINUTE = 15;
 /** NB owners one eBay account can match (seller conflicts are off on sandbox testing deployments). */
 const MAX_NOTICE_OWNERS = 50;
 const EBAY_USER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -211,7 +216,8 @@ function refusalOutcome(failure: EbayFailure): SubscriptionOutcome {
 
 /**
  * Makes sure this seller's order notices are on: lists their subscriptions
- * with their own token, then creates one or enables a disabled one. Safe to
+ * with their own token, then creates one or enables a disabled one. One that
+ * names another destination is deleted and created again for NB's. Safe to
  * run again. A seller whose consent does not cover the topic (`needs_consent`)
  * stays on the 15-minute poll.
  */
@@ -243,9 +249,13 @@ export const ensureOrderNotices = internalAction({
     if (!listed.ok) return done(refusalOutcome(listed.failure));
     const existing = listed.value.find((s) => s.topicId === EBAY_ORDER_NOTICE_TOPIC);
     if (existing) {
-      if (existing.status === "ENABLED") return done("already");
-      const enabled = await enableSubscription(ctx, session, existing.subscriptionId);
-      return done(enabled.ok ? "enabled" : refusalOutcome(enabled.failure));
+      if (existing.destinationId === null || existing.destinationId === destinationId) {
+        if (existing.status === "ENABLED") return done("already");
+        const enabled = await enableSubscription(ctx, session, existing.subscriptionId);
+        return done(enabled.ok ? "enabled" : refusalOutcome(enabled.failure));
+      }
+      const dropped = await deleteSubscription(ctx, session, existing.subscriptionId);
+      if (!dropped.ok) return done(refusalOutcome(dropped.failure));
     }
     const created = await createSubscription(ctx, session, destinationId);
     if (created.ok) return done("subscribed");

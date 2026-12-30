@@ -2936,11 +2936,16 @@ async function withdrawLiveEbayListings(
   return { ended, notEnded };
 }
 
+/** NEO-1118: how long Disconnect waits on eBay for the whole order-notice step. */
+const EBAY_ORDER_NOTICE_DROP_MS = 10_000;
+
 /**
  * NEO-1118: ends this seller's order-notice subscription while Disconnect
  * still holds a token. Best effort: it never fails Disconnect, and a
- * subscription left behind sends notices that match no profile. Nothing is
- * asked while order notices are off (no destination id).
+ * subscription left behind sends notices that match no profile. Every call
+ * together is held to `EBAY_ORDER_NOTICE_DROP_MS`, so a slow eBay cannot hold
+ * Disconnect or its credential lock. Nothing is asked while order notices are
+ * off (no destination id).
  */
 async function dropOrderNoticeSubscription(
   ctx: Pick<ActionCtx, "runAction">,
@@ -2949,13 +2954,14 @@ async function dropOrderNoticeSubscription(
   if (!session || session.dead || ebayOrderNoticeDestinationId() === null) return;
   const startedAt = Date.now();
   let ok = false;
+  const deadline = startedAt + EBAY_ORDER_NOTICE_DROP_MS;
   try {
-    const listed = await getSubscriptions(ctx, session);
+    const listed = await getSubscriptions(ctx, session, deadline);
     if (listed.ok) {
       ok = true;
       for (const subscription of listed.value) {
         if (subscription.topicId !== EBAY_ORDER_NOTICE_TOPIC) continue;
-        const dropped = await deleteSubscription(ctx, session, subscription.subscriptionId);
+        const dropped = await deleteSubscription(ctx, session, subscription.subscriptionId, deadline);
         ok = ok && dropped.ok;
       }
     }
