@@ -11,6 +11,9 @@
  * Internal only, never shown to a collector, never drained by the set-builder
  * reset, and holding no NB-catalogue id (the club ids are ESPN's).
  *
+ * `heldPeople` is who ESPN listed on two clubs at once (`twoClubs.ts`): what the
+ * source said, not an operator's answer. A missing field means nobody is held.
+ *
  * Pure: imported by `schema.ts`, so it may not import `_generated/server`.
  */
 import { v, type Infer } from "convex/values";
@@ -25,6 +28,18 @@ export const SOCCER_NIGHT_PASSES = ["mensClubs", "womensClubs"] as const satisfi
 
 /** The pass row holding the one lease. */
 export const SOCCER_LEASE_PASS = "mensClubs" satisfies SoccerSyncPass;
+
+/** The bounds of one pass's `heldPeople`, which keep the row well inside a document. */
+export const SOCCER_HELD_MAX = 300;
+export const SOCCER_HELD_CLUBS_MAX = 6;
+
+/** A person held for being on two clubs: ESPN's athlete id and name, and those clubs. */
+export const soccerHeldPersonValidator = v.object({
+  athleteId: v.string(),
+  name: v.string(),
+  clubs: v.array(v.object({ teamId: v.string(), name: v.string() })),
+});
+export type SoccerHeldPerson = Infer<typeof soccerHeldPersonValidator>;
 
 /** The clubs (ESPN team ids) of one league last read under one season label. */
 export const soccerLeagueSeasonValidator = v.object({

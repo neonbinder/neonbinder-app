@@ -435,6 +435,7 @@ import type * as lib_slChecklistRequests from "../lib/slChecklistRequests.js";
 import type * as lib_soccerSync_passes from "../lib/soccerSync/passes.js";
 import type * as lib_soccerSync_sportRow from "../lib/soccerSync/sportRow.js";
 import type * as lib_soccerSync_state from "../lib/soccerSync/state.js";
+import type * as lib_soccerSync_twoClubs from "../lib/soccerSync/twoClubs.js";
 import type * as lib_soccerSync_womensMatch from "../lib/soccerSync/womensMatch.js";
 import type * as lib_sourceCollegeWrites from "../lib/sourceCollegeWrites.js";
 import type * as lib_sourceRosterWrites from "../lib/sourceRosterWrites.js";
@@ -1054,6 +1055,7 @@ declare const fullApi: ApiFromModules<{
   "lib/soccerSync/passes": typeof lib_soccerSync_passes;
   "lib/soccerSync/sportRow": typeof lib_soccerSync_sportRow;
   "lib/soccerSync/state": typeof lib_soccerSync_state;
+  "lib/soccerSync/twoClubs": typeof lib_soccerSync_twoClubs;
   "lib/soccerSync/womensMatch": typeof lib_soccerSync_womensMatch;
   "lib/sourceCollegeWrites": typeof lib_sourceCollegeWrites;
   "lib/sourceRosterWrites": typeof lib_sourceRosterWrites;

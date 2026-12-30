@@ -55,6 +55,7 @@ import {
   mergeLeagueSeasons,
   SOCCER_LEASE_PASS,
   SOCCER_NIGHT_PASSES,
+  soccerHeldPersonValidator,
   soccerLeagueSeasonValidator,
   soccerSyncPassValidator,
   type SoccerSyncPass,
@@ -414,6 +415,25 @@ export const finishRun = internalMutation({
   },
 });
 
+/**
+ * Keep who each pass holds for being on two clubs, for the next night. A real
+ * run writes it once, when its plan has read every league.
+ */
+export const recordHeldPeople = internalMutation({
+  args: {
+    mensClubs: v.array(soccerHeldPersonValidator),
+    womensClubs: v.array(soccerHeldPersonValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    for (const pass of SOCCER_NIGHT_PASSES) {
+      const row = await soccerPassRow(ctx, pass);
+      await ctx.db.patch(row._id, { heldPeople: args[pass].length > 0 ? args[pass] : undefined });
+    }
+    return null;
+  },
+});
+
 /** Ops: the pass rows, for reading `lastRun`. Internal only. */
 export const readState = internalQuery({
   args: {},
@@ -423,6 +443,7 @@ export const readState = internalQuery({
       lastSuccessStartedAt: v.optional(v.number()),
       lastRun: v.optional(syncLastRunValidator),
       leagueSeasons: v.optional(v.array(soccerLeagueSeasonValidator)),
+      heldPeople: v.optional(v.array(soccerHeldPersonValidator)),
       leaseHeldUntil: v.optional(v.number()),
     }),
   ),
@@ -435,6 +456,7 @@ export const readState = internalQuery({
         ...(row?.lastSuccessStartedAt !== undefined ? { lastSuccessStartedAt: row.lastSuccessStartedAt } : {}),
         ...(row?.lastRun ? { lastRun: row.lastRun } : {}),
         ...(row?.leagueSeasons ? { leagueSeasons: row.leagueSeasons } : {}),
+        ...(row?.heldPeople ? { heldPeople: row.heldPeople } : {}),
         ...(row?.lease ? { leaseHeldUntil: row.lease.expiresAt } : {}),
       });
     }

@@ -967,6 +967,407 @@ describe("soccerSync: which era row an ESPN team id means", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Two clubs at once
+// ---------------------------------------------------------------------------
+
+describe("soccerSync: a person ESPN lists on two clubs at once", () => {
+  const TWICE = "9400101";
+  const corwin = person(TWICE, "Corwin Ashbell");
+  const heldLine =
+    "Held: ESPN lists 1 person(s) on two or more clubs at once; nothing was written for them: " +
+    `Corwin Ashbell (${TWICE}) at Club ${ROVERS} (${ROVERS}), Club ${ATHLETIC} (${ATHLETIC})`;
+  const detail = async (t: T, pass: "mensClubs" | "womensClubs" = "mensClubs") =>
+    (await state(t))[pass].lastRun?.detail?.failures ?? [];
+  const heldLines = async (t: T, pass: "mensClubs" | "womensClubs" = "mensClubs") =>
+    (await detail(t, pass)).filter((line) => line.startsWith("Held:"));
+
+  /** `standardWorld` with Corwin listed at Athletic too. */
+  function twoLeagueWorld(): World {
+    const w = standardWorld();
+    w.rosters[ATHLETIC].athletes.push(corwin);
+    return w;
+  }
+
+  const storedHeld = async (t: T, pass: "mensClubs" | "womensClubs" = "mensClubs") => (await state(t))[pass].heldPeople;
+  test.each([
+    ["one league", true],
+    ["two leagues", false],
+  ])("in %s: neither club writes him, everybody else is written", async (_label, oneLeague) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = twoLeagueWorld();
+    if (oneLeague) {
+      world.leagues["eng.1"] = [ROVERS, ATHLETIC];
+      delete world.leagues["eng.2"];
+    }
+    installEspn(world);
+    await night(t);
+
+    expect(await holderOf(t, "espnSoccerAthleteId", TWICE)).toBeNull();
+    expect((await snapshot(t)).players.map((p) => p.name).sort()).toEqual([
+      "Dalton Quillmere",
+      "Ewan Marlowe",
+      "Rowena Thistledown",
+    ]);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400102"))?.teamYears).toEqual([season(w.rovers)]);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400103"))?.teamYears).toEqual([season(w.athletic)]);
+    expect(await questions(t)).toEqual([]);
+    expect(await heldLines(t)).toEqual([heldLine]);
+    const men = (await state(t)).mensClubs.lastRun;
+    expect(men?.outcome).toBe("ok");
+    expect(men?.error).toBeUndefined();
+    expect(men?.detail?.counts.held).toBe(1);
+    expect(men?.detail?.counts.playersCreated).toBe(2);
+    expect(await heldLines(t, "womensClubs")).toEqual([]);
+  });
+
+  test("a person NB already links gets no stint, extension, birth date or question", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // Rovers would extend this stint and ask about the name; Athletic would add one.
+    const id = await seedPlayer(t, w.sportId, "Corwin Former", {
+      slots: [["espnSoccerAthleteId", TWICE]],
+      teamYears: [{ teamId: w.rovers, fromYear: 2024, toYear: 2025 }],
+    });
+    const before = await t.run(async (ctx) => ctx.db.get(id));
+    installEspn(twoLeagueWorld());
+    await night(t);
+    expect(await t.run(async (ctx) => ctx.db.get(id))).toEqual(before);
+    expect(await questions(t)).toEqual([]);
+    expect(await heldLines(t)).toEqual([heldLine]);
+  });
+
+  test("a dry run names him and writes nothing", async () => {
+    vi.stubEnv("SOCCER_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installEspn(twoLeagueWorld());
+    const before = await snapshot(t);
+    await night(t, { dryRun: true });
+    expect(await snapshot(t)).toEqual(before);
+    expect(await heldLines(t)).toEqual([heldLine]);
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(1);
+  });
+
+  test("one club listed by two competitions is one club: he is written", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    // A second domestic list reads the club again; a continental one does not.
+    world.leagues["eng.2"] = [ROVERS, ATHLETIC];
+    world.leagues["uefa.champions"] = [ROVERS];
+    const { calls } = installEspn(world);
+    await night(t);
+    expect(calls.some((c) => c.includes(`/eng.2/teams/${ROVERS}/roster`))).toBe(true);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual([season(w.rovers)]);
+    expect(await heldLines(t)).toEqual([]);
+  });
+
+  test("a transfer ESPN lists only at the new club is written as before", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    installEspn(world);
+    await night(t);
+    world.rosters[ROVERS].athletes = [person("9400102", "Dalton Quillmere")];
+    world.rosters[ATHLETIC].athletes.push(corwin);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual(
+      expect.arrayContaining([season(w.rovers), season(w.athletic)]),
+    );
+    expect(await heldLines(t)).toEqual([]);
+  });
+
+  test("the men's and women's passes have separate ids", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    // The men's id 9400101 is also a woman's id: not one person.
+    world.rosters[ROVERS_W].athletes.push(person(TWICE, "Sable Wrenfield"));
+    // And a man has the held woman's id: her hold is not his.
+    world.rosters[ROVERS].athletes.push(person("9400201", "Orin Fallowfield"));
+    // A woman on two women's clubs is held on her own pass.
+    world.leagues["esp.w.1"] = [ATHLETIC_W];
+    world.rosters[ATHLETIC_W] = { athletes: [person("9400201", "Rowena Thistledown")] };
+    installEspn(world);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual([season(w.rovers)]);
+    expect((await holderOf(t, "espnWomensSoccerAthleteId", TWICE))?.name).toBe("Sable Wrenfield");
+    expect(await holderOf(t, "espnWomensSoccerAthleteId", "9400201")).toBeNull();
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400201"))?.name).toBe("Orin Fallowfield");
+    expect(await heldLines(t)).toEqual([]);
+    expect(await heldLines(t, "womensClubs")).toEqual([expect.stringContaining("Rowena Thistledown (9400201)")]);
+    expect((await storedHeld(t, "womensClubs"))?.map((p) => p.athleteId)).toContain("9400201");
+    expect(await storedHeld(t)).toBeUndefined();
+  });
+
+  test.each([
+    ["could not be read", { athletes: [], status: 404 }],
+    ["holds another season's squad", { athletes: [corwin], from: 2027 }],
+  ])("on a first night, a second club whose roster %s is not counted", async (_label, roster) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = standardWorld();
+    world.rosters[ATHLETIC] = roster;
+    installEspn(world);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual([season(w.rovers)]);
+    expect(await heldLines(t)).toEqual([]);
+  });
+
+  test.each([
+    ["whose season is over", "over"],
+    ["whose season dates cannot be read", "noDates"],
+    ["NB holds two era rows for", "waiting"],
+  ])("a second club %s is counted: he is held", async (_label, why) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = twoLeagueWorld();
+    if (why === "over") world.dates["eng.2"] = { start: "2025-08-01T04:00Z", end: "2026-05-30T04:00Z" };
+    if (why === "noDates") world.datesFail["eng.2"] = 2;
+    if (why === "waiting") await addEraRow(t, w.sportId, ATHLETIC, "Prairie Athletic FC");
+    installEspn(world);
+    await night(t);
+    expect(await holderOf(t, "espnSoccerAthleteId", TWICE)).toBeNull();
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400102")).not.toBeNull();
+    expect(await heldLines(t)).toEqual([heldLine]);
+  });
+
+  const corwinHeld = {
+    athleteId: TWICE,
+    name: "Corwin Ashbell",
+    clubs: [
+      { teamId: ROVERS, name: `Club ${ROVERS}` },
+      { teamId: ATHLETIC, name: `Club ${ATHLETIC}` },
+    ],
+  };
+
+  test.each([
+    ["second club's roster cannot be read", (world: World) => (world.rosters[ATHLETIC] = { athletes: [], status: 404 })],
+    ["second league's club list cannot be read", (world: World) => (world.listStatus["eng.2"] = 404)],
+    ["second club answers another season's squad", (world: World) => (world.rosters[ATHLETIC].from = 2027)],
+    ["second club answers an empty roster", (world: World) => (world.rosters[ATHLETIC] = { athletes: [] })],
+  ])("he stays held on a night his %s", async (_label, breakIt) => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = twoLeagueWorld();
+    installEspn(world);
+    await night(t);
+    expect(await storedHeld(t)).toEqual([corwinHeld]);
+    expect(await storedHeld(t, "womensClubs")).toBeUndefined();
+
+    breakIt(world);
+    await night(t);
+    await night(t);
+    expect(await holderOf(t, "espnSoccerAthleteId", TWICE)).toBeNull();
+    expect(await storedHeld(t)).toEqual([corwinHeld]);
+    expect(await heldLines(t)).toEqual([`${heldLine} [held from an earlier night]`]);
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(1);
+  });
+
+  test("he is released when every recorded club is read and one lists him", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const world = twoLeagueWorld();
+    installEspn(world);
+    await night(t);
+    world.rosters[ATHLETIC].athletes = [person("9400103", "Ewan Marlowe")];
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual([season(w.rovers)]);
+    expect(await storedHeld(t)).toBeUndefined();
+    expect(await heldLines(t)).toEqual([]);
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(0);
+  });
+
+  test("a dry run reads who is held and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = twoLeagueWorld();
+    installEspn(world);
+    await night(t, { dryRun: true });
+    expect(await storedHeld(t)).toBeUndefined();
+
+    await night(t);
+    world.rosters[ATHLETIC] = { athletes: [], status: 404 };
+    await night(t, { dryRun: true });
+    expect(await heldLines(t)).toEqual([`${heldLine} [held from an earlier night]`]);
+    // Read and released in a dry run: the record stays for the next real run.
+    world.rosters[ATHLETIC] = { athletes: [person("9400103", "Ewan Marlowe")] };
+    await night(t, { dryRun: true });
+    expect(await heldLines(t)).toEqual([]);
+    expect(await storedHeld(t)).toEqual([corwinHeld]);
+  });
+
+  test("a state row with no record holds nobody", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("soccerSyncState", { pass: "mensClubs" });
+    });
+    const world = twoLeagueWorld();
+    world.rosters[ATHLETIC] = { athletes: [], status: 404 };
+    installEspn(world);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?.teamYears).toEqual([season(w.rovers)]);
+    expect(await storedHeld(t)).toBeUndefined();
+  });
+
+  test("a night the safety stop holds still records who is held", async () => {
+    const real = { ...DEFAULT_SAFETY_THRESHOLDS };
+    Object.assign(DEFAULT_SAFETY_THRESHOLDS, { playersCreated: 1 });
+    try {
+      const t = convexTest(schema, modules);
+      await seedWorld(t);
+      installEspn(twoLeagueWorld());
+      await night(t);
+      expect((await snapshot(t)).players).toHaveLength(0);
+      expect(await storedHeld(t)).toEqual([corwinHeld]);
+    } finally {
+      Object.assign(DEFAULT_SAFETY_THRESHOLDS, real);
+    }
+  });
+
+  test("a plan that halted itself leaves the earlier record as it was", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("soccerSyncState", { pass: "mensClubs", heldPeople: [corwinHeld] });
+    });
+    await t.mutation(internal.soccerSyncWrites.takeLease, { runId: "halted-run", now: Date.now() });
+    // Both of his clubs were read and neither pairing was seen, so a plan that
+    // ran to its end would release him.
+    const end = t.action(internal.soccerSync.step, {
+      run: { runId: "halted-run", startedAt: Date.now(), dryRun: false, override: false },
+      step: { kind: "end" },
+      carry: {
+        ...freshSoccerCarry("plan"),
+        halted: "Invented halt",
+        seenRosters: corwinHeld.clubs.map((club) => ({ ...club, pass: "mensClubs" as const, ids: "" })),
+      },
+    });
+    await expect(end).rejects.toThrow("Invented halt");
+    expect(await storedHeld(t)).toEqual([corwinHeld]);
+  });
+
+  test.each([
+    ["wrong capitals", "Invented Ba&#287;Li"],
+    ["a name longer than NB stores", `Invented ${"a".repeat(130)}`],
+  ])("a held person with %s counts as held once", async (_label, name) => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    world.rosters[ROVERS].athletes.push(person("9400104", name));
+    world.rosters[ATHLETIC].athletes.push(person("9400104", name));
+    installEspn(world);
+    await night(t, { dryRun: true });
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.held).toBe(1);
+    await night(t);
+    const men = (await state(t)).mensClubs;
+    expect(men.lastRun?.detail?.counts.held).toBe(1);
+    expect(men.lastRun?.detail?.planCounts?.held).toBe(1);
+    expect(men.heldPeople?.[0].name.length).toBeLessThanOrEqual(120);
+  });
+
+  test("the people held are listed before the failures and do not crowd them out", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    const many = Array.from({ length: 80 }, (_, i) => person(String(9400600 + i), `Invented Twin ${i}`));
+    world.rosters[ROVERS].athletes.push(...many);
+    world.rosters[ATHLETIC].athletes.push(...many);
+    world.listStatus["esp.1"] = 404;
+    installEspn(world);
+    await night(t);
+    const lines = await detail(t);
+    expect(lines.slice(0, 10).every((line) => line.startsWith("Held:"))).toBe(true);
+    expect(lines[9]).toMatch(/^Held: and \d+ more line\(s\) of people not named here\.$/);
+    expect(lines.slice(10).some((line) => line.startsWith("Held:"))).toBe(false);
+    expect(lines[10]).toContain("esp.1");
+    expect((await storedHeld(t))).toHaveLength(80);
+  });
+
+  test("a namesake on the same club is still asked about", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const player = await seedPlayer(t, w.sportId, "Corwin Ashbell", { birthYear: 2000 });
+    const world = twoLeagueWorld();
+    world.rosters[ROVERS].athletes.push(person("9400109", "Corwin Ashbell"));
+    installEspn(world);
+    await night(t);
+    expect(await holderOf(t, "espnSoccerAthleteId", TWICE)).toBeNull();
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400109")).toBeNull();
+    expect((await t.run(async (ctx) => ctx.db.get(player)))?.teamYears).toBeUndefined();
+    expect(await questions(t)).toMatchObject([
+      { kind: "playerIdentity", targetId: player, sourceId: { value: "9400109" } },
+    ]);
+  });
+
+  test("his held id is not replaced by a new id of his name", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, "Corwin Ashbell", {
+      slots: [["espnSoccerAthleteId", TWICE]],
+      birthDate: "2000-05-05",
+      teamYears: [season(w.rovers)],
+    });
+    const world = standardWorld();
+    // Rovers lists only the new id; the held one is on two other clubs.
+    world.rosters[ROVERS].athletes = [person("9400109", "Corwin Ashbell")];
+    world.rosters[ATHLETIC].athletes.push(corwin);
+    world.leagues["esp.1"] = [WANDERERS];
+    world.rosters[WANDERERS] = { athletes: [corwin] };
+    installEspn(world);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", TWICE))?._id).toBe(id);
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400109")).toBeNull();
+    expect((await t.run(async (ctx) => ctx.db.get(id)))?.teamYears).toEqual([season(w.rovers)]);
+    expect((await state(t)).mensClubs.lastRun?.detail?.counts.idsSwapped).toBe(0);
+    expect(await questions(t)).toMatchObject([
+      { kind: "playerIdentity", targetId: id, sourceId: { value: "9400109" } },
+    ]);
+  });
+
+  test("an apply step picked up mid-pass still writes nothing for him", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installEspn(standardWorld());
+    await t.mutation(internal.soccerSyncWrites.takeLease, { runId: "mid-run", now: Date.now() });
+    await t.action(internal.soccerSync.step, {
+      run: { runId: "mid-run", startedAt: Date.now(), dryRun: false, override: false },
+      step: { kind: "league", at: ESPN_SOCCER_LEAGUES.findIndex((l) => l.slug === "eng.1") },
+      // What the plan hands on: this club alone does not show the second one.
+      carry: {
+        ...freshSoccerCarry("apply"),
+        work: [{ league: "eng.1", clubs: [ROVERS] }],
+        twoClubs: [{ pass: "mensClubs", athleteId: TWICE, name: "Corwin Ashbell", clubs: [] }],
+      },
+    });
+    await settle(t);
+    expect(await holderOf(t, "espnSoccerAthleteId", TWICE)).toBeNull();
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400102")).not.toBeNull();
+  });
+
+  test("many of them are split over lines within the stored length, each named once", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const world = standardWorld();
+    const many = Array.from({ length: 30 }, (_, i) => person(String(9400600 + i), `Invented Twin ${i}`));
+    world.rosters[ROVERS].athletes.push(...many);
+    world.rosters[ATHLETIC].athletes.push(...many);
+    installEspn(world);
+    await night(t);
+    const lines = await heldLines(t);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.every((line) => line.length <= 500)).toBe(true);
+    expect(lines.every((line) => line.startsWith("Held: ESPN lists 30 person(s)"))).toBe(true);
+    for (const p of many) {
+      expect(lines.filter((line) => line.includes(`(${p.id}) at`))).toHaveLength(1);
+      expect(await holderOf(t, "espnSoccerAthleteId", p.id)).toBeNull();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The sweep
 // ---------------------------------------------------------------------------
 
