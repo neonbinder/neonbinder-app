@@ -5,11 +5,13 @@
 // one card the pile scans twice is one tile, its count raised for each scan.
 // NEO-1098: a waiting card links to its eBay sold listings (the link is read,
 // never followed). In a box run its last sold and lowest listed prices are
-// buttons that fill its price and save nothing; a binder run shows neither.
+// buttons that fill its price and save nothing; a binder run shows neither. A box
+// run's common price is a line of its own in "Common Prices", as on the signed-in
+// tab, and Defaults has none; a card with no price anywhere is refused there.
 import type { Locator } from "@playwright/test";
-import { collectorCascade, nameOf } from "../../support/collection";
+import { collectorCascade, expectRunCommonPrice, nameOf, quickPrice, runCommonPrice, runCommonPrices } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
-import { SEEN_PRICE_BUTTON, seenPriceButton, visibleCaveat } from "../../support/price-guide";
+import { SEEN_PRICE_BUTTON, seenPriceButton, suggestedPriceButton, visibleCaveat } from "../../support/price-guide";
 
 /** Wider than tall: the tile's front box after an odd number of quarter turns (the demo draws the edit as its preview). */
 async function landscape(box: Locator): Promise<boolean> {
@@ -326,10 +328,11 @@ test(
     await expect(price).toBeFocused();
     await expect(price).toHaveAccessibleDescription("Enter keeps the price, saves and moves to the next card.");
     await expect(saved).toHaveAccessibleName("Saved, 0");
-    // Said once for all of them, in the lane.
+    // Said once for all of them, by the common price suggested in the run's bar.
+    const prices = runCommonPrices(page);
     await expect(visibleCaveat(page)).toHaveCount(1);
-    await expect(visibleCaveat(review)).toHaveCount(1);
-    await expect(visibleCaveat(card)).toHaveCount(0);
+    await expect(visibleCaveat(prices)).toHaveCount(1);
+    await expect(visibleCaveat(review)).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, inventory, a seen price in the field" });
     // Typing replaces what a press put in: it was selected.
     await seenPriceButton(card, "last sold", "0.46", cardName).click();
@@ -348,5 +351,76 @@ test(
       page.getByRole("region", { name: /^Saved, ([2-9]|\d\d)/ }),
     ).toBeVisible();
     await expectAccessible(page, { label: "Add cards, inventory" });
+  },
+);
+
+test(
+  "Add cards (inventory): the common price has its own line in Common Prices, none in Defaults, and a card with no price is refused there (NEO-1098)",
+  { tag: ["@home"] },
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/demo/inventory?tab=add&speed=6");
+    const base = "2024 Topps Chrome Base";
+    const gold = "2024 Topps Chrome Gold Refractor";
+    const prices = runCommonPrices(page);
+    const said = (text: string) => page.getByRole("status").filter({ hasText: text });
+    const defaults = page.getByRole("button", { name: /^Defaults: / });
+
+    // --- The picked checklist's line, there before any card waits ---
+    await expect(prices.getByRole("listitem")).toHaveCount(1);
+    await expectRunCommonPrice(page, base, "0.25");
+    await expect(suggestedPriceButton(prices, base, "35¢")).toHaveText("35¢");
+    // Defaults open adds the run's own price, blank, and no second common price.
+    await defaults.click();
+    const runPrice = page.getByRole("textbox", { name: "Default Price for Run", exact: true });
+    await expect(runPrice).toHaveValue("");
+    await expect(runPrice).toHaveAccessibleDescription("Leave it blank to use the common price.");
+    await expect(page.getByRole("textbox", { name: /common price/i })).toHaveCount(1);
+    await expectAccessible(page, { label: "Demo Add cards, inventory: Common Prices, with Defaults open" });
+    await defaults.click();
+
+    // --- A checklist with no card in the demo's boxes: its line, whose price Enter on a blank clears ---
+    await page.getByRole("button", { name: `Set: ${base}`, exact: true }).click();
+    const { cascade, drill } = collectorCascade(page, "Sport, year, brand, set and variant");
+    await cascade.getByRole("button", { name: "Variant Types: Base, change", exact: true }).click();
+    await drill("Variant Types", "Parallels", "Parallels");
+    await cascade.getByRole("listbox", { name: "Parallels" }).getByRole("option", { name: /^Gold Refractor\b/ }).click();
+    const { line, field } = runCommonPrice(page, gold);
+    await expectRunCommonPrice(page, gold, "0.25");
+    await expect(prices.getByRole("listitem")).toHaveCount(1);
+    await field.fill("");
+    await page.keyboard.press("Enter");
+    await expect(said(`Cleared the common price for ${gold}`)).toBeVisible();
+    await expect(field).toHaveValue("");
+    const note = page.getByText("Price tag first! Gold Refractor has no common price yet. Set one, or price each card as you go.", {
+      exact: true,
+    });
+    await expect(note.first()).toBeVisible();
+
+    // --- Yes on a card with no price: refused, and the keyboard is in the price's box ---
+    const review = page.getByRole("region", { name: /^Needs you/ });
+    // Not the card the pile scans twice (NEO-1073): its tile may hold one scan or two by now.
+    const waiting = review
+      .getByRole("listitem")
+      .filter({ hasText: /Matched \d+%/, hasNotText: "#1 Ohtani" })
+      .first();
+    const priceName = await nameOf(waiting.getByRole("textbox", { name: /^Price, / }));
+    const card = review.getByRole("listitem").filter({ has: page.getByRole("textbox", { name: priceName, exact: true }) });
+    const price = card.getByRole("textbox", { name: priceName, exact: true });
+    await expect(price).toHaveValue("");
+    await card.getByRole("button", { name: "Yes", exact: true }).click();
+    await expect(said("Set a common price for Gold Refractor, or price this card, first.")).toBeVisible();
+    await expect(field).toBeFocused();
+    await expect(card).toHaveCount(1);
+    await expectAccessible(page, { within: prices, label: "Demo Add cards, a common price asked for by a refused card" });
+
+    // --- 25¢ there: the note goes, the line stays, and the keyboard is back on that card, at that price ---
+    await quickPrice(line, gold, "25¢").click();
+    await expectRunCommonPrice(page, gold, "0.25");
+    await expect(note).toHaveCount(0);
+    await expect(price).toHaveValue("0.25");
+    await expect(card.getByRole("textbox", { name: "Qty", exact: true })).toBeFocused();
+    await card.getByRole("button", { name: "Yes", exact: true }).click();
+    await expect(card).toHaveCount(0);
   },
 );
