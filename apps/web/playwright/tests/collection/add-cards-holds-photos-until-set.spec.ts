@@ -10,7 +10,8 @@
 //      in "Common Prices", and the drop zone is not described by it. With no photos
 //      waiting, 25¢ there clears the note, leaves the keyboard on it and starts
 //      nothing. The line stays with the price in its box (NEO-1098), to change: "$2"
-//      sets $1.99, Escape puts a half-typed price back, leaving the box saves it, and
+//      sets $1.99, Escape puts a half-typed price back (one that isn't a price is refused on
+//      Enter, and Escape clears that too), leaving the box saves it, and
 //      left blank it keeps the price. Enter on a blank is refused while the box holds a
 //      card of the set, then clears it. Unpriced again and the tab loaded afresh with no set, two
 //      photos dropped sit in the tray ("2 photos waiting. Pick a set and they're
@@ -211,6 +212,23 @@ test(
       await priceField.fill("9");
       await page.keyboard.press("Escape");
       await expectRunCommonPrice(page, title, "1.99");
+      // Enter on something that isn't a price: refused on its line, the box marked wrong with the text
+      // still in it. Escape clears both and puts the saved price back.
+      const notAPrice = priceLine.getByRole("alert").filter({ hasText: /^That isn't a price\. Try 0\.25 or 1\.50\.$/ });
+      await priceField.fill("abc");
+      await expect(priceField).not.toHaveAttribute("aria-invalid", "true");
+      await page.keyboard.press("Enter");
+      await expect(notAPrice).toBeVisible();
+      await expect(priceField).toHaveValue("abc");
+      await expect(priceField).toBeFocused();
+      await expect(priceField).toHaveAttribute("aria-invalid", "true");
+      await expect(priceField).toHaveAccessibleDescription("That isn't a price. Try 0.25 or 1.50.");
+      await expectAccessible(page, { within: runCommonPrices(page), label: "Add cards, Common Prices refusing what isn't a price" });
+      await page.keyboard.press("Escape");
+      await expect(notAPrice).toHaveCount(0);
+      await expect(priceField).not.toHaveAttribute("aria-invalid", "true");
+      await expectRunCommonPrice(page, title, "1.99");
+      await expect(checklistReads("1.99")).toBeVisible();
       await priceField.fill("0.4");
       await page.keyboard.press("Tab");
       await expect(said(`Common price for ${title} is $0.40`)).toBeVisible();

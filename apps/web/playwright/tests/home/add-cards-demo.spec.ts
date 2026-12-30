@@ -7,7 +7,8 @@
 // never followed). In a box run its last sold and lowest listed prices are
 // buttons that fill its price and save nothing; a binder run shows neither. A box
 // run's common price is a line of its own in "Common Prices", as on the signed-in
-// tab, and Defaults has none; a card with no price anywhere is refused there.
+// tab, and Defaults has none; a card with no price anywhere is refused there. With
+// no set picked it has a line for each checklist: three, then "Show N more".
 import type { Locator } from "@playwright/test";
 import { collectorCascade, expectRunCommonPrice, nameOf, quickPrice, runCommonPrice, runCommonPrices } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
@@ -422,5 +423,89 @@ test(
     await expect(card.getByRole("textbox", { name: "Qty", exact: true })).toBeFocused();
     await card.getByRole("button", { name: "Yes", exact: true }).click();
     await expect(card).toHaveCount(0);
+  },
+);
+
+test(
+  "Add cards (inventory): with no set picked, Common Prices shows three checklists, Show N more the rest, and a refused card opens it at its own (NEO-1098)",
+  { tag: ["@home"] },
+  async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/demo/inventory?tab=add&speed=6");
+    const base = "2024 Topps Chrome Base";
+    const parallel = (name: string) => `2024 Topps Chrome ${name} Refractor`;
+    // By name, as the list sorts them. The demo's boxes hold none of these, so each price can be cleared.
+    const parallels = ["Gold", "Green", "Orange", "Red"].map(parallel);
+    const red = parallel("Red");
+    const prices = runCommonPrices(page);
+    const titles = prices.getByRole("heading", { level: 4 });
+    const more = prices.getByRole("button", { name: "Show 2 more", exact: true });
+    const fewer = prices.getByRole("button", { name: "Show fewer", exact: true });
+    const review = page.getByRole("region", { name: /^Needs you/ });
+    const skipSet = page.getByRole("button", { name: "Skip: find each card's set from its photo", exact: true });
+
+    // --- No set picked, and four waiting cards put on a parallel each: five checklists ---
+    await page.getByRole("button", { name: `Set: ${base}`, exact: true }).click();
+    await skipSet.click();
+    const drawer = page.getByRole("dialog");
+    for (const [card, name] of [
+      ["#2 Judge", "Red"],
+      ["#3 Witt Jr", "Gold"],
+      ["#4 Henderson", "Orange"],
+      ["#10 Tatis Jr", "Green"],
+    ]) {
+      await review.getByRole("listitem").filter({ hasText: card }).getByRole("button", { name: "Review", exact: true }).click();
+      await drawer.getByRole("button", { name: "Wrong card? Find it", exact: true }).click();
+      await drawer.getByRole("combobox", { name: /^Find the card in / }).fill(`Ohtani ${name} Refractor`);
+      await drawer.getByRole("listbox", { name: "Cards" }).getByRole("option", { name: new RegExp(`#1 Ohtani ${name} Refractor$`) }).click();
+      await drawer.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(drawer).toBeHidden();
+    }
+
+    // --- Three show; the rest are behind "Show 2 more", and "Show fewer" puts them back ---
+    await expect(titles).toHaveText([base, ...parallels.slice(0, 2)]);
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(fewer).toHaveCount(0);
+    await more.click();
+    await expect(titles).toHaveText([base, ...parallels]);
+    await expect(fewer).toHaveAttribute("aria-expanded", "true");
+    await expect(more).toHaveCount(0);
+    await expectAccessible(page, { within: prices, label: "Demo Add cards, Common Prices with every checklist showing" });
+    await fewer.click();
+    await expect(titles).toHaveText([base, ...parallels.slice(0, 2)]);
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+
+    // --- The four parallels' prices cleared, and the list drawn afresh: those come first, the fourth hidden ---
+    await more.click();
+    for (const title of parallels) {
+      const { field } = runCommonPrice(page, title);
+      await field.fill("");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("status").filter({ hasText: `Cleared the common price for ${title}` })).toBeVisible();
+    }
+    // A line changed here stays in sight, so one checklist is picked (its line alone) and skipped again.
+    const gold = parallel("Gold");
+    await page.getByRole("button", { name: "Set: from the photos", exact: true }).click();
+    const { cascade, drill } = collectorCascade(page, "Sport, year, brand, set and variant");
+    await cascade.getByRole("button", { name: "Variant Types: Base, change", exact: true }).click();
+    await drill("Variant Types", "Parallels", "Parallels");
+    await cascade.getByRole("listbox", { name: "Parallels" }).getByRole("option", { name: /^Gold Refractor\b/ }).click();
+    await expect(titles).toHaveText([gold]);
+    await page.getByRole("button", { name: `Set: ${gold}`, exact: true }).click();
+    await skipSet.click();
+    await expect(titles).toHaveText(parallels.slice(0, 3));
+    await expect(more).toBeVisible();
+    await expect(runCommonPrice(page, red).line).toHaveCount(0);
+
+    // --- Yes on the card of the hidden one: refused, the list opens, and the keyboard is in that price's box ---
+    const card = review.getByRole("listitem").filter({ hasText: "#1 Ohtani Red Refractor" });
+    await card.getByRole("button", { name: "Yes", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Set a common price for this checklist, or price this card, first." }),
+    ).toBeVisible();
+    await expect(titles).toHaveText([...parallels, base]);
+    await expect(runCommonPrice(page, red).field).toBeFocused();
+    await expect(fewer).toHaveAttribute("aria-expanded", "true");
+    await expect(card).toHaveCount(1);
   },
 );
