@@ -14,7 +14,7 @@
 // The checklist has no common price, so "Prices needed" asks for one, in the run's bar above
 // the lanes; ten of its cards have a last sold price, so its row suggests their median, 35¢.
 // "Doesn't cover every marketplace." is read once: by that suggestion while there is one, else
-// at the end of Needs you.
+// at the end of Needs you. Review is modal, so it says it once itself, under its price.
 //
 // NO MODEL IS CALLED for the card check: what it reads and says is recorded per pair
 // (support/wide-pick.ts). The photos are the real 2014 Score scans of the other intake specs
@@ -182,6 +182,8 @@ test(
       await expect(priceOf(drawer, both)).toHaveValue("0.25");
       await expect(seenButtons(drawer)).toHaveCount(2);
       await expect(seenPriceButton(drawer, "lowest listed", "0.25", both.short)).toBeVisible();
+      // Its own caveat, once, whatever the page behind says.
+      await expect(visibleCaveat(drawer)).toHaveCount(1);
       await seenPriceButton(drawer, "last sold", "0.46", both.short).click();
       await expect(priceOf(drawer, both)).toHaveValue("0.46");
       await expect(priceOf(drawer, both)).toBeFocused();

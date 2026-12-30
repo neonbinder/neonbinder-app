@@ -5332,6 +5332,8 @@ function Drawer({
               {whyNotSave(row)}
             </span>
           )}
+          {/* NEO-1098: the drawer is modal, so it says it itself, whatever the page behind says. */}
+          {price && seenPrices(salesSeen).length > 0 && <PriceCaveat place="form" className="w-full" />}
         </div>
         <FitsRow
           label={cardLabel(row.card)}

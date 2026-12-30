@@ -8,8 +8,11 @@ body:has([data-price-caveat="suggestion"]) [data-price-caveat="footnote"] {
   display: none;
 }
 
-/* So does the line under a price field's buttons, when the same form shows the suggestion. */
-form:has([data-price-caveat="suggestion"]) [data-price-caveat="form"] {
+/*
+ * So does the line under a price field's buttons, when the same form or dialog
+ * shows the suggestion.
+ */
+:is(form, [role="dialog"]):has([data-price-caveat="suggestion"]) [data-price-caveat="form"] {
   display: none;
 }
 

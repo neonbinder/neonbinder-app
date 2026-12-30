@@ -75,10 +75,10 @@ export default function SeenPriceButtons({
 }
 
 /**
- * `NOT_EVERY_MARKETPLACE`, once a page. `place` is what `price-caveat.css` goes
- * by: the "suggestion" one (by the suggested common price) wins, so a
- * "footnote" (a run's lane) or a "form" one (under a price field's buttons)
- * steps aside while it shows. It takes no room unless it is said: a caller
+ * `NOT_EVERY_MARKETPLACE`, once a page (an open dialog is its own). `place` is
+ * what `price-caveat.css` goes by: the "suggestion" one (by the suggested
+ * common price) wins, so a "footnote" (a run's lane) or a "form" one (by a
+ * price field's buttons) steps aside while it shows. It takes no room unless it is said: a caller
  * renders it only with something to say it about.
  */
 export function PriceCaveat({

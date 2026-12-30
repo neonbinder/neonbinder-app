@@ -132,6 +132,14 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
   // NEO-1098: every listed checklist's suggestion in one read.
   const suggestions = useSuggestedPrices([...needed.keys()]);
 
+  // "Show N more" leaving with the keyboard on it (nothing left to hide): the heading.
+  const toggleRef = useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return undefined;
+    return () => {
+      if (el === document.activeElement) headingRef.current?.focus();
+    };
+  }, []);
+
   // A row's controls leaving with the keyboard in them: the next price field, else the heading.
   const controlsRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return undefined;
@@ -324,8 +332,9 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
       ))}
       {/* Under the suggestion's own column on a wide screen. */}
       {suggesting && <PriceCaveat place="suggestion" className="lg:pl-64" />}
-      {(hidden > 0 || (expanded && rows.length > PRICES_SHOWN)) && (
+      {hidden > 0 && (
         <NeonButton
+          ref={toggleRef}
           type="button"
           size="1"
           variant="secondary"

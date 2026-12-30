@@ -9806,13 +9806,28 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(screen.queryByText(CAVEAT)).toBeNull();
   });
 
-  it("NEO-1098: the review drawer's price has the same two", async () => {
+  it("NEO-1098: the review drawer's price has the same two, and says the caveat once itself", async () => {
     mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
     show({ homeKind: "box", defaults: { condition: "Good" } });
     fireEvent.click(await screen.findByRole("button", { name: `Review ${CARD}` }));
     const drawer = await screen.findByRole("dialog");
+    const caveat = within(drawer).getByText(CAVEAT);
+    expect(caveat.getAttribute("data-price-caveat")).toBe("form");
+    expect(caveat.className).toContain("w-full");
+    // The lane's stays as it was, behind the modal.
+    expect(within(lane()).getAllByText(CAVEAT)).toHaveLength(1);
+    expect(screen.getAllByText(CAVEAT)).toHaveLength(2);
     fireEvent.click(within(drawer).getByRole("button", { name: lastSold }));
     expect((within(drawer).getByRole("textbox", { name: `Price, ${CARD}` }) as HTMLInputElement).value).toBe("0.46");
+  });
+
+  it("NEO-1098: a review drawer with no seen price says no caveat", async () => {
+    mocks.data.sales = new Map();
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    fireEvent.click(await screen.findByRole("button", { name: `Review ${CARD}` }));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByRole("textbox", { name: `Price, ${CARD}` })).toBeTruthy();
+    expect(within(drawer).queryByText(CAVEAT)).toBeNull();
   });
 
   it("NEO-1098: a binder run has no price field, so it shows neither value", async () => {

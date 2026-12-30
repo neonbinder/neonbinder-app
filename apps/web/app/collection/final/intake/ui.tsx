@@ -607,16 +607,17 @@ export function PriceInput({
           </span>
         </div>
         {(quick.length > 0 || hasSeen) && (
-          // flex-auto: sized by its buttons (so it still wraps under the field when
-          // they don't fit), then takes the row's spare width and spreads them with
-          // equal space around each; gap-1.5 is the least they ever keep apart.
-          // With seen prices (NEO-1098) they pack from the left instead, one even
-          // gap apart, and may wrap among themselves.
+          // The quick prices pack from the left, one even gap apart, and may wrap
+          // among themselves. NEO-1098: seen prices arrive late, so beside $
+          // buttons the width is held for them (16rem, else the whole row),
+          // whatever is in it: the $ buttons never move when they land. With no
+          // $ buttons (the demo; a run price of $10 or more) there is nothing to
+          // hold still, and the content sizes it.
           <div
             className={
-              hasSeen
-                ? "flex max-w-80 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
-                : "flex max-w-72 flex-auto items-center justify-around gap-1.5"
+              quick.length > 0
+                ? "flex max-w-80 flex-[1_1_min(16rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                : "flex max-w-80 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
             }
           >
             {quick.map((s) => {

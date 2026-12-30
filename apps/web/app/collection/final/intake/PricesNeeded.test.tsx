@@ -385,6 +385,30 @@ describe("PricesNeeded in the run's bar (NEO-1098)", () => {
     expect(toggle()).toBeNull();
   });
 
+  it("expanded with nothing left to hide, there's no Show fewer", async () => {
+    feed.results = five();
+    render(ui());
+    fireEvent.click(toggle()!);
+    expect(toggle()!.textContent).toBe("Show fewer");
+    type("2031 Alpha Base", "0.25");
+    await act(async () => void fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base")));
+    await waitFor(() => expect(screen.getAllByText("Priced at $0.25")).toHaveLength(5));
+    expect(toggle()).toBeNull();
+  });
+
+  it("Show fewer leaving with the keyboard on it hands it to the heading", () => {
+    feed.results = five();
+    const view = render(ui());
+    fireEvent.click(toggle()!);
+    toggle()!.focus();
+    expect(document.activeElement).toBe(toggle());
+    // The other two were priced somewhere else.
+    feed.results = five().slice(0, 3);
+    view.rerender(ui());
+    expect(toggle()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Prices needed" }));
+  });
+
   it("a checklist that arrives never pushes out the row being typed in", () => {
     feed.results = five().slice(1, 4);
     const view = render(ui());
