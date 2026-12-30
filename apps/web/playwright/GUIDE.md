@@ -360,8 +360,12 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
 - `support/ebayFake.ts` (NEO-555): the fake eBay seller's controls, the `ebayFake`
   fixture: `holdShippingPolicy` (a shipping policy the seller holds; a held name is
   already done), `addOrder`, `pollNow` (the sales poll now, either order with the
-  cron), `sendOrderNotice` (NEO-1118: eBay's signed order notice to this deployment's own
-  webhook; NB checks sales 5 s later, so the sale on screen is the proof, never the 200),
+  cron), `fulfilOrder` (NEO-810: the seller ships it on eBay), `sendOrderNotice`
+  (NEO-1118: eBay's signed notice to this deployment's own webhook, for a new order or,
+  with `{ topic: "ITEM_MARKED_SHIPPED" }` and the order fulfilled first, a shipped one
+  (NEO-1124); NB checks sales 5 s later, so the screen is the proof, never the 200, and
+  `NOTICE_TO_SALE_MS` is the wait for it), `oldConsent` (NEO-1124: connected without the
+  shipping permission, so the eBay panel offers "Reconnect eBay"),
   `setFaults` with `EBAY_PATH` and the `ebayFault` builders (`error` for an
   eBay error body, `unauthorized` for a 401 NB renews from). Its rules share
   `bscFake`'s list and teardown. `EBAY_POLICY` names the fixed shipping policies the
@@ -395,7 +399,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   branches on "Set me up" only after the policy read has landed; `setMeUp: "offered"
   | "not offered"` pins the branch where the spec knows the seller's state, `seller: "alt"`
   connects the second seller through the consent screen, and `axeLabel` axe-checks the
-  state just before the first pick.
+  state just before the first pick. `answerEbayConsent` (NEO-1124) gives the consent page
+  an answer after Connect or Reconnect; `EBAY_RECONNECT_OFFER` holds the offer's words.
 - `support/marketplace-wait.ts` (NEO-487, NEO-552): `expectAfterMarketplace(page, target,
   { platform, what, state? })` (7 s of our own time plus every second the "Waiting on
   <platform>" line is up; a hard cap of 180 s), `expectStepWithSportLots(page, target, env,

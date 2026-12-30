@@ -27,7 +27,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 /** What a return with a state NeonBinder never issued is told (NONCE_STALE in convex/ebayConnect.ts). */
-const STALE_HOOKUP = "That eBay hookup timed out. Press Connect again.";
+const STALE_HOOKUP = "That eBay hookup timed out. Give it another go.";
 /** What a collector who said no on eBay's page is told (EbayPanel, the declined phase). */
 const DECLINED = "No worries, eBay isn't connected. Connect whenever you're ready.";
 /** The stand-in eBay's consent page: where Connect sends the collector on a test deployment. */

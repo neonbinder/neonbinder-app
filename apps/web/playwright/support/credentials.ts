@@ -192,6 +192,37 @@ export const EBAY_NOT_HOOKED_UP = "eBay isn't hooked up on this NeonBinder yet."
 export const EBAY_TEST_MODE_LINE = "Test mode: this NeonBinder talks to a stand-in eBay, so nothing lists for real.";
 
 /**
+ * NEO-1124: what the eBay panel offers a working connection made before shipped notices:
+ * the notice's heading and body, and the button they describe
+ * (app/profile/credentials/ebay/EbayPanel.tsx).
+ */
+export const EBAY_RECONNECT_OFFER = {
+  heading: "Get shipped orders off your Pick List faster.",
+  body: "Nothing's broken. Reconnect eBay once and fully shipped eBay orders usually drop off within a minute, not up to 15. Sales and listings keep working either way.",
+  button: "Reconnect eBay",
+} as const;
+
+/** The three answers on the stand-in eBay's consent page (`/testing/fake-ebay/authorize`). */
+export type EbayConsentAnswer = "Agree" | "Agree as another eBay account" | "Decline";
+
+/**
+ * Give the stand-in eBay's consent page an answer.
+ *
+ * Contract: ENTRY Connect or Reconnect was just pressed. EXIT back on Profile ->
+ * Credentials -> eBay, the answer not yet asserted; returns the scopes NeonBinder asked
+ * eBay for. `gate` is for the two full page loads (LAUNCH_GATE).
+ */
+export async function answerEbayConsent(page: Page, answer: EbayConsentAnswer, opts: { gate: number }): Promise<string[]> {
+  await expect(page).toHaveURL(/\/testing\/fake-ebay\/authorize\?/);
+  const consent = page.getByRole("region", { name: "Stand-in eBay sign-in", exact: true });
+  await expect(consent.getByRole("button", { name: "Agree", exact: true })).toBeFocused({ timeout: opts.gate });
+  const scopes = (new URL(page.url()).searchParams.get("scope") ?? "").split(" ");
+  await consent.getByRole("button", { name: answer, exact: true }).click();
+  await expect(page).toHaveURL(/\/profile\/credentials\?platform=ebay$/, { timeout: opts.gate });
+  return scopes;
+}
+
+/**
  * Wait until Profile -> Credentials -> eBay's connection card has settled into ONE of its
  * states (every state carries a Connect or a Disconnect button, the not-wired
  * one a disabled Connect), and FAIL LOUDLY, naming the missing setup, when the

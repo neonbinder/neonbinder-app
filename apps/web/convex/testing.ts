@@ -1937,6 +1937,11 @@ export const sendMyEbayOrderNotice = action({
     }
     requireFakeEbayDone(made, "make the order notice");
     const { body, signature } = made as { body: string; signature: string };
+    // A fake without this topic answers an order notice, which would bring the
+    // same poll and let a shipped spec pass on the wrong notice (NEO-1124).
+    if (args.topic !== undefined && !body.includes(`"topic":"${args.topic}"`)) {
+      throw new Error(`The fake eBay made another notice, not ${args.topic}: deploy a fake that has it`);
+    }
 
     let response: Response;
     try {

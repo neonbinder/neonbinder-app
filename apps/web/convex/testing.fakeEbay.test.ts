@@ -427,7 +427,9 @@ describe("sendMyEbayOrderNotice (NEO-1118)", () => {
   });
 
   test("asks the fake for a shipped notice when told to (NEO-1124)", async () => {
-    arm();
+    const spy = arm();
+    const body = '{"metadata":{"topic":"ITEM_MARKED_SHIPPED"}}';
+    nextResult = { ...NOTICE, body };
     await as(convexTest(schema, modules)).action(api.testing.sendMyEbayOrderNotice, {
       orderId: "11-1",
       topic: "ITEM_MARKED_SHIPPED",
@@ -436,6 +438,19 @@ describe("sendMyEbayOrderNotice (NEO-1118)", () => {
       fn: "ebayOrderNotice",
       args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), orderId: "11-1", topic: "ITEM_MARKED_SHIPPED" },
     });
+    expect(spy.mock.calls[0][1]?.body).toBe(body);
+  });
+
+  test("a fake that answers with another topic's notice is an error, and nothing is posted (NEO-1124)", async () => {
+    const spy = arm();
+    nextResult = { ...NOTICE, body: '{"metadata":{"topic":"ORDER_CONFIRMATION"}}' };
+    await expect(
+      as(convexTest(schema, modules)).action(api.testing.sendMyEbayOrderNotice, {
+        orderId: "11-1",
+        topic: "ITEM_MARKED_SHIPPED",
+      }),
+    ).rejects.toThrow(/made another notice, not ITEM_MARKED_SHIPPED/);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   test("answers the webhook's status when it refuses", async () => {

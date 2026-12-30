@@ -28,24 +28,12 @@
 import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 import { putOtherBoxesInPerson } from "../../support/collection";
 import { EBAY_TEST_MODE_LINE, removeEbayConnection, saveEbayConnection } from "../../support/credentials";
+import { NOTICE_TO_SALE_MS } from "../../support/ebayFake";
 
 const SALES = "/inventory?tab=sales";
 const BOXES = "/inventory?tab=boxes";
 /** No box is kept listed: every box on the worker goes in-person. */
 const NO_BOX = "";
-/**
- * From the webhook's answer to the sale on screen: NeonBinder's own fixed waits
- * (convex/listingSales.ts) plus the standard 7 s for the check and the screen.
- *   - 5 s, always: a burst of notices shares one check (`EBAY_NUDGE_DELAY_MS`).
- *     The usual run is this plus the check (0.8 s, own deployment, 2026-12-29).
- *   - 30 s more, once: a check that finds a poll or an eBay sync running tries
- *     again 30 s later (`EBAY_NUDGE_RETRY_MS`), and one seller's checks are at
- *     least 30 s apart (`EBAY_NUDGE_SPACING_MS`), so a retry of this test soon
- *     after its first try waits out the rest of that gap.
- * Void if any of those change. The setup starts no eBay sync of its own: with every
- * box in-person, connecting finds nothing to list.
- */
-const NOTICE_TO_SALE_MS = 5_000 + 30_000 + 7_000;
 
 test(
   "Sales: an eBay order notice brings the new sale onto the open Sales tab by itself",
