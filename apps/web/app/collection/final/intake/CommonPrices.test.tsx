@@ -365,6 +365,78 @@ describe("Common Prices: the box", () => {
     expect(write.set).toHaveBeenCalledTimes(1);
   });
 
+  /** Each write held until the test settles it. */
+  const held = () => {
+    const writes: { land: () => void; refuse: (error: Error) => void }[] = [];
+    write.set = vi.fn(
+      (variantId: string, price: number | null) =>
+        new Promise((resolve, reject) =>
+          writes.push({
+            land: () => {
+              reprice(variantId, price);
+              resolve({ undo });
+            },
+            refuse: reject,
+          }),
+        ),
+    );
+    return writes;
+  };
+
+  it.each([
+    ["a price", "0.25", () => refusal("Try again in a minute.")],
+    ["a clear", "", inUse],
+  ])("%s refused after a newer price was typed: leaving the box saves the newer one", async (_name, first, error) => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 99)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", first);
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", "0.5");
+    await act(async () => writes[0].refuse(error()));
+    expect(field("2031 Alpha Base").value).toBe("0.5");
+    leave();
+    await act(async () => {});
+    expect(vi.mocked(write.set).mock.calls.at(-1)).toEqual(["v-a", 0.5]);
+    expect(write.set).toHaveBeenCalledTimes(2);
+  });
+
+  it("a write a newer one has replaced fails without marking its row; the newer one reports", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta")];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", "0.25");
+    await act(async () => void fireEvent.click(button(/^Use \$0\.25 for all of these/)));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    // Alpha's first write fails while Beta's is still on its way.
+    await act(async () => writes[0].refuse(refusal("First go failed.")));
+    expect(screen.getByText("Waiting to save")).toBeTruthy();
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+    expect(field("2031 Alpha Base").getAttribute("aria-invalid")).toBeNull();
+    await act(async () => writes[1].land());
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => writes[2].refuse(refusal("Second go failed.")));
+    expect(screen.getByRole("alert").textContent).toBe("Didn't save: Second go failed.");
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+  });
+
+  it("a replaced clear that is refused leaves the newer clear's blank box", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    for (const text of ["", "0.5", ""]) {
+      type("2031 Alpha Base", text);
+      await enter("2031 Alpha Base");
+    }
+    await act(async () => writes[0].refuse(inUse()));
+    expect(field("2031 Alpha Base").value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("a press while the box has the keyboard doesn't send the box's draft first", () => {
     render(ui());
     // No box focused: the press is left alone.
@@ -671,6 +743,19 @@ describe("goToCommonPrices", () => {
     expect(document.activeElement).toBe(field("2031 Cargo Base"));
     act(() => void goToCommonPrices());
     expect(document.activeElement).toBe(field("2031 Alpha Base"));
+  });
+
+  it("opens a collapsed list for a checklist behind Show N more, onto its own box", () => {
+    feed.results = ["Alpha", "Beta", "Cargo", "Delta", "Echo"].map((name, i) => line(`v-${i}`, name));
+    render(ui());
+    region().scrollIntoView = vi.fn();
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo"]);
+    // One already shown leaves the list collapsed.
+    act(() => void goToCommonPrices("v-1"));
+    expect(titles()).toHaveLength(3);
+    act(() => void goToCommonPrices("v-4"));
+    expect(document.activeElement).toBe(field("2031 Echo Base"));
+    expect(titles()).toHaveLength(5);
   });
 
   it("says when it can't check, and offers another go", () => {

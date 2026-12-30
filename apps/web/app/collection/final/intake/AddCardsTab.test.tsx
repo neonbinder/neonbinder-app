@@ -203,6 +203,41 @@ describe("the demo's Add cards tab and the common price (NEO-844, NEO-1098)", ()
     });
   }, 30_000);
 
+  it.each([
+    ["Yes", (card: HTMLElement) => press(onTile(card).yes())],
+    ["Enter in the quantity", (card: HTMLElement) => enter(onTile(card).qty())],
+    [
+      "y in the quantity",
+      async (card: HTMLElement) => {
+        await act(async () => onTile(card).qty().focus());
+        await act(async () => void fireEvent.keyDown(onTile(card).qty(), { key: "y" }));
+        await aFrame();
+      },
+    ],
+  ])("NEO-975: %s refused keeps focus in Common Prices, and the price set goes back to that card", async (_name, save) => {
+    await waiting(async () => {
+      const card = tile();
+      await save(card);
+      await aFrame();
+      expect(document.activeElement).toBe(commonBox(REFRACTOR_TITLE));
+      await press(quick(REFRACTOR_TITLE, "99¢"));
+      await aFrame();
+      expect(document.activeElement).toBe(onTile(card).qty());
+      expect(card.isConnected).toBe(true);
+    });
+  }, 30_000);
+
+  it("NEO-975: a price set after the keyboard moved elsewhere leaves it there", async () => {
+    await waiting(async () => {
+      await press(onTile(tile()).yes());
+      const elsewhere = screen.getByRole("button", { name: /^Defaults:/ });
+      await act(async () => elsewhere.focus());
+      await press(quick(REFRACTOR_TITLE, "99¢"));
+      await aFrame();
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  }, 30_000);
+
   it("NEO-975: a card with a price of its own saves, the rest are said once, and no common price is written", async () => {
     await waiting(async () => {
       const before = matched();
@@ -653,6 +688,24 @@ describe("the demo's repeat scans (NEO-1073)", () => {
       expect(savedOhtani()).toHaveLength(1);
       expect(savedOhtani()[0].closest("li")!.textContent).toContain("qty 8");
     });
+  }, 30_000);
+
+  it("a box repeat of a card saved at the common price follows that price when it changes", async () => {
+    await at(
+      10_500,
+      async () => {
+        const price = (tile: HTMLElement) => within(tile).getByRole("textbox", { name: /^Price, / }) as HTMLInputElement;
+        await enter(qty(ohtani()[0]));
+        await press(quick(BASE_TITLE, "99¢"));
+        await later(35_000);
+        const [tile] = ohtani();
+        expect(price(tile).value).toBe("0.99");
+        expect(within(tile).getByRole("button", { name: "Different Cards" })).toBeTruthy();
+        await enter(qty(tile));
+        expect(savedOhtani()).toHaveLength(1);
+      },
+      "inventory",
+    );
   }, 30_000);
 
   it("starts a box repeat at the saved line's price, and a different one starts a new line", async () => {

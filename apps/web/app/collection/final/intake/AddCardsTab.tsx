@@ -50,7 +50,7 @@ import {
 } from "./sim";
 import { demoVariantId, sameLineItem } from "../store";
 import { PriceList, type PriceLine } from "./CommonPrices";
-import { goToCommonPrices } from "./goToCommonPrices";
+import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
 import { KIND_ORDER } from "./WidePickChecklist";
 import {
   AddSources,
@@ -243,10 +243,12 @@ export default function AddCardsTab() {
     return price == null ? item : { ...item, details: { ...item.details, priceCents: price } };
   };
   const tiles = sim.items.map(withLinePrice);
+  /** The price a save files on its line: the card's own or the run's, never the common price standing in. */
+  const linePriceOf = (item: Item) => item.details.priceCents ?? setup.defaults.priceCents;
   const raisedBy = (item: Item): Item | null => {
     const earlier = earlierSave(item);
     if (!earlier) return null;
-    const samePrice = kind !== "box" || effectiveDetails(item, defaultsFor(item)).priceCents === earlier.filed?.priceCents;
+    const samePrice = kind !== "box" || linePriceOf(item) === earlier.filed?.priceCents;
     return samePrice ? earlier : null;
   };
   /** The tile holding this scan. */
@@ -262,9 +264,22 @@ export default function AddCardsTab() {
   const heldVariant = kind === "box" && picked && commonCents(picked) === null ? pickedName : null;
   const holdNoteId = useId();
   const unpriced = (item: Item) => kind === "box" && effectiveDetails(item, defaultsFor(item)).priceCents === null;
-  const holdPress = (checklist: VariantId | null, line = `Set a common price for ${heldVariant ?? "this checklist"}, or price this card, first.`) => {
+  /** NEO-975: the card a refused save was on, gone back to once its checklist has a price. */
+  const barReturn = useRef<{ id: string; checklist: VariantId | null } | null>(null);
+  /** NEO-975: the card the latest press was refused on: the keyboard doesn't move on from it. */
+  const refusedPress = useRef<string | null>(null);
+  const holdPress = (item: Item, line = `Set a common price for ${heldVariant ?? "this checklist"}, or price this card, first.`) => {
+    const checklist = checklistOf(item);
+    barReturn.current = { id: item.id, checklist };
+    refusedPress.current = item.id;
     notify(line);
     goToCommonPrices(checklist ?? undefined);
+  };
+  /** Whether the press just made on this card was refused; asked once. */
+  const refused = (id: string) => {
+    const was = refusedPress.current === id;
+    refusedPress.current = null;
+    return was;
   };
 
   // --- Saving: a card saves when you say yes, enter a quantity, or save the batch.
@@ -278,12 +293,14 @@ export default function AddCardsTab() {
       // A serial number is one copy.
       const qty = item.details.serial ? Math.min(item.qty, item.had + 1) : item.qty;
       const details = effectiveDetails(item, defaultsFor(item));
+      if (barReturn.current?.id === item.id) barReturn.current = null;
+      if (refusedPress.current === item.id) refusedPress.current = null;
       saves.push({
         id: item.id,
         scanIds: (item.scans ?? [item]).map((scan) => scan.id),
         had: item.had,
         qty,
-        priceCents: details.priceCents,
+        priceCents: linePriceOf(item),
         raises: raisedBy(item)?.id ?? null,
       });
       const adding = qty - item.had;
@@ -299,7 +316,7 @@ export default function AddCardsTab() {
     // NEO-975: the priced cards save; the rest are said once.
     const short = ready.filter(unpriced);
     save(ready.filter((i) => !unpriced(i)));
-    if (short.length > 0) holdPress(checklistOf(short[0]), unpricedCardsLine(short.length));
+    if (short.length > 0) holdPress(short[0], unpricedCardsLine(short.length));
   };
   const intake: IntakeSim = {
     ...sim,
@@ -309,13 +326,13 @@ export default function AddCardsTab() {
       confirm: (id) => {
         const item = find(id);
         if (!item) return;
-        if (unpriced(item)) return holdPress(checklistOf(item));
+        if (unpriced(item)) return holdPress(item);
         save([item]);
       },
       setQty: (id, qty) => {
         const item = find(id);
         if (!item) return;
-        if (unpriced(item) && qty > 0) return holdPress(checklistOf(item));
+        if (unpriced(item) && qty > 0) return holdPress(item);
         save([{ ...item, qty: Math.max(0, qty) }]);
       },
       saveAllConfident: () => saveBand("matched"),
@@ -376,6 +393,21 @@ export default function AddCardsTab() {
     });
   };
 
+  // NEO-975: the price a save was refused for is set. Back to that card, if it is
+  // still waiting, from the price's own line (or a keyboard that fell to the page).
+  useEffect(() => {
+    const back = barReturn.current;
+    if (!back || commonCents(back.checklist) === null) return;
+    barReturn.current = null;
+    const tile = find(back.id);
+    if (tile?.stage !== "review") return;
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at && at !== document.body && !at.closest(`[${PRICE_ROW_ATTR}]`)) return;
+      focusTile(tile.id, true);
+    });
+  });
+
   /** Select a card. One that can't be saved as it stands opens its drawer;
    *  any other gets the focus (its quantity when asked). */
   const land = (id: string | null, preferQty: boolean, scroll = true) => {
@@ -387,8 +419,10 @@ export default function AddCardsTab() {
   };
 
   /** Enter in a quantity or price: the card saved, on to the next one down
-   *  the column (its drawer, when it can't be saved as it stands). */
+   *  the column (its drawer, when it can't be saved as it stands). A save
+   *  refused for its price moves nowhere. */
   const nextQty = (id: string) => {
+    if (refused(id)) return;
     const lane = lanes[REVIEW_LANE];
     const at = lane.findIndex((i) => i.id === id);
     land(lane[at + 1]?.id ?? null, true);
@@ -401,6 +435,7 @@ export default function AddCardsTab() {
     const lane = lanes[REVIEW_LANE];
     const next = lane[lane.findIndex((i) => i.id === id) + 1]?.id ?? null;
     intake.actions.confirm(id);
+    if (refused(id)) return;
     land(next, true, false);
   };
 
@@ -408,7 +443,7 @@ export default function AddCardsTab() {
   const savePriced = (id: string, priceCents: number | null) => {
     const item = find(id);
     // NEO-975: a blank falls back to the Default Price for Run, else the checklist's common price.
-    if (item && kind === "box" && (priceCents ?? defaultsFor(item).priceCents) === null) return holdPress(checklistOf(item));
+    if (item && kind === "box" && (priceCents ?? defaultsFor(item).priceCents) === null) return holdPress(item);
     sim.actions.setDetails(id, { priceCents });
     if (item) save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
     nextQty(id);
@@ -505,6 +540,7 @@ export default function AddCardsTab() {
       const typed = inQty ? Number.parseInt((target as HTMLInputElement).value, 10) : NaN;
       if (Number.isFinite(typed)) intake.actions.setQty(selected.id, typed);
       else intake.actions.confirm(selected.id);
+      if (refused(selected.id)) return;
       land(next, inQty);
       return;
     }

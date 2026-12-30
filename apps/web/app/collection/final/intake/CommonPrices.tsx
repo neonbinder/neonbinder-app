@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import NeonButton from "@/components/modules/NeonButton";
 import { RunGlyph } from "@/components/modules/RunLedger";
@@ -16,7 +17,7 @@ import {
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
 import { PriceCaveat } from "../inventory/SalesSeen";
-import { COMMON_PRICES_ATTR, PRICE_FIELD_ATTR, PRICE_ROW_ATTR } from "./goToCommonPrices";
+import { COMMON_PRICES_ATTR, PRICE_FIELD_ATTR, PRICE_ROW_ATTR, SHOW_PRICE_ROW_EVENT } from "./goToCommonPrices";
 import { startWrite, usePageApi } from "../pageApi";
 import { checklistName, compareChecklists, distinctName, LoadBoundary, useAllPages, type ChecklistName } from "./WidePickChecklist";
 
@@ -39,13 +40,14 @@ export interface PriceLine {
 
 /**
  * A row being written, or why it wasn't. `message` null: the reason is shared,
- * said under the list. `kept`: a refused clear, so the box holds the saved
- * price again, which is nothing to mark as wrong.
+ * said under the list. `refused`: the box's text that didn't save. `kept`: a
+ * refused clear, which puts the saved price back in the box (unless something
+ * newer was typed there meanwhile), so nothing is marked wrong.
  */
 type RowState =
   | { kind: "waiting" }
   | { kind: "saving" }
-  | { kind: "failed"; message: string | null; kept?: true };
+  | { kind: "failed"; message: string | null; refused: string; kept?: true };
 
 interface Shared {
   reason: string;
@@ -207,6 +209,19 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
   const shown = expanded ? rows : rows.filter(staysShown);
   const suggesting = shown.some((line) => suggestions.get(line.variantId)?.offer !== undefined);
 
+  // `goToCommonPrices` asking for a checklist behind "Show N more": drawn before it looks for the box.
+  const showAsked = (el: HTMLElement | null) => {
+    if (!el) return undefined;
+    const show = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (rows.some((line) => line.variantId === id) && !shown.some((line) => line.variantId === id)) {
+        flushSync(() => setExpanded(true));
+      }
+    };
+    el.addEventListener(SHOW_PRICE_ROW_EVENT, show);
+    return () => el.removeEventListener(SHOW_PRICE_ROW_EVENT, show);
+  };
+
   const setRow = (variantId: string, state: RowState | null) =>
     setStates((now) => {
       const next = { ...now };
@@ -261,15 +276,17 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
             setRow(id, null);
           }
         } catch (error) {
+          // A later write of this row is on its way: it says how that one goes.
+          if (!latest()) continue;
+          pending.current.delete(id);
           const reason = writeErrorMessage(error);
-          if (latest()) pending.current.delete(id);
           if (isCommonPriceInUseRefusal(error)) {
             // Cards of it are boxed: the old price goes back, with the server's words.
             dropDraft(id, text);
-            setRow(id, { kind: "failed", message: reason, kept: true });
+            setRow(id, { kind: "failed", message: reason, refused: text, kept: true });
           } else {
             reasons.set(reason, [...(reasons.get(reason) ?? []), id]);
-            setRow(id, { kind: "failed", message: null });
+            setRow(id, { kind: "failed", message: null, refused: text });
           }
         }
       }
@@ -279,7 +296,7 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
         const together = new Map(now.map((one) => [one.reason, one.variantIds]));
         for (const [reason, variantIds] of reasons) {
           const already = together.get(reason);
-          if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}` });
+          if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}`, refused: text });
           else together.set(reason, [...(already ?? []), ...variantIds]);
         }
         return [...together].map(([reason, variantIds]) => ({ reason, variantIds }));
@@ -325,7 +342,7 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
     if (draft === undefined) return;
     const price = parsePrice(draft);
     if (price === "invalid") {
-      setRow(line.variantId, { kind: "failed", message: NOT_A_PRICE });
+      setRow(line.variantId, { kind: "failed", message: NOT_A_PRICE, refused: draft });
       return;
     }
     choose(line, price);
@@ -362,6 +379,7 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
   return (
     // A part of the run's bar, not a card of its own.
     <section
+      ref={showAsked}
       {...{ [COMMON_PRICES_ATTR]: "" }}
       aria-labelledby={headingId}
       className="w-full space-y-2 border-t border-rule pt-3 text-ink"
@@ -401,9 +419,10 @@ export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[];
                 setTyped(id);
                 if (state?.kind === "failed") setRow(id, null);
               }}
-              // A refused draft waits for Enter or a change: leaving the box doesn't send it again.
+              // A refused draft waits for Enter or a change: leaving the box doesn't send it
+              // again. One typed since (while that write was on its way) is saved as any other.
               onBlur={() => {
-                if (state?.kind !== "failed") leaveBox(line);
+                if (state?.kind !== "failed" || drafts[id] !== state.refused) leaveBox(line);
               }}
               onEnter={() => commitDraft(line)}
               onEscape={() => {
