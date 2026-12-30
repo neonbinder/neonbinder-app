@@ -42,6 +42,17 @@ const KNOWN: Record<number, { domain: string; category: EbayErrorDetail["categor
   190011: { domain: "API_MEDIA", category: "REQUEST", message: "The image was not found." },
   190202: { domain: "API_MEDIA", category: "REQUEST", message: "The 'image' part of the request is missing or invalid." },
   195000: { domain: "API_NOTIFICATION", category: "REQUEST", message: "The public key was not found." },
+  // Subscriptions (NEO-1118): ids from eBay's OpenAPI contract v1.6.7, message text the fake's own (UNVERIFIED).
+  195006: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing subscription status." },
+  195007: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing destination id." },
+  195008: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing schema version." },
+  195009: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing payload format." },
+  195010: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing delivery protocol." },
+  195011: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Not authorized for this topic." },
+  195012: { domain: "API_NOTIFICATION", category: "BUSINESS", message: "The subscription already exists." },
+  195013: { domain: "API_NOTIFICATION", category: "REQUEST", message: "The subscription was not found." },
+  195015: { domain: "API_NOTIFICATION", category: "BUSINESS", message: "The destination is not enabled." },
+  195027: { domain: "API_NOTIFICATION", category: "REQUEST", message: "Invalid or missing topic id." },
 };
 
 export function ebayErrorDetail(errorId: number, longMessage?: string): EbayErrorDetail {

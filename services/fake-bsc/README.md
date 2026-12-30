@@ -395,6 +395,24 @@ node dist/recorder/cli.js ebay-undo --prod <the four credential flags> --sku NBC
 node dist/recorder/cli.js ebay-undo --sandbox --creds-file <path> --sku NBCAPTURE-SBX-<yyyymmdd> --yes
 ```
 
+Order notices (NEO-1118), with the same credential flags:
+
+```bash
+# reads only; --probe-subscribe adds one write meant to create nothing
+# (not sent if the topic already has a subscription elsewhere)
+node dist/recorder/cli.js ebay-notice check --prod --client-id <id> --cert-secret <name> \
+  --session-secret <name> --project <id> [--fake <url>] [--probe-subscribe] --yes
+
+# once: the alert email (only if none) and the destination; prints its id.
+# A production run needs Jason's go, and takes --confirm-prod beside --confirm.
+EBAY_ORDER_NOTICE_VERIFICATION_TOKEN="$(<read it from where it is kept>)" \
+  node dist/recorder/cli.js ebay-notice setup --prod <the four credential flags> \
+  --endpoint <https url> --alert-email <email> --confirm \
+  --confirm-prod "neonbinder-order-notices"
+```
+
+CONTRACT.md "Recorder: eBay order notices" has what each sends and prints.
+
 Tokens come from the refresh grant only: the recorder never mints a token in
 the developer portal and never runs a consent. Credential values are never
 flags. Calls are paced at one a second, capped at 300 a run, never retried,

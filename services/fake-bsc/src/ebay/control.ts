@@ -8,6 +8,8 @@ import type { RequestHandler } from "express";
 import { isNamespace } from "../namespace";
 import type { StateStore } from "../state";
 import { AUTH_CODE_TTL_S, isSeller, type EbaySeller, type EbayTokens } from "./tokens";
+import type { NotificationKey } from "./notificationKey";
+import { orderNoticeBody } from "./notifications";
 import { sellerOf } from "./state";
 import { addEbayFulfillment, addEbayOrder, readFakeEbayFulfillment, readFakeEbayOrder, seedFulfillmentPolicies, SELLING_POLICY_MANAGEMENT, type FakeEbayOrder, type SeedFulfillmentPolicy } from "./synth";
 
@@ -52,8 +54,8 @@ export function readFulfillmentSeeds(input: unknown): { ok: true; seeds: SeedFul
   return { ok: true, seeds };
 }
 
-export function mountEbayControls(router: Router, deps: { state: StateStore; tokens: EbayTokens; now: () => number; json: RequestHandler }): void {
-  const { state, tokens, now, json } = deps;
+export function mountEbayControls(router: Router, deps: { state: StateStore; tokens: EbayTokens; notificationKey?: NotificationKey; now: () => number; json: RequestHandler }): void {
+  const { state, tokens, notificationKey, now, json } = deps;
 
   router.post("/ebay/consent", json, (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -162,4 +164,26 @@ export function mountEbayControls(router: Router, deps: { state: StateStore; tok
       fulfillmentStatus: r.order.fulfillmentStatus,
     });
   });
+
+  /**
+   * The ORDER_CONFIRMATION notice for an order, signed with the key row 16
+   * serves. The caller posts it wherever it wants it delivered: the fake
+   * itself never calls out.
+   */
+  if (notificationKey) {
+    router.post("/ebay/order-notice", json, (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const seller = readSeller(b.seller);
+      if (!isNamespace(b.ns) || seller === null || typeof b.orderId !== "string" || b.orderId.length < 1 || b.orderId.length > NAME_MAX) {
+        res.status(400).json({ error: "body needs {ns, seller?, orderId}" });
+        return;
+      }
+      const out = orderNoticeBody(sellerOf(state.get(b.ns), seller), b.orderId, now());
+      if (!out.ok) {
+        res.status(out.status).json({ error: out.error });
+        return;
+      }
+      res.json({ body: out.body, signature: notificationKey.signatureHeader(out.body) });
+    });
+  }
 }

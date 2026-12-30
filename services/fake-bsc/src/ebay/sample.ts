@@ -8,6 +8,7 @@
  */
 import { tokenAnswer } from "./oauth";
 import { notificationKey } from "./notificationKey";
+import { EBAY_ORDER_NOTICE_SCHEMA_VERSION, EBAY_ORDER_TOPIC_ID, FAKE_EBAY_NOTIFICATION_DESTINATION_ID, topicAnswer } from "./notifications";
 import { newSellerState } from "./state";
 import { addEbayOrder, answerSeller, seedFulfillmentPolicies, type EbayAnswer, type SellerCall } from "./synth";
 import { createEbayTokens, FAKE_EBAY_CLIENT_ID, FAKE_EBAY_CLIENT_SECRET } from "./tokens";
@@ -176,6 +177,19 @@ export function sampleAnswers(): Record<string, EbayAnswer> {
   put("listItems", call("listItems", { query: new URLSearchParams({ limit: "100", offset: "0" }) }));
   put("deleteItem", call("deleteItem", { params: { sku: SAMPLE_SKU } }));
   put("identityUser", call("identityUser"));
+
+  // Order notices (NEO-1118). The refusal is the recorder probe's: a destination eBay does not hold.
+  const subscription = (destinationId: string) => ({
+    topicId: EBAY_ORDER_TOPIC_ID,
+    destinationId,
+    status: "DISABLED",
+    payload: { deliveryProtocol: "HTTPS", format: "JSON", schemaVersion: EBAY_ORDER_NOTICE_SCHEMA_VERSION },
+  });
+  put("getTopic", topicAnswer(EBAY_ORDER_TOPIC_ID)!);
+  put("createSubscription", call("createSubscription", { body: subscription("no-such-destination") }), REFUSED);
+  const created = put("createSubscription", call("createSubscription", { body: subscription(FAKE_EBAY_NOTIFICATION_DESTINATION_ID) }));
+  put("listSubscriptions", call("listSubscriptions"));
+  put("deleteSubscription", call("deleteSubscription", { params: { subscriptionId: String(created.headers?.location?.split("/").pop()) } }));
 
   // Row 14 and row 16.
   const tokens = createEbayTokens({ secret: "sample", now: () => SAMPLE_NOW });
