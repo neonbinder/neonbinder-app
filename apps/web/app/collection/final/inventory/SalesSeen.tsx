@@ -54,7 +54,7 @@ export default function SeenPriceButtons({
             <NeonButton
               type="button"
               size="1"
-              variant="secondary"
+              variant="tertiary"
               outline
               disabled={disabled}
               aria-label={`$${amount} ${caption.toLowerCase()}, fills ${amount}, for ${card}`}

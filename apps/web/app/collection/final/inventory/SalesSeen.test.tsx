@@ -47,6 +47,9 @@ describe("SeenPriceButtons", () => {
     ]) {
       const button = screen.getByRole("button", { name });
       expect(button.textContent).toBe(amount);
+      // NEO-1098: the seen prices are the purple ones, outlined like their neighbours.
+      expect(button.getAttribute("style")).toContain("--nb-ink: var(--neon-purple-text)");
+      expect(button.getAttribute("style")).toContain("--nb-fill: transparent");
       expect(button.getAttribute("type")).toBe("button");
       expect(button.nextElementSibling!.textContent).toBe(caption);
       expect(button.nextElementSibling!.getAttribute("aria-hidden")).toBe("true");
