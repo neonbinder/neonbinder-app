@@ -8,7 +8,7 @@ men's and women's). Written with the code; the PR ships it with the flag off.
 **Code:** `apps/web/convex/soccerSync.ts` (cron entry, lease, plan, safety stop,
 apply), `soccerSyncWrites.ts` (every read and write), `adapters/espnSoccer.ts`
 (the calls and the league list), `lib/soccerSync/` (sport row, passes, the
-women's name-match rule, the two-clubs rule, the sync-state rows),
+name-match rule, the two-clubs rule, the sync-state rows),
 `lib/sourceRosterWrites.ts` (the writers shared with the other sports).
 
 Nothing in this document names a deployment or an account. ESPN's calls need no
@@ -76,9 +76,23 @@ reach NB; everything else is dropped at the adapter.
   started. Remove Sync Links reads it (section 6).
 - **Asks, never writes:** a name that differs from NB's (`playerName`), a birth
   date that differs (`playerBirthDate`), and a person two or more NB players
-  answer to, or whom a held id contradicts (`playerIdentity`). A woman found by
-  name alone is linked only when she already played at a women's club or at that
-  club; otherwise the operator is asked who she is.
+  answer to, or whom a held id contradicts (`playerIdentity`).
+- **A name that matches and clubs that differ: asked, in both passes.** When
+  only the name (or an alias) finds the player, and he has playing stints but
+  none at the roster's club, nothing is written for that person and the
+  operator is asked who he is.
+  - More than the name matches, so the clubs do not matter, when NB holds the
+    same birth date, or holds only a birth year and it is the same year.
+  - A second NB era row of the same ESPN club is the same club.
+  - A managing stint is not playing there. National-team stints are not told
+    apart from club stints, so a player whose only stints are with a national
+    side is asked about.
+  - A man with no playing stint at all has no club to differ: linked.
+  - **Women are held to one thing more:** she is linked only when she already
+    played at a women's club or at that club, also when the birth date agrees.
+    With no playing stint she is asked about.
+  - A birth year that differs from the one player of that name is two people,
+    as before: the night creates the second one.
 - **A changed id (NEO-817).** A row whose id nobody holds takes the place of the
   id NB holds for the one person it fits, under the shared rule
   (`lib/newestId.ts`; the full conditions are in `neo-907-nhl-nightly.md`,
@@ -176,7 +190,7 @@ All appear in Player Management, labelled ESPN.
 
 | Raised by a roster row | Means |
 |---|---|
-| who is this | NB has two or more players (or one the id contradicts, or one outside soccer) for this person, or a woman was found by name alone with no women's-club stint: choose, or say none. |
+| who is this | NB has two or more players (or one the id contradicts, or one outside soccer) for this person, or only the name matched and the clubs differ (or a woman has no women's-club stint): choose, or say none. |
 | birth date | NB holds a person by this id whose birth date differs from ESPN's. Never overwritten. Not asked for a player with a full birth date who is linked to two or more sources (`neo677-mlb-nightly.md`, NEO-989). |
 | name | NB holds a person by this id whose name (and aliases) differ from ESPN's. Never renamed. |
 
