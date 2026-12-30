@@ -1,4 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import { usePaginatedQuery, useQuery } from "convex/react";
 import NeonButton from "@/components/modules/NeonButton";
 import { RunGlyph } from "@/components/modules/RunLedger";
@@ -16,7 +17,7 @@ import {
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
 import { PriceCaveat } from "../inventory/SalesSeen";
-import { COMMON_PRICES_ATTR, PRICE_FIELD_ATTR, PRICE_ROW_ATTR } from "./goToCommonPrices";
+import { COMMON_PRICES_ATTR, PRICE_FIELD_ATTR, PRICE_ROW_ATTR, SHOW_PRICE_ROW_EVENT } from "./goToCommonPrices";
 import { startWrite, usePageApi } from "../pageApi";
 import { checklistName, compareChecklists, distinctName, LoadBoundary, useAllPages, type ChecklistName } from "./WidePickChecklist";
 
@@ -29,7 +30,7 @@ export const PRICES_SHOWN = 3;
 const NOT_A_PRICE = "That isn't a price. Try 0.25 or 1.50.";
 
 /** One checklist the run prices. */
-interface Line {
+export interface PriceLine {
   variantId: Id<"selectorOptions">;
   name: ChecklistName;
   /** Its unsaved cards in this run; 0 says nothing. */
@@ -37,8 +38,16 @@ interface Line {
   priceCents: number | null;
 }
 
-/** A row being written, or why it wasn't. `message` null: the reason is shared, said under the list. */
-type RowState = { kind: "waiting" } | { kind: "saving" } | { kind: "failed"; message: string | null };
+/**
+ * A row being written, or why it wasn't. `message` null: the reason is shared,
+ * said under the list. `refused`: the box's text that didn't save. `kept`: a
+ * refused clear, which puts the saved price back in the box (unless something
+ * newer was typed there meanwhile), so nothing is marked wrong.
+ */
+type RowState =
+  | { kind: "waiting" }
+  | { kind: "saving" }
+  | { kind: "failed"; message: string | null; refused: string; kept?: true };
 
 interface Shared {
   reason: string;
@@ -58,8 +67,9 @@ type Props =
  * checklist a box run puts cards from, priced or not. A line is the checklist,
  * its common price in a box, the quick prices and the suggested one. A press
  * sets it; so does Enter or leaving the box; Escape puts the saved price back.
- * A blank clears it, unless the server refuses (cards of it are still in a
- * box): said on the line, with the old price back. A bad price is refused
+ * Enter on a blank clears it, unless the server refuses (cards of it are still
+ * in a box): said on the line, with the old price back. Leaving the box blank
+ * keeps the price. A bad price is refused
  * there too. Writes go one at a time, each through the status line with Undo.
  *
  * NEO-939 — a wide run lists every checklist its unsaved matched cards fall
@@ -92,7 +102,7 @@ function RunPrices({ runId }: { runId: Id<"intakeRuns"> }) {
   const pages = usePaginatedQuery(api.intakeChecklistPanel.runCommonPrices, { runId }, { initialNumItems: PRICE_PAGE });
   const loaded = useAllPages(pages, PRICE_PAGE);
   const lines = useMemo(() => {
-    const byVariant = new Map<string, Line>();
+    const byVariant = new Map<string, PriceLine>();
     for (const row of pages.results) {
       const line = byVariant.get(row.variantId);
       if (line) line.cards += row.cards;
@@ -123,31 +133,38 @@ function ChecklistPrice({
   return row ? <PriceList lines={lines} describedBy={describedBy} /> : null;
 }
 
-function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy?: string }) {
+/**
+ * The list over lines already read: what the signed-in reads above hand it, and
+ * the public demo's own (`AddCardsTab.tsx`).
+ */
+export function PriceList({ lines, describedBy }: { lines: readonly PriceLine[]; describedBy?: string }) {
   const page = usePageApi();
   const writes = useCollectionActions();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [states, setStates] = useState<Record<string, RowState>>({});
   const [shared, setShared] = useState<Shared[]>([]);
   /** Rows written from here: shown collapsed or not, and kept while they save or fail. */
-  const [sent, setSent] = useState<Record<string, Line>>({});
+  const [sent, setSent] = useState<Record<string, PriceLine>>({});
   /** The row the keyboard is in, kept while it is there. */
-  const [focused, setFocused] = useState<Line | null>(null);
+  const [focused, setFocused] = useState<PriceLine | null>(null);
   const [expanded, setExpanded] = useState(false);
   /** The rows' order and the collapsed three, held so nothing moves under the keyboard. */
   const [order, setOrder] = useState<readonly string[]>([]);
   const [slots, setSlots] = useState<readonly string[]>([]);
   /** The price box last typed in, which "for all of these" goes by. */
   const [typed, setTyped] = useState<string | null>(null);
-  /** What each row's queued write will set, and the queue itself. */
-  const pending = useRef(new Map<string, number | null>());
+  /**
+   * Each row's latest queued write, and the queue itself. A write is told from
+   * a later one by the object, never by its price: two can set the same.
+   */
+  const pending = useRef(new Map<string, { price: number | null }>());
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const listId = useId();
   const headingId = useId();
   const sharedId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const byId = new Map<string, Line>(lines.map((line) => [line.variantId, line]));
+  const byId = new Map<string, PriceLine>(lines.map((line) => [line.variantId, line]));
   // Gone from the read, but still in use here.
   for (const line of Object.values(sent)) {
     if (states[line.variantId] && !byId.has(line.variantId)) byId.set(line.variantId, line);
@@ -186,11 +203,24 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
 
   if (rows.length === 0) return null;
 
-  const staysShown = ({ variantId }: Line) =>
+  const staysShown = ({ variantId }: PriceLine) =>
     three.includes(variantId) || variantId in sent || focused?.variantId === variantId;
   const hidden = rows.filter((line) => !staysShown(line)).length;
   const shown = expanded ? rows : rows.filter(staysShown);
   const suggesting = shown.some((line) => suggestions.get(line.variantId)?.offer !== undefined);
+
+  // `goToCommonPrices` asking for a checklist behind "Show N more": drawn before it looks for the box.
+  const showAsked = (el: HTMLElement | null) => {
+    if (!el) return undefined;
+    const show = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (rows.some((line) => line.variantId === id) && !shown.some((line) => line.variantId === id)) {
+        flushSync(() => setExpanded(true));
+      }
+    };
+    el.addEventListener(SHOW_PRICE_ROW_EVENT, show);
+    return () => el.removeEventListener(SHOW_PRICE_ROW_EVENT, show);
+  };
 
   const setRow = (variantId: string, state: RowState | null) =>
     setStates((now) => {
@@ -208,11 +238,12 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
     });
 
   /** One price to each target in turn, after anything already queued; a refusal is said on its row and the rest go on. */
-  const save = (targets: readonly Line[], price: number | null, all: boolean) => {
+  const save = (targets: readonly PriceLine[], price: number | null, all: boolean) => {
     if (targets.length === 0) return;
     const text = fixed(price);
     const sending = new Set<string>(targets.map((t) => t.variantId));
-    for (const id of sending) pending.current.set(id, price);
+    const write = { price };
+    for (const id of sending) pending.current.set(id, write);
     setDrafts((now) => ({ ...now, ...Object.fromEntries([...sending].map((id) => [id, text])) }));
     setSent((now) => ({ ...now, ...Object.fromEntries(targets.map((t) => [t.variantId, t])) }));
     setStates((now) => ({ ...now, ...Object.fromEntries([...sending].map((id) => [id, { kind: "waiting" } as const])) }));
@@ -232,7 +263,7 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
       for (const line of targets) {
         const id = line.variantId;
         // A later write of this row owns what the row shows.
-        const latest = () => pending.current.get(id) === price;
+        const latest = () => pending.current.get(id) === write;
         setRow(id, { kind: "saving" });
         try {
           const { undo } = await writes.setCommonPrice(id, price);
@@ -245,15 +276,17 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
             setRow(id, null);
           }
         } catch (error) {
+          // A later write of this row is on its way: it says how that one goes.
+          if (!latest()) continue;
+          pending.current.delete(id);
           const reason = writeErrorMessage(error);
-          if (latest()) pending.current.delete(id);
           if (isCommonPriceInUseRefusal(error)) {
             // Cards of it are boxed: the old price goes back, with the server's words.
             dropDraft(id, text);
-            setRow(id, { kind: "failed", message: reason });
+            setRow(id, { kind: "failed", message: reason, refused: text, kept: true });
           } else {
             reasons.set(reason, [...(reasons.get(reason) ?? []), id]);
-            setRow(id, { kind: "failed", message: null });
+            setRow(id, { kind: "failed", message: null, refused: text });
           }
         }
       }
@@ -263,7 +296,7 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
         const together = new Map(now.map((one) => [one.reason, one.variantIds]));
         for (const [reason, variantIds] of reasons) {
           const already = together.get(reason);
-          if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}` });
+          if (!already && variantIds.length === 1) setRow(variantIds[0], { kind: "failed", message: `Didn't save: ${reason}`, refused: text });
           else together.set(reason, [...(already ?? []), ...variantIds]);
         }
         return [...together].map(([reason, variantIds]) => ({ reason, variantIds }));
@@ -291,10 +324,10 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
   };
 
   /** A price chosen for one row, by a press or from its box. */
-  const choose = (line: Line, price: number | null) => {
+  const choose = (line: PriceLine, price: number | null) => {
     const id = line.variantId;
-    const queued = pending.current.has(id);
-    const current = queued ? pending.current.get(id) : dollarsOf(line.priceCents);
+    const queued = pending.current.get(id);
+    const current = queued ? queued.price : dollarsOf(line.priceCents);
     if (price === current) {
       if (!queued) {
         dropDraft(id);
@@ -304,15 +337,25 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
     }
     save([line], price, false);
   };
-  const commitDraft = (line: Line) => {
+  const commitDraft = (line: PriceLine) => {
     const draft = drafts[line.variantId];
     if (draft === undefined) return;
     const price = parsePrice(draft);
     if (price === "invalid") {
-      setRow(line.variantId, { kind: "failed", message: NOT_A_PRICE });
+      setRow(line.variantId, { kind: "failed", message: NOT_A_PRICE, refused: draft });
       return;
     }
     choose(line, price);
+  };
+  /** A box left blank, or with a lone "$", keeps the saved price or the one on its way: only Enter clears. */
+  const leaveBox = (line: PriceLine) => {
+    const id = line.variantId;
+    const draft = drafts[id];
+    if (draft === undefined || parsePrice(draft) !== null) return commitDraft(line);
+    const queued = pending.current.get(id);
+    if (queued) setDrafts((now) => ({ ...now, [id]: fixed(queued.price) }));
+    else dropDraft(id);
+    if (typed === id) setTyped(null);
   };
 
   // "Use $X for all of these": the price last typed, onto every checklist still without one.
@@ -336,6 +379,7 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
   return (
     // A part of the run's bar, not a card of its own.
     <section
+      ref={showAsked}
       {...{ [COMMON_PRICES_ATTR]: "" }}
       aria-labelledby={headingId}
       className="w-full space-y-2 border-t border-rule pt-3 text-ink"
@@ -346,6 +390,13 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
       {/* On a wide screen the rows share one set of columns: checklist, box, the prices, the suggestion. */}
       <ul
         id={listId}
+        // The row in use is let go only when the keyboard leaves the list: a
+        // move from row to row passes through here, and so does the window
+        // losing focus, with the keyboard still in its box.
+        onBlur={(e) => {
+          const list = e.currentTarget;
+          if (!list.contains(e.relatedTarget) && !list.contains(document.activeElement)) setFocused(null);
+        }}
         className="m-0 list-none divide-y divide-rule p-0 lg:grid lg:grid-cols-[minmax(0,1fr)_6rem_repeat(6,minmax(3.25rem,auto))_auto] lg:gap-x-1.5"
       >
         {shown.map((line) => {
@@ -363,21 +414,29 @@ function PriceList({ lines, describedBy }: { lines: readonly Line[]; describedBy
               suggestion={suggestions.get(id)}
               value={drafts[id] ?? fixed(dollarsOf(line.priceCents))}
               onFocus={() => setFocused(line)}
-              onLeave={() => setFocused(null)}
               onType={(text) => {
                 setDrafts((now) => ({ ...now, [id]: text }));
                 setTyped(id);
                 if (state?.kind === "failed") setRow(id, null);
               }}
-              // A refused draft waits for Enter or a change: leaving the box doesn't send it again.
+              // A refused draft waits for Enter or a change: leaving the box doesn't send it
+              // again. One typed since (while that write was on its way) is saved as any other.
               onBlur={() => {
-                if (state?.kind !== "failed") commitDraft(line);
+                if (state?.kind !== "failed" || drafts[id] !== state.refused) leaveBox(line);
               }}
               onEnter={() => commitDraft(line)}
               onEscape={() => {
-                if (drafts[id] === undefined && state?.kind !== "failed") return false;
-                dropDraft(id);
-                setRow(id, null);
+                const queued = pending.current.get(id);
+                if (queued) {
+                  // The write will still land: the box keeps its price, and only other typing is put back.
+                  if (drafts[id] === undefined || parsePrice(drafts[id]) === queued.price) return false;
+                  setDrafts((now) => ({ ...now, [id]: fixed(queued.price) }));
+                  if (state?.kind === "failed") setRow(id, null);
+                } else {
+                  if (drafts[id] === undefined && state?.kind !== "failed") return false;
+                  dropDraft(id);
+                  setRow(id, null);
+                }
                 if (typed === id) setTyped(null);
                 return true;
               }}
@@ -443,14 +502,13 @@ function PriceRow({
   suggestion,
   value,
   onFocus,
-  onLeave,
   onType,
   onBlur,
   onEnter,
   onEscape,
   onPick,
 }: {
-  line: Line;
+  line: PriceLine;
   name: string;
   state: RowState | undefined;
   /** The shared reason's line, when this row's failure is said there. */
@@ -460,7 +518,6 @@ function PriceRow({
   suggestion: SuggestedPrice | undefined;
   value: string;
   onFocus: () => void;
-  onLeave: () => void;
   onType: (text: string) => void;
   onBlur: () => void;
   onEnter: () => void;
@@ -472,6 +529,7 @@ function PriceRow({
   const field = useRef<HTMLInputElement>(null);
   const failed = state?.kind === "failed";
   const own = failed ? state.message : null;
+  const invalid = failed && !state.kept;
   const progress = state?.kind === "waiting" ? "Waiting to save" : state?.kind === "saving" ? "Saving…" : null;
   const where = [line.name.where, line.cards > 0 ? `${line.cards} ${line.cards === 1 ? "card" : "cards"} in this run` : ""]
     .filter(Boolean)
@@ -486,9 +544,6 @@ function PriceRow({
     <li
       {...{ [PRICE_ROW_ATTR]: line.variantId }}
       onFocus={onFocus}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) onLeave();
-      }}
       onMouseDown={holdField}
       className="flex flex-col gap-2 py-2 first:pt-0 last:pb-0 lg:col-span-full lg:grid lg:grid-cols-subgrid lg:items-center lg:gap-y-1"
     >
@@ -516,7 +571,10 @@ function PriceRow({
             inputMode="decimal"
             value={value}
             onChange={(e) => onType(e.target.value)}
-            onBlur={onBlur}
+            onBlur={(e) => {
+              // The window losing focus blurs the box with the keyboard still in it: nothing is finished.
+              if (document.activeElement !== e.currentTarget) onBlur();
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -527,10 +585,10 @@ function PriceRow({
               }
             }}
             autoComplete="off"
-            aria-invalid={failed || undefined}
+            aria-invalid={invalid || undefined}
             aria-describedby={own !== null ? errorId : failed ? sharedErrorId : describedBy}
             className={`h-8 w-full rounded-md border bg-field py-1 pl-5 pr-2 text-right text-sm tabular-nums text-ink max-sm:h-11 ${
-              failed ? "border-notice-danger-ink" : "border-field-rule"
+              invalid ? "border-notice-danger-ink" : "border-field-rule"
             } ${FOCUS}`}
           />
         </div>

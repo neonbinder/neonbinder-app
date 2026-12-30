@@ -173,7 +173,7 @@ describe("the gate's lines", () => {
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults and your photos go up.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: true })).toBe(
-      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults and your photos go up. Set a common price here, or price each card as you go.",
+      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults and your photos go up. Set a common price in Common Prices, or price each card as you go.",
     );
   });
 
@@ -186,7 +186,7 @@ describe("the gate's lines", () => {
       "Price tag first! 1988 Topps Base has no common price yet. Set one, or price each card as you go.",
     );
     expect(intakeGateLine("Show box", "1988 Topps Base", { needsPrice: true, needsCondition: true }, { collecting: false })).toBe(
-      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults before you save these cards. Set a common price here, or price each card as you go.",
+      "Price and condition first! 1988 Topps Base has no common price yet, and Show box sells on your marketplaces. Pick a condition in Defaults before you save these cards. Set a common price in Common Prices, or price each card as you go.",
     );
     expect(intakeGateLine("Show box", null, { needsPrice: false, needsCondition: true }, { collecting: false })).toBe(
       "Condition first! Show box sells on your marketplaces. Pick one in Defaults before you save these cards.",

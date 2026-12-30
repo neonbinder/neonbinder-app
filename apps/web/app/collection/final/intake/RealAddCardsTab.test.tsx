@@ -5743,7 +5743,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         expect(document.activeElement).toBe(inDialog);
       });
 
-      it("the refused card's tile gone before the price is set: focus lands on the drop zone", async () => {
+      it("the refused card's tile gone before the price is set: the keyboard stays where the price was set", async () => {
         const { runId, rerender } = boxWithMin(undefined);
         const refuse = heldSave();
         fireEvent.click(yes());
@@ -5758,7 +5758,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         mocks.data.common = { v1: 0.18 };
         rerender(<Tab runId={runId} />);
         await frames();
-        expect(document.activeElement).toBe(zone());
+        expect(document.activeElement).toBe(barBox());
       });
 
       it("with a condition missing too: the price set after a refusal goes back to the card first", async () => {
@@ -8732,6 +8732,29 @@ describe("NEO-939: a run whose pick is wider than one checklist", () => {
       expect(screen.queryByRole("dialog", { name: "#1 Player 1" })).toBeNull();
       expect((serialBox() as HTMLInputElement).value).toBe("7/25");
     });
+
+    it("says no reading line on a wide pick, whose checks say their own progress", () => {
+      show([rowOf(1, { hasPrintRun: false, checkState: "pending", versionBand: undefined, bulkGroup: undefined })]);
+      expect(screen.queryByText("Still reading the serial number.")).toBeNull();
+    });
+
+    it("keeps the field while it has the keyboard, though Escape left it nothing to show", async () => {
+      mocks.mutation("intakeRuns.setIntakeMatchSerial").mockRejectedValue(new Error("That card is already saved."));
+      show([rowOf(1, { hasPrintRun: false })]);
+      const inDrawer = drawerSerial()!;
+      fireEvent.change(inDrawer, { target: { value: "7/25" } });
+      await act(async () => void fireEvent.blur(inDrawer));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "#1 Player 1" })).getByRole("button", { name: "Close" }));
+      const field = serialBox() as HTMLInputElement;
+      act(() => field.focus());
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(serialBox()).toBe(field);
+      expect(field.value).toBe("");
+      expect(document.activeElement).toBe(field);
+      // Once the keyboard leaves it, there is nothing to ask.
+      await act(async () => button("Review #1 Player 1").focus());
+      expect(serialBox()).toBeNull();
+    });
   });
 
   it("sends a serial number typed just before Save, as one copy", () => {
@@ -10414,5 +10437,60 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(screen.queryByRole("button", { name: /(last sold|lowest listed), fills/ })).toBeNull();
     expect(screen.queryByText(CAVEAT)).toBeNull();
     expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: undefined, graded: true }]);
+  });
+});
+
+describe("NEO-1098: a one-checklist tile whose serial is still being read", () => {
+  const READING = "Still reading the serial number.";
+  const rowOf = (extra: Record<string, unknown> = {}) => ({
+    _id: "match1",
+    pairId: "pair1",
+    frontIndex: 2,
+    backIndex: 3,
+    cardId: "card1",
+    card: { _id: "card1", cardNumber: "1", cardName: "Player 1" },
+    candidates: [],
+    variations: [],
+    band: "matched",
+    bulkGroup: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    hasPrintRun: false,
+    checkState: "pending",
+    ...extra,
+  });
+  const show = (row: ReturnType<typeof rowOf>) => {
+    const runId = freshRunId();
+    setRun(runId, { images: [photo(2), photo(3)] });
+    mocks.data.pairs = [{ frontIndex: 2, backIndex: 3 }];
+    mocks.data.matches = [row];
+    const view = render(<Tab runId={runId} />);
+    return {
+      answer: (next: ReturnType<typeof rowOf>) => {
+        mocks.data.matches = [next];
+        view.rerender(<Tab runId={runId} />);
+      },
+    };
+  };
+  const serialBox = () => screen.queryByRole("textbox", { name: "Serial number, #1 Player 1" });
+  const review = () => screen.getByRole("button", { name: "Review #1 Player 1" });
+
+  it("says so where the field would be, and drops the line when the read ends, the keyboard staying put", () => {
+    const view = show(rowOf());
+    expect(screen.getByText(READING)).toBeTruthy();
+    expect(serialBox()).toBeNull();
+    act(() => review().focus());
+    view.answer(rowOf({ checkState: "done" }));
+    expect(screen.queryByText(READING)).toBeNull();
+    expect(serialBox()).toBeNull();
+    expect(document.activeElement).toBe(review());
+  });
+
+  it("says no line of its own where the field is already there", () => {
+    show(rowOf({ hasPrintRun: true }));
+    expect(serialBox()).not.toBeNull();
+    // The field says it, to a screen reader only.
+    expect(screen.getByText(READING).classList.contains("sr-only")).toBe(true);
   });
 });

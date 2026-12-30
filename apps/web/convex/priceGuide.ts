@@ -741,8 +741,7 @@ export const checklistPriceValidator = v.object({
  * The suggested common price of up to `MAX_PRICE_CHECKLISTS_READ` of the
  * caller's checklists: the caller's default condition's, else that of the most
  * recently read condition that has one. A checklist with no suggestion, and an
- * id that is not one, are left out. Each says what to offer beside it, against
- * the common price the caller has saved for that checklist.
+ * id that is not one, are left out. Each says what to offer beside it.
  */
 export const forChecklists = query({
   args: { checklistIds: v.array(v.string()) },

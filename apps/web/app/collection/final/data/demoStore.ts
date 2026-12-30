@@ -271,6 +271,11 @@ export function demoCard(id: CardId): Card | null {
   return demoIndex().cards.get(id) ?? null;
 }
 
+/** NEO-1098 — a fixture checklist's set and variant, off its first card; null for one with no cards. */
+export function demoChecklist(id: VariantId): Pick<Card, "set" | "variant"> | null {
+  return demoIndex().variantCards.get(id)?.[0] ?? null;
+}
+
 function fixtureSet(id: string): FixtureSet | undefined {
   return fixtureSets.find((s) => s.id === id);
 }

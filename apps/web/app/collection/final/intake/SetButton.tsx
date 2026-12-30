@@ -6,7 +6,7 @@ import { useDrillState, type DrillState } from "../catalog/useDrillState";
 import { useSettledPick } from "../catalog/useSettledPick";
 import { useTransientMessage } from "../catalog/useTransientMessage";
 import { useCard } from "../data/store";
-import type { DrillItem } from "../data/types";
+import type { DrillItem, VariantId } from "../data/types";
 import { INSERT_WITH_PARALLELS, SEED_CARD_ID, SET_LABEL } from "./sim";
 import { RING } from "./ui";
 
@@ -14,8 +14,10 @@ import { RING } from "./ui";
 export interface SetPick {
   /** "2024 Topps Chrome Base", "2024 Baseball", "Any sport". */
   title: string;
-  /** A single checklist's own name ("Base", "Refractor"), the key for its common price; null on a wide pick. */
+  /** A single checklist's own name ("Base", "Refractor"); null on a wide pick. */
   variant: string | null;
+  /** NEO-1098: a single checklist's id, the key for its common price; null on a wide pick. */
+  checklistId: VariantId | null;
   /** True above a single checklist: results carry a label and no percentage. */
   wide: boolean;
 }
@@ -41,18 +43,21 @@ const WRAP = "h-auto min-h-8 max-w-full whitespace-normal py-1";
 
 /** What the green button would use from where the drill stands, or null with nothing picked. */
 function targetOf(state: DrillState, anySport: boolean): Target | null {
-  if (anySport) return { key: ANY_SPORT.id, pick: { title: ANY_SPORT.name, variant: null, wide: true }, live: false };
+  if (anySport) {
+    return { key: ANY_SPORT.id, pick: { title: ANY_SPORT.name, variant: null, checklistId: null, wide: true }, live: false };
+  }
   const { checklist } = state;
   if (checklist) {
     const title = state.checklistTitle ?? checklist.name;
     const key = checklist.variantId ?? checklist.id;
-    const single = { key, pick: { title, variant: checklist.name, wide: false } };
+    const single = { key, pick: { title, variant: checklist.name, checklistId: key, wide: false } };
     if (key !== INSERT_WITH_PARALLELS) return { ...single, live: true };
-    const both = { title: `${title} and its parallels`, variant: null, wide: true };
+    const both = { title: `${title} and its parallels`, variant: null, checklistId: null, wide: true };
     return { key: `${key}+parallels`, pick: both, live: false, only: single };
   }
   if (state.pending || !state.title) return null;
-  return { key: Object.values(state.drill).join("|"), pick: { title: state.title, variant: null, wide: true }, live: false };
+  const pick = { title: state.title, variant: null, checklistId: null, wide: true };
+  return { key: Object.values(state.drill).join("|"), pick, live: false };
 }
 
 /**
@@ -116,7 +121,7 @@ export default function SetButton({
   const liveVariant = live?.pick.variant ?? null;
   useEffect(() => {
     if (!open) return;
-    const pick = liveTitle === null ? null : { title: liveTitle, variant: liveVariant, wide: false };
+    const pick = liveTitle === null ? null : { title: liveTitle, variant: liveVariant, checklistId: liveKey, wide: false };
     // The seed set's variant counts as already committed: opening the panel commits nothing.
     if (drill === null && !anySport && liveKey && pick && committed.current === null) {
       committed.current = liveKey;

@@ -91,7 +91,8 @@ export function CommonPriceChoices({
   const noteId = useGateNoteId();
   const reason = describedBy ?? noteId ?? undefined;
   const suggested = offer === undefined ? undefined : suggestedCents;
-  const choice = (dollars: number, label: string, spoken: string, isSuggested: boolean) => {
+  /** `describedBy`: for a button outside the group, which says the reason itself. */
+  const choice = (dollars: number, label: string, spoken: string, isSuggested: boolean, describedBy?: string) => {
     const on = price === dollars;
     return (
       <NeonButton
@@ -102,6 +103,7 @@ export function CommonPriceChoices({
         // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
         aria-disabled={disabled || undefined}
         aria-pressed={on}
+        aria-describedby={describedBy}
         aria-label={`Set the common price for ${title} to ${spoken}${isSuggested ? ", the suggested common price" : ""}`}
         title={isSuggested ? "Suggested common price" : undefined}
         onClick={() => {
@@ -134,7 +136,7 @@ export function CommonPriceChoices({
       {children}
       {offer === "button" &&
         suggested !== undefined &&
-        choice(suggested / 100, suggestedLabel(suggested), suggestedLabel(suggested), true)}
+        choice(suggested / 100, suggestedLabel(suggested), suggestedLabel(suggested), true, reason)}
     </>
   );
   return (

@@ -246,7 +246,7 @@ describe("Common Prices: the box", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("a blank clears it", async () => {
+  it("Enter on a blank clears it", async () => {
     feed.results = [line("v-a", "Alpha", 25)];
     render(ui());
     type("2031 Alpha Base", "");
@@ -254,6 +254,82 @@ describe("Common Prices: the box", () => {
     expect(set.mock.calls).toEqual([["v-a", null]]);
     expect(notify).toHaveBeenCalledWith("Cleared the common price for 2031 Alpha Base", expect.any(Function));
     expect(field("2031 Alpha Base").value).toBe("");
+  });
+
+  it("the window losing focus saves nothing: the keyboard is still in the box", async () => {
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", "1.");
+    await act(async () => void fireEvent.blur(field("2031 Alpha Base")));
+    expect(set).not.toHaveBeenCalled();
+    expect(field("2031 Alpha Base").value).toBe("1.");
+    leave();
+    await act(async () => {});
+    expect(set.mock.calls).toEqual([["v-a", 1]]);
+  });
+
+  it.each(["", "  ", "$"])("leaving the box on %j over a saved price puts it back and writes nothing", async (text) => {
+    feed.results = [line("v-a", "Alpha", 25), line("v-b", "Beta")];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", text);
+    leave();
+    await act(async () => {});
+    expect(set).not.toHaveBeenCalled();
+    expect(field("2031 Alpha Base").value).toBe("0.25");
+    // Not a price "typed", so it isn't offered for the rest.
+    expect(screen.queryByRole("button", { name: /for all of these/ })).toBeNull();
+  });
+
+  it("leaving a blank box while its price is on the way shows that price, not the old one", async () => {
+    write.set = vi.fn(() => new Promise(() => {}));
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", "");
+    leave();
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+    expect(write.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("a row is done saving when the same price is queued twice with another between", async () => {
+    const finish: (() => void)[] = [];
+    write.set = vi.fn(async (variantId: string, price: number | null) => {
+      await new Promise<void>((resolve) => finish.push(resolve));
+      reprice(variantId, price);
+      return { undo };
+    });
+    feed.results = [line("v-a", "Alpha")];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    for (const text of ["0.25", "0.50", "0.25"]) {
+      type("2031 Alpha Base", text);
+      await enter("2031 Alpha Base");
+    }
+    for (let n = 0; n < 3; n++) await act(async () => finish[n]());
+    expect(vi.mocked(write.set).mock.calls.map(([, p]) => p)).toEqual([0.25, 0.5, 0.25]);
+    expect(screen.queryByText(/Saving|Waiting/)).toBeNull();
+    expect(field("2031 Alpha Base").value).toBe("0.25");
+    expect(quick("2031 Alpha Base", "18¢").getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("Escape while a price is on the way keeps it, putting back only other typing", async () => {
+    write.set = vi.fn(() => new Promise(() => {}));
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    const escape = () => fireEvent.keyDown(field("2031 Alpha Base"), { key: "Escape" });
+    // Nothing to put back: the key is left for whatever else wants it.
+    expect(escape()).toBe(true);
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+    type("2031 Alpha Base", "3");
+    expect(escape()).toBe(false);
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+    expect(screen.getByText("Saving…")).toBeTruthy();
   });
 
   it("a refused clear says why on the line and puts the old price back", async () => {
@@ -266,6 +342,10 @@ describe("Common Prices: the box", () => {
     await enter("2031 Alpha Base");
     expect(screen.getByRole("alert").textContent).toBe("Cards of this checklist are still in a box.");
     expect(field("2031 Alpha Base").value).toBe("0.25");
+    // The price back in the box is a good one: the reason is linked, nothing is marked wrong.
+    expect(field("2031 Alpha Base").getAttribute("aria-invalid")).toBeNull();
+    expect(field("2031 Alpha Base").classList.contains("border-notice-danger-ink")).toBe(false);
+    expect(field("2031 Alpha Base").getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
     expect(notify).not.toHaveBeenCalled();
   });
 
@@ -283,6 +363,78 @@ describe("Common Prices: the box", () => {
     leave();
     await act(async () => {});
     expect(write.set).toHaveBeenCalledTimes(1);
+  });
+
+  /** Each write held until the test settles it. */
+  const held = () => {
+    const writes: { land: () => void; refuse: (error: Error) => void }[] = [];
+    write.set = vi.fn(
+      (variantId: string, price: number | null) =>
+        new Promise((resolve, reject) =>
+          writes.push({
+            land: () => {
+              reprice(variantId, price);
+              resolve({ undo });
+            },
+            refuse: reject,
+          }),
+        ),
+    );
+    return writes;
+  };
+
+  it.each([
+    ["a price", "0.25", () => refusal("Try again in a minute.")],
+    ["a clear", "", inUse],
+  ])("%s refused after a newer price was typed: leaving the box saves the newer one", async (_name, first, error) => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 99)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", first);
+    await enter("2031 Alpha Base");
+    type("2031 Alpha Base", "0.5");
+    await act(async () => writes[0].refuse(error()));
+    expect(field("2031 Alpha Base").value).toBe("0.5");
+    leave();
+    await act(async () => {});
+    expect(vi.mocked(write.set).mock.calls.at(-1)).toEqual(["v-a", 0.5]);
+    expect(write.set).toHaveBeenCalledTimes(2);
+  });
+
+  it("a write a newer one has replaced fails without marking its row; the newer one reports", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha"), line("v-b", "Beta")];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    type("2031 Alpha Base", "0.25");
+    await act(async () => void fireEvent.click(button(/^Use \$0\.25 for all of these/)));
+    type("2031 Alpha Base", "0.5");
+    await enter("2031 Alpha Base");
+    // Alpha's first write fails while Beta's is still on its way.
+    await act(async () => writes[0].refuse(refusal("First go failed.")));
+    expect(screen.getByText("Waiting to save")).toBeTruthy();
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+    expect(field("2031 Alpha Base").getAttribute("aria-invalid")).toBeNull();
+    await act(async () => writes[1].land());
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => writes[2].refuse(refusal("Second go failed.")));
+    expect(screen.getByRole("alert").textContent).toBe("Didn't save: Second go failed.");
+    expect(field("2031 Alpha Base").value).toBe("0.50");
+  });
+
+  it("a replaced clear that is refused leaves the newer clear's blank box", async () => {
+    const writes = held();
+    feed.results = [line("v-a", "Alpha", 25)];
+    render(ui());
+    focus(field("2031 Alpha Base"));
+    for (const text of ["", "0.5", ""]) {
+      type("2031 Alpha Base", text);
+      await enter("2031 Alpha Base");
+    }
+    await act(async () => writes[0].refuse(inUse()));
+    expect(field("2031 Alpha Base").value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("a press while the box has the keyboard doesn't send the box's draft first", () => {
@@ -453,6 +605,25 @@ describe("Common Prices: what shows, and where", () => {
     expect(titles()).toEqual(["Alpha", "Cargo", "Delta", "Beta"]);
   });
 
+  it("holds them while the keyboard moves from the row just priced to the next", async () => {
+    feed.results = five().slice(1, 4);
+    render(ui());
+    focus(field("2031 Beta Base"));
+    type("2031 Beta Base", "0.25");
+    await enter("2031 Beta Base");
+    expect(titles()).toEqual(["Beta", "Cargo", "Delta"]);
+    // As a browser does on Tab: focus leaves one row, the screen draws, then it lands on the next.
+    await act(async () => void fireEvent.focusOut(field("2031 Beta Base"), { relatedTarget: field("2031 Cargo Base") }));
+    expect(titles()).toEqual(["Beta", "Cargo", "Delta"]);
+    focus(field("2031 Cargo Base"));
+    expect(titles()).toEqual(["Beta", "Cargo", "Delta"]);
+    // The window losing focus leaves the keyboard where it is.
+    await act(async () => void fireEvent.focusOut(field("2031 Cargo Base")));
+    expect(titles()).toEqual(["Beta", "Cargo", "Delta"]);
+    leave();
+    expect(titles()).toEqual(["Cargo", "Delta", "Beta"]);
+  });
+
   it("keeps the line the keyboard is in when its cards are all saved, until it leaves", () => {
     const view = render(ui());
     focus(field("2031 Alpha Base"));
@@ -572,6 +743,19 @@ describe("goToCommonPrices", () => {
     expect(document.activeElement).toBe(field("2031 Cargo Base"));
     act(() => void goToCommonPrices());
     expect(document.activeElement).toBe(field("2031 Alpha Base"));
+  });
+
+  it("opens a collapsed list for a checklist behind Show N more, onto its own box", () => {
+    feed.results = ["Alpha", "Beta", "Cargo", "Delta", "Echo"].map((name, i) => line(`v-${i}`, name));
+    render(ui());
+    region().scrollIntoView = vi.fn();
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo"]);
+    // One already shown leaves the list collapsed.
+    act(() => void goToCommonPrices("v-1"));
+    expect(titles()).toHaveLength(3);
+    act(() => void goToCommonPrices("v-4"));
+    expect(document.activeElement).toBe(field("2031 Echo Base"));
+    expect(titles()).toHaveLength(5);
   });
 
   it("says when it can't check, and offers another go", () => {

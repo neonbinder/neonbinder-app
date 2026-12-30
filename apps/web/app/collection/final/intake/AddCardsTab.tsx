@@ -5,22 +5,24 @@ import {
   homesOnSide,
   useCards,
   useCollectionActions,
+  useCommonPrices,
   useContainers,
   useCopiesOfCards,
   cardPricesKey,
   useCardPrices,
   useSide,
   type CardPrices,
-  useSuggestedPrices,
   writeErrorMessage,
 } from "../data/store";
-import type { Card, Condition, CopyDetails, Grader } from "../data/types";
+import { demoChecklist } from "../data/demoStore";
+import { setLabel, setWhereLabel, variantLabel } from "../data/labels";
+import type { Card, Condition, CopyDetails, Grader, VariantId } from "../data/types";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { PhotoEdit } from "@/lib/photo-edit/geometry";
 import CardPhotoViewer from "@/components/modules/CardPhotoViewer/CardPhotoViewer";
 import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
-import { CommonPriceChoices } from "../inventory/CommonPrice";
 import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
 import { soldSearchUrlOf } from "@/convex/lib/priceGuide";
 import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
@@ -37,6 +39,7 @@ import {
   cardsForPicking,
   inBand,
   needsDrawer,
+  SET_ID,
   useIntakeSim,
   type Details,
   type HadOf,
@@ -45,11 +48,13 @@ import {
   type Save,
   type Stage,
 } from "./sim";
-import { sameLineItem } from "../store";
+import { demoVariantId, sameLineItem } from "../store";
+import { PriceList, type PriceLine } from "./CommonPrices";
+import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
+import { KIND_ORDER } from "./WidePickChecklist";
 import {
   AddSources,
   CardPicker,
-  CommonPrice,
   DetailsFields,
   FIX_TOOLS,
   FixTools,
@@ -127,6 +132,9 @@ const KEY_HELP: { keys: string; does: string }[] = [
   { keys: "Enter", does: "in a quantity: save, next card" },
 ];
 
+/** The checklist the tab opens on (`SetButton`'s seed): the demo pile's own Base. */
+const SEED_CHECKLIST = demoVariantId(SET_ID, { type: "Base", name: null });
+
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The run's per-card details as the store's copy fields, for `quantity` new copies. */
@@ -193,6 +201,24 @@ export default function AddCardsTab() {
   const sim = useIntakeSim({ setChosen: setPick !== null, wide, homeId, hadOf });
   const kind = side === "inventory" ? "box" : "binder";
 
+  // NEO-1098 — common prices, as the signed-in tab holds them: a single checklist's
+  // is the run's, and a wider pick (or Skip) goes by each card's own checklist.
+  const picked = setPick === undefined ? SEED_CHECKLIST : (setPick?.checklistId ?? null);
+  const checklistOf = (item: Item): VariantId | null =>
+    picked ?? (item.match.cardId ? (cardById.get(item.match.cardId)?.variant.id ?? null) : null);
+  const commonPrices = useCommonPrices([
+    ...new Set([...(picked ? [picked] : []), ...[...cardById.values()].map((c) => c.variant.id)]),
+  ]);
+  const commonCents = (checklist: VariantId | null): number | null => {
+    const price = checklist ? commonPrices?.[checklist] : undefined;
+    return price === undefined ? null : Math.round(price * 100);
+  };
+  /** A card's defaults: with no Default Price for Run, its checklist's common price stands in. */
+  const defaultsFor = (item: Item): Details => ({
+    ...setup.defaults,
+    priceCents: setup.defaults.priceCents ?? commonCents(checklistOf(item)),
+  });
+
   /**
    * NEO-1073 — the saved card whose line a waiting tile's save raises: the
    * run's newest save of this card here, while a line in the home still takes
@@ -206,7 +232,7 @@ export default function AddCardsTab() {
       .filter((i) => i.stage === "saved" && i.qty > i.had && i.match.cardId === cardId && i.homeId === item.homeId && !i.details.serial)
       .sort((a, b) => (b.filed?.at ?? 0) - (a.filed?.at ?? 0))[0];
     if (!earlier) return null;
-    const details = copyDetails(effectiveDetails(item, setup.defaults), 1, item.homeId);
+    const details = copyDetails(effectiveDetails(item, defaultsFor(item)), 1, item.homeId);
     const held = (copies?.[cardId] ?? []).some((c) => sameLineItem(c, { ...details, homeId: item.homeId, slot: c.slot }));
     return held ? earlier : null;
   };
@@ -217,10 +243,12 @@ export default function AddCardsTab() {
     return price == null ? item : { ...item, details: { ...item.details, priceCents: price } };
   };
   const tiles = sim.items.map(withLinePrice);
+  /** The price a save files on its line: the card's own or the run's, never the common price standing in. */
+  const linePriceOf = (item: Item) => item.details.priceCents ?? setup.defaults.priceCents;
   const raisedBy = (item: Item): Item | null => {
     const earlier = earlierSave(item);
     if (!earlier) return null;
-    const samePrice = kind !== "box" || effectiveDetails(item, setup.defaults).priceCents === earlier.filed?.priceCents;
+    const samePrice = kind !== "box" || linePriceOf(item) === earlier.filed?.priceCents;
     return samePrice ? earlier : null;
   };
   /** The tile holding this scan. */
@@ -229,18 +257,29 @@ export default function AddCardsTab() {
   const findScan = (id: string) => tiles.flatMap((i) => i.scans ?? [i]).find((i) => i.id === id);
 
   // NEO-844, NEO-975 — the demo has no server, so the rule is held here: a card goes
-  // into a box with a price of its own (the tile's, or the one in Defaults), or with a
-  // common price for its set. The note shows while the set has none; a press on Save for
-  // a card with neither says why and goes to the note's choices.
-  const heldVariant = side === "inventory" && setup.variant && (setup.commonPrices[setup.variant] ?? null) === null ? setup.variant : null;
-  const holdRef = useRef<HTMLDivElement>(null);
+  // into a box with a price of its own (the tile's, or the Default Price for Run), or with
+  // its checklist's common price. The note shows while the picked checklist has none; a
+  // press on Save for a card with neither says why and goes to Common Prices.
+  const pickedName = setPick === undefined ? "Base" : (setPick?.variant ?? null);
+  const heldVariant = kind === "box" && picked && commonCents(picked) === null ? pickedName : null;
   const holdNoteId = useId();
-  // NEO-1098: the set's suggested common price (a sample in the demo).
-  const suggestions = useSuggestedPrices(heldVariant ? [heldVariant] : []);
-  const unpriced = (item: Item) => heldVariant !== null && effectiveDetails(item, setup.defaults).priceCents === null;
-  const holdPress = (line = `Set a common price for ${heldVariant}, or price this card, first.`) => {
+  const unpriced = (item: Item) => kind === "box" && effectiveDetails(item, defaultsFor(item)).priceCents === null;
+  /** NEO-975: the card a refused save was on, gone back to once its checklist has a price. */
+  const barReturn = useRef<{ id: string; checklist: VariantId | null } | null>(null);
+  /** NEO-975: the card the latest press was refused on: the keyboard doesn't move on from it. */
+  const refusedPress = useRef<string | null>(null);
+  const holdPress = (item: Item, line = `Set a common price for ${heldVariant ?? "this checklist"}, or price this card, first.`) => {
+    const checklist = checklistOf(item);
+    barReturn.current = { id: item.id, checklist };
+    refusedPress.current = item.id;
     notify(line);
-    holdRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    goToCommonPrices(checklist ?? undefined);
+  };
+  /** Whether the press just made on this card was refused; asked once. */
+  const refused = (id: string) => {
+    const was = refusedPress.current === id;
+    refusedPress.current = null;
+    return was;
   };
 
   // --- Saving: a card saves when you say yes, enter a quantity, or save the batch.
@@ -253,13 +292,15 @@ export default function AddCardsTab() {
       if (item.stage !== "review" || !item.match.cardId) continue;
       // A serial number is one copy.
       const qty = item.details.serial ? Math.min(item.qty, item.had + 1) : item.qty;
-      const details = effectiveDetails(item, setup.defaults);
+      const details = effectiveDetails(item, defaultsFor(item));
+      if (barReturn.current?.id === item.id) barReturn.current = null;
+      if (refusedPress.current === item.id) refusedPress.current = null;
       saves.push({
         id: item.id,
         scanIds: (item.scans ?? [item]).map((scan) => scan.id),
         had: item.had,
         qty,
-        priceCents: details.priceCents,
+        priceCents: linePriceOf(item),
         raises: raisedBy(item)?.id ?? null,
       });
       const adding = qty - item.had;
@@ -275,7 +316,7 @@ export default function AddCardsTab() {
     // NEO-975: the priced cards save; the rest are said once.
     const short = ready.filter(unpriced);
     save(ready.filter((i) => !unpriced(i)));
-    if (short.length > 0) holdPress(unpricedCardsLine(short.length));
+    if (short.length > 0) holdPress(short[0], unpricedCardsLine(short.length));
   };
   const intake: IntakeSim = {
     ...sim,
@@ -285,13 +326,13 @@ export default function AddCardsTab() {
       confirm: (id) => {
         const item = find(id);
         if (!item) return;
-        if (unpriced(item)) return holdPress();
+        if (unpriced(item)) return holdPress(item);
         save([item]);
       },
       setQty: (id, qty) => {
         const item = find(id);
         if (!item) return;
-        if (unpriced(item) && qty > 0) return holdPress();
+        if (unpriced(item) && qty > 0) return holdPress(item);
         save([{ ...item, qty: Math.max(0, qty) }]);
       },
       saveAllConfident: () => saveBand("matched"),
@@ -322,6 +363,13 @@ export default function AddCardsTab() {
   /** "Different Cards" shows only while saving would put scans together. */
   const merges = (item: Item) => item.stage === "review" && ((item.scans?.length ?? 1) > 1 || raisedBy(item) !== null);
 
+  // NEO-1098: the picked checklist's line, else one for each the unsaved matched cards fall in.
+  const unsaved = lanes[REVIEW_LANE].filter((i) => i.match.cardId);
+  const priceChecklists = (picked ? [picked] : [...new Set(unsaved.flatMap((i) => checklistOf(i) ?? []))]).map((variantId) => ({
+    variantId,
+    cards: unsaved.filter((i) => checklistOf(i) === variantId).length,
+  }));
+
   const selected = selectedId ? (find(selectedId) ?? null) : null;
   const open = openId ? (find(openId) ?? null) : null;
 
@@ -345,6 +393,21 @@ export default function AddCardsTab() {
     });
   };
 
+  // NEO-975: the price a save was refused for is set. Back to that card, if it is
+  // still waiting, from the price's own line (or a keyboard that fell to the page).
+  useEffect(() => {
+    const back = barReturn.current;
+    if (!back || commonCents(back.checklist) === null) return;
+    barReturn.current = null;
+    const tile = find(back.id);
+    if (tile?.stage !== "review") return;
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at && at !== document.body && !at.closest(`[${PRICE_ROW_ATTR}]`)) return;
+      focusTile(tile.id, true);
+    });
+  });
+
   /** Select a card. One that can't be saved as it stands opens its drawer;
    *  any other gets the focus (its quantity when asked). */
   const land = (id: string | null, preferQty: boolean, scroll = true) => {
@@ -356,8 +419,10 @@ export default function AddCardsTab() {
   };
 
   /** Enter in a quantity or price: the card saved, on to the next one down
-   *  the column (its drawer, when it can't be saved as it stands). */
+   *  the column (its drawer, when it can't be saved as it stands). A save
+   *  refused for its price moves nowhere. */
   const nextQty = (id: string) => {
+    if (refused(id)) return;
     const lane = lanes[REVIEW_LANE];
     const at = lane.findIndex((i) => i.id === id);
     land(lane[at + 1]?.id ?? null, true);
@@ -370,14 +435,15 @@ export default function AddCardsTab() {
     const lane = lanes[REVIEW_LANE];
     const next = lane[lane.findIndex((i) => i.id === id) + 1]?.id ?? null;
     intake.actions.confirm(id);
+    if (refused(id)) return;
     land(next, true, false);
   };
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
   const savePriced = (id: string, priceCents: number | null) => {
-    // NEO-975: a blank falls back to the Default Price for Run in Defaults.
-    if (heldVariant && (priceCents ?? setup.defaults.priceCents) === null) return holdPress();
     const item = find(id);
+    // NEO-975: a blank falls back to the Default Price for Run, else the checklist's common price.
+    if (item && kind === "box" && (priceCents ?? defaultsFor(item).priceCents) === null) return holdPress(item);
     sim.actions.setDetails(id, { priceCents });
     if (item) save([withLinePrice({ ...item, details: { ...item.details, priceCents } })]);
     nextQty(id);
@@ -474,6 +540,7 @@ export default function AddCardsTab() {
       const typed = inQty ? Number.parseInt((target as HTMLInputElement).value, 10) : NaN;
       if (Number.isFinite(typed)) intake.actions.setQty(selected.id, typed);
       else intake.actions.confirm(selected.id);
+      if (refused(selected.id)) return;
       land(next, inQty);
       return;
     }
@@ -529,12 +596,7 @@ export default function AddCardsTab() {
         <SetButton
           open={panel === "set"}
           onOpenChange={(o) => setPanel(o ? "set" : null)}
-          onPick={(pick) => {
-            setSetPick(pick);
-            const variant = pick?.variant ?? null;
-            const price = variant ? (setup.commonPrices[variant] ?? null) : null;
-            setSetup({ ...setup, variant, defaults: { ...setup.defaults, priceCents: price } });
-          }}
+          onPick={setSetPick}
         />
         <NeonButton
           variant="secondary"
@@ -550,37 +612,13 @@ export default function AddCardsTab() {
           <StageCounters sim={intake} compact />
         </div>
         {heldVariant && (
-          <div ref={holdRef} className="w-full">
-            <ListingGateNote
-              id={holdNoteId}
-              line={intakeGateLine(kind, heldVariant, { needsPrice: true, needsCondition: false })}
-            >
-              <CommonPriceChoices
-                title={heldVariant}
-                price={null}
-                suggestedCents={suggestions.get(heldVariant)?.suggestedCents}
-                offer={suggestions.get(heldVariant)?.offer}
-                onPick={(dollars) => {
-                  const cents = Math.round(dollars * 100);
-                  setSetup({
-                    ...setup,
-                    commonPrices: { ...setup.commonPrices, [heldVariant]: cents },
-                    defaults: { ...setup.defaults, priceCents: cents },
-                  });
-                  notify(`Common price for ${heldVariant} is $${dollars.toFixed(2)}`);
-                  requestAnimationFrame(() => {
-                    if (!document.activeElement || document.activeElement === document.body) {
-                      document.querySelector<HTMLElement>(`[${TILE_ATTR}] button:not(:disabled)`)?.focus();
-                    }
-                  });
-                }}
-              />
-            </ListingGateNote>
+          <div className="w-full">
+            {/* The price is set just below, in Common Prices. */}
+            <ListingGateNote id={holdNoteId} line={intakeGateLine(kind, heldVariant, { needsPrice: true, needsCondition: false })} />
           </div>
         )}
         {panel === "defaults" && (
           <div id="intake-defaults-panel" className="w-full space-y-3 border-t border-rule pt-3">
-            {kind === "box" && <CommonPrice setup={setup} onChange={setSetup} />}
             <DetailsFields
               runDefaults
               kind={kind}
@@ -588,6 +626,13 @@ export default function AddCardsTab() {
               onChange={(patch) => setSetup({ ...setup, defaults: { ...setup.defaults, ...patch } })}
             />
           </div>
+        )}
+        {kind === "box" && (
+          <DemoCommonPrices
+            key={picked ?? "wide"}
+            checklists={priceChecklists}
+            describedBy={heldVariant ? holdNoteId : undefined}
+          />
         )}
       </div>
 
@@ -695,7 +740,7 @@ export default function AddCardsTab() {
                         onEnter={() => nextQty(i.id)}
                         onSplit={merges(i) ? () => splitTile(i) : undefined}
                         onPriceEnter={kind === "box" ? (cents) => savePriced(i.id, cents) : undefined}
-                        defaults={setup.defaults}
+                        defaults={defaultsFor(i)}
                         editOf={editOf}
                         onOpenPhoto={openPhoto}
                       />
@@ -725,7 +770,7 @@ export default function AddCardsTab() {
           <Drawer
             item={open}
             sim={intake}
-            setup={setup}
+            setup={{ ...setup, defaults: defaultsFor(open) }}
             homes={homes}
             kind={kind}
             onClose={closeDrawer}
@@ -761,6 +806,39 @@ export default function AddCardsTab() {
         })()}
     </div>
   );
+}
+
+/**
+ * NEO-1098 — the demo run bar's "Common Prices": the signed-in list itself
+ * (`PriceList`), its lines read off the demo store.
+ */
+function DemoCommonPrices({
+  checklists,
+  describedBy,
+}: {
+  checklists: { variantId: VariantId; cards: number }[];
+  describedBy: string | undefined;
+}) {
+  const prices = useCommonPrices(checklists.map((c) => c.variantId));
+  const lines = checklists.flatMap(({ variantId, cards }): PriceLine[] => {
+    const checklist = demoChecklist(variantId);
+    if (!checklist || !prices) return [];
+    const { set, variant } = checklist;
+    const price = prices[variantId];
+    return [
+      {
+        variantId: variantId as Id<"selectorOptions">,
+        name: {
+          title: `${setLabel(set)} ${variantLabel(variant)}`,
+          where: setWhereLabel(set),
+          order: [set.sport.name, set.season, set.brand.name, set.name, KIND_ORDER[variant.kind]],
+        },
+        cards,
+        priceCents: price === undefined ? null : Math.round(price * 100),
+      },
+    ];
+  });
+  return <PriceList lines={lines} describedBy={describedBy} />;
 }
 
 /**
