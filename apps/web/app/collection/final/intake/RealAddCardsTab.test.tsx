@@ -100,7 +100,7 @@ const mocks = vi.hoisted(() => {
       userId: "u1" as string | null,
       /** The caller's common prices in dollars by variant; undefined = loading. */
       common: {} as Record<string, number> | undefined,
-      /** NEO-939 — the Prices needed stand-in isn't on the page. */
+      /** NEO-939 — the Common Prices stand-in isn't on the page. */
       pricesGone: false,
       // NEO-1098: what recent sales say, by `cardId|condition`, and each batch asked.
       sales: new Map<string, { lastSoldCents?: number; lowestListedCents?: number }>(),

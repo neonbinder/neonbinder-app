@@ -18,7 +18,7 @@ returns the photos to drop. What cost a run each:
   must be on Base AND a parallel. Haiku unsure + Sonnet under the bar = Check this. Two such
   cards with the same version list share one question, asked on the first tile only.
 - **A picked row has no version picker any more**: change it through "Wrong card? Find it".
-- Titles differ by place: a tile says `2026 <set> Base`; Prices needed and the panel below
+- Titles differ by place: a tile says `2026 <set> Base`; Common Prices and the panel below
   say `2026 <set>`.
 - The panel below the lanes scrolls with the page (NEO-965), and its sections load as they
   near the screen.
