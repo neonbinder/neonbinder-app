@@ -1,5 +1,5 @@
 // NEO-975 / NEO-481 (R1): on Add cards into a BOX, a card saves at a price of its
-// own (the one on its tile, else the run's Min price) with no common price for its
+// own (the one on its tile, else the Default Price for Run) with no common price for its
 // checklist; a card with neither is refused until the checklist's common price is set.
 //
 // The set is this attempt's own, so it starts with no common price. Picking it puts
@@ -8,13 +8,14 @@
 // note stays over the run while all three Price fields are blank.
 //   - McFadden: a price typed and Save clicked straight from the field saves him at it.
 //   - "Save 2 matched" on the other two, unpriced, saves neither: one line says two
-//     cards need a price, and the keyboard goes to the note's first choice.
-//   - Bowe: the run's Min price is what his field starts at, and Enter saves him at it.
+//     cards need a price, and the keyboard goes to the set's box in "Common Prices".
+//   - Bowe: the Default Price for Run is what his field starts at, and Enter saves him at it.
 //   - McFadden's price blanked in the card drawer's Edit form: Save is held, says why and
 //     sends the keyboard to the form's own choices; cancelled, he still has it.
-//   - Bell: the Min price cleared, his Save is refused by name and the keyboard goes to
-//     the note, never to a second set of choices. 25¢ there takes the note down and
-//     brings the keyboard back to him; he saves at the common price.
+//   - Bell: the Default Price for Run cleared, his Save is refused by name and the keyboard
+//     goes to that box, never to a second set of choices. 25¢ there takes the note down and
+//     brings the keyboard back to him. The price stays in its box, to change (NEO-1098): his
+//     Price follows it to $0.35 and back, and he saves at the common 25¢.
 //   - McFadden scanned again (NEO-1073): his Price is his saved line's $2.00, not the
 //     common one, and Enter makes that line two. Scanned once more, $3.00 typed: a line of
 //     its own at $3.00, the $2.00 line still two.
@@ -42,7 +43,7 @@
 // on the tile and in the review drawer ("$2 quick price, fills 1.99, for <card>").
 // A press fills the penny-less price, keeps it as the card's own and returns focus to the field; it never saves the card. A button
 // whose whole dollar the run's price already reaches is left out ($1 once the
-// Min price is 1.25), and $10 is left out of a tile narrower than its
+// Default Price for Run is 1.25), and $10 is left out of a tile narrower than its
 // container query (measured; no real viewport is that narrow, so a desktop
 // viewport narrowed past any device proves the query). Here: all four
 // on every tile (there is no price for them to reach); $2 in McFadden's drawer gives him 1.99 without saving him;
@@ -87,7 +88,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
-import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, ensureCommonPrice, expectArrivalFocus, expectPhotosSent, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet } from "../../support/collection";
+import { collectorCascade, confirmRemoved, createBox, deleteOpenBox, ensureRunCommonPrice, expectArrivalFocus, expectPhotosSent, expectRunCommonPrice, intakeDropzone, inventoryTabs, openBoxSettings, pickIntakeSet, runCommonPrice, runCommonPrices } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { stubClosablePrintDialog } from "../../support/print-capture";
 import { printPriceStickers } from "../../support/price-stickers";
@@ -119,7 +120,7 @@ const NARROW = 220;
 const SHORT = 520;
 
 test(
-  "Add cards into a box: a card saves at its own price or the run's Min price with no common price set, one with neither is refused until it is, and their price stickers print: the new ones while the run is open, all of them once it is done",
+  "Add cards into a box: a card saves at its own price or the Default Price for Run with no common price set, one with neither is refused until it is, and their price stickers print: the new ones while the run is open, all of them once it is done",
   { tag: ["@collection"] },
   async ({ page, browser, signIn, env, isMobile }) => {
     const setName = `intkp-${env.ATTEMPT_TOKEN}`;
@@ -233,25 +234,25 @@ test(
       await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
       const title = await pickIntakeSet(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName }, { under: "Insert" });
       const noteLine = `Price tag first! ${title} has no common price yet. Set one, or price each card as you go.`;
-      // The checklist below offers the same choices; these are the run bar's. The line is read inside
-      // the group: a status region says the same words once for a screen reader.
+      // The line is read inside the group: a status region says the same words once for a screen reader.
       const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
-      const firstChoice = priceNote.getByRole("button", { name: `Set the common price for ${title} to 18¢`, exact: true });
+      // The checklist below has the same quick prices; this line is the run bar's.
+      const { field: commonPrice } = runCommonPrice(page, title);
       const defaults = page.getByRole("button", { name: /^Defaults: / });
-      // NEO-975: a new set has no common price, so the pick puts the note up, offering one or a price per card.
+      // NEO-975: a new set has no common price, so the pick puts the note up, asking for one or a price per card.
       await expect(priceNote.getByText(noteLine, { exact: true })).toBeVisible();
-      await expect(firstChoice).toBeVisible();
+      await expect(commonPrice).toHaveValue("");
       // It takes no focus. The status region speaks in the same frame focus would have moved in, so
       // once it has, the keyboard is where it stays: on the Set button the panel folded back into.
       await expect(said(noteLine)).toBeVisible();
       await expect(page.getByRole("button", { name: `Set: ${title}`, exact: true })).toBeFocused();
-      await expect(firstChoice).not.toBeFocused();
+      await expect(commonPrice).not.toBeFocused();
       // Nothing waits on the price, so the note is not a reason the drop zone gives.
       await expect(intakeDropzone(page)).not.toHaveAccessibleDescription(/Price tag first/);
-      // Defaults stay shut, with no Min price.
+      // Defaults stay shut, with no price for the run.
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(defaults).not.toHaveAccessibleName(/\$/);
-      const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
+      const runPrice = page.getByRole("textbox", { name: "Default Price for Run", exact: true });
 
       // --- Six photos: three cards, sent at once with no price anywhere, read, paired and matched ---
       await intakeDropzone(page).setInputFiles(
@@ -418,16 +419,16 @@ test(
       copiesLeft.add("315").add("174");
       await waiting.getByRole("button", { name: "Save 2 matched", exact: true }).click();
       await expect(said("2 cards need a price first. Set a common price, or price each one.")).toBeVisible();
-      await expect(firstChoice).toBeFocused();
+      await expect(commonPrice).toBeFocused();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 1");
       await expectAccessible(page, { label: "Add cards into a box, a bulk save refused for two cards with no price" });
 
-      // --- The run's Min price is a price for the card left alone; Enter saves it at that --------------
+      // --- The Default Price for Run prices the card left alone; Enter saves it at that ----------------
       await defaults.click();
-      await expect(minPrice).toHaveAccessibleDescription("Leave it blank to price each card yourself.");
-      await minPrice.fill("1.25");
-      await minPrice.press("Enter");
+      await expect(runPrice).toHaveAccessibleDescription("Leave it blank to use the common price.");
+      await runPrice.fill("1.25");
+      await runPrice.press("Enter");
       await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$1\.25$/);
       await defaults.click();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
@@ -442,7 +443,7 @@ test(
       await page.keyboard.press("Enter");
       await expect(saved).toHaveAccessibleName("Saved, 2");
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
-      // Nor did the Min price set a common one.
+      // Nor did it set a common one.
       await expect(priceNote.getByText(noteLine, { exact: true })).toBeVisible();
 
       // --- McFadden's own price is the only one he has in the box: an edit can't take it away -----------
@@ -479,28 +480,39 @@ test(
         await expect(priceNote.getByText(noteLine, { exact: true })).toBeVisible();
       }
 
-      // --- The Min price cleared, the last card has neither: refused, and sent to the note --------------
+      // --- That cleared, the last card has neither: refused, and sent to Common Prices ------------------
       await defaults.click();
-      await expect(minPrice).toHaveValue("1.25");
-      await minPrice.fill("");
-      await minPrice.press("Enter");
+      await expect(runPrice).toHaveValue("1.25");
+      await runPrice.fill("");
+      await runPrice.press("Enter");
       await expect(defaults).not.toHaveAccessibleName(/\$/);
       await defaults.click();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(bellPrice).toHaveValue("");
       await bellYes.click();
       await expect(said("#174 Le'Veon Bell: Set a common price for this checklist, or price this card, first.")).toBeVisible();
-      await expect(firstChoice).toBeFocused();
-      // The note already on screen is the one place to set it: no second one, for the card, beside it.
+      await expect(commonPrice).toBeFocused();
+      // The set's line already on screen is the one place to set it: no second note, for the card, beside it.
       await expect(page.getByRole("group", { name: /^Price tag first/ })).toHaveCount(1);
       await expect(waiting).toHaveAccessibleName("Needs you, 1");
       await expect(saved).toHaveAccessibleName("Saved, 2");
 
-      // --- 25¢ from the note: it goes, the keyboard is back on the card, and he saves at it -------------
-      await ensureCommonPrice(page, priceNote, title);
+      // --- 25¢ in Common Prices: the note goes, the keyboard is back on the card, and he saves at it -----
+      await ensureRunCommonPrice(page, title);
       await expect(priceNote).toHaveCount(0);
       await expect(bellTile.getByRole("textbox", { name: "Count", exact: true })).toBeFocused();
       await expect(bellPrice).toHaveValue("0.25");
+      // NEO-1098: the price stays in its box, so it changes mid-run: his Price follows it, both ways.
+      for (const price of ["0.35", "0.25"]) {
+        await commonPrice.fill(price);
+        await page.keyboard.press("Enter");
+        await expect(said(`Common price for ${title} is $${price}`)).toBeVisible();
+        await expectRunCommonPrice(page, title, price);
+        await expect(bellPrice).toHaveValue(price);
+      }
+      // A price set for no refused card leaves the keyboard where it was typed.
+      await expect(commonPrice).toBeFocused();
+      await expectAccessible(page, { within: runCommonPrices(page), label: "Add cards into a box, Common Prices once the run is priced" });
       await bellYes.click();
       await expect(saved).toHaveAccessibleName("Saved, 3");
       await expect(waiting).toHaveAccessibleName("Needs you, 0");
@@ -647,7 +659,7 @@ test(
       {
         const { drawer, yourCopies } = await openDrawer("315");
         await expect(yourCopies.getByRole("button", { name: /^Remove #315\b/ })).toHaveCount(1);
-        // The run's Min price, as this copy's own price: not the 25¢ common price.
+        // The Default Price for Run, as this copy's own price: not the 25¢ common price.
         const ownPrice = yourCopies.getByText(/(^|· )\$1\.25( ·|$)/);
         const atCommon = yourCopies.getByText(/(^|· )\$0\.25, common( ·|$)/);
         await expect(ownPrice).toBeVisible();

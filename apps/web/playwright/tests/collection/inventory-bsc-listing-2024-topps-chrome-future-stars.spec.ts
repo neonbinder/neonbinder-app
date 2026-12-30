@@ -26,14 +26,14 @@
 //      card is off.
 //      Photo intake (NEO-452) says nothing until a set is picked (the zone is
 //      open and not aria-disabled); picking the set shows the note once, in the
-//      run bar, with the price choices right in it, and leaves the keyboard on
+//      run bar, over the set's line in Common Prices, and leaves the keyboard on
 //      the Set button: a missing price holds nothing there (NEO-975), for a
 //      collector who syncs too. Photos dropped then go up at once ("Sent 2
 //      photos.", a run on the URL) with no price of any kind, and the note stays
-//      up on the run. A Min price typed in Defaults is only these cards' own
-//      price, so the note stays under it; the common price typed in the note
-//      ("Other") takes the note away. Done closes the run. New run has no Min
-//      price and asks for no price again: the common price is the checklist's,
+//      up on the run. A Default Price for Run typed in Defaults is only these
+//      cards' own price, so the note stays under it; the common price typed in
+//      Common Prices takes the note away and stays in its box. Done closes the
+//      run. New run has no Default Price for Run and asks for no price again: the common price is the checklist's,
 //      so back on it the note is gone and the + is on. The spec makes the
 //      checklist unpriced itself (step 1), so it never leans on what another
 //      spec left. ("Done adding photos" also shows "See what's syncing", but
@@ -247,6 +247,7 @@ import {
   drillToCollectorChecklist,
   emptyBoxCards,
   expectNothingSent,
+  expectRunCommonPrice,
   expectRunOrSellerWait,
   finishedRun,
   followRunToRest,
@@ -264,6 +265,9 @@ import {
   quantityField,
   quantityList,
   queueSettled,
+  quickPrice,
+  runCommonPrice,
+  runCommonPrices,
   shortNameOf,
   syncRun,
   syncStatusTab,
@@ -292,7 +296,7 @@ const SET_LABEL = TITLE;
  * account, and a killed run can leave them for sale until a later run takes them
  * down, so the price is far above what any buyer pays (Jason, 2026-11-09).
  * BuySportsCards has no price cap (NEO-809); the 2026 Bowman Chrome prefix spec
- * lists over $999 and proves it. The Add cards Min price (2b) uses it too:
+ * lists over $999 and proves it. The Default Price for Run (2b) uses it too:
  * that run saves nothing, but a copy it did save would list at it.
  */
 const PRICE = "900";
@@ -781,66 +785,64 @@ test(
     await expect(dropzone).toBeVisible();
     await expect(dropzone).not.toHaveAttribute("aria-disabled", "true");
     await expect(page.getByText(/^Price tag first!/)).toHaveCount(0);
-    // Picking the set shows the note once, in the run bar, with the price choices in it.
+    await expect(runCommonPrices(page)).toHaveCount(0);
+    // Picking the set shows the note once, in the run bar, over the set's line in Common Prices.
     await pickIntakeSet(page, FUTURE_STARS);
     const intakeLine = `Price tag first! ${TITLE} has no common price yet. Set one, or price each card as you go.`;
-    // Read inside the note: an sr-only status line says the same words, and the set's
-    // checklist further down this page has the same price choices of its own (NEO-750).
+    // Read inside the note: an sr-only status line says the same words.
     const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
     const noteLine = priceNote.getByText(intakeLine, { exact: true });
-    const noteChoice = priceNote.getByRole("button", { name: `Set the common price for ${TITLE} to 18¢`, exact: true });
-    const noteOther = priceNote.getByRole("button", { name: `Other common price for ${TITLE}`, exact: true });
+    const { line: priceLine, field: priceField } = runCommonPrice(page, TITLE);
     await expect(noteLine).toBeVisible();
-    await expect(noteChoice).toBeVisible();
-    await expect(noteOther).toBeVisible();
+    await expect(priceField).toHaveValue("");
+    await expect(quickPrice(priceLine, TITLE, "18¢")).toBeVisible();
     // NEO-975: a missing price holds nothing, so it takes no focus. The status line saying the
     // words is the moment focus would have moved; the keyboard is still on the Set button.
     await expect(said(intakeLine)).toHaveCount(1);
     await expect(page.getByRole("button", { name: `Set: ${TITLE}`, exact: true })).toBeFocused();
-    await expect(noteChoice).not.toBeFocused();
+    await expect(priceField).not.toBeFocused();
     // Nor is it a reason the drop zone gives.
     await expect(dropzone).not.toHaveAccessibleDescription(/Price tag first!/);
-    await expectAccessible(page, { label: "Add cards, a set with no common price, the price choices in the note" });
+    await expectAccessible(page, { label: "Add cards, a set with no common price, the note over its Common Prices line" });
     // Photos dropped now, with no price of any kind, go up at once: no tray, a run on the URL.
     await dropzone.setInputFiles(RUN_PHOTOS);
     await expect(said("Sent 2 photos.")).toBeVisible();
     await expect(page).toHaveURL(/[?&]run=/);
     written.runUrl = page.url();
     await expect(said(/\bphotos? waiting\b/)).toHaveCount(0);
-    // The run still offers the common price.
+    // The run still asks for the common price.
     await expect(noteLine).toBeVisible();
-    // A Min price is only these cards' own price: the note stays under it.
+    // A Default Price for Run is only these cards' own price: the note stays under it.
     const defaultsButton = page.getByRole("button", { name: /^Defaults: / });
     await defaultsButton.click();
     await expect(defaultsButton).toHaveAttribute("aria-expanded", "true");
-    const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
-    await minPrice.fill(PRICE);
+    const runPrice = page.getByRole("textbox", { name: "Default Price for Run", exact: true });
+    await runPrice.fill(PRICE);
     await page.keyboard.press("Enter");
-    // The button's name carries the Min price once it is in.
+    // The button's name carries that price once it is in.
     await expect(defaultsButton).toHaveAccessibleName(new RegExp(`^Defaults: .+, ${escapeRegExp(PRICE_SHOWN)}$`));
     await expect(noteLine).toBeVisible();
-    await expectAccessible(page, { label: "Add cards, a run under way with no common price, its Min price set" });
-    // The common price typed in the note takes the note away; the run stays as it was.
-    await noteOther.click();
-    const priceField = priceNote.getByRole("textbox", { name: "Common price", exact: true });
-    await expect(priceField).toBeFocused();
+    await expectAccessible(page, { label: "Add cards, a run under way with no common price, its Default Price for Run set" });
+    // The common price typed in Common Prices takes the note away; the run stays as it was.
     await priceField.fill(PRICE);
     written.priced = true;
     await page.keyboard.press("Enter");
     await expect(said(`Common price for ${TITLE} is ${PRICE_SHOWN}`)).toBeVisible();
     await expect(priceNote).toHaveCount(0);
+    await expectRunCommonPrice(page, TITLE, PRICE_IN_FIELD);
     await expect(page).toHaveURL(written.runUrl);
     // Close the run so its batch slot frees (its photos keep being read; nothing is saved).
     await page.getByRole("button", { name: "Done adding photos" }).click();
     written.runUrl = undefined;
     await expect(page.getByText("This run's photos are all in. To add more, start a new run.")).toBeVisible();
-    // New run: the Min price is blank (the button's name carries none), the set
+    // New run: the Default Price for Run is blank (the button's name carries none), the set
     // stays, and no price is asked for: it is the checklist's, not the run's.
     await page.getByRole("button", { name: "New run", exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]run=/);
     await expect(defaultsButton).toHaveAccessibleName(/^Defaults: [^,]+$/);
     await expect(page.getByRole("button", { name: `Set: ${TITLE}`, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true })).toBeVisible();
+    await expectRunCommonPrice(page, TITLE, PRICE_IN_FIELD);
     await expect(page.getByText(/^Price tag first!/)).toHaveCount(0);
     // Back to the checklist through the tab, which reopens it where it was left.
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();

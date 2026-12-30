@@ -11,8 +11,8 @@
 //      waiting, 25¢ there clears the note, leaves the keyboard on it and starts
 //      nothing. The line stays with the price in its box (NEO-1098), to change: "$2"
 //      sets $1.99, Escape puts a half-typed price back, leaving the box saves it, and
-//      a blank is refused while the box holds a card of the set, then clears it.
-//      Unpriced again and the tab loaded afresh with no set, two
+//      left blank it keeps the price. Enter on a blank is refused while the box holds a
+//      card of the set, then clears it. Unpriced again and the tab loaded afresh with no set, two
 //      photos dropped sit in the tray ("2 photos waiting. Pick a set and they're
 //      off."), no `run=` on the URL, no price note, the scanner held for the set. A
 //      Default Price for Run typed in Defaults starts nothing. Picking the set, still with no
@@ -216,6 +216,11 @@ test(
       await expect(said(`Common price for ${title} is $0.40`)).toBeVisible();
       await expectRunCommonPrice(page, title, "0.40");
       await expect(checklistReads("0.40")).toBeVisible();
+      // Left blank, it keeps the price: only Enter clears.
+      await priceField.fill("");
+      await page.keyboard.press("Tab");
+      await expectRunCommonPrice(page, title, "0.40");
+      await expect(priceNote).toHaveCount(0);
 
       // --- NEO-750: the set's checklist, below the lanes, works on the run's box ---------
       // No run yet, so the last block above it is the drop zone; the checklist sits under it.
@@ -244,7 +249,8 @@ test(
       boxedCopy = true;
       await expect(said(`Boxed 1 more of ${short}. 1 in ${boxName}.`)).toBeVisible();
       await expect(field).toHaveValue("1");
-      // NEO-1098: with a card of the set in a box the price can't be blanked: said on its line, the price back.
+      // NEO-1098: with a card of the set in a box, Enter on a blank clears nothing: said on its line, the
+      // price back in the box, which is not marked wrong.
       await priceField.fill("");
       await page.keyboard.press("Enter");
       await expect(
@@ -253,7 +259,8 @@ test(
         }),
       ).toBeVisible();
       await expectRunCommonPrice(page, title, "0.40");
-      await expect(priceField).toHaveAttribute("aria-invalid", "true");
+      await expect(priceField).toHaveAccessibleDescription(/still in your boxes/);
+      await expect(priceField).not.toHaveAttribute("aria-invalid", "true");
       await expectAccessible(page, { within: runCommonPrices(page), label: "Add cards, Common Prices refusing a blank" });
       // "In stock" narrows to that one row. Axe reads the region
       // there (the same row markup as the full list, at a fraction of its cost, GUIDE
