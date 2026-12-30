@@ -1046,7 +1046,7 @@ export function effectiveDetails(item: Item, defaults: Details): Details {
     ...defaults,
     ...item.details,
     grading: item.details.grading ?? defaults.grading,
-    // NEO-975: a blanked price is no price of the card's own, so the Min price stands, as on the signed-in screen.
+    // NEO-975: a blanked price is no price of the card's own, so the Default Price for Run stands, as on the signed-in screen.
     priceCents: item.details.priceCents ?? defaults.priceCents,
   };
 }
@@ -1060,11 +1060,14 @@ export function DetailsFields({
   onChange,
   kind,
   dense = false,
+  runDefaults = false,
 }: {
   value: Details;
   onChange: (patch: Partial<Details>) => void;
   kind: "binder" | "box";
   dense?: boolean;
+  /** NEO-1098: these are the run's Defaults, not one card's: the price is named for the run. */
+  runDefaults?: boolean;
 }) {
   const id = useId();
   const field = `rounded-md border border-field-rule bg-field px-2 py-1 text-sm text-ink ${RING}`;
@@ -1138,7 +1141,7 @@ export function DetailsFields({
       </label>
       {kind === "box" && (
         <label className="flex flex-col gap-1 text-xs text-ink-3">
-          Min price
+          {runDefaults ? "Default Price for Run" : "Min price"}
           <Input bare
             className={field}
             inputMode="decimal"
@@ -1146,7 +1149,9 @@ export function DetailsFields({
             onChange={(e) => onChange({ priceCents: e.target.value ? Math.round(Number(e.target.value) * 100) : null })}
             aria-describedby={`${id}-price`}
           />
-          <span id={`${id}-price`} className="text-xs">Defaults to your common price</span>
+          <span id={`${id}-price`} className="text-xs">
+            {runDefaults ? "Leave it blank to use the common price." : "Defaults to your common price"}
+          </span>
         </label>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">

@@ -470,7 +470,7 @@ describe("ownership", () => {
         variantId: w.fx.baseId,
         defaults: { minPriceCents: -5 },
       }),
-    ).rejects.toThrow(/Minimum price/);
+    ).rejects.toThrow(/Default Price for Run/);
   });
 });
 

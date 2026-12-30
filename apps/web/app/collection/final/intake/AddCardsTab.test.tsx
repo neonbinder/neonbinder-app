@@ -131,10 +131,10 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     await aFrame();
   };
   const HELD_LINE = "Set a common price for Refractor, or price this card, first.";
-  /** Defaults, opened, with its Min price typed. */
+  /** Defaults, opened, with its Default Price for Run typed. */
   const minPrice = async (value: string) => {
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Defaults:/ })));
-    await act(async () => void fireEvent.change(screen.getByRole("textbox", { name: /^Min price/ }), { target: { value } }));
+    await act(async () => void fireEvent.change(screen.getByRole("textbox", { name: /^Default Price for Run/ }), { target: { value } }));
   };
 
   it("NEO-975: with no common price and no price of their own, the matched cards are not saved and the choices take focus", async () => {
@@ -199,7 +199,7 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
     });
   }, 30_000);
 
-  it("NEO-975: the Min price in Defaults is a price for every card", async () => {
+  it("NEO-975: the Default Price for Run in Defaults is a price for every card", async () => {
     await waiting(async () => {
       await minPrice("2");
       const card = tile();
@@ -213,7 +213,7 @@ describe("the demo's Add cards tab and the common price (NEO-844)", () => {
   it.each([
     ["Yes", (card: HTMLElement) => press(onTile(card).yes())],
     ["Enter on the blank", (card: HTMLElement) => enter(onTile(card).price(), "")],
-  ])("NEO-975: a price blanked on a tile falls back to the Min price, then %s saves", async (name, save) => {
+  ])("NEO-975: a price blanked on a tile falls back to the Default Price for Run, then %s saves", async (name, save) => {
     await waiting(async () => {
       await minPrice("2");
       const card = tile();

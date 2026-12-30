@@ -905,7 +905,7 @@ describe("a photo intake run's start", () => {
           defaults: { minPriceCents },
         }),
       );
-      expect(refused.message).toBe("Minimum price needs to be a dollar amount of zero or more.");
+      expect(refused.message).toBe("Default Price for Run needs to be a dollar amount of zero or more.");
     }
     expect(await s.t.run((ctx) => ctx.db.query("intakeRuns").collect())).toEqual([]);
   });

@@ -33,7 +33,7 @@
  * closed, or that was left without Done, waits for the 15-minute cron.
  *
  * NEO-844, NEO-975: every save into a box needs a price (`listingGate.ts`): the
- * copy's own (the tile's, else the run's Min price), or the collector's common
+ * copy's own (the tile's, else the Default Price for Run), or the collector's common
  * price for the card's set. A run starts without either, and no save writes the
  * common price. NEO-370: a collector set up for syncing also needs a condition
  * for a listed box, to start a run and on every save.
@@ -490,10 +490,10 @@ async function pickPathOf(reader: CatalogReader, rowId: Id<"selectorOptions">) {
   return out;
 }
 
-/** A run's Min price: whole cents, zero to the cap, by the copies' rule; else refused. */
+/** A Default Price for Run: whole cents, zero to the cap, by the copies' rule; else refused. */
 function minPrice(n: number | undefined): number | undefined {
   if (n === undefined) return undefined;
-  if (!isPriceCents(n)) refuse(COLLECTION_ERRORS.invalid, "Minimum price needs to be a dollar amount of zero or more.");
+  if (!isPriceCents(n)) refuse(COLLECTION_ERRORS.invalid, "Default Price for Run needs to be a dollar amount of zero or more.");
   return n;
 }
 
@@ -1829,7 +1829,7 @@ function intakeSavedLine(
  *
  * NEO-844, NEO-975: into a box, a copy goes in with a price of its own (the one
  * passed, the tile's first scan with one, the line's when it raises one, or the
- * run's Min price; zero is a price) or the common price for its set. With
+ * Default Price for Run; zero is a price) or the common price for its set. With
  * neither it is refused with `COMMON_PRICE_NEEDED` (`listingGate.ts`, through
  * `addOne`), before anything is written. No save writes the common price. This
  * is the one save door: Enter, y, "Save", "Save this card" and "Save N
@@ -1838,7 +1838,7 @@ function intakeSavedLine(
  * NEO-925 — `homeId` files the card in another of the caller's binders (a
  * "Fits" tap on a smart binder) instead of the run's home: never a box, the
  * Want List or Up for Trade. A binder holds no cards for sale, so no price
- * goes on that copy (no tile price, no run Min price) and the common-price
+ * goes on that copy (no tile price, no run Default Price for Run) and the common-price
  * gate never applies to it. NEO-931: the same holds for the run's own binder:
  * only a save into a box carries a price, whatever the run's defaults or
  * `details` say. The row remembers where the card went
@@ -1959,7 +1959,7 @@ export const saveIntakeMatch = mutation({
 
     // A per-card field overrides the run's; one the card leaves out keeps it.
     // NEO-481: the price is, in order, the one passed in `details`, the
-    // tile's own (`setIntakeMatchPrice`), then the run's Min price.
+    // tile's own (`setIntakeMatchPrice`), then the Default Price for Run.
     const overrides = Object.fromEntries(
       Object.entries(args.details ?? {}).filter(([, value]) => value !== undefined),
     );
@@ -1982,7 +1982,7 @@ export const saveIntakeMatch = mutation({
     const rowPriceCents = tileOwnPrice(members);
     const detailsFor = (homeId: Id<"collectionContainers">, copies: number) =>
       intakeCopyDetails(run, home, { homeId, quantity: copies, rowPriceCents, overrides, serialNumber });
-    // NEO-975: the copy's price (NEO-378's `minPriceCents`, the run's Min price
+    // NEO-975: the copy's price (NEO-378's `minPriceCents`, the Default Price for Run
     // included) gets it into a box by itself. With none, `addOne` refuses a save
     // into a box with no common price for the card's variant, and the throw
     // undoes anything this save wrote before it (`listingGate.ts`).
@@ -2200,7 +2200,7 @@ export const recordIntakeStickerPrint = mutation({
  * NEO-481 — the collector's own price for one tile of a box run, in cents.
  * `null` (a blank field) goes back to the default, and so does a price equal
  * to the default the tile was prefilled with: the price of the line a save
- * would raise (NEO-1073), else the run's Min price, else the collector's common
+ * would raise (NEO-1073), else the Default Price for Run, else the collector's common
  * price for the run's set. Writing that number down would
  * freeze today's default onto this one card. Only ever this row's
  * `minPriceCents`, which the save puts on the copy; a common price is never
@@ -2265,7 +2265,7 @@ async function intakeLinePrice(
 
 /**
  * The price a box run's tile shows before the collector types one: the line's
- * a save would raise (NEO-1073), else the run's Min price, else their common
+ * a save would raise (NEO-1073), else the Default Price for Run, else their common
  * price for the run's set (NEO-939: on a wide run, for the tile's card's
  * checklist). Read only.
  */

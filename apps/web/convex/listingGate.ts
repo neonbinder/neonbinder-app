@@ -18,7 +18,7 @@
  * that should be optional IF the user fills in the price on a specific card."
  * A save from a photo intake run (`intakeRuns.saveIntakeMatch`, `ownPriceStands`
  * in `RequireOptions`) goes in when the copy carries a price of its own (the
- * card's, or the run's Min price), with no common price for its checklist. It
+ * card's, or the Default Price for Run), with no common price for its checklist. It
  * writes no common price. With neither price it is refused, and that refusal
  * also names the checklist (`variantId`). Starting a run needs no common price
  * at all. Every other door below is unchanged.

@@ -233,7 +233,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * common price holds nothing back. A box run or setup for it shows the note with
  * the common price choices (`CommonPrice`) right in it, before and during the
  * run, until one is set, and never takes focus for the price alone. Each card
- * can carry its own price instead: the tile's, or the Min price in Defaults. A
+ * can carry its own price instead: the tile's, or the Default Price for Run in Defaults. A
  * save with neither and no common price is refused. No Start button, and nothing
  * here goes in the URL but `?tab=add` and `?run=`: the tray and the panels are
  * in-view state.
@@ -263,10 +263,10 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * meanwhile. A pair not saved yet is read and matched again after a new crop.
  *
  * A box run's tiles and its drawer also carry each card's own price (NEO-481;
- * binders never do): prefilled with the run's Min price, else the common
+ * binders never do): prefilled with the Default Price for Run, else the common
  * price. Left as it started, or blank, it writes nothing, so the default never
  * freezes onto the copy; a different price goes on that card alone, never on
- * a common price. NEO-975: a card needs it (or the run's Min price) only when
+ * a common price. NEO-975: a card needs it (or the Default Price for Run) only when
  * its checklist has no common price. A save with neither is refused
  * (`COMMON_PRICE_NEEDED`): for the run's own set the keyboard goes to the note
  * already on screen, and a card matched outside it gets the same choices for its
@@ -435,7 +435,7 @@ function otherKindLine(held: HeldIntake, then: string): string {
   return `Your waiting ${what} for ${home}. Press New run to send ${them}, or remove ${them}, then ${then}.`;
 }
 
-/** A run into a binder takes no Min price: the field is a box's, and a box's leftover must not ride along (NEO-931). */
+/** A run into a binder takes no Default Price for Run: the field is a box's, and a box's leftover must not ride along (NEO-931). */
 function withoutMinPrice(defaults: RunDefaults): RunDefaults {
   const next = { ...defaults };
   delete next.minPriceCents;
@@ -526,7 +526,7 @@ function AddCardsScreen({
   const allHomes = anyHome ? everyHome() : homes;
   const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
   const setupHomeKind: HomeKind | undefined = setupHome && (setupHome.kind === "box" ? "box" : "binder");
-  // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
+  // Leaving a run (New run, Back) leaves its Default Price for Run behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
   // During render, so no commit ever pairs the bare URL with the old Min.
   // NEO-931: box photos that waited out a binder run keep it: it was typed for them.
@@ -754,7 +754,7 @@ function AddCardsScreen({
       return next;
     });
 
-  // What a new run is sent: no Min price unless it goes into a box.
+  // What a new run is sent: no Default Price for Run unless it goes into a box.
   const outgoing = kind === "box" ? defaults : withoutMinPrice(defaults);
   // The same for the run a send starts, which goes by the setup's home, not the screen's.
   const setupDefaults = (anyHome ? setupHomeKind : kind) === "box" ? defaults : withoutMinPrice(defaults);
@@ -892,7 +892,7 @@ function AddCardsScreen({
     // NEO-931: the picked home was deleted while the send was starting.
     if (anyHome && !setup.homeId) throw new Error(noHomeLine);
     // NEO-931: the pick can have moved while they went up. They are for where the run starts, so
-    // a send that fails from here keeps that pick and its Min price.
+    // a send that fails from here keeps that pick and its Default Price for Run.
     if (anyHome) {
       setHeldHomeKind(heldKey, setup.allHomes.find((h) => h.id === setup.homeId)?.kind === "box" ? "box" : "binder");
     }
@@ -1152,7 +1152,7 @@ function AddCardsScreen({
 
   /**
    * A pick or home change waiting on its answer. Consumed once, so closing the
-   * panel, clearing the Min price or an Undo never says it again. An effect, not
+   * panel, clearing the Default Price for Run or an Undo never says it again. An effect, not
    * a focus call in the pick: `onPick` runs before the Set panel's `close()`,
    * which would take focus back.
    */
@@ -1434,7 +1434,6 @@ function AddCardsScreen({
           <DefaultsFields
             value={shownDefaults}
             showPrice={homeKind === "box"}
-            noCommonPrice={lock.needsPrice}
             conditionRef={conditionRef}
             onChange={writeDefaults}
             onRefused={(e) => notify(writeErrorMessage(e))}
@@ -1688,7 +1687,7 @@ function AddCardsScreen({
 /* Setup pieces                                                        */
 /* ------------------------------------------------------------------ */
 
-/** Cents as the Min price field shows them ("1.50"); blank for none. */
+/** Cents as the Default Price for Run field shows them ("1.50"); blank for none. */
 function centsText(cents: number | undefined): string {
   return cents === undefined ? "" : (cents / 100).toFixed(2);
 }
@@ -1796,17 +1795,14 @@ function DefaultsFields({
   onChange,
   onRefused,
   showPrice,
-  noCommonPrice,
   conditionRef,
 }: {
   value: RunDefaults;
   /** Writes the whole defaults; rejects when the server refuses. */
   onChange: (next: RunDefaults) => Promise<void>;
   onRefused: (error: unknown) => void;
-  /** A box run: the cards can carry a Min price (NEO-378). */
+  /** A box run: the cards can carry a price of their own (NEO-378). */
   showPrice: boolean;
-  /** NEO-975: the set has no common price yet, so a blank Min price falls back to none. */
-  noCommonPrice: boolean;
   conditionRef?: Ref<HTMLSelectElement>;
 }) {
   const priceHelpId = useId();
@@ -1831,7 +1827,7 @@ function DefaultsFields({
   const cost = draft.costCents === undefined ? "" : (draft.costCents / 100).toFixed(2);
   const [priceText, setPriceText] = useState(() => centsText(value.minPriceCents));
   const [priceBad, setPriceBad] = useState(false);
-  /** Min price: blank clears it, a price sets it (shown back to the cent), anything else is refused in place. */
+  /** Default Price for Run: blank clears it, a price sets it (shown back to the cent), anything else is refused in place. */
   const commitPrice = () => {
     const cents = parseMinPrice(priceText);
     if (cents === "invalid") {
@@ -1895,15 +1891,14 @@ function DefaultsFields({
       </label>
       {showPrice && (
         <div className="flex flex-col gap-1 text-xs text-ink-3">
-          {/* The help sits outside the label, so the field's name is "Min price" alone. */}
+          {/* The help sits outside the label, so the field's name is "Default Price for Run" alone. */}
           <label className="flex flex-col gap-1">
-            Min price
+            Default Price for Run
             <Input
               bare
               className={FIELD}
               type="text"
               inputMode="decimal"
-              placeholder={noCommonPrice ? "Price each card" : "Common price"}
               value={priceText}
               aria-invalid={priceBad || undefined}
               aria-describedby={[priceBad ? priceErrorId : null, priceHelpId].filter(Boolean).join(" ")}
@@ -1922,9 +1917,7 @@ function DefaultsFields({
               Type a price like 1.50
             </span>
           )}
-          <span id={priceHelpId}>
-            {noCommonPrice ? "Leave it blank to price each card yourself." : "Leave it blank to sell at your common price."}
-          </span>
+          <span id={priceHelpId}>Leave it blank to use the common price.</span>
         </div>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">
@@ -2427,7 +2420,7 @@ function RunWorkspace({
           ? [run.variantId]
           : null,
   );
-  /** The run's price for a row: its Min price, else the checklist's common price. */
+  /** The run's price for a row: its Default Price for Run, else the checklist's common price. */
   const runPriceOf = (row: IntakeMatchRow) => {
     const checklist = checklistOf(row);
     return pricePrefill(run.defaults?.minPriceCents, checklist ? commonPrices?.[checklist] : undefined);
@@ -2557,7 +2550,7 @@ function RunWorkspace({
     const rest = numbered ? row.tile?.pairIds.find((id) => id !== row.pairId) : undefined;
     leftBehind.current = rest ? { from: row.pairId, pairId: rest } : null;
     // NEO-481: a price typed on the tile wins at the save (the server's own
-    // order: this, then the row's kept price, then the run's Min price). It is
+    // order: this, then the row's kept price, then the Default Price for Run). It is
     // the card's own price only, and enough to get it into a box (NEO-975).
     // NEO-1073: exactly the scans the tile shows. A numbered card is one of a
     // kind, so it goes alone and the rest stay in the lane.
@@ -3783,7 +3776,7 @@ function PhotoLine({ row }: { row: IntakeMatchRow }) {
 
 interface RowActions {
   /**
-   * It carries the card's own price (NEO-481), else the run's Min price applies.
+   * It carries the card's own price (NEO-481), else the Default Price for Run applies.
    * The caller moves on when true.
    */
   save: (row: IntakeMatchRow, total?: number) => boolean;
@@ -3938,7 +3931,7 @@ type CountedTile = HeldScans & { total?: number; apart?: boolean };
 
 /** NEO-481 — a box run's per-card price, handed to its tiles and drawer (absent for a binder). */
 interface TilePrice {
-  /** The run's Min price, else the row's checklist's common price: what the quick prices go by. */
+  /** The Default Price for Run, else the row's checklist's common price: what the quick prices go by. */
   run: (row: IntakeMatchRow) => number | null;
   /** What the field shows: the tile's own price, else the line it would raise, else the run's. */
   shown: (row: IntakeMatchRow) => number | null;

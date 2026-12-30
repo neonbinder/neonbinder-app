@@ -21,7 +21,7 @@ import { classifyIntake } from "@/lib/placeholders/intake-kind";
  * because it has to hold while the tab is unmounted too.
  *
  * Keyed by signed-in user and side. The setup (home, set, defaults) is kept only
- * while files are held, so an old Min price can't leak into a later run. A sign-out
+ * while files are held, so an old Default Price for Run can't leak into a later run. A sign-out
  * or a change of user drops everything held for anyone else (`keepHeldFor`).
  */
 

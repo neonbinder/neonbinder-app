@@ -376,7 +376,7 @@ export default function AddCardsTab() {
 
   /** Enter in a price: that price kept, the card saved, on to the next. */
   const savePriced = (id: string, priceCents: number | null) => {
-    // NEO-975: a blank falls back to the Min price in Defaults.
+    // NEO-975: a blank falls back to the Default Price for Run in Defaults.
     if (heldVariant && (priceCents ?? setup.defaults.priceCents) === null) return holdPress();
     const item = find(id);
     sim.actions.setDetails(id, { priceCents });
@@ -583,6 +583,7 @@ export default function AddCardsTab() {
           <div id="intake-defaults-panel" className="w-full space-y-3 border-t border-rule pt-3">
             {kind === "box" && <CommonPrice setup={setup} onChange={setSetup} />}
             <DetailsFields
+              runDefaults
               kind={kind}
               value={setup.defaults}
               onChange={(patch) => setSetup({ ...setup, defaults: { ...setup.defaults, ...patch } })}
