@@ -239,10 +239,10 @@ describe("Profile → Credentials → eBay, connection", () => {
   });
 });
 
-describe("Profile → Credentials → eBay, one more OK for shipped orders (NEO-1124)", () => {
+describe("Profile → Credentials → eBay, reconnect for shipped orders (NEO-1124)", () => {
   const connected = (over: Partial<EbayConnection> = {}) =>
     state({ status: "connected", ebayUsername: "cardshark88", since: Date.UTC(2026, 10, 2, 12), ...over });
-  const NOTICE = "eBay needs one more OK.";
+  const NOTICE = "Get shipped orders off your Pick List faster.";
   const reconnect = () => screen.queryByRole("button", { name: "Reconnect eBay" });
 
   it.each([false, undefined])("no notice and no Reconnect when the flag is %s", (needsShippedReconnect) => {
@@ -260,7 +260,7 @@ describe("Profile → Credentials → eBay, one more OK for shipped orders (NEO-
     connection = connected({ needsShippedReconnect: true });
     renderAt();
     expect(screen.getByText(NOTICE).parentElement!.textContent).toBe(
-      "eBay needs one more OK.Reconnect and shipped orders drop off your Pick List right away. Sales and listings keep working in the meantime.",
+      "Get shipped orders off your Pick List faster.Nothing's broken. Reconnect eBay once and fully shipped eBay orders usually drop off within a minute, not up to 15. Sales and listings keep working either way.",
     );
     expect(screen.getByText("cardshark88")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Disconnect eBay" })).toBeTruthy();
@@ -294,6 +294,34 @@ describe("Profile → Credentials → eBay, one more OK for shipped orders (NEO-
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "eBay" })));
   });
 
+  it.each(["paused", "needsReauth", "sellerConflict", "notConnected"] as const)(
+    "a no that lands on a %s panel doesn't claim eBay is still connected",
+    async (status) => {
+      connection = state({ status });
+      renderAt("/profile/ebay?error=access_denied&state=n5");
+      expect(await screen.findByText("No worries, eBay isn't connected. Connect whenever you're ready.")).toBeTruthy();
+      expect(screen.queryByText(/still connected/)).toBeNull();
+    },
+  );
+
+  it("Disconnect keeps its place and focus when the offer goes, and when it comes", () => {
+    connection = connected({ needsShippedReconnect: true });
+    const view = renderAt();
+    const disconnect = screen.getByRole("button", { name: "Disconnect eBay" });
+    act(() => disconnect.focus());
+    connection = connected({ needsShippedReconnect: false });
+    view.rerenderFresh();
+    expect(reconnect()).toBeNull();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.getByRole("button", { name: "Disconnect eBay" })).toBe(disconnect);
+    expect(document.activeElement).toBe(disconnect);
+    connection = connected({ needsShippedReconnect: true });
+    view.rerenderFresh();
+    expect(reconnect()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect eBay" })).toBe(disconnect);
+    expect(document.activeElement).toBe(disconnect);
+  });
+
   it("a refused reconnect says why, keeps the connection and lands on Reconnect", async () => {
     connection = connected({ needsShippedReconnect: true });
     fn("ebayConnect:completeConnect").mockResolvedValue({ ok: false, error: "eBay's not answering right now. Try again in a bit." });
@@ -319,9 +347,18 @@ describe("Profile → Credentials → eBay, one more OK for shipped orders (NEO-
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "eBay" })));
   });
 
+  it("a reconnect with setup partly done says finish it, not where to start", async () => {
+    fn("ebayConnect:completeConnect").mockResolvedValue({ ok: true, ebayUsername: "cardshark88" });
+    connection = connected({ missing: ["payment", "returns"] });
+    renderAt("/profile/ebay?code=shipped-partly&state=n6");
+    const line = await screen.findByText("Connected to eBay as cardshark88. Finish your setup below.");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(screen.queryByText(/Start with where you ship from/)).toBeNull();
+  });
+
   it("a first connect keeps its line when setup is finished afterwards", async () => {
     fn("ebayConnect:completeConnect").mockResolvedValue({ ok: true, ebayUsername: "cardshark88" });
-    connection = connected({ missing: ["location"] });
+    connection = connected();
     const view = renderAt("/profile/ebay?code=shipped-first&state=n4");
     const line = "Connected to eBay as cardshark88. Start with where you ship from, below.";
     expect(await screen.findByText(line)).toBeTruthy();

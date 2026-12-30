@@ -108,17 +108,18 @@ import { encodeEbayReturnState, isAllowedEbayReturnOrigin } from "../lib/marketp
 const NOT_CONFIGURED = "eBay isn't hooked up on this NeonBinder yet.";
 const PAUSED = "eBay is on pause for now. Check back soon.";
 const NOT_CONNECTED = "Connect your eBay seller account first.";
-const NONCE_STALE = "That eBay hookup timed out. Press Connect again.";
+const NONCE_STALE = "That eBay hookup timed out. Give it another go.";
 const ACCOUNT_SWITCH = "Disconnect eBay first, then connect the other account.";
 const CONNECT_ERRORS: Record<EbayConnectError, string> = {
   busy: "NeonBinder is already working on your eBay hookup. Give it a sec and try again.",
   notConfigured: NOT_CONFIGURED,
-  consentRefused: "eBay didn't let that one through. Press Connect and say yes on eBay's page.",
+  consentRefused: "eBay didn't let that one through. Try again and say yes on eBay's page.",
   unavailable: "eBay's not answering right now. Try again in a bit.",
   serviceNotReady: "NeonBinder's eBay hookup is still warming up. Try again in a few minutes.",
-  badRequest: "That eBay answer didn't look right. Press Connect again.",
+  badRequest: "That eBay answer didn't look right. Give it another go.",
   internal: "Something hiccuped on our side. Try again in a bit.",
-  accountSwitch: ACCOUNT_SWITCH,
+  accountSwitch:
+    "That's a different eBay account, so nothing changed. Sign in to eBay with the account you connected here, then try again.",
   environmentMismatch: "NeonBinder's eBay hookup is crossed up on our side. We're on it; try again later.",
 };
 const ESE_FOR_20_PLUS =
@@ -524,7 +525,8 @@ export const connectGuard = internalQuery({
  * first). Otherwise the seller's immutable eBay user id goes on the profile
  * (`marketplaceAccountIds.ebayUserId`, the one-owner-per-account key the
  * listing setup checks next), with the display username and when the
- * connection started. `staleLinks`: the profile named no account (a
+ * connection started (a reconnect of the same seller over a working sign-in
+ * keeps the earlier start). `staleLinks`: the profile named no account (a
  * Disconnect cleared it) but link rows are left from a different account the
  * listing state last bound (listings eBay would not end at Disconnect); the
  * caller clears them, since their offer ids mean nothing on this account.
@@ -550,7 +552,8 @@ export const recordEbayConnection = internalMutation({
       .first();
     const known = profile?.marketplaceAccountIds?.ebayUserId;
     const linked = await hasEbayLinks(ctx, args.ownerId);
-    const held = linked || (await hasWorkingEbaySignIn(ctx, args.ownerId));
+    const working = await hasWorkingEbaySignIn(ctx, args.ownerId);
+    const held = linked || working;
     if (known !== undefined && known !== args.ebayUserId && held) return { kind: "accountSwitch" as const };
     const state = await listingStateOf(ctx, args.ownerId, "ebay");
     const staleLinks =
@@ -561,9 +564,11 @@ export const recordEbayConnection = internalMutation({
     const accounts = { ...(profile?.marketplaceAccountIds ?? {}), ebayUserId: args.ebayUserId };
     if (profile) await ctx.db.patch(profile._id, { marketplaceAccountIds: accounts });
     else await ctx.db.insert("userProfiles", { userId: args.ownerId, marketplaceAccountIds: accounts });
+    // A working connection renewed by its own seller did not start today.
+    const startedAt = working && known === args.ebayUserId ? (await settingsOf(ctx, args.ownerId))?.connectedAt : undefined;
     await patchSettings(ctx, args.ownerId, {
       ebayUsername: args.ebayUsername.slice(0, 64),
-      connectedAt: Date.now(),
+      connectedAt: startedAt ?? Date.now(),
       connectNonce: undefined,
       connectNonceAt: undefined,
       connectAsksShipped: undefined,

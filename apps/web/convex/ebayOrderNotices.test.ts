@@ -1256,6 +1256,51 @@ describe("the reconnect that grants shipped notices", () => {
     expect(await scheduled(t, "ensureOrderNotices")).toHaveLength(1);
   });
 
+  const connectedAt = async (t: T, at: number) =>
+    t.run(async (ctx) => {
+      const row = await ctx.db.query("ebaySellerSettings").first();
+      if (row) await ctx.db.patch(row._id, { connectedAt: at });
+      else await ctx.db.insert("ebaySellerSettings", { ownerId: OWNER, connectedAt: at, lastUpdated: at });
+    });
+  const EARLIER = NOW - 30 * 24 * 60 * 60 * 1000;
+
+  test("over a working sign-in keeps when the connection started", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await connectedAt(t, EARLIER);
+    const attempt = await begin(t);
+    expect((await complete(t, attempt.state)).ok).toBe(true);
+    expect((await settingsRow(t))?.connectedAt).toBe(EARLIER);
+    expect((await status(t)).since).toBe(EARLIER);
+  });
+
+  test.each([
+    ["a sign-in that had run out", { credential: { needsReauth: true } }],
+    ["no saved sign-in", { credential: null }],
+    ["another account than the last one", { credential: null, ebayUserId: "someoneElse1" }],
+  ])("a connect over %s starts the connection now", async (_label, seller) => {
+    const t = newTest();
+    await seedSeller(t, { ...seller, listing: false });
+    await connectedAt(t, EARLIER);
+    const attempt = await begin(t);
+    expect((await complete(t, attempt.state)).ok).toBe(true);
+    expect((await settingsRow(t))?.connectedAt).toBe(NOW);
+  });
+
+  test("another account is told it is a different one, and nothing changed", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    connectAnswer = () => json({ error_class: "account_mismatch" }, 409);
+    const attempt = await begin(t);
+    expect(await complete(t, attempt.state)).toEqual({
+      ok: false,
+      error:
+        "That's a different eBay account, so nothing changed. Sign in to eBay with the account you connected here, then try again.",
+    });
+  });
+
   test.each([
     ["another account", () => json({ error_class: "account_mismatch" }, 409)],
     ["eBay refusing the consent", () => json({ error_class: "consent_refused" }, 401)],

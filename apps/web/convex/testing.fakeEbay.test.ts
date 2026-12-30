@@ -718,17 +718,9 @@ describe("seedMyTestCredentials for ebay on the fake", () => {
     expect(settings[0].shippedConsent).toBeUndefined();
   });
 
-  test("the old consent is refused where the other testing controls are (NEO-1124)", async () => {
-    useFakeEnv();
-    await expect(convexTest(schema, modules).action(api.testing.putMyEbayOnOldConsent, {})).rejects.toThrow(
-      /Not authenticated/,
-    );
-    vi.stubEnv("TESTING_RESET_SECRET", "");
-    await expect(as(convexTest(schema, modules)).action(api.testing.putMyEbayOnOldConsent, {})).rejects.toThrow(
-      /not enabled/,
-    );
-    expect(calls).toEqual([]);
-  });
+  lockedLikeTheOtherTestingControls("putMyEbayOnOldConsent", (t, user) =>
+    callAs(t, user).action(api.testing.putMyEbayOnOldConsent, {}),
+  );
 
   test("a fake that mints no code reports why and connects nothing", async () => {
     useFakeEnv();
