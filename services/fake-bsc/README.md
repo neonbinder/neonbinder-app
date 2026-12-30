@@ -29,7 +29,7 @@ recorder (a person)      ──► <FAKE>/__fake/recordings     sanitised catalo
 | `src/synth/`, `src/state.ts` | Per-namespace state and the synthesised seller and order endpoints. |
 | `src/faults.ts` | Fault rules (429, 503, delay, hang, reset; eBay and MySlabs kinds, among them `myslabsLostCreate`). |
 | `src/captures.ts`, `src/shape.ts`, `src/drift.ts` | Write captures, shape signatures and the drift check. |
-| `src/ebay/` | The fake eBay: routes, sealed OAuth tokens, per-seller state and synthesis, error ids, notification key, eBay drift and capture names. |
+| `src/ebay/` | The fake eBay: routes, sealed OAuth tokens and their scopes, per-seller state and synthesis, error ids, notification key, order and shipped notices, eBay drift and capture names. |
 | `src/myslabs/` | The fake MySlabs (NEO-749): token, slabs, lists, sales controls, faults, capture names. Inert until Convex is wired to it. |
 | `src/identity/` | The B2C identity endpoints (separate owner; see CONTRACT.md "Identity"). |
 | `recorder/` | The local recorder: fills the catalogue from real BSC, and captures write shapes. `ebay-*.ts` are its eBay commands (below). |

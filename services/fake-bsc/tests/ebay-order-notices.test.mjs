@@ -290,3 +290,232 @@ describe("fake eBay: order notice shapes and captures", () => {
     }
   });
 });
+
+// ── NEO-1124: consented scopes and the ITEM_MARKED_SHIPPED topic ───────────
+
+const SCOPE = "https://api.ebay.com/oauth/api_scope";
+const FIVE = [SCOPE, `${SCOPE}/sell.inventory`, `${SCOPE}/sell.account`, `${SCOPE}/sell.fulfillment`, `${SCOPE}/commerce.identity.readonly`];
+const SHIPPING = `${SCOPE}/commerce.shipping`;
+const WITH_SHIPPING = [...FIVE, SHIPPING].join(" ");
+const shippedSub = (over = {}) => subscription({ topicId: "ITEM_MARKED_SHIPPED", ...over });
+
+/** Consent (with `scope` when given) and the code grant: the whole session. */
+async function session(fake, ns, scope, seller) {
+  const c = await fake.call("POST", "/__fake/ebay/consent", { body: { ns, ...(seller ? { seller } : {}), ...(scope === undefined ? {} : { scope }) } });
+  assert.equal(c.status, 200);
+  const t = await tokenCall(fake, { grant_type: "authorization_code", code: c.body.code, redirect_uri: "nb-ru" });
+  assert.equal(t.status, 200);
+  return { token: t.body.access_token, refresh: t.body.refresh_token };
+}
+
+const refreshCall = (fake, refresh, scope) => tokenCall(fake, { grant_type: "refresh_token", refresh_token: refresh, ...(scope === undefined ? {} : { scope }) });
+
+/** The status of creating the shipped subscription with `token`; a 201 is deleted again. */
+async function canSubscribeShipped(fake, token) {
+  const r = await ebay(fake, "POST", SUBS, { token, body: shippedSub() });
+  if (r.status === 201) assert.equal((await ebay(fake, "DELETE", `${SUBS}/${idFrom(r)}`, { token })).status, 204);
+  else assert.equal(errorId(r), 195011);
+  return r.status;
+}
+
+describe("fake eBay: consented scopes", () => {
+  let fake;
+  before(async () => (fake = await startFake({ configOver: { FAKE_BSC_ADMIN_KEY: ADMIN_KEY } })));
+  after(() => fake.close());
+
+  it("a refresh with no scope keeps the consent", async () => {
+    const s = await session(fake, "scope-ns-1", WITH_SHIPPING);
+    assert.equal(await canSubscribeShipped(fake, s.token), 201);
+    const r = await refreshCall(fake, s.refresh);
+    assert.equal(r.status, 200);
+    assert.equal(await canSubscribeShipped(fake, r.body.access_token), 201);
+  });
+
+  it("a consented subset refreshes, and the access token holds only that", async () => {
+    const s = await session(fake, "scope-ns-2", WITH_SHIPPING);
+    for (const [scope, status] of [[FIVE.join(" "), 403], [SHIPPING, 201], [`${SCOPE}/sell.inventory.readonly ${SCOPE}/commerce.identity.readonly`, 403], [WITH_SHIPPING, 201]]) {
+      const r = await refreshCall(fake, s.refresh, scope);
+      assert.equal(r.status, 200, scope);
+      assert.equal(await canSubscribeShipped(fake, r.body.access_token), status, scope);
+    }
+  });
+
+  it("a scope that was not consented is invalid_scope: today's five when none were recorded", async () => {
+    const s = await session(fake, "scope-ns-3");
+    for (const scope of [WITH_SHIPPING, SHIPPING, `${SCOPE}/sell.marketing`, ""]) {
+      const r = await refreshCall(fake, s.refresh, scope);
+      assert.equal(r.status, 400, scope);
+      assert.equal(r.body.error, "invalid_scope", scope);
+    }
+    for (const scope of [undefined, FIVE.join(" "), `${SCOPE}/sell.account.readonly ${SCOPE}`]) {
+      assert.equal((await refreshCall(fake, s.refresh, scope)).status, 200, String(scope));
+    }
+    const narrow = await session(fake, "scope-ns-3b", SCOPE);
+    assert.equal((await refreshCall(fake, narrow.refresh, `${SCOPE}/sell.inventory`)).body.error, "invalid_scope");
+    assert.equal(await canSubscribeShipped(fake, s.token), 403);
+  });
+
+  it("the consent control refuses a scope it does not know", async () => {
+    for (const scope of ["", `${SCOPE}/sell.marketing`, `${SHIPPING}.readonly`, 5, [SHIPPING], null]) {
+      const r = await fake.call("POST", "/__fake/ebay/consent", { body: { ns: "scope-ns-4", scope } });
+      assert.equal(r.status, 400, JSON.stringify(scope));
+      assert.deepEqual(r.body, { error: "scope" });
+    }
+  });
+
+  it("an app token cannot be asked for a seller scope", async () => {
+    const r = await tokenCall(fake, { grant_type: "client_credentials", scope: `${SCOPE}/sell.inventory` });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, "invalid_scope");
+  });
+});
+
+describe("fake eBay: ITEM_MARKED_SHIPPED", () => {
+  let fake;
+  before(async () => (fake = await startFake({ configOver: { FAKE_BSC_ADMIN_KEY: ADMIN_KEY } })));
+  after(() => fake.close());
+
+  const notice = (body) => fake.call("POST", "/__fake/ebay/order-notice", { body });
+  const addOrder = async (ns, order = {}) => {
+    const r = await fake.call("POST", "/__fake/ebay/orders", { body: { ns, order: { lines: [{ sku: "NB2-a-NM", quantity: 2 }, { title: "Vorkle", quantity: 1 }], ...order } } });
+    assert.equal(r.status, 200);
+    return r.body;
+  };
+  const ship = async (ns, orderId, trackingNumber, shippedDateMs) => {
+    const r = await fake.call("POST", "/__fake/ebay/fulfillments", { body: { ns, orderId, trackingNumber, carrierCode: "USPS", shippedDateMs } });
+    assert.equal(r.status, 200);
+  };
+  const verified = async (r) => {
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(Object.keys(r.body).sort(), ["body", "signature"]);
+    const header = JSON.parse(Buffer.from(r.body.signature, "base64").toString("utf8"));
+    const key = await ebay(fake, "GET", `${BASE}/public_key/${header.kid}`, { token: await appToken(fake) });
+    assert.equal(createVerify("sha1").update(r.body.body).verify(key.body.key, header.signature, "base64"), true);
+    return JSON.parse(r.body.body);
+  };
+
+  it("answers the topic to an app token", async () => {
+    const t = await ebay(fake, "GET", `${BASE}/topic/ITEM_MARKED_SHIPPED`, { token: await appToken(fake) });
+    assert.equal(t.status, 200);
+    assert.equal(t.body.topicId, "ITEM_MARKED_SHIPPED");
+    assert.equal(t.body.scope, "USER");
+    assert.equal(t.body.supportedPayloads[0].schemaVersion, "1.0");
+  });
+
+  it("is 403 195011 without the shipping scope and creates nothing; the order topic is unaffected", async () => {
+    const { token } = await session(fake, "ship-ns-1");
+    const r = await ebay(fake, "POST", SUBS, { token, body: shippedSub() });
+    assert.equal(r.status, 403);
+    assert.equal(errorId(r), 195011);
+    assert.equal((await list(fake, token)).total, 0);
+    assert.equal((await ebay(fake, "POST", SUBS, { token, body: subscription() })).status, 201);
+  });
+
+  it("is one per topic per seller beside the order one: list, enable, delete, 195012", async () => {
+    const { token } = await session(fake, "ship-ns-2", WITH_SHIPPING);
+    assert.equal((await ebay(fake, "POST", SUBS, { token, body: subscription() })).status, 201);
+    const made = await ebay(fake, "POST", SUBS, { token, body: shippedSub({ status: "DISABLED" }) });
+    assert.equal(made.status, 201);
+    const again = await ebay(fake, "POST", SUBS, { token, body: shippedSub() });
+    assert.equal(again.status, 409);
+    assert.equal(errorId(again), 195012);
+    const listed = await list(fake, token);
+    assert.deepEqual(listed.subscriptions.map((s) => [s.topicId, s.status]), [["ORDER_CONFIRMATION", "ENABLED"], ["ITEM_MARKED_SHIPPED", "DISABLED"]]);
+    assert.equal((await ebay(fake, "POST", `${SUBS}/${idFrom(made)}/enable`, { token })).status, 204);
+    assert.equal((await list(fake, token)).subscriptions[1].status, "ENABLED");
+    assert.equal((await ebay(fake, "DELETE", `${SUBS}/${idFrom(made)}`, { token })).status, 204);
+    assert.deepEqual((await list(fake, token)).subscriptions.map((s) => s.topicId), ["ORDER_CONFIRMATION"]);
+  });
+
+  it("needs an ENABLED shipped subscription and a FULFILLED order, then signs the notice", async () => {
+    const ns = "ship-ns-3";
+    const { token } = await session(fake, ns, WITH_SHIPPING);
+    const added = await addOrder(ns);
+    const orderId = added.orderIds[0];
+    const shipped = () => notice({ ns, orderId, topic: "ITEM_MARKED_SHIPPED" });
+    await ebay(fake, "POST", SUBS, { token, body: subscription() });
+    assert.equal((await shipped()).status, 409, "the order topic's subscription is not enough");
+    const made = await ebay(fake, "POST", SUBS, { token, body: shippedSub({ status: "DISABLED" }) });
+    assert.equal((await shipped()).status, 409, "disabled");
+    await ebay(fake, "POST", `${SUBS}/${idFrom(made)}/enable`, { token });
+
+    const early = await shipped();
+    assert.equal(early.status, 409);
+    assert.deepEqual(early.body, { error: "the order is not FULFILLED" });
+
+    const at = Date.parse("2026-03-02T10:00:00.000Z");
+    await ship(ns, orderId, "9400FAKE1", at - 1000);
+    await ship(ns, orderId, "9400FAKE2", at);
+    const n = await verified(await shipped());
+    const order = await verified(await notice({ ns, orderId }));
+    const [line] = order.notification.data.order.orderLineItems;
+    assert.deepEqual(n.metadata, { topic: "ITEM_MARKED_SHIPPED", schemaVersion: "1.0", deprecated: false });
+    assert.deepEqual(Object.keys(n.notification), ["notificationId", "eventDate", "publishDate", "publishAttemptCount", "data"]);
+    assert.match(n.notification.notificationId, /^[0-9a-f-]{36}$/);
+    assert.equal(n.notification.eventDate, "2026-03-02T10:00:00.000Z");
+    assert.ok(!Number.isNaN(Date.parse(n.notification.publishDate)));
+    assert.equal(n.notification.publishAttemptCount, 1);
+    assert.deepEqual(n.notification.data, {
+      publicUserId: order.notification.data.user.userId,
+      username: order.notification.data.user.username,
+      orderId,
+      lineItemId: line.orderLineItemId,
+      itemId: line.listingId,
+      transactionId: line.orderLineItemId,
+      trackingNumber: "9400FAKE2",
+      carrier: "USPS",
+      shippedDate: "2026-03-02T10:00:00.000Z",
+    });
+    assert.equal((await notice({ ns, orderId: "00-00000-00000", topic: "ITEM_MARKED_SHIPPED" })).status, 404);
+  });
+
+  it("an order injected as FULFILLED has empty tracking and carrier, and shipped when it was last modified", async () => {
+    const ns = "ship-ns-4";
+    const { token } = await session(fake, ns, WITH_SHIPPING);
+    await ebay(fake, "POST", SUBS, { token, body: shippedSub() });
+    const orderId = (await addOrder(ns, { fulfillmentStatus: "FULFILLED" })).orderIds[0];
+    const addedBy = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { data, eventDate } = (await verified(await notice({ ns, orderId, topic: "ITEM_MARKED_SHIPPED" }))).notification;
+    assert.equal(data.trackingNumber, "");
+    assert.equal(data.carrier, "");
+    // Adding the order was its last change; the notice goes out later.
+    assert.ok(Date.parse(data.shippedDate) <= addedBy, "not the time of the notice");
+    assert.equal(eventDate, data.shippedDate);
+  });
+
+  it("the default notice is the order notice, byte for byte as before; another topic is 400", async () => {
+    const ns = "ship-ns-5";
+    const { token } = await session(fake, ns);
+    await ebay(fake, "POST", SUBS, { token, body: subscription() });
+    const creationDateMs = Date.parse("2026-03-01T09:00:00.000Z");
+    const added = await addOrder(ns, { orderId: "11-22222-33333", creationDateMs });
+    const orderId = added.orderIds[0];
+    const me = (await ebay(fake, "GET", "/ebay/apiz/commerce/identity/v1/user/", { token })).body;
+    for (const topic of [undefined, "ORDER_CONFIRMATION"]) {
+      const r = await notice({ ns, orderId, ...(topic ? { topic } : {}) });
+      const n = await verified(r);
+      const lineIds = n.notification.data.order.orderLineItems.map((l) => l.orderLineItemId);
+      const expected = JSON.stringify({
+        metadata: { topic: "ORDER_CONFIRMATION", schemaVersion: "1.0", deprecated: false },
+        notification: {
+          notificationId: n.notification.notificationId,
+          eventDate: "2026-03-01T09:00:00.000Z",
+          publishDate: n.notification.publishDate,
+          publishAttemptCount: 1,
+          data: {
+            user: { userId: me.userId, username: me.username },
+            order: {
+              orderId,
+              orderLineItems: added.orders[0].lines.map((l, i) => ({ orderLineItemId: lineIds[i], listingId: l.listingId, quantity: l.quantity })),
+            },
+          },
+        },
+      });
+      assert.equal(r.body.body, expected);
+    }
+    for (const topic of ["MARKETPLACE_ACCOUNT_DELETION", "", null, 1]) {
+      assert.equal((await notice({ ns, orderId, topic })).status, 400, JSON.stringify(topic));
+    }
+  });
+});
