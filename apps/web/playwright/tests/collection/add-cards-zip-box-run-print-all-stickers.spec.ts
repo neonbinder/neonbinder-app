@@ -49,11 +49,11 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { columnHeading, drillToCustom, selectOrCreate, setBuilderReady } from "../../support/set-builder";
 
 /**
- * The signed-off ceiling of add-cards-zip-over-50mp-photos-process (GUIDE hard rule 3):
- * 45 s, Jason, 2026-11-06, for the SAME wait on the SAME zip: from the upload to the pair
- * in "Needs you, 1" (extract, two 50 MP reads, pairing and matching). Measured there:
- * 29.6 s on a cold instance, 7.3 s and 6.8 s warm. It is void if a cold start is measured
- * over 45 s, and never a licence for any other wait in this spec.
+ * Signed-off ceiling (GUIDE hard rule 3): 45 s, Jason, 2026-12-29, NEO-1106. It covers ONLY
+ * the wait from the upload to the pair in "Needs you, 1" (extract, two 50 MP reads, pairing
+ * and matching), as in add-cards-zip-over-50mp-photos-process, on the same zip. Measured
+ * there: 29.6 s on a cold instance. Measured here, warm: 8.0 s desktop, 7.8 s mobile. It is
+ * void if a cold start is measured over 45 s, and never a licence for any other wait here.
  */
 const COLD_READ = 45_000;
 
