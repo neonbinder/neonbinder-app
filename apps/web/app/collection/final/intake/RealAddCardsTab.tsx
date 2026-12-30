@@ -4769,7 +4769,8 @@ function ReviewTile({
       />
       {/* A box run's own price, under the Fits row: the binder's copy takes no price; copies left for the box do (NEO-974). */}
       {price && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        // A block, not a flex row: the price line needs the tile's whole width to keep its buttons beside the box.
+        <div className="mt-2">
           <PriceInput
             owner={row.pairId}
             cardLabel={label}

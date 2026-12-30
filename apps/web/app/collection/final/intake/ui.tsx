@@ -612,14 +612,14 @@ export function PriceInput({
         {(quick.length > 0 || hasSeen) && (
           // The quick prices pack from the left, one even gap apart, and may wrap
           // among themselves. NEO-1098: seen prices arrive late, so beside $
-          // buttons the width is held for them (19rem, else the whole row),
+          // buttons the width is held for them (17rem, else the whole row),
           // whatever is in it: the $ buttons never move when they land. With no
           // $ buttons (the demo; a run price of $10 or more) there is nothing to
           // hold still, and the content sizes it.
           <div
             className={
               quick.length > 0
-                ? "flex max-w-96 flex-[1_1_min(19rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
+                ? "flex max-w-96 flex-[1_1_min(17rem,100%)] flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
                 : "flex max-w-96 flex-auto flex-wrap items-start justify-start gap-x-1.5 gap-y-1"
             }
           >
