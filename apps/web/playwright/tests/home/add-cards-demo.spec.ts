@@ -3,15 +3,13 @@
 // Convex, R7 read-only); saved cards go into the demo store. `?speed=6` runs
 // the pile six times faster so no wait leaves the 7 s budget. NEO-1073: the
 // one card the pile scans twice is one tile, its count raised for each scan.
-// NEO-1098: a waiting tile shows the prices seen for its card, which fill in
-// nothing, and links to its eBay sold listings (the link is read, never followed).
+// NEO-1098: a waiting card links to its eBay sold listings (the link is read,
+// never followed). In a box run its last sold and lowest listed prices are
+// buttons that fill its price and save nothing; a binder run shows neither.
 import type { Locator } from "@playwright/test";
 import { collectorCascade, nameOf } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
-import { NOT_EVERY_MARKETPLACE } from "../../support/price-guide";
-
-/** NEO-1098: what every raw demo card's recent sales say, on its waiting tile. */
-const DEMO_PRICES_SEEN = "Last sold we've seen $0.46 · Lowest listed we've seen $0.25";
+import { SEEN_PRICE_BUTTON, seenPriceButton, visibleCaveat } from "../../support/price-guide";
 
 /** Wider than tall: the tile's front box after an odd number of quarter turns (the demo draws the edit as its preview). */
 async function landscape(box: Locator): Promise<boolean> {
@@ -41,12 +39,12 @@ test(
     await expect(pairing).toBeVisible();
     await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
-    // --- NEO-1098: the prices seen for the first card, to read; a binder card has no price to fill ---
+    // --- NEO-1098: a binder card has no price to fill, so no prices seen; it still links to eBay's sold listings ---
     const firstTile = review.getByRole("listitem").first();
     await expect(firstTile.getByText("#1 Ohtani", { exact: true })).toBeVisible();
-    await expect(firstTile.getByText(DEMO_PRICES_SEEN, { exact: true })).toBeVisible();
-    await expect(firstTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
     await expect(firstTile.getByRole("textbox", { name: /price/i })).toHaveCount(0);
+    await expect(review.getByRole("button", { name: SEEN_PRICE_BUTTON })).toHaveCount(0);
+    await expect(visibleCaveat(page)).toHaveCount(0);
     const sold = firstTile.getByRole("link", { name: "eBay sold listings for #1 Ohtani, opens in a new tab", exact: true });
     await expect(sold).toHaveText("eBay sold");
     await expect(sold).toHaveAttribute(
@@ -315,10 +313,27 @@ test(
     await expect(card.getByRole("textbox", { name: /^(Qty|Had \d+ →)$/ })).toBeFocused();
     await page.keyboard.press("p");
     await expect(price).toBeFocused();
-    // The prices seen for the card fill in nothing: an emptied price stays empty beside them (NEO-1098).
+    // NEO-1098: the prices seen for the card fill nothing until one is pressed: an emptied price stays
+    // empty beside them. A press puts that amount in, selected, and saves nothing.
     await page.keyboard.press("Backspace");
-    await expect(card.getByText(DEMO_PRICES_SEEN, { exact: true })).toBeVisible();
     await expect(price).toHaveValue("");
+    const cardName = (await nameOf(price)).replace(/^Price, /, "");
+    await seenPriceButton(card, "last sold", "0.46", cardName).click();
+    await expect(price).toHaveValue("0.46");
+    await expect(price).toBeFocused();
+    await seenPriceButton(card, "lowest listed", "0.25", cardName).click();
+    await expect(price).toHaveValue("0.25");
+    await expect(price).toBeFocused();
+    await expect(price).toHaveAccessibleDescription("Enter keeps the price, saves and moves to the next card.");
+    await expect(saved).toHaveAccessibleName("Saved, 0");
+    // Said once for all of them, in the lane.
+    await expect(visibleCaveat(page)).toHaveCount(1);
+    await expect(visibleCaveat(review)).toHaveCount(1);
+    await expect(visibleCaveat(card)).toHaveCount(0);
+    await expectAccessible(page, { label: "Add cards, inventory, a seen price in the field" });
+    // Typing replaces what a press put in: it was selected.
+    await seenPriceButton(card, "last sold", "0.46", cardName).click();
+    await expect(price).toHaveValue("0.46");
     await page.keyboard.type("2.50");
     await expect(price).toHaveValue("2.50");
     await page.keyboard.press("y");

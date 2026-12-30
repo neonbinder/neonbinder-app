@@ -9,9 +9,10 @@
 //      and the suggestion back.
 //   2. With 99¢ set, Change offers the same suggestion. One press sets $0.35; Undo puts 99¢
 //      back.
-//   3. A card's drawer, opened from the same list, shows what was seen for that card by the
-//      Price of the copy being added ("Last sold we've seen $0.46 · Lowest listed we've seen
-//      $0.25"), and Back closes it.
+//   3. A card's drawer, opened from the same list, has a button for each price seen for that
+//      card by the Price of the copy being added: "$0.46" (last sold) and "$0.25" (lowest
+//      listed). A press fills the Price and adds nothing, and Back closes the drawer.
+// "Doesn't cover every marketplace." is read once wherever either shows, and nowhere else.
 // A suggestion of 18¢, 25¢ or 99¢ (the line only, no second button) and one under ten cards
 // (nothing) are unit-tested (CommonPrice.test.tsx, convex/lib/priceGuide.test.ts). The tile
 // and "Prices needed" are add-cards-run-shows-the-prices-seen's.
@@ -35,6 +36,7 @@ import {
   deleteBoxNamed,
   drillToCollectorBase,
   inventoryTabs,
+  nameOf,
   openBoxSettings,
   pickIntakeSet,
   putOtherBoxesInPerson,
@@ -43,11 +45,12 @@ import {
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
-  NOT_EVERY_MARKETPLACE,
   SUGGESTION_CARDS,
   connectPriceSeller,
   disconnectPriceSeller,
   pricesSuggesting35,
+  seenPriceButton,
+  visibleCaveat,
 } from "../../support/price-guide";
 import { startScannerRun } from "../../support/scanner-run";
 
@@ -128,6 +131,8 @@ test(
       // It stands apart from the three quick prices.
       await expect(quick.getByRole("button")).toHaveCount(3);
       await expect(quick.getByRole("button", { name: /^Use / })).toHaveCount(0);
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(checklist)).toHaveCount(1);
       await expectAccessible(page, { within: checklist, label: "Inventory checklist, a suggested common price" });
 
       priced = true;
@@ -138,6 +143,7 @@ test(
       // It is the price now, so it is no longer suggested.
       await expect(use).toHaveCount(0);
       await expect(suggestion).toHaveCount(0);
+      await expect(visibleCaveat(page)).toHaveCount(0);
       await undo.click();
       await expect(none).toBeVisible();
       await expect(line("$0.35")).toHaveCount(0);
@@ -161,6 +167,8 @@ test(
 
       // --- 3. The card drawer, by the Price of the copy being added -------------------------------------
       const [one] = cards;
+      const quantity = checklist.getByRole("textbox", { name: `Quantity of ${one.short}`, exact: true });
+      const had = await quantity.inputValue();
       await checklist.getByRole("button", { name: `Details for ${one.short}`, exact: true }).click();
       const drawer = page.getByRole("dialog", {
         name: new RegExp(`^2024 Topps Chrome #${escapeRe(one.number)} ${escapeRe(one.player)}`),
@@ -170,16 +178,32 @@ test(
       await expect(
         addForm.getByRole("combobox", { name: "Where it lives" }).getByRole("option", { selected: true }),
       ).toHaveText("Unsorted (box, for sale)");
-      const seen = "Last sold we've seen $0.46 · Lowest listed we've seen $0.25";
-      await expect(addForm.getByText(seen, { exact: true })).toBeVisible();
-      await expect(addForm.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
+      // This form names the card in full, as the drawer does.
+      const card = (await nameOf(addForm.getByRole("button", { name: / last sold, fills / }))).split(", for ")[1];
+      await expect(drawer).toHaveAccessibleName(card);
+      const lastSold = seenPriceButton(addForm, "last sold", "0.46", card);
+      const lowestListed = seenPriceButton(addForm, "lowest listed", "0.25", card);
       const price = addForm.getByRole("spinbutton", { name: "Price", exact: true });
-      await expect(price).toHaveAccessibleDescription(new RegExp(`${escapeRe("Last sold we've seen $0.46")}.*${escapeRe("Lowest listed we've seen $0.25")}`));
-      // To read beside the field: it fills nothing.
+      await expect(lastSold).toBeVisible();
+      await expect(lowestListed).toBeVisible();
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(addForm)).toHaveCount(1);
+      await expect(price).not.toHaveAccessibleDescription(/last sold|lowest listed/i);
+      // Nothing is filled until one is pressed; a press selects what it put in, so typing replaces it.
       await expect(price).toHaveValue("");
-      await expectAccessible(page, { within: drawer, label: "Card drawer, the add form with the prices seen" });
+      await lowestListed.click();
+      await expect(price).toHaveValue("0.25");
+      await expect(price).toBeFocused();
+      await page.keyboard.type("3");
+      await expect(price).toHaveValue("3");
+      await lastSold.click();
+      await expect(price).toHaveValue("0.46");
+      await expect(price).toBeFocused();
+      await expectAccessible(page, { within: drawer, label: "Card drawer, the add form with a seen price in the field" });
       await page.goBack();
       await expect(drawer).toBeHidden();
+      // The presses added no copy.
+      await expect(quantity).toHaveValue(had);
       await expect(line("$0.99")).toBeVisible();
 
       // --- Clean up (R7) ---------------------------------------------------------------------------------

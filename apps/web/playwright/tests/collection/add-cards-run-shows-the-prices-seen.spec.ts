@@ -1,17 +1,20 @@
-// NEO-1098 (R1): an Add Cards run shows, on each waiting card, the prices seen for it: last
-// sold, lowest listed, either one alone, or nothing at all, beside a link to its eBay sold
-// listings.
+// NEO-1098 (R1): an Add Cards run offers, on each waiting card, the prices seen for it as
+// buttons that fill its price: last sold, lowest listed, either one alone, or neither. Each
+// card also links to its eBay sold listings.
 //
 // The run is on a whole set, into a box, so its checklist is known only once a card matches
 // it: that first match is what reads the worker's fake seller sheet. Three cards wait:
-//   - one with both: "Last sold we've seen $0.46 · Lowest listed we've seen $0.25"
-//   - one only listed: "Lowest listed we've seen $0.30"
-//   - one with neither: no line, and no "Doesn't cover every marketplace." either.
-// The values describe the card's Price field and fill nothing. Every tile links to eBay's sold
-// listings for that card, in a new tab (the link is read, never followed).
-// The checklist has no common price, so "Prices needed" asks for one; ten of its cards have a
-// last sold price, so its row suggests their median, 35¢. Setting it from a suggestion is
-// inventory-suggested-common-price's.
+//   - one with both: "$0.46" (last sold) and "$0.25" (lowest listed)
+//   - one only listed: "$0.30" (lowest listed)
+//   - one with neither: no button.
+// Nothing is filled until a button is pressed. A press puts its amount in the card's Price,
+// selected, on the tile and in Review alike, and saves nothing: the card stays in Needs you.
+// Every tile links to eBay's sold listings for that card, in a new tab (the link is read,
+// never followed).
+// The checklist has no common price, so "Prices needed" asks for one, in the run's bar above
+// the lanes; ten of its cards have a last sold price, so its row suggests their median, 35¢.
+// "Doesn't cover every marketplace." is read once: by that suggestion while there is one, else
+// at the end of Needs you.
 //
 // NO MODEL IS CALLED for the card check: what it reads and says is recorded per pair
 // (support/wide-pick.ts). The photos are the real 2014 Score scans of the other intake specs
@@ -20,9 +23,10 @@
 // R7/R7a: reads the seed's 2024 Topps Chrome Base and never writes it (SET-REGISTRY.md).
 // Writes only the signed-in user's own rows: a minted box that lists nowhere (deleted), every
 // other box in-person (left so, as the listing specs leave them), one intake run whose cards
-// are never saved (closed), the seller's sign-in (listing for the length of the spec, then
-// saved again not syncing, which drops the prices read) and the prices on the worker's own
-// fake sheet (cleared by the `bscFake` fixture). Self-cleaning on any path (the finally).
+// are never saved (closed), Base's common price (undone, so none), the seller's sign-in
+// (listing for the length of the spec, then saved again not syncing, which drops the prices
+// read) and the prices on the worker's own fake sheet (cleared by the `bscFake` fixture).
+// Self-cleaning on any path (the finally).
 //
 // R5: the upload and the reads are the placeholder pipeline's exception (PIPELINE); everything
 // else runs at 7 s, the prices landing on the tiles included.
@@ -45,10 +49,13 @@ import {
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   NOT_EVERY_MARKETPLACE,
+  SEEN_PRICE_BUTTON,
   SUGGESTION_CARDS,
   connectPriceSeller,
   disconnectPriceSeller,
   pricesSuggesting35,
+  seenPriceButton,
+  visibleCaveat,
 } from "../../support/price-guide";
 import { drillSetPanelToSet, intakeLanes, pickUseButton, recordScans } from "../../support/wide-pick";
 
@@ -57,7 +64,7 @@ const PIPELINE = 480_000;
 const SET_TITLE = "2024 Topps Chrome";
 
 test(
-  "Add cards: each waiting card shows the last sold and lowest listed prices seen for it, or neither, and links to its eBay sold listings",
+  "Add cards: each waiting card has a button for the last sold and lowest listed prices seen for it, which fills its price, and a link to its eBay sold listings",
   { tag: ["@collection"] },
   async ({ page, signIn, env, bscFake }) => {
     const boxName = `Sold${env.ATTEMPT_TOKEN}`;
@@ -65,10 +72,11 @@ test(
     const said = (text: string | RegExp) => page.getByRole("status").filter({ hasText: text });
     const doneButton = page.getByRole("button", { name: "Done adding photos" });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
-    const { waiting, tile, runLine } = intakeLanes(page);
+    const { waiting, saved, tile, runLine } = intakeLanes(page);
     let tidyBox = false;
     let connected = false;
     let runUrl = "";
+    let priced = false;
     let bodyPassed = false;
 
     try {
@@ -124,31 +132,64 @@ test(
       runUrl = page.url();
       await expect(runLine).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
 
-      // --- What each tile says ------------------------------------------------------------------------------
-      // Each value is its own element, so a line is matched whole.
-      const seen = (t: Locator, line: string) => t.getByText(line, { exact: true });
+      // --- What each tile offers ----------------------------------------------------------------------------
+      const seenButtons = (t: Locator) => t.getByRole("button", { name: SEEN_PRICE_BUTTON });
       const priceOf = (t: Locator, card: typeof both) => t.getByRole("textbox", { name: `Price, ${card.short}`, exact: true });
       const bothTile = tile(both.short);
       const listedTile = tile(listedOnly.short);
       const neitherTile = tile(neither.short);
       for (const t of [bothTile, listedTile, neitherTile]) await expect(t.getByText(title, { exact: true })).toBeVisible();
 
-      await expect(seen(bothTile, "Last sold we've seen $0.46 · Lowest listed we've seen $0.25")).toBeVisible();
-      await expect(bothTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
-      await expect(priceOf(bothTile, both)).toHaveAccessibleDescription(/Last sold we've seen \$0\.46\s· Lowest listed we've seen \$0\.25$/);
-
-      await expect(seen(listedTile, "Lowest listed we've seen $0.30")).toBeVisible();
-      await expect(listedTile.getByText(/Last sold we've seen/)).toHaveCount(0);
-      await expect(listedTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
-
+      await expect(seenButtons(bothTile)).toHaveCount(2);
+      await expect(seenPriceButton(bothTile, "last sold", "0.46", both.short)).toHaveText("$0.46");
+      await expect(seenPriceButton(bothTile, "lowest listed", "0.25", both.short)).toHaveText("$0.25");
+      await expect(seenButtons(listedTile)).toHaveCount(1);
+      await expect(seenPriceButton(listedTile, "lowest listed", "0.30", listedOnly.short)).toHaveText("$0.30");
       await expect(priceOf(neitherTile, neither)).toBeVisible();
-      await expect(neitherTile.getByText(/we've seen/)).toHaveCount(0);
-      await expect(neitherTile.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toHaveCount(0);
-      await expect(priceOf(neitherTile, neither)).not.toHaveAccessibleDescription(/we've seen/);
-      // To read, never to fill.
+      await expect(seenButtons(neitherTile)).toHaveCount(0);
+      // Offered, never filled in; and the price's own description says nothing of them.
       for (const [t, card] of [[bothTile, both], [listedTile, listedOnly], [neitherTile, neither]] as const) {
         await expect(priceOf(t, card)).toHaveValue("");
+        await expect(priceOf(t, card)).toHaveAccessibleDescription("Enter keeps the price, saves and moves to the next card.");
+        await expect(visibleCaveat(t)).toHaveCount(0);
       }
+
+      // --- A press fills the price, selected, and saves nothing ------------------------------------------------
+      const nothingSaved = async () => {
+        await expect(waiting).toHaveAccessibleName("Needs you, 3");
+        await expect(saved).toHaveAccessibleName("Saved, 0");
+        await expect(runLine).toHaveText("Everything is read. 3 waiting for you, 0 saved.");
+      };
+      const bothPrice = priceOf(bothTile, both);
+      await seenPriceButton(bothTile, "last sold", "0.46", both.short).click();
+      await expect(bothPrice).toHaveValue("0.46");
+      await expect(bothPrice).toBeFocused();
+      // Typing replaces it: it was selected.
+      await page.keyboard.type("3");
+      await expect(bothPrice).toHaveValue("3");
+      await seenPriceButton(bothTile, "lowest listed", "0.25", both.short).click();
+      await expect(bothPrice).toHaveValue("0.25");
+      await expect(bothPrice).toBeFocused();
+      await seenPriceButton(listedTile, "lowest listed", "0.30", listedOnly.short).click();
+      await expect(priceOf(listedTile, listedOnly)).toHaveValue("0.30");
+      await expect(bothPrice).toHaveValue("0.25");
+      await expect(priceOf(neitherTile, neither)).toHaveValue("");
+      await nothingSaved();
+
+      // --- Review has the same two; once closed, the card still waits, at the new price ------------------------
+      await bothTile.getByRole("button", { name: `Review ${both.short}`, exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: both.short, exact: true });
+      await expect(priceOf(drawer, both)).toHaveValue("0.25");
+      await expect(seenButtons(drawer)).toHaveCount(2);
+      await expect(seenPriceButton(drawer, "lowest listed", "0.25", both.short)).toBeVisible();
+      await seenPriceButton(drawer, "last sold", "0.46", both.short).click();
+      await expect(priceOf(drawer, both)).toHaveValue("0.46");
+      await expect(priceOf(drawer, both)).toBeFocused();
+      await expectAccessible(page, { within: drawer, label: "Add cards, a card's review with a seen price in the field" });
+      await drawer.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(drawer).toBeHidden();
+      await expect(bothPrice).toHaveValue("0.46");
+      await nothingSaved();
 
       // --- eBay's sold listings for each card, read and never followed ------------------------------------------
       for (const [t, card] of [[bothTile, both], [listedTile, listedOnly], [neitherTile, neither]] as const) {
@@ -171,7 +212,37 @@ test(
       await expect(
         prices.getByRole("group", { name: `Quick common prices for ${title}`, exact: true }).getByRole("button"),
       ).toHaveCount(3);
+      // In the run's bar: under its settings and above every lane, Pairing & matching included.
+      const top = async (l: Locator) => (await l.boundingBox())?.y ?? Number.NaN;
+      const bottom = async (l: Locator) => {
+        const box = await l.boundingBox();
+        return box ? box.y + box.height : Number.NaN;
+      };
+      const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
+      const listBottom = await bottom(prices);
+      expect(listBottom).toBeLessThanOrEqual(await top(pairing));
+      expect(listBottom).toBeLessThanOrEqual(await top(waiting));
+      expect(await top(prices)).toBeGreaterThanOrEqual(await bottom(page.getByRole("button", { name: /^Defaults: / })));
+      // The caveat is said here, with the suggestion, and nowhere else.
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(prices)).toHaveCount(1);
       await expectAccessible(page, { label: "Add cards, the prices seen on waiting cards and a suggested common price" });
+
+      // --- With no suggestion left, the caveat ends Needs you instead; Undo brings both back ----------------------
+      priced = true;
+      await use.click();
+      await expect(prices.getByText("Priced at $0.35", { exact: true })).toBeVisible();
+      await expect(prices.getByText(suggested, { exact: true })).toHaveCount(0);
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(waiting)).toHaveCount(1);
+      // The lane's last words, after its last card.
+      expect((await waiting.ariaSnapshot()).trimEnd().split("\n").at(-1)).toContain(NOT_EVERY_MARKETPLACE);
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
+      priced = false;
+      await expect(visibleCaveat(prices)).toHaveCount(1);
+      await expect(visibleCaveat(waiting)).toHaveCount(0);
+      await nothingSaved();
 
       // --- Clean up (R7): nothing was saved -------------------------------------------------------------------------
       await doneButton.click();
@@ -202,6 +273,13 @@ test(
         });
       }
       if (connected) await tidy(() => disconnectPriceSeller(page));
+      if (priced) {
+        await tidy(async () => {
+          await page.goto("/inventory?tab=checklists");
+          await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+          await clearCommonPriceIfSet(page, await drillToCollectorBase(page), title);
+        });
+      }
       if (tidyBox) await tidy(() => deleteBoxNamed(page, boxName));
       if (left.length > 0) {
         if (bodyPassed) throw left[0];

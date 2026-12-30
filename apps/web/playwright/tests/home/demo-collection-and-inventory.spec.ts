@@ -13,7 +13,7 @@
 // signed-in inventory by collection/inventory-*.
 import { goViaShell, syncStatusTab } from "../../support/collection";
 import { test, expect, expectAccessible } from "../../support/fixtures";
-import { NOT_EVERY_MARKETPLACE } from "../../support/price-guide";
+import { seenPriceButton, visibleCaveat } from "../../support/price-guide";
 import type { Locator, Page } from "@playwright/test";
 
 // A button's accessible name, read from its ARIA snapshot. The snapshot is
@@ -278,17 +278,29 @@ test(
     await expect(sellForm.getByText(/^Price tag first!/)).toHaveCount(0);
     await price.fill("");
     await expect(sellForm.getByRole("alert").getByText("Blank won't sell. Put back $0.25 or name your own price.")).toBeVisible();
-    // NEO-1098: the prices seen for the card sit beside the field and describe it, and fill in nothing:
-    // blank stays blank, and a typed price stays as typed.
-    await expect(sellForm.getByText("Last sold we've seen $0.46 · Lowest listed we've seen $0.25", { exact: true })).toBeVisible();
-    await expect(sellForm.getByText(NOT_EVERY_MARKETPLACE, { exact: true })).toBeVisible();
+    // NEO-1098: the prices seen for the card are buttons by the field. They fill nothing until one is
+    // pressed (blank stays blank); a press puts that amount in, selected, and sells nothing.
+    const lastSold = seenPriceButton(sellForm, "last sold", "0.46", `#${cardNumber} ${player}`);
+    const lowestListed = seenPriceButton(sellForm, "lowest listed", "0.25", `#${cardNumber} ${player}`);
+    const putUp = sellForm.getByRole("button", { name: /^Put (it|\d+) up for sale$/ });
+    await expect(lastSold).toBeVisible();
+    await expect(lowestListed).toBeVisible();
+    await expect(visibleCaveat(sellForm)).toHaveCount(1);
     await expect(price).toHaveValue("");
-    await expect(sellForm.getByRole("button", { name: /^Put (it|\d+) up for sale$/ })).toBeDisabled();
-    await price.fill("1.50");
-    await expect(price).toHaveAccessibleDescription(/Last sold we've seen \$0\.46\s· Lowest listed we've seen \$0\.25/);
+    await expect(putUp).toBeDisabled();
+    await lowestListed.click();
+    await expect(price).toHaveValue("0.25");
+    await expect(price).toBeFocused();
+    await lastSold.click();
+    await expect(price).toHaveValue("0.46");
+    await expect(price).toBeFocused();
+    await expect(price).not.toHaveAccessibleDescription(/last sold|lowest listed/i);
+    await expect(putUp).toBeEnabled();
+    // Typing replaces it.
+    await page.keyboard.type("1.50");
     await expect(price).toHaveValue("1.50");
     await expectAccessible(page, { within: sellForm, label: "Collection demo, the drawer's Sell panel" });
-    await sellForm.getByRole("button", { name: /^Put (it|\d+) up for sale$/ }).click();
+    await putUp.click();
     await expect(drawer.getByRole("status").filter({ hasText: /up for sale in Show box at \$1\.50/ })).toBeVisible();
     await expect(drawer.getByText(/For sale · Show box/).first()).toBeVisible();
     await drawer.getByRole("button", { name: "Close card detail" }).click();

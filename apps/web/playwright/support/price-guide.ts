@@ -3,13 +3,26 @@
  * (`collection/add-cards-run-shows-the-prices-seen`,
  * `collection/inventory-suggested-common-price`).
  */
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { BscSheetPrice } from "./bscFake";
 import { removeBscSignIn, saveBscSignIn } from "./credentials";
 import { LAUNCH_GATE } from "./fixtures";
 
-/** Said under a card's values, and only with them. */
+/** Said once on a screen that shows prices seen, or a common price suggested from them. */
 export const NOT_EVERY_MARKETPLACE = "Doesn't cover every marketplace.";
+
+/** The caveat where it can be read: a copy that steps aside for another stays in the page, hidden. */
+export function visibleCaveat(scope: Page | Locator): Locator {
+  return scope.getByText(NOT_EVERY_MARKETPLACE, { exact: true }).filter({ visible: true });
+}
+
+/** Every button that fills a price seen for a card, whichever price and card. */
+export const SEEN_PRICE_BUTTON = /(last sold|lowest listed), fills/;
+
+/** The button that fills one price seen for `card`: `amount` as the field takes it ("0.46"). */
+export function seenPriceButton(scope: Locator, kind: "last sold" | "lowest listed", amount: string, card: string): Locator {
+  return scope.getByRole("button", { name: `$${amount} ${kind}, fills ${amount}, for ${card}`, exact: true });
+}
 
 /** How many cards need a last sold price before a checklist suggests a common one. */
 export const SUGGESTION_CARDS = 10;

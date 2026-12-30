@@ -21,12 +21,16 @@ checklist starts the read, and the run can be closed at once.
   linked set need no hand-made cards.
 - **Plant:** swap `await bscFake.setSheetPrices(` for `void (`: the read runs, finds nothing, and
   the first price assert goes red.
-- **Match the line whole**, `getByText("Last sold … · Lowest listed …", { exact: true })`: each value
-  is its own element, so `/we've seen/` finds two. An exact single value also matches inside a
-  two-value line, so pair it with the other value's `toHaveCount(0)`.
-- **The demo needs no seller**: every raw demo card says the same two values. Its lowest listed
-  equals the demo's common price (0.25), so a field reading 0.25 proves nothing about filling;
-  empty the field and assert it stays empty beside the line.
+- **The prices are buttons**, `$0.46 last sold, fills 0.46, for <card>`: `seenPriceButton` in
+  `support/price-guide.ts`. `<card>` is the short name on a tile, in Review and in Sell, but the
+  FULL name (set and team) in the drawer's add form: read it off the button and check it against
+  the dialog's name. (`nameOf` can't read a dialog's name; it returns the first button inside.)
+- **Selected after a press** is proved by typing over it, never by reading the selection.
+- **The caveat has hidden copies**: count `visibleCaveat(page)`, never the bare text. It sits by
+  a suggestion while one shows, else at the end of Needs you; Undo of the common price flips it.
+- **The demo needs no seller**: every raw demo card has the same two values. Its lowest listed
+  equals the demo's common price (0.25), so empty the field first, or press last sold too.
+- **Add Cards' Review drawer is not in the URL**: `goBack` leaves the run. Use its Close button.
 - **Someone is using the seeded deployment**: `e2e-run` with a new worker runs `setup` first
   (global). Run `bootstrap`, then the spec, by hand with `WORKER_INDEX=<n>` and `--no-deps`; the
   reset is scoped to the signed-in account. Pick a worker with its own account.
