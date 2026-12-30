@@ -56,6 +56,13 @@
 //      NEO-481: before that Sync, the first card's box copy takes a front
 //      photo (the copy drawer's Photos box), so a sending run uploads it
 //      ("Upload photos, done" sits in its ledger before the send).
+//      NEO-1098: that Sync also saves the prices its sheet read shows. The run in 2b
+//      reads this checklist's prices too, so the sheet first says only "last sold $0.41"
+//      for the first card: its drawer reads that before the Sync, which proves the run's
+//      read is done (a checklist is read once a run) and leaves nothing waiting to read
+//      again. Only then does the sheet change, to $0.46 last sold and $0.25 lowest listed,
+//      and no Add cards run follows, so those two in the drawer after the Sync (3b) can
+//      only be a sync's save (the press's, or the poll's drain, which is the same code).
 //      Admin -> Sync Status shows the same set for this collector, read-only,
 //      with the finished run's steps and its count line (NEO-759: the seller's
 //      tab no longer draws a finished run's steps).
@@ -238,6 +245,7 @@ import {
   TOPPS_CHROME_2024_FUTURE_STARS,
   backToBoxes,
   cardsWord,
+  catalogCards,
   checklistTitle,
   clearChecklistCommonPrice,
   clearCommonPriceIfSet,
@@ -277,6 +285,7 @@ import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer } from "../../support/photo-viewer";
+import { SEEN_PRICE_BUTTON, seenPriceButton } from "../../support/price-guide";
 
 /** The Send step's label. */
 const SEND = "Send changes to BuySportsCards";
@@ -775,6 +784,11 @@ test(
     await expect(addOneOfA).toBeDisabled();
     await expectAccessible(page, { label: "Checklist, held until a common price is set" });
 
+    // NEO-1098: what the sheet says of the first card when the run below reads it (header, 3).
+    const [priced] = await catalogCards(page, checklist, 1, TITLE);
+    expect(priced.short, "the priced card is the box's first").toBe(a);
+    await bscFake.setSheetPrices([{ nbCardId: priced.id, lastSoldPrice: 0.41 }]);
+
     // Photo intake (NEO-452): with no set picked there is no price to ask for,
     // so the box says nothing yet and the zone is open.
     await tabs.getByRole("link", { name: "Add cards", exact: true }).click();
@@ -887,6 +901,10 @@ test(
     let bscChipBeforeSync = "";
     {
       const line = await openBoxLine(checklist, a);
+      // NEO-1098: the run's read is in (this form names the card in full, as the drawer does).
+      const seen = line.form.getByRole("button", { name: SEEN_PRICE_BUTTON });
+      await expect(seen).toHaveCount(1);
+      await expect(seen).toHaveAccessibleName(new RegExp(`^\\$0\\.41 last sold, fills 0\\.41, for ${escapeRegExp(`${SET_LABEL} ${a}`)}`));
       await expect(line.panel.getByText("No front photo yet")).toBeAttached();
       await line.panel.getByLabel("Front photo file", { exact: true }).setInputFiles(LISTED_PHOTO);
       await expect(line.panel.getByRole("status")).toHaveText("Front photo saved.");
@@ -896,6 +914,9 @@ test(
       await line.drawer.getByRole("button", { name: "Close card detail" }).click();
       await expect(line.drawer).toBeHidden();
     }
+
+    // NEO-1098: new prices on the sheet, which only a sync reads from here on.
+    await bscFake.setSheetPrices([{ nbCardId: priced.id, lastSoldPrice: 0.46, leastPriceForType: 0.25 }]);
 
     // --- Before Sync: Sync status queues the two cards -------------------------
     await tabs.getByRole("link", { name: "Sync status", exact: true }).click();
@@ -1070,6 +1091,13 @@ test(
       // NEO-793: the run listed A (the walk above settled it, nothing queued), so its
       // panel reads on (green) for BuySportsCards, and the other two sites off.
       await expect(listedOnChips(line.drawer)).toHaveText([BSC_ON, "eBay, off", "MySlabs, off"]);
+      // NEO-1098: the sync saved the prices it read. They wait on their buttons; the Price is as it was.
+      const card = (await nameOf(line.form.getByRole("button", { name: / last sold, fills 0\.46, for / }))).split(", for ")[1];
+      await expect(line.drawer).toHaveAccessibleName(card);
+      await expect(seenPriceButton(line.form, "last sold", "0.46", card)).toBeVisible();
+      await expect(seenPriceButton(line.form, "lowest listed", "0.25", card)).toBeVisible();
+      await expect(line.form.getByRole("button", { name: SEEN_PRICE_BUTTON })).toHaveCount(2);
+      await expect(line.form.getByRole("spinbutton", { name: "Price", exact: true })).toHaveValue("");
       await expectAccessible(page, { within: line.drawer, label: "Card drawer, Listed on: on BuySportsCards" });
       await line.panel.getByRole("button", { name: "Open front of Raw, Excellent", exact: true }).click();
       const viewer = photoViewer(page, "front", a);

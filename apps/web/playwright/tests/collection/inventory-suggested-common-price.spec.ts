@@ -13,6 +13,8 @@
 //   3. A card's drawer, opened from the same list, has a button for each price seen for that
 //      card by the Price of the copy being added: "$0.46" (last sold) and "$0.25" (lowest
 //      listed). A press fills the Price and adds nothing, and Back closes the drawer.
+//   3b. The copy added, its Edit form has the same two buttons, and off sale its Sell panel does
+//      too: a press fills that Price, selected, and saves or sells nothing.
 //   4. The seller connected afresh and the ten at prices whose median is 28¢, the suggestion is
 //      18¢: that quick price itself, marked, with no button of its own. One press sets $0.18.
 // "Doesn't cover every marketplace." is read once wherever either shows, and nowhere else; in a
@@ -24,9 +26,10 @@
 // Writes only the signed-in user's own rows: a minted box that lists nowhere (deleted), every
 // other box in-person (left so, as the listing specs leave them), Base's common price
 // (cleared), two empty scanner runs (closed), the seller's sign-in (listing for the length of
-// the spec, then saved again not syncing, which drops the prices read) and the prices on the
-// worker's own fake sheet (cleared by the `bscFake` fixture). Nothing is boxed, so nothing
-// lists. Self-cleaning on any path (the finally).
+// the spec, then saved again not syncing, which drops the prices read), one copy of the first
+// card (removed) and the prices on the worker's own fake sheet (cleared by the `bscFake`
+// fixture). That copy sits in Unsorted, in-person by then, or a binder, so nothing lists.
+// Self-cleaning on any path (the finally).
 //
 // R5: every wait runs at 7 s, the read included: the line lands within it of the page's load.
 import { escapeRe } from "../../support/cards";
@@ -35,6 +38,7 @@ import {
   catalogCards,
   checklistTitle,
   clearCommonPriceIfSet,
+  confirmRemoved,
   createBox,
   deleteBoxNamed,
   drillToCollectorBase,
@@ -45,6 +49,7 @@ import {
   putOtherBoxesInPerson,
   backToBoxes,
   quickPrice,
+  removeEveryCopy,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
@@ -73,6 +78,8 @@ test(
     let connected = false;
     let runUrl = "";
     let priced = false;
+    /** The card with a copy still to remove. */
+    let copyOf = "";
     let bodyPassed = false;
 
     const openChecklist = async () => {
@@ -228,6 +235,83 @@ test(
       await expect(quantity).toHaveValue(had);
       await expect(line("$0.99")).toBeVisible();
 
+      // --- 3b. A copy of the card: the same prices in its Edit form, then in its Sell panel -------------
+      const raw = `${one.short}, Raw, Excellent`;
+      const copies = drawer.getByRole("region", { name: `Your copies of ${one.short}`, exact: true });
+      const copy = copies.getByRole("listitem").filter({ has: page.getByText("Raw, Excellent", { exact: true }) });
+      const atCommon = copy.getByText(/(^|· )\$0\.99, common( ·|$)/);
+      await openDetails.click();
+      await expect(price).toHaveValue("");
+      copyOf = one.short;
+      await addForm.getByRole("button", { name: "Add to inventory", exact: true }).click();
+      await expect(said(`Added ${raw}`)).toBeVisible();
+      await expect(atCommon).toBeVisible();
+
+      await copies.getByRole("button", { name: `Edit ${raw}`, exact: true }).click();
+      const editForm = copies.getByRole("form", { name: "Edit Raw, Excellent", exact: true });
+      const editPrice = editForm.getByRole("spinbutton", { name: "Price", exact: true });
+      const editLowest = seenPriceButton(editForm, "lowest listed", "0.25", card);
+      // Edit puts the keyboard on Quantity a frame after the form draws: only then a press that moves it.
+      await expect(editForm.getByRole("spinbutton", { name: "Quantity", exact: true })).toBeFocused();
+      await expect(seenPriceButton(editForm, "last sold", "0.46", card)).toBeVisible();
+      await expect(editPrice).toHaveValue("");
+      await editLowest.click();
+      await expect(editPrice).toHaveValue("0.25");
+      await expect(editPrice).toBeFocused();
+      // What it put in is selected, so typing replaces it.
+      await page.keyboard.type("3");
+      await expect(editPrice).toHaveValue("3");
+      await editLowest.click();
+      await expect(editPrice).toHaveValue("0.25");
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(editForm)).toHaveCount(1);
+      await expect(drawer).toBeInViewport({ ratio: 0.99 });
+      await expectAccessible(page, { within: editForm, label: "Card drawer, a copy's Edit form with a seen price in the field" });
+      // The press saved nothing: put away, the copy still sells at the common price.
+      await editForm.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(editForm).toBeHidden();
+      await expect(atCommon).toBeVisible();
+
+      await copies.getByRole("button", { name: `Take off sale, ${raw}`, exact: true }).click();
+      const offForm = copies.getByRole("form", { name: "Take Raw, Excellent off sale", exact: true });
+      await offForm.getByRole("button", { name: "Take it off sale", exact: true }).click();
+      await expect(offForm).toBeHidden();
+      await expect(said(`Took ${one.short} off sale.`)).toBeVisible();
+      await expect(copy.getByText("Main")).toBeVisible();
+
+      const sell = copies.getByRole("button", { name: `Sell ${raw}`, exact: true });
+      await sell.click();
+      const sellForm = copies.getByRole("form", { name: "Sell Raw, Excellent", exact: true });
+      const sellPrice = sellForm.getByRole("textbox", { name: "Price", exact: true });
+      // The panel opens with the keyboard on its box, and the common price in the field.
+      await expect(sellForm.getByRole("combobox", { name: "Into which box" })).toBeFocused();
+      await expect(sellPrice).toHaveValue("0.99");
+      // This panel names the card as the row does.
+      const sellLastSold = seenPriceButton(sellForm, "last sold", "0.46", one.short);
+      await expect(seenPriceButton(sellForm, "lowest listed", "0.25", one.short)).toBeVisible();
+      await sellLastSold.click();
+      await expect(sellPrice).toHaveValue("0.46");
+      await expect(sellPrice).toBeFocused();
+      await page.keyboard.type("3");
+      await expect(sellPrice).toHaveValue("3");
+      await sellLastSold.click();
+      await expect(sellPrice).toHaveValue("0.46");
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      await expect(visibleCaveat(sellForm)).toHaveCount(1);
+      await expectAccessible(page, { within: sellForm, label: "Card drawer, the Sell panel with a seen price in the field" });
+      // Left without selling: the copy is still in its binder.
+      await sellForm.getByRole("button", { name: "Keep it", exact: true }).click();
+      await expect(sellForm).toBeHidden();
+      await expect(sell).toBeVisible();
+      await expect(copy.getByText("Main")).toBeVisible();
+
+      await copies.getByRole("button", { name: `Remove ${raw}`, exact: true }).click();
+      await confirmRemoved(drawer, `Removed ${raw}`);
+      copyOf = "";
+      await page.goBack();
+      await expect(drawer).toBeHidden();
+      await expect(quantity).toHaveValue(had);
+
       // --- 4. A median of 28¢ is suggested as 18¢: the quick price is the suggestion ---------------------
       await clearCommonPriceIfSet(page, checklist, title);
       // Connected afresh: the prices read above are dropped, so the ones below are what is read.
@@ -269,6 +353,8 @@ test(
       if (connected) {
         await tidy(() => disconnectPriceSeller(page));
       }
+      // Before the price: it can't go while a box holds a card of the checklist.
+      if (copyOf) await tidy(async () => removeEveryCopy(page, await openChecklist(), title, copyOf));
       if (priced) await tidy(async () => clearCommonPriceIfSet(page, await openChecklist(), title));
       if (tidyBox) await tidy(() => deleteBoxNamed(page, boxName));
       if (left.length > 0) {
