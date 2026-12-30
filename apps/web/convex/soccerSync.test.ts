@@ -283,6 +283,25 @@ const addEraRow = (
     }),
   );
 
+/** A national side: a team of an international league, with no ESPN club id. */
+const addNationalTeam = (t: T, sportId: Id<"selectorOptions">) =>
+  t.run(async (ctx) => {
+    const leagueId = await ctx.db.insert("leagues", {
+      name: "Invented Nations Cup",
+      nameNormalized: "invented nations cup",
+      sportId,
+      level: "international",
+      lastUpdated: LAST_UPDATED,
+    });
+    return ctx.db.insert("teams", {
+      name: "Invented Isles",
+      nameNormalized: normalizeTeamName("Invented Isles"),
+      sportId,
+      leagueId,
+      lastUpdated: LAST_UPDATED,
+    });
+  });
+
 /** The scheduled steps that ended by throwing, as `step.kind`. */
 const failedSteps = async (t: T) =>
   (await scheduled(t))
@@ -812,6 +831,21 @@ describe("soccerSync: names", () => {
     expect(await questions(t)).toMatchObject([{ kind: "playerIdentity", targetId: manager }]);
   });
 
+  test("a woman whose only stints are with a national team is asked about", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const national = await addNationalTeam(t, w.sportId);
+    const woman = await seedPlayer(t, w.sportId, "Rowena Thistledown", {
+      teamYears: [{ teamId: national, fromYear: 2022, toYear: 2023 }],
+    });
+    const before = await t.run(async (ctx) => ctx.db.get(woman));
+    installEspn(standardWorld());
+    await night(t);
+    expect(await holderOf(t, "espnWomensSoccerAthleteId", "9400201")).toBeNull();
+    expect(await t.run(async (ctx) => ctx.db.get(woman))).toEqual(before);
+    expect(await questions(t)).toMatchObject([{ kind: "playerIdentity", targetId: woman }]);
+  });
+
   test("a women's club recorded on an earlier night still counts when its list fails tonight", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -898,6 +932,24 @@ describe("soccerSync: a man found by name alone", () => {
     expect(await questions(r.t)).toEqual([]);
   });
 
+  test.each([
+    ["only national-team stints", false],
+    ["a national-team stint and a club stint elsewhere", true],
+  ])("with %s: a national team is not a club", async (_label, atAClubToo) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const national = await addNationalTeam(t, w.sportId);
+    const man = await seedPlayer(t, w.sportId, "Corwin Ashbell", {
+      teamYears: [stintAt(national), ...(atAClubToo ? [stintAt(w.wanderers)] : [])],
+    });
+    const before = await t.run(async (ctx) => ctx.db.get(man));
+    installEspn(standardWorld());
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400101"))?._id ?? null).toBe(atAClubToo ? null : man);
+    if (atAClubToo) expect(await t.run(async (ctx) => ctx.db.get(man))).toEqual(before);
+    expect(await questions(t)).toMatchObject(atAClubToo ? [{ kind: "playerIdentity", targetId: man }] : []);
+  });
+
   test("a managing stint at the row's club is not playing there: asked", async () => {
     const r = await nightWith((w) => ({ teamYears: [stintAt(w.rovers, "manager"), stintAt(w.wanderers)] }));
     expect(r.holder).toBeNull();
@@ -913,6 +965,40 @@ describe("soccerSync: a man found by name alone", () => {
     expect(r.holder?._id).toBe(r.man);
     expect(await questions(r.t)).toEqual([]);
     expect(r.after?.teamYears).toContainEqual(season(r.w.rovers));
+  });
+
+  // The loader's own team test, not the name rule: a stint at another top-league club.
+  test("at another top-league club with the same birth date: asked, as before", async () => {
+    const r = await nightWith((w) => ({
+      birthDate: "2000-05-05",
+      birthYear: 2000,
+      teamYears: [stintAt(w.athletic)],
+    }));
+    expect(r.holder).toBeNull();
+    expect(r.after).toEqual(r.before);
+    expect(await questions(r.t)).toMatchObject([{ kind: "playerIdentity", targetId: r.man }]);
+  });
+
+  // Both orders: the night reads eng.1 before eng.2.
+  test.each([
+    ["read first", ROVERS, ATHLETIC, "rovers"],
+    ["read second", ATHLETIC, ROVERS, "athletic"],
+  ] as const)("two ESPN people of one name, his own club %s: that one is linked, the other asked about", async (_label, own, other, club) => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const man = await seedPlayer(t, w.sportId, "Corwin Ashbell", { teamYears: [stintAt(w[club])] });
+    const world = standardWorld();
+    // No birth dates: nothing but the clubs tells the two apart.
+    world.rosters[own] = { athletes: [{ id: "9400101", name: "Corwin Ashbell" }] };
+    world.rosters[other] = { athletes: [{ id: "9400104", name: "Corwin Ashbell" }] };
+    installEspn(world);
+    await night(t);
+    expect((await holderOf(t, "espnSoccerAthleteId", "9400101"))?._id).toBe(man);
+    expect(await holderOf(t, "espnSoccerAthleteId", "9400104")).toBeNull();
+    expect(await namesakes(t)).toHaveLength(1);
+    expect(await questions(t)).toMatchObject([
+      { kind: "playerIdentity", targetId: man, sourceId: { value: "9400104" } },
+    ]);
   });
 
   test("another birth date in the same year is only the name: asked", async () => {
