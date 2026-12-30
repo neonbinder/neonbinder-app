@@ -1393,7 +1393,7 @@ export async function getShippingFulfillments(
   return { ok: true, value: readEbayShippingFulfillments(r.value.body) };
 }
 
-// ── Notification API: order-notice subscriptions (NEO-1118) ────────────────
+// ── Notification API: order-notice subscriptions (NEO-1118, NEO-1124) ──────
 //
 // eBay's Commerce Notification API, with the seller's user token:
 // https://developer.ebay.com/api-docs/commerce/notification/resources/methods
@@ -1401,7 +1401,10 @@ export async function getShippingFulfillments(
 // lists them when it needs one.
 
 export const EBAY_ORDER_NOTICE_TOPIC = "ORDER_CONFIRMATION";
-/** The payload schema NB subscribes to. */
+/** NEO-1124: a seller's order was marked shipped. Needs the `commerce.shipping` scope. */
+export const EBAY_SHIPPED_NOTICE_TOPIC = "ITEM_MARKED_SHIPPED";
+export type EbayNoticeTopic = typeof EBAY_ORDER_NOTICE_TOPIC | typeof EBAY_SHIPPED_NOTICE_TOPIC;
+/** The payload schema NB subscribes to, on both topics. */
 export const EBAY_ORDER_NOTICE_SCHEMA_VERSION = "1.0";
 
 /** The errorIds NB acts on. */
@@ -1505,18 +1508,19 @@ export async function getSubscriptions(
   return { ok: true, value: out };
 }
 
-/** `POST /commerce/notification/v1/subscription`: this seller's order notices to NB's destination. */
+/** `POST /commerce/notification/v1/subscription`: one topic of this seller's notices to NB's destination. */
 export async function createSubscription(
   ctx: SessionCtx,
   session: EbaySellerSession,
   destinationId: string,
+  topicId: EbayNoticeTopic = EBAY_ORDER_NOTICE_TOPIC,
 ): Promise<EbayResult<null>> {
   const r = await send(ctx, session, {
     operation: "createSubscription",
     method: "POST",
     path: SUBSCRIPTION_PATH,
     json: {
-      topicId: EBAY_ORDER_NOTICE_TOPIC,
+      topicId,
       destinationId,
       status: "ENABLED",
       payload: { deliveryProtocol: "HTTPS", format: "JSON", schemaVersion: EBAY_ORDER_NOTICE_SCHEMA_VERSION },

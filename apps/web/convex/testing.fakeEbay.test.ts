@@ -18,6 +18,7 @@ import { api } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import schema from "./schema";
 import { __resetContractCache } from "./credentials";
+import { EBAY_SCOPES, EBAY_SHIPPING_SCOPE } from "./lib/ebayEnv";
 import {
   EBAY_ORDER_NOTICE_ATTEMPTS,
   EBAY_ORDER_NOTICE_RETRY_MS,
@@ -30,6 +31,8 @@ const USER_A = "user_ebayfake_aaaa";
 const USER_B = "user_ebayfake_bbbb";
 const CLOUD_URL = "https://happy-otter-123.convex.cloud";
 const BROWSER = "http://localhost:9999";
+/** What today's consent URL asks for on the fake (shipped notices are always on there). */
+const SCOPE_WITH_SHIPPING = [...EBAY_SCOPES, EBAY_SHIPPING_SCOPE].join(" ");
 const FAKE_ENV = {
   TESTING_RESET_SECRET: "test-enabled",
   NEONBINDER_BSC_API_BASE: "https://neonbinder-fake-bsc-abc123-uc.a.run.app",
@@ -56,6 +59,8 @@ function recorder(fn: string, answer?: () => unknown) {
       order: v.optional(v.any()),
       orderId: v.optional(v.string()),
       rules: v.optional(v.any()),
+      scope: v.optional(v.string()),
+      topic: v.optional(v.string()),
     },
     returns: v.any(),
     handler: async (_ctx, args) => {
@@ -186,6 +191,14 @@ describe("fakeEbayConsent", () => {
     useFakeEnv();
     await as(convexTest(schema, modules)).action(api.testing.fakeEbayConsent, { seller: "alt" });
     expect(calls).toEqual([{ fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), seller: "alt" } }]);
+  });
+
+  test("hands the consent page's scope on to the fake (NEO-1124)", async () => {
+    useFakeEnv();
+    await as(convexTest(schema, modules)).action(api.testing.fakeEbayConsent, { scope: SCOPE_WITH_SHIPPING });
+    expect(calls).toEqual([
+      { fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), scope: SCOPE_WITH_SHIPPING } },
+    ]);
   });
 
   test("takes no seller but alt, so no namespace or other account can be named", async () => {
@@ -411,6 +424,33 @@ describe("sendMyEbayOrderNotice (NEO-1118)", () => {
     expect(headers.get("x-ebay-signature")).toBe(NOTICE.signature);
     expect(headers.get("content-type")).toBe("application/json");
     expect(sleeps).toEqual([]);
+  });
+
+  test("asks the fake for a shipped notice when told to (NEO-1124)", async () => {
+    const spy = arm();
+    const body = '{"metadata":{"topic":"ITEM_MARKED_SHIPPED"}}';
+    nextResult = { ...NOTICE, body };
+    await as(convexTest(schema, modules)).action(api.testing.sendMyEbayOrderNotice, {
+      orderId: "11-1",
+      topic: "ITEM_MARKED_SHIPPED",
+    });
+    expect(calls[1]).toEqual({
+      fn: "ebayOrderNotice",
+      args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), orderId: "11-1", topic: "ITEM_MARKED_SHIPPED" },
+    });
+    expect(spy.mock.calls[0][1]?.body).toBe(body);
+  });
+
+  test("a fake that answers with another topic's notice is an error, and nothing is posted (NEO-1124)", async () => {
+    const spy = arm();
+    nextResult = { ...NOTICE, body: '{"metadata":{"topic":"ORDER_CONFIRMATION"}}' };
+    await expect(
+      as(convexTest(schema, modules)).action(api.testing.sendMyEbayOrderNotice, {
+        orderId: "11-1",
+        topic: "ITEM_MARKED_SHIPPED",
+      }),
+    ).rejects.toThrow(/made another notice, not ITEM_MARKED_SHIPPED/);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   test("answers the webhook's status when it refuses", async () => {
@@ -662,7 +702,11 @@ describe("seedMyTestCredentials for ebay on the fake", () => {
     vi.stubEnv("DEV_EBAY_REFRESH_TOKEN", "");
     const t = convexTest(schema, modules);
     expect((await seed(t)).seeded).toEqual([{ site: "ebay", stored: true }]);
-    expect(calls).toEqual([{ fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL) } }]);
+    expect(calls).toEqual([
+      { fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL), scope: SCOPE_WITH_SHIPPING } },
+    ]);
+    const settings = await t.run(async (ctx) => await ctx.db.query("ebaySellerSettings").collect());
+    expect(settings[0].shippedConsent).toBeTypeOf("number");
     const connect = browserCalls.filter((c) => c.path === "/oauth/ebay/connect");
     expect(connect).toHaveLength(1);
     expect(connect[0].body).toMatchObject({ code: "fake-code-1" });
@@ -677,6 +721,21 @@ describe("seedMyTestCredentials for ebay on the fake", () => {
       t.run(async (ctx) => (await ctx.db.query("marketplaceListingStates").collect()).filter((r) => r.ownerId === USER_A));
     expect((await rows())[0]).toMatchObject({ platform: "ebay", testListingOff: true });
   });
+
+  test("the old consent: connects again without the shipping scope, and the stamp goes (NEO-1124)", async () => {
+    useFakeEnv();
+    const t = convexTest(schema, modules);
+    await seed(t);
+    calls.length = 0;
+    expect(await as(t).action(api.testing.putMyEbayOnOldConsent, {})).toEqual({ connected: true });
+    expect(calls).toEqual([{ fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL) } }]);
+    const settings = await t.run(async (ctx) => await ctx.db.query("ebaySellerSettings").collect());
+    expect(settings[0].shippedConsent).toBeUndefined();
+  });
+
+  lockedLikeTheOtherTestingControls("putMyEbayOnOldConsent", (t, user) =>
+    callAs(t, user).action(api.testing.putMyEbayOnOldConsent, {}),
+  );
 
   test("a fake that mints no code reports why and connects nothing", async () => {
     useFakeEnv();
@@ -715,6 +774,9 @@ describe("seedMyTestCredentials for ebay on the fake", () => {
   test("a user's other seed, USER_B, mints for their own namespace", async () => {
     useFakeEnv();
     await as(convexTest(schema, modules), USER_B).action(api.testing.seedMyTestCredentials, { sites: ["ebay"] });
-    expect(calls[0]).toEqual({ fn: "ebayConsent", args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL) } });
+    expect(calls[0]).toEqual({
+      fn: "ebayConsent",
+      args: { ns: fakeBscNamespaceFor(USER_B, CLOUD_URL), scope: SCOPE_WITH_SHIPPING },
+    });
   });
 });

@@ -26,7 +26,7 @@ import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
 
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 /** What a return with a state NeonBinder never issued is told (NONCE_STALE in convex/ebayConnect.ts). */
-const STALE_HOOKUP = "That eBay hookup timed out. Press Connect again.";
+const STALE_HOOKUP = "That eBay hookup timed out. Give it another go.";
 const DECLINED_LINE = "No worries, eBay isn't connected. Connect whenever you're ready.";
 const CREDENTIALS_EBAY = /\/profile\/credentials\?platform=ebay$/;
 /** The product-analytics calls: through the app's own /ingest path or straight to PostHog. */

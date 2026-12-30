@@ -204,6 +204,30 @@ export function logEbayOAuthOp(props: EbayOAuthLine): void {
 }
 
 /**
+ * NEO-1124: eBay refused a refresh grant that sent no `scope`, and the grant
+ * was retried with the five base scopes. No token, key or user id; built from
+ * named fields only. Never throws.
+ */
+export function logEbayRefreshScopeFallback(props: {
+  environment: "sandbox" | "production" | "fake";
+  ebay_status?: number;
+  ebay_error: string;
+}): void {
+  try {
+    console.log(
+      JSON.stringify({
+        msg: "ebay_refresh_scope_fallback",
+        environment: props.environment,
+        ebay_status: props.ebay_status,
+        ebay_error: props.ebay_error,
+      }),
+    );
+  } catch {
+    // Logging must never break the request.
+  }
+}
+
+/**
  * NEO-749: one structured line per /myslabs/* call.
  *
  * Its own `msg`, for the same reason as `ebay_oauth_call`: it must stay out of

@@ -45,6 +45,10 @@
 //      (Set me up not offered) is step 11's.
 //   9. The shipping picks: $20 and up first NB Free Shipping then NB Tracked (a
 //      changed pick saves), Cards under $20 NB Free Shipping. "You're all set".
+//      Then (NEO-1124) the same seller on a connection made before shipped notices
+//      (`ebayFake.oldConsent("alt")`): "Reconnect eBay" and Agree keep the finished
+//      setup, picks and all: "Your setup's right where you left it." (the offer
+//      itself is `profile/ebay-reconnect-for-shipped-notices`).
 //  10. Disconnect (the confirm dialog): "Disconnected from eBay...", not
 //      connected, Connect and the consent warning back.
 //  11. The hand-pick: the same `alt` seller connected again. It still holds the
@@ -75,7 +79,14 @@
 // account's fake `alt` seller it leaves two shipping policies, NB's standard
 // payment and returns policies and a location, until the pass's reset.
 import { inventoryTabs, putOtherBoxesInPerson, syncStatusTab } from "../../support/collection";
-import { connectEbayAndFinishSetup, EBAY_TEST_MODE_LINE, expectEbayHookedUp, removeEbayConnection } from "../../support/credentials";
+import {
+  answerEbayConsent,
+  connectEbayAndFinishSetup,
+  EBAY_RECONNECT_OFFER,
+  EBAY_TEST_MODE_LINE,
+  expectEbayHookedUp,
+  removeEbayConnection,
+} from "../../support/credentials";
 import { EBAY_POLICY } from "../../support/ebayFake";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 
@@ -367,6 +378,24 @@ test(
       page.getByText("Every raw card in a listed box goes up at its box count, and sales land in Inventory, under Sales. Disconnecting stops both."),
     ).toBeVisible();
     await expectAccessible(page, { label: "Profile, eBay connected and set up" });
+
+    // Reconnecting for shipped notices keeps the finished setup (NEO-1124).
+    const reconnect = page.getByRole("button", { name: EBAY_RECONNECT_OFFER.button, exact: true });
+    await expect(reconnect).toHaveCount(0);
+    await ebayFake.oldConsent("alt");
+    await expect(reconnect).toBeVisible();
+    await reconnect.click();
+    await answerEbayConsent(page, "Agree as another eBay account", { gate: LAUNCH_GATE });
+    await expect(said(/^Connected to eBay as .+\. Your setup's right where you left it\.$/)).toBeVisible();
+    await expect(connectedLine).toBeVisible();
+    await expect(reconnect).toHaveCount(0);
+    await expect(allSet).toBeVisible();
+    await expect(steps).toBeHidden();
+    await expect(tracked20).toBeChecked();
+    await expect(freeUnder).toBeChecked();
+    for (const group of ["Payment", "Returns"]) {
+      await expect(page.getByRole("radiogroup", { name: group, exact: true }).getByRole("radio", { checked: true })).toHaveCount(1);
+    }
 
     // --- 10. Disconnect ------------------------------------------------------------------------------------
     await disconnect.click();

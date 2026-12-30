@@ -9,6 +9,8 @@
  *   EBAY_CLIENT_ID    the app's client id (public: it rides in the consent URL)
  *   EBAY_RU_NAME      the RuName eBay redirects consent to (public, ditto)
  *   EBAY_ENVIRONMENT  "sandbox" | "production" | "fake"
+ *   EBAY_SHIPPED_NOTICES  "on" turns shipped-order notices on (NEO-1124;
+ *                     always on in fake mode). Not needed to be configured.
  *
  * Any of the three unset (or an unknown environment) means eBay is NOT
  * configured: Connect is refused, and the drain and the order poll skip eBay
@@ -48,8 +50,9 @@ export interface EbayConfig {
 }
 
 /**
- * The scopes NB asks for at consent. Must equal the browser service's list
- * exactly (it refreshes with the scopes the consent granted).
+ * The scopes NB asks for at consent. This list only builds the consent URL:
+ * the browser service refreshes with no scope, and eBay then gives what the
+ * seller consented to.
  * https://developer.ebay.com/api-docs/static/oauth-scopes.html
  */
 export const EBAY_SCOPES: readonly string[] = [
@@ -59,6 +62,17 @@ export const EBAY_SCOPES: readonly string[] = [
   "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
   "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
 ];
+
+/**
+ * NEO-1124: asked for as well while shipped notices are on
+ * (`ebayShippedNoticesOn`); eBay's ITEM_MARKED_SHIPPED topic needs it.
+ */
+export const EBAY_SHIPPING_SCOPE = "https://api.ebay.com/oauth/api_scope/commerce.shipping";
+
+/** The consent URL's `scope` value: space-separated, with the shipping scope when asked. */
+export function ebayConsentScope(askShipping: boolean): string {
+  return [...EBAY_SCOPES, ...(askShipping ? [EBAY_SHIPPING_SCOPE] : [])].join(" ");
+}
 
 function envValue(name: string, env: BscEnv = process.env): string | null {
   const raw = env[name];
@@ -145,6 +159,16 @@ export function ebayConfig(env: BscEnv = process.env): EbayConfig | null {
   };
 }
 
+/**
+ * NEO-1124: the switch for shipped-order notices. `EBAY_SHIPPED_NOTICES=on`,
+ * and always on for a deployment wired to the fake eBay. Off: the consent URL,
+ * the subscriptions and the panel are as before, and a shipped notice is
+ * dropped.
+ */
+export function ebayShippedNoticesOn(env: BscEnv = process.env): boolean {
+  return envValue("EBAY_SHIPPED_NOTICES", env) === "on" || ebayConfig(env)?.environment === "fake";
+}
+
 /** What `fakeBsc.ebayTarget` reports, for CI and wrapper checks. */
 export type EbayTargetMode = "fake" | "sandbox" | "production" | "unconfigured";
 
@@ -198,13 +222,15 @@ export function ebayConfigured(): boolean {
  * nonce `ebayConnect.completeConnect` checks. Shape per eBay's
  * authorization-code grant guide:
  * https://developer.ebay.com/api-docs/static/oauth-consent-request.html
+ * `askShipping` adds `EBAY_SHIPPING_SCOPE` (NEO-1124); the caller decides it
+ * once and remembers it with the attempt.
  */
-export function ebayAuthorizeUrl(config: EbayConfig, state: string): string {
+export function ebayAuthorizeUrl(config: EbayConfig, state: string, askShipping = false): string {
   const params = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: config.ruName,
     response_type: "code",
-    scope: EBAY_SCOPES.join(" "),
+    scope: ebayConsentScope(askShipping),
     state,
   });
   // Fake mode: the consent is this deployment's own testing page (relative,

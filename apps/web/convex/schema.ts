@@ -7386,6 +7386,18 @@ export default defineSchema({
     connectNonce: v.optional(v.string()),
     connectNonceAt: v.optional(v.number()),
     /**
+     * NEO-1124: whether the Connect attempt `connectNonce` names asked eBay
+     * for the shipping scope. Kept with the attempt, since the switch may
+     * change before eBay sends the collector back. Cleared with the nonce.
+     */
+    connectAsksShipped: v.optional(v.boolean()),
+    /**
+     * NEO-1124: when the current connection was granted the shipping scope
+     * (a Connect that asked for it succeeded). Absent: it was not, so no
+     * shipped-order subscription is made.
+     */
+    shippedConsent: v.optional(v.number()),
+    /**
      * The latest "Set me up" run, step by step, so the page can tick each
      * policy off as eBay answers (`ebayConnect.createStandardPolicies`). One
      * run at a time: `runId` is the writer's guard (a stale run writes

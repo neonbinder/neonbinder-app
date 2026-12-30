@@ -20,6 +20,7 @@
  */
 
 import { BscEndpoints, FAKE_BSC_KEY_ENV, bscTarget, resolveBscEndpoints } from "../bsc-endpoints";
+import { logEbayRefreshScopeFallback } from "../observability";
 
 /** eBay's two environments. Anything else in EBAY_ENVIRONMENT is "not configured". */
 export type EbayEnvironment = "sandbox" | "production";
@@ -122,11 +123,12 @@ export const TOKEN_PATH = "/identity/v1/oauth2/token";
 const IDENTITY_USER_PATH = "/commerce/identity/v1/user/";
 
 /**
- * The scopes NB asks for at consent. Convex builds the consent URL from the
- * same list (plan.md, NEO-415); the refresh grant repeats it, because eBay
- * wants the refresh request's scopes to be the consented set or a subset.
- * Changing this list means every stored refresh token minted with the old list
- * must re-consent if the new list is a superset — keep the two in lockstep.
+ * The scopes every seller consent includes. NOT the list Convex builds the
+ * consent URL from: that one may ask for more, and the two need not match
+ * (NEO-1124). The refresh grant sends no `scope`, so eBay mints whatever the
+ * seller consented to. This list is only refreshAccessToken's fallback and the
+ * probe's second grant, so a scope that only some sellers granted must never
+ * be added here: eBay refuses a refresh that asks for it from the others.
  */
 export const EBAY_SCOPES: readonly string[] = [
   "https://api.ebay.com/oauth/api_scope",
@@ -401,24 +403,51 @@ export async function exchangeAuthorizationCode(
  * result normally has no `refreshToken`; if eBay ever starts returning one,
  * the caller stores it.
  *
- * `scopes` defaults to the consented set. NEO-555's probe passes
- * EBAY_READONLY_SCOPES first; eBay wants a subset of the consented scopes.
+ * Without `scopes` (a seller's refresh) no `scope` is sent, so the access
+ * token carries everything that seller consented to (NEO-1124). If, and only
+ * if, eBay answers that with `invalid_scope` or `invalid_request`, one more
+ * grant asks for EBAY_SCOPES, and its answer is the answer.
+ *
+ * Both of those grants share ONE single-grant timeout: the retry gets only
+ * what the first left, and with nothing left it is not sent and the call ends
+ * as a timeout does. Convex gives up on this route soon after, so a second
+ * full timeout could store a refresh token over a newer sign-in.
+ *
+ * With `scopes` (NEO-555's probe) exactly those are asked for, once; eBay
+ * wants a subset of the consented scopes.
  */
 export async function refreshAccessToken(
   config: EbayOAuthConfig,
   refreshToken: string,
   deps: EbayOAuthDeps = {},
-  scopes: readonly string[] = EBAY_SCOPES,
+  scopes?: readonly string[],
 ): Promise<EbayTokenResult> {
-  return tokenGrant(
-    config,
-    new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-      scope: scopes.join(" "),
-    }),
-    deps,
-  );
+  const grant = (asked?: readonly string[], grantDeps: EbayOAuthDeps = deps) => {
+    const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken });
+    if (asked) form.set("scope", asked.join(" "));
+    return tokenGrant(config, form, grantDeps);
+  };
+  if (scopes) return grant(scopes);
+  const now = deps.now ?? Date.now;
+  const deadline = now() + (deps.timeoutMs ?? EBAY_REQUEST_TIMEOUT_MS);
+  try {
+    return await grant();
+  } catch (err) {
+    if (
+      !(err instanceof EbayOAuthError) ||
+      (err.oauthError !== "invalid_scope" && err.oauthError !== "invalid_request")
+    ) {
+      throw err;
+    }
+    const timeoutMs = deadline - now();
+    if (timeoutMs <= 0) throw new EbayOAuthError("unavailable");
+    logEbayRefreshScopeFallback({
+      environment: config.fake ? "fake" : config.environment,
+      ebay_status: err.upstreamStatus,
+      ebay_error: err.oauthError,
+    });
+    return grant(EBAY_SCOPES, { ...deps, timeoutMs });
+  }
 }
 
 /** The seller's identity as eBay reports it. */

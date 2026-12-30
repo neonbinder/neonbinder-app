@@ -48,7 +48,7 @@ import {
 // NEO-287 — the operator switch. A paused marketplace is seeded as `skipped`,
 // before any read of its stored credentials.
 import { isPlatformPaused } from "./marketplacePause";
-import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
+import { ebayConfig, ebayConfigured, ebayConsentScope, ebayShippedNoticesOn } from "./lib/ebayEnv";
 import { EBAY_ORDER_NOTICE_ROUTE, ebaySiteEndpointUrl } from "./lib/ebayNotice";
 import { myslabsConfig } from "./lib/myslabsEnv";
 import { buildMyslabsSku, myslabsConditionOf, myslabsListingKey, myslabsSkuOwnerPart } from "./lib/myslabsListing";
@@ -1184,6 +1184,11 @@ export function fakeEbayMode(): boolean {
 
 /** The fake's two sellers: the main one every run starts as, and a second account to switch to. */
 export const fakeEbaySellerValidator = v.literal("alt");
+/** NEO-1124: which of eBay's notices to make. */
+export const fakeEbayNoticeTopicValidator = v.union(
+  v.literal("ORDER_CONFIRMATION"),
+  v.literal("ITEM_MARKED_SHIPPED"),
+);
 
 const FAKE_EBAY_SKU_MAX = 50;
 const FAKE_EBAY_TITLE_MAX = 80;
@@ -1362,13 +1367,42 @@ async function callerFakeEbayNamespace(ctx: ActionCtx): Promise<{ userId: string
  * fake's consent screen does when the collector agrees. `seller: "alt"` is
  * the second account ("Agree as another eBay account"). The stand-in consent
  * page (`/testing/fake-ebay/authorize`) calls this; the code then rides back
- * to `/profile/ebay` exactly as eBay's would.
+ * to `/profile/ebay` exactly as eBay's would. `scope` (NEO-1124) is the
+ * consent page's own `scope` query parameter, so the fake seller grants what
+ * NB asked for.
  */
 export const fakeEbayConsent = action({
-  args: { seller: v.optional(fakeEbaySellerValidator) },
+  args: { seller: v.optional(fakeEbaySellerValidator), scope: v.optional(v.string()) },
   returns: v.object({ code: v.string() }),
   handler: async (ctx, args): Promise<{ code: string }> => {
     const { ns } = await callerFakeEbayNamespace(ctx);
+    const minted: unknown = await ctx.runAction(internal.fakeBsc.ebayConsent, {
+      ns,
+      ...(args.seller !== undefined ? { seller: args.seller } : {}),
+      ...(args.scope !== undefined ? { scope: args.scope } : {}),
+    });
+    requireFakeEbayDone(minted, "mint a consent code");
+    const code = (minted as { code?: unknown }).code;
+    if (typeof code !== "string" || code.length === 0) {
+      throw new Error("Fake eBay did not mint a consent code: it sent none");
+    }
+    return { code };
+  },
+});
+
+/**
+ * NEO-1124 — put the caller's eBay connection on the consent of before shipped
+ * notices: connects their fake seller again without the shipping scope, by the
+ * ordinary code exchange, so the connection is unstamped and the eBay panel
+ * offers its reconnect. `listing` as the credential seed's: false marks the
+ * connection "not syncing"; anything else keeps it listing. `seller` must be
+ * the one already connected (a reconnect takes no other account).
+ */
+export const putMyEbayOnOldConsent = action({
+  args: { seller: v.optional(fakeEbaySellerValidator), listing: v.optional(v.boolean()) },
+  returns: v.object({ connected: v.boolean() }),
+  handler: async (ctx, args): Promise<{ connected: boolean }> => {
+    const { userId, ns } = await callerFakeEbayNamespace(ctx);
     const minted: unknown = await ctx.runAction(internal.fakeBsc.ebayConsent, {
       ns,
       ...(args.seller !== undefined ? { seller: args.seller } : {}),
@@ -1378,7 +1412,13 @@ export const fakeEbayConsent = action({
     if (typeof code !== "string" || code.length === 0) {
       throw new Error("Fake eBay did not mint a consent code: it sent none");
     }
-    return { code };
+    const connected = await ctx.runAction(internal.credentials.connectEbay, {
+      userId,
+      code,
+      listing: args.listing === false ? "testOff" : "save",
+    });
+    if (!connected.ok) throw new Error(`The old-consent connect failed: ${connected.error}`);
+    return { connected: true };
   },
 });
 
@@ -1853,7 +1893,9 @@ export const ebayOrderNoticeClock = {
 
 /**
  * NEO-1118 — eBay telling NB about one of the caller's fake orders: asks the
- * fake for the signed ORDER_CONFIRMATION notice and POSTs that exact body,
+ * fake for the signed notice (`topic`, ORDER_CONFIRMATION when absent;
+ * NEO-1124's ITEM_MARKED_SHIPPED needs the order fulfilled first,
+ * `fulfilMyEbayOrder`) and POSTs that exact body,
  * with its `X-EBAY-SIGNATURE`, to this deployment's own order notice endpoint,
  * as eBay would. It never polls or nudges itself, so a spec that waits for the
  * sale afterwards proves the real path. Answers only the endpoint's status; the
@@ -1866,7 +1908,7 @@ export const ebayOrderNoticeClock = {
  * connection, unlike Connect in the UI, schedules no subscription.
  */
 export const sendMyEbayOrderNotice = action({
-  args: { orderId: v.string() },
+  args: { orderId: v.string(), topic: v.optional(fakeEbayNoticeTopicValidator) },
   returns: v.object({ status: v.number() }),
   handler: async (ctx, args): Promise<{ status: number }> => {
     const { ns, userId } = await callerFakeEbayNamespace(ctx);
@@ -1878,17 +1920,28 @@ export const sendMyEbayOrderNotice = action({
 
     let made: unknown;
     for (let attempt = 1; ; attempt += 1) {
-      made = await ctx.runAction(internal.fakeBsc.ebayOrderNotice, { ns, orderId: args.orderId });
+      made = await ctx.runAction(internal.fakeBsc.ebayOrderNotice, {
+        ns,
+        orderId: args.orderId,
+        ...(args.topic !== undefined ? { topic: args.topic } : {}),
+      });
       if ((made as { status?: unknown }).status !== 409) break;
       if (attempt >= EBAY_ORDER_NOTICE_ATTEMPTS) {
         throw new Error(
-          `The fake eBay has no order notice subscription for this seller (subscribe: ${subscribed}); connect eBay, then send the notice again`,
+          args.topic === "ITEM_MARKED_SHIPPED"
+            ? `The fake eBay would not make a shipped notice (subscribe: ${subscribed}): it needs a fulfilled order and a seller connected with the shipping scope`
+            : `The fake eBay has no order notice subscription for this seller (subscribe: ${subscribed}); connect eBay, then send the notice again`,
         );
       }
       await ebayOrderNoticeClock.sleep(EBAY_ORDER_NOTICE_RETRY_MS);
     }
     requireFakeEbayDone(made, "make the order notice");
     const { body, signature } = made as { body: string; signature: string };
+    // A fake without this topic answers an order notice, which would bring the
+    // same poll and let a shipped spec pass on the wrong notice (NEO-1124).
+    if (args.topic !== undefined && !body.includes(`"topic":"${args.topic}"`)) {
+      throw new Error(`The fake eBay made another notice, not ${args.topic}: deploy a fake that has it`);
+    }
 
     let response: Response;
     try {
@@ -3098,8 +3151,11 @@ export const seedMyTestCredentials = action({
         // screen's Agree gives. No refresh token and no real seller exist
         // there. The sandbox branch below stays for a deployment on the sandbox.
         if (fakeEbayMode()) {
+          // NEO-1124: it asks for what Connect's consent URL asks for today.
+          const askedShipped = ebayShippedNoticesOn();
           const minted: unknown = await ctx.runAction(internal.fakeBsc.ebayConsent, {
             ns: fakeBscNamespaceFor(userId, process.env.CONVEX_CLOUD_URL),
+            scope: ebayConsentScope(askedShipped),
           });
           const code = (minted as { code?: unknown } | null)?.code;
           if (typeof code !== "string" || code.length === 0) {
@@ -3110,6 +3166,7 @@ export const seedMyTestCredentials = action({
             userId,
             code,
             listing: args.listing === true ? "save" : "testOff",
+            ...(askedShipped ? { askedShipped: true } : {}),
           });
           seeded.push({ site, stored: connected.ok, ...(connected.ok ? {} : { reason: connected.error }) });
           continue;
