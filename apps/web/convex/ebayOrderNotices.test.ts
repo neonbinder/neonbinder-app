@@ -4,6 +4,9 @@
  * the challenge, each subscription answer, what Connect and Disconnect do, and
  * the daily pass.
  *
+ * NEO-1124: the ITEM_MARKED_SHIPPED notice on the same route, the shipped
+ * subscription, the consent stamp and the reconnect that earns it.
+ *
  * `fetch` is stubbed for the browser service (verify, connect, session) and
  * eBay's subscription calls. Nothing leaves the test. Timers are faked, so a
  * scheduled poll or subscribe is recorded and never runs by itself.
@@ -71,10 +74,13 @@ type Call = { host: "browser" | "ebay"; method: string; path: string; search: st
 let calls: Call[];
 let events: string[];
 let verifyAnswer: () => Response;
+let connectAnswer: () => Response;
+/** When NB read eBay's orders (the sales poll). */
+let orderReads: number[];
 /** What eBay answers; null = the default for that call. */
 let ebay: {
   list: (search: URLSearchParams) => Response;
-  create: () => Response;
+  create: (topic: string) => Response;
   enable: () => Response;
   remove: () => Response;
 };
@@ -99,9 +105,7 @@ async function fakeFetch(url: string | URL | Request, init?: RequestInit): Promi
     }
     calls.push({ host: "browser", method, path: u.pathname, search: u.search, json: body });
     if (u.pathname === "/webhooks/ebay/verify") return verifyAnswer();
-    if (u.pathname === "/oauth/ebay/connect") {
-      return json({ username: "slabking", ebayUserId: EBAY_USER, environment: "sandbox", expiresAt: 1 });
-    }
+    if (u.pathname === "/oauth/ebay/connect") return connectAnswer();
     if (method === "GET" && u.pathname.endsWith("/token")) return json({ token: "tok-1", expiresAt: Date.now() + 3_600_000 });
     if (method === "DELETE") {
       events.push("forget-session");
@@ -114,7 +118,11 @@ async function fakeFetch(url: string | URL | Request, init?: RequestInit): Promi
     events.push("list-subscriptions");
     return ebay.list(u.searchParams);
   }
-  if (u.pathname === SUBSCRIPTION_PATH && method === "POST") return ebay.create();
+  if (u.pathname === SUBSCRIPTION_PATH && method === "POST") return ebay.create(body.topicId);
+  if (u.pathname === "/sell/fulfillment/v1/order" && method === "GET") {
+    orderReads.push(Date.now());
+    return json({ total: 0, orders: [] });
+  }
   if (u.pathname.startsWith(`${SUBSCRIPTION_PATH}/`) && u.pathname.endsWith("/enable")) return ebay.enable();
   if (u.pathname.startsWith(`${SUBSCRIPTION_PATH}/`) && method === "DELETE") {
     events.push(`delete-subscription:${u.pathname.split("/").pop()}`);
@@ -137,6 +145,9 @@ beforeEach(() => {
   lines = [];
   creds.token = "tok-1";
   verifyAnswer = () => json({ valid: true });
+  connectAnswer = () => json({ username: "slabking", ebayUserId: EBAY_USER, environment: "sandbox", expiresAt: 1 });
+  orderReads = [];
+  vi.stubEnv("EBAY_SHIPPED_NOTICES", "");
   ebay = {
     list: () => json({ total: 0 }),
     create: () => new Response(null, { status: 201, headers: { location: `${SUBSCRIPTION_PATH}/sub-1` } }),
@@ -959,5 +970,346 @@ describe("ensureAllOrderNotices (the daily cron and the backfill)", () => {
       scheduled: 1,
       isDone: true,
     });
+  });
+});
+
+// ── Shipped notices (NEO-1124) ─────────────────────────────────────────────
+
+const SHIPPED = "ITEM_MARKED_SHIPPED";
+const SHIPPING_SCOPE = "https://api.ebay.com/oauth/api_scope/commerce.shipping";
+const ME = { subject: OWNER, issuer: "https://clerk.test" };
+
+const switchOn = () => vi.stubEnv("EBAY_SHIPPED_NOTICES", "on");
+
+function shippedNotice(data: Record<string, unknown> = { publicUserId: EBAY_USER }): string {
+  return JSON.stringify({
+    metadata: { topic: SHIPPED, schemaVersion: "1.0", deprecated: false },
+    notification: {
+      notificationId: "7d1b0c1e-0000-4000-8000-000000000001",
+      eventDate: "2026-12-30T12:00:00.000Z",
+      data: {
+        username: "slabking",
+        orderId: ORDER_ID,
+        lineItemId: "10000000000001",
+        itemId: "400000000001",
+        transactionId: "2000000000001",
+        trackingNumber: "9400100000000000000000",
+        carrier: "USPS",
+        shippedDate: "2026-12-30T11:59:00.000Z",
+        ...data,
+      },
+    },
+  });
+}
+
+const settingsRow = (t: T) =>
+  t.run(async (ctx) =>
+    ctx.db
+      .query("ebaySellerSettings")
+      .withIndex("by_owner", (q) => q.eq("ownerId", OWNER))
+      .unique(),
+  );
+
+async function stamp(t: T) {
+  await t.run(async (ctx) => {
+    await ctx.db.insert("ebaySellerSettings", { ownerId: OWNER, shippedConsent: NOW, lastUpdated: NOW });
+  });
+}
+
+const status = (t: T) => t.withIdentity(ME).query(api.ebayConnect.connectionState, {});
+
+async function begin(t: T) {
+  const begun = await t.withIdentity(ME).mutation(api.ebayConnect.beginConnect, {});
+  if (!("authorizeUrl" in begun)) return { refused: begun.error, state: "", scopes: [] as string[] };
+  const params = new URL(begun.authorizeUrl).searchParams;
+  return {
+    refused: null,
+    state: params.get("state") as string,
+    scopes: (params.get("scope") as string).split(" "),
+  };
+}
+const complete = (t: T, state: string) => t.withIdentity(ME).action(api.ebayConnect.completeConnect, { code: "c", state });
+const connectCalls = () => calls.filter((c) => c.path === "/oauth/ebay/connect");
+const credential = (t: T) =>
+  t.run(async (ctx) => (await ctx.db.query("userProfiles").first())?.siteCredentials?.[0]);
+const topicsCreated = () =>
+  calls.filter((c) => c.path === SUBSCRIPTION_PATH && c.method === "POST").map((c) => c.json.topicId);
+const topicOutcomes = () =>
+  lines.flatMap((line) => {
+    const parsed = JSON.parse(line) as { msg?: string; topic?: string; outcome?: string };
+    return parsed.msg === "ebay_order_subscription" ? [`${parsed.topic}:${parsed.outcome}`] : [];
+  });
+
+describe("POST: the shipped notice", () => {
+  test("a verified one asks for the seller's poll, matched on publicUserId, and its log names the topic", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    expect((await post(t, shippedNotice())).status).toBe(200);
+    expect(verifyCalls()).toHaveLength(1);
+    expect(await nudges(t)).toBe(1);
+    const logged = lines.filter((l) => l.includes('"ebay_order_notice"'));
+    expect(JSON.parse(logged[0])).toMatchObject({ topic: SHIPPED, outcome: "accepted" });
+    for (const line of lines) for (const id of [EBAY_USER, "slabking", ORDER_ID, "9400100"]) expect(line).not.toContain(id);
+  });
+
+  test("a username alone never matches", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t, { ebayUserId: "slabking" });
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    expect((await post(t, shippedNotice({ publicUserId: "someone-else" }))).status).toBe(200);
+    // The order shape's field is not read on a shipped notice either.
+    expect((await post(t, shippedNotice({ user: { userId: "slabking" } }))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(outcomes("ebay_order_notice")).toEqual(["not_an_order", "no_owner", "not_an_order"]);
+  });
+
+  test("a purchase (another seller's id) is dropped before verification and spends no limit", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    for (let i = 0; i < ORDER_NOTICES_PER_MINUTE * 2; i += 1) {
+      expect((await post(t, shippedNotice({ publicUserId: "another-seller" }))).status).toBe(200);
+    }
+    expect(calls).toEqual([]);
+    verifyAnswer = () => json({ valid: false });
+    for (let i = 0; i < ORDER_NOTICES_PER_SELLER_PER_MINUTE; i += 1) {
+      expect((await post(t, shippedNotice())).status).toBe(412);
+    }
+  });
+
+  test("with the switch off it is dropped before any lookup; the order notice still works", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    expect((await post(t, shippedNotice())).status).toBe(200);
+    expect((await post(t, shippedNotice({ publicUserId: "another-seller" }))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(outcomes("ebay_order_notice")).toEqual(["switched_off", "switched_off"]);
+    expect((await post(t)).status).toBe(200);
+    expect(await nudges(t)).toBe(1);
+  });
+
+  test("a bad signature is 412 and nothing is nudged", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    verifyAnswer = () => json({ valid: false });
+    expect((await post(t, shippedNotice())).status).toBe(412);
+    expect(await nudges(t)).toBe(0);
+  });
+
+  // A packing session marks many orders at once: some poll must start after the last notice.
+  test.each([0, 500, 2_000, 7_000])("50 notices %i ms apart end with a poll that starts after the last", async (gap) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    let last = NOW;
+    for (let i = 0; i < 50; i += 1) {
+      last = Date.now();
+      expect((await post(t, shippedNotice())).status).toBe(200);
+      await vi.advanceTimersByTimeAsync(gap);
+      await t.finishInProgressScheduledFunctions();
+    }
+    for (let i = 0; i < 40; i += 1) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await t.finishInProgressScheduledFunctions();
+    }
+    expect(orderReads.length).toBeGreaterThan(0);
+    expect(Math.max(...orderReads)).toBeGreaterThan(last);
+  });
+
+  test("one dropped by the limit after the poll started is covered by the second look", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await post(t, shippedNotice());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(orderReads).toHaveLength(1);
+    // Spend the seller's bucket on notices that nudge nothing, then one more.
+    verifyAnswer = () => json({ valid: false });
+    for (let i = 0; i < ORDER_NOTICES_PER_SELLER_PER_MINUTE; i += 1) await post(t, shippedNotice());
+    await vi.advanceTimersByTimeAsync(1);
+    const last = Date.now();
+    await post(t, shippedNotice());
+    expect(outcomes("ebay_order_notice").at(-1)).toBe("rate_limited");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(Math.max(...orderReads)).toBeGreaterThan(last);
+  });
+});
+
+describe("the shipped subscription", () => {
+  const ensure = (t: T) => t.action(internal.ebayOrderNotices.ensureOrderNotices, { ownerId: OWNER });
+
+  test("a stamped seller gets both topics, order first", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await stamp(t);
+    expect(await ensure(t)).toBe("subscribed");
+    expect(topicsCreated()).toEqual(["ORDER_CONFIRMATION", SHIPPED]);
+    expect(topicOutcomes()).toEqual(["ORDER_CONFIRMATION:subscribed", `${SHIPPED}:subscribed`]);
+  });
+
+  test.each([
+    ["the old consent", true, false],
+    ["the switch off", false, true],
+  ])("with %s only the order topic is asked for", async (_label, on, stamped) => {
+    if (on) switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    if (stamped) await stamp(t);
+    expect(await ensure(t)).toBe("subscribed");
+    expect(topicsCreated()).toEqual(["ORDER_CONFIRMATION"]);
+  });
+
+  test("an existing shipped one for another destination is replaced, leaving the order one", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await stamp(t);
+    ebay.list = () =>
+      json({ subscriptions: [subscription(), subscription({ subscriptionId: "sub-2", topicId: SHIPPED, destinationId: "old" })] });
+    expect(await ensure(t)).toBe("already");
+    expect(events).toContain("delete-subscription:sub-2");
+    expect(events).not.toContain("delete-subscription:sub-1");
+    expect(topicsCreated()).toEqual([SHIPPED]);
+  });
+
+  test.each([
+    ["a 403", () => refusal(403, 195011), "needs_consent"],
+    ["a 500", () => refusal(500), "failed"],
+    ["a 401", () => refusal(401), "failed"],
+    ["a network error", () => { throw new TypeError("down"); }, "failed"],
+  ])("%s on the shipped topic never changes the order result or the sign-in", async (_label, answer, outcome) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await stamp(t);
+    ebay.create = (topic) => (topic === SHIPPED ? answer() : new Response(null, { status: 201 }));
+    expect(await ensure(t)).toBe("subscribed");
+    expect(topicOutcomes()).toEqual(["ORDER_CONFIRMATION:subscribed", `${SHIPPED}:${outcome}`]);
+    expect((await credential(t))?.needsReauth).toBeUndefined();
+  });
+
+  test("a disconnect drops both, and the stamp with them", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    await stamp(t);
+    // Whatever the switch says now.
+    ebay.list = () =>
+      json({ subscriptions: [subscription(), subscription({ subscriptionId: "sub-2", topicId: SHIPPED })] });
+    expect(await t.action(internal.credentials.disconnectEbayAndWithdraw, { userId: OWNER })).toEqual({ ok: true, notEnded: 0 });
+    expect(events).toEqual([
+      "list-subscriptions",
+      "delete-subscription:sub-1",
+      "delete-subscription:sub-2",
+      "forget-session",
+    ]);
+    expect(await settingsRow(t)).toBeNull();
+  });
+});
+
+describe("the reconnect that grants shipped notices", () => {
+  test("is offered only to a healthy, unstamped connection while the switch is on", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    expect((await status(t)).needsShippedReconnect).toBe(false);
+    expect((await begin(t)).refused).toMatch(/Disconnect eBay first/);
+    switchOn();
+    expect((await status(t)).needsShippedReconnect).toBe(true);
+    await stamp(t);
+    expect((await status(t)).needsShippedReconnect).toBe(false);
+    expect((await begin(t)).refused).toMatch(/Disconnect eBay first/);
+  });
+
+  test("is not offered to a sign-in that needs renewing, or a seller conflict", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t, { credential: { needsReauth: true } });
+    expect((await status(t)).needsShippedReconnect).toBe(false);
+    const other = newTest();
+    await seedSeller(other);
+    await other.run(async (ctx) => {
+      const state = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(state!._id, { dormant: "sellerConflict" });
+    });
+    expect((await status(other)).needsShippedReconnect).toBe(false);
+    expect((await begin(other)).refused).toMatch(/Disconnect eBay first/);
+  });
+
+  test("as the same account, with no listings, stamps the connection and subscribes", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    const attempt = await begin(t);
+    expect(attempt.scopes).toContain(SHIPPING_SCOPE);
+    expect((await complete(t, attempt.state)).ok).toBe(true);
+    expect(connectCalls()[0].json).toMatchObject({ expectEbayUserId: EBAY_USER });
+    expect((await settingsRow(t))?.shippedConsent).toBe(NOW);
+    expect((await settingsRow(t))?.connectAsksShipped).toBeUndefined();
+    expect((await status(t)).needsShippedReconnect).toBe(false);
+    expect(await scheduled(t, "ensureOrderNotices")).toHaveLength(1);
+  });
+
+  test.each([
+    ["another account", () => json({ error_class: "account_mismatch" }, 409)],
+    ["eBay refusing the consent", () => json({ error_class: "consent_refused" }, 401)],
+    ["a service fault", () => json({ error_class: "internal" }, 500)],
+    ["an unreadable answer", () => new Response("nope", { status: 200 })],
+  ])("%s is refused and the existing connection stays working", async (_label, answer) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    const before = await credential(t);
+    connectAnswer = answer;
+    const attempt = await begin(t);
+    expect((await complete(t, attempt.state)).ok).toBe(false);
+    expect(connectCalls()[0].json).toMatchObject({ expectEbayUserId: EBAY_USER });
+    expect(events).not.toContain("forget-session");
+    expect(await credential(t)).toMatchObject({ site: before!.site, hasCredentials: true });
+    expect((await credential(t))?.needsReauth).toBeUndefined();
+    expect((await settingsRow(t))?.shippedConsent).toBeUndefined();
+    expect((await status(t)).needsShippedReconnect).toBe(true);
+  });
+
+  test("a cancelled one changes nothing", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    const before = await credential(t);
+    await begin(t);
+    expect(calls).toEqual([]);
+    expect(await credential(t)).toEqual(before);
+    expect((await status(t)).status).toBe("connected");
+    expect((await status(t)).needsShippedReconnect).toBe(true);
+  });
+
+  test("the stamp follows what the attempt asked for, not the switch at the return", async () => {
+    const t = newTest();
+    // Begun with the switch off (not connected), returned with it on.
+    const without = await begin(t);
+    expect(without.scopes).not.toContain(SHIPPING_SCOPE);
+    switchOn();
+    expect((await complete(t, without.state)).ok).toBe(true);
+    expect((await settingsRow(t))?.shippedConsent).toBeUndefined();
+    // Begun with it on, returned with it off.
+    const asked = await begin(t);
+    vi.stubEnv("EBAY_SHIPPED_NOTICES", "");
+    expect((await complete(t, asked.state)).ok).toBe(true);
+    expect((await settingsRow(t))?.shippedConsent).toBe(NOW);
+  });
+
+  test("a later connect without the scope clears the stamp", async () => {
+    const t = newTest();
+    await seedSeller(t, { credential: { needsReauth: true } });
+    await stamp(t);
+    const attempt = await begin(t);
+    expect((await complete(t, attempt.state)).ok).toBe(true);
+    expect((await settingsRow(t))?.shippedConsent).toBeUndefined();
   });
 });
