@@ -23,8 +23,8 @@ export const MAX_PRICE_CHECKLISTS_READ = 200;
  * A suggestion this low or lower is suggested as `SUGGEST_FLOOR_CENTS` (Jason,
  * 2026-12-30: "28¢ or less we should set it to 18¢. Anything 29¢ and up we
  * should set it to whatever value we actually computed"). 18¢ also suits
- * SportLots for when it is back. The suggestion only: a price the collector
- * types or picks is left alone.
+ * SportLots. The suggestion only: a price the collector types or picks is left
+ * alone.
  */
 export const SUGGEST_FLOOR_UP_TO_CENTS = 28;
 export const SUGGEST_FLOOR_CENTS = 18;
