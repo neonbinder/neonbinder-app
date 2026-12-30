@@ -38,5 +38,10 @@ checklist starts the read, and the run can be closed at once.
 - **Someone is using the seeded deployment**: `e2e-run` with a new worker runs `setup` first
   (global). Run `bootstrap`, then the spec, by hand with `WORKER_INDEX=<n>` and `--no-deps`; the
   reset is scoped to the signed-in account. Pick a worker with its own account.
+- **Proving a listing sync saves prices** when the spec's own run reads the checklist too: give the
+  sheet one price before the run, see it in the drawer before the sync (the run's read is done and
+  nothing is queued), then change the sheet. Only a sync can bring the new values.
+- **`catalogCards` scrolls the page** (it opens a row's drawer): call it after a whole-page axe check,
+  never just before, or the quick prices sit half under the sticky "Adding to" bar (`target-size`).
 
 Related: [[patterns_fake_bsc_faults_and_the_call_gate]], [[patterns_sibling_edits_reload_a_local_vite_run]] (my own edit to a hop page mid-setup reloaded it).
