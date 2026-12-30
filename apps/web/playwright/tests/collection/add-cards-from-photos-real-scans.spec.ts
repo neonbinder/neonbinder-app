@@ -328,7 +328,7 @@ test(
     await expect(page.getByRole("button", { name: "Print all stickers", exact: true })).toHaveCount(0);
     // NEO-370: after Done, leaving asks while any column but Saved holds something.
     // Every pair is saved, so none does and the page loads below without a question.
-    for (const column of ["Cropping & reading", "Pairing & matching", "Needs you"]) {
+    for (const column of ["Reading & matching", "Needs you"]) {
       await expect(page.getByRole("region", { name: `${column}, 0`, exact: true })).toBeVisible();
     }
 
