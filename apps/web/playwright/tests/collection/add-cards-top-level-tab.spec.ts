@@ -10,11 +10,11 @@
 //     away ("Pick a binder or box first ..."), nothing waits and no run starts.
 //   - A box: the photos are held for a set, and moving the pick to Main and back keeps
 //     them. The set picked, they go up at once, though it has no common price (NEO-975):
-//     the run bar's note offers one or a price on each card, and stays up on the open run
-//     until 25¢ is set. The open run moves only among boxes, its checklist boxes a copy
+//     the run bar's note asks for one or a price on each card, and stays up on the open run
+//     until 25¢ is set in Common Prices, which the page names only for a box with its set. The open run moves only among boxes, its checklist boxes a copy
 //     into that box, and the card drawer adds to the inventory. A reload keeps the box.
 //   - New run after that reload starts on nothing again. The box with no common price
-//     offers one and shows its Min price; Main picked instead, no price is left
+//     offers one and shows its Default Price for Run; Main picked instead, no price is left
 //     anywhere, Have files into Main, the drawer adds to the collection, and two photos
 //     go up at once. That run moves only among binders.
 //   - That run left open and the page loaded afresh, photos dropped for the box wait for a
@@ -29,7 +29,7 @@
 // checklist and its status lines keep the bare name.
 //
 // Owned elsewhere (R3): what each side's checklist does in full, Remove photos and the
-// Min price kept by a run are `add-cards-holds-photos-until-set`'s; saving cards from a
+// Default Price for Run kept by a run are `add-cards-holds-photos-until-set`'s; saving cards from a
 // box run is `add-cards-box-run-per-card-price`'s; the scanner code itself is
 // `add-cards-scanner-code`'s. A home deleted mid-send, the other way round (a binder's
 // photos and a box run) and a zip are unit-tested.
@@ -56,7 +56,7 @@ import {
   deleteBoxNamed,
   drillToCollectorBase,
   emptyBoxCards,
-  ensureCommonPrice,
+  ensureRunCommonPrice,
   goViaShell,
   intakeDropzone,
   inventoryTabs,
@@ -65,6 +65,8 @@ import {
   pickIntakeSet,
   quantityField,
   quantityList,
+  runCommonPrice,
+  runCommonPrices,
   shortNameOf,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -101,7 +103,7 @@ test(
     const dropzone = intakeDropzone(page);
     const scannerButton = page.getByRole("button", { name: "Use a scanner" });
     const defaults = page.getByRole("button", { name: /^Defaults: / });
-    const minPrice = page.getByRole("textbox", { name: "Min price", exact: true });
+    const runPrice = page.getByRole("textbox", { name: "Default Price for Run", exact: true });
     const doneButton = page.getByRole("button", { name: "Done adding photos" });
     const newRunButton = page.getByRole("button", { name: "New run", exact: true });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
@@ -241,6 +243,10 @@ test(
       await expect(waitingForSet).toBeVisible();
       await expect(page).toHaveURL(/\/add-cards$/);
 
+      // No set yet, so there is no checklist to price.
+      const commonPrices = runCommonPrices(page);
+      await expect(commonPrices).toHaveCount(0);
+
       // --- The set, with no common price: the photos go up at once (NEO-975) -----------------
       const title = await pickIntakeSet(page, TOPPS_CHROME_2024);
       const checklist = page.getByRole("region", { name: `Checklist, ${title}`, exact: true });
@@ -250,19 +256,21 @@ test(
       await expect(picked).toHaveText(boxOption);
       await expectHomeGroups(putThemIn, ["Boxes"]);
       await expect(checklist.getByText(`Adding to ${boxName}`, { exact: true })).toBeVisible();
-      // The open run still offers the price. Read inside the note: a status line says the same words.
+      // The open run still asks for the price, with its one line to set it on. Read inside the note: a status line says the same words.
       await expect(
         priceNote.getByText(`Price tag first! ${title} has no common price yet. Set one, or price each card as you go.`, { exact: true }),
       ).toBeVisible();
+      await expect(commonPrices.getByRole("listitem")).toHaveCount(1);
+      await expect(runCommonPrice(page, title).field).toHaveValue("");
       // Axe reads the page with the list narrowed (nothing in stock): every row of the set
       // makes one read about 20 s (GUIDE "Accessibility checks").
       await show.getByRole("radio", { name: "In stock", exact: true }).click();
       await expect(quantityList(checklist).getByRole("listitem")).toHaveCount(0);
       await expectAccessible(page, { label: "Add Cards into a box, a run under way with no common price for its set" });
 
-      // --- The price set in the note: the note goes, the run stays ---------------------------
+      // --- The price set in Common Prices: the note goes, the run stays ----------------------
       priced = true;
-      await ensureCommonPrice(page, priceNote, title);
+      await ensureRunCommonPrice(page, title);
       await expect(priceNote).toHaveCount(0);
       await expect(page).toHaveURL(openRun);
 
@@ -315,9 +323,10 @@ test(
       await clearCommonPriceIfSet(page, checklist, title);
       priced = false;
       await expect(priceNote).toBeVisible();
+      await expect(commonPrices).toBeVisible();
       await defaults.click();
-      await minPrice.fill("1.25");
-      await minPrice.press("Enter");
+      await runPrice.fill("1.25");
+      await runPrice.press("Enter");
       await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$1\.25$/);
 
       await putThemIn.selectOption({ label: mainOption });
@@ -325,8 +334,9 @@ test(
       await expect(progress).toBeVisible();
       await expect(defaults).toHaveAttribute("aria-expanded", "true");
       await expect(defaults).not.toHaveAccessibleName(/\$/);
-      await expect(minPrice).toHaveCount(0);
+      await expect(runPrice).toHaveCount(0);
       await expect(priceNote).toHaveCount(0);
+      await expect(commonPrices).toHaveCount(0);
       await expect(page.getByRole("button", { name: /common price/i })).toHaveCount(0);
 
       // Have files into Main; Undo takes it back. The drawer is the collection's.

@@ -24,24 +24,42 @@ export function seenPriceButton(scope: Locator, kind: "last sold" | "lowest list
   return scope.getByRole("button", { name: `$${amount} ${kind}, fills ${amount}, for ${card}`, exact: true });
 }
 
-/** How many cards need a last sold price before a checklist suggests a common one. */
+/** How many cards need a price seen before a checklist suggests a common one. */
 export const SUGGESTION_CARDS = 10;
 
 /**
- * Ten last sold prices, in dollars, whose median is 35¢ (the middle two are 0.34 and 0.36). No
- * card sold at 35¢, and the average is 85¢, so only the median reads 35¢.
+ * The suggested common price's button in `scope`, when it is none of the quick prices: `amount`
+ * as it reads ("32¢"). One that is a quick price is `quickPrice(..., { suggested: true })`.
  */
-const LAST_SOLD = [0.46, 0.1, 0.15, 0.2, 0.3, 0.34, 0.36, 0.5, 0.75, 5.34] as const;
+export function suggestedPriceButton(scope: Locator, title: string, amount: string): Locator {
+  return scope.getByRole("button", {
+    name: `Set the common price for ${title} to ${amount}, the suggested common price`,
+    exact: true,
+  });
+}
 
 /**
- * Sheet prices for the first `SUGGESTION_CARDS` of `cards`: the first last sold at $0.46 and is
- * listed from $0.25, the others only have a last sold price.
+ * Sheet prices for the first `SUGGESTION_CARDS` of `cards`. The first last sold at $0.46 and is
+ * listed from $0.25. Each card counts once, at the lower of its two prices, and the suggestion
+ * is their median: 32¢ (the middle two are 0.30 and 0.34). No card has 32¢ and the average is
+ * 83¢; with the first card at its last sold price the median would be 35¢.
  */
-export function pricesSuggesting35(cards: readonly { id: string }[]): BscSheetPrice[] {
-  return LAST_SOLD.map((lastSoldPrice, i) => ({
+export function pricesSuggesting32(cards: readonly { id: string }[]): BscSheetPrice[] {
+  const others = [0.1, 0.15, 0.2, 0.3, 0.34, 0.36, 0.5, 0.75, 5.34];
+  return [
+    { nbCardId: cards[0].id, lastSoldPrice: 0.46, leastPriceForType: 0.25 },
+    ...others.map((lastSoldPrice, i) => ({ nbCardId: cards[i + 1].id, lastSoldPrice })),
+  ];
+}
+
+/**
+ * Sheet prices for the same cards whose median is 28¢ (the middle two are 0.27 and 0.29), which
+ * is suggested as 18¢: 28¢ and under always is, and 29¢ and up as it comes out.
+ */
+export function pricesSuggesting18(cards: readonly { id: string }[]): BscSheetPrice[] {
+  return [0.1, 0.15, 0.2, 0.25, 0.27, 0.29, 0.36, 0.5, 0.75, 5.34].map((leastPriceForType, i) => ({
     nbCardId: cards[i].id,
-    lastSoldPrice,
-    ...(i === 0 ? { leastPriceForType: 0.25 } : {}),
+    leastPriceForType,
   }));
 }
 

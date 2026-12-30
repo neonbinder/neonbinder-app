@@ -5,17 +5,19 @@
 // The run is on a whole set, into a box, so its checklist is known only once a card matches
 // it: that first match is what reads the worker's fake seller sheet. Three cards wait:
 //   - one with both: "$0.46" (last sold) and "$0.25" (lowest listed)
-//   - one only listed: "$0.30" (lowest listed)
+//   - one only listed: "$0.32" (lowest listed)
 //   - one with neither: no button.
 // Nothing is filled until a button is pressed. A press puts its amount in the card's Price,
 // selected, on the tile and in Review alike, and saves nothing: the card stays in Needs you.
 // Every tile links to eBay's sold listings for that card, in a new tab (the link is read,
 // never followed).
-// The checklist has no common price, so "Prices needed" asks for one, in the run's bar above
-// the lanes; ten of its cards have a last sold price, so its row suggests their median, 35¢.
-// "Doesn't cover every marketplace." is read once: by that suggestion while there is one, else
-// at the end of Needs you. Saving the card with no price is refused, and its "Price tag first"
-// note suggests the same 35¢: with two suggestions on the page, only the first (Prices needed)
+// The checklist has no common price, so its line in "Common Prices", in the run's bar above the
+// lanes, has an empty box. Eleven of its cards have a price seen, so the line suggests their
+// median, 32¢ (each card at the lower of its two), in a button after the quick prices. One press
+// sets it: the line stays with $0.32 in its box and the suggestion pressed, and Undo empties it.
+// "Doesn't cover every marketplace." is read once: by that suggestion (with none, in Needs you:
+// home/add-cards-demo's). Saving the card with no price is refused, and its "Price tag first"
+// note suggests the same 32¢: with two suggestions on the page, only the first (Common Prices)
 // says it. Review is modal, so it says it once itself, under its price.
 //
 // NO MODEL IS CALLED for the card check: what it reads and says is recorded per pair
@@ -43,20 +45,23 @@ import {
   deleteBoxNamed,
   drillToCollectorBase,
   expectPhotosSent,
+  expectRunCommonPrice,
   intakeDropzone,
   inventoryTabs,
   openBoxSettings,
   putOtherBoxesInPerson,
+  runCommonPrice,
+  runCommonPrices,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
-  NOT_EVERY_MARKETPLACE,
   SEEN_PRICE_BUTTON,
   SUGGESTION_CARDS,
   connectPriceSeller,
   disconnectPriceSeller,
-  pricesSuggesting35,
+  pricesSuggesting32,
   seenPriceButton,
+  suggestedPriceButton,
   visibleCaveat,
 } from "../../support/price-guide";
 import { drillSetPanelToSet, intakeLanes, pickUseButton, recordScans } from "../../support/wide-pick";
@@ -82,11 +87,11 @@ test(
     let bodyPassed = false;
 
     try {
-      // --- The cards: ten with a last sold price, then one only listed and one with nothing -------
+      // --- The cards: ten with a price that counts to the suggestion, then one only listed and one with nothing -------
       await signIn("/inventory?tab=checklists");
       await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
       const checklist = await drillToCollectorBase(page);
-      // An earlier spec on this worker may have priced Base; "Prices needed" asks only for one without.
+      // An earlier spec on this worker may have priced Base; here its line starts empty.
       await clearCommonPriceIfSet(page, checklist, title);
       const cards = await catalogCards(page, checklist, SUGGESTION_CARDS + 2);
       const [both] = cards;
@@ -107,7 +112,7 @@ test(
       await bscFake.clearLeftovers();
       connected = true;
       await connectPriceSeller(page);
-      await bscFake.setSheetPrices([...pricesSuggesting35(cards), { nbCardId: listedOnly.id, leastPriceForType: 0.3 }]);
+      await bscFake.setSheetPrices([...pricesSuggesting32(cards), { nbCardId: listedOnly.id, leastPriceForType: 0.32 }]);
 
       // --- The run, on the whole set --------------------------------------------------------------------
       const read = (card: typeof both) => ({
@@ -146,7 +151,7 @@ test(
       await expect(seenPriceButton(bothTile, "last sold", "0.46", both.short)).toHaveText("$0.46");
       await expect(seenPriceButton(bothTile, "lowest listed", "0.25", both.short)).toHaveText("$0.25");
       await expect(seenButtons(listedTile)).toHaveCount(1);
-      await expect(seenPriceButton(listedTile, "lowest listed", "0.30", listedOnly.short)).toHaveText("$0.30");
+      await expect(seenPriceButton(listedTile, "lowest listed", "0.32", listedOnly.short)).toHaveText("$0.32");
       await expect(priceOf(neitherTile, neither)).toBeVisible();
       await expect(seenButtons(neitherTile)).toHaveCount(0);
       // Offered, never filled in; and the price's own description says nothing of them.
@@ -172,8 +177,8 @@ test(
       await seenPriceButton(bothTile, "lowest listed", "0.25", both.short).click();
       await expect(bothPrice).toHaveValue("0.25");
       await expect(bothPrice).toBeFocused();
-      await seenPriceButton(listedTile, "lowest listed", "0.30", listedOnly.short).click();
-      await expect(priceOf(listedTile, listedOnly)).toHaveValue("0.30");
+      await seenPriceButton(listedTile, "lowest listed", "0.32", listedOnly.short).click();
+      await expect(priceOf(listedTile, listedOnly)).toHaveValue("0.32");
       await expect(bothPrice).toHaveValue("0.25");
       await expect(priceOf(neitherTile, neither)).toHaveValue("");
       await nothingSaved();
@@ -205,26 +210,27 @@ test(
         await expect(t.getByRole("button", { name: `Copy ${card.short}`, exact: true })).toBeVisible();
       }
 
-      // --- Prices needed suggests the checklist's median, apart from the quick prices -----------------------------
-      const prices = page.getByRole("region", { name: "Prices needed", exact: true });
-      const suggested = "Suggested common price: 35¢, from the sales we've seen for this checklist";
+      // --- Common Prices suggests the checklist's median, apart from the quick prices -----------------------------
+      const prices = runCommonPrices(page);
+      const { line: priceLine, field: commonPrice } = runCommonPrice(page, title);
+      const suggested = suggestedPriceButton(priceLine, title, "32¢");
+      const quick = priceLine.getByRole("group", { name: `Quick common prices for ${title}`, exact: true });
       await expect(prices.getByRole("listitem")).toHaveCount(1);
-      await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
-      const use = prices.getByRole("button", { name: `Use 35¢ as the common price for ${title}`, exact: true });
-      await expect(use).toHaveText("Use 35¢");
-      await expect(use).toHaveAccessibleDescription(suggested);
-      await expect(
-        prices.getByRole("group", { name: `Quick common prices for ${title}`, exact: true }).getByRole("button"),
-      ).toHaveCount(3);
-      // In the run's bar: under its settings and above every lane, Pairing & matching included.
+      await expect(commonPrice).toHaveValue("");
+      await expect(suggested).toHaveText("32¢");
+      await expect(suggested).toHaveAttribute("aria-pressed", "false");
+      // Six quick prices, none of them the suggestion.
+      await expect(quick.getByRole("button")).toHaveCount(6);
+      await expect(suggestedPriceButton(quick, title, "32¢")).toHaveCount(0);
+      // In the run's bar: under its settings and above every lane, Reading & matching included.
       const top = async (l: Locator) => (await l.boundingBox())?.y ?? Number.NaN;
       const bottom = async (l: Locator) => {
         const box = await l.boundingBox();
         return box ? box.y + box.height : Number.NaN;
       };
-      const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
+      const working = page.getByRole("region", { name: /^Reading & matching, \d+$/ });
       const listBottom = await bottom(prices);
-      expect(listBottom).toBeLessThanOrEqual(await top(pairing));
+      expect(listBottom).toBeLessThanOrEqual(await top(working));
       expect(listBottom).toBeLessThanOrEqual(await top(waiting));
       expect(await top(prices)).toBeGreaterThanOrEqual(await bottom(page.getByRole("button", { name: /^Defaults: / })));
       // The caveat is said here, with the suggestion, and nowhere else.
@@ -241,30 +247,32 @@ test(
           { exact: true },
         ),
       ).toBeVisible();
-      await expect(note.getByText(suggested, { exact: true })).toBeVisible();
-      await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
+      await expect(suggestedPriceButton(note, title, "32¢")).toBeVisible();
+      await expect(suggested).toBeVisible();
       await expect(visibleCaveat(page)).toHaveCount(1);
       await expect(visibleCaveat(prices)).toHaveCount(1);
       await expect(visibleCaveat(note)).toHaveCount(0);
       await expectAccessible(page, { within: note, label: "Add cards, a refused card's note with a suggested common price" });
       await nothingSaved();
 
-      // --- With no suggestion left, the caveat ends Needs you instead; Undo brings both back ----------------------
+      // --- One press sets it, and the line stays; Undo empties it again -------------------------------------------
       priced = true;
-      await use.click();
-      await expect(prices.getByText("Priced at $0.35", { exact: true })).toBeVisible();
-      await expect(prices.getByText(suggested, { exact: true })).toHaveCount(0);
-      // The refused card's note has nothing left to ask.
+      await suggested.click();
+      await expect(said(`Common price for ${title} is $0.32`)).toBeVisible();
+      await expectRunCommonPrice(page, title, "0.32");
+      await expect(suggested).toHaveAttribute("aria-pressed", "true");
+      // The refused card's note has nothing left to ask, and the card starts at the common price now.
       await expect(note).toHaveCount(0);
+      await expect(priceOf(neitherTile, neither)).toHaveValue("0.32");
+      // Still suggested, so the caveat stays with it.
       await expect(visibleCaveat(page)).toHaveCount(1);
-      await expect(visibleCaveat(waiting)).toHaveCount(1);
-      // The lane's last words, after its last card.
-      expect((await waiting.ariaSnapshot()).trimEnd().split("\n").at(-1)).toContain(NOT_EVERY_MARKETPLACE);
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
-      await expect(prices.getByText(suggested, { exact: true })).toBeVisible();
-      priced = false;
       await expect(visibleCaveat(prices)).toHaveCount(1);
-      await expect(visibleCaveat(waiting)).toHaveCount(0);
+      await expectAccessible(page, { within: prices, label: "Add cards, Common Prices set to the suggested price" });
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expectRunCommonPrice(page, title, "");
+      priced = false;
+      await expect(suggested).toHaveAttribute("aria-pressed", "false");
+      await expect(priceOf(neitherTile, neither)).toHaveValue("");
       await nothingSaved();
 
       // --- Clean up (R7): nothing was saved -------------------------------------------------------------------------

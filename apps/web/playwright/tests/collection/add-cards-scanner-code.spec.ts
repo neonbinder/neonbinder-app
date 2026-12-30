@@ -41,7 +41,7 @@ import type { Locator, Page } from "@playwright/test";
 import {
   TOPPS_CHROME_2024_FUTURE_STARS,
   clearCommonPriceIfSet,
-  ensureCommonPrice,
+  ensureRunCommonPrice,
   pickIntakeSet,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -169,7 +169,7 @@ test(
       // The set's checklist, the tab's last block, is where a price an earlier spec left is cleared.
       const checklistName = `Checklist, ${title}`;
       await clearCommonPriceIfSet(page, page.getByRole("region", { name: checklistName, exact: true }), title);
-      // NEO-975: a set with no common price holds nothing. The run bar's note offers one
+      // NEO-975: a set with no common price holds nothing. The run bar's note says so
       // (scoped to the note: a screen-reader-only status line can say the same words).
       const priceNote = page.getByRole("group", { name: "Price tag first", exact: true });
       const noteLine = priceNote.getByText(`Price tag first! ${title} has no common price yet. Set one, or price each card as you go.`, {
@@ -185,8 +185,8 @@ test(
       // The code is out with no price set, and the note is still up for the run.
       await expect(noteLine).toBeVisible();
       await expectAccessible(page, { label: "Add cards into a box, scanner code shown with no common price for the set" });
-      // A price from the note takes the note down; the run and its code stay.
-      await ensureCommonPrice(page, priceNote, title);
+      // A price from the run's Common Prices takes the note down; the run and its code stay.
+      await ensureRunCommonPrice(page, title);
       await expect(priceNote).toHaveCount(0);
       await expect(page.getByRole("group", { name: "Scanner code" })).toBeVisible();
       await page.getByRole("button", { name: "Done adding photos" }).click();
