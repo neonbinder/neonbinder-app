@@ -219,6 +219,7 @@ export function createApp(deps: AppDeps): express.Express {
       afterMissesRestore: holdForMisses,
       resetIdentity: identity.resetIdentity ? (sel) => identity.resetIdentity!(sel) : undefined,
       ebayTokens,
+      ebayPublicKey,
       myslabsTokens,
     }),
   );

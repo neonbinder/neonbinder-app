@@ -18,6 +18,7 @@ import { settleWithin, type MissOwner, type StateStore } from "../state";
 import { MISS_WRITE_BUDGET_MS, UNRECORDED_HEADER, bearerToken, headerScope, nearMiss } from "../routes/api";
 import { UNAUTHORIZED_BODY, ebayErrorBody } from "./errors";
 import type { NotificationKey } from "./notificationKey";
+import { topicAnswer } from "./notifications";
 import { tokenAnswer } from "./oauth";
 import { ebayTemplatesFor, matchEbayRoute } from "./paths";
 import { sellerOf } from "./state";
@@ -125,6 +126,17 @@ export function ebayRouter(deps: EbayRouterDeps): Router {
         return;
       }
       res.json({ algorithm: "ECDSA", digest: "SHA1", key: publicKey.publicPem });
+      return;
+    }
+
+    if (route.op === "getTopic") {
+      if (!tokens.isApp(bearerToken(req))) {
+        unauthorized(res);
+        return;
+      }
+      const topic = topicAnswer(route.params.topicId);
+      if (topic) send(res, topic);
+      else needsModel(res, method, path, owner);
       return;
     }
 

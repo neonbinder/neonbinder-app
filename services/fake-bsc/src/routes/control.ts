@@ -16,6 +16,7 @@ import { log } from "../log";
 import { mountEbayControls } from "../ebay/control";
 import { compareEbayDrift } from "../ebay/drift";
 import type { EbayTokens } from "../ebay/tokens";
+import type { NotificationKey } from "../ebay/notificationKey";
 import { mountMyslabsControls } from "../myslabs/control";
 import type { MyslabsTokens } from "../myslabs/tokens";
 
@@ -35,6 +36,8 @@ export interface ControlDeps {
   resetIdentity?: (sel: NamespaceSelector) => void;
   /** The fake eBay's tokens: its consent mints codes, `/__fake/reset-all` revokes them. Absent: no eBay controls. */
   ebayTokens?: EbayTokens;
+  /** Signs `/__fake/ebay/order-notice`. Absent: no such control. */
+  ebayPublicKey?: NotificationKey;
   /** The fake MySlabs' tokens: `/__fake/reset-all` revokes them. The MySlabs controls are always mounted. */
   myslabsTokens?: MyslabsTokens;
 }
@@ -156,7 +159,7 @@ export function controlRouter(deps: ControlDeps): Router {
   });
 
   // The fake eBay's consent, seller seeding and orders (CONTRACT.md, "Fake eBay").
-  if (deps.ebayTokens) mountEbayControls(router, { state, tokens: deps.ebayTokens, now, json: small });
+  if (deps.ebayTokens) mountEbayControls(router, { state, tokens: deps.ebayTokens, notificationKey: deps.ebayPublicKey, now, json: small });
   // The fake MySlabs' client pair, sales and slab list (CONTRACT.md, "Fake MySlabs").
   mountMyslabsControls(router, { state, now, json: small });
 

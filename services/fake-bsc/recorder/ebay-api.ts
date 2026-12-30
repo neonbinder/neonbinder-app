@@ -184,13 +184,14 @@ export class EbayApi {
   lastGrant: EbayResponse | null = null;
 
   /** The run's user token, by the refresh grant. A second grant is refused unless `regrant` allows it. */
-  async grantUser(opts: { regrant?: boolean } = {}): Promise<EbayResponse> {
+  async grantUser(opts: { regrant?: boolean; noScope?: boolean } = {}): Promise<EbayResponse> {
     if (this.refreshGrants >= (opts.regrant ? 2 : 1)) throw new Error("one refresh grant per run (two with the cleanup's single re-grant)");
     this.refreshGrants += 1;
     this.userToken = await this.grant("POST identity/v1/oauth2/token (refresh_token)", {
       grant_type: "refresh_token",
       refresh_token: this.creds.refreshToken,
-      scope: EBAY_SCOPES.join(" "),
+      // `noScope`: the token keeps whatever the seller consented to (NEO-1118, `ebay-notice check`).
+      ...(opts.noScope ? {} : { scope: EBAY_SCOPES.join(" ") }),
     });
     return this.lastGrant!;
   }
