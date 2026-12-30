@@ -387,6 +387,16 @@ describe("keeping the keyboard (NEO-844)", () => {
       </Theme>,
     );
     expect(screen.getByRole("group", { name: "Quick common prices for Base" }).getAttribute("aria-describedby")).toBe("sentence");
+    cleanup();
+    // The suggested price's own button sits outside the group, so it says the reason itself.
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} describedBy="sentence" suggestedCents={35} offer="button" />
+      </Theme>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Set the common price for Base to 35¢, the suggested common price" }).getAttribute("aria-describedby"),
+    ).toBe("sentence");
   });
 });
 

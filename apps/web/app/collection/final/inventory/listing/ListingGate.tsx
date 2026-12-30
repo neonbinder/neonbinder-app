@@ -209,8 +209,8 @@ export function ChecklistGateText({
 /**
  * Photo intake's note. A missing condition holds it: while the run still takes
  * photos they go up once it's fixed. NEO-975: a missing common price holds
- * nothing, so its line gives both ways out, the common price (the choices right
- * beside the note) or a price on each card. The condition is picked in
+ * nothing, so its line gives both ways out, the common price (in the run bar's
+ * Common Prices) or a price on each card. The condition is picked in
  * Defaults. A marketplace is named only for the condition, as in
  * `checklistGateLine`.
  */
@@ -226,7 +226,7 @@ export function intakeGateLine(
     return `${lead(missing)} ${set} has no common price yet. Set one, or price each card as you go.`;
   }
   if (missing.needsPrice) {
-    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Pick a condition in Defaults ${then} Set a common price here, or price each card as you go.`;
+    return `${lead(missing)} ${set} has no common price yet, and ${homeName} sells on your marketplaces. Pick a condition in Defaults ${then} Set a common price in Common Prices, or price each card as you go.`;
   }
   return `${lead(missing)} ${homeName} sells on your marketplaces. Pick one in Defaults ${then}`;
 }
