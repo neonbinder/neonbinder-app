@@ -1,7 +1,8 @@
 // NEO-939 (R1): Add cards on ONE checklist reads each card's serial number for the
-// collector: the field says it is being read, "Save N matched" leaves the card out until
-// the read is in, the number then fills in and holds the Count at one, and the saved copy
-// carries it. NEO-1087: the matched tile's copy button puts the comps search line on the
+// collector: "Save N matched" leaves the card out until the read is in, the number then
+// shows on its tile and holds the Count at one, and the saved copy carries it. NEO-1098: the
+// checklist has no print run, so the tile asks for no serial number until one is read; the
+// card's Review always has the field, and says it is being read. NEO-1087: the matched tile's copy button puts the comps search line on the
 // clipboard (year, set and player: no "Base", card number or serial number) and saves
 // nothing.
 //
@@ -106,10 +107,18 @@ test(
       // below could be over before it was looked at, or never begin.
       await expect.poll(() => news.holding()).toBe(true);
       await expect(matched.getByText(/^Matched \d+%$/)).toBeVisible();
-      await expect(serial).toHaveValue("");
-      await expect(serial).toHaveAccessibleDescription(/Still reading the serial number\./);
-      await expect(matched.getByPlaceholder("Reading…", { exact: true })).toBeVisible();
       await expect(waiting.getByRole("button", { name: "Save 0 matched", exact: true })).toBeDisabled();
+      // No print run and nothing read yet: the tile has no field for one, and Review does.
+      await expect(serial).toHaveCount(0);
+      await matched.getByRole("button", { name: `Review ${label}`, exact: true }).click();
+      const review = page.getByRole("dialog", { name: label, exact: true });
+      const reviewSerial = review.getByRole("textbox", { name: `Serial number, ${label}`, exact: true });
+      await expect(reviewSerial).toHaveValue("");
+      await expect(reviewSerial).toHaveAccessibleDescription(/Still reading the serial number\./);
+      await expect(review.getByPlaceholder("Reading…", { exact: true })).toBeVisible();
+      await expectAccessible(page, { within: review, label: "Add cards on one checklist, a card's review while its serial number is read" });
+      await review.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(review).toBeHidden();
       // A count typed meanwhile must not outlive the serial number.
       await expect(count).not.toHaveAttribute("readonly", "");
       await count.fill("3");

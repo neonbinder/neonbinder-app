@@ -34,11 +34,11 @@ test(
       .getByRole("button", { name: "Yes", exact: true })
       .first();
     await expect(yes).toBeEnabled();
-    // --- NEO-943: pairing and matching are one column, here as on the signed-in tab ---
-    const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
-    await expect(pairing).toBeVisible();
-    await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
-    await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
+    // --- NEO-943, NEO-1098: reading, pairing and matching are one column, here as on the signed-in tab ---
+    const working = page.getByRole("region", { name: /^Reading & matching, \d+$/ });
+    await expect(working).toBeVisible();
+    await expect(working.getByRole("heading", { level: 2, name: "Reading & matching", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: /^(Reading|Cropping & reading|Pairing|Matching|Pairing & matching), \d+$/ })).toHaveCount(0);
     // --- NEO-1098: a binder card has no price to fill, so no prices seen; it still links to eBay's sold listings ---
     const firstTile = review.getByRole("listitem").first();
     await expect(firstTile.getByText("#1 Ohtani", { exact: true })).toBeVisible();
