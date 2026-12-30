@@ -1,5 +1,10 @@
 /**
- * NEO-1118 — eBay's ORDER_CONFIRMATION notice.
+ * NEO-1118 — eBay's ORDER_CONFIRMATION notice, and (NEO-1124) its
+ * ITEM_MARKED_SHIPPED notice on the same route, destination and token. The
+ * shipped one is taken only while shipped notices are on
+ * (`lib/ebayEnv.ebayShippedNoticesOn`). Its seller is `data.publicUserId`,
+ * never the username; a notice about something the seller bought names
+ * another seller and matches no one.
  *
  * The notice is only a CUE: when a genuine one arrives for a seller NB knows,
  * that seller's ordinary sales poll is asked to run now
@@ -16,6 +21,7 @@
  * notice names a seller NB would act on):
  *   over 64 KB                                          413
  *   another topic, or no usable seller id               200, dropped
+ *   a shipped notice while the switch is off            200, dropped
  *   eBay paused, or no profile holds that seller id     200, dropped
  *   a check is already pending for the seller           200
  *   over 10 a minute for the seller, or 15 overall      200, dropped
@@ -25,7 +31,7 @@
  *   signature invalid / verifier unreachable /
  *     verification not configured                       412 / 500 / 503
  *   otherwise: the poll is asked for                    200
- * Logs carry the outcome and duration only: no seller, order or notice ids.
+ * Logs carry the topic, outcome and duration only: no seller, order or notice ids.
  *
  * The overall limit holds its worst minute (a full bucket plus a minute's
  * refill) to 30 of the browser service's 60 webhook calls a minute, which
@@ -34,15 +40,16 @@
  * Subscriptions: each seller is subscribed with their own token
  * (`ensureOrderNotices`), after Connect and by the daily cron
  * (`ensureAllOrderNotices`, also the one-off backfill). Nothing subscribes
- * without a destination id. No subscription id is stored.
+ * without a destination id. No subscription id is stored. The shipped topic is
+ * added only for a seller whose consent asked for its scope.
  */
 import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
 import { v } from "convex/values";
-import { httpAction, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { httpAction, internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { components, internal } from "./_generated/api";
 import { isPlatformPaused } from "./marketplacePause";
 import { listingCredentialOf, platformReachable } from "./listingOutbox";
-import { ebayConfigured } from "./lib/ebayEnv";
+import { ebayConfigured, ebayShippedNoticesOn } from "./lib/ebayEnv";
 import { isRecord } from "./lib/ebayListing";
 import {
   EBAY_ORDER_NOTICE_ROUTE,
@@ -57,12 +64,16 @@ import {
 import {
   EBAY_NOTIFICATION_ERRORS,
   EBAY_ORDER_NOTICE_TOPIC,
+  EBAY_SHIPPED_NOTICE_TOPIC,
   createSubscription,
   deleteSubscription,
   enableSubscription,
   getSubscriptions,
   openEbaySellerSession,
   type EbayFailure,
+  type EbayNoticeTopic,
+  type EbaySellerSession,
+  type EbaySubscriptionView,
 } from "./adapters/ebaySeller";
 
 /** Notices for one seller, and for everyone, that reach the verifier in a minute. */
@@ -100,8 +111,12 @@ export const ebayOrderNoticeChallenge = httpAction(async (_ctx, req) => {
   return await answerEbayChallenge(req, ebayOrderNoticeToken(), endpointUrl());
 });
 
-/** The seller id an ORDER_CONFIRMATION notice names (`notification.data.user.userId`), or null. */
-function orderNoticeUserId(raw: string): string | null {
+/**
+ * The topic of a notice NB takes and the seller it names, or null. An order
+ * notice names them at `notification.data.user.userId`, a shipped one at
+ * `notification.data.publicUserId`; a username is never read.
+ */
+function readNotice(raw: string): { topic: EbayNoticeTopic; ebayUserId: string } | null {
   let body: unknown = null;
   try {
     body = JSON.parse(raw);
@@ -111,37 +126,46 @@ function orderNoticeUserId(raw: string): string | null {
   const metadata = isRecord(body) && isRecord(body.metadata) ? body.metadata : null;
   const notification = isRecord(body) && isRecord(body.notification) ? body.notification : null;
   const data = notification && isRecord(notification.data) ? notification.data : null;
-  const user = data && isRecord(data.user) ? data.user : null;
-  const userId = typeof user?.userId === "string" ? user.userId : "";
-  return metadata?.topic === EBAY_ORDER_NOTICE_TOPIC && EBAY_USER_ID_RE.test(userId) ? userId : null;
+  if (!data) return null;
+  const topic = metadata?.topic;
+  let named: unknown;
+  if (topic === EBAY_ORDER_NOTICE_TOPIC) named = isRecord(data.user) ? data.user.userId : undefined;
+  else if (topic === EBAY_SHIPPED_NOTICE_TOPIC) named = data.publicUserId;
+  else return null;
+  return typeof named === "string" && EBAY_USER_ID_RE.test(named) ? { topic, ebayUserId: named } : null;
 }
 
 /** Warn, never error: a flood of forged notices must not page anyone. */
-function logNotice(outcome: string, startedAt: number): void {
+function logNotice(outcome: string, startedAt: number, topic: EbayNoticeTopic | undefined): void {
   const log = outcome === "unavailable" || outcome === "not_configured" ? console.warn : console.log;
   log(
     JSON.stringify({
       msg: "ebay_order_notice",
       platform: "ebay",
       operation: "notice",
+      ...(topic !== undefined ? { topic } : {}),
       outcome,
       durationMs: Date.now() - startedAt,
     }),
   );
 }
 
-/** POST: a seller has a new order. See the file header for the order of the checks. */
+/** POST: a seller has a new order, or one was marked shipped. See the file header for the order of the checks. */
 export const ebayOrderNotice = httpAction(async (ctx, req) => {
   const startedAt = Date.now();
+  let topic: EbayNoticeTopic | undefined;
   const answer = (status: number, outcome: string): Response => {
-    logNotice(outcome, startedAt);
+    logNotice(outcome, startedAt, topic);
     return new Response(null, { status });
   };
 
   const raw = await readEbayNoticeBody(req);
   if (raw === null) return answer(413, "too_large");
-  const ebayUserId = orderNoticeUserId(raw);
-  if (ebayUserId === null) return answer(200, "not_an_order");
+  const notice = readNotice(raw);
+  if (notice === null) return answer(200, "not_an_order");
+  topic = notice.topic;
+  if (topic === EBAY_SHIPPED_NOTICE_TOPIC && !ebayShippedNoticesOn()) return answer(200, "switched_off");
+  const { ebayUserId } = notice;
   if (isPlatformPaused("ebay")) return answer(200, "paused");
   const owners: string[] = await ctx.runQuery(internal.ebayOrderNotices.ownersForOrderNotice, { ebayUserId });
   if (owners.length === 0) return answer(200, "no_owner");
@@ -220,26 +244,18 @@ function refusalOutcome(failure: EbayFailure): SubscriptionOutcome {
  * names another destination is deleted and created again for NB's. Safe to
  * run again. A seller whose consent does not cover the topic (`needs_consent`)
  * stays on the 15-minute poll.
+ *
+ * NEO-1124: after that, the same for the shipped topic, only while shipped
+ * notices are on and the seller's consent is stamped. The answer is always the
+ * order topic's; whatever happens to the shipped one is only logged.
  */
 export const ensureOrderNotices = internalAction({
   args: { ownerId: v.string() },
   returns: outcomeValidator,
   handler: async (ctx, args): Promise<SubscriptionOutcome> => {
     const startedAt = Date.now();
-    const done = (outcome: SubscriptionOutcome): SubscriptionOutcome => {
-      // A disabled destination stops every seller's notices: that one is an error.
-      const log = outcome === "destination_disabled" ? console.error : console.log;
-      log(
-        JSON.stringify({
-          msg: "ebay_order_subscription",
-          platform: "ebay",
-          operation: "ensureOrderNotices",
-          outcome,
-          durationMs: Date.now() - startedAt,
-        }),
-      );
-      return outcome;
-    };
+    const done = (outcome: SubscriptionOutcome): SubscriptionOutcome =>
+      logSubscription(EBAY_ORDER_NOTICE_TOPIC, outcome, startedAt);
     const destinationId = ebayOrderNoticeDestinationId();
     if (destinationId === null) return done("not_configured");
     const opened = await openEbaySellerSession(ctx, args.ownerId);
@@ -247,20 +263,87 @@ export const ensureOrderNotices = internalAction({
     const session = opened.value;
     const listed = await getSubscriptions(ctx, session);
     if (!listed.ok) return done(refusalOutcome(listed.failure));
-    const existing = listed.value.find((s) => s.topicId === EBAY_ORDER_NOTICE_TOPIC);
-    if (existing) {
-      if (existing.destinationId === null || existing.destinationId === destinationId) {
-        if (existing.status === "ENABLED") return done("already");
-        const enabled = await enableSubscription(ctx, session, existing.subscriptionId);
-        return done(enabled.ok ? "enabled" : refusalOutcome(enabled.failure));
-      }
-      const dropped = await deleteSubscription(ctx, session, existing.subscriptionId);
-      if (!dropped.ok) return done(refusalOutcome(dropped.failure));
+    const outcome = done(await ensureTopic(ctx, session, destinationId, EBAY_ORDER_NOTICE_TOPIC, listed.value));
+    await ensureShippedTopic(ctx, args.ownerId, session, destinationId, listed.value);
+    return outcome;
+  },
+});
+
+function logSubscription(topic: EbayNoticeTopic, outcome: SubscriptionOutcome, startedAt: number): SubscriptionOutcome {
+  // A disabled destination stops every seller's notices: that one is an error.
+  const log = outcome === "destination_disabled" ? console.error : console.log;
+  log(
+    JSON.stringify({
+      msg: "ebay_order_subscription",
+      platform: "ebay",
+      operation: "ensureOrderNotices",
+      topic,
+      outcome,
+      durationMs: Date.now() - startedAt,
+    }),
+  );
+  return outcome;
+}
+
+/** One topic: leave it, enable it, replace one for another destination, or create it. */
+async function ensureTopic(
+  ctx: Pick<ActionCtx, "runAction">,
+  session: EbaySellerSession,
+  destinationId: string,
+  topic: EbayNoticeTopic,
+  subscriptions: EbaySubscriptionView[],
+): Promise<SubscriptionOutcome> {
+  const existing = subscriptions.find((s) => s.topicId === topic);
+  if (existing) {
+    if (existing.destinationId === null || existing.destinationId === destinationId) {
+      if (existing.status === "ENABLED") return "already";
+      const enabled = await enableSubscription(ctx, session, existing.subscriptionId);
+      return enabled.ok ? "enabled" : refusalOutcome(enabled.failure);
     }
-    const created = await createSubscription(ctx, session, destinationId);
-    if (created.ok) return done("subscribed");
-    if (created.failure.errorIds?.includes(EBAY_NOTIFICATION_ERRORS.subscriptionExists)) return done("already");
-    return done(refusalOutcome(created.failure));
+    const dropped = await deleteSubscription(ctx, session, existing.subscriptionId);
+    if (!dropped.ok) return refusalOutcome(dropped.failure);
+  }
+  const created = await createSubscription(ctx, session, destinationId, topic);
+  if (created.ok) return "subscribed";
+  if (created.failure.errorIds?.includes(EBAY_NOTIFICATION_ERRORS.subscriptionExists)) return "already";
+  return refusalOutcome(created.failure);
+}
+
+/**
+ * NEO-1124: the shipped topic, for a stamped seller while the switch is on.
+ * Never throws, and its session never renews the token (`reauthAttempted`),
+ * so nothing here can mark the seller as needing to sign in again.
+ */
+async function ensureShippedTopic(
+  ctx: Pick<ActionCtx, "runAction" | "runQuery">,
+  ownerId: string,
+  session: EbaySellerSession,
+  destinationId: string,
+  subscriptions: EbaySubscriptionView[],
+): Promise<void> {
+  if (!ebayShippedNoticesOn()) return;
+  const startedAt = Date.now();
+  try {
+    const stamped: boolean = await ctx.runQuery(internal.ebayOrderNotices.hasShippedConsent, { ownerId });
+    if (!stamped) return;
+    const shipped: EbaySellerSession = { ...session, reauthAttempted: true, reauth: undefined };
+    const outcome = await ensureTopic(ctx, shipped, destinationId, EBAY_SHIPPED_NOTICE_TOPIC, subscriptions);
+    logSubscription(EBAY_SHIPPED_NOTICE_TOPIC, outcome, startedAt);
+  } catch {
+    logSubscription(EBAY_SHIPPED_NOTICE_TOPIC, "failed", startedAt);
+  }
+}
+
+/** Whether the owner's eBay connection was granted the shipping scope. */
+export const hasShippedConsent = internalQuery({
+  args: { ownerId: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const settings = await ctx.db
+      .query("ebaySellerSettings")
+      .withIndex("by_owner", (q) => q.eq("ownerId", args.ownerId))
+      .unique();
+    return settings?.shippedConsent !== undefined;
   },
 });
 

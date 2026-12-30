@@ -95,6 +95,17 @@ describe("ebayConsent", () => {
     expect(headersOf(spy).get("x-nb-fake-id-token")).toBe("stub-id-token");
   });
 
+  test("the consent page's scope goes with it, and anything else is refused (NEO-1124)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ code: "c3" }));
+    const scope = "https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/commerce.shipping";
+    await t().action(internal.fakeBsc.ebayConsent, { ns: NS, scope });
+    expect(bodyOf(spy)).toEqual({ ns: NS, scope });
+    await expect(t().action(internal.fakeBsc.ebayConsent, { ns: NS, scope: "a\n<b>" })).rejects.toThrow(/scope/);
+    await expect(t().action(internal.fakeBsc.ebayConsent, { ns: NS, scope: "x".repeat(1001) })).rejects.toThrow(/scope/);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   test("the second eBay account for the same user is asked for by seller", async () => {
     armFake();
     const spy = stubFetch(() => Response.json({ code: "c2" }));
@@ -378,6 +389,13 @@ describe("ebayOrderNotice (NEO-1118)", () => {
     expect(out).toEqual({ ok: true, skipped: false, body: BODY, signature: "c2lnbmF0dXJl" });
     expect(urlOf(spy)).toBe(`${FAKE_ORIGIN}/__fake/ebay/order-notice`);
     expect(bodyOf(spy)).toEqual({ ns: NS, orderId: "11-1" });
+  });
+
+  test("names the topic when one is asked for (NEO-1124)", async () => {
+    armFake();
+    const spy = stubFetch(() => Response.json({ body: BODY, signature: "c2ln" }));
+    await t().action(internal.fakeBsc.ebayOrderNotice, { ns: NS, orderId: "11-1", topic: "ITEM_MARKED_SHIPPED" });
+    expect(bodyOf(spy)).toEqual({ ns: NS, orderId: "11-1", topic: "ITEM_MARKED_SHIPPED" });
   });
 
   test("passes the fake's 409 (no subscription yet) back with its status", async () => {

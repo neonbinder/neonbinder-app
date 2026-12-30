@@ -5,6 +5,8 @@ import {
   FAKE_EBAY_RU_NAME,
   __resetEbayFakeLogThrottle,
   ebayAuthorizeUrl,
+  ebayShippedNoticesOn,
+  EBAY_SHIPPING_SCOPE,
   ebayConfig,
   ebayConfigured,
   ebayHasPictureUpload,
@@ -225,5 +227,33 @@ describe("the fake eBay (NEO-555)", () => {
     expect(ebayConfig()).toMatchObject({ environment: "sandbox", clientId: "cid", apiBase: "https://api.sandbox.ebay.com" });
     fakeEnv({ EBAY_ENVIRONMENT: "production", EBAY_CLIENT_ID: "cid", EBAY_RU_NAME: "ru" });
     expect(ebayConfig()).toMatchObject({ environment: "production", apiBase: "https://api.ebay.com" });
+  });
+});
+
+describe("shipped notices (NEO-1124)", () => {
+  const wired = { EBAY_CLIENT_ID: "c", EBAY_RU_NAME: "r", EBAY_ENVIRONMENT: "production" };
+
+  test("are on only for EBAY_SHIPPED_NOTICES=on, or the fake", () => {
+    expect(ebayShippedNoticesOn(wired)).toBe(false);
+    expect(ebayShippedNoticesOn({ ...wired, EBAY_SHIPPED_NOTICES: "true" })).toBe(false);
+    expect(ebayShippedNoticesOn({ ...wired, EBAY_SHIPPED_NOTICES: "on" })).toBe(true);
+    expect(
+      ebayShippedNoticesOn({
+        EBAY_ENVIRONMENT: "fake",
+        TESTING_RESET_SECRET: "s",
+        NEONBINDER_BSC_API_BASE: "https://neonbinder-fake-bsc-abc123-uc.a.run.app",
+        NEONBINDER_FAKE_BSC_KEY: "caller-key",
+      }),
+    ).toBe(true);
+  });
+
+  test("the consent URL asks for the shipping scope only when told to; otherwise exactly the five", () => {
+    const config = ebayConfig(wired)!;
+    const scopes = (ask?: boolean) =>
+      new URL(ebayAuthorizeUrl(config, "n", ask)).searchParams.get("scope")?.split(" ");
+    expect(scopes()).toEqual([...EBAY_SCOPES]);
+    expect(scopes(false)).toEqual([...EBAY_SCOPES]);
+    expect(scopes(true)).toEqual([...EBAY_SCOPES, EBAY_SHIPPING_SCOPE]);
+    expect(EBAY_SCOPES).toHaveLength(5);
   });
 });

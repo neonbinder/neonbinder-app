@@ -45,9 +45,21 @@ import {
 import { internal } from "./_generated/api";
 import { requireSignedIn } from "./auth";
 import { isPlatformPaused } from "./marketplacePause";
-import { kickListingDrain, listingStateOf, pushesCounts, stopListingForSite } from "./listingOutbox";
+import {
+  kickListingDrain,
+  listingCredentialOf,
+  listingStateOf,
+  pushesCounts,
+  stopListingForSite,
+} from "./listingOutbox";
 import { platformSettings } from "./listingSync";
-import { ebayAuthorizeUrl, ebayConfig, ebayConfigured, type EbayEnvironment } from "./lib/ebayEnv";
+import {
+  ebayAuthorizeUrl,
+  ebayConfig,
+  ebayConfigured,
+  ebayShippedNoticesOn,
+  type EbayEnvironment,
+} from "./lib/ebayEnv";
 import {
   answerEbayChallenge,
   ebayOrderNoticeDestinationId,
@@ -96,17 +108,18 @@ import { encodeEbayReturnState, isAllowedEbayReturnOrigin } from "../lib/marketp
 const NOT_CONFIGURED = "eBay isn't hooked up on this NeonBinder yet.";
 const PAUSED = "eBay is on pause for now. Check back soon.";
 const NOT_CONNECTED = "Connect your eBay seller account first.";
-const NONCE_STALE = "That eBay hookup timed out. Press Connect again.";
+const NONCE_STALE = "That eBay hookup timed out. Give it another go.";
 const ACCOUNT_SWITCH = "Disconnect eBay first, then connect the other account.";
 const CONNECT_ERRORS: Record<EbayConnectError, string> = {
   busy: "NeonBinder is already working on your eBay hookup. Give it a sec and try again.",
   notConfigured: NOT_CONFIGURED,
-  consentRefused: "eBay didn't let that one through. Press Connect and say yes on eBay's page.",
+  consentRefused: "eBay didn't let that one through. Try again and say yes on eBay's page.",
   unavailable: "eBay's not answering right now. Try again in a bit.",
   serviceNotReady: "NeonBinder's eBay hookup is still warming up. Try again in a few minutes.",
-  badRequest: "That eBay answer didn't look right. Press Connect again.",
+  badRequest: "That eBay answer didn't look right. Give it another go.",
   internal: "Something hiccuped on our side. Try again in a bit.",
-  accountSwitch: ACCOUNT_SWITCH,
+  accountSwitch:
+    "That's a different eBay account, so nothing changed. Sign in to eBay with the account you connected here, then try again.",
   environmentMismatch: "NeonBinder's eBay hookup is crossed up on our side. We're on it; try again later.",
 };
 const ESE_FOR_20_PLUS =
@@ -223,6 +236,11 @@ const connectionStateValidator = v.object({
     location: v.union(locationValidator, v.null()),
     bestOffer: v.boolean(),
   }),
+  /**
+   * NEO-1124: a working connection made without the shipping scope while
+   * shipped notices are on. `beginConnect` then takes a reconnect.
+   */
+  needsShippedReconnect: v.boolean(),
   /** The collector's "weight of a single card", whole ounces 1–3 (`ebaySellerSettings.cardWeightOz`, absent = 1). */
   cardWeightOz: v.number(),
   setupComplete: v.boolean(),
@@ -298,6 +316,15 @@ async function sessionFor(ctx: ActionCtx, ownerId: string): Promise<{ ok: true; 
 
 // ── Connection state ───────────────────────────────────────────────────────
 
+/**
+ * NEO-1124: a working connection that can only be told of shipped orders after
+ * the collector connects again. `healthy` is connected, not paused, not held
+ * for another owner and not waiting to sign in again.
+ */
+function needsShippedReconnect(healthy: boolean, row: Doc<"ebaySellerSettings"> | null): boolean {
+  return healthy && ebayShippedNoticesOn() && row?.shippedConsent === undefined;
+}
+
 /** Where the signed-in collector stands with eBay. Small and subscribable (one profile, one state, one settings row). */
 export const connectionState = query({
   args: {},
@@ -323,6 +350,7 @@ export const connectionState = query({
       status,
       ebayUsername: platform.connected ? (row?.ebayUsername ?? null) : null,
       since: platform.connected ? (row?.connectedAt ?? null) : null,
+      needsShippedReconnect: config !== null && needsShippedReconnect(status === "connected", row),
       settings: {
         fulfillmentPolicyUnder20Id: row?.fulfillmentPolicyUnder20Id ?? null,
         fulfillmentPolicy20PlusId: row?.fulfillmentPolicy20PlusId ?? null,
@@ -398,7 +426,9 @@ export function returnStateFor(
  * switching seller accounts goes through Disconnect, which ends NB's
  * listings on the old account first. A connection that needs signing in
  * again (`needsReauth`) may start one; the service then holds it to the
- * same account (`credentials.connectEbay`).
+ * same account (`credentials.connectEbay`). So may a working connection that
+ * lacks the shipping scope while shipped notices are on (NEO-1124,
+ * `needsShippedReconnect`); it too must come back as the same account.
  */
 export const beginConnect = mutation({
   /** `returnOrigin`: the web's `window.location.origin`, where eBay's return page sends the collector back. */
@@ -410,26 +440,39 @@ export const beginConnect = mutation({
     if (!config) return { ok: false, error: NOT_CONFIGURED };
     if (isPlatformPaused("ebay")) return { ok: false, error: PAUSED };
     const platform = await platformSettings(ctx, ownerId, "ebay");
-    if (platform.connected && !platform.needsReauth) return { ok: false, error: ACCOUNT_SWITCH };
+    if (platform.connected && !platform.needsReauth) {
+      const row = await settingsOf(ctx, ownerId);
+      if (!needsShippedReconnect(!platform.sellerConflict, row)) return { ok: false, error: ACCOUNT_SWITCH };
+    }
     const state = returnStateFor(newNonce(), args.returnOrigin, config.environment);
-    await patchSettings(ctx, ownerId, { connectNonce: state, connectNonceAt: Date.now() });
-    return { authorizeUrl: ebayAuthorizeUrl(config, state) };
+    const asksShipped = ebayShippedNoticesOn();
+    await patchSettings(ctx, ownerId, {
+      connectNonce: state,
+      connectNonceAt: Date.now(),
+      connectAsksShipped: asksShipped,
+    });
+    return { authorizeUrl: ebayAuthorizeUrl(config, state, asksShipped) };
   },
 });
 
-/** Checks and spends the owner's Connect nonce. True only for the live one. */
+/**
+ * Checks and spends the owner's Connect nonce. Null unless it is the live one;
+ * otherwise what that attempt asked eBay for.
+ */
 export const consumeConnectNonce = internalMutation({
   args: { ownerId: v.string(), state: v.string() },
-  returns: v.boolean(),
+  returns: v.union(v.object({ asksShipped: v.boolean() }), v.null()),
   handler: async (ctx, args) => {
     const row = await settingsOf(ctx, args.ownerId);
-    if (!row?.connectNonce || row.connectNonceAt === undefined) return false;
+    if (!row?.connectNonce || row.connectNonceAt === undefined) return null;
     const fresh = Date.now() - row.connectNonceAt < CONNECT_NONCE_TTL_MS;
     const match = fresh && row.connectNonce === args.state;
     // Spent on a match; an expired one is cleared too. A wrong state leaves
     // a live nonce alone (the real redirect may still be on its way).
-    if (match || !fresh) await ctx.db.patch(row._id, { connectNonce: undefined, connectNonceAt: undefined });
-    return match;
+    if (match || !fresh) {
+      await ctx.db.patch(row._id, { connectNonce: undefined, connectNonceAt: undefined, connectAsksShipped: undefined });
+    }
+    return match ? { asksShipped: row.connectAsksShipped === true } : null;
   },
 });
 
@@ -442,42 +485,61 @@ async function hasEbayLinks(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise
   return first !== null;
 }
 
+/** Whether the owner's saved eBay sign-in is there and working (no sign-in to renew). */
+async function hasWorkingEbaySignIn(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<boolean> {
+  const credential = await listingCredentialOf(ctx, ownerId, "ebay");
+  return credential.hasCredentials && !credential.needsReauth;
+}
+
 /**
  * Before a connect reaches the browser service: the eBay account it must
  * stay on, or null when any account may connect. NB's link rows hold offer
  * ids on the account the profile names, so while any exist a re-auth must
- * come back as that same seller (the service refuses a different one with
- * `409 account_mismatch` BEFORE it overwrites the stored session).
+ * come back as that same seller. A reconnect over a working sign-in
+ * (NEO-1124, `working`) must too, links or not. The service refuses a
+ * different one with `409 account_mismatch` BEFORE it overwrites the stored
+ * session, so the connection in place stays as it was.
  */
 export const connectGuard = internalQuery({
   args: { ownerId: v.string() },
-  returns: v.object({ expectEbayUserId: v.union(v.string(), v.null()) }),
+  returns: v.object({ expectEbayUserId: v.union(v.string(), v.null()), working: v.boolean() }),
   handler: async (ctx, args) => {
     const profile = await ctx.db
       .query("userProfiles")
       .withIndex("by_user", (q) => q.eq("userId", args.ownerId))
       .first();
     const known = profile?.marketplaceAccountIds?.ebayUserId;
-    if (known === undefined) return { expectEbayUserId: null };
-    return { expectEbayUserId: (await hasEbayLinks(ctx, args.ownerId)) ? known : null };
+    if (known === undefined) return { expectEbayUserId: null, working: false };
+    const working = await hasWorkingEbaySignIn(ctx, args.ownerId);
+    const held = working || (await hasEbayLinks(ctx, args.ownerId));
+    return { expectEbayUserId: held ? known : null, working };
   },
 });
 
 /**
  * `credentials.connectEbay`, after the service stored a session: checks the
  * account and only then records it, in one transaction. A DIFFERENT seller
- * than the one the profile names, while link rows exist, is refused writing
+ * than the one the profile names, while link rows exist or the sign-in is
+ * working, is refused writing
  * nothing (`accountSwitch`; the service's own check normally stops it
  * first). Otherwise the seller's immutable eBay user id goes on the profile
  * (`marketplaceAccountIds.ebayUserId`, the one-owner-per-account key the
  * listing setup checks next), with the display username and when the
- * connection started. `staleLinks`: the profile named no account (a
+ * connection started (a reconnect of the same seller over a working sign-in
+ * keeps the earlier start). `staleLinks`: the profile named no account (a
  * Disconnect cleared it) but link rows are left from a different account the
  * listing state last bound (listings eBay would not end at Disconnect); the
  * caller clears them, since their offer ids mean nothing on this account.
+ * `askedShipped` (NEO-1124): this connect's consent asked for the shipping
+ * scope, so the connection is stamped; without it the stamp is cleared.
  */
 export const recordEbayConnection = internalMutation({
-  args: { ownerId: v.string(), ebayUserId: v.string(), ebayUsername: v.string() },
+  args: {
+    ownerId: v.string(),
+    ebayUserId: v.string(),
+    ebayUsername: v.string(),
+    askedShipped: v.optional(v.boolean()),
+  },
   returns: v.union(
     v.object({ kind: v.literal("accountSwitch") }),
     v.object({ kind: v.literal("recorded"), staleLinks: v.boolean() }),
@@ -490,7 +552,9 @@ export const recordEbayConnection = internalMutation({
       .first();
     const known = profile?.marketplaceAccountIds?.ebayUserId;
     const linked = await hasEbayLinks(ctx, args.ownerId);
-    if (known !== undefined && known !== args.ebayUserId && linked) return { kind: "accountSwitch" as const };
+    const working = await hasWorkingEbaySignIn(ctx, args.ownerId);
+    const held = linked || working;
+    if (known !== undefined && known !== args.ebayUserId && held) return { kind: "accountSwitch" as const };
     const state = await listingStateOf(ctx, args.ownerId, "ebay");
     const staleLinks =
       known === undefined &&
@@ -500,11 +564,15 @@ export const recordEbayConnection = internalMutation({
     const accounts = { ...(profile?.marketplaceAccountIds ?? {}), ebayUserId: args.ebayUserId };
     if (profile) await ctx.db.patch(profile._id, { marketplaceAccountIds: accounts });
     else await ctx.db.insert("userProfiles", { userId: args.ownerId, marketplaceAccountIds: accounts });
+    // A working connection renewed by its own seller did not start today.
+    const startedAt = working && known === args.ebayUserId ? (await settingsOf(ctx, args.ownerId))?.connectedAt : undefined;
     await patchSettings(ctx, args.ownerId, {
       ebayUsername: args.ebayUsername.slice(0, 64),
-      connectedAt: Date.now(),
+      connectedAt: startedAt ?? Date.now(),
       connectNonce: undefined,
       connectNonceAt: undefined,
+      connectAsksShipped: undefined,
+      shippedConsent: args.askedShipped === true ? Date.now() : undefined,
     });
     return { kind: "recorded" as const, staleLinks };
   },
@@ -557,7 +625,12 @@ export const completeConnect = action({
         return { ok: false, error: CONNECT_ERRORS.badRequest };
       }
     }
-    const result = await ctx.runAction(internal.credentials.connectEbay, { userId: ownerId, code, listing: "save" });
+    const result = await ctx.runAction(internal.credentials.connectEbay, {
+      userId: ownerId,
+      code,
+      listing: "save",
+      ...(live.asksShipped ? { askedShipped: true } : {}),
+    });
     if (!result.ok) return { ok: false, error: CONNECT_ERRORS[result.error] };
     await ctx.runMutation(internal.ebayConnect.kickEbayDrain, { ownerId });
     await scheduleOrderNotices(ctx, ownerId);

@@ -25,6 +25,7 @@ import {
 import { ebayConfig, ebayConfigured, fakeEbayRequested } from "./lib/ebayEnv";
 import {
   EBAY_ORDER_NOTICE_TOPIC,
+  EBAY_SHIPPED_NOTICE_TOPIC,
   deleteSubscription,
   getSubscriptions,
   withdrawOffer,
@@ -2705,12 +2706,17 @@ export function expectedConnectEnvironment(config: { environment: "sandbox" | "p
  * (`updateSiteCredentialStatus` → `listingSync.setUpListing`, or the E2E
  * marker for `listing: "testOff"`).
  *
- * Account switches: while NB's link rows sit on the profile's account, the
- * service is told to accept only that seller (`expectEbayUserId`; `409
- * account_mismatch` stores nothing), and `ebayConnect.recordEbayConnection`
- * checks again before writing the id. Any refusal AFTER the service stored a
- * session (no usable user id, an environment that is not this deployment's,
- * the record refusing or throwing) discards that session.
+ * Account switches: while NB's link rows sit on the profile's account, or the
+ * saved sign-in is working (a reconnect, NEO-1124), the service is told to
+ * accept only that seller (`expectEbayUserId`; `409 account_mismatch` stores
+ * nothing), and `ebayConnect.recordEbayConnection` checks again before writing
+ * the id. Any refusal AFTER the service stored a session (no usable user id,
+ * an environment that is not this deployment's, the record refusing or
+ * throwing) discards that session. Except on a reconnect over a working
+ * sign-in: there an unreadable answer or a failed record leaves it in place,
+ * since what the service stored can only be that same seller's session.
+ *
+ * `askedShipped`: the consent asked for the shipping scope (NEO-1124).
  */
 export const connectEbay = internalAction({
   args: {
@@ -2718,6 +2724,7 @@ export const connectEbay = internalAction({
     code: v.optional(v.string()),
     refreshToken: v.optional(v.string()),
     listing: v.union(v.literal("save"), v.literal("testOff")),
+    askedShipped: v.optional(v.boolean()),
   },
   returns: v.union(
     v.object({ ok: v.literal(true), username: v.string(), ebayUserId: v.string() }),
@@ -2744,9 +2751,13 @@ export const connectEbay = internalAction({
       "store",
       async () => {
         const startedAt = Date.now();
-        const guard: { expectEbayUserId: string | null } = await ctx.runQuery(internal.ebayConnect.connectGuard, {
-          ownerId: args.userId,
-        });
+        const guard: { expectEbayUserId: string | null; working: boolean } = await ctx.runQuery(
+          internal.ebayConnect.connectGuard,
+          { ownerId: args.userId },
+        );
+        // A reconnect over a working sign-in: the service stores nothing but
+        // that seller's session, so a failure after it never discards it.
+        const keepOnFailure = guard.working && guard.expectEbayUserId !== null;
         let response: Response;
         try {
           response = await browserFetch("/oauth/ebay/connect", {
@@ -2783,7 +2794,7 @@ export const connectEbay = internalAction({
           // NB cannot tell whose session it is, so it cannot check
           // one-owner-per-account: refuse to keep it.
           logEbayCredentialCall("connect", startedAt, "no_user_id", response.status);
-          await discardEbaySession(ctx, args.userId, "no_user_id");
+          if (!keepOnFailure) await discardEbaySession(ctx, args.userId, "no_user_id");
           return { ok: false, error: "unavailable" };
         }
         if (body?.environment !== expectedConnectEnvironment(config)) {
@@ -2801,10 +2812,11 @@ export const connectEbay = internalAction({
             ownerId: args.userId,
             ebayUserId,
             ebayUsername: displayName,
+            ...(args.askedShipped === true ? { askedShipped: true } : {}),
           });
         } catch {
           logEbayCredentialCall("connect", startedAt, "record_failed", response.status);
-          await discardEbaySession(ctx, args.userId, "record_failed");
+          if (!keepOnFailure) await discardEbaySession(ctx, args.userId, "record_failed");
           return { ok: false, error: "internal" };
         }
         if (recorded.kind === "accountSwitch") {
@@ -2944,7 +2956,8 @@ async function withdrawLiveEbayListings(
 const EBAY_ORDER_NOTICE_DROP_MS = 10_000;
 
 /**
- * NEO-1118: ends this seller's order-notice subscription while Disconnect
+ * NEO-1118: ends this seller's order-notice subscriptions (NEO-1124: the
+ * shipped one too, whatever the switch says now) while Disconnect
  * still holds a token. Best effort: it never fails Disconnect, and a
  * subscription left behind sends notices that match no profile. Every call
  * together is held to `EBAY_ORDER_NOTICE_DROP_MS`, so a slow eBay cannot hold
@@ -2964,7 +2977,7 @@ async function dropOrderNoticeSubscription(
     if (listed.ok) {
       ok = true;
       for (const subscription of listed.value) {
-        if (subscription.topicId !== EBAY_ORDER_NOTICE_TOPIC) continue;
+        if (subscription.topicId !== EBAY_ORDER_NOTICE_TOPIC && subscription.topicId !== EBAY_SHIPPED_NOTICE_TOPIC) continue;
         const dropped = await deleteSubscription(ctx, session, subscription.subscriptionId, deadline);
         ok = ok && dropped.ok;
       }

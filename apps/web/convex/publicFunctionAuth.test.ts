@@ -5117,6 +5117,9 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
   const order = { lines: [{ quantity: 1 }] };
   const cases: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
     ["testing.fakeEbayConsent", (t) => t.action(api.testing.fakeEbayConsent, {})],
+    // NEO-1124: the consent page's own scope, and the put-back to before shipped notices.
+    ["testing.fakeEbayConsent (scope)", (t) => t.action(api.testing.fakeEbayConsent, { scope: "sell.inventory" })],
+    ["testing.putMyEbayOnOldConsent", (t) => t.action(api.testing.putMyEbayOnOldConsent, {})],
     ["testing.setMyEbaySeller", (t) => t.action(api.testing.setMyEbaySeller, { optedIn: true })],
     ["testing.addMyEbayOrder", (t) => t.action(api.testing.addMyEbayOrder, { order })],
     // NEO-555 (G1): the same locks hold for the "name the card by its number" shape, which reads the caller's listings.
@@ -5139,6 +5142,10 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
     ],
     // NEO-1118: deliver the fake eBay's order notice for one of the caller's fake orders.
     ["testing.sendMyEbayOrderNotice", (t) => t.action(api.testing.sendMyEbayOrderNotice, { orderId: "order-1" })],
+    [
+      "testing.sendMyEbayOrderNotice (topic)",
+      (t) => t.action(api.testing.sendMyEbayOrderNotice, { orderId: "order-1", topic: "ITEM_MARKED_SHIPPED" }),
+    ],
   ];
 
   afterEach(() => {

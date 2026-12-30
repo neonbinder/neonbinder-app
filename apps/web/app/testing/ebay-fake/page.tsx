@@ -18,6 +18,13 @@ import { api } from "@/convex/_generated/api";
 //                                                  delivered to this deployment's own webhook (NEO-1118)
 //                                                  (needs eBay seeded with listing on: a `testOff` seller is
 //                                                  never nudged, and the webhook still answers 200)
+//                                                  Add &topic=ITEM_MARKED_SHIPPED for eBay's shipped notice instead
+//                                                  (NEO-1124; fulfil the order first, on a seller connected with
+//                                                  the shipping scope)
+//   /testing/ebay-fake?oldConsent=1                connect the caller's fake seller again without the shipping
+//                                                  scope, so the eBay panel offers "Reconnect eBay" (NEO-1124).
+//                                                  Add &seller=alt for the second account, &listing=0 to leave it
+//                                                  not syncing
 // This page waits for the Convex client to pick up the Clerk session, calls
 // the matching auth-scoped testing action (the caller's own fake eBay seller
 // only), prints the outcome and STAYS: the spec reads the status line, then
@@ -37,13 +44,18 @@ type Op =
   | { kind: "fulfil"; fulfil: Record<string, unknown> }
   | { kind: "poll" }
   | { kind: "item"; cardNumber: string }
-  | { kind: "notice"; orderId: string };
+  | { kind: "notice"; orderId: string; topic?: "ORDER_CONFIRMATION" | "ITEM_MARKED_SHIPPED" }
+  | { kind: "oldConsent"; seller?: "alt"; listing?: boolean };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The one operation the URL asks for, or the reason it is malformed. */
 function readOp(params: URLSearchParams): Op | string {
-  const asked = (["seller", "order", "poll", "item", "fulfil", "notice"] as const).filter((k) => params.has(k));
+  // On ?oldConsent=1, `seller` says which account, not a seller to set up.
+  const old = params.has("oldConsent");
+  const asked = (["seller", "order", "poll", "item", "fulfil", "notice", "oldConsent"] as const).filter(
+    (k) => params.has(k) && !(old && k === "seller"),
+  );
   if (asked.length !== 1) return "Give exactly one of ?seller=, ?order=, ?poll=1, ?item=, ?fulfil= or ?notice=.";
   const [which] = asked;
   if (which === "item") {
@@ -52,7 +64,19 @@ function readOp(params: URLSearchParams): Op | string {
   }
   if (which === "notice") {
     const orderId = params.get("notice") ?? "";
-    return orderId.trim() === "" ? "Give exactly ?notice=<order id>." : { kind: "notice", orderId };
+    if (orderId.trim() === "") return "Give exactly ?notice=<order id>.";
+    const topic = params.get("topic");
+    if (topic === null) return { kind: "notice", orderId };
+    if (topic === "ORDER_CONFIRMATION" || topic === "ITEM_MARKED_SHIPPED") return { kind: "notice", orderId, topic };
+    return "Give exactly &topic=ITEM_MARKED_SHIPPED, or no topic.";
+  }
+  if (which === "oldConsent") {
+    const seller = params.get("seller");
+    const listing = params.get("listing");
+    if (params.get("oldConsent") !== "1" || (seller !== null && seller !== "alt") || (listing !== null && listing !== "0")) {
+      return "Give exactly ?oldConsent=1, with &seller=alt or &listing=0 if wanted.";
+    }
+    return { kind: "oldConsent", ...(seller === "alt" ? { seller } : {}), ...(listing === "0" ? { listing: false } : {}) };
   }
   if (which === "poll") return params.get("poll") === "1" ? { kind: "poll" } : "Give exactly ?poll=1.";
   let parsed: unknown;
@@ -74,6 +98,7 @@ function TestingEbayFakeContent() {
   const readItem = useAction(api.testing.readMyEbayItem);
   const fulfilOrder = useAction(api.testing.fulfilMyEbayOrder);
   const sendNotice = useAction(api.testing.sendMyEbayOrderNotice);
+  const putOnOldConsent = useAction(api.testing.putMyEbayOnOldConsent);
   const [searchParams] = useSearchParams();
   const query = searchParams.toString();
   const [status, setStatus] = useState("Initializing...");
@@ -119,12 +144,19 @@ function TestingEbayFakeContent() {
           setStatus("Order fulfilled.");
         } else if (op.kind === "notice") {
           setStatus("Sending the order notice...");
-          const done = await sendNotice({ orderId: op.orderId });
+          const done = await sendNotice({ orderId: op.orderId, ...(op.topic ? { topic: op.topic } : {}) });
           setStatus(
             done.status === 200
               ? "Notice sent: the webhook answered 200."
               : `Error: the order notice webhook answered ${done.status}.`,
           );
+        } else if (op.kind === "oldConsent") {
+          setStatus("Putting eBay on the old consent...");
+          await putOnOldConsent({
+            ...(op.seller ? { seller: op.seller } : {}),
+            ...(op.listing === false ? { listing: false } : {}),
+          });
+          setStatus("Old consent set: eBay is connected without shipping.");
         } else if (op.kind === "item") {
           setStatus("Reading the item...");
           const done = await readItem({ cardNumber: op.cardNumber });
@@ -141,7 +173,7 @@ function TestingEbayFakeContent() {
         setStatus(`Error: ${msg}`);
       }
     })();
-  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem, fulfilOrder, sendNotice]);
+  }, [isAuthenticated, isLoading, query, setSeller, addOrder, pollNow, readItem, fulfilOrder, sendNotice, putOnOldConsent]);
 
   return (
     <main className="flex items-center justify-center min-h-screen bg-surface">

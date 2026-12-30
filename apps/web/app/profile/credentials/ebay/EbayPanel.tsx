@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from "react-router";
 import { api } from "@/convex/_generated/api";
 import NeonButton from "@/components/modules/NeonButton";
 import { ConfirmDialog } from "@/components/modules/confirm-dialog";
-import type { EbayConnectionState } from "@/lib/marketplace/ebay-setup";
+import { SETUP_STEPS, type EbayConnectionState } from "@/lib/marketplace/ebay-setup";
 import {
   CONSENT_HEADING,
   EBAY_CONSENT_LINE,
@@ -42,14 +42,16 @@ import { refusalSentence } from "./refusal";
  * on this NeonBinder (Connect disabled with the reason), not connected (the
  * consent heading and line beside Connect), connected, the consent ran out,
  * eBay paused for everyone, and the seller account in use by another NB
- * account. Every refusal is an alert, the server's own sentence when it
+ * account. A working connection made before shipped-order notices
+ * (`needsShippedReconnect`, NEO-1124) stays connected in every way and adds
+ * the amber notice with "Reconnect eBay", the same round trip. Every refusal is an alert, the server's own sentence when it
  * sent one (Connect's start refusing, a return from a different seller
  * account); progress is a polite status. A disconnect that couldn't take
  * every NB listing down says how many are still up, in an alert.
  *
  * Focus: after connecting, or coming back having said no, the Connection
- * heading (the button that started it is a page load ago); after
- * disconnecting, Connect (Disconnect is gone); after backing out of the
+ * heading (the button that started it is a page load ago); after a refused
+ * return, Connect or Reconnect; after disconnecting, Connect (Disconnect is gone); after backing out of the
  * Disconnect confirm, Disconnect. While the confirm is up, the page behind it
  * is inert.
  *
@@ -63,7 +65,7 @@ const spentCodes = new Set<string>();
 type Phase =
   | { kind: "idle" }
   | { kind: "completing" }
-  | { kind: "connected"; username: string }
+  | { kind: "connected"; username: string; setup: SetupSoFar }
   | { kind: "declined" }
   | { kind: "error"; error: string }
   | { kind: "leaving" }
@@ -72,6 +74,12 @@ type Phase =
 
 const NOT_CONFIGURED_LINE = `${EBAY_NAME} isn't hooked up on this NeonBinder yet.`;
 const CONNECT_FAILED = `Couldn't reach ${EBAY_NAME} to connect. Give it another try.`;
+
+/**
+ * How much of the setup is done. `partly` can only be a connection that was
+ * here before: Disconnect forgets the setup, so a first connect has none.
+ */
+type SetupSoFar = "none" | "partly" | "done";
 
 /** What Connect's start said back: the consent URL, or the server's refusal. */
 type BeginAnswer = { authorizeUrl: string } | { ok: false; error: string };
@@ -108,6 +116,21 @@ export default function EbayPanel({
   const code = handed?.kind === "code" ? handed.code : null;
   const oauthState = handed?.kind === "code" ? handed.state : null;
   const declinedReturn = handed?.kind === "declined";
+  /**
+   * How far setup was when a return was answered: read then, so finishing
+   * setup later doesn't reword (and re-announce) the line.
+   */
+  const setupSoFar = useRef<SetupSoFar>("none");
+  const setupNow: SetupSoFar = !connection
+    ? "none"
+    : connection.setupComplete
+      ? "done"
+      : connection.missing.length < SETUP_STEPS.length
+        ? "partly"
+        : "none";
+  useEffect(() => {
+    setupSoFar.current = setupNow;
+  }, [setupNow]);
 
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [confirming, setConfirming] = useState(false);
@@ -147,7 +170,7 @@ export default function EbayPanel({
       (answer) => {
         if (answer.ok) {
           focusNext.current = "heading";
-          setPhase({ kind: "connected", username: answer.ebayUsername });
+          setPhase({ kind: "connected", username: answer.ebayUsername, setup: setupSoFar.current });
         } else {
           focusNext.current = "connect";
           setPhase({ kind: "error", error: answer.error });
@@ -168,8 +191,12 @@ export default function EbayPanel({
   useEffect(() => () => onHoldChange?.(false), [onHoldChange]);
 
   const status = connection?.status;
+  const offersReconnect = status === "connected" && connection?.needsShippedReconnect === true;
   useEffect(() => {
-    const connectShows = status === "notConnected" || status === "needsReauth";
+    // A reconnect is a target only for a refused return: a disconnect's answer
+    // can land while Reconnect is still drawn, and it is about to go.
+    const connectShows =
+      status === "notConnected" || status === "needsReauth" || (offersReconnect && phase.kind === "error");
     if (focusNext.current === "heading" && status && (status !== "notConnected" || phase.kind === "declined")) {
       focusNext.current = null;
       headingRef.current?.focus();
@@ -182,7 +209,7 @@ export default function EbayPanel({
       // it all. Disarm, so a later, unrelated status change can't pull focus.
       focusNext.current = null;
     }
-  }, [status, phase]);
+  }, [status, offersReconnect, phase]);
 
   useEffect(() => {
     if (!confirming && restoreDisconnect.current) {
@@ -287,7 +314,7 @@ export default function EbayPanel({
           )}
 
           {/* What just happened: always mounted, so it speaks when it fills. */}
-          <PhaseLine phase={phase} />
+          <PhaseLine phase={phase} status={status} />
         </section>
 
         {connection?.status === "connected" && <SetupSections connection={connection} />}
@@ -312,13 +339,26 @@ export default function EbayPanel({
   );
 }
 
-function PhaseLine({ phase }: { phase: Phase }) {
+function PhaseLine({ phase, status }: { phase: Phase; status: EbayConnectionState["status"] | undefined }) {
   const error = phase.kind === "error" || (phase.kind === "disconnected" && phase.notEnded > 0);
   let text = "";
   if (phase.kind === "completing") text = `Hooking up your ${EBAY_NAME} account…`;
   else if (phase.kind === "leaving") text = `Off to ${EBAY_NAME} to say yes…`;
-  else if (phase.kind === "connected") text = `Connected to ${EBAY_NAME} as ${phase.username}. Start with where you ship from, below.`;
-  else if (phase.kind === "declined") text = `No worries, ${EBAY_NAME} isn't connected. Connect whenever you're ready.`;
+  else if (phase.kind === "connected") {
+    const next = {
+      none: "Start with where you ship from, below.",
+      partly: "Finish your setup below.",
+      done: "Your setup's right where you left it.",
+    }[phase.setup];
+    text = `Connected to ${EBAY_NAME} as ${phase.username}. ${next}`;
+  }
+  // A no can come back to a connection that still stands (a reconnect), so the
+  // line waits to hear which before it says anything.
+  else if (phase.kind === "declined" && status)
+    text =
+      status === "connected"
+        ? `No worries, nothing changed. ${EBAY_NAME} is still connected.`
+        : `No worries, ${EBAY_NAME} isn't connected. Connect whenever you're ready.`;
   else if (phase.kind === "disconnected")
     text =
       phase.notEnded > 0
@@ -427,7 +467,21 @@ function ConnectionBody({
               ? `Every raw card in a listed box goes up at its box count, and sales land in Inventory, under Sales. Disconnecting stops both.`
               : `Nothing goes up until your setup below is done. Then every raw card in a listed box lists at its box count.`}
           </p>
-          {disconnectButton}
+          {/* One wrapper either way, so Disconnect keeps its place (and focus) when the offer comes or goes. */}
+          {connection.needsShippedReconnect && (
+            <p
+              id={consentId}
+              className="rounded-md border border-notice-warn-rule bg-notice-warn-bg p-3 text-sm text-notice-warn-ink"
+            >
+              <strong className="block">Get shipped orders off your Pick List faster.</strong>
+              Nothing&apos;s broken. Reconnect {EBAY_NAME} once and fully shipped {EBAY_NAME} orders usually drop off within
+              a minute, not up to 15. Sales and listings keep working either way.
+            </p>
+          )}
+          <div className={connection.needsShippedReconnect ? "flex flex-col gap-3 sm:flex-row" : "flex"}>
+            {connection.needsShippedReconnect && connectButton(`Reconnect ${EBAY_NAME}`, consentId)}
+            {disconnectButton}
+          </div>
         </div>
       );
     case "needsReauth":

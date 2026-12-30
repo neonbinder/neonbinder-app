@@ -15,7 +15,7 @@
  * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
  * worker's second page on `/testing/ebay-fake?...` (the NEO-555 hop, which calls
  * `api.testing.setMyEbaySeller` / `addMyEbayOrder` / `pollMySalesNow` /
- * `sendMyEbayOrderNotice` as that worker), read its status line and close it. The
+ * `sendMyEbayOrderNotice` / `putMyEbayOnOldConsent` as that worker), read its status line and close it. The
  * spec's own page is never moved. Faults go through the BuySportsCards hop, because the fake keeps ONE
  * rule list per worker for both sites (./bscFake.ts header): `setFaults` here
  * replaces the eBay rules and keeps any BuySportsCards ones.
@@ -210,9 +210,30 @@ export interface EbayOrder {
   lines: EbayOrderLine[];
 }
 
+/** Which notice eBay sends (`ebayFake.sendOrderNotice`): an order came in, or an order was marked shipped (NEO-1124). */
+export type EbayNoticeTopic = "ORDER_CONFIRMATION" | "ITEM_MARKED_SHIPPED";
+
+/**
+ * From the webhook's answer to a notice (`ebayFake.sendOrderNotice`, either topic) to
+ * its effect on screen: NeonBinder's own fixed waits (convex/listingSales.ts) plus the
+ * standard 7 s for the check and the screen.
+ *   - 5 s, always: a burst of notices shares one check (`EBAY_NUDGE_DELAY_MS`).
+ *     The usual run is this plus the check (0.8 s, own deployment, 2026-12-29).
+ *   - 30 s more, once: a check that finds a poll or an eBay sync running tries
+ *     again 30 s later (`EBAY_NUDGE_RETRY_MS`), and one seller's checks are at
+ *     least 30 s apart (`EBAY_NUDGE_SPACING_MS`), so a retry of a test soon
+ *     after its first try waits out the rest of that gap.
+ * NeonBinder looks once more 60 s after the first check (`EBAY_NUDGE_SECOND_LOOK_MS`),
+ * for an order eBay lists late. The fake never does, so that look is not waited for: a
+ * line only the second look would catch is a red.
+ * Void if any of those change. The spec must start no eBay sync of its own: put every
+ * box in-person before connecting.
+ */
+export const NOTICE_TO_SALE_MS = 5_000 + 30_000 + 7_000;
+
 const STATUS = /^\[testing-ebay-fake\] /;
-const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent)/;
-const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil|notice)=|Testing mode)/;
+const DONE = /^\[testing-ebay-fake\] (Seller set|Order added|Order fulfilled|Polled|Item read|Notice sent|Old consent set)/;
+const FAILED = /^\[testing-ebay-fake\] (Error:|Give exactly|\?(seller|order|poll|item|fulfil|notice|oldConsent)=|Testing mode)/;
 /**
  * NEO-773: the hop's line for `?item=`, "none" where eBay's item has nothing
  * ("Item read: package LETTER, weight 3 oz, card thickness 35pt.").
@@ -285,16 +306,35 @@ export class EbayFake {
   }
 
   /**
-   * NEO-1118: eBay's order notice for one of the seller's fake orders, delivered to
+   * NEO-1118: eBay's notice for one of the seller's fake orders, delivered to
    * this deployment's own webhook (`api.testing.sendMyEbayOrderNotice`). It runs no
-   * sales poll itself: NB does, about 5 s after a notice it accepts.
+   * sales poll itself: NB does, about 5 s after a notice it accepts (`NOTICE_TO_SALE_MS`).
+   * `topic` (NEO-1124) picks the notice: a new order when absent, or
+   * `ITEM_MARKED_SHIPPED`, which eBay sends only for an order it holds as shipped
+   * (`fulfilOrder` first) and only to a seller who said yes to the shipping permission
+   * (every connection but `oldConsent`'s).
    *
    * Contract: ENTRY eBay is connected with listing ON and `orderId` (as given to
    * `addOrder`) is on the main seller. EXIT the webhook answered 200, which proves
-   * nothing on its own (NB answers 200 to a notice it drops): assert the sale.
+   * nothing on its own (NB answers 200 to a notice it drops): assert the screen.
    */
-  async sendOrderNotice(orderId: string): Promise<void> {
-    await this.hop(`notice=${encodeURIComponent(orderId)}`, "Notice sent: the webhook answered 200");
+  async sendOrderNotice(orderId: string, opts: { topic?: EbayNoticeTopic } = {}): Promise<void> {
+    const topic = opts.topic === undefined ? "" : `&topic=${opts.topic}`;
+    await this.hop(`notice=${encodeURIComponent(orderId)}${topic}`, "Notice sent: the webhook answered 200");
+  }
+
+  /**
+   * NEO-1124: the worker's eBay connection as one made before shipped notices: connected
+   * and working, without the shipping permission, so the eBay panel offers "Reconnect
+   * eBay" (`api.testing.putMyEbayOnOldConsent`, the ordinary code exchange). It connects
+   * an account that was not connected, with listing on, as Connect does.
+   *
+   * Contract: ENTRY the worker is signed in, every box in-person, and no eBay account
+   * but `seller` connected. EXIT connected, a setup already done kept; the caller
+   * disconnects (`removeEbayConnection`).
+   */
+  async oldConsent(seller: EbaySeller = "main"): Promise<void> {
+    await this.hop(`oldConsent=1${seller === "alt" ? "&seller=alt" : ""}`, "Old consent set: eBay is connected without shipping");
   }
 
   /**

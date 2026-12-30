@@ -5,6 +5,9 @@
  * eBay's endpoint challenge, how much of a POST NB reads, and which
  * signature header is worth verifying.
  *
+ * The order route also takes eBay's shipped notices (NEO-1124): same
+ * destination, token and limits.
+ *
  * Also here: the order notices' wiring, read from Convex env on every call.
  *   EBAY_ORDER_NOTICE_VERIFICATION_TOKEN  the token the destination was made with
  *   EBAY_ORDER_NOTICE_DESTINATION_ID      eBay's id for that destination; unset

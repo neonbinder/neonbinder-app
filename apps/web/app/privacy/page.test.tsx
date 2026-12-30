@@ -134,11 +134,11 @@ describe("PrivacyPage", () => {
     expect(nav.getByRole("link", { name: "eBay" }).getAttribute("href")).toBe("#ebay");
   });
 
-  it("says eBay's paid-order notice is only a cue to read orders, and is not kept (NEO-1118)", () => {
+  it("says eBay's paid and shipped order notices are only a cue to read orders, and are not kept (NEO-1118, NEO-1124)", () => {
     renderPrivacy();
     const section = within(screen.getByRole("region", { name: "eBay" }));
     section.getByText(
-      /hear from eBay when an order on your account is paid\. We use that only as a cue to read\s+your orders, and we don.t keep what eBay sent;/,
+      /hear from eBay when an order on your account is paid or marked shipped\. We use that only as\s+a cue to read your orders, and we don.t keep what eBay sent;/,
     );
   });
 

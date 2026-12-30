@@ -26,6 +26,7 @@ import {
   fakeBscPrefixFor,
   fakeBscSheetPriceValidator,
   MAX_FAKE_BSC_SHEET_PRICES,
+  fakeEbayNoticeTopicValidator,
 } from "./testing";
 import { idTokenExpiresAt, nodeBscIdToken } from "./lib/bscFakeIdToken";
 
@@ -647,6 +648,8 @@ export type FakeEbayOrder = (typeof fakeEbayOrderValidator)["type"];
 
 const EBAY_SERVICE_CODE = /^[A-Za-z0-9_]{1,64}$/;
 const EBAY_ORDER_ID = /^[0-9A-Za-z-]{1,64}$/;
+/** A consent URL's `scope` value: scope URLs and spaces, bounded. */
+const EBAY_CONSENT_SCOPE = /^[A-Za-z0-9:/._ -]{1,1000}$/;
 const isWhole = (n: unknown, min: number, max: number): boolean =>
   typeof n === "number" && Number.isInteger(n) && n >= min && n <= max;
 
@@ -741,13 +744,24 @@ const ebayControlFailure = v.object({
  * page in fake mode. Throws, with a fixed message, when it cannot give one:
  * a namespace that is not this deployment's, a deployment not on the fake
  * eBay, or a fake that refused. Never returns a code from anywhere else.
+ *
+ * NEO-1124: `scope` is the consent URL's space-separated `scope`. Without it
+ * the fake's session holds the five scopes of before shipped notices, and
+ * refuses the shipped subscription.
  */
 export const ebayConsent = internalAction({
-  args: { ns: v.string(), seller: v.optional(fakeEbaySellerValidator) },
+  args: { ns: v.string(), seller: v.optional(fakeEbaySellerValidator), scope: v.optional(v.string()) },
   returns: v.object({ code: v.string() }),
   handler: async (_ctx, args): Promise<{ code: string }> => {
     if (!isOwnNamespace(args.ns)) throw new Error("fake eBay consent refused: namespace");
-    const out = await ebayControl("consent", { ns: args.ns, ...(args.seller !== undefined ? { seller: args.seller } : {}) });
+    if (args.scope !== undefined && !EBAY_CONSENT_SCOPE.test(args.scope)) {
+      throw new Error("fake eBay consent refused: scope");
+    }
+    const out = await ebayControl("consent", {
+      ns: args.ns,
+      ...(args.seller !== undefined ? { seller: args.seller } : {}),
+      ...(args.scope !== undefined ? { scope: args.scope } : {}),
+    });
     if (out.kind === "skipped") throw new Error("fake eBay consent unavailable: this deployment is not on the fake eBay");
     if (out.kind === "failed") throw new Error(`fake eBay consent failed: ${out.status ?? out.error}`);
     const code = typeof out.body === "object" && out.body !== null ? (out.body as { code?: unknown }).code : undefined;
@@ -903,14 +917,20 @@ const ebayOrderNoticeResult = v.union(
 type EbayOrderNoticeResult = { ok: true; skipped: boolean; body: string; signature: string } | EbayControlFailure;
 
 /**
- * NEO-1118 — the signed ORDER_CONFIRMATION notice eBay would post for one of
- * the seller's orders (the fake's `POST /__fake/ebay/order-notice`): the exact
+ * NEO-1118 — the signed notice eBay would post for one of
+ * the seller's orders (`topic`, NEO-1124: ORDER_CONFIRMATION when absent, or
+ * ITEM_MARKED_SHIPPED, which also needs the order fulfilled) (the fake's `POST /__fake/ebay/order-notice`): the exact
  * JSON `body` and its `X-EBAY-SIGNATURE` value. The fake sends nothing itself;
  * `testing.sendMyEbayOrderNotice` delivers it. 409 until the seller has an
- * enabled subscription. Skipped (both strings empty) outside the fake eBay.
+ * enabled subscription to that topic. Skipped (both strings empty) outside the fake eBay.
  */
 export const ebayOrderNotice = internalAction({
-  args: { ns: v.string(), seller: v.optional(fakeEbaySellerValidator), orderId: v.string() },
+  args: {
+    ns: v.string(),
+    seller: v.optional(fakeEbaySellerValidator),
+    orderId: v.string(),
+    topic: v.optional(fakeEbayNoticeTopicValidator),
+  },
   returns: ebayOrderNoticeResult,
   handler: async (_ctx, args): Promise<EbayOrderNoticeResult> => {
     if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
@@ -919,6 +939,7 @@ export const ebayOrderNotice = internalAction({
       ns: args.ns,
       ...(args.seller !== undefined ? { seller: args.seller } : {}),
       orderId: args.orderId,
+      ...(args.topic !== undefined ? { topic: args.topic } : {}),
     });
     if (out.kind === "skipped") return { ok: true, skipped: true, body: "", signature: "" };
     if (out.kind === "failed") {
