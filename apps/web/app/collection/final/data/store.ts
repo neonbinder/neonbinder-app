@@ -853,7 +853,7 @@ export const cardPricesKey = (cardId: string, condition?: Condition, graded?: bo
 /** A checklist's suggested common price, in cents, and what to show for it. */
 export interface SuggestedPrice {
   suggestedCents: number;
-  /** Against the collector's saved common price (`convex/lib/priceGuide.suggestedPriceOffer`). */
+  /** `convex/lib/priceGuide.suggestedPriceOffer`. */
   offer: SuggestedPriceOffer;
 }
 

@@ -1989,32 +1989,28 @@ describe("forChecklists", () => {
 
     const ids = [one, two, three, none, vintage].map((c) => c.variantId as string);
     expect(await forChecklists(s, [...ids, ids[0], "nonsense"])).toStrictEqual([
-      { checklistId: one.variantId, suggestedCents: 25, offer: "line", readAt: 1000 },
-      { checklistId: two.variantId, suggestedCents: 18, offer: "line", readAt: 2000 },
+      { checklistId: one.variantId, suggestedCents: 25, offer: "quick", readAt: 1000 },
+      { checklistId: two.variantId, suggestedCents: 18, offer: "quick", readAt: 2000 },
       { checklistId: three.variantId, suggestedCents: 12, offer: "button", readAt: 3000 },
-      { checklistId: vintage.variantId, suggestedCents: 99, offer: "line", readAt: 1000 },
+      { checklistId: vintage.variantId, suggestedCents: 99, offer: "quick", readAt: 1000 },
     ]);
     expect(await forChecklists(s, [])).toEqual([]);
   });
 
-  test("offers against the caller's own common price for that checklist", async () => {
+  test("the offer is the suggestion's own: a price already set takes nothing away", async () => {
     const s = await setup();
     const one = await seedChecklist(s.t, { refs: ["a"] });
     const two = await seedChecklist(s.t, { refs: ["a"], name: "Two" });
     await seedRead(s, { checklistId: one.variantId, readAt: 1000, suggestedCents: 35 });
-    await seedRead(s, { checklistId: two.variantId, readAt: 1000, suggestedCents: 25 });
+    await seedRead(s, { checklistId: two.variantId, readAt: 1000, suggestedCents: 199 });
     const offers = async () =>
       (await forChecklists(s, [one.variantId, two.variantId])).map((row) => row.offer);
-    const price = (ownerId: string, variantId: Id<"selectorOptions">, priceCents: number) =>
-      s.t.run(async (ctx) => ctx.db.insert("variantCommonPrices", { ownerId, variantId, priceCents, lastUpdated: NOW }));
-
-    expect(await offers()).toEqual(["button", "line"]);
-    // Another seller's price of the same checklist says nothing about mine.
-    await price(OTHER, one.variantId, 35);
-    expect(await offers()).toEqual(["button", "line"]);
-    await price(OWNER, one.variantId, 35);
-    await price(OWNER, two.variantId, 99);
-    expect(await offers()).toEqual(["none", "line"]);
+    expect(await offers()).toEqual(["button", "quick"]);
+    // The pressed button says it is the price set, so it stays on screen.
+    await s.t.run(async (ctx) =>
+      ctx.db.insert("variantCommonPrices", { ownerId: OWNER, variantId: one.variantId, priceCents: 35, lastUpdated: NOW }),
+    );
+    expect(await offers()).toEqual(["button", "quick"]);
   });
 
   test("never another seller's", async () => {

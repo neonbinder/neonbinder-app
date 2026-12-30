@@ -229,7 +229,7 @@ describe("who may read the panels", () => {
         await who.query(api.intakeChecklistPanel.stockSectionCards, { runId: boxRun, variantId: w.fx.baseId, paginationOpts }),
       ).toEqual(gone);
       expect(await who.query(api.intakeChecklistPanel.savedRunCards, { runId: binderRun, paginationOpts })).toEqual(gone);
-      expect(await who.query(api.intakeChecklistPanel.pricesNeeded, { runId: boxRun, paginationOpts })).toEqual(gone);
+      expect(await who.query(api.intakeChecklistPanel.runCommonPrices, { runId: boxRun, paginationOpts })).toEqual(gone);
     }
   });
 
@@ -245,7 +245,7 @@ describe("who may read the panels", () => {
       await w.me.query(api.intakeChecklistPanel.stockSectionCards, { runId: boxRun, variantId: w.fx.baseId, paginationOpts }),
     ).toEqual(notWide);
     expect(await w.me.query(api.intakeChecklistPanel.savedRunCards, { runId: binderRun, paginationOpts })).toEqual(notWide);
-    expect(await w.me.query(api.intakeChecklistPanel.pricesNeeded, { runId: boxRun, paginationOpts })).toEqual(notWide);
+    expect(await w.me.query(api.intakeChecklistPanel.runCommonPrices, { runId: boxRun, paginationOpts })).toEqual(notWide);
   });
 
   test("box reads answer a binder run with nothing, and the reverse", async () => {
@@ -256,7 +256,7 @@ describe("who may read the panels", () => {
     const states = await Promise.all([
       w.me.query(api.intakeChecklistPanel.stockChecklists, { runId: binderRun, paginationOpts }),
       w.me.query(api.intakeChecklistPanel.stockSectionCards, { runId: binderRun, variantId: w.fx.baseId, paginationOpts }),
-      w.me.query(api.intakeChecklistPanel.pricesNeeded, { runId: binderRun, paginationOpts }),
+      w.me.query(api.intakeChecklistPanel.runCommonPrices, { runId: binderRun, paginationOpts }),
       w.me.query(api.intakeChecklistPanel.savedRunCards, { runId: boxRun, paginationOpts }),
     ]);
     for (const out of states) expect(out).toMatchObject({ page: [], isDone: true, state: "wrongHome" });
@@ -644,7 +644,7 @@ describe("a binder run's saved cards", () => {
 });
 
 describe("each list names its checklist as a match tile does", () => {
-  test("in stock, one checklist again, saved in the run and prices needed", async () => {
+  test("in stock, one checklist again, saved in the run and its common price", async () => {
     const w = await world();
     await stockAll(w);
     const boxRun = await w.run({ scope: { kind: "any" } });
@@ -656,7 +656,7 @@ describe("each list names its checklist as a match tile does", () => {
     expect(again.entry?.title).toBe("2024 Topps Chrome Base");
 
     await w.match(boxRun, { cardId: w.fx.gooden1 });
-    const prices = await w.me.query(api.intakeChecklistPanel.pricesNeeded, {
+    const prices = await w.me.query(api.intakeChecklistPanel.runCommonPrices, {
       runId: boxRun,
       paginationOpts: first(),
     });
@@ -676,18 +676,19 @@ describe("each list names its checklist as a match tile does", () => {
   });
 });
 
-describe("a box run's prices needed", () => {
-  const needed = async (w: World, runId: Id<"intakeRuns">, numItems = 100) => {
+describe("a box run's common prices", () => {
+  const listed = async (w: World, runId: Id<"intakeRuns">, numItems = 100) => {
     const { items } = await drain(
-      (paginationOpts) => w.me.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts }),
+      (paginationOpts) => w.me.query(api.intakeChecklistPanel.runCommonPrices, { runId, paginationOpts }),
       numItems,
     );
     const counts = new Map<string, number>();
     for (const item of items) counts.set(item.variantId, (counts.get(item.variantId) ?? 0) + item.cards);
-    return { items, counts };
+    const prices = new Map<string, number | null>(items.map((item) => [item.variantId, item.priceCents]));
+    return { items, counts: Object.fromEntries(counts), prices: Object.fromEntries(prices) };
   };
 
-  test("the unsaved matches' checklists with no common price, until one is set", async () => {
+  test("the unsaved matches' checklists, priced or not", async () => {
     const w = await world();
     const runId = await w.run({ scope: { kind: "any" } });
     await w.match(runId, { cardId: w.fx.gooden1 });
@@ -706,16 +707,22 @@ describe("a box run's prices needed", () => {
       }),
     );
 
-    const before = await needed(w, runId);
-    expect(Object.fromEntries(before.counts)).toEqual({ [w.fx.baseId]: 2, [w.fx.futureStarsId]: 1 });
+    const before = await listed(w, runId);
+    expect(before.counts).toEqual({ [w.fx.baseId]: 2, [w.fx.futureStarsId]: 1, [w.fx.goldId]: 1 });
+    // A price of nothing is a price: only an unset one is null.
+    expect(before.prices).toEqual({ [w.fx.baseId]: null, [w.fx.futureStarsId]: null, [w.fx.goldId]: 0 });
     expect(before.items.find((i) => i.variantId === w.fx.baseId)).toMatchObject({
       set: { name: "Topps Chrome" },
       variant: { name: "Base" },
     });
-    expect(Object.fromEntries((await needed(w, runId, 1)).counts)).toEqual(Object.fromEntries(before.counts));
+    expect((await listed(w, runId, 1)).counts).toEqual(before.counts);
 
     await w.me.mutation(api.commonPrices.set, { variantId: w.fx.baseId, priceCents: 25 });
-    expect([...(await needed(w, runId)).counts.keys()]).toEqual([w.fx.futureStarsId]);
+    expect((await listed(w, runId)).prices).toEqual({
+      [w.fx.baseId]: 25,
+      [w.fx.futureStarsId]: null,
+      [w.fx.goldId]: 0,
+    });
   });
 
   test("another collector's price does not stand in", async () => {
@@ -723,6 +730,38 @@ describe("a box run's prices needed", () => {
     const runId = await w.run({ scope: { kind: "any" } });
     await w.match(runId, { cardId: w.fx.gooden1 });
     await w.them.mutation(api.commonPrices.set, { variantId: w.fx.baseId, priceCents: 25 });
-    expect([...(await needed(w, runId)).counts.keys()]).toEqual([w.fx.baseId]);
+    expect((await listed(w, runId)).prices).toEqual({ [w.fx.baseId]: null });
+  });
+});
+
+describe("one checklist's common price line", () => {
+  const line = (w: World, variantId: string, who = w.me) =>
+    who.query(api.intakeChecklistPanel.checklistCommonPrice, { variantId });
+
+  test("names it as a match tile does, with the caller's own price or none", async () => {
+    const w = await world();
+    expect(await line(w, w.fx.baseId)).toMatchObject({
+      variantId: w.fx.baseId,
+      title: "2024 Topps Chrome Base",
+      set: { name: "Topps Chrome" },
+      variant: { name: "Base" },
+      priceCents: null,
+    });
+    await w.them.mutation(api.commonPrices.set, { variantId: w.fx.baseId, priceCents: 99 });
+    expect((await line(w, w.fx.baseId))?.priceCents).toBeNull();
+    await w.me.mutation(api.commonPrices.set, { variantId: w.fx.baseId, priceCents: 25 });
+    expect((await line(w, w.fx.baseId))?.priceCents).toBe(25);
+    expect((await line(w, w.fx.baseId, w.them))?.priceCents).toBe(99);
+  });
+
+  test("nothing signed out, or for an id that is no checklist", async () => {
+    const w = await world();
+    expect(await w.t.query(api.intakeChecklistPanel.checklistCommonPrice, { variantId: w.fx.baseId })).toBeNull();
+    expect(await line(w, "nonsense")).toBeNull();
+    expect(await line(w, w.boxId)).toBeNull();
+    const sport = await w.t.run(async (ctx) =>
+      (await ctx.db.query("selectorOptions").collect()).find((row) => row.level === "sport")!._id,
+    );
+    expect(await line(w, sport)).toBeNull();
   });
 });

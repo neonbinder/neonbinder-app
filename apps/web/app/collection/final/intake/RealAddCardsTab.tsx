@@ -155,9 +155,9 @@ import {
   useResultsInView,
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
-import PricesNeeded from "./PricesNeeded";
+import CommonPrices from "./CommonPrices";
 import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
-import { goToPricesNeeded } from "./goToPrices";
+import { goToCommonPrices, PRICE_ROW_ATTR } from "./goToCommonPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
 import WidePickChecklist from "./WidePickChecklist";
@@ -662,6 +662,8 @@ function AddCardsScreen({
   });
   // NEO-975: the note also shows for a missing common price, which holds nothing.
   const gateShown = lock.locked || lock.needsPrice;
+  /** NEO-1098: a single checklist's Common Prices line counts the run's unsaved cards. */
+  const unsavedCards = matches?.filter((m) => m.cardId && m.savedAt === undefined && !m.setAside).length ?? 0;
   const gateLine = gateShown ? intakeGateLine(homeName, targetTitle, lock, { collecting }) : "";
   const noHome = !loading && !run && !pickedHome;
   // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
@@ -723,13 +725,11 @@ function AddCardsScreen({
   const setButton = useRef<HTMLButtonElement>(null);
   const statusLine = useRef<HTMLParagraphElement>(null);
   const conditionRef = useRef<HTMLSelectElement>(null);
-  /** The note: its common price choices are one fix for a missing price (the other is on each card). */
-  const noteRef = useRef<HTMLDivElement>(null);
   /** NEO-975: the note's other fix, focused when the condition is what's still missing. */
   const conditionButton = useRef<HTMLButtonElement>(null);
   /** NEO-975: where the keyboard goes once a refused save's price is set; false when that card has gone. */
   const barReturn = useRef<(() => boolean) | null>(null);
-  /** NEO-975: a save was refused for the run's own common price, which the note already offers. */
+  /** NEO-975: a save was refused for the run's own common price, which Common Prices already offers. */
   const focusPriceBar = (back: () => boolean, typedSince: TypedSince) => {
     barReturn.current = back;
     // A frame on, after the save's own focus move. An open dialog keeps the keyboard, and so
@@ -737,7 +737,7 @@ function AddCardsScreen({
     requestAnimationFrame(() => {
       const at = document.activeElement;
       if (at?.closest('[role="dialog"]') || (at && typedSince(at))) return;
-      noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+      goToCommonPrices(targetVariantId ?? undefined);
     });
   };
   /** The note's button: open Defaults with the condition focused (once the panel is drawn). */
@@ -1283,10 +1283,10 @@ function AddCardsScreen({
     });
     return () => cancelAnimationFrame(frame);
   }, [opened]);
-  // The note goes once its price is set, and the control that was pressed goes with it:
-  // focus lands on the drop zone, the next thing to do, unless the collector already moved it.
-  // NEO-975: with a condition missing too, the note stays but its price choices go, so focus
-  // lands on "Pick a condition". After a refused save either way goes back to that card instead.
+  // A note that goes may take the keyboard with it: focus lands on the drop zone, the next
+  // thing to do, unless the collector already moved it (on "Pick a condition" while the note
+  // stays). NEO-975: after a refused save, setting the price goes back to that card instead.
+  // NEO-1098: a price set for a refused save goes back to its card from the price's own line too, which stays.
   const wasShown = useRef(gateShown);
   const wasPriceless = useRef(lock.needsPrice);
   useEffect(() => {
@@ -1298,7 +1298,8 @@ function AddCardsScreen({
     const frame = requestAnimationFrame(() => {
       const back = barReturn.current;
       barReturn.current = null;
-      if (!focusFell() || back?.()) return;
+      const onPriceLine = !!document.activeElement?.closest(`[${PRICE_ROW_ATTR}]`);
+      if (!(focusFell() || (back && onPriceLine)) || back?.()) return;
       (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -1409,10 +1410,9 @@ function AddCardsScreen({
       )}
       {/* In the bar, right above the panel: on a phone it would fall below a tall panel otherwise. */}
       {gateShown && (
-        <div ref={noteRef} className="w-full">
+        <div className="w-full">
+          {/* A missing common price is set just below, in Common Prices. */}
           <ListingGateNote id={gateNoteId} line={gateLine} label={gateNoteLabel(lock)}>
-            {/* A box takes a card with no price of its own only at its checklist's common price: set it right here. */}
-            {lock.needsPrice && targetVariantId && <CommonPrice variantId={targetVariantId} title={targetTitle ?? "this set"} />}
             {lock.needsCondition && (
               <NeonButton
                 ref={conditionButton}
@@ -1441,8 +1441,19 @@ function AddCardsScreen({
           />
         </div>
       )}
-      {/* NEO-939: a wide pick on a box run asks here, with the run's other settings, for the sets still missing a price. */}
-      {run && targetWide && run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
+      {/* NEO-939, NEO-1098: a box run's common prices sit with its other settings: one checklist's, or each a wide pick's cards fall in. */}
+      {homeKind === "box" &&
+        (targetWide
+          ? run && <CommonPrices key={`prices-${run._id}`} runId={run._id} />
+          : targetVariantId &&
+            !lock.setHasNoCards && (
+              <CommonPrices
+                key={`prices-${targetVariantId}`}
+                variantId={targetVariantId}
+                cards={unsavedCards}
+                describedBy={lock.needsPrice ? gateNoteId : undefined}
+              />
+            ))}
     </div>
   );
 
@@ -3164,7 +3175,7 @@ function RunWorkspace({
           focus={bulkAsk.focus}
           onFocused={() => setBulkAsk((now) => (now ? { ...now, focus: false } : now))}
           onGo={() => {
-            if (goToPricesNeeded()) return;
+            if (goToCommonPrices()) return;
             // The list has gone: there is nothing to go to.
             setBulkAsk(null);
             focusTile(review[0]?.pairId ?? null, true);
@@ -3853,7 +3864,7 @@ function CardPriceAsk({ ask, onFocused, onSet }: { ask: PriceAsk; onFocused: () 
 /** NEO-939 — one bulk save of a box run: its writes, and what was refused for a common price. */
 interface BulkSave {
   sent: Promise<unknown>[];
-  /** The other checklists short of one: the note with "Prices needed". */
+  /** The other checklists short of one: the note with "Common Prices". */
   unpriced: string[];
   /** NEO-975 — the cards of the run's own set, offered at the run's note. */
   own: Id<"placeholderPairs">[];
@@ -3861,7 +3872,7 @@ interface BulkSave {
 
 /**
  * NEO-939 — a wide box run's bulk save refused some cards for want of a common
- * price: one note for them all, with the way to "Prices needed". Focus lands on
+ * price: one note for them all, with the way to "Common Prices". Focus lands on
  * it when it shows, as on the single card's note, so it is heard. `onLost`: the
  * note went with the keyboard in it.
  */
@@ -3911,7 +3922,7 @@ function BulkPriceAsk({
           aria-describedby={noteId}
           onClick={onGo}
         >
-          Go to Prices needed
+          Go to Common Prices
         </NeonButton>
       </ListingGateNote>
     </div>

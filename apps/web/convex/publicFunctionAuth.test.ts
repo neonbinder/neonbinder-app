@@ -6948,10 +6948,12 @@ describe("NEO-939: the wide run's panels are signed-in, and answer a stranger wi
       await t.query(api.intakeChecklistPanel.stockSectionCards, { runId, variantId: "x", paginationOpts }),
     ).toEqual(gone);
     expect(await t.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts })).toEqual(gone);
-    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.runCommonPrices, { runId, paginationOpts })).toEqual(gone);
     // A later page skips the home read, never the caller's own run.
     const later = { numItems: 10, cursor: "x" };
-    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts: later })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.runCommonPrices, { runId, paginationOpts: later })).toEqual(gone);
+    // NEO-1098: one checklist's line, whatever id is asked for.
+    expect(await t.query(api.intakeChecklistPanel.checklistCommonPrice, { variantId: "x" })).toBeNull();
     // The one-item refreshes.
     expect(await t.query(api.intakeChecklistPanel.stockChecklist, { runId, variantId: "x" })).toEqual({
       state: "gone",

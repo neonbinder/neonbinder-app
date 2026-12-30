@@ -29,20 +29,25 @@ export const MAX_PRICE_CHECKLISTS_READ = 200;
 export const SUGGEST_FLOOR_UP_TO_CENTS = 28;
 export const SUGGEST_FLOOR_CENTS = 18;
 
-/** The quick common prices, in dollars: one tap sets one (NEO-844). */
-export const QUICK_PRICES = [0.18, 0.25, 0.99] as const;
+/**
+ * The quick common prices, in dollars: one tap sets one (NEO-844; $2, $5 and
+ * $10 are Jason, 2026-12-30).
+ */
+export const QUICK_PRICES = [0.18, 0.25, 0.99, 1.99, 4.99, 9.99] as const;
+
+/** What a quick price's button reads: "18¢" under a dollar, else the dollar it is a penny short of ("$2"). */
+export function quickPriceLabel(dollars: number): string {
+  return dollars < 1 ? `${Math.round(dollars * 100)}¢` : `$${Math.ceil(dollars)}`;
+}
 
 /**
- * What a screen offers beside a checklist's suggested common price: nothing
- * (it is the price already set), the line alone (a quick price already sets
- * it), or the line and a button of its own.
+ * How a screen shows a checklist's suggested common price: the quick price that
+ * is it is marked as the suggestion (`quick`), else it has a button of its own.
  */
-export type SuggestedPriceOffer = "none" | "line" | "button";
+export type SuggestedPriceOffer = "quick" | "button";
 
-/** `savedCents` is the collector's common price for the checklist; `null`: none set. */
-export function suggestedPriceOffer(suggestedCents: number, savedCents: number | null): SuggestedPriceOffer {
-  if (savedCents === suggestedCents) return "none";
-  return QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggestedCents) ? "line" : "button";
+export function suggestedPriceOffer(suggestedCents: number): SuggestedPriceOffer {
+  return QUICK_PRICES.some((dollars) => Math.round(dollars * 100) === suggestedCents) ? "quick" : "button";
 }
 
 /** What one card's saved values say: each absent when there is none. */

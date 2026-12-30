@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
-import { QUICK_PRICES, type SuggestedPriceOffer } from "@/convex/lib/priceGuide";
+import { SparklesIcon } from "@heroicons/react/24/solid";
+import { QUICK_PRICES, quickPriceLabel, type SuggestedPriceOffer } from "@/convex/lib/priceGuide";
 import { FOCUS, QUIET_BUTTON } from "../../prototypes/p1/ui";
 import {
   isCommonPriceInUseRefusal,
@@ -23,35 +24,32 @@ export function parsePrice(text: string): number | null | "invalid" {
   return Math.round(Number(trimmed) * 100) / 100;
 }
 
-/** `0.18` reads "18¢", as a dealer says it. */
-function centsLabel(dollars: number): string {
-  return `${Math.round(dollars * 100)}¢`;
-}
-
 /** An amount under a dollar reads "35¢", a dollar or more "$1.25". */
 function suggestedLabel(cents: number): string {
   return cents < 100 ? `${cents}¢` : `$${(cents / 100).toFixed(2)}`;
 }
 
+/** A quick price as its button's name says it: "$2" sets $1.99, so both are said. */
+function spokenQuickPrice(dollars: number): string {
+  const label = quickPriceLabel(dollars);
+  return dollars < 1 ? label : `${label} ($${dollars.toFixed(2)})`;
+}
+
 /**
- * NEO-844 — the three quick prices (18¢, 25¢, 99¢) as one-click buttons, for
- * wherever a common price is set: the checklist line here, then photo intake
- * and the card drawer. The caller does the write; this only offers the
- * choices. `price` is the one now set (its button reads pressed); `disabled`
- * holds them while a pick is saving.
+ * NEO-844 — the quick prices (18¢, 25¢, 99¢, $2, $5, $10) as one-click
+ * buttons, for wherever a common price is set: the checklist line here, the
+ * run's Common Prices list, a held note and the card drawer. The caller does
+ * the write; this only offers the choices. `price` is the one now set (its
+ * button reads pressed); `disabled` holds them while a pick is saving.
  *
- * NEO-1098 — with a suggested price for the checklist, a button sets it and a
- * line beside it says where it came from. `offer` is the server's word on which
- * of the two to show: both, the line alone (a quick price sets it already) or
- * neither (it is the price set). It is offered, never set or typed in for the
- * collector.
- *
- * The suggestion loads late, so the two take a whole row of their own after
- * everything else in the caller's wrapping row: nothing already on screen moves
- * sideways. The caller's own buttons go in `children`, which keeps them ahead
- * of that row on screen and in the Tab order. Under the suggestion goes
- * "Doesn't cover every marketplace."; a list of checklists says it once itself
- * (`caveat={false}`).
+ * NEO-1098 — the checklist's suggested common price is the purple one, with a
+ * mark for those who can't tell by colour: the quick price that sets it
+ * (`offer` "quick"), or a button of its own ("button"). It is offered, never
+ * set or typed in for the collector. A button of its own loads late, so it
+ * comes after everything else in the caller's wrapping row (`children`
+ * included): nothing already on screen moves sideways under the pointer.
+ * Below a suggestion goes "Doesn't cover every marketplace."; a list of
+ * checklists says it once itself (`caveat={false}`).
  */
 export function CommonPriceChoices({
   title,
@@ -63,6 +61,8 @@ export function CommonPriceChoices({
   offer,
   children,
   choicesRowClassName,
+  groupClassName = "flex flex-wrap gap-1.5",
+  buttonClassName = "max-sm:min-w-11",
   caveat = true,
 }: {
   /** What the price is for; names each button ("Set the common price for <title> to 18¢"). */
@@ -74,83 +74,75 @@ export function CommonPriceChoices({
   describedBy?: string;
   /** The checklist's suggested common price (`useSuggestedPrices`); `undefined`: none. */
   suggestedCents: number | undefined;
-  /** What to show for it; `undefined`: none. */
+  /** How to show it; `undefined`: none. */
   offer: SuggestedPriceOffer | undefined;
   /** What follows the quick prices in the caller's row (Other, or Save and Cancel). */
   children?: ReactNode;
-  /** Holds the quick prices and `children` together in a row of their own, with the suggestion still outside it. */
+  /** Holds the choices and `children` together in a row of their own. */
   choicesRowClassName?: string;
+  /** The quick prices' group; a caller laying them out in its own columns passes "contents". */
+  groupClassName?: string;
+  /** Each button's size in the caller's row. */
+  buttonClassName?: string;
   /** False where the caller says the caveat once for several of these. */
   caveat?: boolean;
 }) {
   // Inside a held note the note's own words are the reason, with no caller to pass them.
   const noteId = useGateNoteId();
   const reason = describedBy ?? noteId ?? undefined;
-  const suggestionId = useId();
-  const suggested = offer === "line" || offer === "button" ? suggestedCents : undefined;
+  const suggested = offer === undefined ? undefined : suggestedCents;
+  const choice = (dollars: number, label: string, spoken: string, isSuggested: boolean) => {
+    const on = price === dollars;
+    return (
+      <NeonButton
+        key={dollars}
+        type="button"
+        variant={isSuggested ? "tertiary" : "secondary"}
+        outline={!on}
+        // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
+        aria-disabled={disabled || undefined}
+        aria-pressed={on}
+        aria-label={`Set the common price for ${title} to ${spoken}${isSuggested ? ", the suggested common price" : ""}`}
+        title={isSuggested ? "Suggested common price" : undefined}
+        onClick={() => {
+          if (!disabled) onPick(dollars);
+        }}
+        className={`${FOCUS} gap-1 tabular-nums max-sm:min-h-11 ${buttonClassName}`}
+      >
+        {isSuggested && <SparklesIcon aria-hidden="true" className="h-3 w-3 shrink-0" />}
+        {label}
+      </NeonButton>
+    );
+  };
   const choices = (
     <>
       <div
         role="group"
         aria-label={`Quick common prices for ${title}`}
         aria-describedby={reason}
-        className="flex flex-wrap gap-1.5"
+        className={groupClassName}
       >
-        {QUICK_PRICES.map((dollars) => {
-          const on = price === dollars;
-          return (
-            <NeonButton
-              key={dollars}
-              type="button"
-              variant="secondary"
-              outline={!on}
-              // aria-disabled, not disabled: the pressed choice keeps the keyboard while it saves, and after a refusal.
-              aria-disabled={disabled || undefined}
-              aria-pressed={on}
-              aria-label={`Set the common price for ${title} to ${centsLabel(dollars)}`}
-              aria-describedby={Math.round(dollars * 100) === suggested ? suggestionId : undefined}
-              onClick={() => {
-                if (!disabled) onPick(dollars);
-              }}
-              className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
-            >
-              {centsLabel(dollars)}
-            </NeonButton>
-          );
-        })}
+        {QUICK_PRICES.map((dollars) =>
+          choice(
+            dollars,
+            quickPriceLabel(dollars),
+            spokenQuickPrice(dollars),
+            offer === "quick" && Math.round(dollars * 100) === suggested,
+          ),
+        )}
       </div>
       {children}
+      {offer === "button" &&
+        suggested !== undefined &&
+        choice(suggested / 100, suggestedLabel(suggested), suggestedLabel(suggested), true)}
     </>
   );
   return (
     <>
       {choicesRowClassName ? <div className={choicesRowClassName}>{choices}</div> : choices}
-      {suggested !== undefined && (
-        // `w-0 min-w-full`: the row is as wide as the caller's, and its long line never widens that.
-        <div className="flex w-0 min-w-full basis-full flex-wrap items-center gap-2">
-          {offer === "button" && (
-            <NeonButton
-              type="button"
-              variant="secondary"
-              outline
-              aria-disabled={disabled || undefined}
-              aria-label={`Use ${suggestedLabel(suggested)} as the common price for ${title}`}
-              aria-describedby={suggestionId}
-              onClick={() => {
-                if (!disabled) onPick(suggested / 100);
-              }}
-              className={`${FOCUS} tabular-nums max-sm:min-h-11 max-sm:min-w-11`}
-            >
-              Use {suggestedLabel(suggested)}
-            </NeonButton>
-          )}
-          <div className="min-w-0 flex-1 basis-24 text-pretty">
-            <p id={suggestionId} className="m-0 text-xs text-ink-2">
-              {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this checklist`}
-            </p>
-            {caveat && <PriceCaveat place="suggestion" />}
-          </div>
-        </div>
+      {suggested !== undefined && caveat && (
+        // `w-0 min-w-full`: a row of its own, as wide as the caller's, that never widens it.
+        <PriceCaveat place="suggestion" className="w-0 min-w-full basis-full" />
       )}
     </>
   );
@@ -163,8 +155,8 @@ export function CommonPriceChoices({
  * (Base has one, a Refractor parallel its own).
  *
  * Reads as one line ("Common price $0.25 · Change"). With none set, the line
- * offers 18¢, 25¢ and 99¢ (one click sets it) and "Other" to type an amount.
- * Change opens a field in place, with the same three beside it: Enter saves,
+ * offers the quick prices (one click sets it) and "Other" to type an amount.
+ * Change opens a field in place, with the same choices beside it: Enter saves,
  * Escape cancels, a blank field clears it, unless cards of this checklist are
  * still in a box (NEO-844): the server refuses then, and the refusal is said
  * in place, under the field, which keeps the keyboard. The screen cannot know

@@ -26,13 +26,13 @@ describe("the demo's price guidance", () => {
     expect([...result.current.keys()]).toEqual([cardPricesKey("c2", "Good")]);
   });
 
-  it("offers against the demo's saved common price", async () => {
+  it("keeps offering the suggestion once it is the demo's common price", async () => {
     const { result } = renderHook(
       () => ({ suggestions: useSuggestedPrices(["v1"]), actions: useCollectionActions() }),
       { wrapper },
     );
     expect(result.current.suggestions.get("v1")).toEqual({ suggestedCents: 35, offer: "button" });
     await act(async () => void (await result.current.actions.setCommonPrice("v1", 0.35)));
-    expect(result.current.suggestions.get("v1")).toEqual({ suggestedCents: 35, offer: "none" });
+    expect(result.current.suggestions.get("v1")).toEqual({ suggestedCents: 35, offer: "button" });
   });
 });

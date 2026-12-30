@@ -646,22 +646,13 @@ const DEMO_PRICE_GUIDE: PriceGuideExtension = {
     );
   },
   useSuggestedPrices(variantIds) {
-    const prices = useDemoState().state.commonPrices;
     const joined = variantIds.join("\n");
-    return useMemo(
-      () =>
-        new Map(
-          (joined ? joined.split("\n") : []).map((id) => {
-            const saved = prices?.[id];
-            const offer = suggestedPriceOffer(
-              DEMO_SUGGESTED_CENTS,
-              saved === undefined ? null : Math.round(saved * 100),
-            );
-            return [id, { suggestedCents: DEMO_SUGGESTED_CENTS, offer }];
-          }),
-        ),
-      [joined, prices],
-    );
+    return useMemo(() => {
+      const offer = suggestedPriceOffer(DEMO_SUGGESTED_CENTS);
+      return new Map(
+        (joined ? joined.split("\n") : []).map((id) => [id, { suggestedCents: DEMO_SUGGESTED_CENTS, offer }]),
+      );
+    }, [joined]);
   },
 };
 

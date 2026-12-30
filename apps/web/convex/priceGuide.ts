@@ -732,8 +732,8 @@ export const forCards = query({
 export const checklistPriceValidator = v.object({
   checklistId: v.id("selectorOptions"),
   suggestedCents: v.number(),
-  /** What to show for it, against the caller's common price (`suggestedPriceOffer`). */
-  offer: v.union(v.literal("none"), v.literal("line"), v.literal("button")),
+  /** Whether a quick price is it, or it has a button of its own (`suggestedPriceOffer`). */
+  offer: v.union(v.literal("quick"), v.literal("button")),
   readAt: v.number(),
 });
 
@@ -773,14 +773,10 @@ export const forChecklists = query({
         .sort((a, b) => b.readAt - a.readAt);
       const best = suggested.find((row) => keys.has(row.conditionKey)) ?? suggested[0];
       if (!best) continue;
-      const common = await ctx.db
-        .query("variantCommonPrices")
-        .withIndex("by_owner_and_variant", (q) => q.eq("ownerId", ownerId).eq("variantId", checklistId))
-        .unique();
       out.push({
         checklistId,
         suggestedCents: best.suggestedCents,
-        offer: suggestedPriceOffer(best.suggestedCents, common?.priceCents ?? null),
+        offer: suggestedPriceOffer(best.suggestedCents),
         readAt: best.readAt,
       });
     }
