@@ -384,4 +384,19 @@ crons.interval(
   {},
 );
 
+/**
+ * NEO-1118 — subscribe every connected eBay seller to order notices, or turn
+ * a disabled subscription back on: covers a Connect whose subscribe failed.
+ * Daily at 14:07 UTC. A no-op without `EBAY_ORDER_NOTICE_DESTINATION_ID` (a
+ * fake-mode deployment has a constant one) or while eBay is paused. The
+ * 15-minute poll above reads every sale whether or not this ever runs. See
+ * `ebayOrderNotices.ts`.
+ */
+crons.daily(
+  "ensure eBay order notice subscriptions",
+  { hourUTC: 14, minuteUTC: 7 },
+  internal.ebayOrderNotices.ensureAllOrderNotices,
+  {},
+);
+
 export default crons;

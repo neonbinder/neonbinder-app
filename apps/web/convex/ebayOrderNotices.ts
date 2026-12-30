@@ -1,0 +1,294 @@
+/**
+ * NEO-1118 — eBay's ORDER_CONFIRMATION notice.
+ *
+ * The notice is only a CUE: when a genuine one arrives for a seller NB knows,
+ * that seller's ordinary sales poll is asked to run now
+ * (`listingSales.requestEbayNudge`). No sale is written from the payload and
+ * nothing from it is stored; the 15-minute poll is unchanged and covers every
+ * notice that is missed or dropped.
+ *
+ * `http.ts` routes `/webhooks/ebay/order-confirmation` here. It is its own
+ * destination with its own verification token, apart from the Account
+ * Deletion endpoint (`ebayConnect.ts`); what the two share is in
+ * `lib/ebayNotice.ts`.
+ *
+ * POST, checked in this order (nothing is sent to the verifier until the
+ * notice names a seller NB would act on):
+ *   over 64 KB                                          413
+ *   another topic, or no usable seller id               200, dropped
+ *   eBay paused, or no profile holds that seller id     200, dropped
+ *   a check is already pending for the seller           200
+ *   over 10 a minute for the seller, or 30 overall      200, dropped
+ *   not configured                                      503
+ *   signature header missing or oversized               412
+ *   too long for the verifier                           200, dropped
+ *   signature invalid / verifier unreachable /
+ *     verification not configured                       412 / 500 / 503
+ *   otherwise: the poll is asked for                    200
+ * Logs carry the outcome and duration only: no seller, order or notice ids.
+ *
+ * Subscriptions: each seller is subscribed with their own token
+ * (`ensureOrderNotices`), after Connect and by the daily cron
+ * (`ensureAllOrderNotices`, also the one-off backfill). Nothing subscribes
+ * without a destination id. No subscription id is stored.
+ */
+import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
+import { v } from "convex/values";
+import { httpAction, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { components, internal } from "./_generated/api";
+import { isPlatformPaused } from "./marketplacePause";
+import { listingCredentialOf, platformReachable } from "./listingOutbox";
+import { ebayConfigured } from "./lib/ebayEnv";
+import { isRecord } from "./lib/ebayListing";
+import {
+  EBAY_ORDER_NOTICE_ROUTE,
+  answerEbayChallenge,
+  ebayOrderNoticeDestinationId,
+  ebayOrderNoticeToken,
+  ebaySiteEndpointUrl,
+  ebaySignatureHeader,
+  orderNoticeFitsVerifier,
+  readEbayNoticeBody,
+} from "./lib/ebayNotice";
+import {
+  EBAY_NOTIFICATION_ERRORS,
+  EBAY_ORDER_NOTICE_TOPIC,
+  createSubscription,
+  enableSubscription,
+  getSubscriptions,
+  openEbaySellerSession,
+  type EbayFailure,
+} from "./adapters/ebaySeller";
+
+/** Notices for one seller, and for everyone, that reach the verifier in a minute. */
+export const ORDER_NOTICES_PER_SELLER_PER_MINUTE = 10;
+export const ORDER_NOTICES_PER_MINUTE = 30;
+/** NB owners one eBay account can match (seller conflicts are off on sandbox testing deployments). */
+const MAX_NOTICE_OWNERS = 50;
+const EBAY_USER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+/** Profiles one page of the daily subscription pass reads. */
+export const ORDER_NOTICE_SELLERS_PER_PAGE = 100;
+/** Spacing between the daily pass's per-seller calls, so it is not one burst. */
+export const ORDER_NOTICE_STAGGER_MS = 2000;
+
+const limiter = new RateLimiter(components.rateLimiter, {
+  ebayOrderNoticeSeller: {
+    kind: "token bucket",
+    rate: ORDER_NOTICES_PER_SELLER_PER_MINUTE,
+    period: MINUTE,
+    capacity: ORDER_NOTICES_PER_SELLER_PER_MINUTE,
+  },
+  ebayOrderNoticeAll: {
+    kind: "token bucket",
+    rate: ORDER_NOTICES_PER_MINUTE,
+    period: MINUTE,
+    capacity: ORDER_NOTICES_PER_MINUTE,
+  },
+});
+
+function endpointUrl(): string | null {
+  return ebaySiteEndpointUrl(EBAY_ORDER_NOTICE_ROUTE);
+}
+
+/** GET: eBay's endpoint-validation challenge (sent when the destination is made). */
+export const ebayOrderNoticeChallenge = httpAction(async (_ctx, req) => {
+  return await answerEbayChallenge(req, ebayOrderNoticeToken(), endpointUrl());
+});
+
+/** The seller id an ORDER_CONFIRMATION notice names (`notification.data.user.userId`), or null. */
+function orderNoticeUserId(raw: string): string | null {
+  let body: unknown = null;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const metadata = isRecord(body) && isRecord(body.metadata) ? body.metadata : null;
+  const notification = isRecord(body) && isRecord(body.notification) ? body.notification : null;
+  const data = notification && isRecord(notification.data) ? notification.data : null;
+  const user = data && isRecord(data.user) ? data.user : null;
+  const userId = typeof user?.userId === "string" ? user.userId : "";
+  return metadata?.topic === EBAY_ORDER_NOTICE_TOPIC && EBAY_USER_ID_RE.test(userId) ? userId : null;
+}
+
+/** Warn, never error: a flood of forged notices must not page anyone. */
+function logNotice(outcome: string, startedAt: number): void {
+  const log = outcome === "unavailable" || outcome === "not_configured" ? console.warn : console.log;
+  log(
+    JSON.stringify({
+      msg: "ebay_order_notice",
+      platform: "ebay",
+      operation: "notice",
+      outcome,
+      durationMs: Date.now() - startedAt,
+    }),
+  );
+}
+
+/** POST: a seller has a new order. See the file header for the order of the checks. */
+export const ebayOrderNotice = httpAction(async (ctx, req) => {
+  const startedAt = Date.now();
+  const answer = (status: number, outcome: string): Response => {
+    logNotice(outcome, startedAt);
+    return new Response(null, { status });
+  };
+
+  const raw = await readEbayNoticeBody(req);
+  if (raw === null) return answer(413, "too_large");
+  const ebayUserId = orderNoticeUserId(raw);
+  if (ebayUserId === null) return answer(200, "not_an_order");
+  if (isPlatformPaused("ebay")) return answer(200, "paused");
+  const owners: string[] = await ctx.runQuery(internal.ebayOrderNotices.ownersForOrderNotice, { ebayUserId });
+  if (owners.length === 0) return answer(200, "no_owner");
+
+  let allPending = true;
+  for (const ownerId of owners) {
+    allPending = await ctx.runQuery(internal.listingSales.ebayNudgePending, { ownerId, now: Date.now() });
+    if (!allPending) break;
+  }
+  if (allPending) return answer(200, "pending");
+
+  // Keyed by NB's own user id: nothing from the notice is stored.
+  const seller = await limiter.limit(ctx, "ebayOrderNoticeSeller", { key: owners[0] });
+  if (!seller.ok) return answer(200, "rate_limited");
+  const everyone = await limiter.limit(ctx, "ebayOrderNoticeAll");
+  if (!everyone.ok) return answer(200, "rate_limited");
+
+  if (!ebayOrderNoticeToken() || !ebayConfigured()) return answer(503, "not_configured");
+  const signatureHeader = ebaySignatureHeader(req);
+  if (signatureHeader === null) return answer(412, "invalid");
+  // Too big for the verifier: not a failure eBay should see. The 15-minute
+  // poll reads the order.
+  if (!orderNoticeFitsVerifier(signatureHeader, raw)) return answer(200, "too_long");
+  const verdict: "valid" | "invalid" | "unavailable" | "notConfigured" = await ctx.runAction(
+    internal.credentials.verifyEbayNotification,
+    { signatureHeader, body: raw, allowFake: true },
+  );
+  if (verdict === "invalid") return answer(412, "invalid");
+  if (verdict === "notConfigured") return answer(503, "not_configured");
+  if (verdict !== "valid") return answer(500, "unavailable");
+
+  for (const ownerId of owners) {
+    await ctx.runMutation(internal.listingSales.requestEbayNudge, { ownerId });
+  }
+  return answer(200, "accepted");
+});
+
+/** The NB owners whose profile names this eBay seller account (connected now). */
+export const ownersForOrderNotice = internalQuery({
+  args: { ebayUserId: v.string() },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const profiles = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_ebay_user", (q) => q.eq("marketplaceAccountIds.ebayUserId", args.ebayUserId))
+      .take(MAX_NOTICE_OWNERS);
+    return [...new Set(profiles.map((profile) => profile.userId))];
+  },
+});
+
+// ── Subscriptions ──────────────────────────────────────────────────────────
+
+const outcomeValidator = v.union(
+  v.literal("subscribed"),
+  v.literal("enabled"),
+  v.literal("already"),
+  v.literal("needs_consent"),
+  v.literal("destination_disabled"),
+  v.literal("no_session"),
+  v.literal("not_configured"),
+  v.literal("failed"),
+);
+type SubscriptionOutcome = typeof outcomeValidator.type;
+
+function refusalOutcome(failure: EbayFailure): SubscriptionOutcome {
+  if (failure.errorIds?.includes(EBAY_NOTIFICATION_ERRORS.destinationDisabled)) return "destination_disabled";
+  if (failure.httpStatus === 403 || failure.errorIds?.includes(EBAY_NOTIFICATION_ERRORS.notAuthorized)) {
+    return "needs_consent";
+  }
+  return "failed";
+}
+
+/**
+ * Makes sure this seller's order notices are on: lists their subscriptions
+ * with their own token, then creates one or enables a disabled one. Safe to
+ * run again. A seller whose consent does not cover the topic (`needs_consent`)
+ * stays on the 15-minute poll.
+ */
+export const ensureOrderNotices = internalAction({
+  args: { ownerId: v.string() },
+  returns: outcomeValidator,
+  handler: async (ctx, args): Promise<SubscriptionOutcome> => {
+    const startedAt = Date.now();
+    const done = (outcome: SubscriptionOutcome): SubscriptionOutcome => {
+      // A disabled destination stops every seller's notices: that one is an error.
+      const log = outcome === "destination_disabled" ? console.error : console.log;
+      log(
+        JSON.stringify({
+          msg: "ebay_order_subscription",
+          platform: "ebay",
+          operation: "ensureOrderNotices",
+          outcome,
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+      return outcome;
+    };
+    const destinationId = ebayOrderNoticeDestinationId();
+    if (destinationId === null) return done("not_configured");
+    const opened = await openEbaySellerSession(ctx, args.ownerId);
+    if (!opened.ok) return done("no_session");
+    const session = opened.value;
+    const listed = await getSubscriptions(ctx, session);
+    if (!listed.ok) return done(refusalOutcome(listed.failure));
+    const existing = listed.value.find((s) => s.topicId === EBAY_ORDER_NOTICE_TOPIC);
+    if (existing) {
+      if (existing.status === "ENABLED") return done("already");
+      const enabled = await enableSubscription(ctx, session, existing.subscriptionId);
+      return done(enabled.ok ? "enabled" : refusalOutcome(enabled.failure));
+    }
+    const created = await createSubscription(ctx, session, destinationId);
+    if (created.ok) return done("subscribed");
+    if (created.failure.errorIds?.includes(EBAY_NOTIFICATION_ERRORS.subscriptionExists)) return done("already");
+    return done(refusalOutcome(created.failure));
+  },
+});
+
+/**
+ * The daily pass (`crons.ts`): `ensureOrderNotices` for every connected eBay
+ * seller, a page of profiles at a time, staggered. Does nothing without a
+ * destination id, while eBay is paused or not wired here, and skips a seller
+ * whose sign-in needs renewing. The one-off backfill is the same function:
+ * `npx convex run ebayOrderNotices:ensureAllOrderNotices`.
+ */
+export const ensureAllOrderNotices = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({ scheduled: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, args) => {
+    if (ebayOrderNoticeDestinationId() === null || !platformReachable("ebay")) {
+      return { scheduled: 0, isDone: true };
+    }
+    // Every profile naming an eBay seller account (an absent id sorts below any string).
+    const page = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_ebay_user", (q) => q.gt("marketplaceAccountIds.ebayUserId", ""))
+      .paginate({ numItems: ORDER_NOTICE_SELLERS_PER_PAGE, cursor: args.cursor ?? null });
+    let scheduled = 0;
+    for (const profile of page.page) {
+      const credential = await listingCredentialOf(ctx, profile.userId, "ebay");
+      if (!credential.hasCredentials || credential.needsReauth) continue;
+      await ctx.scheduler.runAfter(scheduled * ORDER_NOTICE_STAGGER_MS, internal.ebayOrderNotices.ensureOrderNotices, {
+        ownerId: profile.userId,
+      });
+      scheduled += 1;
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(
+        scheduled * ORDER_NOTICE_STAGGER_MS,
+        internal.ebayOrderNotices.ensureAllOrderNotices,
+        { cursor: page.continueCursor },
+      );
+    }
+    return { scheduled, isDone: page.isDone };
+  },
+});

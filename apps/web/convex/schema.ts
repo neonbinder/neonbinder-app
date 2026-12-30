@@ -6898,6 +6898,13 @@ export default defineSchema({
      */
     pollLeaseToken: v.optional(v.string()),
     pollLeaseExpiresAt: v.optional(v.number()),
+    /**
+     * NEO-1118 (eBay only): when the next poll asked for by an order notice is
+     * due (ms). While it is in the future, further notices are covered by that
+     * run (`listingSales.requestEbayNudge`). Never cleared: a past value means
+     * nothing is pending.
+     */
+    pollNudgeAt: v.optional(v.number()),
     /** A kick landed while a drain ran: its release runs the next one at once. */
     drainRequested: v.optional(v.boolean()),
     /**

@@ -182,3 +182,17 @@ describe("crons: usage counts", () => {
     expect(job.args).toEqual([{}]);
   });
 });
+
+// NEO-1118: the daily pass is a no-op without a destination id, but it must stay
+// registered, or a seller whose subscribe failed at Connect never gets one.
+describe("crons: eBay order notice subscriptions", () => {
+  test("runs daily at 14:07 UTC through ebayOrderNotices.ensureAllOrderNotices", () => {
+    const job = crons.crons["ensure eBay order notice subscriptions"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 14, minuteUTC: 7 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.ebayOrderNotices.ensureAllOrderNotices),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});

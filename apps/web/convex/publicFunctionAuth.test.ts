@@ -3731,6 +3731,9 @@ describe("NEO-415: eBay connection surface", () => {
     ["credentials.ts", "disconnectEbay", "internalAction"],
     ["credentials.ts", "disconnectEbayAndWithdraw", "internalAction"],
     ["credentials.ts", "verifyEbayNotification", "internalAction"],
+    ["ebayOrderNotices.ts", "ownersForOrderNotice", "internalQuery"],
+    ["ebayOrderNotices.ts", "ensureOrderNotices", "internalAction"],
+    ["ebayOrderNotices.ts", "ensureAllOrderNotices", "internalMutation"],
     ["listingDrainEbay.ts", "recordEbayLinks", "internalMutation"],
     ["listingDrainEbay.ts", "claimEbayLinkCopies", "internalMutation"],
     ["listingDrainEbay.ts", "refileEbayLinks", "internalMutation"],
@@ -4066,6 +4069,8 @@ describe("PR 451 (NEO-487, NEO-478): the BSC wait, cooldown and team lane", () =
     ["fakeBsc.ts", "misses", "internalAction"],
     ["fakeBsc.ts", "reportMisses", "internalAction"],
     ["fakeBsc.ts", "writeCaptureStatus", "internalAction"],
+    // NEO-1118 — makes the fake eBay's signed order notice.
+    ["fakeBsc.ts", "ebayOrderNotice", "internalAction"],
     ["bscTeamPool.ts", "enqueueBscTeamChecks", "internalMutation"],
     ["bscTeamPool.ts", "cancelAllBscTeamChecks", "internalMutation"],
     ["checklistCandidates.ts", "resolveChecklistTeamTexts", "internalQuery"],
@@ -5121,6 +5126,8 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
           carrierCode: "USPS",
         }),
     ],
+    // NEO-1118: deliver the fake eBay's order notice for one of the caller's fake orders.
+    ["testing.sendMyEbayOrderNotice", (t) => t.action(api.testing.sendMyEbayOrderNotice, { orderId: "order-1" })],
   ];
 
   afterEach(() => {

@@ -686,7 +686,7 @@ async function refusalDetail(res: Response): Promise<string | undefined> {
  * this deployment is not on the fake eBay; otherwise the fake's JSON answer.
  */
 async function ebayControl(
-  route: "consent" | "seller" | "orders" | "fulfillments",
+  route: "consent" | "seller" | "orders" | "fulfillments" | "order-notice",
   body: unknown,
 ): Promise<{ kind: "skipped" } | { kind: "answer"; body: unknown } | ({ kind: "failed" } & EbayControlFailure)> {
   if (ebayTargetMode() !== "fake") return { kind: "skipped" };
@@ -875,6 +875,43 @@ export const ebayFulfillment = internalAction({
       return failure;
     }
     return { ok: true, skipped: false };
+  },
+});
+
+const ebayOrderNoticeResult = v.union(
+  v.object({ ok: v.literal(true), skipped: v.boolean(), body: v.string(), signature: v.string() }),
+  ebayControlFailure,
+);
+type EbayOrderNoticeResult = { ok: true; skipped: boolean; body: string; signature: string } | EbayControlFailure;
+
+/**
+ * NEO-1118 — the signed ORDER_CONFIRMATION notice eBay would post for one of
+ * the seller's orders (the fake's `POST /__fake/ebay/order-notice`): the exact
+ * JSON `body` and its `X-EBAY-SIGNATURE` value. The fake sends nothing itself;
+ * `testing.sendMyEbayOrderNotice` delivers it. 409 until the seller has an
+ * enabled subscription. Skipped (both strings empty) outside the fake eBay.
+ */
+export const ebayOrderNotice = internalAction({
+  args: { ns: v.string(), seller: v.optional(fakeEbaySellerValidator), orderId: v.string() },
+  returns: ebayOrderNoticeResult,
+  handler: async (_ctx, args): Promise<EbayOrderNoticeResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    if (!EBAY_ORDER_ID.test(args.orderId)) return { ok: false, error: "orderId refused" };
+    const out = await ebayControl("order-notice", {
+      ns: args.ns,
+      ...(args.seller !== undefined ? { seller: args.seller } : {}),
+      orderId: args.orderId,
+    });
+    if (out.kind === "skipped") return { ok: true, skipped: true, body: "", signature: "" };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    const b = typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
+    if (typeof b.body !== "string" || b.body.length === 0 || typeof b.signature !== "string" || b.signature.length === 0) {
+      return { ok: false, error: "unreadable answer" };
+    }
+    return { ok: true, skipped: false, body: b.body, signature: b.signature };
   },
 });
 

@@ -27,7 +27,7 @@ import { EbayOAuthLine, logEbayOAuthOp } from "../observability";
  *       (`environment` is "fake" for a fake-key session, never "production")
  *   POST /oauth/ebay/refresh  { key }
  *     → 200 { token, expiresAt }
- *   POST /webhooks/ebay/verify  { signatureHeader, body }
+ *   POST /webhooks/ebay/verify  { signatureHeader, body, fake? }
  *     → 200 { valid }
  *
  * Both are reached the way every other route is: Cloud Run IAM in front (only
@@ -66,8 +66,9 @@ import { EbayOAuthLine, logEbayOAuthOp } from "../observability";
  * A fake key is honoured only when the process has a valid fake URL AND is not
  * prod (`resolveEbayConfigForKey`); otherwise it is refused loudly (a
  * `ebay_fake_key_refused` warning naming the reason, never the key), with no
- * call made to anything. `/webhooks/ebay/verify` carries no key, so it can
- * never reach the fake (N3).
+ * call made to anything. `/webhooks/ebay/verify` carries no key, so there
+ * `fake: true` says it (NEO-1118), under the same rule and the same refusal;
+ * without it the route reaches real eBay only (NEO-555 N3).
  *
  * Key scope: both routes refuse any key that is not an eBay secret. /connect
  * REPLACES the payload, and pointed at a BSC secret it would wipe that
@@ -129,12 +130,24 @@ export function resolveEbayConfigForKey(
     return { kind: "config", config: readEbayOAuthConfig(env), fake: false };
   }
   if (!EBAY_FAKE_KEY_PATTERN.test(key)) return { kind: "refused", reason: "fake_key_malformed" };
+  const fake = fakeEbayConfig(env, opts);
+  if (!fake.ok) return { kind: "refused", reason: fake.reason };
+  return { kind: "config", fake: true, config: fake.config };
+}
+
+/**
+ * The fake eBay's configuration, or why this process may not have one. The one
+ * builder for a fake key and for the verify route's `fake: true`.
+ */
+function fakeEbayConfig(
+  env: NodeJS.ProcessEnv,
+  opts: { mintIdToken?: (audience: string) => Promise<string> },
+): { ok: true; config: EbayOAuthConfig } | { ok: false; reason: FakeEbayRefusal } {
   const target = resolveFakeEbayTarget(env);
-  if (!target.ok) return { kind: "refused", reason: target.reason };
+  if (!target.ok) return { ok: false, reason: target.reason };
   const { origin, endpoints } = target;
   return {
-    kind: "config",
-    fake: true,
+    ok: true,
     config: {
       // A label only: the fake behaves like production eBay (the media API
       // works, there is no sandbox quirk), and `fake` is what redirects it.
@@ -177,7 +190,7 @@ type ConnectBody = {
   refreshToken?: unknown;
   expectEbayUserId?: unknown;
 };
-type VerifyBody = { signatureHeader?: unknown; body?: unknown };
+type VerifyBody = { signatureHeader?: unknown; body?: unknown; fake?: unknown };
 type RefreshBody = { key?: unknown };
 
 function validKey(key: unknown): key is string {
@@ -206,7 +219,8 @@ export function createEbayOAuthRouter(deps: EbayOAuthRouterDeps = {}): Router {
   const readEnv = deps.env ?? (() => process.env);
   const now = deps.now ?? Date.now;
   const ebayDeps = { fetchImpl: deps.fetchImpl, now };
-  // One per router: it holds the app-token and public-key caches.
+  // One per router: it holds the app-token and public-key caches, the fake's
+  // apart from the real eBay's.
   const verifier = new EbayNotificationVerifier(ebayDeps);
 
   function finish(
@@ -237,9 +251,31 @@ export function createEbayOAuthRouter(deps: EbayOAuthRouterDeps = {}): Router {
   }
 
   /**
+   * Answer a request for the fake eBay that this process may not serve: a
+   * warning naming the reason only, then 400 or 503.
+   */
+  function refuseFake(
+    reason: EbayFakeKeyRefusal,
+    operation: EbayOAuthLine["operation"],
+    res: Response,
+    startMs: number,
+  ): void {
+    // Loud: a refused fake is a mis-wired deployment, not user error.
+    console.warn(JSON.stringify({ msg: "ebay_fake_key_refused", operation, reason }));
+    const notConfigured = reason !== "fake_key_in_prod" && reason !== "fake_key_malformed";
+    fail(
+      res,
+      { operation, target: "fake", error_class: reason },
+      startMs,
+      notConfigured ? 503 : 400,
+      notConfigured ? "ebay_not_configured" : "bad_request",
+    );
+  }
+
+  /**
    * Resolve the config for a request's key. A refusal is answered here
-   * (warning naming the reason only, then 400 or 503) and returns null; the
-   * caller returns. `config` is null when the key's eBay is not configured.
+   * (`refuseFake`) and returns null; the caller returns. `config` is null when
+   * the key's eBay is not configured.
    */
   function configFor(
     key: unknown,
@@ -249,16 +285,7 @@ export function createEbayOAuthRouter(deps: EbayOAuthRouterDeps = {}): Router {
   ): { config: EbayOAuthConfig | null; fake: boolean } | null {
     const resolved = resolveEbayConfigForKey(key, readEnv(), { mintIdToken: deps.mintIdToken });
     if (resolved.kind === "config") return resolved;
-    // Loud: a refused fake key is a mis-wired deployment, not user error.
-    console.warn(JSON.stringify({ msg: "ebay_fake_key_refused", operation, reason: resolved.reason }));
-    const notConfigured = resolved.reason !== "fake_key_in_prod" && resolved.reason !== "fake_key_malformed";
-    fail(
-      res,
-      { operation, target: "fake", error_class: resolved.reason },
-      startMs,
-      notConfigured ? 503 : 400,
-      notConfigured ? "ebay_not_configured" : "bad_request",
-    );
+    refuseFake(resolved.reason, operation, res, startMs);
     return null;
   }
 
@@ -497,7 +524,8 @@ export function createEbayOAuthRouter(deps: EbayOAuthRouterDeps = {}): Router {
   );
 
   /**
-   * Verify an eBay Notification API push (Marketplace Account Deletion).
+   * Verify an eBay Notification API push (Marketplace Account Deletion, order
+   * confirmation).
    *
    * Convex receives the push on its public http route and asks this service
    * because the check needs an application token, which needs the client
@@ -507,23 +535,46 @@ export function createEbayOAuthRouter(deps: EbayOAuthRouterDeps = {}): Router {
    * outcome is a plain `200 {valid:false}`; only failing to reach eBay is an
    * error. See services/ebay-notification.ts for the steps and their source.
    *
-   * NEO-555 N3: this route takes no key and reads the PROCESS's eBay
-   * environment only (`readEbayOAuthConfig`), never `resolveEbayConfigForKey`,
-   * so a fake config cannot reach it, and the verifier refuses one anyway.
+   * WHICH eBAY (NEO-555 N3, NEO-1118): this route takes no key. Without
+   * `fake` (or with `false`) it reads the PROCESS's eBay environment only
+   * (`readEbayOAuthConfig`) and reaches real eBay only. `fake: true` is a test
+   * deployment saying the fake eBay signed this notice: the app token and the
+   * public key then come from the fake, if this process may use it at all
+   * (`resolveFakeEbayTarget`, never in prod). If not, it is refused as a fake
+   * key is, with no call and no fall-back to real eBay. Any other type of
+   * `fake` is a caller bug, like the other fields.
    */
   router.post(
     "/webhooks/ebay/verify",
     async (req: Request<{}, {}, VerifyBody>, res: Response) => {
       const startMs = Date.now();
-      const config = readEbayOAuthConfig(readEnv());
-      const line = { operation: "verify" as const, environment: config?.environment };
+      const { signatureHeader, body, fake } = (req.body ?? {}) as VerifyBody;
+      let config: EbayOAuthConfig | null;
+      if (fake === true) {
+        const target = fakeEbayConfig(readEnv(), { mintIdToken: deps.mintIdToken });
+        if (!target.ok) {
+          refuseFake(target.reason, "verify", res, startMs);
+          return;
+        }
+        config = target.config;
+      } else {
+        config = readEbayOAuthConfig(readEnv());
+      }
+      const line = {
+        operation: "verify" as const,
+        environment: outwardEnvironment(config),
+        ...(config?.fake ? { target: "fake" as const } : {}),
+      };
       if (!config) {
         fail(res, line, startMs, 503, "ebay_not_configured");
         return;
       }
-      const { signatureHeader, body } = (req.body ?? {}) as VerifyBody;
       // Wrong TYPES are a Convex bug, not hostile input: say so.
-      if (typeof signatureHeader !== "string" || typeof body !== "string") {
+      if (
+        typeof signatureHeader !== "string" ||
+        typeof body !== "string" ||
+        (fake !== undefined && typeof fake !== "boolean")
+      ) {
         fail(res, line, startMs, 400, "bad_request");
         return;
       }
