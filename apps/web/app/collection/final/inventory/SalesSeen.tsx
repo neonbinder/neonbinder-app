@@ -1,80 +1,131 @@
 /**
- * NEO-1098 — what recent sales say about one card, in words: "Last sold we've
- * seen $0.46 · Lowest listed we've seen $0.25", and under it that this is not
- * every marketplace. Read-only guidance: it sits beside a price field and
- * never fills one.
+ * NEO-1098 — what recent sales say about one card, as quick prices: the amount
+ * on a button with "Last sold" or "Lowest listed" under it. A press fills the
+ * price field it sits by and never saves. That this is not every marketplace is
+ * said once a page (`PriceCaveat`).
  */
-import { Fragment, useId } from "react";
-import { cardPricesKey, useCardPrices, type CardPrices, type Condition } from "../data/store";
+import { useLayoutEffect, useState, type RefObject } from "react";
+import NeonButton from "@/components/modules/NeonButton";
+import { useCardPrices, cardPricesKey, type CardPrices, type Condition } from "../data/store";
+import "./price-caveat.css";
 
-/** Said under the values, and only with them. */
+/** Said once a page, with the seen prices or the suggested common price. */
 export const NOT_EVERY_MARKETPLACE = "Doesn't cover every marketplace.";
 
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const SEEN = [
+  { key: "lastSoldCents", caption: "Last sold" },
+  { key: "lowestListedCents", caption: "Lowest listed" },
+] as const;
 
-// A no-break space before the dot: a wrapped line never starts with it.
-const BETWEEN = "\u00a0· ";
-
-const salesSeenValues = (prices: CardPrices | undefined): string[] =>
-  [
-    prices?.lastSoldCents ? `Last sold we've seen ${dollars(prices.lastSoldCents)}` : null,
-    prices?.lowestListedCents ? `Lowest listed we've seen ${dollars(prices.lowestListedCents)}` : null,
-  ].filter((value): value is string => value !== null);
-
-/** The values' line, one value or both; `null` when there is neither. */
-export function salesSeenLine(prices: CardPrices | undefined): string | null {
-  const values = salesSeenValues(prices);
-  return values.length ? values.join(BETWEEN) : null;
+/** The values there are to show, last sold first; none for no value. */
+export function seenPrices(prices: CardPrices | undefined) {
+  return SEEN.flatMap(({ key, caption }) => {
+    const cents = prices?.[key];
+    return cents ? [{ key, caption, cents }] : [];
+  });
 }
 
 /**
- * Nothing at all with no value, and while one loads. `valuesId` goes on the
- * values, for the price field they sit by to be described by.
+ * One captioned button per value, the two kept together so they wrap as a pair.
+ * Nothing at all with no value, and while one loads. The caption is for the
+ * eye: the button's name already says it.
  */
-export default function SalesSeen({
+export default function SeenPriceButtons({
   prices,
-  valuesId,
-  className = "",
+  card,
+  disabled = false,
+  onFill,
 }: {
   prices: CardPrices | undefined;
-  valuesId?: string;
-  className?: string;
+  /** Which card, for the button's name. */
+  card: string;
+  disabled?: boolean;
+  /** Put this exact amount in the price field. */
+  onFill: (cents: number) => void;
 }) {
-  const values = salesSeenValues(prices);
-  if (values.length === 0) return null;
+  const seen = seenPrices(prices);
+  if (seen.length === 0) return null;
   return (
-    <div className={`text-xs text-pretty ${className}`}>
-      <p id={valuesId} className="m-0 tabular-nums text-ink-2">
-        {values.map((value, n) => (
-          // Each value stays whole: the line breaks only after the dot.
-          <Fragment key={value}>
-            {n > 0 && BETWEEN}
-            <span className="whitespace-nowrap">{value}</span>
-          </Fragment>
-        ))}
-      </p>
-      <p className="m-0 text-ink-3">{NOT_EVERY_MARKETPLACE}</p>
-    </div>
+    <span className="flex items-start gap-1.5">
+      {seen.map(({ key, caption, cents }) => {
+        const amount = (cents / 100).toFixed(2);
+        return (
+          <span key={key} className="flex flex-col items-center gap-0.5">
+            <NeonButton
+              type="button"
+              size="1"
+              variant="secondary"
+              outline
+              disabled={disabled}
+              aria-label={`$${amount} ${caption.toLowerCase()}, fills ${amount}, for ${card}`}
+              className="tabular-nums max-sm:min-h-11 sm:min-h-8"
+              onClick={() => onFill(cents)}
+            >
+              ${amount}
+            </NeonButton>
+            {/* `w-min` stacks the two words, so the caption is never wider than its button. */}
+            <span aria-hidden="true" className="w-min text-center text-xs leading-3.5 text-ink-3">
+              {caption}
+            </span>
+          </span>
+        );
+      })}
+    </span>
   );
 }
 
 /**
- * What `SalesSeen` shows for the card a price editor is open on, in the
- * condition in hand. `valuesId` is for the field's `aria-describedby`, and is
- * `undefined` while no value shows. No card asks for nothing; a graded one is
- * asked about as graded, and gets no value. For one editor, never for a list of
- * rows: a list asks once for all of them (`useCardPrices`).
+ * `NOT_EVERY_MARKETPLACE`, once a page. `place` is what `price-caveat.css` goes
+ * by: the "suggestion" one (by the suggested common price) wins, so a
+ * "footnote" (a run's lane) or a "form" one (under a price field's buttons)
+ * steps aside while it shows. With nothing to say it holds its line empty, so
+ * what is under it never moves when the prices land.
+ */
+export function PriceCaveat({
+  place,
+  empty = false,
+  className = "",
+}: {
+  place: "suggestion" | "footnote" | "form";
+  empty?: boolean;
+  className?: string;
+}) {
+  return (
+    <p data-price-caveat={empty ? undefined : place} className={`m-0 min-h-4 text-xs text-ink-3 ${className}`}>
+      {empty ? null : NOT_EVERY_MARKETPLACE}
+    </p>
+  );
+}
+
+/**
+ * For the field a press fills: call the result with each fill, and the field is
+ * focused with its new text selected, so typing replaces it.
+ */
+export function useSelectAfterFill(field: RefObject<HTMLInputElement | null>): () => void {
+  const [fills, setFills] = useState(0);
+  // After the new text is committed.
+  useLayoutEffect(() => {
+    if (fills === 0) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [fills, field]);
+  return () => setFills((n) => n + 1);
+}
+
+/**
+ * The seen prices for the card a price editor is open on, in the condition in
+ * hand. No card asks for nothing; a graded one is asked about as graded, and
+ * gets no value. For one editor, never for a list of rows: a list asks once for
+ * all of them (`useCardPrices`).
  */
 export function useSalesSeen(
   cardId: string | undefined,
   /** The copy's; absent = the collector's default. */
   condition: Condition | undefined,
   graded: boolean,
-): { prices: CardPrices | undefined; valuesId: string | undefined } {
-  const id = useId();
+): CardPrices | undefined {
   const seen = useCardPrices(cardId === undefined ? [] : [{ cardId, condition, graded }]);
-  const prices = cardId === undefined ? undefined : seen.get(cardPricesKey(cardId, condition, graded));
-  return { prices, valuesId: salesSeenLine(prices) === null ? undefined : id };
+  return cardId === undefined ? undefined : seen.get(cardPricesKey(cardId, condition, graded));
 }
 
 /**

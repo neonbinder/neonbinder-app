@@ -154,7 +154,7 @@ import {
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
 import PricesNeeded from "./PricesNeeded";
-import SalesSeen, { EbaySoldLink, salesSeenLine } from "../inventory/SalesSeen";
+import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
 import { goToPricesNeeded } from "./goToPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
@@ -1437,6 +1437,8 @@ function AddCardsScreen({
           />
         </div>
       )}
+      {/* NEO-939: a wide pick on a box run asks here, with the run's other settings, for the sets still missing a price. */}
+      {run && targetWide && run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
     </div>
   );
 
@@ -1643,10 +1645,9 @@ function AddCardsScreen({
             selectedCardId={selectedCardId}
           />
         )}
-        {/* NEO-939: a wide pick has no one checklist: its own panel, and on a box run the sets still missing a price. */}
+        {/* NEO-939: a wide pick has no one checklist: its own panel. */}
         {run && targetWide && (
           <>
-            {run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
             {/* Not before this pick's rows are read: every saved one would look newly saved. */}
             {matches !== undefined && savedArrived && (
               <WidePickChecklist
@@ -3155,6 +3156,14 @@ function RunWorkspace({
                   Save {likelyBase.length} Likely Base
                 </NeonButton>
               )}
+              {/* NEO-1098: once for every tile's seen prices. A box run's line is held, so no card moves as they land. */}
+              {price && (
+                <PriceCaveat
+                  place="footnote"
+                  empty={!review.some((r) => seenPrices(salesSeenOf(r)).length > 0)}
+                  className="-mt-1 basis-full"
+                />
+              )}
             </div>
           }
         >
@@ -3302,6 +3311,7 @@ function RunWorkspace({
             onTakeOut={(scan) => takeOut(open, scan)}
             onSecondCopy={() => secondCopyInDrawer(open.pairId)}
             price={price}
+            salesSeen={salesSeenOf(open)}
             ask={priceAsk && priceAsk.pairId === open.pairId ? priceAskNode : null}
             read={readFor(bandRowOf(open))}
             actions={actions}
@@ -4507,7 +4517,6 @@ function ReviewTile({
   const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
   const titleId = useId();
-  const salesId = useId();
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(bandRow, selected)}`}>
       <div className="flex flex-wrap gap-2">
@@ -4645,7 +4654,7 @@ function ReviewTile({
             cents={price.shown(row)}
             disabled={!row.cardId}
             shortcuts={{ runCents: price.run(row) }}
-            describedBy={salesSeenLine(salesSeen) === null ? undefined : salesId}
+            seen={salesSeen}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onSaved();
@@ -4653,8 +4662,6 @@ function ReviewTile({
           />
         </div>
       )}
-      {/* NEO-1098: by the price, and under Save so the top card's Save stays put when it lands. */}
-      <SalesSeen prices={salesSeen} valuesId={salesId} className="mt-2" />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <SerialField
           row={row}
@@ -5076,6 +5083,7 @@ function Drawer({
   onTakeOut,
   onSecondCopy,
   price,
+  salesSeen,
   ask,
   read,
   actions,
@@ -5101,6 +5109,8 @@ function Drawer({
   onSecondCopy: () => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
+  /** NEO-1098: what recent sales say about the card, as the tile has it. */
+  salesSeen: CardPrices | undefined;
   /** NEO-844: this card's save was refused for its checklist's common price; the note that sets it. */
   ask: ReactNode;
   read: PairRead;
@@ -5286,6 +5296,7 @@ function Drawer({
               cents={price.shown(row)}
               disabled={!row.cardId}
               shortcuts={{ runCents: price.run(row) }}
+              seen={salesSeen}
               onCommit={(text) => price.keep(row, text)}
               onEnter={(text) => {
                 if (price.enter(row, text)) onMoveOn(() => {});

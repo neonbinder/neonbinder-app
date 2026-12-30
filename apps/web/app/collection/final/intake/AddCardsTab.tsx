@@ -21,7 +21,7 @@ import { numbersOnlySide } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSideSource, PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { PHOTO_OPENER_ATTR, photoOpenerProps, usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
 import { CommonPriceChoices } from "../inventory/CommonPrice";
-import SalesSeen, { EbaySoldLink } from "../inventory/SalesSeen";
+import { EbaySoldLink, PriceCaveat, seenPrices } from "../inventory/SalesSeen";
 import { soldSearchUrlOf } from "@/convex/lib/priceGuide";
 import { intakeGateLine, ListingGateNote, unpricedCardsLine } from "../inventory/listing/ListingGate";
 import { usePageApi } from "../pageApi";
@@ -307,6 +307,8 @@ export default function AddCardsTab() {
   const salesSeen = useCardPrices(
     lanes[REVIEW_LANE].flatMap((i) => (i.match.cardId ? [{ cardId: i.match.cardId, graded: gradedCopy(i) }] : [])),
   );
+  const seenOf = (item: Item) =>
+    item.match.cardId ? salesSeen.get(cardPricesKey(item.match.cardId, undefined, gradedCopy(item))) : undefined;
   // NEO-1073: one card's tiles side by side, and none moves as the first of them leaves.
   const [laneOrder, setLaneOrder] = useState<readonly string[]>([]);
   lanes[REVIEW_LANE] = besideTwins(lanes[REVIEW_LANE], laneOrder, (i) => i.id, (i) => i.match.cardId);
@@ -651,6 +653,10 @@ export default function AddCardsTab() {
                   Save {sim.counts.likelyBase} Likely Base
                 </NeonButton>
               )}
+              {/* NEO-1098: once for every tile's seen prices; a box run's line is held either way. */}
+              {isReview && kind === "box" && (
+                <PriceCaveat place="footnote" empty={!items.some((i) => seenPrices(seenOf(i)).length > 0)} className="mb-2" />
+              )}
               {pile && (
                 <div className="mb-2 empty:hidden">
                   <LoosePile sim={intake} dense />
@@ -685,11 +691,7 @@ export default function AddCardsTab() {
                       <ReviewTile
                         item={i}
                         which={whichOf(i)}
-                        salesSeen={
-                          i.match.cardId
-                            ? salesSeen.get(cardPricesKey(i.match.cardId, undefined, gradedCopy(i)))
-                            : undefined
-                        }
+                        salesSeen={seenOf(i)}
                         sim={intake}
                         selected={i.id === selected?.id}
                         onOpen={() => setOpenId(i.id)}
@@ -1003,7 +1005,9 @@ function ReviewTile({
           Review
         </NeonButton>
         <QtyField item={item} sim={sim} onEnter={onEnter} describedBy={titleId} />
-        {onPriceEnter && <PriceField item={item} sim={sim} defaults={defaults} which={which} onEnter={onPriceEnter} />}
+        {onPriceEnter && (
+          <PriceField item={item} sim={sim} defaults={defaults} which={which} seen={salesSeen} onEnter={onPriceEnter} />
+        )}
         {onSplit && (
           <NeonButton
             size="1"
@@ -1020,7 +1024,6 @@ function ReviewTile({
           </NeonButton>
         )}
       </div>
-      <SalesSeen prices={salesSeen} className="mt-2" />
     </div>
   );
 }

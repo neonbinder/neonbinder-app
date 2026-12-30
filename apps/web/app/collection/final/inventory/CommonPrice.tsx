@@ -13,6 +13,7 @@ import {
 import type { VariantId } from "../data/types";
 import { startWrite, usePageApi } from "../pageApi";
 import { useGateNoteId } from "./listing/ListingGate";
+import { PriceCaveat } from "./SalesSeen";
 
 /** Blank is `null` (clear); anything else must be a dollar amount of zero or more, to the cent. */
 export function parsePrice(text: string): number | null | "invalid" {
@@ -48,7 +49,9 @@ function suggestedLabel(cents: number): string {
  * The suggestion loads late, so the two take a whole row of their own after
  * everything else in the caller's wrapping row: nothing already on screen moves
  * sideways. The caller's own buttons go in `children`, which keeps them ahead
- * of that row on screen and in the Tab order.
+ * of that row on screen and in the Tab order. Under the suggestion goes
+ * "Doesn't cover every marketplace."; a list of checklists says it once itself
+ * (`caveat={false}`).
  */
 export function CommonPriceChoices({
   title,
@@ -60,6 +63,7 @@ export function CommonPriceChoices({
   offer,
   children,
   choicesRowClassName,
+  caveat = true,
 }: {
   /** What the price is for; names each button ("Set the common price for <title> to 18¢"). */
   title: string;
@@ -76,6 +80,8 @@ export function CommonPriceChoices({
   children?: ReactNode;
   /** Holds the quick prices and `children` together in a row of their own, with the suggestion still outside it. */
   choicesRowClassName?: string;
+  /** False where the caller says the caveat once for several of these. */
+  caveat?: boolean;
 }) {
   // Inside a held note the note's own words are the reason, with no caller to pass them.
   const noteId = useGateNoteId();
@@ -138,9 +144,12 @@ export function CommonPriceChoices({
               Use {suggestedLabel(suggested)}
             </NeonButton>
           )}
-          <p id={suggestionId} className="m-0 min-w-0 flex-1 basis-24 text-xs text-pretty text-ink-2">
-            {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this checklist`}
-          </p>
+          <div className="min-w-0 flex-1 basis-24 text-pretty">
+            <p id={suggestionId} className="m-0 text-xs text-ink-2">
+              {`Suggested common price: ${suggestedLabel(suggested)}, from the sales we've seen for this checklist`}
+            </p>
+            {caveat && <PriceCaveat place="suggestion" />}
+          </div>
         </div>
       )}
     </>

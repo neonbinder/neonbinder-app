@@ -1,4 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import SeenPriceButtons, { seenPrices, useSelectAfterFill } from "../inventory/SalesSeen";
+import type { CardPrices } from "../data/store";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import CardFace from "../../prototypes/_shared/CardFace";
@@ -499,6 +501,9 @@ const TEN_FITS = "hidden @[9rem]:contents";
  * field with the penny-less price, keeps it as leaving the field would (it never
  * saves the card), and returns focus to the field. `$10` shows only where its
  * `@container` ancestor is wide enough.
+ *
+ * `seen` (NEO-1098): the card's last sold and lowest listed prices, a captioned
+ * button each in the same list. A press is a shortcut's, with the exact amount.
  */
 export function PriceInput({
   owner,
@@ -506,7 +511,7 @@ export function PriceInput({
   cents,
   disabled = false,
   shortcuts,
-  describedBy,
+  seen,
   onCommit,
   onEnter,
 }: {
@@ -519,8 +524,8 @@ export function PriceInput({
   disabled?: boolean;
   /** NEO-760: offer quick prices; `runCents` is the run's price (null: none yet). */
   shortcuts?: { runCents: number | null };
-  /** NEO-1098: the id of more to read with the price (recent sales beside it). */
-  describedBy?: string;
+  /** NEO-1098: what recent sales say about the card; `undefined`: nothing to show. */
+  seen?: CardPrices;
   /** Focus left with a change: keep it, don't save. Only ever handed a price (or a blank). */
   onCommit: (text: string) => void;
   /** Enter: keep it and save the card. Only ever handed a price (or a blank). */
@@ -528,8 +533,7 @@ export function PriceInput({
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
-  /** Shortcut presses so far: each focuses and selects the field once its new text is in. */
-  const [fills, setFills] = useState(0);
+  const filled = useSelectAfterFill(field);
   const [draft, setDraft] = useState<string | null>(null);
   /** What's wrong with the price typed, shown under the field until a price is typed. */
   const [problem, setProblem] = useState<string | null>(null);
@@ -550,17 +554,12 @@ export function PriceInput({
     setProblem(null);
     setDraft(text);
     onCommit(text);
-    setFills((n) => n + 1);
+    filled();
   };
-  // After the new text is committed, so selecting it means typing replaces it.
-  useLayoutEffect(() => {
-    if (fills === 0) return;
-    field.current?.focus();
-    field.current?.select();
-  }, [fills]);
   return (
     <div className="flex flex-col gap-0.5 text-sm">
-      <div className="flex flex-wrap items-center gap-1">
+      {/* Top-aligned: a seen price's caption hangs below the line its button shares. */}
+      <div className="flex flex-wrap items-start gap-1">
         <div className="flex items-center gap-1">
           <label htmlFor={id} className="whitespace-nowrap text-ink-3">
             Price $
@@ -599,18 +598,18 @@ export function PriceInput({
             className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${
               problem ? "border-notice-danger-ink" : "border-field-rule"
             } ${RING}`}
-            aria-describedby={[problem ? errorId : null, `${id}-hint`, describedBy].filter(Boolean).join(" ")}
+            aria-describedby={[problem ? errorId : null, `${id}-hint`].filter(Boolean).join(" ")}
             aria-keyshortcuts="p"
           />
           <span id={`${id}-hint`} className="sr-only">
             Enter keeps the price, saves and moves to the next card.
           </span>
         </div>
-        {quick.length > 0 && (
+        {(quick.length > 0 || seenPrices(seen).length > 0) && (
           // flex-auto: sized by its buttons (so it still wraps under the field when
           // they don't fit), then takes the row's spare width and spreads them with
           // equal space around each; gap-1.5 is the least they ever keep apart.
-          <div className="flex max-w-72 flex-auto items-center justify-around gap-1.5">
+          <div className="flex max-w-80 flex-auto flex-wrap items-start justify-around gap-x-1.5 gap-y-1">
             {quick.map((s) => {
               const button = (
                 <NeonButton
@@ -634,6 +633,7 @@ export function PriceInput({
                 button
               );
             })}
+            <SeenPriceButtons prices={seen} card={cardLabel} disabled={disabled} onFill={fill} />
           </div>
         )}
       </div>
@@ -657,6 +657,7 @@ export function PriceField({
   defaults,
   onEnter,
   which = "",
+  seen,
 }: {
   item: Item;
   sim: IntakeSim;
@@ -664,6 +665,8 @@ export function PriceField({
   onEnter?: (priceCents: number | null) => void;
   /** NEO-1073: ", scan 2 of 2" where several tiles are this card. */
   which?: string;
+  /** NEO-1098: the card's seen prices (samples here). */
+  seen?: CardPrices;
 }) {
   // PriceInput hands over only a price or a blank (`priceProblem`).
   const parse = (text: string): number | null => (text ? Math.round(Number(text) * 100) : null);
@@ -673,6 +676,7 @@ export function PriceField({
       cardLabel={`${cardTitle(item.match.cardId)}${which}`}
       cents={effectiveDetails(item, defaults).priceCents}
       disabled={!item.match.cardId}
+      seen={seen}
       onCommit={(text) => sim.actions.setDetails(item.id, { priceCents: parse(text) })}
       onEnter={(text) => onEnter?.(parse(text))}
     />

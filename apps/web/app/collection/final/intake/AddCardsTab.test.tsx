@@ -679,3 +679,49 @@ describe("the demo's repeat scans (NEO-1073)", () => {
     });
   }, 30_000);
 });
+
+describe("the demo's seen prices (NEO-1098)", () => {
+  const CAVEAT = "Doesn't cover every marketplace.";
+  const SEEN = /(last sold|lowest listed), fills /;
+  const review = () => within(screen.getByRole("region", { name: /^Needs you, / }));
+  /** The tab with the whole script read, so every card waits. */
+  const read = async (side: "inventory" | "collection", run: () => Promise<void> | void) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderTab(side);
+      await ready();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      await run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("a box tile offers both amounts, a press fills its price and saves nothing, and the caveat is said once", async () => {
+    await read("inventory", async () => {
+      const field = () => review().getAllByRole("textbox", { name: /^Price, / })[0] as HTMLInputElement;
+      const tile = field().closest("li")!;
+      const buttons = within(tile).getAllByRole("button", { name: SEEN });
+      expect(buttons.map((b) => b.textContent)).toEqual(["$0.46", "$0.25"]);
+      expect(within(tile).queryByText(/we've seen/)).toBeNull();
+      expect(within(tile).queryByText(CAVEAT)).toBeNull();
+      expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
+      expect(review().getByText(CAVEAT).getAttribute("data-price-caveat")).toBe("footnote");
+      const waiting = review().getAllByRole("listitem").length;
+      await act(async () => void fireEvent.click(buttons[0]));
+      expect(field().value).toBe("0.46");
+      expect(document.activeElement).toBe(field());
+      expect(review().getAllByRole("listitem")).toHaveLength(waiting);
+    });
+  });
+
+  it("a binder tile has no price field, so neither amount shows", async () => {
+    await read("collection", () => {
+      expect(review().getAllByRole("listitem").length).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: SEEN })).toBeNull();
+      expect(screen.queryByText(CAVEAT)).toBeNull();
+    });
+  });
+});

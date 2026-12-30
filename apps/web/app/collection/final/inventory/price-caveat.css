@@ -1,0 +1,25 @@
+/*
+ * NEO-1098 — "Doesn't cover every marketplace." shows once a page
+ * (`PriceCaveat` in SalesSeen.tsx).
+ */
+
+/* A run's footnote steps aside while the suggested common price says it. It keeps its line. */
+body:has([data-price-caveat="suggestion"]) [data-price-caveat="footnote"] {
+  visibility: hidden;
+}
+
+/* So does the line under a price field's buttons, when the same form shows the suggestion. */
+form:has([data-price-caveat="suggestion"]) [data-price-caveat="form"] {
+  display: none;
+}
+
+/*
+ * Two suggestions on one page (a held note and the checklist's own line): only
+ * the first in reading order says it. A dialog is its own page.
+ */
+:is(:has([data-price-caveat="suggestion"]), [data-price-caveat="suggestion"])
+  ~ * [data-price-caveat="suggestion"]:not([role="dialog"] *),
+:is(:has([data-price-caveat="suggestion"]), [data-price-caveat="suggestion"])
+  ~ [data-price-caveat="suggestion"]:not([role="dialog"] *) {
+  display: none;
+}

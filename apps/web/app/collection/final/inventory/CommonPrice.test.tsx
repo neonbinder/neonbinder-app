@@ -430,6 +430,29 @@ describe("CommonPriceChoices", () => {
 describe("the suggested common price (NEO-1098)", () => {
   const line = (amount: string) => `Suggested common price: ${amount}, from the sales we've seen for this checklist`;
   const use = (amount: string) => screen.queryByRole("button", { name: `Use ${amount} as the common price for Base` });
+  const NOTE = "Doesn't cover every marketplace.";
+
+  it("says the caveat once, with the suggestion and never without one", () => {
+    setup({}, undefined, undefined, 35);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(screen.getByText(NOTE).getAttribute("data-price-caveat")).toBe("suggestion");
+    // The button is described by the sentence alone, as before.
+    const described = document.getElementById(use("35¢")!.getAttribute("aria-describedby")!)!;
+    expect(described.textContent).toBe(line("35¢"));
+    cleanup();
+    setup({});
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("leaves the caveat to a caller that says it once for a list", () => {
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} suggestedCents={35} offer="button" caveat={false} />
+      </Theme>,
+    );
+    expect(screen.getByText(line("35¢"))).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
 
   it("is offered with where it came from, and sets the price only on a press", async () => {
     const { setCommonPrice, messages } = setup({}, undefined, undefined, 35);
@@ -450,7 +473,10 @@ describe("the suggested common price (NEO-1098)", () => {
     const button = use("35¢")!;
     const row = button.parentElement!;
     expect(group.contains(button)).toBe(false);
-    expect([...row.children]).toEqual([button, screen.getByText(line("35¢"))]);
+    // The words and the one caveat stack beside the button.
+    const words = screen.getByText(line("35¢")).parentElement!;
+    expect([...row.children]).toEqual([button, words]);
+    expect([...words.children]).toEqual([screen.getByText(line("35¢")), screen.getByText(NOTE)]);
     // After Other, and no part of the row that holds Other with the prices.
     expect(row.previousElementSibling).toBe(group.parentElement);
     expect(row.nextElementSibling).toBeNull();

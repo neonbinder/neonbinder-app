@@ -320,10 +320,13 @@ export function LoadBoundary({
   message,
   retryLabel,
   onRetry,
+  className = "",
   children,
 }: {
   message: string;
   retryLabel: string;
+  /** For the message's box, where it stands in another's layout. */
+  className?: string;
   /** What must be forgotten before the next go. */
   onRetry?: () => void;
   children: ReactNode;
@@ -331,7 +334,7 @@ export function LoadBoundary({
   return (
     <Sentry.ErrorBoundary
       fallback={({ resetError }) => (
-        <div className="flex flex-col items-start gap-3">
+        <div className={`flex flex-col items-start gap-3 ${className}`}>
           <p role="alert" className="text-sm text-notice-danger-ink">
             {message}
           </p>

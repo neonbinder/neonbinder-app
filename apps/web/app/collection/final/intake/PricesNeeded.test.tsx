@@ -339,3 +339,109 @@ describe("PricesNeeded with a suggested price (NEO-1098)", () => {
     await waitFor(() => expect(set).toHaveBeenCalledExactlyOnceWith("v-a", 0.35));
   });
 });
+
+describe("PricesNeeded in the run's bar (NEO-1098)", () => {
+  const five = () => ["Alpha", "Beta", "Cargo", "Delta", "Echo"].map((name, i) => needed(`v-${i}`, name, 1));
+  const titles = () => screen.queryAllByRole("heading", { level: 4 }).map((h) => h.textContent!.split(" ")[1]);
+  const toggle = () => screen.queryByRole("button", { name: /^Show (\d+ more|fewer)$/ });
+  const CAVEAT = "Doesn't cover every marketplace.";
+  const suggesting = (ui_: ReturnType<typeof ui>) => {
+    const value = {
+      priceGuide: {
+        useCardPrices: () => new Map(),
+        useSuggestedPrices: (ids: readonly string[]) =>
+          new Map(ids.map((id) => [id, { suggestedCents: 35, offer: "button" }])),
+      },
+    } as unknown as CollectionStoreValue;
+    return <CollectionStoreContext.Provider value={value}>{ui_}</CollectionStoreContext.Provider>;
+  };
+
+  it("is a part of the bar, not a card of its own", () => {
+    render(ui());
+    const region = screen.getByRole("region", { name: "Prices needed" });
+    for (const c of ["w-full", "border-t", "pt-3"]) expect(region.classList.contains(c)).toBe(true);
+    for (const c of ["bg-raised", "shadow-offset", "rounded-lg", "p-4"]) expect(region.classList.contains(c)).toBe(false);
+  });
+
+  it("collapsed shows three checklists, and Show N more the rest", () => {
+    feed.results = five();
+    render(ui());
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo"]);
+    const more = toggle()!;
+    expect(more.textContent).toBe("Show 2 more");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(more.getAttribute("aria-controls")!)!.tagName).toBe("UL");
+    fireEvent.click(more);
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo", "Delta", "Echo"]);
+    expect(toggle()!.textContent).toBe("Show fewer");
+    expect(toggle()!.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle()!);
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo"]);
+  });
+
+  it("has no button with three or fewer", () => {
+    render(ui());
+    expect(titles()).toHaveLength(3);
+    expect(toggle()).toBeNull();
+  });
+
+  it("a checklist that arrives never pushes out the row being typed in", () => {
+    feed.results = five().slice(1, 4);
+    const view = render(ui());
+    type("2031 Delta Base", "0.2");
+    field("2031 Delta Base").focus();
+    feed.results = five();
+    view.rerender(ui());
+    expect(titles()).toEqual(["Beta", "Cargo", "Delta"]);
+    expect(document.activeElement).toBe(field("2031 Delta Base"));
+    expect(field("2031 Delta Base").value).toBe("0.2");
+    expect(toggle()!.textContent).toBe("Show 2 more");
+  });
+
+  it("a priced row stays listed and the next one takes its place", async () => {
+    feed.results = five();
+    render(ui());
+    await act(async () => void fireEvent.click(button("Set the common price for 2031 Alpha Base to 25¢")));
+    await waitFor(() => expect(screen.getByText("Priced at $0.25")).toBeTruthy());
+    expect(titles()).toEqual(["Alpha", "Beta", "Cargo", "Delta"]);
+    expect(toggle()!.textContent).toBe("Show 1 more");
+  });
+
+  it("\"Use this price for all of these\" covers the hidden ones too", async () => {
+    feed.results = five();
+    render(ui());
+    type("2031 Alpha Base", "0.25");
+    await act(async () => void fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base")));
+    await waitFor(() => expect(screen.getAllByText("Priced at $0.25")).toHaveLength(5));
+    expect(set.mock.calls.map(([v]) => v)).toEqual(["v-0", "v-1", "v-2", "v-3", "v-4"]);
+    expect(notify).toHaveBeenCalledWith("Common price is $0.25 on 5 checklists", expect.any(Function));
+    expect(toggle()).toBeNull();
+  });
+
+  it("a hidden checklist that fails is shown with its reason", async () => {
+    write.set = vi.fn(async (variantId: string) => {
+      if (variantId === "v-4") throw Object.assign(new Error("x"), { data: { message: "That variant isn't in the catalog any more." } });
+      drop(variantId);
+      return { undo };
+    });
+    feed.results = five();
+    render(ui());
+    type("2031 Alpha Base", "0.25");
+    await act(async () => void fireEvent.click(button("Use this price for all of these, from 2031 Alpha Base")));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(titles()).toContain("Echo");
+    expect(field("2031 Echo Base").value).toBe("0.25");
+  });
+
+  it("says the caveat once for the whole list, only while a row shows a suggestion", () => {
+    feed.results = five();
+    const view = render(suggesting(ui()));
+    expect(screen.getAllByText(/^Suggested common price: 35¢/)).toHaveLength(3);
+    expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
+    expect(screen.getByText(CAVEAT).getAttribute("data-price-caveat")).toBe("suggestion");
+    fireEvent.click(toggle()!);
+    expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
+    view.rerender(ui());
+    expect(screen.queryByText(CAVEAT)).toBeNull();
+  });
+});

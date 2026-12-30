@@ -1,71 +1,139 @@
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import SalesSeen, { EbaySoldLink, salesSeenLine, useSalesSeen } from "./SalesSeen";
-import { cardPricesKey, CollectionStoreContext, type CardPricesAsk, type CollectionStoreValue } from "../data/store";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
+import SeenPriceButtons, {
+  EbaySoldLink,
+  NOT_EVERY_MARKETPLACE,
+  PriceCaveat,
+  seenPrices,
+  useSalesSeen,
+  useSelectAfterFill,
+} from "./SalesSeen";
+import { cardPricesKey, CollectionStoreContext, type CardPrices, type CardPricesAsk, type CollectionStoreValue } from "../data/store";
 
-/** NEO-1098 — the read-only recent-sales lines and the eBay sold link. */
+/** NEO-1098 — the seen prices as captioned quick prices, the one caveat, and the eBay sold link. */
 afterEach(cleanup);
 
-const NOTE = "Doesn't cover every marketplace.";
+const LAST = "$0.46 last sold, fills 0.46, for #1 Gooden";
+const LOWEST = "$0.25 lowest listed, fills 0.25, for #1 Gooden";
 
-describe("salesSeenLine", () => {
-  it("says both values, or the one there is, and nothing for none", () => {
-    expect(salesSeenLine({ lastSoldCents: 46, lowestListedCents: 25 })).toBe(
-      "Last sold we've seen $0.46\u00a0· Lowest listed we've seen $0.25",
-    );
-    expect(salesSeenLine({ lastSoldCents: 125 })).toBe("Last sold we've seen $1.25");
-    expect(salesSeenLine({ lowestListedCents: 5 })).toBe("Lowest listed we've seen $0.05");
-    expect(salesSeenLine({ lastSoldCents: 0, lowestListedCents: 0 })).toBeNull();
-    expect(salesSeenLine({})).toBeNull();
-    expect(salesSeenLine(undefined)).toBeNull();
+const buttons = (prices: CardPrices | undefined, onFill = vi.fn()) =>
+  render(
+    <Theme>
+      <SeenPriceButtons prices={prices} card="#1 Gooden" onFill={onFill} />
+    </Theme>,
+  );
+
+describe("seenPrices", () => {
+  it("lists last sold then lowest listed, and nothing for no value", () => {
+    expect(seenPrices({ lastSoldCents: 46, lowestListedCents: 25 }).map((p) => [p.caption, p.cents])).toEqual([
+      ["Last sold", 46],
+      ["Lowest listed", 25],
+    ]);
+    expect(seenPrices({ lowestListedCents: 5 }).map((p) => p.caption)).toEqual(["Lowest listed"]);
+    expect(seenPrices({ lastSoldCents: 0, lowestListedCents: 0 })).toEqual([]);
+    expect(seenPrices({})).toEqual([]);
+    expect(seenPrices(undefined)).toEqual([]);
   });
 });
 
-describe("SalesSeen", () => {
-  it("puts the note under the values, and only with them", () => {
-    const { container, rerender } = render(<SalesSeen prices={{ lastSoldCents: 46 }} />);
-    expect(screen.getByText("Last sold we've seen $0.46")).toBeTruthy();
-    expect(screen.getByText(NOTE)).toBeTruthy();
-    rerender(<SalesSeen prices={undefined} />);
-    expect(container.childNodes).toHaveLength(0);
+describe("SeenPriceButtons", () => {
+  it("shows each value as a button with its caption under it, the caption hidden from a screen reader", () => {
+    buttons({ lastSoldCents: 46, lowestListedCents: 25 });
+    for (const [name, amount, caption] of [
+      [LAST, "$0.46", "Last sold"],
+      [LOWEST, "$0.25", "Lowest listed"],
+    ]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.textContent).toBe(amount);
+      expect(button.getAttribute("type")).toBe("button");
+      expect(button.nextElementSibling!.textContent).toBe(caption);
+      expect(button.nextElementSibling!.getAttribute("aria-hidden")).toBe("true");
+    }
+    // The two together and nothing else: no sentence, and no caveat on the card.
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.queryByText(NOT_EVERY_MARKETPLACE)).toBeNull();
   });
 
-  it("keeps each value whole, breaking only after the dot, and reads as one line", () => {
-    const { container } = render(<SalesSeen prices={{ lastSoldCents: 46, lowestListedCents: 25 }} />);
-    const [first, second] = [
-      screen.getByText("Last sold we've seen $0.46"),
-      screen.getByText("Lowest listed we've seen $0.25"),
-    ];
-    for (const value of [first, second]) expect(value.classList.contains("whitespace-nowrap")).toBe(true);
-    expect(first.parentElement).toBe(second.parentElement);
-    expect(first.parentElement!.textContent).toBe(salesSeenLine({ lastSoldCents: 46, lowestListedCents: 25 }));
-    expect(container.querySelectorAll("span")).toHaveLength(2);
+  it("shows the one value there is, and nothing at all for none", () => {
+    buttons({ lastSoldCents: 125 });
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "$1.25 last sold, fills 1.25, for #1 Gooden",
+    ]);
+    expect(screen.queryByText("Lowest listed")).toBeNull();
+    cleanup();
+    buttons(undefined);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("hands the exact amount to whoever fills the field", () => {
+    const onFill = vi.fn();
+    buttons({ lastSoldCents: 46, lowestListedCents: 25 }, onFill);
+    fireEvent.click(screen.getByRole("button", { name: LOWEST }));
+    expect(onFill.mock.calls).toEqual([[25]]);
+  });
+});
+
+describe("useSelectAfterFill", () => {
+  it("focuses the field and selects its new text, each time", () => {
+    function Field() {
+      const ref = useRef<HTMLInputElement>(null);
+      const filled = useSelectAfterFill(ref);
+      const [text, setText] = useState("");
+      return (
+        <>
+          <input ref={ref} aria-label="Price" value={text} onChange={(e) => setText(e.target.value)} />
+          <button
+            type="button"
+            onClick={() => {
+              setText("0.46");
+              filled();
+            }}
+          >
+            Fill
+          </button>
+        </>
+      );
+    }
+    render(<Field />);
+    const field = screen.getByRole("textbox", { name: "Price" }) as HTMLInputElement;
+    expect(document.activeElement).not.toBe(field);
+    for (let press = 0; press < 2; press++) {
+      screen.getByRole("button", { name: "Fill" }).focus();
+      fireEvent.click(screen.getByRole("button", { name: "Fill" }));
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("0.46");
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4]);
+    }
+  });
+});
+
+describe("PriceCaveat", () => {
+  it("says it, marked by where it is, or holds its line with nothing to say", () => {
+    const { container, rerender } = render(<PriceCaveat place="footnote" />);
+    expect(screen.getByText(NOT_EVERY_MARKETPLACE).getAttribute("data-price-caveat")).toBe("footnote");
+    rerender(<PriceCaveat place="footnote" empty />);
+    const held = container.querySelector("p")!;
+    expect(held.textContent).toBe("");
+    expect(held.classList.contains("min-h-4")).toBe(true);
+    expect(container.querySelector("[data-price-caveat]")).toBeNull();
   });
 });
 
 describe("useSalesSeen", () => {
-  function setup(cardId: string | undefined, graded: boolean, known = true) {
+  function setup(cardId: string | undefined, graded: boolean) {
     // As the server does: a graded ask gets no value.
     const useCardPrices = vi.fn(
       (asks: readonly CardPricesAsk[]) =>
-        new Map(
-          (known ? asks.filter((a) => !a.graded) : []).map((a) => [
-            cardPricesKey(a.cardId, a.condition),
-            { lastSoldCents: 46 },
-          ]),
-        ),
+        new Map(asks.filter((a) => !a.graded).map((a) => [cardPricesKey(a.cardId, a.condition), { lastSoldCents: 46 }])),
     );
     const value = {
       priceGuide: { useCardPrices, useSuggestedPrices: () => new Map() },
     } as unknown as CollectionStoreValue;
     function Editor() {
-      const sales = useSalesSeen(cardId, "Good", graded);
-      return (
-        <>
-          <input aria-label="Price" aria-describedby={sales.valuesId} />
-          <SalesSeen prices={sales.prices} valuesId={sales.valuesId} />
-        </>
-      );
+      const prices = useSalesSeen(cardId, "Good", graded);
+      return <p>{prices?.lastSoldCents ?? "none"}</p>;
     }
     render(
       <CollectionStoreContext.Provider value={value}>
@@ -74,26 +142,18 @@ describe("useSalesSeen", () => {
     );
     return useCardPrices;
   }
-  const described = () => screen.getByRole("textbox", { name: "Price" }).getAttribute("aria-describedby");
 
-  it("asks for the card in the condition in hand, and names the values for the field, not the note", () => {
-    const asked = setup("c1", false);
-    expect(asked).toHaveBeenLastCalledWith([{ cardId: "c1", condition: "Good", graded: false }]);
-    expect(document.getElementById(described()!)!.textContent).toBe("Last sold we've seen $0.46");
-    expect(screen.getByText(NOTE).id).toBe("");
-  });
-
-  it("names nothing while no value shows", () => {
-    setup("c1", false, false);
-    expect(described()).toBeNull();
+  it("asks for the card in the condition in hand", () => {
+    expect(setup("c1", false)).toHaveBeenLastCalledWith([{ cardId: "c1", condition: "Good", graded: false }]);
+    expect(screen.getByText("46")).toBeTruthy();
   });
 
   it("asks for a graded card as graded, and nothing for no card", () => {
     expect(setup("c1", true)).toHaveBeenLastCalledWith([{ cardId: "c1", condition: "Good", graded: true }]);
-    expect(described()).toBeNull();
+    expect(screen.getByText("none")).toBeTruthy();
     cleanup();
     expect(setup(undefined, false)).toHaveBeenLastCalledWith([]);
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.getByText("none")).toBeTruthy();
   });
 });
 

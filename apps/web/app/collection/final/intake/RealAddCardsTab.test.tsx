@@ -9747,34 +9747,77 @@ describe("NEO-1087: a Needs you tile copies a line to search for comps", () => {
     expect(soldLink()!.getAttribute("href")).toBe(SOLD);
   });
 
-  it("NEO-1098: shows what recent sales say under the card, asked once in the run's condition", async () => {
-    mocks.data.sales = new Map([["card1|Good", { lastSoldCents: 46, lowestListedCents: 25 }]]);
-    show({ defaults: { condition: "Good" } });
+  const SEEN_BOTH = { lastSoldCents: 46, lowestListedCents: 25 };
+  const CAVEAT = "Doesn't cover every marketplace.";
+  const lastSold = `$0.46 last sold, fills 0.46, for ${CARD}`;
+  const lowestListed = `$0.25 lowest listed, fills 0.25, for ${CARD}`;
+  const lane = () => screen.getByRole("region", { name: /^Needs you/ });
+
+  it("NEO-1098: a box run's seen prices are quick prices, asked once in the run's condition", async () => {
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
-    // Two spans in one line, so the line is read as the paragraph's whole text.
-    expect(screen.getByText("Last sold we've seen $0.46").parentElement!.textContent).toBe(
-      "Last sold we've seen $0.46\u00a0· Lowest listed we've seen $0.25",
-    );
-    expect(screen.getByText("Doesn't cover every marketplace.")).toBeTruthy();
+    const tile = screen.getByRole("article", { name: CARD });
+    const names = within(tile)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? "")
+      .filter((name) => name.includes(", fills "));
+    // In the one list, after the run's shortcuts.
+    expect(names.slice(-2)).toEqual([lastSold, lowestListed]);
+    expect(names.slice(0, -2).every((name) => name.includes("quick price"))).toBe(true);
+    // No sentence on the card, and the caveat once, by the lane's bulk saves.
+    expect(within(tile).queryByText(/we've seen/)).toBeNull();
+    expect(within(tile).queryByText(CAVEAT)).toBeNull();
+    expect(screen.getAllByText(CAVEAT)).toHaveLength(1);
+    expect(within(lane()).getByText(CAVEAT).getAttribute("data-price-caveat")).toBe("footnote");
     expect(mocks.data.salesAsked.at(-1)).toEqual([{ cardId: "card1", condition: "Good", graded: false }]);
     expect(soldLink()).toBeNull();
   });
 
-  it("NEO-1098: a box run's Price field is described by the values too, only while there are some", async () => {
-    const readWith = () =>
-      screen
-        .getByRole("textbox", { name: `Price, ${CARD}` })
-        .getAttribute("aria-describedby")!
-        .split(" ")
-        .map((id) => document.getElementById(id)!.textContent);
+  it("NEO-1098: a press fills the price with that exact amount, keeps it, and saves no card", async () => {
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
     show({ homeKind: "box", defaults: { condition: "Good" } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
-    const without = readWith();
+    const price = screen.getByRole("textbox", { name: `Price, ${CARD}` }) as HTMLInputElement;
+    const described = price.getAttribute("aria-describedby");
+    fireEvent.click(screen.getByRole("button", { name: lastSold }));
+    expect(price.value).toBe("0.46");
+    expect(document.activeElement).toBe(price);
+    expect([price.selectionStart, price.selectionEnd]).toEqual([0, 4]);
+    expect(screen.getByRole("article", { name: CARD })).toBeTruthy();
+    expect(price.getAttribute("aria-describedby")).toBe(described);
+    fireEvent.click(screen.getByRole("button", { name: lowestListed }));
+    expect(price.value).toBe("0.25");
+  });
+
+  it("NEO-1098: one value shows one button, and none shows nothing", async () => {
+    mocks.data.sales = new Map([["card1|Good", { lowestListedCents: 25 }]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: lowestListed });
+    expect(screen.queryByRole("button", { name: /last sold, fills/ })).toBeNull();
     cleanup();
-    mocks.data.sales = new Map([["card1|Good", { lastSoldCents: 46 }]]);
+    mocks.data.sales = new Map();
     show({ homeKind: "box", defaults: { condition: "Good" } });
     await screen.findByRole("button", { name: `Copy ${CARD}` });
-    expect(readWith()).toEqual([...without, "Last sold we've seen $0.46"]);
+    expect(screen.queryByRole("button", { name: /(last sold|lowest listed), fills/ })).toBeNull();
+    expect(screen.queryByText(CAVEAT)).toBeNull();
+  });
+
+  it("NEO-1098: the review drawer's price has the same two", async () => {
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
+    show({ homeKind: "box", defaults: { condition: "Good" } });
+    fireEvent.click(await screen.findByRole("button", { name: `Review ${CARD}` }));
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: lastSold }));
+    expect((within(drawer).getByRole("textbox", { name: `Price, ${CARD}` }) as HTMLInputElement).value).toBe("0.46");
+  });
+
+  it("NEO-1098: a binder run has no price field, so it shows neither value", async () => {
+    mocks.data.sales = new Map([["card1|Good", SEEN_BOTH]]);
+    show({ defaults: { condition: "Good" } });
+    await screen.findByRole("button", { name: `Copy ${CARD}` });
+    expect(screen.queryByRole("button", { name: /(last sold|lowest listed), fills/ })).toBeNull();
+    expect(screen.queryByText(CAVEAT)).toBeNull();
   });
 
   it("NEO-1098: a graded run asks as graded and shows none", async () => {

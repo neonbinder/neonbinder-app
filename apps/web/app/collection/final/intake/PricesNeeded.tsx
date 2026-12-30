@@ -9,12 +9,16 @@ import { FOCUS } from "../../prototypes/p1/ui";
 import { useCollectionActions, useSuggestedPrices, writeErrorMessage, type SuggestedPrice } from "../data/store";
 import type { Undo } from "../data/types";
 import { CommonPriceChoices, parsePrice } from "../inventory/CommonPrice";
+import { PriceCaveat } from "../inventory/SalesSeen";
 import { PRICE_FIELD_ATTR, PRICES_NEEDED_ATTR } from "./goToPrices";
 import { startWrite, usePageApi } from "../pageApi";
 import { checklistName, compareChecklists, distinctName, LoadBoundary, useAllPages, type ChecklistName } from "./WidePickChecklist";
 
 /** Match rows asked for a page at a time. */
 export const PRICE_PAGE = 100;
+
+/** NEO-1098 — checklists still needing a price that show before "Show N more": the list sits above the lanes. */
+export const PRICES_SHOWN = 3;
 
 const NOT_A_PRICE = "That isn't a price. Try 0.25 or 1.50.";
 
@@ -45,21 +49,29 @@ interface Sent {
 }
 
 /**
- * NEO-939 — "Prices needed": the checklists this box run has cards for that
- * have no common price, which a card needs before it goes in a box. One field
- * each, the quick prices, and "Use this price for all of these", which writes
- * `commonPrices.set` once per checklist. Nothing is written until the
+ * NEO-939 — "Prices needed": a part of the run's bar (NEO-1098), the
+ * checklists this box run has cards for that have no common price, which a
+ * card needs before it goes in a box. One field each, the quick prices, and
+ * "Use this price for all of these", which writes `commonPrices.set` once per
+ * checklist. Nothing is written until the
  * collector saves; one that fails stays with its price in the field and the
  * reason under it, and the rest still save. A reason several share is said
  * once, under the list.
  *
  * Renders nothing while it reads, and when no price is needed. A checklist
  * priced from here stays listed as priced, so the screen says what happened.
+ *
+ * The lanes are under it and rows arrive live, so collapsed it shows three
+ * checklists still needing a price, plus any sent from here or failed, and
+ * "Show N more". The three on screen keep their places as others arrive: a
+ * new one never pushes out the row being typed in. "Use this price for all of
+ * these" covers every one, shown or not.
  */
 export default function PricesNeeded({ runId }: { runId: Id<"intakeRuns"> }) {
   return (
     <LoadBoundary
       key={runId}
+      className="w-full border-t border-rule pt-3"
       message="Couldn't check which prices are needed."
       retryLabel="Try again to check which prices are needed"
     >
@@ -89,6 +101,12 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
   const [sent, setSent] = useState<Record<string, Sent>>({});
   const [shared, setShared] = useState<Shared[]>([]);
   const [saving, setSaving] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  /** The checklists on screen while collapsed, kept until each is priced. */
+  const [slots, setSlots] = useState<readonly string[]>([]);
+  /** Rows that have failed here: they stay on screen, collapsed or not. */
+  const [failedHere, setFailedHere] = useState<Record<string, true>>({});
+  const listId = useId();
   /** The keyboard has been in here: the panel doesn't vanish under it. */
   const [touched, setTouched] = useState(false);
   const busy = useRef(false);
@@ -128,15 +146,33 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
     };
   }, []);
 
+  if (loaded) {
+    const openIds: string[] = rows.filter((row) => row.open).map((row) => row.entry.variantId);
+    const held = slots.filter((id) => openIds.includes(id));
+    const next = [...held, ...openIds.filter((id) => !held.includes(id))].slice(0, PRICES_SHOWN);
+    if (next.join() !== slots.join()) setSlots(next);
+  }
+
   if (!loaded || (rows.length === 0 && !touched)) return null;
 
-  const setRow = (variantId: string, state: RowState | null) =>
+  const staysShown = ({ entry, open }: (typeof rows)[number]) =>
+    !open || slots.includes(entry.variantId) || entry.variantId in sent || entry.variantId in failedHere;
+  const hidden = rows.filter((row) => !staysShown(row)).length;
+  const shown = expanded ? rows : rows.filter(staysShown);
+  const suggesting = shown.some(({ entry, open }) => {
+    const offer = open ? suggestions.get(entry.variantId)?.offer : undefined;
+    return offer === "line" || offer === "button";
+  });
+
+  const setRow = (variantId: string, state: RowState | null) => {
+    if (state?.kind === "failed") setFailedHere((now) => ({ ...now, [variantId]: true }));
     setStates((now) => {
       const next = { ...now };
       if (state) next[variantId] = state;
       else delete next[variantId];
       return next;
     });
+  };
 
   /** Writes one price to each target in turn; a refusal is said on its row and the others carry on. */
   const save = async (targets: Needed[], price: number, all: boolean) => {
@@ -242,20 +278,21 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
   };
 
   return (
+    // A part of the run's bar, not a card of its own.
     <section
       {...{ [PRICES_NEEDED_ATTR]: "" }}
       aria-labelledby={headingId}
       onFocus={() => setTouched(true)}
-      className="space-y-3 rounded-lg bg-raised p-4 text-ink shadow-offset sm:p-6"
+      className="w-full space-y-2 border-t border-rule pt-3 text-ink"
     >
-      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="rounded-sm text-xl font-semibold focus-outline">
+      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="m-0 rounded-sm text-xs font-semibold text-ink-2 focus-outline">
         Prices needed
       </h3>
       {rows.length === 0 ? (
         <p className="text-sm text-ink-2">All priced.</p>
       ) : (
-        <ul ref={listRef} className="space-y-2">
-          {rows.map(({ entry, open, price }) => (
+        <ul ref={listRef} id={listId} className="m-0 list-none divide-y divide-rule p-0">
+          {shown.map(({ entry, open, price }) => (
             <PriceRow
               key={entry.variantId}
               name={distinctName(entry.name, names)}
@@ -285,6 +322,22 @@ function PriceList({ runId }: { runId: Id<"intakeRuns"> }) {
           {`Didn't save ${one.variantIds.length} ${one.variantIds.length === 1 ? "price" : "prices"}: ${one.reason}`}
         </p>
       ))}
+      {/* Under the suggestion's own column on a wide screen. */}
+      {suggesting && <PriceCaveat place="suggestion" className="lg:pl-64" />}
+      {(hidden > 0 || (expanded && rows.length > PRICES_SHOWN)) && (
+        <NeonButton
+          type="button"
+          size="1"
+          variant="secondary"
+          outline
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => setExpanded(!expanded)}
+          className={`${FOCUS} max-sm:min-h-11`}
+        >
+          {expanded ? "Show fewer" : `Show ${hidden} more`}
+        </NeonButton>
+      )}
     </section>
   );
 }
@@ -339,11 +392,12 @@ function PriceRow({
     state?.kind === "waiting" ? "Waiting to save" : state?.kind === "saving" ? "Saving…" : null;
 
   return (
-    <li className="space-y-2 rounded-md border border-rule-strong p-3">
-      <div className="flex items-start gap-2">
+    // The name beside its controls on a wide screen, above them on a narrow one.
+    <li className="flex flex-col gap-x-4 gap-y-2 py-2 first:pt-0 last:pb-0 lg:flex-row lg:flex-wrap lg:items-start">
+      <div className="flex min-w-0 items-start gap-2 lg:w-60">
         {kind && <RunGlyph kind={GLYPH[kind]} />}
         <div className="min-w-0 flex-1 wrap-anywhere">
-          <h4 className="font-semibold text-ink">{entry.name.title}</h4>
+          <h4 className="m-0 text-sm font-medium text-ink">{entry.name.title}</h4>
           <p className="text-xs text-ink-3">
             {entry.name.where && `${entry.name.where} · `}
             {entry.cards} {entry.cards === 1 ? "card" : "cards"} in this run
@@ -355,8 +409,8 @@ function PriceRow({
         </div>
       </div>
       {open && (
-        <div ref={controlsRef} className="flex flex-wrap items-end gap-2">
-          <div className="w-40 max-w-full">
+        <div ref={controlsRef} className="flex min-w-0 flex-1 flex-wrap items-end gap-2 lg:basis-96">
+          <div className="w-28 max-w-full">
             <Input
               {...{ [PRICE_FIELD_ATTR]: "" }}
               surface="dark"
@@ -389,6 +443,7 @@ function PriceRow({
             disabled={busy}
             suggestedCents={suggestion?.suggestedCents}
             offer={suggestion?.offer}
+            caveat={false}
           >
             <NeonButton
               type="button"
@@ -418,7 +473,7 @@ function PriceRow({
         </div>
       )}
       {own !== null && (
-        <p id={errorId} role="alert" className="text-sm text-notice-danger-ink">
+        <p id={errorId} role="alert" className="m-0 w-full text-sm text-notice-danger-ink">
           {own}
         </p>
       )}

@@ -1,11 +1,11 @@
-import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import type { Card as ModelCard } from "../../final/data/types";
 import { cardLabel as modelLabel } from "../../final/data/labels";
-import SalesSeen, { useSalesSeen } from "../../final/inventory/SalesSeen";
+import SeenPriceButtons, { PriceCaveat, seenPrices, useSalesSeen, useSelectAfterFill } from "../../final/inventory/SalesSeen";
 import {
   cardLabel,
   type Binder,
@@ -172,6 +172,8 @@ export default function CopyDetailsForm({
   const label = "setId" in card ? cardLabel(card) : modelLabel(card);
   const graded = value.graded !== undefined;
   const sales = useSalesSeen(minPrice?.salesCardId, condition, graded);
+  const priceRef = useRef<HTMLInputElement>(null);
+  const priceFilled = useSelectAfterFill(priceRef);
   const manualBinders = hideBinders ? [] : binders.filter((b) => b.kind === "manual");
   const showHomes = !!homes && homes.length > 0 && !!onHomeChange;
   const pickedHome = showHomes ? homes.find((h) => h.id === homeId) : undefined;
@@ -353,6 +355,7 @@ export default function CopyDetailsForm({
         {minPrice && (
           <div>
             <Input
+              ref={priceRef}
               label="Price"
               // NEO-464: a card held back for no price opens here (CardDetail's `held`).
               data-copy-price=""
@@ -363,7 +366,7 @@ export default function CopyDetailsForm({
               placeholder={typeof minPrice.commonPrice === "number" ? minPrice.commonPrice.toFixed(2) : "0.00"}
               value={value.minPrice ?? ""}
               onChange={(e) => set({ minPrice: parseMoney(e.target.value) })}
-              aria-describedby={[minPriceHelpId, sales.valuesId].filter(Boolean).join(" ")}
+              aria-describedby={minPriceHelpId}
             />
             <p id={minPriceHelpId} className="mt-1 text-xs text-ink-3">
               {typeof minPrice.commonPrice === "number"
@@ -372,7 +375,19 @@ export default function CopyDetailsForm({
                   ? "No common price set for this variant yet."
                   : "Blank sells at your common price."}
             </p>
-            <SalesSeen prices={sales.prices} valuesId={sales.valuesId} className="mt-1" />
+            {seenPrices(sales).length > 0 && (
+              <div className="mt-2 space-y-1">
+                <SeenPriceButtons
+                  prices={sales}
+                  card={label}
+                  onFill={(cents) => {
+                    set({ minPrice: cents / 100 });
+                    priceFilled();
+                  }}
+                />
+                <PriceCaveat place="form" />
+              </div>
+            )}
           </div>
         )}
 
