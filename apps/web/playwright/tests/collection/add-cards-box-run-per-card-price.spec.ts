@@ -671,7 +671,11 @@ test(
         const blankAndSave = async () => {
           await yourCopies.getByRole("button", { name: /^Edit #315\b/ }).click();
           await expect(editPrice).toHaveValue("1.25");
+          // Edit puts the keyboard on Quantity a frame after the form draws. Only then the typing: `fill("")`
+          // selects the text, then presses Delete, which a move in between would send to Quantity.
+          await expect(editForm.getByRole("spinbutton", { name: "Quantity", exact: true })).toBeFocused();
           await editPrice.fill("");
+          await expect(editPrice).toHaveValue("");
           await expect(editForm.getByText("Blank sells at your common price, $0.25.", { exact: true })).toBeVisible();
           await expect(editForm.getByText(/Price tag first!/)).toHaveCount(0);
           await editForm.getByRole("button", { name: "Save copy", exact: true }).click();
