@@ -2812,12 +2812,32 @@ describe("RealAddCardsTab \"See what's syncing\" after Done (NEO-370)", () => {
       expect(print()).not.toBeNull();
     });
 
-    it.each(["processing", "succeeded"])("offers nothing on a zip run that is %s", async (status) => {
-      const runId = freshRunId();
-      savedRun(runId, { homeKind: "box", open: false }, { mode: "zip", status, totalImages: 2, failedImages: 0, rejectedEntries: 0 });
-      render(<Tab runId={runId} />);
-      await screen.findByRole("heading", { name: "Pairing & matching" });
-      expect(print()).toBeNull();
+    // NEO-1106 — a job with no mode is a zip job too.
+    describe.each([
+      ["a zip", "zip"],
+      ["a no-mode", undefined],
+    ])("on %s run", (_name, mode) => {
+      const openZip = async (status: string, homeKind: "binder" | "box" = "box") => {
+        const runId = freshRunId();
+        savedRun(runId, { homeKind, open: false }, { mode, status, totalImages: 2, failedImages: 0, rejectedEntries: 0 });
+        render(<Tab runId={runId} />);
+        await screen.findByRole("heading", { name: "Pairing & matching" });
+      };
+
+      it.each(["pending", "uploaded", "extracting", "processing", "pairing"])("offers nothing while it is %s", async (status) => {
+        await openZip(status);
+        expect(print()).toBeNull();
+      });
+
+      it.each(["succeeded", "failed"])("offers it on a box run that %s", async (status) => {
+        await openZip(status);
+        expect(print()).not.toBeNull();
+      });
+
+      it("offers nothing on a binder run that succeeded", async () => {
+        await openZip("succeeded", "binder");
+        expect(print()).toBeNull();
+      });
     });
 
     it("offers nothing on an idle-closed binder run", async () => {
