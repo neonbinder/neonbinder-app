@@ -4,6 +4,8 @@
  * mode), the outline form, and the disabled look in both modes, including the
  * `aria-disabled` path a caller uses to keep a button in the tab order.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import NeonButton, { neonButtonPaint, type NeonButtonVariant } from "./NeonButton";
@@ -12,6 +14,7 @@ const HUE: Record<NeonButtonVariant, string> = {
   primary: "green",
   secondary: "blue",
   tertiary: "purple",
+  quaternary: "yellow",
   negative: "pink",
 };
 
@@ -91,6 +94,30 @@ describe("NeonButton variants", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 
+  it("`dashed` marks an outline for the dashed edge, and does nothing to a fill", () => {
+    render(
+      <>
+        <NeonButton variant="quaternary" outline dashed>
+          Seen
+        </NeonButton>
+        <NeonButton variant="quaternary" outline>
+          Quick
+        </NeonButton>
+        <NeonButton variant="quaternary" dashed>
+          Fill
+        </NeonButton>
+      </>,
+    );
+    const seen = screen.getByRole("button", { name: "Seen" });
+    expect(seen.className).toContain("neon-button-dashed");
+    expect(seen.className).toContain("focus-outline");
+    // The same paint as a solid outline: the class only changes how the edge is drawn.
+    expect(prop(seen, "--nb-edge")).toBe("var(--neon-yellow-text)");
+    for (const name of ["Quick", "Fill"]) {
+      expect(screen.getByRole("button", { name }).className).not.toContain("neon-button-dashed");
+    }
+  });
+
   it("forwards its ref to the button", () => {
     const ref = { current: null as HTMLButtonElement | null };
     render(<NeonButton ref={ref}>Focus me</NeonButton>);
@@ -163,10 +190,48 @@ describe("NeonButton disabled", () => {
     });
   }
 
+  it("a disabled dashed outline fades like any outline, with no solid ring over its dashes", () => {
+    render(
+      <NeonButton variant="tertiary" outline dashed disabled>
+        Seen
+      </NeonButton>,
+    );
+    const button = screen.getByRole("button", { name: "Seen" });
+    expect(button.style.opacity).toBe("0.5");
+    expect(button.style.boxShadow).toBe("none");
+    expect(button.style.color).toBe("var(--neon-purple-text)");
+    expect(button.style.cursor).toBe("not-allowed");
+  });
+
   it("an enabled button sets no disabled look", () => {
     render(<NeonButton aria-disabled={false}>Go</NeonButton>);
     const button = screen.getByRole("button", { name: "Go" });
     expect(button.style.opacity).toBe("");
     expect(button.style.cursor).toBe("");
+  });
+});
+
+describe("NeonButton forced-colours edge (NEO-1098)", () => {
+  const classesFor = (props: { outline?: boolean; dashed?: boolean; forcedColorsDotted?: boolean }) => {
+    const { unmount } = render(<NeonButton {...props}>Go</NeonButton>);
+    const classes = screen.getByRole("button", { name: "Go" }).className.split(" ");
+    unmount();
+    return classes;
+  };
+
+  it("marks only a dashed outline that asks for it", () => {
+    expect(classesFor({ outline: true, dashed: true, forcedColorsDotted: true })).toContain("neon-button-forced-dotted");
+    expect(classesFor({ outline: true, dashed: true })).not.toContain("neon-button-forced-dotted");
+    // No dashed edge to redraw.
+    expect(classesFor({ outline: true, forcedColorsDotted: true })).not.toContain("neon-button-forced-dotted");
+    expect(classesFor({ dashed: true, forcedColorsDotted: true })).not.toContain("neon-button-forced-dotted");
+  });
+
+  it("is drawn dotted only in forced colours, the normal edge staying dashed", () => {
+    // happy-dom applies no stylesheet: this pins the rule the class is for.
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+    const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+    expect(forced).toMatch(/\.neon-button-forced-dotted::after,\s*\.forced-colors-dotted\s*\{\s*border-style: dotted;/);
+    expect(css.slice(0, css.indexOf("@media (forced-colors: active)"))).not.toContain("dotted;");
   });
 });

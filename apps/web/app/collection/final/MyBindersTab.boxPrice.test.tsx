@@ -112,10 +112,12 @@ describe("a box add held for want of a common price (NEO-844)", () => {
     const scroller = group.closest(".overflow-y-auto");
     expect(scroller?.className).toContain("max-h-[min(85dvh,calc(100dvh-7rem))]");
     expect(scroller?.closest("section")?.getAttribute("aria-label")).toBe("Card hunt");
-    // The three quick prices and Other, the keyboard on the first, and what was typed stays.
+    // The quick prices, Other, and the demo's suggested one (NEO-1098) outside the group; the keyboard on the first, and what was typed stays.
     const picks = within(group).getAllByRole("button");
-    expect(picks.map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
+    expect(picks.map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢", "$2", "$5", "$10"]);
     expect(screen.getByRole("button", { name: /^Other common price for / }).textContent).toBe("Other");
+    const suggested = within(note).getByRole("button", { name: /^Set the common price for .* to 35¢, the suggested common price$/ });
+    expect(group.contains(suggested)).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(picks[0]));
     expect(hunt().value).toBe(query(card));
 

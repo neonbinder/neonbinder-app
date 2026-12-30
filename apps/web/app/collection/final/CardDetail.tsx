@@ -70,6 +70,7 @@ import type {
   PhotoSide,
 } from "./data/types";
 import CommonPriceHold from "./inventory/CommonPriceHold";
+import SeenPriceButtons, { PriceCaveat, seenPrices, useSalesSeen, useSelectAfterFill } from "./inventory/SalesSeen";
 import { heldBackNotice } from "./inventory/listing/copy";
 // NEO-569: the dashboard's Report, under a notice whose fix is the crew's.
 // Both are pure of the dashboard screen: a context and one form.
@@ -616,6 +617,10 @@ export default function CardDetail({
     : undefined;
   if (addTitleAddOn && addTitleShown !== draftRound) setAddTitleShown(draftRound);
 
+  // NEO-1098: the card whose recent sales show under a price field. The
+  // collector's own card is in no checklist.
+  const salesCardId = card.own ? undefined : card.id;
+
   const resetDraft = () => {
     setDraft(blankForm());
     setDraftHome(undefined);
@@ -981,7 +986,7 @@ export default function CardDetail({
               }}
               hideSaleFields
               hideBinders
-              minPrice={copy.homeKind === "box" ? { commonPrice } : undefined}
+              minPrice={copy.homeKind === "box" ? { commonPrice, salesCardId } : undefined}
               defaultCondition={defaultCondition}
               upForTrade={capabilities.trade ? editing.trade : undefined}
               onUpForTradeChange={capabilities.trade ? (trade) => setEditing({ ...editing, trade }) : undefined}
@@ -1048,7 +1053,7 @@ export default function CardDetail({
             homes={addKinds.length > 0 ? formHomes(addKinds) : undefined}
             homeId={addHome}
             onHomeChange={addKinds.length > 0 ? (id) => setDraftHome(id) : undefined}
-            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice } : undefined}
+            minPrice={homeById(addHome)?.kind === "box" ? { commonPrice, salesCardId } : undefined}
             upForTrade={capabilities.trade ? draftTrade : undefined}
             onUpForTradeChange={capabilities.trade ? setDraftTrade : undefined}
             heading={lines.length > 0 ? "Add another copy" : "Add a copy"}
@@ -1604,6 +1609,7 @@ export function CopyList({
                   <MovePanel
                     copy={copy}
                     line={names[i]}
+                    card={name}
                     shift={moving.shift}
                     homes={shiftHomes(copy, shelf, moving.shift)}
                     defaultTo={
@@ -1689,6 +1695,7 @@ const SHIFT_WORDS: Record<
 export function MovePanel({
   copy,
   line,
+  card,
   shift,
   homes,
   defaultTo,
@@ -1699,6 +1706,8 @@ export function MovePanel({
   copy: Copy;
   /** The line's name ("Raw, Mint ×3"), for the panel's own name. */
   line: string;
+  /** NEO-1098: the card's name, for the seen-price buttons. */
+  card: string;
   shift: Shift;
   homes: readonly Container[];
   /** The home picked to start (Take off sale's `unsellDefault`); else the first offered. */
@@ -1752,12 +1761,14 @@ export function MovePanel({
   const priceShown = typed ?? (typeof prefill === "number" ? prefill.toFixed(2) : "");
   const priceLoading = pricing && prefill === undefined;
   const sale = pricing ? sellPriceToStore(priceShown, prefill) : null;
+  const sales = useSalesSeen(pricing ? copy.cardId : undefined, copy.condition, !!copy.graded);
   const common = typeof price?.common === "number" ? `$${price.common.toFixed(2)}` : null;
   // How many go, for the help's "this card" / "these 3".
   const going = valid ? quantity : copy.quantity;
   // A submit the price refused: from then on a blank field says so too.
   const [refused, setRefused] = useState(false);
   const priceRef = useRef<HTMLInputElement>(null);
+  const priceFilled = useSelectAfterFill(priceRef);
   const priceError =
     !sale || sale.ok
       ? null
@@ -1889,7 +1900,7 @@ export function MovePanel({
                 value={priceShown}
                 onChange={(e) => setTyped(e.target.value)}
                 aria-invalid={priceError ? true : undefined}
-                aria-describedby={priceError ? `${priceErrorId} ${priceHelpId}` : priceHelpId}
+                aria-describedby={[priceError ? priceErrorId : null, priceHelpId].filter(Boolean).join(" ")}
                 // `aria-invalid:` (class + attribute) outranks the primitive's own edge colour.
                 className="w-full py-2 pr-3 pl-7 text-base tabular-nums aria-invalid:border-neon-yellow-text"
               />
@@ -1904,6 +1915,20 @@ export function MovePanel({
               {priceHelp}
             </p>
           </div>
+          {/* NEO-1098: a press fills the field; the move still waits on its own button. */}
+          {seenPrices(sales).length > 0 && (
+            <div className="mt-1 space-y-1 sm:col-span-2">
+              <SeenPriceButtons
+                prices={sales}
+                card={card}
+                onFill={(cents) => {
+                  setTyped((cents / 100).toFixed(2));
+                  priceFilled();
+                }}
+              />
+              <PriceCaveat place="form" />
+            </div>
+          )}
         </div>
       )}
       {heldForPrice && price?.hold && (

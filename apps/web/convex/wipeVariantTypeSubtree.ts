@@ -221,6 +221,16 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-361 a collector's own card may name the checklist it belongs in. Never refuses the wipe and is untouched: a gone checklist reads as none (the card shows under its set, unlisted, and the admin's review offers the set builder instead). setId is set-level, above the subtree",
   },
+  priceGuideValues: {
+    fields: ["checklistId", "cardId"],
+    handling:
+      "NEO-1098 sale values read for one card. Never refuses the wipe and is untouched: every read starts from a card the page shows, so a gone card's values are never read. A wiped checklist is never saved again, so they stay until the owner disconnects or their data is reset, and only their owner could ever read them",
+  },
+  priceGuideChecklists: {
+    fields: ["checklistId"],
+    handling:
+      "NEO-1098 one checklist's price read state and suggestion. Never refuses the wipe and is untouched: read only by a live checklist's id, and a queued read of a gone one reads nothing",
+  },
   variantCommonPrices: {
     fields: ["variantId"],
     handling:

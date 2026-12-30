@@ -287,6 +287,11 @@ export default function PrivacyPage() {
                 fingerprint of your key&apos;s account id, so we know which seller account is connected, and your
                 listing settings: your minimum price, whether offers are on, and your shipping amount.
               </P>
+              <P>
+                <strong className="text-ink font-semibold">Market prices.</strong> We keep recent market prices
+                for the cards in your sets, read through your connected marketplace account, so we can show you
+                what they&apos;ve sold and listed for. We delete them when you disconnect that account.
+              </P>
             </Sub>
             <Sub title="Shipping labels">
               <P>

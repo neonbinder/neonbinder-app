@@ -57,6 +57,12 @@ Vite, an iframe, a fake Convex client) is overkill. This takes about a minute:
    16px where a `-my-2` text link grew it by nothing; `-my-2` on the button
    restored the old heights in every case.
 
+7. A screen with mocked Convex in its test (an intake tile): copy its
+   `.test.tsx` to a throwaway file, append one `it` that renders it and writes
+   `el.outerHTML` to the scratch folder, run with `-t`, delete the copy. Add
+   `.intake-arrive{animation:none!important;opacity:1!important}` or the tile
+   screenshots faded (NEO-1098).
+
 **Wrapping the probe in Radix `<Theme>`** renders `data-is-root-theme="true"`,
 which carries `min-height: 100vh`: every case after the first falls below the
 iframe and the screenshot looks like one case. `sed` it to `"false"` in the

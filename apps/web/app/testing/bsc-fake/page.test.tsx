@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   pollNow: vi.fn(),
   cancelLane: vi.fn(),
   shipOrder: vi.fn(),
+  setSheetPrices: vi.fn(),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
@@ -34,6 +35,7 @@ vi.mock("@/convex/_generated/api", () => ({
       pollMySalesNow: "testing:pollMySalesNow",
       cancelMyBscTeamChecks: "testing:cancelMyBscTeamChecks",
       shipMyBscOrder: "testing:shipMyBscOrder",
+      setMyBscSheetPrices: "testing:setMyBscSheetPrices",
     },
   },
 }));
@@ -52,6 +54,7 @@ vi.mock("convex/react", () => ({
       "testing:clearBscCallGate": mocks.clearGate,
       "testing:pollMySalesNow": mocks.pollNow,
       "testing:shipMyBscOrder": mocks.shipOrder,
+      "testing:setMyBscSheetPrices": mocks.setSheetPrices,
     })[ref],
   useMutation: (ref: string) =>
     ({
@@ -87,6 +90,7 @@ const noAction = () => {
   expect(mocks.pollNow).not.toHaveBeenCalled();
   expect(mocks.cancelLane).not.toHaveBeenCalled();
   expect(mocks.shipOrder).not.toHaveBeenCalled();
+  expect(mocks.setSheetPrices).not.toHaveBeenCalled();
 };
 
 describe("TestingBscFakePage", () => {
@@ -100,6 +104,7 @@ describe("TestingBscFakePage", () => {
     mocks.pollNow = vi.fn(async () => ({ ordersRead: 2, ordersStored: 1, linesApplied: 3 }));
     mocks.cancelLane = vi.fn(async () => ({ cancelled: 28 }));
     mocks.shipOrder = vi.fn(async () => ({ shipped: true }));
+    mocks.setSheetPrices = vi.fn(async (a: { prices: unknown[] }) => ({ prices: a.prices.length }));
     vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
   });
 
@@ -142,6 +147,27 @@ describe("TestingBscFakePage", () => {
       renderPage(`?ship=${enc([1])}`);
       const line = await statusText();
       expect(line).toBe("[testing-bsc-fake] ?ship= wants a JSON object.");
+      expect(FAILED.test(line)).toBe(true);
+      noAction();
+    });
+
+    it.each([
+      ["two cards", [{ nbCardId: "k1", lastSoldPrice: 0.46, leastPriceForType: 0.25 }, { cardId: "9", condition: "near_mint", lastSoldPrice: 0.35 }]],
+      ["an empty list, which clears", []],
+    ])("?prices= passes the sheet prices through and says how many were set: %s (NEO-1098)", async (_name, prices) => {
+      renderPage(`?prices=${enc(prices)}`);
+      const line = await statusText();
+      expect(line).toBe(`[testing-bsc-fake] Sheet prices set: ${prices.length}.`);
+      expect(DONE.test(line)).toBe(true);
+      expect(FAILED.test(line)).toBe(false);
+      expect(mocks.setSheetPrices).toHaveBeenCalledWith({ prices });
+      expect(mocks.setFaults).not.toHaveBeenCalled();
+    });
+
+    it("?prices= that is not a JSON array calls nothing", async () => {
+      renderPage(`?prices=${enc({})}`);
+      const line = await statusText();
+      expect(line).toBe("[testing-bsc-fake] ?prices= wants a JSON array.");
       expect(FAILED.test(line)).toBe(true);
       noAction();
     });
@@ -228,7 +254,7 @@ describe("TestingBscFakePage", () => {
     ])("%s: exactly one of rules, order or clear", async (_name, query) => {
       renderPage(query);
       const line = await statusText();
-      expect(line).toBe("[testing-bsc-fake] Give exactly one of ?rules=, ?order=, ?clear=, ?poll=1 or ?ship=.");
+      expect(line).toBe("[testing-bsc-fake] Give exactly one of ?rules=, ?order=, ?clear=, ?poll=1, ?ship= or ?prices=.");
       expect(FAILED.test(line)).toBe(true);
       expect(DONE.test(line)).toBe(false);
       noAction();

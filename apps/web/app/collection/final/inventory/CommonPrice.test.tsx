@@ -7,6 +7,7 @@ import { ListingGateNote } from "./listing/ListingGate";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { CollectionStoreContext, type CollectionActions, type CollectionData, type CollectionStoreValue } from "../data/store";
 import { REAL_CAPABILITIES } from "../data/types";
+import { suggestedPriceOffer } from "@/convex/lib/priceGuide";
 
 /**
  * NEO-378 — a checklist's common price on the inventory side. The store is a
@@ -19,6 +20,7 @@ function setup(
   prices: Record<string, number> | undefined,
   write?: () => Promise<{ undo: () => Promise<void> }>,
   wrap?: (price: ReactNode) => ReactNode,
+  suggestedCents?: number,
 ) {
   const undo = vi.fn(async () => {});
   const setCommonPrice = vi.fn(write ?? (async () => ({ undo })));
@@ -39,6 +41,15 @@ function setup(
     capabilities: REAL_CAPABILITIES,
     data,
     actions: { setCommonPrice } as unknown as CollectionActions,
+    ...(suggestedCents !== undefined
+      ? {
+          priceGuide: {
+            useCardPrices: () => new Map(),
+            // As `priceGuide.forChecklists` answers.
+            useSuggestedPrices: () => new Map([["base1", { suggestedCents, offer: suggestedPriceOffer(suggestedCents) }]]),
+          },
+        }
+      : {}),
   } as CollectionStoreValue;
   render(
     <Theme>
@@ -54,6 +65,9 @@ function setup(
 
 const flush = () => act(async () => {});
 const pick = (cents: string) => screen.getByRole("button", { name: `Set the common price for Base to ${cents}` });
+const QUICK = ["18¢", "25¢", "99¢", "$2", "$5", "$10"];
+/** A button's name says what a dollar label really sets. */
+const SPOKEN = ["18¢", "25¢", "99¢", "$2 ($1.99)", "$5 ($4.99)", "$10 ($9.99)"];
 
 afterEach(cleanup);
 
@@ -85,10 +99,10 @@ describe("the common price line", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Other common price for Base" }));
   });
 
-  it("keeps the three quick prices and Other together on one row, so a phone never wraps Other alone (NEO-844)", () => {
+  it("keeps the quick prices and Other together on one row, so a phone never wraps Other alone (NEO-844)", () => {
     setup({});
     const row = screen.getByRole("button", { name: "Other common price for Base" }).parentElement!;
-    expect(within(row).getAllByRole("button")).toHaveLength(4);
+    expect(within(row).getAllByRole("button")).toHaveLength(7);
     expect(within(row).getByRole("button", { name: "Set the common price for Base to 18¢" })).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Set the common price for Base to 25¢" })).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Set the common price for Base to 99¢" })).toBeTruthy();
@@ -111,7 +125,7 @@ describe("the common price line", () => {
     expect(note.contains(choices)).toBe(false);
     expect(choices.closest("div.flex-wrap")).not.toBe(note.parentElement);
     expect(screen.getByRole("button", { name: "Other common price for Base" }).textContent).toBe("Other");
-    expect(within(choices).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
+    expect(within(choices).getAllByRole("button").map((b) => b.textContent)).toEqual(QUICK);
   });
 
   it("shows the price, and a blank field clears it", async () => {
@@ -199,10 +213,10 @@ describe("the common price line", () => {
 });
 
 describe("the quick price choices on the line (NEO-844)", () => {
-  it("with no price, offers 18¢, 25¢ and 99¢ beside Other, and one click sets it with the usual status line", async () => {
+  it("with no price, offers the quick prices beside Other, and one click sets it with the usual status line", async () => {
     const { setCommonPrice, messages } = setup({});
     const group = screen.getByRole("group", { name: "Quick common prices for Base" });
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["18¢", "25¢", "99¢"]);
+    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(QUICK);
     expect(screen.getByRole("button", { name: "Other common price for Base" }).textContent).toBe("Other");
     fireEvent.click(pick("18¢"));
     await flush();
@@ -211,6 +225,17 @@ describe("the quick price choices on the line (NEO-844)", () => {
     expect(messages).toEqual(["Common price for Base is $0.18"]);
     // Focus returns to the line's one button once the choices are done.
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Other common price for Base" }));
+  });
+
+  it.each([
+    ["$2 ($1.99)", 1.99],
+    ["$5 ($4.99)", 4.99],
+    ["$10 ($9.99)", 9.99],
+  ])("%s writes a penny under its label", async (label, dollars) => {
+    const { setCommonPrice } = setup({});
+    fireEvent.click(pick(label));
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledExactlyOnceWith("base1", dollars);
   });
 
   it("99¢ writes 0.99", async () => {
@@ -233,7 +258,7 @@ describe("the quick price choices on the line (NEO-844)", () => {
     expect(pick("18¢").getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("with a price set the line shows no choices; Change opens the field with the three beside it", async () => {
+  it("with a price set the line shows no choices; Change opens the field with them beside it", async () => {
     const { setCommonPrice, messages } = setup({ base1: 0.25 });
     expect(screen.queryByRole("group", { name: "Quick common prices for Base" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
@@ -351,10 +376,27 @@ describe("keeping the keyboard (NEO-844)", () => {
     cleanup();
     render(
       <Theme>
-        <CommonPriceChoices title="Base" price={null} onPick={() => {}} describedBy="sentence" />
+        <CommonPriceChoices
+          title="Base"
+          price={null}
+          onPick={() => {}}
+          describedBy="sentence"
+          suggestedCents={undefined}
+          offer={undefined}
+        />
       </Theme>,
     );
     expect(screen.getByRole("group", { name: "Quick common prices for Base" }).getAttribute("aria-describedby")).toBe("sentence");
+    cleanup();
+    // The suggested price's own button sits outside the group, so it says the reason itself.
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} describedBy="sentence" suggestedCents={35} offer="button" />
+      </Theme>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Set the common price for Base to 35¢, the suggested common price" }).getAttribute("aria-describedby"),
+    ).toBe("sentence");
   });
 });
 
@@ -376,24 +418,162 @@ describe("CommonPriceChoices", () => {
     const onPick = vi.fn();
     const { rerender } = render(
       <Theme>
-        <CommonPriceChoices title="Gold Refractor" price={0.18} onPick={onPick} />
+        <CommonPriceChoices title="Gold Refractor" price={0.18} onPick={onPick} suggestedCents={undefined} offer={undefined} />
       </Theme>,
     );
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(names).toEqual([
-      "Set the common price for Gold Refractor to 18¢",
-      "Set the common price for Gold Refractor to 25¢",
-      "Set the common price for Gold Refractor to 99¢",
-    ]);
+    expect(names).toEqual(SPOKEN.map((label) => `Set the common price for Gold Refractor to ${label}`));
     fireEvent.click(screen.getByRole("button", { name: /to 99¢$/ }));
     expect(onPick).toHaveBeenCalledWith(0.99);
     expect(screen.getByRole("button", { name: /to 18¢$/ }).getAttribute("aria-pressed")).toBe("true");
     rerender(
       <Theme>
-        <CommonPriceChoices title="Gold Refractor" price={null} onPick={onPick} disabled />
+        <CommonPriceChoices
+          title="Gold Refractor"
+          price={null}
+          onPick={onPick}
+          disabled
+          suggestedCents={undefined}
+          offer={undefined}
+        />
       </Theme>,
     );
     fireEvent.click(screen.getByRole("button", { name: /to 25¢$/ }));
     expect(onPick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the suggested common price (NEO-1098)", () => {
+  const named = (amount: string) =>
+    screen.queryByRole("button", { name: `Set the common price for Base to ${amount}, the suggested common price` });
+  const anySuggested = () => screen.queryByRole("button", { name: /, the suggested common price$/ });
+  const purple = (el: HTMLElement) => el.getAttribute("style")!.includes("--neon-purple");
+  const NOTE = "Doesn't cover every marketplace.";
+
+  it("is a purple button of its own, marked for those who can't tell by colour, set only on a press", async () => {
+    const { setCommonPrice, messages } = setup({}, undefined, undefined, 35);
+    const button = named("35¢")!;
+    expect(button.textContent).toBe("35¢");
+    expect(purple(button)).toBe(true);
+    expect(button.querySelector("svg")).toBeTruthy();
+    expect(button.getAttribute("title")).toBe("Suggested common price");
+    expect(purple(pick("25¢"))).toBe(false);
+    expect(pick("25¢").querySelector("svg")).toBeNull();
+    // No sentence: the button says it.
+    expect(screen.queryByText(/Suggested common price:/)).toBeNull();
+    expect(setCommonPrice).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await flush();
+    expect(setCommonPrice).toHaveBeenCalledExactlyOnceWith("base1", 0.35);
+    expect(messages).toEqual(["Common price for Base is $0.35"]);
+  });
+
+  it("marks the quick price that sets it, with no second button", () => {
+    setup({}, undefined, undefined, 25);
+    const quick = named("25¢")!;
+    expect(purple(quick)).toBe(true);
+    expect(quick.querySelector("svg")).toBeTruthy();
+    const group = screen.getByRole("group", { name: "Quick common prices for Base" });
+    expect(within(group).getAllByRole("button")).toHaveLength(6);
+    expect(screen.getAllByRole("button")).toHaveLength(7);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+  });
+
+  it("marks $2 for a suggestion of $1.99", () => {
+    setup({}, undefined, undefined, 199);
+    expect(named("$2 ($1.99)")!.textContent).toBe("$2");
+  });
+
+  it("says the caveat once, with the suggestion and never without one", () => {
+    setup({}, undefined, undefined, 35);
+    expect(screen.getAllByText(NOTE)).toHaveLength(1);
+    expect(screen.getByText(NOTE).getAttribute("data-price-caveat")).toBe("suggestion");
+    // A row of its own, without its long line widening whatever holds it.
+    for (const c of ["basis-full", "w-0", "min-w-full"]) expect(screen.getByText(NOTE).classList.contains(c)).toBe(true);
+    cleanup();
+    setup({});
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("leaves the caveat to a caller that says it once for a list", () => {
+    render(
+      <Theme>
+        <CommonPriceChoices title="Base" price={null} onPick={() => {}} suggestedCents={35} offer="button" caveat={false} />
+      </Theme>,
+    );
+    expect(named("35¢")).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("comes last, after Other: nothing already there moves for it", () => {
+    setup({}, undefined, undefined, 35);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([...QUICK, "Other", "35¢"]);
+    expect(screen.getByRole("group", { name: "Quick common prices for Base" }).contains(named("35¢"))).toBe(false);
+  });
+
+  it("comes after Save price and Cancel in the edit, on screen and in the Tab order", () => {
+    setup({ base1: 0.18 }, undefined, undefined, 35);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([...QUICK, "Save price", "Cancel", "35¢"]);
+  });
+
+  it("reads a dollar or more in dollars", () => {
+    setup({}, undefined, undefined, 125);
+    expect(named("$1.25")!.textContent).toBe("$1.25");
+  });
+
+  it("reads pressed once it is the price set", () => {
+    setup({ base1: 0.35 }, undefined, undefined, 35);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    const button = named("35¢")!;
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(purple(button)).toBe(true);
+  });
+
+  it("is offered beside a different price already set, and never typed into the field", () => {
+    setup({ base1: 0.18 }, undefined, undefined, 35);
+    expect(anySuggested()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect((screen.getByRole("textbox", { name: "Common price" }) as HTMLInputElement).value).toBe("0.18");
+    expect(named("35¢")!.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("shows nothing while the price loads, or with no suggestion", () => {
+    setup(undefined, undefined, undefined, 35);
+    expect(anySuggested()).toBeNull();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    cleanup();
+    setup({});
+    expect(anySuggested()).toBeNull();
+  });
+});
+
+describe("in a note (NEO-1098)", () => {
+  const noted = (price: ReactNode) => (
+    <ListingGateNote id="why" line="Price tag first! Base has no common price yet.">
+      {price}
+      <button type="button">Pick a condition</button>
+    </ListingGateNote>
+  );
+  /** The component's own row: the parent of its quick prices' row, or of its field. */
+  const root = () =>
+    screen.getByRole("button", { name: "Pick a condition" }).previousElementSibling as HTMLElement;
+
+  it("takes the whole width with something beside it, so that takes a row of its own", () => {
+    setup({}, undefined, noted);
+    expect(root().classList.contains("w-full")).toBe(true);
+  });
+
+  it("does while the price is being changed too", () => {
+    setup({ base1: 0.25 }, undefined, noted);
+    fireEvent.click(screen.getByRole("button", { name: "Change the common price for Base" }));
+    expect(root().classList.contains("w-full")).toBe(true);
+  });
+
+  it("outside a note takes the width only when alone", () => {
+    setup({}, undefined, (price) => <div data-testid="row">{price}</div>);
+    const own = screen.getByTestId("row").firstElementChild!;
+    expect(own.classList.contains("w-full")).toBe(false);
+    expect(own.classList.contains("only:w-full")).toBe(true);
   });
 });

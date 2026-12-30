@@ -16,6 +16,12 @@ import {
 } from "./observability";
 import type { CredentialTestProperties } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
+import {
+  BROWSER_FETCH_TIMEOUT_MS,
+  BROWSER_LOGIN_BUSY_BACKOFF_MS,
+  BROWSER_LOGIN_MAX_ATTEMPTS,
+  BROWSER_LOGIN_TIMEOUT_MS,
+} from "./lib/browserLoginTimeouts";
 import { ebayConfig, ebayConfigured, fakeEbayRequested } from "./lib/ebayEnv";
 import {
   EBAY_ORDER_NOTICE_TOPIC,
@@ -119,8 +125,6 @@ function siteDisplayName(site: string): string {
 function browserUrl() {
   return process.env.NEONBINDER_BROWSER_URL || "http://localhost:8080";
 }
-
-const BROWSER_FETCH_TIMEOUT_MS = 15_000;
 
 /**
  * NEO-321 follow-up — a browser-service path as a log-safe route name: the
@@ -2034,7 +2038,7 @@ async function loginWithRetry(
   // recovery) — the retry caused the failures it was meant to fix. So on any
   // non-503 failure we return immediately (with the diagnostic) — matching the
   // pre-NEO-29 behavior that ran green.
-  const maxAttempts = 4;
+  const maxAttempts = BROWSER_LOGIN_MAX_ATTEMPTS;
   let detail = "no attempt made";
   let diagnostic: LoginDiagnostic | undefined;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -2054,7 +2058,7 @@ async function loginWithRetry(
         method: "POST",
         headers,
         body,
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(BROWSER_LOGIN_TIMEOUT_MS),
       });
       if (response.status === 429) {
         // NEO-321 follow-up — the browser service's limiter, not a login.
@@ -2089,13 +2093,13 @@ async function loginWithRetry(
         logMarketplaceLimiter({
           limiter: "browser_login_503_backoff",
           operation: label,
-          waitedMs: attempt < maxAttempts ? 5_000 * attempt : 0,
+          waitedMs: attempt < maxAttempts ? BROWSER_LOGIN_BUSY_BACKOFF_MS * attempt : 0,
           outcome: attempt < maxAttempts ? "retrying" : "gave_up",
           attempt,
           maxAttempts,
         });
         if (attempt < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 5_000 * attempt));
+          await new Promise((r) => setTimeout(r, BROWSER_LOGIN_BUSY_BACKOFF_MS * attempt));
           continue;
         }
         return { success: false, data: null, detail, diagnostic };
@@ -2137,7 +2141,7 @@ async function loginWithRetry(
           limiter: "browser_login_timeout",
           operation: label,
           waitedMs: Date.now() - attemptStartedAt,
-          timeoutMs: 60_000,
+          timeoutMs: BROWSER_LOGIN_TIMEOUT_MS,
           outcome: "aborted",
         });
       }

@@ -6,13 +6,16 @@
 //   #1 is on one checklist only: Matched.
 //   #2 is on Base and the parallel: Base, not quite sure: Likely Base.
 //   #3 is on both and prints 57/99: Matched as the parallel, with the serial
-//      number filled in from the read. The collector corrects it to 58/99, and
+//      number filled in from the read. No checklist here has a print run, so his is the one
+//      tile with a serial number field; the others have it in Review only (NEO-1098). The collector corrects it to 58/99, and
 //      its Count stands at one copy.
 //   #4 is on both and nobody is sure: Check this, with a best guess. The
 //      collector picks the version in its drawer.
 // A card with no price of its own goes into a box only at its checklist's common
-// price, and neither checklist has one, so "Prices needed" lists the two; one price
-// answers both ("Use this price for all of these"). "Save 2 matched" leaves the Likely
+// price, and neither checklist has one, so "Common Prices" lists the two; one price
+// answers both ("Use $0.75 for all of these"), and both stay listed with it in their box.
+// Changed there afterwards, a checklist's price moves its own cards and not the other's
+// (NEO-1098). "Save 2 matched" leaves the Likely
 // Base card alone, and "Save 1 Likely Base" takes only it. The panel below is empty at
 // first, then lists the two checklists with what is now in stock and never #9, which
 // the set holds and no box does; its "Show" filter is locked on "In stock". The saved copy of #3
@@ -40,8 +43,12 @@ import {
   createBox,
   deleteBoxNamed,
   drillToCollectorChecklist,
+  expectRunCommonPrice,
   intakeDropzone,
   openBoxSettings,
+  quickPrice,
+  runCommonPrice,
+  runCommonPrices,
   type CollectorSet,
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -64,7 +71,7 @@ test(
     const where = { sport, year: "2026", manufacturer: "Topps", set };
     const base: CollectorSet = where;
     const gold: CollectorSet = { ...where, checklist: { type: "Parallel", name: GOLD } };
-    // The checklists as the tiles, the panel and Prices needed name them.
+    // The checklists as the tiles, the panel and Common Prices name them.
     const baseName = `${setTitle} Base`;
     const goldName = `${setTitle} ${GOLD}`;
     const name = (first: string) => `${first}${T}`;
@@ -191,13 +198,13 @@ test(
       await lands(dovTile, "Check this", `${setTitle} Base`);
       await expect(dovTile.getByText("Not sure which version this is.", { exact: true })).toBeVisible();
 
-      // The serial number read off #3, one copy; the others have none.
+      // The serial number read off #3, one copy; the others have none, so no field to clear on their tiles.
       const serial = (card: typeof abe) => waiting.getByRole("textbox", { name: `Serial number, ${label(card)}`, exact: true });
       const calCount = calTile.getByRole("textbox", { name: "Count", exact: true });
       await expect(serial(cal)).toHaveValue("57/99");
       await expect(calCount).toHaveValue("1");
       await expect(calCount).toHaveAttribute("readonly", "");
-      await expect(serial(abe)).toHaveValue("");
+      for (const t of [abeTile, benTile, dovTile]) await expect(t.getByRole("textbox", { name: /^Serial number, / })).toHaveCount(0);
       await expect(abeTile.getByRole("textbox", { name: "Count", exact: true })).not.toHaveAttribute("readonly", "");
 
       // --- Review names the version of a card NB is sure of, too; picking that one changes nothing -----------
@@ -206,6 +213,8 @@ test(
         const drawer = page.getByRole("dialog", { name: label(card), exact: true });
         const box = drawer.getByRole("combobox", { name: "Version", exact: true });
         await expect(box).toHaveValue("Base");
+        // The tile asks for no serial number; Review always does.
+        await expect(drawer.getByRole("textbox", { name: `Serial number, ${label(card)}`, exact: true })).toHaveValue("");
         await box.click();
         const current = drawer.getByRole("listbox", { name: "Version suggestions", exact: true }).getByRole("option", { name: "Base", exact: true });
         await expect(current).toHaveAttribute("aria-selected", "true");
@@ -227,16 +236,15 @@ test(
       const panel = page.getByRole("region", { name: `Checklist, ${setTitle}`, exact: true });
       await expect(panel.getByRole("status")).toHaveText("Nothing from this pick is in stock yet.");
 
-      // --- Prices needed: both checklists, one answer -----------------------------------------------------
-      const prices = page.getByRole("region", { name: "Prices needed", exact: true });
-      const priceRow = (title: string) =>
-        prices.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 4, name: title, exact: true }) });
-      const basePrice = prices.getByRole("textbox", { name: `Common price for ${baseName}`, exact: true });
-      await expect(basePrice).toBeVisible();
-      await expect(prices.getByRole("textbox", { name: `Common price for ${goldName}`, exact: true })).toBeVisible();
+      // --- Common Prices: both checklists, one answer -----------------------------------------------------
+      const prices = runCommonPrices(page);
+      const basePrice = runCommonPrice(page, baseName).field;
+      const goldPrice = runCommonPrice(page, goldName).field;
+      await expect(basePrice).toHaveValue("");
+      await expect(goldPrice).toHaveValue("");
       await expect(prices.getByRole("listitem")).toHaveCount(2);
-      // Needs you with its three bands, Prices needed and the empty panel, all in one read.
-      await expectAccessible(page, { label: "Add cards on a set: three bands, Prices needed and the empty In stock panel" });
+      // Needs you with its three bands, Common Prices and the empty panel, all in one read.
+      await expectAccessible(page, { label: "Add cards on a set: three bands, Common Prices and the empty In stock panel" });
 
       // --- A bulk save with nothing priced: one note for both checklists, and the way to the list ----------
       await saveMatched.click();
@@ -244,23 +252,35 @@ test(
       await expect(priceFirst.getByText("2 checklists need a price first.", { exact: true })).toBeVisible();
       await expect(waiting).toHaveAccessibleName("Needs you, 4");
       await expectAccessible(page, { within: priceFirst, label: "Add cards, a bulk save waiting for prices" });
-      const goToPrices = priceFirst.getByRole("button", { name: "Go to Prices needed", exact: true });
+      const goToPrices = priceFirst.getByRole("button", { name: "Go to Common Prices", exact: true });
       await expect(goToPrices).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(basePrice).toBeFocused();
       await expect(basePrice).toBeInViewport();
 
       await basePrice.fill("0.75");
-      await prices.getByRole("button", { name: `Use this price for all of these, from ${baseName}`, exact: true }).click();
-      await expect(priceRow(baseName).getByText("Priced at $0.75", { exact: true })).toBeVisible();
-      await expect(priceRow(goldName).getByText("Priced at $0.75", { exact: true })).toBeVisible();
-      await expect(prices.getByRole("textbox")).toHaveCount(0);
+      const forAll = prices.getByRole("button", { name: `Use $0.75 for all of these, from ${baseName}`, exact: true });
+      await expect(forAll).toHaveText("Use $0.75 for all of these");
+      await forAll.click();
+      await expect(said("Common price is $0.75 on 2 checklists")).toBeVisible();
+      // Both lines stay, each with the price in its box, and nothing is left to offer it to.
+      await expect(prices.getByRole("listitem")).toHaveCount(2);
+      for (const title of [baseName, goldName]) await expectRunCommonPrice(page, title, "0.75");
+      await expect(forAll).toHaveCount(0);
       // Nothing holds the bulk save back any more, so its note is gone.
       await expect(priceFirst).toHaveCount(0);
-      await expectAccessible(page, { within: prices, label: "Prices needed, every checklist priced" });
+      await expectAccessible(page, { within: prices, label: "Common Prices, every checklist priced" });
       // Each card starts at its own checklist's price.
-      await expect(waiting.getByRole("textbox", { name: `Price, ${label(cal)}`, exact: true })).toHaveValue("0.75");
-      await expect(waiting.getByRole("textbox", { name: `Price, ${label(abe)}`, exact: true })).toHaveValue("0.75");
+      const priceOf = (card: typeof abe) => waiting.getByRole("textbox", { name: `Price, ${label(card)}`, exact: true });
+      await expect(priceOf(cal)).toHaveValue("0.75");
+      await expect(priceOf(abe)).toHaveValue("0.75");
+      // Changed after it is set: "$2" on the parallel is $1.99 for its card, and Base's keep theirs.
+      await quickPrice(runCommonPrice(page, goldName).line, goldName, "$2").click();
+      await expect(said(`Common price for ${goldName} is $1.99`)).toBeVisible();
+      await expectRunCommonPrice(page, goldName, "1.99");
+      await expect(priceOf(cal)).toHaveValue("1.99");
+      await expectRunCommonPrice(page, baseName, "0.75");
+      await expect(priceOf(abe)).toHaveValue("0.75");
 
       // --- The serial number, corrected by hand ------------------------------------------------------------
       // A number that can't be right is said, and is still the collector's to keep.

@@ -9,9 +9,12 @@
  *     cards in stock. "In stock" is any of the caller's boxes (Unsorted
  *     included), never a binder, as on the Inventory checklist.
  *   - Binder run: `savedRunCards`, the cards this run saved.
- *   - Box run: `pricesNeeded`, the run's unsaved matches whose checklist has
- *     no common price, which `listingGate.ts` needs before a card is boxed.
- *     A price is set with `commonPrices.set`, one checklist per call.
+ *   - Box run: `runCommonPrices`, the checklists of the run's unsaved matches,
+ *     each with its common price or none (`listingGate.ts` needs it before a
+ *     card without a price of its own is boxed). A price is set with
+ *     `commonPrices.set`, one checklist per call. `checklistCommonPrice` is
+ *     the same line for one checklist, for a single-checklist run or pick,
+ *     before there is a run too.
  *
  * Every read is the caller's own run and rows. Signed out, or a run that is
  * not the caller's, answers with nothing (`state: "gone"`), as the run's
@@ -19,8 +22,9 @@
  * client loads until done. NB data only.
  *
  * WHAT TO SUBSCRIBE TO. A save writes the home's own counts, so a read of the
- * home runs again on every save. `pricesNeeded` reads it on its first page
- * only and may be subscribed. The other three lists read it throughout: read
+ * home runs again on every save. `runCommonPrices` reads it on its first page
+ * only and may be subscribed, as `checklistCommonPrice` may (it reads no
+ * home). The other three lists read it throughout: read
  * them once, page by page, and after a save read again only what the save
  * touched (`stockChecklist`, `stockCard`, `savedRunCard`).
  */
@@ -66,7 +70,7 @@ export const PANEL_COUNT_LINES = 500;
 export const PANEL_SECTION_LINES = 50;
 /** Match rows one `savedRunCards` page walks, at most. */
 export const PANEL_SAVED_ROWS = 50;
-/** Match rows one `pricesNeeded` page walks, at most. */
+/** Match rows one `runCommonPrices` page walks, at most. */
 export const PANEL_PRICE_ROWS = 100;
 
 /**
@@ -545,27 +549,45 @@ export const savedRunCard = query({
   },
 });
 
-const priceNeededValidator = v.object({
+const commonPriceLineValidator = v.object({
   /** What `commonPrices.set` takes. */
   variantId: v.id("selectorOptions"),
   set: setRefValidator,
   variant: variantRefValidator,
   /** As a match tile names it. */
   title: v.optional(v.string()),
+  /** The caller's common price of it, in cents; null for none. */
+  priceCents: v.union(v.number(), v.null()),
+});
+
+const runPriceValidator = v.object({
+  ...commonPriceLineValidator.fields,
   /** Cards of this page's matches in the checklist; the client sums the pages. */
   cards: v.number(),
 });
 
+/** One checklist as its common price line names it; null for a row that is no checklist. */
+async function commonPriceLine(
+  reader: CatalogReader,
+  gate: ListingGate,
+  variantId: Id<"selectorOptions">,
+): Promise<typeof commonPriceLineValidator.type | null> {
+  const set = await reader.setRef(variantId);
+  const variant = await reader.variantRef(variantId);
+  if (!set || !variant) return null;
+  const priceCents = await gate.commonPrice(variantId);
+  return { variantId, set, variant, title: await rowTitle(reader, variantId), priceCents };
+}
+
 /**
- * A box run's checklists still needing a common price: those of its matched
- * pairs not yet saved or set aside. A checklist can come on several pages, so
- * the client adds `cards` up by `variantId`. One with a price is left out, so
- * it drops off as soon as `commonPrices.set` lands. Empty for a binder run,
- * which holds no cards for sale.
+ * A box run's checklists and their common prices: those of its matched pairs
+ * not yet saved or set aside, priced or not. A checklist can come on several
+ * pages, so the client adds `cards` up by `variantId`. Empty for a binder
+ * run, which holds no cards for sale.
  */
-export const pricesNeeded = query({
+export const runCommonPrices = query({
   args: { runId: v.id("intakeRuns"), paginationOpts: paginationOptsValidator },
-  returns: panelPage(priceNeededValidator),
+  returns: panelPage(runPriceValidator),
   handler: async (ctx, args) => {
     const access = await panelRun(ctx, args.runId, "box", args.paginationOpts.cursor === null);
     if (access.state !== "ok") return nothing(access.state);
@@ -589,13 +611,27 @@ export const pricesNeeded = query({
 
     const reader = new CatalogReader(ctx);
     const gate = new ListingGate(ctx, ownerId);
-    const page: (typeof priceNeededValidator.type)[] = [];
+    const page: (typeof runPriceValidator.type)[] = [];
     for (const [variantId, cards] of counts) {
-      if ((await gate.commonPrice(variantId)) !== null) continue;
-      const set = await reader.setRef(variantId);
-      const variant = await reader.variantRef(variantId);
-      if (set && variant) page.push({ variantId, set, variant, title: await rowTitle(reader, variantId), cards });
+      const line = await commonPriceLine(reader, gate, variantId);
+      if (line) page.push({ ...line, cards });
     }
     return { ...walked, page, state: "ok" as const };
+  },
+});
+
+/**
+ * One checklist's common price line, for a single-checklist box run or pick.
+ * Null signed out, or for an id that names no checklist.
+ */
+export const checklistCommonPrice = query({
+  args: { variantId: v.string() },
+  returns: v.union(commonPriceLineValidator, v.null()),
+  handler: async (ctx, args) => {
+    const ownerId: string | null = await getCurrentUserId(ctx);
+    if (!ownerId) return null;
+    const variantId = ctx.db.normalizeId("selectorOptions", args.variantId);
+    if (!variantId) return null;
+    return await commonPriceLine(new CatalogReader(ctx), new ListingGate(ctx, ownerId), variantId);
   },
 });

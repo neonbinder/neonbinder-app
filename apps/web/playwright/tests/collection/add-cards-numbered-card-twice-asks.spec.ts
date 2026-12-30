@@ -3,7 +3,8 @@
 // 1 of 1 can't be two copies, so its second scan asks first and is held until the
 // collector says.
 //
-//   1. The card (print run 1) is scanned: one tile, no question.
+//   1. The card (print run 1) is scanned: one tile, no question. Its photos have no serial
+//      number, so the tile's empty "Serial number" field is there for the print run alone (NEO-1098).
 //   2. Its pair is scanned again: a tile of its own, "card 2 of 2", asks "Is it a second
 //      copy, or the same card scanned twice?". Its Count, Save and Fits button are held;
 //      the first scan's tile is not, and "Save 1 matched" leaves the held one out.
@@ -188,6 +189,11 @@ test(
       await expect(save(alone, label)).toBeEnabled();
       await expect(fits(alone, label)).toBeEnabled();
       await expect(question).toHaveCount(0);
+      // NEO-1098: no serial number was read, and the tile asks for one all the same: the card has a print run.
+      const serial = alone.getByRole("textbox", { name: `Serial number, ${label}`, exact: true });
+      await expect(serial).toBeVisible();
+      await expect(serial).toHaveValue("");
+      await expect(serial).not.toHaveAccessibleDescription(/Still reading/);
 
       // --- 2. Scanned again: the later scan asks, and is held ---------------------------------
       await intakeDropzone(page).setInputFiles(PAIR);

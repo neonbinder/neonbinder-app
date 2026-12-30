@@ -5,7 +5,7 @@
 // piece of text) and why, with "Start a new run" for the rest. The photo that
 // made it in is a lone card side, so it can be set aside from the loose pile
 // (by keyboard), which leaves the run clear and finished, listed under Set aside
-// in the Saved lane, and brought back from there into Pairing & matching.
+// in the Saved lane, and brought back from there into Reading & matching.
 //
 // The `d` shortcut sets a matched CARD aside (a tile in Needs you); a loose photo
 // has no key, so the keyboard proof is the button itself: focused, then Enter.
@@ -61,7 +61,8 @@ const COLD_EXTRACT = 45_000;
 
 /**
  * Signed-off ceiling 2 of 2 (GUIDE hard rule 3): 45 s, Jason, 2026-11-09, NEO-475.
- * It covers ONLY the wait for the accepted photo's read to land in Pairing & matching.
+ * It covers ONLY the wait for the accepted photo's read to land: its tile, in Reading & matching,
+ * turns from being read into a loose photo (NEO-1098 put both in that one column).
  * Measured: the extract answered warm in 0.45 s, then the read took 33.9 s on FAST
  * while another shard's photo batch was loading it, i.e. Cloud Run cold-started a
  * second FAST instance under concurrent load (PR 448 run 42619379295 attempt 3).
@@ -116,14 +117,16 @@ test(
     await expect(page.getByRole("button", { name: "Start a new run", exact: true })).toBeVisible();
 
     // --- The lanes are still there: the photo that made it in is read and waiting ---
-    // A lone card side never pairs, so it ends in Pairing & matching, read and waiting.
-    const pairing = (n: number) => page.getByRole("region", { name: `Pairing & matching, ${n}`, exact: true });
+    // A lone card side never pairs, so it ends in Reading & matching, read and waiting.
+    const pairing = (n: number) => page.getByRole("region", { name: `Reading & matching, ${n}`, exact: true });
 
-    await test.step("read: the one photo read and waiting in Pairing & matching", async () => {
-      await expect(pairing(1)).toBeVisible({ timeout: COLD_READ });
+    await test.step("read: the one photo read and waiting in Reading & matching", async () => {
+      // NEO-1098: a photo still being read is in the same column, so the column's count alone
+      // doesn't say it was read: a tile being read says so, and a read one can be set aside.
+      await expect(pairing(1).getByRole("button", { name: `Set aside ${PHOTO}`, exact: true })).toBeVisible({ timeout: COLD_READ });
+      await expect(pairing(1).getByText(/^(Uploading|Cropping & reading)$/)).toHaveCount(0);
     });
 
-    await expect(page.getByRole("region", { name: "Cropping & reading, 0", exact: true })).toBeVisible();
     const saved = page.getByRole("region", { name: /^Saved, \d+$/ });
     await expect(saved).toHaveAccessibleName("Saved, 0");
     // Not the failure wording: the zip did not fail.
@@ -140,7 +143,7 @@ test(
     await expect(page.getByRole("status").filter({ hasText: `Set aside ${PHOTO}.` })).toBeVisible();
     await expect(pairing(0)).toBeVisible();
     // Every column but Saved is clear: nothing reading, pairing, matching or waiting.
-    for (const column of ["Cropping & reading", "Pairing & matching", "Needs you"]) {
+    for (const column of ["Reading & matching", "Needs you"]) {
       await expect(page.getByRole("region", { name: `${column}, 0`, exact: true })).toBeVisible();
     }
     // The photo is listed at the bottom of the Saved lane, with a way back; the
@@ -152,12 +155,12 @@ test(
     await expect(pairing(0).getByRole("button", { name: `Set aside ${PHOTO}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, a photo set aside from a partly accepted zip" });
 
-    // --- Brought back: it returns to Pairing & matching ----------------------------------
+    // --- Brought back: it returns to Reading & matching ----------------------------------
     await bringBack.click();
     await expect(page.getByRole("status").filter({ hasText: `Brought back ${PHOTO}.` })).toBeVisible();
     await expect(pairing(1)).toBeVisible();
     await expect(pairing(1).getByRole("button", { name: `Set aside ${PHOTO}`, exact: true })).toBeVisible();
     await expect(saved.getByRole("heading", { name: "Set aside", exact: true })).toHaveCount(0);
-    await expectAccessible(page, { label: "Add cards, the photo brought back into Pairing & matching" });
+    await expectAccessible(page, { label: "Add cards, the photo brought back into Reading & matching" });
   },
 );

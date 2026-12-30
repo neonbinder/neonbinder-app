@@ -49,7 +49,10 @@ import {
   commonPriceRefusalVariant,
   isCommonPriceRefusal,
   useCard,
+  useCardPrices,
   useCommonPrices,
+  cardPricesKey,
+  type CardPrices,
   useContainers,
   useCopyPhotos,
   useDefaultCondition,
@@ -143,6 +146,7 @@ import {
   HomeSelect,
   PINNED_FOOT,
   PRICE_ATTR,
+  COMPACT_QTY_BOX,
   PriceInput,
   QTY_ATTR,
   RING,
@@ -152,10 +156,12 @@ import {
   useResultsInView,
 } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
-import PricesNeeded from "./PricesNeeded";
-import { goToPricesNeeded } from "./goToPrices";
+import CommonPrices from "./CommonPrices";
+import { EbaySoldLink, PriceCaveat, SeenPriceKey, seenPrices } from "../inventory/SalesSeen";
+import { goToCommonPrices, PRICE_ROW_ATTR, PRICE_UNSENT_ATTR } from "./goToCommonPrices";
 import RealSetButton from "./RealSetButton";
 import { SerialField, useSerials, type Serials } from "./serial";
+import { asksForSerial } from "@/convex/lib/serialAsk";
 import WidePickChecklist from "./WidePickChecklist";
 import { CheckActions, DrawerVersions, GroupQuestion, Prompt } from "./wideChecks";
 import AddCardsChecklist from "./AddCardsChecklist";
@@ -229,7 +235,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * common price holds nothing back. A box run or setup for it shows the note with
  * the common price choices (`CommonPrice`) right in it, before and during the
  * run, until one is set, and never takes focus for the price alone. Each card
- * can carry its own price instead: the tile's, or the Min price in Defaults. A
+ * can carry its own price instead: the tile's, or the Default Price for Run in Defaults. A
  * save with neither and no common price is refused. No Start button, and nothing
  * here goes in the URL but `?tab=add` and `?run=`: the tray and the panels are
  * in-view state.
@@ -248,7 +254,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * wrong offers "Start a new run"; one where nothing reached the lanes hides them.
  *
  * Every photo on the screen opens the card photo viewer (NEO-481): a loose
- * photo, a pair in Pairing & matching or Needs you, the review drawer's, and a Saved
+ * photo, a pair in Reading & matching or Needs you, the review drawer's, and a Saved
  * tile's, failed and unread photos too ("Crop by hand"), where auto crop most
  * often misses. There the collector turns a photo a quarter turn or crops it
  * by hand, and saving makes a new image file (the viewer is a dialog, so it
@@ -259,10 +265,10 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * meanwhile. A pair not saved yet is read and matched again after a new crop.
  *
  * A box run's tiles and its drawer also carry each card's own price (NEO-481;
- * binders never do): prefilled with the run's Min price, else the common
+ * binders never do): prefilled with the Default Price for Run, else the common
  * price. Left as it started, or blank, it writes nothing, so the default never
  * freezes onto the copy; a different price goes on that card alone, never on
- * a common price. NEO-975: a card needs it (or the run's Min price) only when
+ * a common price. NEO-975: a card needs it (or the Default Price for Run) only when
  * its checklist has no common price. A save with neither is refused
  * (`COMMON_PRICE_NEEDED`): for the run's own set the keyboard goes to the note
  * already on screen, and a card matched outside it gets the same choices for its
@@ -307,7 +313,7 @@ function liveOpener(key: string): HTMLElement | null {
 
 /**
  * A stable place for focus that lost its own: "Done adding photos" when it is
- * drawn, else the Pairing & matching column's heading. Used after a Back the user answered
+ * drawn, else the Reading & matching column's heading. Used after a Back the user answered
  * "Stay" (`useLeaveGuard`), and when a close takes away the control that held
  * focus (NEO-459). False while neither is drawn yet (the page is still loading),
  * so the leave guard tries again.
@@ -352,7 +358,7 @@ interface ReturningPhoto {
 /**
  * NEO-446: where focus goes after Bring back, called each time the lanes change.
  * Its button stays mounted until the photo repaints, so this waits on the lanes
- * rather than a timer. Then the photo's tile takes focus, or the Pairing & matching heading
+ * rather than a timer. Then the photo's tile takes focus, or the Reading & matching heading
  * if it came back as something else. A done photo can re-pair a moment after
  * that and take the tile with it, which also falls to the heading. Focus the
  * collector has moved elsewhere is left alone. Answers what to keep watching.
@@ -431,7 +437,7 @@ function otherKindLine(held: HeldIntake, then: string): string {
   return `Your waiting ${what} for ${home}. Press New run to send ${them}, or remove ${them}, then ${then}.`;
 }
 
-/** A run into a binder takes no Min price: the field is a box's, and a box's leftover must not ride along (NEO-931). */
+/** A run into a binder takes no Default Price for Run: the field is a box's, and a box's leftover must not ride along (NEO-931). */
 function withoutMinPrice(defaults: RunDefaults): RunDefaults {
   const next = { ...defaults };
   delete next.minPriceCents;
@@ -522,7 +528,7 @@ function AddCardsScreen({
   const allHomes = anyHome ? everyHome() : homes;
   const setupHome = allHomes.find((h) => h.id === (anyHome ? homeId : pickedHome));
   const setupHomeKind: HomeKind | undefined = setupHome && (setupHome.kind === "box" ? "box" : "binder");
-  // Leaving a run (New run, Back) leaves its Min price behind: carried over, it
+  // Leaving a run (New run, Back) leaves its Default Price for Run behind: carried over, it
   // would lift the hold and send the next drop into a listing box with no press.
   // During render, so no commit ever pairs the bare URL with the old Min.
   // NEO-931: box photos that waited out a binder run keep it: it was typed for them.
@@ -658,6 +664,8 @@ function AddCardsScreen({
   });
   // NEO-975: the note also shows for a missing common price, which holds nothing.
   const gateShown = lock.locked || lock.needsPrice;
+  /** NEO-1098: a single checklist's Common Prices line counts the run's unsaved cards. */
+  const unsavedCards = matches?.filter((m) => m.cardId && m.savedAt === undefined && !m.setAside).length ?? 0;
   const gateLine = gateShown ? intakeGateLine(homeName, targetTitle, lock, { collecting }) : "";
   const noHome = !loading && !run && !pickedHome;
   // NEO-931: on the Add Cards page "nothing picked" is known before the shelf loads.
@@ -719,13 +727,11 @@ function AddCardsScreen({
   const setButton = useRef<HTMLButtonElement>(null);
   const statusLine = useRef<HTMLParagraphElement>(null);
   const conditionRef = useRef<HTMLSelectElement>(null);
-  /** The note: its common price choices are one fix for a missing price (the other is on each card). */
-  const noteRef = useRef<HTMLDivElement>(null);
   /** NEO-975: the note's other fix, focused when the condition is what's still missing. */
   const conditionButton = useRef<HTMLButtonElement>(null);
   /** NEO-975: where the keyboard goes once a refused save's price is set; false when that card has gone. */
   const barReturn = useRef<(() => boolean) | null>(null);
-  /** NEO-975: a save was refused for the run's own common price, which the note already offers. */
+  /** NEO-975: a save was refused for the run's own common price, which Common Prices already offers. */
   const focusPriceBar = (back: () => boolean, typedSince: TypedSince) => {
     barReturn.current = back;
     // A frame on, after the save's own focus move. An open dialog keeps the keyboard, and so
@@ -733,7 +739,7 @@ function AddCardsScreen({
     requestAnimationFrame(() => {
       const at = document.activeElement;
       if (at?.closest('[role="dialog"]') || (at && typedSince(at))) return;
-      noteRef.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+      goToCommonPrices(targetVariantId ?? undefined);
     });
   };
   /** The note's button: open Defaults with the condition focused (once the panel is drawn). */
@@ -750,7 +756,7 @@ function AddCardsScreen({
       return next;
     });
 
-  // What a new run is sent: no Min price unless it goes into a box.
+  // What a new run is sent: no Default Price for Run unless it goes into a box.
   const outgoing = kind === "box" ? defaults : withoutMinPrice(defaults);
   // The same for the run a send starts, which goes by the setup's home, not the screen's.
   const setupDefaults = (anyHome ? setupHomeKind : kind) === "box" ? defaults : withoutMinPrice(defaults);
@@ -888,7 +894,7 @@ function AddCardsScreen({
     // NEO-931: the picked home was deleted while the send was starting.
     if (anyHome && !setup.homeId) throw new Error(noHomeLine);
     // NEO-931: the pick can have moved while they went up. They are for where the run starts, so
-    // a send that fails from here keeps that pick and its Min price.
+    // a send that fails from here keeps that pick and its Default Price for Run.
     if (anyHome) {
       setHeldHomeKind(heldKey, setup.allHomes.find((h) => h.id === setup.homeId)?.kind === "box" ? "box" : "binder");
     }
@@ -1148,7 +1154,7 @@ function AddCardsScreen({
 
   /**
    * A pick or home change waiting on its answer. Consumed once, so closing the
-   * panel, clearing the Min price or an Undo never says it again. An effect, not
+   * panel, clearing the Default Price for Run or an Undo never says it again. An effect, not
    * a focus call in the pick: `onPick` runs before the Set panel's `close()`,
    * which would take focus back.
    */
@@ -1279,10 +1285,10 @@ function AddCardsScreen({
     });
     return () => cancelAnimationFrame(frame);
   }, [opened]);
-  // The note goes once its price is set, and the control that was pressed goes with it:
-  // focus lands on the drop zone, the next thing to do, unless the collector already moved it.
-  // NEO-975: with a condition missing too, the note stays but its price choices go, so focus
-  // lands on "Pick a condition". After a refused save either way goes back to that card instead.
+  // A note that goes may take the keyboard with it: focus lands on the drop zone, the next
+  // thing to do, unless the collector already moved it (on "Pick a condition" while the note
+  // stays). NEO-975: after a refused save, setting the price goes back to that card instead.
+  // NEO-1098: a price set for a refused save goes back to its card from the price's own line too, which stays.
   const wasShown = useRef(gateShown);
   const wasPriceless = useRef(lock.needsPrice);
   useEffect(() => {
@@ -1294,7 +1300,11 @@ function AddCardsScreen({
     const frame = requestAnimationFrame(() => {
       const back = barReturn.current;
       barReturn.current = null;
-      if (!focusFell() || back?.()) return;
+      const at = document.activeElement;
+      // A box holding a price not saved yet keeps the keyboard: leaving it would save it.
+      const onPriceLine = !!at?.closest(`[${PRICE_ROW_ATTR}]`) && !at.hasAttribute(PRICE_UNSENT_ATTR);
+      // A card that can't be gone back to leaves the keyboard where it is, unless it fell.
+      if (!(focusFell() || (back && onPriceLine)) || back?.() || !focusFell()) return;
       (priceSet ? conditionButton.current : (dropInput.current ?? statusLine.current))?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -1405,10 +1415,9 @@ function AddCardsScreen({
       )}
       {/* In the bar, right above the panel: on a phone it would fall below a tall panel otherwise. */}
       {gateShown && (
-        <div ref={noteRef} className="w-full">
+        <div className="w-full">
+          {/* A missing common price is set just below, in Common Prices. */}
           <ListingGateNote id={gateNoteId} line={gateLine} label={gateNoteLabel(lock)}>
-            {/* A box takes a card with no price of its own only at its checklist's common price: set it right here. */}
-            {lock.needsPrice && targetVariantId && <CommonPrice variantId={targetVariantId} title={targetTitle ?? "this set"} />}
             {lock.needsCondition && (
               <NeonButton
                 ref={conditionButton}
@@ -1430,13 +1439,25 @@ function AddCardsScreen({
           <DefaultsFields
             value={shownDefaults}
             showPrice={homeKind === "box"}
-            noCommonPrice={lock.needsPrice}
             conditionRef={conditionRef}
             onChange={writeDefaults}
             onRefused={(e) => notify(writeErrorMessage(e))}
           />
         </div>
       )}
+      {/* NEO-939, NEO-1098: a box run's common prices sit with its other settings: one checklist's, or each a wide pick's cards fall in. */}
+      {homeKind === "box" &&
+        (targetWide
+          ? run && <CommonPrices key={`prices-${run._id}`} runId={run._id} />
+          : targetVariantId &&
+            !lock.setHasNoCards && (
+              <CommonPrices
+                key={`prices-${targetVariantId}`}
+                variantId={targetVariantId}
+                cards={unsavedCards}
+                describedBy={lock.needsPrice ? gateNoteId : undefined}
+              />
+            ))}
     </div>
   );
 
@@ -1645,10 +1666,9 @@ function AddCardsScreen({
             selectedCardId={selectedCardId}
           />
         )}
-        {/* NEO-939: a wide pick has no one checklist: its own panel, and on a box run the sets still missing a price. */}
+        {/* NEO-939: a wide pick has no one checklist: its own panel. */}
         {run && targetWide && (
           <>
-            {run.homeKind === "box" && <PricesNeeded key={`prices-${run._id}`} runId={run._id} />}
             {/* Not before this pick's rows are read: every saved one would look newly saved. */}
             {matches !== undefined && savedArrived && (
               <WidePickChecklist
@@ -1672,7 +1692,7 @@ function AddCardsScreen({
 /* Setup pieces                                                        */
 /* ------------------------------------------------------------------ */
 
-/** Cents as the Min price field shows them ("1.50"); blank for none. */
+/** Cents as the Default Price for Run field shows them ("1.50"); blank for none. */
 function centsText(cents: number | undefined): string {
   return cents === undefined ? "" : (cents / 100).toFixed(2);
 }
@@ -1780,17 +1800,14 @@ function DefaultsFields({
   onChange,
   onRefused,
   showPrice,
-  noCommonPrice,
   conditionRef,
 }: {
   value: RunDefaults;
   /** Writes the whole defaults; rejects when the server refuses. */
   onChange: (next: RunDefaults) => Promise<void>;
   onRefused: (error: unknown) => void;
-  /** A box run: the cards can carry a Min price (NEO-378). */
+  /** A box run: the cards can carry a price of their own (NEO-378). */
   showPrice: boolean;
-  /** NEO-975: the set has no common price yet, so a blank Min price falls back to none. */
-  noCommonPrice: boolean;
   conditionRef?: Ref<HTMLSelectElement>;
 }) {
   const priceHelpId = useId();
@@ -1815,7 +1832,7 @@ function DefaultsFields({
   const cost = draft.costCents === undefined ? "" : (draft.costCents / 100).toFixed(2);
   const [priceText, setPriceText] = useState(() => centsText(value.minPriceCents));
   const [priceBad, setPriceBad] = useState(false);
-  /** Min price: blank clears it, a price sets it (shown back to the cent), anything else is refused in place. */
+  /** Default Price for Run: blank clears it, a price sets it (shown back to the cent), anything else is refused in place. */
   const commitPrice = () => {
     const cents = parseMinPrice(priceText);
     if (cents === "invalid") {
@@ -1879,15 +1896,14 @@ function DefaultsFields({
       </label>
       {showPrice && (
         <div className="flex flex-col gap-1 text-xs text-ink-3">
-          {/* The help sits outside the label, so the field's name is "Min price" alone. */}
+          {/* The help sits outside the label, so the field's name is "Default Price for Run" alone. */}
           <label className="flex flex-col gap-1">
-            Min price
+            Default Price for Run
             <Input
               bare
               className={FIELD}
               type="text"
               inputMode="decimal"
-              placeholder={noCommonPrice ? "Price each card" : "Common price"}
               value={priceText}
               aria-invalid={priceBad || undefined}
               aria-describedby={[priceBad ? priceErrorId : null, priceHelpId].filter(Boolean).join(" ")}
@@ -1906,9 +1922,7 @@ function DefaultsFields({
               Type a price like 1.50
             </span>
           )}
-          <span id={priceHelpId}>
-            {noCommonPrice ? "Leave it blank to price each card yourself." : "Leave it blank to sell at your common price."}
-          </span>
+          <span id={priceHelpId}>Leave it blank to use the common price.</span>
         </div>
       )}
       <label className="flex flex-col gap-1 text-xs text-ink-3">
@@ -1982,8 +1996,7 @@ function RecentRuns({
 const doneRuns = new Set<string>();
 
 const LANE_LABEL = {
-  reading: "Cropping & reading",
-  pairing: "Pairing & matching",
+  reading: "Reading & matching",
   review: "Needs you",
   saved: "Saved",
 } as const;
@@ -1992,7 +2005,7 @@ const LANE_LABEL = {
 const MAX_PRICE_READS = 200;
 
 /**
- * NEO-939 — a wide pick's card moves from "Pairing & matching" to "Needs you"
+ * NEO-939 — a wide pick's card moves from "Reading & matching" to "Needs you"
  * once its check answers, taking the focused scan button with it. Focus follows
  * the same scan, else the column it was in; never the page body. A ref callback's
  * cleanup, so it reads focus before the tile is removed.
@@ -2175,7 +2188,7 @@ function RunWorkspace({
   /** The job says the collector closed it, on this screen or anywhere else (NEO-459). */
   closedByUser: boolean;
   doneRef: Ref<HTMLButtonElement>;
-  /** This commit's close just moved focus to the Pairing & matching heading (NEO-459). */
+  /** This commit's close just moved focus to the Reading & matching heading (NEO-459). */
   focusParked: RefObject<boolean>;
   /** NEO-975: send focus to the run's own common price choices; `back` returns to the card. */
   onPriceBar: (back: () => boolean, typedSince: TypedSince) => void;
@@ -2411,7 +2424,7 @@ function RunWorkspace({
           ? [run.variantId]
           : null,
   );
-  /** The run's price for a row: its Min price, else the checklist's common price. */
+  /** The run's price for a row: its Default Price for Run, else the checklist's common price. */
   const runPriceOf = (row: IntakeMatchRow) => {
     const checklist = checklistOf(row);
     return pricePrefill(run.defaults?.minPriceCents, checklist ? commonPrices?.[checklist] : undefined);
@@ -2541,7 +2554,7 @@ function RunWorkspace({
     const rest = numbered ? row.tile?.pairIds.find((id) => id !== row.pairId) : undefined;
     leftBehind.current = rest ? { from: row.pairId, pairId: rest } : null;
     // NEO-481: a price typed on the tile wins at the save (the server's own
-    // order: this, then the row's kept price, then the run's Min price). It is
+    // order: this, then the row's kept price, then the Default Price for Run). It is
     // the card's own price only, and enough to get it into a box (NEO-975).
     // NEO-1073: exactly the scans the tile shows. A numbered card is one of a
     // kind, so it goes alone and the rest stay in the lane.
@@ -2679,6 +2692,15 @@ function RunWorkspace({
     const ids = review.map((r) => r.pairId);
     if (ids.join() !== laneOrder.join()) setLaneOrder(ids);
   }
+  // NEO-1098: what recent sales say about every waiting card, asked once for the
+  // lane, in the run's condition (none set: the collector's default). A graded run's get no values.
+  const priceCondition = run.defaults?.condition;
+  const gradedRun = run.defaults?.grading !== undefined;
+  const salesSeen = useCardPrices(
+    review.flatMap((r) => (r.cardId ? [{ cardId: r.cardId, condition: priceCondition, graded: gradedRun }] : [])),
+  );
+  const salesSeenOf = (row: IntakeMatchRow) =>
+    row.cardId ? salesSeen.get(cardPricesKey(row.cardId, priceCondition, gradedRun)) : undefined;
   // NEO-939: the server says which bulk save takes a row; one still being read is in none.
   const matched = review.filter((r) => r.bulkGroup === "matched" && canSave(r));
   const likelyBase = review.filter((r) => r.bulkGroup === "likelyBase" && canSave(r));
@@ -3010,7 +3032,7 @@ function RunWorkspace({
     if (done && clear) doneRuns.delete(run._id);
   }, [done, clear, run._id]);
   // A Back answered "Stay" leaves focus nowhere (the page may have remounted):
-  // park it on "Done adding photos" when it is drawn, else the Pairing & matching heading.
+  // park it on "Done adding photos" when it is drawn, else the Reading & matching heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
 
   // NEO-760: cards arriving on an empty lane take focus to the first card's Count, from the
@@ -3041,8 +3063,7 @@ function RunWorkspace({
           <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
             {(
               [
-                ["Reading", lanes.reading.length, "text-neon-blue-text"],
-                ["Pairing & matching", lanes.loose.length + lanes.matching.length, "text-neon-purple-text"],
+                ["Reading & matching", working + lanes.loose.length, "text-neon-blue-text"],
                 ["Needs you", review.length, "text-notice-warn-ink"],
                 ["Saved", lanes.saved.length, "text-neon-green-text"],
               ] as const
@@ -3150,7 +3171,7 @@ function RunWorkspace({
           focus={bulkAsk.focus}
           onFocused={() => setBulkAsk((now) => (now ? { ...now, focus: false } : now))}
           onGo={() => {
-            if (goToPricesNeeded()) return;
+            if (goToCommonPrices()) return;
             // The list has gone: there is nothing to go to.
             setBulkAsk(null);
             focusTile(review[0]?.pairId ?? null, true);
@@ -3159,22 +3180,12 @@ function RunWorkspace({
         />
       )}
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(2,minmax(0,0.8fr))_minmax(0,1.5fr)_minmax(0,0.9fr)]">
-        <Lane label={LANE_LABEL.reading} count={lanes.reading.length}>
-          {lanes.reading.map((i) => (
-            <li key={i.entryIndex} className="intake-arrive">
-              <PhotoTile
-                image={i}
-                label={labels.get(i.entryIndex) ?? i.originalName}
-                onOpen={(url, opener) =>
-                  openPhoto({ kind: "local", url, label: labels.get(i.entryIndex) ?? i.originalName, side: "front" }, opener, i.entryIndex)
-                }
-              />
-            </li>
-          ))}
-        </Lane>
-        {/* Loose photos and their pair button first (they may need the collector), then the pairs being matched. */}
-        <Lane label={LANE_LABEL.pairing} count={lanes.loose.length + lanes.matching.length} headingId={PAIRING_HEADING_ID}>
+      {/* NEO-1098: "Needs you" is the wide one: its price line, buttons and all, fits on one row. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)_minmax(0,1fr)]">
+        {/* NEO-1098: everything still working, in one column. Loose photos and their pair button first (they
+            may need the collector), then the pairs being matched, then the photos being read, which come and
+            go and so sit where they move nothing. */}
+        <Lane label={LANE_LABEL.reading} count={working + lanes.loose.length} headingId={PAIRING_HEADING_ID}>
           <LoosePile
             jobId={run.jobId}
             loose={lanes.loose}
@@ -3244,6 +3255,17 @@ function RunWorkspace({
               </li>
             );
           })}
+          {lanes.reading.map((i) => (
+            <li key={i.entryIndex} className="intake-arrive">
+              <PhotoTile
+                image={i}
+                label={labels.get(i.entryIndex) ?? i.originalName}
+                onOpen={(url, opener) =>
+                  openPhoto({ kind: "local", url, label: labels.get(i.entryIndex) ?? i.originalName, side: "front" }, opener, i.entryIndex)
+                }
+              />
+            </li>
+          ))}
         </Lane>
         <Lane
           label={LANE_LABEL.review}
@@ -3251,7 +3273,7 @@ function RunWorkspace({
           review
           action={
             // Always there, so the cards below never shift when one would appear.
-            <div className="mb-2 flex flex-wrap gap-2">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
               <NeonButton size="1" variant="primary" className="max-sm:min-h-11" disabled={matched.length === 0} onClick={() => saveAll(matched)}>
                 Save {matched.length} matched
               </NeonButton>
@@ -3260,7 +3282,13 @@ function RunWorkspace({
                   Save {likelyBase.length} Likely Base
                 </NeonButton>
               )}
+              {/* NEO-1098: which colour is which, for a box run's seen prices. */}
+              {price && <SeenPriceKey cards={review.map(salesSeenOf)} className="ml-auto" />}
             </div>
+          }
+          footer={
+            // NEO-1098: once for every tile's seen prices (a box run's), under the last card.
+            price && review.some((r) => seenPrices(salesSeenOf(r)).length > 0) && <PriceCaveat place="footnote" className="mt-2 px-1" />
           }
         >
           {review.map((row) => (
@@ -3293,6 +3321,7 @@ function RunWorkspace({
                   )
                 }
                 price={price}
+                salesSeen={salesSeenOf(row)}
                 read={readFor(row)}
                 selected={row.pairId === selected}
                 actions={actions}
@@ -3406,6 +3435,7 @@ function RunWorkspace({
             onTakeOut={(scan) => takeOut(open, scan)}
             onSecondCopy={() => secondCopyInDrawer(open.pairId)}
             price={price}
+            salesSeen={salesSeenOf(open)}
             ask={priceAsk && priceAsk.pairId === open.pairId ? priceAskNode : null}
             read={readFor(bandRowOf(open))}
             actions={actions}
@@ -3579,7 +3609,7 @@ const TILE_ROW = "flex flex-wrap items-center gap-2 rounded-md border-2 bg-surfa
 const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
 
 /**
- * NEO-943 — a Pairing & matching tile and its picture, as tall as Needs you's.
+ * NEO-943 — a Reading & matching tile and its picture, as tall as Needs you's.
  * The tile is a size container so the picture can be capped at the lane's own
  * width (`cqw`): a percentage can't, inside the shrink-wrapped thumb button.
  * Once loaded, the `<img>` takes its height from whichever cap bites first, so
@@ -3752,7 +3782,7 @@ function PhotoLine({ row }: { row: IntakeMatchRow }) {
 
 interface RowActions {
   /**
-   * It carries the card's own price (NEO-481), else the run's Min price applies.
+   * It carries the card's own price (NEO-481), else the Default Price for Run applies.
    * The caller moves on when true.
    */
   save: (row: IntakeMatchRow, total?: number) => boolean;
@@ -3833,7 +3863,7 @@ function CardPriceAsk({ ask, onFocused, onSet }: { ask: PriceAsk; onFocused: () 
 /** NEO-939 — one bulk save of a box run: its writes, and what was refused for a common price. */
 interface BulkSave {
   sent: Promise<unknown>[];
-  /** The other checklists short of one: the note with "Prices needed". */
+  /** The other checklists short of one: the note with "Common Prices". */
   unpriced: string[];
   /** NEO-975 — the cards of the run's own set, offered at the run's note. */
   own: Id<"placeholderPairs">[];
@@ -3841,7 +3871,7 @@ interface BulkSave {
 
 /**
  * NEO-939 — a wide box run's bulk save refused some cards for want of a common
- * price: one note for them all, with the way to "Prices needed". Focus lands on
+ * price: one note for them all, with the way to "Common Prices". Focus lands on
  * it when it shows, as on the single card's note, so it is heard. `onLost`: the
  * note went with the keyboard in it.
  */
@@ -3891,7 +3921,7 @@ function BulkPriceAsk({
           aria-describedby={noteId}
           onClick={onGo}
         >
-          Go to Prices needed
+          Go to Common Prices
         </NeonButton>
       </ListingGateNote>
     </div>
@@ -3907,7 +3937,7 @@ type CountedTile = HeldScans & { total?: number; apart?: boolean };
 
 /** NEO-481 — a box run's per-card price, handed to its tiles and drawer (absent for a binder). */
 interface TilePrice {
-  /** The run's Min price, else the row's checklist's common price: what the quick prices go by. */
+  /** The Default Price for Run, else the row's checklist's common price: what the quick prices go by. */
   run: (row: IntakeMatchRow) => number | null;
   /** What the field shows: the tile's own price, else the line it would raise, else the run's. */
   shown: (row: IntakeMatchRow) => number | null;
@@ -4248,6 +4278,7 @@ function Lane({
   review = false,
   headingId,
   action,
+  footer,
   children,
 }: {
   label: string;
@@ -4256,6 +4287,8 @@ function Lane({
   /** The heading's id, for focus moves that name it (every lane heading takes programmatic focus). */
   headingId?: string;
   action?: ReactNode;
+  /** Said after the last tile, outside the list. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const [focused, setFocused] = useState(false);
@@ -4302,6 +4335,7 @@ function Lane({
         // No overflow of any kind: a scroll container here would need a Tab stop.
         <div>{list}</div>
       )}
+      {footer}
     </section>
   );
 }
@@ -4554,6 +4588,7 @@ function ReviewTile({
   byIndex,
   onOpenPhoto,
   price,
+  salesSeen,
   read,
   selected,
   actions,
@@ -4581,6 +4616,8 @@ function ReviewTile({
   onOpenPhoto: (scan: IntakeMatchRow, side: "front" | "back", opener: HTMLElement) => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
+  /** NEO-1098: what recent sales say about the card; `undefined`: nothing to show. */
+  salesSeen: CardPrices | undefined;
   read: PairRead;
   selected: boolean;
   actions: RowActions;
@@ -4608,6 +4645,10 @@ function ReviewTile({
   const why = rowReason(bandRow, bandRead, wide);
   const reasonId = useId();
   const titleId = useId();
+  /** NEO-1098: the serial field has the keyboard, so it stays however its card reads meanwhile. */
+  const [serialHeld, setSerialHeld] = useState(false);
+  const serialShown =
+    serialHeld || asksForSerial(row) || serials.shown(row) !== "" || serials.refused(row.pairId) !== undefined;
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(bandRow, selected)}`}>
       <div className="flex flex-wrap gap-2">
@@ -4657,13 +4698,15 @@ function ReviewTile({
                 key={row.card._id}
                 variant="icon"
                 tone="blue"
-                className="contents! [&>button]:-my-0.5 [&>[role=status]]:wrap-anywhere"
+                // `relative`: over the eBay link's taller tap area where the link wraps under it.
+                className="contents! [&>button]:relative [&>button]:-my-0.5 [&>[role=status]]:wrap-anywhere"
                 value={row.compsLine}
                 copyLabel={`Copy ${label}`}
                 copiedMessage="Copied"
                 failedMessage={`Copy failed — select and copy: ${row.compsLine}`}
               />
             )}
+            {row.card && row.soldSearchUrl && <EbaySoldLink href={row.soldSearchUrl} card={label} className="sm:-my-0.5" />}
           </div>
           <TwinLine which={which} />
           {wide && row.cardTitle && <p className="m-0 text-xs text-ink-2 wrap-anywhere">{row.cardTitle}</p>}
@@ -4713,6 +4756,7 @@ function ReviewTile({
           Review
         </NeonButton>
         <CountField
+          compact
           row={row}
           actions={actions}
           disabled={!canSave}
@@ -4720,6 +4764,24 @@ function ReviewTile({
           onEnter={onSaved}
           describedBy={row.cardPending ? `${titleId} ${reasonId}` : titleId}
         />
+        {/* A box run's own price, on the same line when it fits and as one piece below when it doesn't
+            (NEO-1098): the binder's copy takes no price; copies left for the box do (NEO-974). */}
+        {price && (
+          <PriceInput
+            tile
+            owner={row.pairId}
+            cardLabel={label}
+            cents={price.shown(row)}
+            disabled={!row.cardId}
+            shortcuts={{ runCents: price.run(row) }}
+            seen={salesSeen}
+            onCommit={(text) => price.keep(row, text)}
+            onEnter={(text) => {
+              if (price.enter(row, text)) onSaved();
+            }}
+          />
+        )}
+        {/* After the price: a second scan arriving doesn't push the field to another line mid-type. */}
         {onSplit && <SplitButton size="1" describedBy={titleId} onSplit={onSplit} />}
       </div>
       {/* Under Save, so the top card's Save stays put when the answer lands. */}
@@ -4734,36 +4796,37 @@ function ReviewTile({
           if (actions.fileIn(row, binder) && canSave) onSaved();
         }}
       />
-      {/* A box run's own price, under the Fits row: the binder's copy takes no price; copies left for the box do (NEO-974). */}
-      {price && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <PriceInput
-            owner={row.pairId}
-            cardLabel={label}
-            cents={price.shown(row)}
-            disabled={!row.cardId}
-            shortcuts={{ runCents: price.run(row) }}
-            onCommit={(text) => price.keep(row, text)}
-            onEnter={(text) => {
-              if (price.enter(row, text)) onSaved();
+      {/* NEO-1098: asked only of a card that has a serial to give; typed or refused text is never
+          hidden. The review panel always asks. */}
+      {serialShown ? (
+        <div
+          className="mt-2 flex flex-wrap items-center gap-2"
+          onFocus={() => setSerialHeld(true)}
+          onBlur={(e) => {
+            // The window losing focus blurs the field with the keyboard still in it.
+            if (e.target !== document.activeElement) setSerialHeld(false);
+          }}
+        >
+          <SerialField
+            row={row}
+            label={label}
+            serials={serials}
+            reading={!wide && row.checkState === "pending"}
+            onEnter={() => {
+              if (actions.save(row) && canSave) onSaved();
             }}
           />
         </div>
+      ) : (
+        // In the field's place while the scan may still give one; a wide pick's checks say their own progress.
+        !wide && row.checkState === "pending" && <p className="mx-0 mb-0 mt-2 text-xs text-ink-3">{SERIAL_READING_LINE}</p>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <SerialField
-          row={row}
-          label={label}
-          serials={serials}
-          reading={!wide && row.checkState === "pending"}
-          onEnter={() => {
-            if (actions.save(row) && canSave) onSaved();
-          }}
-        />
-      </div>
     </article>
   );
 }
+
+/** NEO-1098 — a tile with no serial field while its card is still being checked. */
+export const SERIAL_READING_LINE = "Still reading the serial number.";
 
 /** NEO-925 — the Fits row while its answer is on its way. */
 export const FITS_CHECKING_LINE = "Checking your binders…";
@@ -4971,6 +5034,7 @@ function CountField({
   held,
   onEnter,
   describedBy,
+  compact = false,
 }: {
   row: IntakeMatchRow;
   actions: RowActions;
@@ -4980,6 +5044,8 @@ function CountField({
   onEnter?: () => void;
   /** The id of the card's title, so the field is heard with the card it counts. */
   describedBy?: string;
+  /** NEO-1098: a tile's: "×" for the word, and a narrow box. The field keeps its name. */
+  compact?: boolean;
 }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -5010,16 +5076,18 @@ function CountField({
   }, [count, draft, typed]);
   /** NEO-939: the card is still loading. Held with aria-disabled, as Save is, so focus stays. */
   const pending = !!row.cardPending;
+  const times = compact && !(row.haveHere > 0);
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <label htmlFor={id} className="whitespace-nowrap text-ink-3">
-        {row.haveHere > 0 ? `Had ${row.haveHere} →` : "Count"}
+    <div className={`flex items-center text-sm ${compact ? "gap-1" : "gap-2"}`}>
+      <label htmlFor={id} aria-hidden={times || undefined} className="whitespace-nowrap text-ink-3">
+        {row.haveHere > 0 ? `Had ${row.haveHere} →` : times ? "×" : "Count"}
       </label>
       <Input
         bare
         ref={field}
         id={id}
         {...{ [QTY_ATTR]: row.pairId }}
+        aria-label={times ? "Count" : undefined}
         inputMode="numeric"
         value={shown}
         disabled={disabled && !pending}
@@ -5068,7 +5136,7 @@ function CountField({
           else actions.releaseScans(row);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
+        className={`${compact ? COMPACT_QTY_BOX : "w-14 px-2 text-right"} rounded-md border border-field-rule bg-field py-1 tabular-nums max-sm:min-h-11 sm:min-h-8 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${held ? "border-dashed text-ink-2" : "text-ink"} ${RING}`}
         aria-describedby={[describedBy, `${id}-hint`, held ? `${id}-one` : null].filter(Boolean).join(" ")}
         aria-keyshortcuts="Enter"
       />
@@ -5171,6 +5239,7 @@ function Drawer({
   onTakeOut,
   onSecondCopy,
   price,
+  salesSeen,
   ask,
   read,
   actions,
@@ -5196,6 +5265,8 @@ function Drawer({
   onSecondCopy: () => void;
   /** NEO-481: the card's own price, on a box run only. */
   price: TilePrice | undefined;
+  /** NEO-1098: what recent sales say about the card, as the tile has it. */
+  salesSeen: CardPrices | undefined;
   /** NEO-844: this card's save was refused for its checklist's common price; the note that sets it. */
   ask: ReactNode;
   read: PairRead;
@@ -5365,7 +5436,8 @@ function Drawer({
             <kbd className="mr-1 font-mono">d</kbd>Set aside
           </NeonButton>
         </div>
-        <div ref={foot} className={`flex flex-wrap items-center gap-3 ${PINNED_FOOT}`}>
+        {/* Top-aligned: a seen price's caption hangs below the line Count, Price and the buttons share. */}
+        <div ref={foot} className={`flex flex-wrap items-start gap-3 ${PINNED_FOOT}`}>
           <CountField
             row={row}
             actions={actions}
@@ -5381,6 +5453,7 @@ function Drawer({
               cents={price.shown(row)}
               disabled={!row.cardId}
               shortcuts={{ runCents: price.run(row) }}
+              seen={salesSeen}
               onCommit={(text) => price.keep(row, text)}
               onEnter={(text) => {
                 if (price.enter(row, text)) onMoveOn(() => {});
@@ -5415,6 +5488,8 @@ function Drawer({
               {whyNotSave(row)}
             </span>
           )}
+          {/* NEO-1098: the drawer is modal, so it says it itself, whatever the page behind says. */}
+          {price && seenPrices(salesSeen).length > 0 && <PriceCaveat place="form" className="w-full" />}
         </div>
         <FitsRow
           label={cardLabel(row.card)}

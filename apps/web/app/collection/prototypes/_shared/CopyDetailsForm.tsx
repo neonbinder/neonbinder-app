@@ -1,10 +1,11 @@
-import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import type { Card as ModelCard } from "../../final/data/types";
 import { cardLabel as modelLabel } from "../../final/data/labels";
+import SeenPriceButtons, { PriceCaveat, seenPrices, useSalesSeen, useSelectAfterFill } from "../../final/inventory/SalesSeen";
 import {
   cardLabel,
   type Binder,
@@ -77,9 +78,11 @@ export interface CopyDetailsFormProps {
   /**
    * NEO-378: show the Price field (a copy for sale; stored as its floor, `minPrice`). `commonPrice` is
    * the variant's common price in dollars, what a blank field means (`null`:
-   * none set; `undefined`: still loading).
+   * none set; `undefined`: still loading). NEO-1098: `salesCardId` is the card
+   * whose recent sales show under the field, to read; they fill nothing. Absent
+   * for the collector's own card.
    */
-  minPrice?: { commonPrice: number | null | undefined };
+  minPrice?: { commonPrice: number | null | undefined; salesCardId?: string };
   /**
    * NEO-380: a raw copy always has a condition. When given, a raw value with
    * none shows and saves this one (the collector's default), and "Not set"
@@ -168,6 +171,9 @@ export default function CopyDetailsForm({
   const run = card.printRun === null ? null : card.printRun === 1 ? "1/1" : `/${card.printRun}`;
   const label = "setId" in card ? cardLabel(card) : modelLabel(card);
   const graded = value.graded !== undefined;
+  const sales = useSalesSeen(minPrice?.salesCardId, condition, graded);
+  const priceRef = useRef<HTMLInputElement>(null);
+  const priceFilled = useSelectAfterFill(priceRef);
   const manualBinders = hideBinders ? [] : binders.filter((b) => b.kind === "manual");
   const showHomes = !!homes && homes.length > 0 && !!onHomeChange;
   const pickedHome = showHomes ? homes.find((h) => h.id === homeId) : undefined;
@@ -349,6 +355,7 @@ export default function CopyDetailsForm({
         {minPrice && (
           <div>
             <Input
+              ref={priceRef}
               label="Price"
               // NEO-464: a card held back for no price opens here (CardDetail's `held`).
               data-copy-price=""
@@ -368,6 +375,19 @@ export default function CopyDetailsForm({
                   ? "No common price set for this variant yet."
                   : "Blank sells at your common price."}
             </p>
+            {seenPrices(sales).length > 0 && (
+              <div className="mt-2 space-y-1">
+                <SeenPriceButtons
+                  prices={sales}
+                  card={label}
+                  onFill={(cents) => {
+                    set({ minPrice: cents / 100 });
+                    priceFilled();
+                  }}
+                />
+                <PriceCaveat place="form" />
+              </div>
+            )}
           </div>
         )}
 

@@ -24,6 +24,8 @@ import {
   fakeBscFaultRuleValidator,
   fakeBscOrderValidator,
   fakeBscPrefixFor,
+  fakeBscSheetPriceValidator,
+  MAX_FAKE_BSC_SHEET_PRICES,
   fakeEbayNoticeTopicValidator,
 } from "./testing";
 import { idTokenExpiresAt, nodeBscIdToken } from "./lib/bscFakeIdToken";
@@ -249,6 +251,22 @@ export const setFaults = internalAction({
       }
     }
     return await control("faults", { ns, rules: args.rules });
+  },
+});
+
+/**
+ * NEO-1098 — replaces the market prices on one namespace's seller sheet
+ * (`POST /__fake/sheet-prices`, CONTRACT.md "Seller sheet market prices"), in
+ * dollars. `[]` clears them; each call replaces the set, so a retry is safe.
+ * Bounded by `testing.setMyBscSheetPrices`.
+ */
+export const setSheetPrices = internalAction({
+  args: { ns: v.string(), prices: v.array(fakeBscSheetPriceValidator) },
+  returns: controlResult,
+  handler: async (_ctx, args): Promise<ControlResult> => {
+    if (!isOwnNamespace(args.ns)) return notFormed("namespace");
+    if (args.prices.length > MAX_FAKE_BSC_SHEET_PRICES) return notFormed("prices");
+    return await control("sheet-prices", { ns: args.ns, prices: args.prices });
   },
 });
 

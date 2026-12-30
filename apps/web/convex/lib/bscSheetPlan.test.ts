@@ -291,6 +291,22 @@ describe("narrowBscSheetRow (NEO-370)", () => {
     expect(row?.raw).toBe(raw);
   });
 
+  test("NEO-1098: reads the two market prices, numbers in dollars, as cents", () => {
+    const row = narrowBscSheetRow(sheetRow("abc", "1", "near_mint", { lastSoldPrice: 13.5, leastPriceForType: 0.46 }));
+    expect(row).toMatchObject({ lastSoldCents: 1350, lowestListedCents: 46 });
+  });
+
+  test.each([
+    ["absent", {}],
+    ["null", { lastSoldPrice: null, leastPriceForType: null }],
+    ["negative", { lastSoldPrice: -1, leastPriceForType: -0.25 }],
+    ["not a number", { lastSoldPrice: "lots", leastPriceForType: {} }],
+    ["too big to be money", { lastSoldPrice: 1e300, leastPriceForType: Infinity }],
+  ])("NEO-1098: a %s market price is null, and the row is still readable", (_name, over) => {
+    const row = narrowBscSheetRow(sheetRow("abc", "1", "near_mint", { availableQuantity: 2, ...over }));
+    expect(row).toMatchObject({ quantity: 2, lastSoldCents: null, lowestListedCents: null });
+  });
+
   test("a numeric cardNo is read as text", () => {
     expect(narrowBscSheetRow(sheetRow("abc", "x", "near_mint", { card: { id: "abc", cardNo: 7 } }))?.cardNo).toBe("7");
   });

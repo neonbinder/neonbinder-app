@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Theme } from "@radix-ui/themes";
@@ -46,6 +46,10 @@ const tabs = (side: "Collection" | "Inventory") => within(screen.getByRole("navi
 const pick = (column: string, option: RegExp) =>
   fireEvent.click(within(screen.getByRole("listbox", { name: column })).getByRole("option", { name: option }));
 
+// The page loads the tab on first use: load it here, or the first test to open one waits out the load.
+beforeAll(async () => {
+  await import("./inventory/listing/SyncStatusTab");
+}, 60_000);
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();

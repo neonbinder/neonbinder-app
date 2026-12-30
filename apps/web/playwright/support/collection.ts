@@ -535,9 +535,10 @@ export function quantityList(checklist: Locator): Locator {
 /**
  * NEO-844: no card goes in a box until its checklist has a common price. Makes
  * sure `title`'s has one, through the 25¢ quick choice in `scope` (the
- * inventory checklist, the card drawer's held add, the Add cards run bar).
- * A price already set is left alone: workers keep theirs between specs. In a
- * note the choices go once the price lands, which is what `scope` proves.
+ * inventory checklist, the card drawer's held add). An Add cards run's own list
+ * is `ensureRunCommonPrice`'s. A price already set is left alone: workers keep
+ * theirs between specs. The choices go once the price lands, which is what
+ * `scope` proves.
  */
 export async function ensureCommonPrice(page: Page, scope: Locator, title: string): Promise<void> {
   const pick = scope.getByRole("button", { name: `Set the common price for ${title} to 25¢`, exact: true });
@@ -547,6 +548,47 @@ export async function ensureCommonPrice(page: Page, scope: Locator, title: strin
   await pick.click();
   await expect(page.getByRole("status").filter({ hasText: `Common price for ${title} is $0.25` }).first()).toBeVisible();
   await expect(pick).toHaveCount(0);
+}
+
+/**
+ * NEO-1098: "Common Prices" in the bar of an Add cards box run: a line for each
+ * checklist the run puts cards from, there before the photos and after a price is set.
+ */
+export function runCommonPrices(page: Page): Locator {
+  return page.getByRole("region", { name: "Common Prices", exact: true });
+}
+
+/** One checklist's line in `runCommonPrices`, and its price box. */
+export function runCommonPrice(page: Page, title: string): { line: Locator; field: Locator } {
+  const line = runCommonPrices(page)
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { level: 4, name: title, exact: true }) });
+  return { line, field: line.getByRole("textbox", { name: `Common price for ${title}`, exact: true }) };
+}
+
+/** The line reads `price` ("0.25") as set: in its box, and pressed when it is a quick price. */
+export async function expectRunCommonPrice(page: Page, title: string, price: string): Promise<void> {
+  const { line, field } = runCommonPrice(page, title);
+  await expect(field).toHaveValue(price);
+  const pressed = line
+    .getByRole("group", { name: `Quick common prices for ${title}`, exact: true })
+    .getByRole("button", { pressed: true });
+  const label = Object.entries(QUICK_COMMON_PRICES).find(([, fills]) => fills === price)?.[0] as QuickCommonPrice | undefined;
+  await expect(pressed).toHaveCount(label ? 1 : 0);
+  if (label) await expect(quickPrice(line, title, label)).toHaveAttribute("aria-pressed", "true");
+}
+
+/**
+ * `ensureCommonPrice` for an Add cards box run: 25¢ from `title`'s line in the
+ * run's "Common Prices", unless it has a price. The line stays, with the price in its box.
+ */
+export async function ensureRunCommonPrice(page: Page, title: string): Promise<void> {
+  const { line, field } = runCommonPrice(page, title);
+  await expect(field).toBeVisible();
+  if ((await field.inputValue()) !== "") return;
+  await quickPrice(line, title, "25¢").click();
+  await expect(page.getByRole("status").filter({ hasText: `Common price for ${title} is $0.25` }).first()).toBeVisible();
+  await expectRunCommonPrice(page, title, "0.25");
 }
 
 const setButton = (scope: Locator, title: string) =>
@@ -601,9 +643,20 @@ export async function clearCommonPriceIfSet(page: Page, checklist: Locator, titl
   await expect(none).toBeVisible();
 }
 
-/** One of the quick prices ("18¢", "25¢", "99¢") in `scope`: the checklist, or a hold's note in the drawer. */
-export function quickPrice(scope: Locator, title: string, cents: "18¢" | "25¢" | "99¢"): Locator {
-  return scope.getByRole("button", { name: `Set the common price for ${title} to ${cents}`, exact: true });
+/** The quick common prices as their buttons read, and the price each sets. */
+export const QUICK_COMMON_PRICES = { "18¢": "0.18", "25¢": "0.25", "99¢": "0.99", $2: "1.99", $5: "4.99", $10: "9.99" } as const;
+export type QuickCommonPrice = keyof typeof QUICK_COMMON_PRICES;
+
+/**
+ * One of the quick prices in `scope`: the checklist, a hold's note in the drawer, or a line of
+ * the run's "Common Prices". `suggested`: it is also the checklist's suggested price (NEO-1098).
+ */
+export function quickPrice(scope: Locator, title: string, label: QuickCommonPrice, { suggested = false } = {}): Locator {
+  const spoken = label.startsWith("$") ? `${label} ($${QUICK_COMMON_PRICES[label]})` : label;
+  return scope.getByRole("button", {
+    name: `Set the common price for ${title} to ${spoken}${suggested ? ", the suggested common price" : ""}`,
+    exact: true,
+  });
 }
 
 /**

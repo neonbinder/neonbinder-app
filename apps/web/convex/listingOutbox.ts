@@ -45,6 +45,7 @@ import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfigured, ebaySellerConflictsEnforced } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
 import { listingPlatformValidator } from "./schema";
+import { clearPriceGuidePage, PRICE_GUIDE_CLEAR_ROWS } from "./lib/priceGuideWrites";
 
 export type ListingPlatform = Doc<"marketplaceListingStates">["platform"];
 type StateRow = Doc<"marketplaceListingStates">;
@@ -605,7 +606,8 @@ async function kickWithState(ctx: MutationCtx, state: StateRow, now: number): Pr
  * owner's queued changes for that platform are dropped (paged; a drain
  * already running stands down at its next write, `listingDrain`). What the
  * platform lists is left as it is. Saving a sign-in again starts listing
- * again (`listingSync.setUpListing`).
+ * again (`listingSync.setUpListing`). NEO-1098: the price guidance read
+ * through that sign-in is deleted with it (paged, `priceGuide.clearOwner`).
  *
  * Does nothing for a site no listing platform uses, or an owner with no
  * state row there.
@@ -624,6 +626,9 @@ export async function stopListingForSite(ctx: MutationCtx, ownerId: string, site
     });
   }
   await clearListingOutbox(ctx, ownerId, platform);
+  if (platform === "bsc" && (await clearPriceGuidePage(ctx, ownerId)) === PRICE_GUIDE_CLEAR_ROWS) {
+    await ctx.scheduler.runAfter(0, internal.priceGuide.clearOwner, { ownerId, before: Date.now() });
+  }
 }
 
 /**

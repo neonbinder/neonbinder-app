@@ -112,6 +112,11 @@ components:
     textColor: "{colors.ink-on-neon}"
     rounded: "{rounded.md}"
     padding: "8px 16px"
+  button-quaternary:
+    backgroundColor: "{colors.neon-yellow}"
+    textColor: "{colors.ink-on-neon}"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
   button-negative:
     backgroundColor: "{colors.neon-pink}"
     textColor: "{colors.ink-on-neon}"
@@ -171,7 +176,7 @@ The ESLint rule `theme/no-raw-palette` bans, in `app/`, `components/`, `src/` an
 - **Binder Green** (`neon-green`): the brand and the forward action. Primary buttons, the Dashboard tab, success, the Radix accent (`accentColor="green"`; the green scale's step 9 is this value on sRGB screens, and wide-gamut screens get its Display P3 equivalent).
 - **Show-Sign Pink** (`neon-pink`): negative. Backing out (Cancel, Close, Stop, Sign out), taking something away (Delete, Remove, Discard, Abort, Clear, an irreversible confirm, a destructive menu item or × on a chip), and an error (an invalid field's note, counter and box: see Components, Error; every inline error message and error banner is the pink `notice-danger-*` family, see Notices). Never a decorative accent. (A Tilt Red for destructive was tried in NEO-356 and dropped: Jason, 2026-10-23, "the red has really lost the Neon vibe".)
 - **Marquee Cyan** (`neon-blue`): secondary buttons, the Collection tab, the light mode's offset shadow.
-- **Hazard Yellow** (`neon-yellow`): Inventory; also warnings.
+- **Hazard Yellow** (`neon-yellow`): Inventory; also warnings, and the quaternary button.
 - **Admin Orange** (`neon-orange`): Admin and other gated features.
 - **Catalog Lime** (`neon-lime`, NEO-944): the admin's Catalog tab, `tab-hue-lime`, its sub-tabs and the Sets to Build count. It sits between Inventory's yellow and Dashboard's green. Like both, its fill is faint on white (1.4:1), so in light it is never the only signal.
 - **Label Teal** (`neon-teal`): Print Shop, shipping and labels.
@@ -338,8 +343,10 @@ Crisp, solid and few. One neon fill per decision. Every action button is `NeonBu
 - **`variant="primary"`:** Binder Green fill, black ink. Hover is `neon-green-hover`.
 - **`variant="secondary"`:** Marquee Cyan fill, black ink.
 - **`variant="tertiary"`:** Add Cards Violet fill, black ink.
+- **`variant="quaternary"`:** Hazard Yellow fill, black ink. For a fourth action where violet is already taken. Used by the lowest listed price (NEO-1098).
 - **`variant="negative"`:** Show-Sign Pink fill, black ink. Cancel and destructive alike. A quiet destructive link or × is `ink-3` that turns `text-neon-pink-text` under the pointer. In a confirm dialog (`ConfirmDialog`) the pink confirm sits beside a cyan (`secondary`) Cancel, so the two read apart. A confirm that adds or applies rather than takes away passes `confirmVariant="primary"`: a green confirm beside a pink Cancel. Below Tailwind's `sm` (640px) the dialog's two buttons stack full width, so a long label never runs past the dialog's edge on a phone.
-- **`outline`:** any of the four as an outline: the hue's `-text` role as text and a 1px edge on a clear ground, filling with the neon and its black ink under the pointer. A quiet neutral action (Back, Swap sides, Check for new scans) is `secondary outline`.
+- **`outline`:** any of the five as an outline: the hue's `-text` role as text and a 1px edge on a clear ground, filling with the neon and its black ink under the pointer. A quiet neutral action (Back, Swap sides, Check for new scans) is `secondary outline`.
+- **`dashed`:** an outline's edge drawn dashed. It means "a price we've seen" (NEO-1098, Jason: "lets give the purple the dashed line treatment as well. I like how that stands out as different"), against the solid quick prices. Only the seen prices use it: last sold is a dashed `tertiary outline`, lowest listed a dashed `quaternary outline`, last sold always first (`SeenPriceButtons`). Where a column of cards shows them, one key says which colour is which (`SeenPriceKey`, dashed swatches) and the buttons carry no captions; elsewhere each has its caption under it. Each also has a native tooltip and a full accessible name. The suggested common price is not a seen price and stays solid violet.
 - **Neutral:** `button-neutral` fill, `ink` or `ink-2` text, `button-neutral-hover` under the pointer.
 - **Disabled:** keyed off `disabled` and `aria-disabled` alike, so a button can stay in the tab order and still read as not live. A fill swaps to the `button-neutral` fill and `ink-3` ink in both modes: a dimmed neon (dark once used 45% opacity) still reads as the same hue and looks pressable, and on white a faded neon reads as a pale, still-pressable button. An outline fades to 50%. Not-allowed cursor in both.
 - **Quiet actions:** text or ghost buttons in `ink-2` that brighten on hover, for everything that isn't the decision.

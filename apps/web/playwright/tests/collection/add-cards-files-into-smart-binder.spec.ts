@@ -19,7 +19,7 @@
 // $1.50 and a Count of 3 typed, Fits B files one of him into B and the other two
 // into the box on that price of his own (NEO-975; NEO-974: "Saved +1 to B, +2 to
 // <box>", still there after a reload) and closes the drawer. The re-scan has no price
-// of its own, so the set gets its 25¢ common price from the note; a card of its own
+// of its own, so the set gets its 25¢ common price from the run's Common Prices; a card of its own
 // since the split, it saves into the box as usual: no "to <binder>" on its Saved line. The shelf
 // then has one card in each binder, Bowe in A, and each card's drawer agrees:
 // McFadden 1 in B with no price and 2 in the box at $1.50, the scan's front and back
@@ -65,7 +65,7 @@ import {
   createBox,
   deleteOpenBox,
   drillToCollectorChecklist,
-  ensureCommonPrice,
+  ensureRunCommonPrice,
   expectPhotosSent,
   intakeDropzone,
   inventoryTabs,
@@ -408,8 +408,11 @@ test(
       await expect(inA.getByText(`Saved +1 to ${binderA}`, { exact: true })).toBeVisible();
 
       // --- The re-scan, split off as its own card, saves into the box as usual -------------------
-      // It has no price of its own, so the set gets its common price first: 25¢ from the note, still up.
-      await ensureCommonPrice(page, priceNote, title);
+      // It has no price of its own, so the set gets its common price first: 25¢ in Common Prices, and the
+      // note, still up until now, goes.
+      await expect(priceNote).toBeVisible();
+      await ensureRunCommonPrice(page, title);
+      await expect(priceNote).toHaveCount(0);
       // The only Bowe tile left, for the one copy it scanned: the copy in A is no line of the box's.
       await expect(bowe).toHaveCount(1);
       await expect(bowe.getByRole("textbox", { name: "Count", exact: true })).toHaveValue("1");

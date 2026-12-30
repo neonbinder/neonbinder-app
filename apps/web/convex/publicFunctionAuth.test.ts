@@ -2545,6 +2545,9 @@ describe("NEO-358: the collection and its catalog reads require a signed-in call
     ["collectionWants.list", (t) => t.query(api.collectionWants.list, {})],
     // NEO-378
     ["commonPrices.forVariants", (t) => t.query(api.commonPrices.forVariants, { variantIds: [] })],
+    // NEO-1098 — the caller's own saved price guidance.
+    ["priceGuide.forCards", (t) => t.query(api.priceGuide.forCards, { cards: [{ cardId: NOT_AN_ID }] })],
+    ["priceGuide.forChecklists", (t) => t.query(api.priceGuide.forChecklists, { checklistIds: [NOT_AN_ID] })],
     // NEO-370 — the listing gate's read: the caller's own state rows, home and common price only.
     ["listingGate.forHome", (t) => t.query(api.listingGate.forHome, {})],
     // NEO-464 — the signed-in dashboard's own reads and its visit stamp.
@@ -5000,6 +5003,8 @@ describe("NEO-552: the fake BSC test controls are locked like the other testing 
   const cases: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
     ["testing.setMyBscFaults", (t) => t.action(api.testing.setMyBscFaults, { rules })],
     ["testing.addMyBscOrder", (t) => t.action(api.testing.addMyBscOrder, { order })],
+    // NEO-1098: the fake's seller sheet prices for the caller's namespace.
+    ["testing.setMyBscSheetPrices", (t) => t.action(api.testing.setMyBscSheetPrices, { prices: [] })],
     // NEO-555 (G1): the same locks hold for the "name the card by its number" shape, which reads the caller's listings.
     [
       "testing.addMyBscOrder (listedCardNumber)",
@@ -6963,10 +6968,12 @@ describe("NEO-939: the wide run's panels are signed-in, and answer a stranger wi
       await t.query(api.intakeChecklistPanel.stockSectionCards, { runId, variantId: "x", paginationOpts }),
     ).toEqual(gone);
     expect(await t.query(api.intakeChecklistPanel.savedRunCards, { runId, paginationOpts })).toEqual(gone);
-    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.runCommonPrices, { runId, paginationOpts })).toEqual(gone);
     // A later page skips the home read, never the caller's own run.
     const later = { numItems: 10, cursor: "x" };
-    expect(await t.query(api.intakeChecklistPanel.pricesNeeded, { runId, paginationOpts: later })).toEqual(gone);
+    expect(await t.query(api.intakeChecklistPanel.runCommonPrices, { runId, paginationOpts: later })).toEqual(gone);
+    // NEO-1098: one checklist's line, whatever id is asked for.
+    expect(await t.query(api.intakeChecklistPanel.checklistCommonPrice, { variantId: "x" })).toBeNull();
     // The one-item refreshes.
     expect(await t.query(api.intakeChecklistPanel.stockChecklist, { runId, variantId: "x" })).toEqual({
       state: "gone",

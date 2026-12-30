@@ -470,7 +470,7 @@ describe("ownership", () => {
         variantId: w.fx.baseId,
         defaults: { minPriceCents: -5 },
       }),
-    ).rejects.toThrow(/Minimum price/);
+    ).rejects.toThrow(/Default Price for Run/);
   });
 });
 
@@ -2348,6 +2348,40 @@ describe("NEO-795 — changing the set asks before it re-matches matched cards",
     expect(await lineOf({ playerLinks: [{ playerId: playerId!, nameOnCard: "Straw" }] })).toBe("2024 Topps Chrome Straw");
   });
 
+  test("NEO-1098 — a sold-listings search goes with the comps line, encoded, and not with an empty one", async () => {
+    const { w, runId } = await goldRun();
+    const search = (words: string) => `https://www.ebay.com/sch/i.html?_nkw=${words}&LH_Sold=1&LH_Complete=1`;
+    const both = async () => {
+      const listed = (await byPair(w, runId)).get(w.pairIds[0])!;
+      const [card] = await w.me.query(api.intakeRuns.intakeMatchCards, { homeId: w.boxId, cardIds: [w.fx.gold1] });
+      return [listed, card];
+    };
+    for (const read of await both()) {
+      expect(read.soldSearchUrl).toBe(search("2024+Topps+Chrome+Gold+Refractor+Dwight+Gooden"));
+    }
+
+    // Characters that would end or split a query are carried as words.
+    await w.t.run((ctx) => ctx.db.patch(w.fx.gold1, { cardName: "A&B #1/50 = 100% +?" }));
+    for (const read of await both()) {
+      const url = new URL(read.soldSearchUrl!);
+      expect([...url.searchParams.keys()]).toEqual(["_nkw", "LH_Sold", "LH_Complete"]);
+      expect(url.searchParams.get("_nkw")).toBe(read.compsLine);
+      expect(url.hash).toBe("");
+    }
+
+    // No set and no name to search for: no line, so no search.
+    await w.t.run(async (ctx) => {
+      const { _id, _creationTime, ...row } = (await ctx.db.get(w.fx.goldId))!;
+      const gone = await ctx.db.insert("selectorOptions", row);
+      await ctx.db.delete(gone);
+      await ctx.db.patch(w.fx.gold1, { selectorOptionId: gone, cardName: "Card #1", playerLinks: undefined });
+    });
+    for (const read of await both()) {
+      expect(read.compsLine).toBe("");
+      expect(read).not.toHaveProperty("soldSearchUrl");
+    }
+  });
+
   test("keep: a pair added afterwards is matched in the new set", async () => {
     const { w, runId } = await goldRun();
     await setTo(w, runId, w.fx.baseId, "keep");
@@ -3085,6 +3119,135 @@ describe("NEO-939 — a pick wider than one checklist", () => {
     await w.me.mutation(api.intakeRuns.saveIntakeMatch, { runId, pairId: w.pairIds[0], quantity: 1 });
   });
 
+  test("NEO-1098: a wide run's prices are queued for the checklists its cards turn out to be on", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    expect(await priceQueue(w)).toEqual([]);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    // NB's verdict queues it by itself: a late card gets no match sync after it.
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+    // And the sync queues it too.
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
+    await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test("NEO-1098: a verdict queues its card's checklist, one that names no card queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    await startWide(w);
+    // Two cards of a number are a tie: no card is named, so nothing is read.
+    await verdict(w, 0, {
+      band: "checkThis",
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.gooden1, w.fx.gooden1Sliding] }],
+    });
+    expect(await priceQueue(w)).toEqual([]);
+    await verdict(w, 1, {
+      band: "likelyBase",
+      versionId: w.fx.goldId,
+      versions: [{ versionId: w.fx.goldId, cardIds: [w.fx.gold1] }],
+    });
+    expect((await priceQueue(w)).map(([checklistId]) => checklistId)).toEqual([w.fx.goldId]);
+  });
+
+  test("NEO-1098: a graded wide run's verdict queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      scope: { kind: "row", rowId: w.fx.setId },
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    expect((await rowOf(w, 0)).cardId).toBe(w.fx.strawberry2);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  const forgetPriceQueue = (w: World) =>
+    w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
+
+  test("NEO-1098: a collector's pick in a wide run queues that card's checklist, a cleared one queues nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: w.fx.gold1 });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.goldId, "near_mint"]]);
+
+    await forgetPriceQueue(w);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: null });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  test("NEO-1098: a group answer queues the version's checklist", async () => {
+    const w = await world(fourScans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    const asked = {
+      band: "checkThis" as const,
+      versions: [
+        { versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] },
+        { versionId: w.fx.goldId, cardIds: [w.fx.gold1] },
+      ],
+    };
+    await verdict(w, 0, asked);
+    await verdict(w, 2, asked);
+    // NB named no card, so nothing has asked for a price yet.
+    expect(await priceQueue(w)).toEqual([]);
+    const groupKey = (await rowOf(w, 0)).groupKey!;
+    await w.me.mutation(api.intakeRuns.answerIntakeVersionGroup, { runId, groupKey, versionId: w.fx.goldId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.goldId, "near_mint"]]);
+  });
+
+  test("NEO-1098: a graded wide run's picks queue nothing", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      scope: { kind: "row", rowId: w.fx.setId },
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await w.me.mutation(api.intakeRuns.pickIntakeCard, { runId, pairId: w.pairIds[0], cardId: w.fx.gold1 });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  test("NEO-1098: a wide run's new condition asks for the prices of the checklists its cards are on", async () => {
+    const w = await world(scans);
+    await listOnBsc(w);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    await drainScheduled(w.t);
+    await forgetPriceQueue(w);
+    await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults: { condition: "Poor" } });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "poor"]]);
+  });
+
   test("rows are made with no card, queued, and their verdict is never re-matched", async () => {
     const w = await world(scans);
     const runId = await startWide(w);
@@ -3413,7 +3576,15 @@ describe("NEO-939 — a pick wider than one checklist", () => {
         variations: list(variationIds),
         card: row.cardId ? summary(row.cardId) : null,
         haveHere: card?.haveHere ?? 0,
-        ...(card ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine } : {}),
+        hasPrintRun: card?.hasPrintRun ?? false,
+        ...(card
+          ? {
+              checklistId: card.checklistId,
+              cardTitle: card.title,
+              compsLine: card.compsLine,
+              soldSearchUrl: card.soldSearchUrl,
+            }
+          : {}),
       };
     });
   }
@@ -3443,6 +3614,41 @@ describe("NEO-939 — a pick wider than one checklist", () => {
       return (await ctx.meta.getTransactionMetrics()).databaseQueries.used;
     });
     expect(ranges).toBeLessThan(10);
+  });
+
+  test("NEO-1098: a card says it has a print run from itself, its checklist's default or the run its checklist shows", async () => {
+    const w = await world(fourScans);
+    const runId = await startWide(w);
+    await verdict(w, 0, {
+      band: "matched",
+      versionId: w.fx.baseId,
+      versions: [{ versionId: w.fx.baseId, cardIds: [w.fx.strawberry2] }],
+    });
+    // Read through both queries: the tile's one list, and the wide run's card read.
+    const answer = async () => {
+      const [card] = await w.me.query(api.intakeRuns.intakeMatchCards, { homeId: w.boxId, cardIds: [w.fx.strawberry2] });
+      const [row] = await w.me.query(api.intakeRuns.listIntakeMatches, { runId });
+      expect(row.hasPrintRun).toBe(card.hasPrintRun);
+      return card.hasPrintRun;
+    };
+    const set = (card: { printRun?: number }, checklist: { printRun?: number; features?: Record<string, string> }) =>
+      w.me.run(async (ctx) => {
+        await ctx.db.patch(w.fx.strawberry2, { printRun: undefined, ...card });
+        const id = (await ctx.db.get(w.fx.strawberry2))!.selectorOptionId;
+        await ctx.db.patch(id, { printRun: undefined, features: undefined, ...checklist });
+      });
+
+    await set({}, {});
+    expect(await answer()).toBe(false);
+    await set({ printRun: 99 }, {});
+    expect(await answer()).toBe(true);
+    await set({}, { features: { defaultPrintRun: "25" } });
+    expect(await answer()).toBe(true);
+    await set({}, { printRun: 5 });
+    expect(await answer()).toBe(true);
+    // A stored default that is no number reads as none.
+    await set({}, { features: { defaultPrintRun: "lots" } });
+    expect(await answer()).toBe(false);
   });
 
   test("the rows and cards reads show nothing to anyone else, and cap one batch", async () => {
@@ -4890,6 +5096,113 @@ describe("NEO-1073 — the repeats still asked about, and the line's price", () 
       ),
     ).resolves.toBeNull();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+/** A seller NB lists on BSC for, so a price read is queued; with no sign-in saved, nothing reads it. */
+async function listOnBsc(w: Awaited<ReturnType<typeof world>>) {
+  await w.t.run((ctx) =>
+    ctx.db.insert("marketplaceListingStates", {
+      ownerId: ME.subject,
+      platform: "bsc",
+      listingStartedAt: 1,
+      lastUpdated: 1,
+    }),
+  );
+}
+
+const priceQueue = (w: Awaited<ReturnType<typeof world>>) =>
+  w.t.run(async (ctx) =>
+    (await ctx.db.query("priceGuideChecklists").collect()).map((r) => [r.checklistId, r.conditionKey]),
+  );
+
+describe("NEO-1098 — an Add Cards run queues a price read", () => {
+  test("starting a run in one checklist queues that checklist, under the run's condition", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    await startRun(w, w.fx.baseId);
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test("a graded run reads nothing, at the start or as its cards match", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await w.me.mutation(api.intakeRuns.createIntakeRun, {
+      jobId: JOB,
+      homeId: w.boxId,
+      variantId: w.fx.baseId,
+      defaults: { grading: { grader: "PSA", grade: "10" } },
+    });
+    await drainScheduled(w.t);
+    await w.t.mutation(internal.intakeRuns.syncIntakeMatches, { runId });
+    await drainScheduled(w.t);
+    expect(await priceQueue(w)).toEqual([]);
+  });
+
+  const setDefaults = async (
+    w: Awaited<ReturnType<typeof world>>,
+    runId: Id<"intakeRuns">,
+    defaults: Doc<"intakeRuns">["defaults"] & object,
+  ) => {
+    await w.me.mutation(api.intakeRuns.setIntakeRunDefaults, { runId, defaults });
+    await drainScheduled(w.t);
+  };
+
+  test("a changed condition queues the run's checklist in it; a change to anything else queues nothing", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    await setDefaults(w, runId, { condition: "Near Mint", notes: "from the shoebox", costCents: 5 });
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+    await setDefaults(w, runId, { condition: "Poor" });
+    expect(await priceQueue(w)).toEqual([
+      [w.fx.baseId, "near_mint"],
+      [w.fx.baseId, "poor"],
+    ]);
+  });
+
+  test("graded to raw queues a read; raw to graded queues nothing", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("priceGuideChecklists").collect()) await ctx.db.delete(row._id);
+    });
+    await setDefaults(w, runId, { condition: "Near Mint", grading: { grader: "PSA", grade: "10" } });
+    expect(await priceQueue(w)).toEqual([]);
+    await setDefaults(w, runId, { condition: "Near Mint" });
+    expect(await priceQueue(w)).toEqual([[w.fx.baseId, "near_mint"]]);
+  });
+
+  test.each([
+    ["tried but never read since the run started", "triedAt", true],
+    ["read since the run started", "readAt", false],
+  ] as const)("a condition %s: queued again on a change to it = %s", async (_name, stamp, queued) => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    await listOnBsc(w);
+    const runId = await startRun(w, w.fx.baseId);
+    await drainScheduled(w.t);
+    const rowId = await w.t.run(async (ctx) => {
+      await ctx.db.patch(runId, { createdAt: Date.now() - 60 * 60 * 1000 });
+      return ctx.db.insert("priceGuideChecklists", {
+        ownerId: ME.subject,
+        source: "bsc",
+        checklistId: w.fx.baseId,
+        conditionKey: "poor",
+        [stamp]: Date.now() - 10 * 60 * 1000,
+      });
+    });
+    await setDefaults(w, runId, { condition: "Poor" });
+    expect((await w.t.run((ctx) => ctx.db.get(rowId)))?.queuedAt !== undefined).toBe(queued);
+  });
+
+  test("with no listing sign-in there is nothing queued, and the run starts as ever", async () => {
+    const w = await world([{ number: "2", players: ["Darryl Strawberry"] }]);
+    const runId = await startRun(w, w.fx.baseId);
+    expect((await byPair(w, runId)).size).toBe(1);
+    expect(await priceQueue(w)).toEqual([]);
   });
 });
 

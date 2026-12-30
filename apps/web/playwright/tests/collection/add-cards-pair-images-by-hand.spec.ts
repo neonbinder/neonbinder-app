@@ -6,8 +6,9 @@
 // Images" pairs the two: they stop being offered as loose photos and become one
 // card, the picks clear, and the button goes with the last photos.
 //
-// NEO-943: pairing and matching are one column, "Pairing & matching, <n>", where
-// n is the loose photos plus the pairs being matched. Pairing two of four loose
+// NEO-943, NEO-1098: reading, pairing and matching are one column, "Reading & matching,
+// <n>", where n is the photos being read (none here: the seed's are all read), the
+// loose photos and the pairs being matched. Pairing two of four loose
 // photos makes it 3 while the pair is matched and 2 once the card is in Needs
 // you. The matching takes moments, so the 3 is never waited for: the pair is
 // asserted to be in exactly one of the two places, then the settled counts are.
@@ -52,7 +53,7 @@ test(
   "Add cards from photos: the pair button follows the picks, and Pair Images moves the two photos on",
   { tag: ["@collection"] },
   async ({ page, signIn }) => {
-    const pairing = page.getByRole("region", { name: /^Pairing & matching, \d+$/ });
+    const pairing = page.getByRole("region", { name: /^Reading & matching, \d+$/ });
     // The pile's button, whichever of its three labels it wears.
     const pairButton = pairing.getByRole("button", { name: /^(Select 2 to Pair|Select Partner|Pair Images)$/ });
     // The photo's pick, not its "Set aside loose-N.jpg" (NEO-446), "Try again:", or
@@ -73,15 +74,17 @@ test(
 
     await signIn("/testing/seed-placeholder-run%3FloosePhotos%3D1");
     // The launch gate: sign-in, the seed hop and the run screen's first load.
-    await expect(pairing).toHaveAccessibleName("Pairing & matching, 4", { timeout: LAUNCH_GATE });
+    await expect(pairing).toHaveAccessibleName("Reading & matching, 4", { timeout: LAUNCH_GATE });
     await expect(page).toHaveURL(/\/collection\?tab=add&run=/);
     await expect(needsYou).toHaveAccessibleName("Needs you, 0");
 
-    // --- NEO-943: one column for both, in the heading and in the count strip ------------
-    await expect(pairing.getByRole("heading", { level: 2, name: "Pairing & matching", exact: true })).toBeVisible();
-    await expect(page.getByRole("term").filter({ hasText: /^Pairing & matching$/ })).toBeVisible();
-    await expect(page.getByRole("region", { name: /^(Pairing|Matching), \d+$/ })).toHaveCount(0);
-    await expect(page.getByRole("term").filter({ hasText: /^(Pairing|Matching)$/ })).toHaveCount(0);
+    // --- NEO-943, NEO-1098: one column for them all, in the heading and in the count strip ------------
+    await expect(pairing.getByRole("heading", { level: 2, name: "Reading & matching", exact: true })).toBeVisible();
+    await expect(page.getByRole("term").filter({ hasText: /^Reading & matching$/ })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: /^(Cropping & reading|Pairing & matching|Pairing|Matching), \d+$/ }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("term").filter({ hasText: /^(Reading|Pairing & matching|Pairing|Matching)$/ })).toHaveCount(0);
 
     // --- Nothing picked ----------------------------------------------------------
     for (const n of [1, 2, 3, 4]) await expect(photo(n, false)).toBeVisible();
@@ -144,7 +147,7 @@ test(
     await expect(cardOf(1, 2)).toBeVisible();
     // Settled: matched, so the column is down to the two loose photos and Needs you holds the card.
     await expect(needsYou).toHaveAccessibleName("Needs you, 1");
-    await expect(pairing).toHaveAccessibleName("Pairing & matching, 2");
+    await expect(pairing).toHaveAccessibleName("Reading & matching, 2");
     await expect(cardOf(1, 2)).toBeVisible();
     // The picks cleared with the press; the two left are untouched and need a pair.
     await expect(photo(3, false)).toBeVisible();
@@ -165,7 +168,7 @@ test(
     await expect(cardOf(3, 4)).toBeVisible();
     // Settled: both cards are in Needs you, and nothing is loose or being matched.
     await expect(needsYou).toHaveAccessibleName("Needs you, 2");
-    await expect(pairing).toHaveAccessibleName("Pairing & matching, 0");
+    await expect(pairing).toHaveAccessibleName("Reading & matching, 0");
     await expect(cardOf(1, 2)).toBeVisible();
     await expect(cardOf(3, 4)).toBeVisible();
     await expectAccessible(page, { label: "Add cards, every loose photo paired" });

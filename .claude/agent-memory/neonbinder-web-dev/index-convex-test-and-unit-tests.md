@@ -97,3 +97,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Pending rAF from an earlier test steals focus](reference_pending_raf_from_an_earlier_test_steals_focus.md) — focus assertion green alone, red in the file: flush frames at test start
 - [Optimistic update vs useMutation mock](adding-an-optimistic-update-breaks-bare-usemutation-mocks.md) — bare vi.fn crashes at render; carry withOptimisticUpdate and keep fn to test it
 - [Nightly clock seam and roster path limits](reference_nightly_clock_seam_and_shared_roster_path_limits.md) — season seam max real year+1; a repeated source id fails the whole team call
+- [Open call gate already refuses](reference_open_call_gate_already_refuses_so_the_test_is_vacuous.md) — test a gate pre-check with half-open or a failure run; an open gate passes without it

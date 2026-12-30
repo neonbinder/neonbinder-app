@@ -180,6 +180,9 @@ describe("filing a leftover card that has copies in a box (NEO-844)", () => {
       `Set the common price for ${TITLE} to 18¢`,
       `Set the common price for ${TITLE} to 25¢`,
       `Set the common price for ${TITLE} to 99¢`,
+      `Set the common price for ${TITLE} to $2 ($1.99)`,
+      `Set the common price for ${TITLE} to $5 ($4.99)`,
+      `Set the common price for ${TITLE} to $10 ($9.99)`,
     ]);
     expect(document.activeElement).toBe(within(quick).getByRole("button", { name: `Set the common price for ${TITLE} to 18¢` }));
     // The refusal is the note, not a second line.

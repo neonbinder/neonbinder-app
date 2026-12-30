@@ -18,7 +18,7 @@ import type { Band } from "./sim";
  * run's matches. Pure, so the stage rules are tested without Convex.
  *
  * Every photo is in exactly one lane, left to right as the pipeline works
- * (the screen draws Pairing and Matching as one column, "Pairing & matching"):
+ * (the screen draws Reading, Pairing and Matching as one column, "Reading & matching"):
  *
  *   Reading:  uploaded, not cropped and read yet;
  *   Pairing:  read (or failed) and not in a pair: the loose pile;
@@ -112,7 +112,10 @@ export function joinWideRows(
       variations: many(variationIds),
       card: card ? summary(card) : null,
       haveHere: card?.haveHere ?? 0,
-      ...(card ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine } : {}),
+      hasPrintRun: card?.hasPrintRun ?? false,
+      ...(card
+        ? { checklistId: card.checklistId, cardTitle: card.title, compsLine: card.compsLine, soldSearchUrl: card.soldSearchUrl }
+        : {}),
       ...(entry && entry.homeId !== homeId ? { cardPending: true } : {}),
     });
   }
@@ -1011,7 +1014,7 @@ export function editStateOf(image: { pendingEdit?: EditFlag | null } | undefined
 }
 
 /**
- * The Min price field's text as cents: blank is none (`undefined`), "$1,250.5"
+ * The Default Price for Run field's text as cents: blank is none (`undefined`), "$1,250.5"
  * is 125050; anything else, or more than two decimals, is "invalid".
  */
 export function parseMinPrice(text: string): number | undefined | "invalid" {
@@ -1022,10 +1025,10 @@ export function parseMinPrice(text: string): number | undefined | "invalid" {
 }
 
 /**
- * NEO-481 — what a box-run tile's price starts at: the run's Min price, else
+ * NEO-481 — what a box-run tile's price starts at: the Default Price for Run, else
  * the collector's common price for the set (in dollars, as the store answers
  * it). Null when there is neither. Only what the field shows. NEO-975: a price
- * the save puts on the card (its own, or the run's Min price) gets it into a
+ * the save puts on the card (its own, or the Default Price for Run) gets it into a
  * box by itself; with neither, the common price is needed.
  */
 export function pricePrefill(runMinCents: number | undefined, commonDollars: number | null | undefined): number | null {

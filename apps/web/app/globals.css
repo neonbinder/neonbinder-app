@@ -487,6 +487,39 @@ body {
   background-color: var(--nb-fill-hover);
   color: var(--nb-ink-hover);
 }
+/* NEO-1098 — NeonButton's `dashed` edge. A shadow can't dash, so the edge is a
+ * border laid over the button: it takes no room, and leaves the focus outline
+ * alone. After the rules above, so its `box-shadow: none` wins at rest and
+ * under the pointer. */
+.rt-BaseButton.neon-button.neon-button-dashed {
+  position: relative;
+  box-shadow: none;
+}
+.rt-BaseButton.neon-button.neon-button-dashed::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--nb-edge);
+  border-radius: inherit;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .rt-BaseButton.neon-button.neon-button-dashed:not(:disabled, [aria-disabled="true"]):hover::after {
+    border-color: var(--nb-edge-hover);
+  }
+}
+.rt-BaseButton.neon-button.neon-button-dashed:not(:disabled, [aria-disabled="true"]):active::after {
+  border-color: var(--nb-edge-hover);
+}
+/* NEO-1098 — forced colours replaces the hues, so where two dashed edges must
+ * read apart one is dotted: NeonButton's `forcedColorsDotted`, and the class
+ * its key's swatch takes. */
+@media (forced-colors: active) {
+  .rt-BaseButton.neon-button.neon-button-dashed.neon-button-forced-dotted::after,
+  .forced-colors-dotted {
+    border-style: dotted;
+  }
+}
 
 /* NEO-645 — the Tidy Up walk is worked by thumb as often as by mouse, and
  * Radix's size-1 button is 24px high. On a coarse pointer the walk's size-1

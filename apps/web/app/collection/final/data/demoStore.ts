@@ -86,6 +86,7 @@ import {
 } from "../store";
 import { nameMismatch } from "@/convex/lib/catalogView";
 import { normalizeIntakeCardNumber } from "@/convex/lib/intakeMatch";
+import { suggestedPriceOffer } from "@/convex/lib/priceGuide";
 import { compareCards, playerNames, printRunLabel, printRunSpoken, setLabel } from "./labels";
 import {
   bySlot,
@@ -107,6 +108,9 @@ import {
   type CollectionActions,
   type CollectionData,
   type CollectionStoreValue,
+  cardPricesKey,
+  type CardPrices,
+  type PriceGuideExtension,
   type CopyPhotosExtension,
   type DemoExtension,
   type OwnedSearchResult,
@@ -265,6 +269,11 @@ function demoIndex(): DemoIndex {
 /** A fixture card as the view model, or null for an id the fixture does not hold. */
 export function demoCard(id: CardId): Card | null {
   return demoIndex().cards.get(id) ?? null;
+}
+
+/** NEO-1098 — a fixture checklist's set and variant, off its first card; null for one with no cards. */
+export function demoChecklist(id: VariantId): Pick<Card, "set" | "variant"> | null {
+  return demoIndex().variantCards.get(id)?.[0] ?? null;
 }
 
 function fixtureSet(id: string): FixtureSet | undefined {
@@ -619,6 +628,38 @@ function suggestionsFor(text: string): Suggestion[] {
 function parentsKey(parents: DrillParents): string {
   return JSON.stringify(parents);
 }
+
+// ---------------------------------------------------------------------------
+// NEO-1098 — price guidance: fixed sample values, so the demo shows the feature
+// ---------------------------------------------------------------------------
+
+/** What every demo card's recent sales say. */
+export const DEMO_CARD_PRICES: CardPrices = { lastSoldCents: 46, lowestListedCents: 25 };
+/** The suggested common price of every demo checklist: not one of the quick prices, so it has its own button. */
+export const DEMO_SUGGESTED_CENTS = 35;
+
+const DEMO_PRICE_GUIDE: PriceGuideExtension = {
+  useCardPrices(asks) {
+    // As the server does: a graded ask gets no value.
+    const joined = asks
+      .filter((ask) => !ask.graded)
+      .map((ask) => cardPricesKey(ask.cardId, ask.condition))
+      .join("\n");
+    return useMemo(
+      () => new Map((joined ? joined.split("\n") : []).map((key) => [key, DEMO_CARD_PRICES])),
+      [joined],
+    );
+  },
+  useSuggestedPrices(variantIds) {
+    const joined = variantIds.join("\n");
+    return useMemo(() => {
+      const offer = suggestedPriceOffer(DEMO_SUGGESTED_CENTS);
+      return new Map(
+        (joined ? joined.split("\n") : []).map((id) => [id, { suggestedCents: DEMO_SUGGESTED_CENTS, offer }]),
+      );
+    }, [joined]);
+  },
+};
 
 export const DEMO_DATA: CollectionData = {
   useDrill(level, parents) {
@@ -1361,7 +1402,16 @@ export function DemoCollectionProvider({ storageKey, children }: { storageKey?: 
     [],
   );
   const value = useMemo<CollectionStoreValue>(
-    () => ({ kind: "demo", capabilities: ALL_CAPABILITIES, data: DEMO_DATA, actions, demo, photos, changeVersion }),
+    () => ({
+      kind: "demo",
+      capabilities: ALL_CAPABILITIES,
+      data: DEMO_DATA,
+      actions,
+      demo,
+      photos,
+      changeVersion,
+      priceGuide: DEMO_PRICE_GUIDE,
+    }),
     [actions, demo, photos, changeVersion],
   );
   return createElement(

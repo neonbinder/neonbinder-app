@@ -33,7 +33,7 @@
  * closed, or that was left without Done, waits for the 15-minute cron.
  *
  * NEO-844, NEO-975: every save into a box needs a price (`listingGate.ts`): the
- * copy's own (the tile's, else the run's Min price), or the collector's common
+ * copy's own (the tile's, else the Default Price for Run), or the collector's common
  * price for the card's set. A run starts without either, and no save writes the
  * common price. NEO-370: a collector set up for syncing also needs a condition
  * for a listed box, to start a run and on every save.
@@ -116,6 +116,14 @@ import { intakePhotoPool } from "./intakePhotoPool";
 import { kickOwnerDrains, listsOnMarketplaces } from "./listingOutbox";
 import { ListingGate } from "./listingGate";
 import { cardAddedEvents, intakeVersionActedEvent, recordUsageEvent } from "./usageEvents";
+import { soldSearchUrlOf } from "./lib/priceGuide";
+import { bornCardPrintRun } from "./features/deriveCardFeatures";
+import { validPrintRun } from "./lib/variantPrintRun";
+import {
+  schedulePriceRead,
+  schedulePriceReadsOnDefaults,
+  schedulePriceReadsOnMatch,
+} from "./lib/priceGuideWrites";
 import {
   intakeBulkGroup,
   intakeLeastSure,
@@ -406,6 +414,15 @@ function compsLineReader(reader: CatalogReader) {
 }
 
 /**
+ * A comps line and, unless it is empty, eBay's sold and completed listings
+ * search for it (NEO-1098).
+ */
+function compsFieldsOf(compsLine: string): { compsLine: string; soldSearchUrl?: string } {
+  if (!compsLine) return { compsLine };
+  return { compsLine, soldSearchUrl: soldSearchUrlOf(compsLine) };
+}
+
+/**
  * A pick's title. A checklist picked with what is under it (an insert and its
  * parallels) says so, or it would read the same as that checklist picked alone.
  */
@@ -475,10 +492,10 @@ async function pickPathOf(reader: CatalogReader, rowId: Id<"selectorOptions">) {
   return out;
 }
 
-/** A run's Min price: whole cents, zero to the cap, by the copies' rule; else refused. */
+/** A Default Price for Run: whole cents, zero to the cap, by the copies' rule; else refused. */
 function minPrice(n: number | undefined): number | undefined {
   if (n === undefined) return undefined;
-  if (!isPriceCents(n)) refuse(COLLECTION_ERRORS.invalid, "Minimum price needs to be a dollar amount of zero or more.");
+  if (!isPriceCents(n)) refuse(COLLECTION_ERRORS.invalid, "Default Price for Run needs to be a dollar amount of zero or more.");
   return n;
 }
 
@@ -651,6 +668,8 @@ export const createIntakeRun = mutation({
     });
     const run = await ctx.db.get(runId);
     if (run) await queueSync(ctx, run);
+    // NEO-1098: a new run reads its checklist's prices; a wide one as its cards match.
+    if (run?.variantId) await schedulePriceRead(ctx, run, run.variantId);
     await recordUsageEvent(ctx, {
       event: "intake_run_started",
       distinctId: userId,
@@ -861,10 +880,13 @@ export const setIntakeRunDefaults = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await requireOwnedRun(ctx, args.runId);
+    const defaults = cleanDefaults(args.defaults);
     await ctx.db.patch(run._id, {
-      defaults: cleanDefaults(args.defaults),
+      defaults,
       lastActivityAt: Date.now(),
     });
+    // NEO-1098: a new condition reads its own prices. Only schedules.
+    await schedulePriceReadsOnDefaults(ctx, run, defaults);
     return null;
   },
 });
@@ -1026,8 +1048,12 @@ const matchRowValidator = v.object({
   /** NEO-939, wide runs — the proposed card's checklist and its title. */
   checklistId: v.optional(v.id("selectorOptions")),
   cardTitle: v.optional(v.string()),
+  /** NEO-1098 — the proposed card, or its checklist, has a print run (`asksForSerial`). */
+  hasPrintRun: v.boolean(),
   /** NEO-1087 — the line to copy to search for the proposed card's comps. */
   compsLine: v.optional(v.string()),
+  /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
+  soldSearchUrl: v.optional(v.string()),
 });
 
 /**
@@ -1374,6 +1400,19 @@ function matchStateReader(
   };
 }
 
+/**
+ * NEO-1098 — the card has a print run: the one a new card would be born with
+ * (`bornCardPrintRun`: its own, else its checklist's default), or the one its
+ * checklist shows (NEO-616, `selectorOptions.printRun`).
+ */
+async function hasPrintRun(reader: CatalogReader, card: Doc<"cardChecklist">): Promise<boolean> {
+  const at = await reader.row(card.selectorOptionId);
+  return (
+    validPrintRun(bornCardPrintRun(card.printRun, at?.features)) !== undefined ||
+    validPrintRun(at?.printRun) !== undefined
+  );
+}
+
 function cardSummaryOf(c: Doc<"cardChecklist">) {
   return { _id: c._id, cardNumber: c.cardNumber, cardName: c.cardName, variation: c.cardVariation };
 }
@@ -1437,7 +1476,11 @@ export const listIntakeMatches = query({
     const compsLine = compsLineReader(reader);
     const compsFields = async (row: Doc<"intakeMatches">) => {
       const c = row.cardId ? await cardDoc(row.cardId) : null;
-      return c ? { compsLine: await compsLine(c) } : {};
+      return c ? compsFieldsOf(await compsLine(c)) : {};
+    };
+    const printRunOf = async (row: Doc<"intakeMatches">) => {
+      const c = row.cardId ? await cardDoc(row.cardId) : null;
+      return c ? await hasPrintRun(reader, c) : false;
     };
     const many = async (ids: Id<"cardChecklist">[]) => {
       const out = [];
@@ -1467,6 +1510,7 @@ export const listIntakeMatches = query({
         haveHere: row.cardId ? await haveHere(row.cardId) : 0,
         ...(await wideFields(row)),
         ...(await compsFields(row)),
+        hasPrintRun: await printRunOf(row),
       });
     }
     return out;
@@ -1523,6 +1567,10 @@ export const intakeMatchCards = query({
       title: v.optional(v.string()),
       /** NEO-1087 — the line to copy to search for the card's comps. */
       compsLine: v.string(),
+      /** NEO-1098 — the sold-listings search for `compsLine`; absent when it is empty. */
+      soldSearchUrl: v.optional(v.string()),
+      /** NEO-1098 — the card, or its checklist, has a print run (`asksForSerial`). */
+      hasPrintRun: v.boolean(),
       haveHere: v.number(),
     }),
   ),
@@ -1546,7 +1594,8 @@ export const intakeMatchCards = query({
         ...cardSummaryOf(card),
         checklistId,
         ...(title !== undefined ? { title } : {}),
-        compsLine: await compsLine(card),
+        ...compsFieldsOf(await compsLine(card)),
+        hasPrintRun: await hasPrintRun(reader, card),
         // Only the caller's own copies are counted, whatever home is named.
         haveHere: await copiesInHome(ctx, userId, args.homeId, cardId),
       });
@@ -1650,6 +1699,9 @@ export const pickIntakeCard = mutation({
           await ctx.db.patch(row._id, { checkState: undefined });
         }
       }
+      // NEO-1098: a wide run's pick can name a checklist no verdict or match
+      // sync has asked about. Only schedules.
+      await schedulePriceRead(ctx, run, card.selectorOptionId);
       // NEO-939: the pick answers a wide pair's check: kept when it is the card
       // NB proposed, changed otherwise. Counted once, as the band goes with it.
       await tileVersionActedEvents(ctx, run.userId, "kept", members.filter((row) => row.cardId === card._id));
@@ -1802,7 +1854,7 @@ function intakeSavedLine(
  *
  * NEO-844, NEO-975: into a box, a copy goes in with a price of its own (the one
  * passed, the tile's first scan with one, the line's when it raises one, or the
- * run's Min price; zero is a price) or the common price for its set. With
+ * Default Price for Run; zero is a price) or the common price for its set. With
  * neither it is refused with `COMMON_PRICE_NEEDED` (`listingGate.ts`, through
  * `addOne`), before anything is written. No save writes the common price. This
  * is the one save door: Enter, y, "Save", "Save this card" and "Save N
@@ -1811,7 +1863,7 @@ function intakeSavedLine(
  * NEO-925 — `homeId` files the card in another of the caller's binders (a
  * "Fits" tap on a smart binder) instead of the run's home: never a box, the
  * Want List or Up for Trade. A binder holds no cards for sale, so no price
- * goes on that copy (no tile price, no run Min price) and the common-price
+ * goes on that copy (no tile price, no run Default Price for Run) and the common-price
  * gate never applies to it. NEO-931: the same holds for the run's own binder:
  * only a save into a box carries a price, whatever the run's defaults or
  * `details` say. The row remembers where the card went
@@ -1932,7 +1984,7 @@ export const saveIntakeMatch = mutation({
 
     // A per-card field overrides the run's; one the card leaves out keeps it.
     // NEO-481: the price is, in order, the one passed in `details`, the
-    // tile's own (`setIntakeMatchPrice`), then the run's Min price.
+    // tile's own (`setIntakeMatchPrice`), then the Default Price for Run.
     const overrides = Object.fromEntries(
       Object.entries(args.details ?? {}).filter(([, value]) => value !== undefined),
     );
@@ -1955,7 +2007,7 @@ export const saveIntakeMatch = mutation({
     const rowPriceCents = tileOwnPrice(members);
     const detailsFor = (homeId: Id<"collectionContainers">, copies: number) =>
       intakeCopyDetails(run, home, { homeId, quantity: copies, rowPriceCents, overrides, serialNumber });
-    // NEO-975: the copy's price (NEO-378's `minPriceCents`, the run's Min price
+    // NEO-975: the copy's price (NEO-378's `minPriceCents`, the Default Price for Run
     // included) gets it into a box by itself. With none, `addOne` refuses a save
     // into a box with no common price for the card's variant, and the throw
     // undoes anything this save wrote before it (`listingGate.ts`).
@@ -2173,7 +2225,7 @@ export const recordIntakeStickerPrint = mutation({
  * NEO-481 — the collector's own price for one tile of a box run, in cents.
  * `null` (a blank field) goes back to the default, and so does a price equal
  * to the default the tile was prefilled with: the price of the line a save
- * would raise (NEO-1073), else the run's Min price, else the collector's common
+ * would raise (NEO-1073), else the Default Price for Run, else the collector's common
  * price for the run's set. Writing that number down would
  * freeze today's default onto this one card. Only ever this row's
  * `minPriceCents`, which the save puts on the copy; a common price is never
@@ -2238,7 +2290,7 @@ async function intakeLinePrice(
 
 /**
  * The price a box run's tile shows before the collector types one: the line's
- * a save would raise (NEO-1073), else the run's Min price, else their common
+ * a save would raise (NEO-1073), else the Default Price for Run, else their common
  * price for the run's set (NEO-939: on a wide run, for the tile's card's
  * checklist). Read only.
  */
@@ -2625,7 +2677,11 @@ export const answerIntakeVersionGroup = mutation({
       await intakeVersionActedEvent(ctx, run.userId, { action, band: "checkThis", cards: acted[action] });
     }
     const answered = acted.kept + acted.changed;
-    if (answered > 0) await touchRun(ctx, run);
+    if (answered > 0) {
+      await touchRun(ctx, run);
+      // NEO-1098: every card answered here is on the version's checklist.
+      await schedulePriceRead(ctx, run, args.versionId);
+    }
     return { answered, left, next };
   },
 });
@@ -3297,6 +3353,8 @@ export const syncIntakeMatches = internalMutation({
     } else if (rowsWantingCheck(run, [...byPair.values()], pairs).length > 0) {
       await scheduleCheckQueue(ctx, run._id);
     }
+    // NEO-1098: the prices of every checklist this run has matched a card in.
+    if (!more) await schedulePriceReadsOnMatch(ctx, run, [...byPair.values()]);
     return { matched, removed, more };
   },
 });

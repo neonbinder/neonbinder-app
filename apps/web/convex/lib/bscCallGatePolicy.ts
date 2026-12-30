@@ -381,6 +381,26 @@ export function blockedUntil(s: BscGateState | null, now: number): number | null
   return null;
 }
 
+/**
+ * NEO-1098 — until when work that can wait should leave this gate alone, or
+ * null when it may ask now: while the gate is open, while it is half-open (the
+ * next call would be its probe, and everyone else is refused until that call
+ * answers), or while a run of `failureLimit` failures or more is still
+ * counted. The time given is when that is over with no call at all: a probe or
+ * a success by someone else can end it sooner.
+ */
+export function quietUntil(s: BscGateState | null, now: number, failureLimit: number): number | null {
+  if (!s) return null;
+  const open = s.openUntil > now;
+  const failing = s.consecutiveFailures >= failureLimit && now - s.lastFailureAt <= FAILURE_RUN_IDLE_RESET_MS;
+  const until = Math.max(
+    open ? s.openUntil : 0,
+    open || isHalfOpen(s, now) ? s.lastOpenedAt + COOLDOWN_STREAK_RESET_MS + 1 : 0,
+    failing ? s.lastFailureAt + FAILURE_RUN_IDLE_RESET_MS + 1 : 0,
+  );
+  return until > now ? until : null;
+}
+
 // ── Classifying an answer ───────────────────────────────────────────────────
 
 /** The catalogue reads, where a CloudFront/WAF 403 is BSC's edge refusing us. */

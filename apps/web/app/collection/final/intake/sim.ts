@@ -932,6 +932,12 @@ export function cardVersionLine(id: CardId): string {
   return `${setLabel(getSet(c.setId))} ${variantLabel(c.variantPath)}`;
 }
 
+/** NEO-1098: the words a sold search for this card uses. */
+export function cardSearchWords(id: CardId): string {
+  const c = getCard(id);
+  return `${setLabel(getSet(c.setId))} ${playerName(c)} #${c.cardNumber}`;
+}
+
 export function cardSetLine(id: CardId | null): string {
   if (!id) return "";
   const c = getCard(id);
@@ -947,16 +953,3 @@ export const DEFAULT_DETAILS: Details = {
   location: "",
   notes: "",
 };
-
-/** The demo's common price for each variant (cents): 25¢ on every checklist. */
-export const COMMON_PRICES: Record<string, number | null> = {
-  Base: 25,
-  Refractor: 25,
-  "Gold Refractor": 25,
-  "Chrome Rookie Autographs": 25,
-};
-
-export function money(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return "—";
-  return cents < 100 ? `${cents}¢` : `$${(cents / 100).toFixed(2)}`;
-}

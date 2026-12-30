@@ -1,6 +1,6 @@
 // NEO-446 (R1): a loose photo over the 64 megapixel limit says so. Dropped on
 // its own, a flat 8200x8200 JPEG (67.24 MP, 395 KB) goes up like any photo, is
-// turned away by the preprocess service, and lands in Pairing & matching with the
+// turned away by the preprocess service, and lands in Reading & matching with the
 // line "Too big (over 64 megapixels). Shrink it and send it again." and no Try
 // again button (the same bytes can only fail the same way), but a Set aside
 // button. Once the run is closed ("Done adding photos") leaving it asks, because
@@ -82,7 +82,7 @@ test(
       const runUrl = page.url();
 
       // --- The pile says why, in words ------------------------------------------------
-      const pairing = (n: number) => page.getByRole("region", { name: `Pairing & matching, ${n}`, exact: true });
+      const pairing = (n: number) => page.getByRole("region", { name: `Reading & matching, ${n}`, exact: true });
 
       await test.step("refusal: Sent line to the Too big line on the photo's tile", async () => {
         await expect(pairing(1).getByText(TOO_BIG, { exact: true })).toBeVisible({ timeout: COLD_REFUSAL });
@@ -115,9 +115,7 @@ test(
       await pairing(1).getByRole("button", { name: `Set aside ${NAME}`, exact: true }).click();
       await expect(page.getByRole("status").filter({ hasText: `Set aside ${NAME}.` })).toBeVisible();
       await expect(pairing(0)).toBeVisible();
-      for (const column of ["Cropping & reading", "Needs you"]) {
-        await expect(page.getByRole("region", { name: `${column}, 0`, exact: true })).toBeVisible();
-      }
+      await expect(page.getByRole("region", { name: "Needs you, 0", exact: true })).toBeVisible();
       const saved = page.getByRole("region", { name: /^Saved, \d+$/ });
       await expect(saved).toHaveAccessibleName("Saved, 0");
       await expect(saved.getByRole("heading", { name: "Set aside", exact: true })).toBeVisible();

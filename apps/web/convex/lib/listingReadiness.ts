@@ -15,7 +15,7 @@
  *   - **Photo intake (NEO-975).** Jason: "that should be optional IF the user
  *     fills in the price on a specific card." A save from an Add Cards run
  *     says `ownPriceStands`, and then the copy's own price (the tile's, else
- *     the run's Min price) is enough on its own; with neither, the common
+ *     the Default Price for Run) is enough on its own; with neither, the common
  *     price is still needed. Every other door leaves it off.
  *   - **Price, the drain's floor.** The copy's own floor (`minPriceCents`),
  *     else the owner's common price (`listingFloorCents`). The drain reads it

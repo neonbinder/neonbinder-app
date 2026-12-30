@@ -35,6 +35,12 @@
  *      remains, or when a kick landed while it ran (`drainRequested`).
  *      Otherwise rows that land after it wait for the next kick.
  *
+ * NEO-1098: each variant's first sheet read also saves BSC's sale values for
+ * price guidance (`priceGuide.saveSheetValues`, scheduled, outside the lease;
+ * it can never fail or delay a push). A price read borrows the same owner lease
+ * (`priceGuide.claimPriceRead`), so the two never read one seller's sheets at
+ * once.
+ *
  * Errors are per variant: one bad variant is recorded on its own sync record
  * and the drain moves on. A sign-in BSC refuses even after a refresh stops
  * the whole drain (every later call would fail the same way).
@@ -109,6 +115,7 @@ import {
   type PlannedBscPut,
 } from "./lib/bscSheetPlan";
 import { ensureBscSellerIdFetch } from "./bscSellerId";
+import { logSheetPrices, sheetPriceValues } from "./lib/priceGuide";
 import { storedProblems } from "../lib/collection/sync-report";
 import { applyListedDelta } from "./listedTotals";
 import { settleAwaitingRequests } from "./requests";
@@ -253,7 +260,9 @@ async function markSetupIncomplete(ctx: MutationCtx, ownerId: string, now: numbe
  *     arms with `userAction` itself, before its kick
  *     (`listingSync.syncVariant`);
  *   - another run's live lease: `busy`, and that run is asked to run once
- *     more on release (`drainRequested`).
+ *     more on release (`drainRequested`). NEO-1098: a price read's lease
+ *     (`drainLeaseFor`) is one of these, and gives way before its next sheet
+ *     call.
  * A claim clears `drainScheduledAt` and `drainRequested`. NEO-433: it also
  * spends the kick's link. The run holding the kick's token is the run the
  * function id names, so the watcher starts on that id; any other run (a stale
@@ -386,6 +395,7 @@ export const claimDrain = internalMutation({
       drainRequested: undefined,
       drainLeaseToken: args.leaseToken,
       drainLeaseExpiresAt: now + DRAIN_LEASE_MS,
+      drainLeaseFor: undefined,
       drainRunDeadAt: undefined,
       drainKickToken: undefined,
       drainKickFnId: undefined,
@@ -413,6 +423,10 @@ export const claimDrain = internalMutation({
  * for the next kick. `drainScheduledAt` is stamped with NOW (when it was
  * scheduled), the kick's own convention (`listingOutbox.kickListingDrain`: a
  * stamp under 10 minutes old is a live latch).
+ *
+ * NEO-1098: a price read gives its lease back here too (`next: "done"`), so a
+ * kick that landed while it read runs now. It drained nothing, so it stamps no
+ * `lastDrainAt`: a Sync press must not read its queued rows as already tried.
  */
 export const releaseDrain = internalMutation({
   args: {
@@ -439,9 +453,10 @@ export const releaseDrain = internalMutation({
     const patch: Partial<Doc<"marketplaceListingStates">> = {
       drainLeaseToken: undefined,
       drainLeaseExpiresAt: undefined,
+      drainLeaseFor: undefined,
       drainRequested: undefined,
       drainRunDeadAt: undefined,
-      lastDrainAt: now,
+      ...(state.drainLeaseFor === "prices" ? {} : { lastDrainAt: now }),
       lastUpdated: now,
     };
     const again =
@@ -1586,7 +1601,10 @@ interface BscWaitTarget {
 }
 
 /** What `drainOwnerImpl` needs of an action ctx (a stub in tests). */
-export type DrainCtx = Pick<ActionCtx, "runQuery" | "runMutation" | "runAction">;
+export type DrainCtx = Pick<ActionCtx, "runQuery" | "runMutation" | "runAction"> & {
+  /** NEO-1098: saves the sheet's sale values. A ctx without one saves none. */
+  scheduler?: Pick<ActionCtx["scheduler"], "runAfter">;
+};
 
 export interface DrainOptions {
   budgetMs?: number;
@@ -2108,6 +2126,7 @@ async function syncVariant(
     retry,
   );
   if (!sheet.ok) return await fail(sheet.failure);
+  await savePricesFromDrain(ctx, { ownerId, variantId, conditions, rows: sheet.sheet.rows, cards });
 
   // Seller id for the PUT: the stored account only (NEO-483). `claimDrain`
   // refuses a run without one, so a null here means it went under the run.
@@ -2333,6 +2352,47 @@ async function syncVariant(
 }
 
 /**
+ * NEO-1098 — saves the sale values of the sheets just read, one scheduled
+ * `saveSheetValues` per condition. It reads nothing back and never throws: a
+ * price save can never fail, delay or repeat a push.
+ */
+async function savePricesFromDrain(
+  ctx: DrainCtx,
+  args: {
+    ownerId: string;
+    variantId: Id<"selectorOptions">;
+    conditions: readonly string[];
+    rows: readonly BscSheetRow[];
+    cards: readonly NbVariantCard[];
+  },
+): Promise<void> {
+  if (!ctx.scheduler) return;
+  for (const condition of args.conditions) {
+    try {
+      const { values, counts } = sheetPriceValues({ rows: args.rows, cards: args.cards, condition });
+      await ctx.scheduler.runAfter(0, internal.priceGuide.saveSheetValues, {
+        ownerId: args.ownerId,
+        checklistId: args.variantId,
+        conditionKey: condition,
+        from: "drain",
+        values,
+        cardIds: args.cards.map((card) => card.cardId),
+      });
+      logSheetPrices("drain", counts);
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          msg: "price_guide_save_failed",
+          platform: "bsc",
+          operation: "drainSave",
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      );
+    }
+  }
+}
+
+/**
  * NEO-481 (risk R2) — whether BSC now shows the seller photos this push sent,
  * as one log line: sides sent, sides shown, and the same two for sides sent
  * over a seller photo BSC already had (a refresh). Nothing in BSC's API says a
@@ -2396,6 +2456,8 @@ export async function readSheets(
   /** NEO-415: awaited before a condition's first read (the ledger's step write); keeps the reads serial. */
   onCondition?: (condition: string) => Promise<void>,
   retry?: { pausesMs: readonly number[]; pause?: (ms: number) => Promise<void> },
+  /** NEO-1098: awaited before every filter set's read (a price read extends its lease); it may throw. */
+  beforeRead?: () => Promise<void>,
 ): Promise<{ ok: true; sheet: NarrowedBscSheet } | { ok: false; failure: BscSellerFailure }> {
   const sheets: NarrowedBscSheet[] = [];
   const seenProducts = new Set<string>();
@@ -2406,6 +2468,7 @@ export async function readSheets(
     await onCondition?.(condition);
     for (const filters of requests) {
       let attempt = 1;
+      await beforeRead?.();
       let r = await readBscSellerSheet(ctx, session, { filters, condition, attempt });
       while (!r.ok && isColdSheetAnswer(r.failure) && pausesUsed < pauses.length) {
         const pauseMs = pauses[pausesUsed];
@@ -2433,7 +2496,7 @@ export async function readSheets(
 }
 
 /** A 503 from BSC's gateway: the seller API was cold. The only answer `readSheets` retries. */
-function isColdSheetAnswer(failure: BscSellerFailure): boolean {
+export function isColdSheetAnswer(failure: BscSellerFailure): boolean {
   return failure.kind === "http" && failure.httpStatus === 503;
 }
 

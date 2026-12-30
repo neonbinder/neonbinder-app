@@ -16,7 +16,7 @@
 //
 // HOW THE SCREEN PROVES THE COMPARISON RAN. Three versions hold #315 ("Wrong card? Find it"
 // lists them), and the only rule that settles between them without a model is a printed serial
-// number, which this card lacks (its field is empty once the check is over). So a Matched, a
+// number, which this card lacks (once the check is over, the field in its Review is empty). So a Matched, a
 // Likely Base or a "Not sure which version this is." can only be a model's answer. A comparison
 // that never came back reads "Couldn't finish looking this one up." and one that was never
 // asked for "We hit the card-check limit": neither is accepted.
@@ -166,13 +166,15 @@ test(
         await expect(card).toHaveAccessibleName(label(bowe));
         await expect(card.getByText(new RegExp(`^${escapeRe(setTitle)} (Base|${PARALLELS.join("|")})$`))).toBeVisible();
       }
-      // No serial number was read, so no printed run settled it.
-      await expect(card.getByRole("textbox", { name: /^Serial number, / })).toHaveValue("");
+      // No serial number was read, so no printed run settled it: the tile shows the field only for one, or
+      // for a print run, and these checklists have none. Its Review always has it (NEO-1098), empty below.
+      await expect(card.getByRole("textbox", { name: /^Serial number, / })).toHaveCount(0);
       await expectAccessible(page, { label: "Add cards on a set, a card the live check answered" });
 
       // Three versions hold this card: the model had a choice to make.
       await card.getByRole("button", { name: /^Review / }).click();
       const review = page.getByRole("dialog", { name: new RegExp(`^(${escapeRe(label(bowe))}|No card picked)$`) });
+      await expect(review.getByRole("textbox", { name: /^Serial number, / })).toHaveValue("");
       await review.getByRole("button", { name: "Wrong card? Find it", exact: true }).click();
       await review.getByRole("combobox", { name: `Find the card in ${setTitle}`, exact: true }).fill(bowe.playerName);
       const found = review.getByRole("listbox", { name: "Cards", exact: true }).getByRole("option");

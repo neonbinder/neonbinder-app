@@ -108,6 +108,7 @@ import { getInventoryItem, openEbaySellerSession } from "./adapters/ebaySeller";
 import { TEST_OUTBOX_SEQ, TEST_SALE_ORDER_PREFIX, TEST_SYNC_MARK } from "./lib/testSeedMarks";
 import { EBAY_NO_SHIPPING_SERVICE_REFUSAL } from "../lib/marketplace/listing-copy";
 import { bscConditionFor, type BscEra } from "./lib/bscConditions";
+import { clearPriceGuidePage, PRICE_GUIDE_CLEAR_ROWS } from "./lib/priceGuideWrites";
 import { buildListingSku } from "./lib/listingSku";
 import { foldBscTargets, type ListingCopy } from "./lib/bscSheetPlan";
 import { hasListingCondition } from "./lib/listingReadiness";
@@ -292,7 +293,7 @@ const resetCountsFields = {
   // NEO-370: the caller's marketplace listing rows, all four tables
   // (outbox, per-variant syncs, per-platform states, sales) summed, plus
   // (NEO-759) the stored listed totals and the link and settings rows, plus
-  // (NEO-831) the caller's sale stickers.
+  // (NEO-831) the caller's sale stickers, plus (NEO-1098) their price guidance.
   marketplaceListing: v.number(),
 };
 
@@ -343,8 +344,21 @@ export const resetMyTestState = action({
       batchedCopies += deleted;
       if (deleted < RESET_COPIES_PER_BATCH) break;
     }
+    // NEO-1098 — price guidance is a row per card read, so it goes in batches too.
+    let priceGuideRows = 0;
+    for (;;) {
+      const { deleted }: { deleted: number } = await ctx.runMutation(internal.testing.resetMyTestStatePriceGuideBatch, {
+        userId,
+      });
+      priceGuideRows += deleted;
+      if (deleted < PRICE_GUIDE_CLEAR_ROWS) break;
+    }
     const rows: ResetCounts = await ctx.runMutation(internal.testing.resetMyTestStateRows, { userId });
-    const counts: ResetCounts = { ...rows, collectionCopies: rows.collectionCopies + batchedCopies };
+    const counts: ResetCounts = {
+      ...rows,
+      collectionCopies: rows.collectionCopies + batchedCopies,
+      marketplaceListing: rows.marketplaceListing + priceGuideRows,
+    };
     const ns = fakeBscNamespaceOf(userId);
     if (ns) {
       // NEO-628: the caller's own BSC call gate goes with their namespace (a
@@ -396,6 +410,23 @@ export const resetMyTestStateCopiesBatch = internalMutation({
       .take(RESET_COPIES_PER_BATCH);
     for (const row of sections) await ctx.db.delete(row._id);
     return { deleted: rows.length };
+  },
+});
+
+/**
+ * NEO-1098 — one batch of {@link resetMyTestState}'s price guidance delete (up
+ * to `PRICE_GUIDE_CLEAR_ROWS` of `userId`'s rows, checklist rows first). The
+ * action calls it until a batch comes back short. Internal; `userId` comes only
+ * from the public action's verified Clerk subject.
+ */
+export const resetMyTestStatePriceGuideBatch = internalMutation({
+  args: { userId: v.string() },
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx, { userId }): Promise<{ deleted: number }> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test reset is not enabled on this deployment");
+    }
+    return { deleted: await clearPriceGuidePage(ctx, userId) };
   },
 });
 
@@ -841,6 +872,80 @@ export function checkFakeBscFaultRules(rules: FakeBscFaultRule[]): void {
   }
 }
 
+/** NEO-1098: most entries one sheet-price call sets (the fake's own cap). */
+export const MAX_FAKE_BSC_SHEET_PRICES = 500;
+/** The highest price, in dollars, the fake takes on a sheet row. */
+export const MAX_FAKE_BSC_SHEET_PRICE_DOLLARS = 100_000;
+
+/**
+ * One card's market values on the caller's fake seller sheet (CONTRACT.md,
+ * "Seller sheet market prices"): dollars, numbers, as real BSC sends them.
+ * No `condition` = every condition.
+ */
+export const fakeBscSheetPriceValidator = v.object({
+  cardId: v.string(),
+  condition: v.optional(v.string()),
+  lastSoldPrice: v.optional(v.number()),
+  leastPriceForType: v.optional(v.number()),
+});
+type FakeBscSheetPrice = (typeof fakeBscSheetPriceValidator)["type"];
+
+function checkFakeBscSheetPriceCount(count: number): void {
+  if (count > MAX_FAKE_BSC_SHEET_PRICES) {
+    throw new Error(`Set at most ${MAX_FAKE_BSC_SHEET_PRICES} sheet prices`);
+  }
+}
+
+/** Throws on the first entry the fake would refuse. An empty list clears. */
+export function checkFakeBscSheetPrices(prices: FakeBscSheetPrice[]): void {
+  checkFakeBscSheetPriceCount(prices.length);
+  const seen = new Set<string>();
+  for (const price of prices) {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(price.cardId)) throw new Error("A sheet price's cardId must be a BSC card id");
+    const { condition } = price;
+    if (condition !== undefined && (condition.length < 1 || condition.length > 32 || condition.toLowerCase() === "all")) {
+      throw new Error("A sheet price's condition is one condition, or none for every condition");
+    }
+    if (price.lastSoldPrice === undefined && price.leastPriceForType === undefined) {
+      throw new Error("A sheet price needs lastSoldPrice or leastPriceForType");
+    }
+    for (const dollars of [price.lastSoldPrice, price.leastPriceForType]) {
+      if (dollars === undefined) continue;
+      if (!Number.isFinite(dollars) || dollars < 0 || dollars > MAX_FAKE_BSC_SHEET_PRICE_DOLLARS) {
+        throw new Error(`A sheet price is from 0 to ${MAX_FAKE_BSC_SHEET_PRICE_DOLLARS} dollars`);
+      }
+    }
+    const key = `${price.cardId}|${condition ?? ""}`;
+    if (seen.has(key)) throw new Error("A sheet price repeats a cardId and condition");
+    seen.add(key);
+  }
+}
+
+/**
+ * NEO-1098: one `testing.setMyBscSheetPrices` entry: the fake's own, or one
+ * naming an NB card (`nbCardId`) instead of the fake's `cardId`, for a spec that
+ * only knows the card it made. Exactly one of the two.
+ */
+export const myBscSheetPriceValidator = v.object({
+  ...fakeBscSheetPriceValidator.fields,
+  cardId: v.optional(v.string()),
+  nbCardId: v.optional(v.id("cardChecklist")),
+});
+
+/** NEO-1098: each card's own BuySportsCards id, from its link; null where the card is gone or has none. */
+export const bscRefsOfCards = internalQuery({
+  args: { cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.array(v.union(v.string(), v.null())),
+  handler: async (ctx, args) => {
+    const refs: Array<string | null> = [];
+    for (const cardId of args.cardIds) {
+      const card = await ctx.db.get(cardId);
+      refs.push(card?.platformData?.bsc?.ref || null);
+    }
+    return refs;
+  },
+});
+
 /** Throws on an order `parseBscOrder` could not read back. */
 export function checkFakeBscOrder(order: FakeBscOrder): void {
   const fits = (s: string | undefined, max: number) => s === undefined || (s.trim() !== "" && s.length <= max);
@@ -895,6 +1000,38 @@ export const setMyBscFaults = action({
     const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.setFaults, { ns, rules: args.rules });
     requireFakeBscDone(done, "set the fault rules");
     return { rules: args.rules.length };
+  },
+});
+
+/**
+ * NEO-1098 — replace the market prices on the caller's fake seller sheet
+ * (`lastSoldPrice`, `leastPriceForType`); `[]` clears them. A single-condition
+ * read carries them; with none set no row has either. The fake's reset clears
+ * them with the rest of the namespace. An entry may name an NB card
+ * (`nbCardId`): its BuySportsCards id is read from the card's link here.
+ */
+export const setMyBscSheetPrices = action({
+  args: { prices: v.array(myBscSheetPriceValidator) },
+  returns: v.object({ prices: v.number() }),
+  handler: async (ctx, args) => {
+    const ns = await callerFakeBscNamespace(ctx);
+    checkFakeBscSheetPriceCount(args.prices.length);
+    if (args.prices.some((p) => (p.cardId === undefined) === (p.nbCardId === undefined))) {
+      throw new Error("A sheet price names its card by cardId or nbCardId, one of the two");
+    }
+    const nbCardIds = args.prices.flatMap((p) => (p.nbCardId === undefined ? [] : [p.nbCardId]));
+    const refs: Array<string | null> =
+      nbCardIds.length === 0 ? [] : await ctx.runQuery(internal.testing.bscRefsOfCards, { cardIds: nbCardIds });
+    const refOf = new Map(nbCardIds.map((id, i) => [id, refs[i]]));
+    const prices = args.prices.map(({ cardId, nbCardId, ...price }) => {
+      const ref = nbCardId === undefined ? cardId : refOf.get(nbCardId);
+      if (!ref) throw new Error("That card has no BuySportsCards id to set a sheet price on");
+      return { ...price, cardId: ref };
+    });
+    checkFakeBscSheetPrices(prices);
+    const done: FakeBscControlResult = await ctx.runAction(internal.fakeBsc.setSheetPrices, { ns, prices });
+    requireFakeBscDone(done, "set the sheet prices");
+    return { prices: prices.length };
   },
 });
 
@@ -2126,6 +2263,7 @@ export const seedMyTestKilledDrain = mutation({
     await ctx.db.patch(state._id, {
       drainLeaseToken: leaseToken,
       drainLeaseExpiresAt: now + DRAIN_LEASE_MS,
+      drainLeaseFor: undefined,
       lastUpdated: now,
     });
     await ctx.db.patch(record._id, {

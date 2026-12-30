@@ -67,7 +67,7 @@ interface PanelRow {
 // Naming a checklist
 // ---------------------------------------------------------------------------
 
-const KIND_ORDER: Record<VariantKind, number> = { base: 0, insert: 1, parallel: 2, other: 3 };
+export const KIND_ORDER: Record<VariantKind, number> = { base: 0, insert: 1, parallel: 2, other: 3 };
 
 /** How a checklist is named and ordered here. */
 export interface ChecklistName {
@@ -320,10 +320,13 @@ export function LoadBoundary({
   message,
   retryLabel,
   onRetry,
+  className = "",
   children,
 }: {
   message: string;
   retryLabel: string;
+  /** For the message's box, where it stands in another's layout. */
+  className?: string;
   /** What must be forgotten before the next go. */
   onRetry?: () => void;
   children: ReactNode;
@@ -331,7 +334,7 @@ export function LoadBoundary({
   return (
     <Sentry.ErrorBoundary
       fallback={({ resetError }) => (
-        <div className="flex flex-col items-start gap-3">
+        <div className={`flex flex-col items-start gap-3 ${className}`}>
           <p role="alert" className="text-sm text-notice-danger-ink">
             {message}
           </p>

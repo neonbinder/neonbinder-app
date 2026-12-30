@@ -36,6 +36,7 @@ import { isWideCheck, loadIntakeCheck, pairCheckOf } from "./intakeIdentifyReads
 import { INTAKE_MAX_CANDIDATES } from "./lib/intakeMatch";
 import { resolveIntakeThresholds } from "./lib/intakeThresholds";
 import { parseSerial } from "./lib/intakeVerdict";
+import { schedulePriceRead } from "./lib/priceGuideWrites";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
   intakeDecidedByValidator,
@@ -559,6 +560,11 @@ export const commitVerdict = internalMutation({
     };
     if (stored) await ctx.db.patch(stored._id, notes);
     else await ctx.db.insert("intakePairChecks", { matchId: row._id, ...notes });
+
+    // NEO-1098: a wide run's cards are named here, often after its last match
+    // sync, so the card's checklist asks for its prices too. Only schedules.
+    const named = card ? await ctx.db.get(card) : null;
+    if (named) await schedulePriceRead(ctx, run, named.selectorOptionId);
 
     const scope = row.scope ?? run.scope;
     const pickLevel: IntakePickLevel =

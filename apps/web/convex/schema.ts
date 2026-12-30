@@ -6898,6 +6898,24 @@ export default defineSchema({
     drainLeaseToken: v.optional(v.string()),
     drainLeaseExpiresAt: v.optional(v.number()),
     /**
+     * NEO-1098: set while the lease above is held by a price read
+     * (`priceGuide.claimPriceRead`), not a drain: no sync is running, and its
+     * release stamps no `lastDrainAt`. Absent for a drain.
+     */
+    drainLeaseFor: v.optional(v.literal("prices")),
+    /**
+     * NEO-1098: set on a BuySportsCards row when a price read ended because the
+     * marketplace was not answering, cleared when it next answers. No price
+     * read calls it until a minute after `failedAt` (`priceGuide`). `again`:
+     * the second failure in a row, so the wait is just over five minutes and
+     * only something queued since asks again.
+     * `readDue`: a read is already scheduled for the end of that minute.
+     * It also holds the time a read was put off to because the shared call gate
+     * was not clear: no read of this seller's failed, and `failedAt` is a minute
+     * before that time. A drain and a Sync never read it.
+     */
+    priceHold: v.optional(v.object({ failedAt: v.number(), again: v.boolean(), readDue: v.boolean() })),
+    /**
      * NEO-555: held while one poll of this owner's orders runs, so the cron's
      * poll and the testing "poll now" never overlap (`listingSales.claimPoll`).
      * A poll that died holding it is replaced once `pollLeaseExpiresAt` passes.
@@ -8075,6 +8093,55 @@ export default defineSchema({
     // Every read: the upsert (eq kind, eq key, .first()); the whole table
     // (full range, take MAX_CAPTION_WORDS).
     .index("by_kind_key", ["kind", "key"]),
+
+  /**
+   * ── NEO-1098: price guidance, one card's values ──────────────────────────
+   *
+   * The sale values read from an owner's own seller sheet for one card under
+   * one condition. Latest values only, no history. Guidance to show the owner:
+   * never a source of truth, and never written into `minPriceCents` or
+   * `variantCommonPrices`. Each owner sees only what was read through their own
+   * connection. One row per card (not one per checklist), so a refresh writes
+   * only the cards that changed.
+   *
+   * `source` and `conditionKey` are the sync boundary's own words and are never
+   * returned to a client. Written by `priceGuide.saveSheetValues` only. Cleared
+   * when the owner's connection is removed. Never `.unique()` on
+   * `by_owner_card`: the newest row wins.
+   */
+  priceGuideValues: defineTable({
+    ownerId: v.string(),
+    source: v.literal("bsc"),
+    checklistId: v.id("selectorOptions"),
+    conditionKey: v.string(),
+    cardId: v.id("cardChecklist"),
+    lastSoldCents: v.optional(v.number()),
+    lowestListedCents: v.optional(v.number()),
+  })
+    .index("by_owner_card", ["ownerId", "cardId"])
+    .index("by_owner_source_checklist_condition", ["ownerId", "source", "checklistId", "conditionKey"]),
+
+  /**
+   * ── NEO-1098: price guidance, one checklist's read state ─────────────────
+   *
+   * Per owner, checklist and condition: `queuedAt` while a read waits (the
+   * queue `priceGuide.readQueued` drains), `triedAt` when one last started,
+   * `readAt` when values were last saved, and `suggestedCents`, the common price
+   * suggested from the checklist's cards' last sold and lowest listed
+   * (`lib/priceGuide.suggestedPriceCents`).
+   */
+  priceGuideChecklists: defineTable({
+    ownerId: v.string(),
+    source: v.literal("bsc"),
+    checklistId: v.id("selectorOptions"),
+    conditionKey: v.string(),
+    queuedAt: v.optional(v.number()),
+    triedAt: v.optional(v.number()),
+    readAt: v.optional(v.number()),
+    suggestedCents: v.optional(v.number()),
+  })
+    .index("by_owner_checklist_source_condition", ["ownerId", "checklistId", "source", "conditionKey"])
+    .index("by_owner_queued", ["ownerId", "queuedAt"]),
 
   /**
    * ── NEO-787: the admin dashboard's nightly usage counts ──────────────────

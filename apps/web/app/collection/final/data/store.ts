@@ -82,6 +82,7 @@ import { createContext, useContext, useMemo } from "react";
 import type { BrowseFilter, CardRequest, NewCardRequest } from "../store";
 import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import type { CardTitleFacts } from "@/lib/collection/title-add-on";
+import type { SuggestedPriceOffer } from "@/convex/lib/priceGuide";
 import type {
   AddManyResult,
   BinderNeeds,
@@ -826,6 +827,47 @@ export interface ChangeVersionExtension {
   change(copy: Copy, card: Card): Promise<{ copyId: CopyId; merged: boolean }>;
 }
 
+// --- NEO-1098: price guidance ------------------------------------------------
+
+/**
+ * What recent sales say about a card, in cents. Guidance to read: it never
+ * fills a price field or changes a price.
+ */
+export interface CardPrices {
+  lastSoldCents?: number;
+  lowestListedCents?: number;
+}
+
+/** One card asked about, in the condition in hand; absent = the collector's default. */
+export interface CardPricesAsk {
+  cardId: CardId;
+  condition?: Condition;
+  /** A graded copy: the answer holds no value for it. */
+  graded?: boolean;
+}
+
+/** How `useCardPrices` keys its answers: by card, condition and graded, never by position. */
+export const cardPricesKey = (cardId: string, condition?: Condition, graded?: boolean): string =>
+  `${cardId}|${condition ?? ""}${graded ? "|graded" : ""}`;
+
+/** A checklist's suggested common price, in cents, and what to show for it. */
+export interface SuggestedPrice {
+  suggestedCents: number;
+  /** `convex/lib/priceGuide.suggestedPriceOffer`. */
+  offer: SuggestedPriceOffer;
+}
+
+/**
+ * The price guidance reads (`convex/priceGuide`; the demo has fixed samples).
+ * Each member is a hook over everything its screen asks about at once. A card
+ * or checklist with no value, or still loading, is absent from the map.
+ */
+export interface PriceGuideExtension {
+  useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, CardPrices>;
+  /** The suggested common price, by checklist. */
+  useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, SuggestedPrice>;
+}
+
 export interface CollectionStoreValue {
   kind: "demo" | "convex";
   capabilities: Capabilities;
@@ -837,6 +879,7 @@ export interface CollectionStoreValue {
   binderMemory?: BinderMemoryExtension;
   listing?: ListingExtension;
   changeVersion?: ChangeVersionExtension;
+  priceGuide?: PriceGuideExtension;
 }
 
 export const CollectionStoreContext = createContext<CollectionStoreValue | null>(null);
@@ -969,6 +1012,27 @@ const noGate = (): ListingGateView => NO_LISTING_GATE;
 export function useListingGate(homeId: ContainerId | null, variantId: VariantId | null): ListingGateView | undefined {
   const ext = useListing();
   return (ext?.useGate ?? noGate)(homeId, variantId);
+}
+
+const NO_CARD_PRICES: ReadonlyMap<string, CardPrices> = new Map();
+const noCardPrices = () => NO_CARD_PRICES;
+const NO_SUGGESTED_PRICES: ReadonlyMap<string, SuggestedPrice> = new Map();
+const noSuggestedPrices = () => NO_SUGGESTED_PRICES;
+
+/**
+ * NEO-1098 — the saved values for the cards asked (`PriceGuideExtension`), by
+ * `cardPricesKey`; empty in a store with none (a test's). Call it every render,
+ * like a hook, once for everything a screen shows: never once per row.
+ */
+export function useCardPrices(asks: readonly CardPricesAsk[]): ReadonlyMap<string, CardPrices> {
+  const guide = useContext(CollectionStoreContext)?.priceGuide;
+  return (guide?.useCardPrices ?? noCardPrices)(asks);
+}
+
+/** NEO-1098 — the suggested common price of each checklist asked that has one. Call it every render, like a hook. */
+export function useSuggestedPrices(variantIds: readonly VariantId[]): ReadonlyMap<string, SuggestedPrice> {
+  const guide = useContext(CollectionStoreContext)?.priceGuide;
+  return (guide?.useSuggestedPrices ?? noSuggestedPrices)(variantIds);
 }
 
 /** NEO-360 — real share links; `undefined` when the store has none (the demo). */

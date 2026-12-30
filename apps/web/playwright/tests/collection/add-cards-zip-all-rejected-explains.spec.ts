@@ -111,7 +111,7 @@ test(
     await expect(page.getByText("This run's photos are all in")).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: /^Sent / })).toHaveCount(0);
     await expect(
-      page.getByRole("region", { name: /^(Cropping & reading|Pairing & matching|Needs you|Saved), \d+$/ }),
+      page.getByRole("region", { name: /^(Reading & matching|Needs you|Saved), \d+$/ }),
     ).toHaveCount(0);
     await expectAccessible(page, { label: "Add cards, a zip nothing in it could be used" });
 
