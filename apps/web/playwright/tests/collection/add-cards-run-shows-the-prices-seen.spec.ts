@@ -15,10 +15,12 @@
 // lanes, has an empty box. Eleven of its cards have a price seen, so the line suggests their
 // median, 32¢ (each card at the lower of its two), in a button after the quick prices. One press
 // sets it: the line stays with $0.32 in its box and the suggestion pressed, and Undo empties it.
-// "Doesn't cover every marketplace." is read once: by that suggestion (with none, in Needs you:
-// home/add-cards-demo's). Saving the card with no price is refused, and its "Price tag first"
+// "Doesn't cover every marketplace." is read once: by that suggestion while there is one.
+// Saving the card with no price is refused, and its "Price tag first"
 // note suggests the same 32¢: with two suggestions on the page, only the first (Common Prices)
 // says it. Review is modal, so it says it once itself, under its price.
+// A second run, of the first card alone, finds a price on that one card: too few to suggest a
+// common price, so the caveat ends Needs you instead.
 //
 // NO MODEL IS CALLED for the card check: what it reads and says is recorded per pair
 // (support/wide-pick.ts). The photos are the real 2014 Score scans of the other intake specs
@@ -26,7 +28,7 @@
 //
 // R7/R7a: reads the seed's 2024 Topps Chrome Base and never writes it (SET-REGISTRY.md).
 // Writes only the signed-in user's own rows: a minted box that lists nowhere (deleted), every
-// other box in-person (left so, as the listing specs leave them), one intake run whose cards
+// other box in-person (left so, as the listing specs leave them), two intake runs whose cards
 // are never saved (closed), Base's common price (undone, so none), the seller's sign-in
 // (listing for the length of the spec, then saved again not syncing, which drops the prices
 // read) and the prices on the worker's own fake sheet (cleared by the `bscFake` fixture).
@@ -55,6 +57,7 @@ import {
 } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
+  NOT_EVERY_MARKETPLACE,
   SEEN_PRICE_BUTTON,
   SUGGESTION_CARDS,
   connectPriceSeller,
@@ -128,15 +131,18 @@ test(
         { front: "03-bowe-front.jpg", back: "04-bowe-back.jpg", answers: read(listedOnly) },
         { front: "05-bell-front.jpg", back: "06-bell-back.jpg", answers: read(neither) },
       ]);
-      await page.goto("/inventory?tab=add");
-      await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
-      await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
-      await drillSetPanelToSet(page, TOPPS_CHROME_2024);
-      await pickUseButton(page, SET_TITLE).click();
-      await intakeDropzone(page).setInputFiles(photos);
-      await expectPhotosSent(page, 6, { timeout: PIPELINE });
-      await expect(page).toHaveURL(/[?&]run=/);
-      runUrl = page.url();
+      const startRun = async (files: typeof photos) => {
+        await page.goto("/inventory?tab=add");
+        await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+        await page.getByRole("combobox", { name: "Put them in this box" }).selectOption({ label: boxName });
+        await drillSetPanelToSet(page, TOPPS_CHROME_2024);
+        await pickUseButton(page, SET_TITLE).click();
+        await intakeDropzone(page).setInputFiles(files);
+        await expectPhotosSent(page, files.length, { timeout: PIPELINE });
+        await expect(page).toHaveURL(/[?&]run=/);
+        runUrl = page.url();
+      };
+      await startRun(photos);
       await expect(runLine).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
 
       // --- What each tile offers ----------------------------------------------------------------------------
@@ -275,10 +281,29 @@ test(
       await expect(priceOf(neitherTile, neither)).toHaveValue("");
       await nothingSaved();
 
+      const closeRun = async () => {
+        await doneButton.click();
+        await expect(runClosedNote).toBeVisible();
+        runUrl = "";
+      };
+      await closeRun();
+
+      // --- A price on one card only suggests nothing: the caveat ends Needs you instead ---------------------------
+      // Connected afresh: the prices read above are dropped, so this one is all there is.
+      await connectPriceSeller(page);
+      await bscFake.setSheetPrices([{ nbCardId: both.id, lastSoldPrice: 0.46, leastPriceForType: 0.25 }]);
+      await startRun(photos.slice(0, 2));
+      await expect(runLine).toHaveText("Everything is read. 1 waiting for you, 0 saved.", { timeout: PIPELINE });
+      await expect(seenButtons(bothTile)).toHaveCount(2);
+      await expect(commonPrice).toHaveValue("");
+      await expect(quick.getByRole("button")).toHaveCount(6);
+      await expect(prices.getByRole("button", { name: /, the suggested common price$/ })).toHaveCount(0);
+      await expect(visibleCaveat(page)).toHaveCount(1);
+      // The lane's last words, after its last card.
+      expect((await waiting.ariaSnapshot()).trimEnd().split("\n").at(-1)).toContain(NOT_EVERY_MARKETPLACE);
+
       // --- Clean up (R7): nothing was saved -------------------------------------------------------------------------
-      await doneButton.click();
-      await expect(runClosedNote).toBeVisible();
-      runUrl = "";
+      await closeRun();
       await disconnectPriceSeller(page);
       connected = false;
       await deleteBoxNamed(page, boxName);
