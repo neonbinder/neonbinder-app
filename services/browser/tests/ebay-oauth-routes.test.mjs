@@ -21,7 +21,7 @@ import { createServer } from "node:http";
 
 const require = createRequire(import.meta.url);
 const { createEbayOAuthRouter } = require("../dist/routes/ebay-oauth");
-const { EBAY_SCOPES, refreshAccessToken } = require("../dist/services/ebay-oauth");
+const { EBAY_REQUEST_TIMEOUT_MS, EBAY_SCOPES, refreshAccessToken } = require("../dist/services/ebay-oauth");
 const { credentialRateLimitKey } = require("../dist/rate-limit");
 
 // ---------------------------------------------------------------------------
@@ -778,6 +778,38 @@ describe("seller refresh grant — scope (NEO-1124)", () => {
       assert.equal(fallbackLines().length, 0);
     });
   }
+
+  /** A refusal that takes `ms` of the injected clock; records each grant's timeout. */
+  async function slowRefusal(t, ms) {
+    let clock = NOW;
+    const timeout = t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
+    answer(() => {
+      clock += ms;
+      return refused("invalid_scope");
+    }, granted);
+    const config = { environment: "sandbox", clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, ruName: RU_NAME };
+    const result = await refreshAccessToken(config, REFRESH, { fetchImpl: fakeFetch, now: () => clock }).then(
+      (tokens) => ({ tokens }),
+      (err) => ({ err }),
+    );
+    return { ...result, timeouts: timeout.mock.calls.map((c) => c.arguments[0]) };
+  }
+
+  it("a slow refusal leaves the retry only the remainder of one timeout", async (t) => {
+    const { tokens, timeouts } = await slowRefusal(t, 7000);
+    assert.equal(tokens.accessToken, ACCESS_2);
+    assert.deepEqual(timeouts, [EBAY_REQUEST_TIMEOUT_MS, EBAY_REQUEST_TIMEOUT_MS - 7000]);
+  });
+
+  it("no time left → no second grant, classified as a timeout", async (t) => {
+    const { err, timeouts } = await slowRefusal(t, EBAY_REQUEST_TIMEOUT_MS);
+    assert.equal(err.kind, "unavailable");
+    assert.equal(err.upstreamStatus, undefined);
+    assert.equal(err.oauthError, undefined);
+    assert.equal(ebay.calls.length, 1);
+    assert.deepEqual(timeouts, [EBAY_REQUEST_TIMEOUT_MS]);
+    assert.equal(fallbackLines().length, 0);
+  });
 
   it("a caller that names its scopes gets one grant with exactly those (the probe)", async () => {
     answer(() => refused("invalid_scope"), granted);

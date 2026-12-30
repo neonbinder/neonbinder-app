@@ -408,6 +408,11 @@ export async function exchangeAuthorizationCode(
  * if, eBay answers that with `invalid_scope` or `invalid_request`, one more
  * grant asks for EBAY_SCOPES, and its answer is the answer.
  *
+ * Both of those grants share ONE single-grant timeout: the retry gets only
+ * what the first left, and with nothing left it is not sent and the call ends
+ * as a timeout does. Convex gives up on this route soon after, so a second
+ * full timeout could store a refresh token over a newer sign-in.
+ *
  * With `scopes` (NEO-555's probe) exactly those are asked for, once; eBay
  * wants a subset of the consented scopes.
  */
@@ -417,12 +422,14 @@ export async function refreshAccessToken(
   deps: EbayOAuthDeps = {},
   scopes?: readonly string[],
 ): Promise<EbayTokenResult> {
-  const grant = (asked?: readonly string[]) => {
+  const grant = (asked?: readonly string[], grantDeps: EbayOAuthDeps = deps) => {
     const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken });
     if (asked) form.set("scope", asked.join(" "));
-    return tokenGrant(config, form, deps);
+    return tokenGrant(config, form, grantDeps);
   };
   if (scopes) return grant(scopes);
+  const now = deps.now ?? Date.now;
+  const deadline = now() + (deps.timeoutMs ?? EBAY_REQUEST_TIMEOUT_MS);
   try {
     return await grant();
   } catch (err) {
@@ -432,12 +439,14 @@ export async function refreshAccessToken(
     ) {
       throw err;
     }
+    const timeoutMs = deadline - now();
+    if (timeoutMs <= 0) throw new EbayOAuthError("unavailable");
     logEbayRefreshScopeFallback({
       environment: config.fake ? "fake" : config.environment,
       ebay_status: err.upstreamStatus,
       ebay_error: err.oauthError,
     });
-    return grant(EBAY_SCOPES);
+    return grant(EBAY_SCOPES, { ...deps, timeoutMs });
   }
 }
 
