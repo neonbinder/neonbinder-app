@@ -413,6 +413,7 @@ import type * as lib_searchQueryClamp from "../lib/searchQueryClamp.js";
 import type * as lib_selectorAncestry from "../lib/selectorAncestry.js";
 import type * as lib_selectorLeagues from "../lib/selectorLeagues.js";
 import type * as lib_selectorTeams from "../lib/selectorTeams.js";
+import type * as lib_serialAsk from "../lib/serialAsk.js";
 import type * as lib_serverActor from "../lib/serverActor.js";
 import type * as lib_setLevelTeamWrite from "../lib/setLevelTeamWrite.js";
 import type * as lib_setTeamFromName from "../lib/setTeamFromName.js";
@@ -1034,6 +1035,7 @@ declare const fullApi: ApiFromModules<{
   "lib/selectorAncestry": typeof lib_selectorAncestry;
   "lib/selectorLeagues": typeof lib_selectorLeagues;
   "lib/selectorTeams": typeof lib_selectorTeams;
+  "lib/serialAsk": typeof lib_serialAsk;
   "lib/serverActor": typeof lib_serverActor;
   "lib/setLevelTeamWrite": typeof lib_setLevelTeamWrite;
   "lib/setTeamFromName": typeof lib_setTeamFromName;
