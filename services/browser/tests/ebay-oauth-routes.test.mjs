@@ -21,7 +21,7 @@ import { createServer } from "node:http";
 
 const require = createRequire(import.meta.url);
 const { createEbayOAuthRouter } = require("../dist/routes/ebay-oauth");
-const { EBAY_SCOPES } = require("../dist/services/ebay-oauth");
+const { EBAY_SCOPES, refreshAccessToken } = require("../dist/services/ebay-oauth");
 const { credentialRateLimitKey } = require("../dist/rate-limit");
 
 // ---------------------------------------------------------------------------
@@ -313,7 +313,7 @@ describe("POST /oauth/ebay/connect — code grant", () => {
 });
 
 describe("POST /oauth/ebay/connect — refresh-token seed", () => {
-  it("runs a refresh grant with the NB scopes and stores the presented refresh token", async () => {
+  it("runs a refresh grant with no scope and stores the presented refresh token", async () => {
     ebay.token = () => json(200, { access_token: ACCESS, expires_in: ACCESS_TTL_S });
     const res = await post("/oauth/ebay/connect", { key: KEY, refreshToken: SEED_REFRESH });
 
@@ -329,7 +329,7 @@ describe("POST /oauth/ebay/connect — refresh-token seed", () => {
     const form = ebay.calls[0].form;
     assert.equal(form.get("grant_type"), "refresh_token");
     assert.equal(form.get("refresh_token"), SEED_REFRESH);
-    assert.equal(form.get("scope"), EBAY_SCOPES.join(" "));
+    assert.equal(form.has("scope"), false);
     assert.equal(form.has("redirect_uri"), false);
 
     assert.deepEqual(store.map.get(KEY), {
@@ -559,7 +559,7 @@ describe("POST /oauth/ebay/refresh", () => {
     const form = ebay.calls[0].form;
     assert.equal(form.get("grant_type"), "refresh_token");
     assert.equal(form.get("refresh_token"), REFRESH);
-    assert.equal(form.get("scope"), EBAY_SCOPES.join(" "));
+    assert.equal(form.has("scope"), false);
   });
 
   it("stores a refresh token if eBay ever rotates one", async () => {
@@ -660,6 +660,138 @@ describe("POST /oauth/ebay/refresh", () => {
 
 // ---------------------------------------------------------------------------
 // Configuration
+describe("seller refresh grant — scope (NEO-1124)", () => {
+  const FIVE = [
+    "https://api.ebay.com/oauth/api_scope",
+    "https://api.ebay.com/oauth/api_scope/sell.inventory",
+    "https://api.ebay.com/oauth/api_scope/sell.account",
+    "https://api.ebay.com/oauth/api_scope/sell.fulfillment",
+    "https://api.ebay.com/oauth/api_scope/commerce.identity.readonly",
+  ];
+  const granted = () => json(200, { access_token: ACCESS_2, expires_in: ACCESS_TTL_S });
+  const refused = (error) => json(400, { error, error_description: `echo ${REFRESH} SENTINEL` });
+
+  /** Answer the token calls in order; a call past the list fails the test's count. */
+  function answer(...responders) {
+    ebay.token = () => (responders.shift() ?? (() => json(500, {})))();
+  }
+
+  function fallbackLines() {
+    return logs
+      .filter((l) => l.startsWith("{"))
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.msg === "ebay_refresh_scope_fallback");
+  }
+
+  it("keeps the fallback list at the five scopes every consent includes", () => {
+    assert.deepEqual([...EBAY_SCOPES], FIVE);
+  });
+
+  for (const error of ["invalid_scope", "invalid_request"]) {
+    it(`${error} on the no-scope grant → one retry with the five scopes, 200`, async () => {
+      seedConnected();
+      answer(() => refused(error), granted);
+
+      const res = await post("/oauth/ebay/refresh", { key: KEY });
+
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body, { token: ACCESS_2, expiresAt: NOW + ACCESS_TTL_S * 1000 });
+      assert.equal(ebay.calls.length, 2);
+      assert.equal(ebay.calls[0].form.has("scope"), false);
+      assert.equal(ebay.calls[1].form.get("scope"), FIVE.join(" "));
+      assert.equal(ebay.calls[1].form.get("grant_type"), "refresh_token");
+      assert.equal(ebay.calls[1].form.get("refresh_token"), REFRESH);
+      assert.equal(store.map.get(KEY).token, ACCESS_2);
+      assert.equal(store.map.get(KEY).refreshToken, REFRESH);
+      // Exactly these fields: no token, key or user id.
+      assert.deepEqual(fallbackLines(), [
+        { msg: "ebay_refresh_scope_fallback", environment: "sandbox", ebay_status: 400, ebay_error: error },
+      ]);
+      assert.equal(ebayLogLines()[0].success, true);
+    });
+  }
+
+  it("the seed connect falls back the same way", async () => {
+    answer(() => refused("invalid_scope"), granted);
+    const res = await post("/oauth/ebay/connect", { key: KEY, refreshToken: SEED_REFRESH });
+    assert.equal(res.status, 200);
+    assert.equal(ebay.calls.filter((c) => c.form).length, 2);
+    assert.equal(store.map.get(KEY).refreshToken, SEED_REFRESH);
+    assert.equal(fallbackLines().length, 1);
+  });
+
+  const retryAnswers = [
+    ["invalid_scope", "invalid_scope", () => refused("invalid_scope"), 401, "reauth_required"],
+    ["invalid_request", "invalid_request", () => refused("invalid_request"), 502, "ebay_unavailable"],
+    ["invalid_scope", "invalid_grant", () => refused("invalid_grant"), 401, "reauth_required"],
+    ["invalid_request", "a 503", () => json(503, {}), 502, "ebay_unavailable"],
+    [
+      "invalid_scope",
+      "a network error",
+      () => {
+        throw new TypeError(`fetch failed for body ${REFRESH}`);
+      },
+      502,
+      "ebay_unavailable",
+    ],
+  ];
+  for (const [first, label, second, status, errorClass] of retryAnswers) {
+    it(`${first}, then ${label} on the retry → ${status} ${errorClass}, no third call`, async () => {
+      seedConnected();
+      const before = { ...store.map.get(KEY) };
+      answer(() => refused(first), second, granted);
+
+      const res = await post("/oauth/ebay/refresh", { key: KEY });
+
+      assert.equal(res.status, status);
+      assert.deepEqual(res.body, { error_class: errorClass });
+      assert.equal(ebay.calls.length, 2);
+      assert.equal(fallbackLines().length, 1);
+      assert.deepEqual(store.map.get(KEY), before);
+    });
+  }
+
+  const notRetried = [
+    ["invalid_grant", () => refused("invalid_grant"), 401, "reauth_required"],
+    ["access_denied", () => refused("access_denied"), 401, "reauth_required"],
+    ["invalid_client", () => json(401, { error: "invalid_client" }), 502, "ebay_unavailable"],
+    ["a 500", () => json(500, { error: "server_error" }), 502, "ebay_unavailable"],
+    [
+      "a network error",
+      () => {
+        throw new TypeError(`fetch failed for body ${REFRESH}`);
+      },
+      502,
+      "ebay_unavailable",
+    ],
+  ];
+  for (const [label, first, status, errorClass] of notRetried) {
+    it(`${label} is not retried → ${status} ${errorClass}`, async () => {
+      seedConnected();
+      answer(first, granted);
+
+      const res = await post("/oauth/ebay/refresh", { key: KEY });
+
+      assert.equal(res.status, status);
+      assert.deepEqual(res.body, { error_class: errorClass });
+      assert.equal(ebay.calls.length, 1);
+      assert.equal(fallbackLines().length, 0);
+    });
+  }
+
+  it("a caller that names its scopes gets one grant with exactly those (the probe)", async () => {
+    answer(() => refused("invalid_scope"), granted);
+    const config = { environment: "sandbox", clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, ruName: RU_NAME };
+    await assert.rejects(
+      refreshAccessToken(config, REFRESH, { fetchImpl: fakeFetch, now: () => NOW }, [FIVE[0]]),
+      (err) => err.kind === "rejected" && err.oauthError === "invalid_scope",
+    );
+    assert.equal(ebay.calls.length, 1);
+    assert.equal(ebay.calls[0].form.get("scope"), FIVE[0]);
+    assert.equal(fallbackLines().length, 0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe("unset or invalid eBay configuration → 503 ebay_not_configured", () => {
