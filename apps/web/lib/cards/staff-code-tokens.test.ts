@@ -118,7 +118,7 @@ describe("takeNameTags", () => {
     ["Pat Smith [UER] (Action)", "Pat Smith (Action)", ["UER"]],
     ["Pat Smith/ERR", "Pat Smith", ["ERR"]],
     ["Pat Smith 1ST", "Pat Smith", ["1ST"]],
-    ["1st Pat Smith", "Pat Smith", ["1ST"]],
+    ["1ST Pat Smith", "Pat Smith", ["1ST"]],
     ["SP Pat Smith", "Pat Smith", ["SP"]],
     ["Pat Smith / SP, VAR", "Pat Smith", ["SP", "VAR"]],
     ["Pat Smith SP & John Doe", "Pat Smith & John Doe", ["SP"]],
@@ -314,5 +314,74 @@ describe("takeNameTags", () => {
     expect(taken(noRun).codes).toEqual(["HC"]);
     expect(taken(longToken)).toEqual({ name: longToken, codes: [] });
     expect(taken(commas)).toEqual({ name: `Smith`, codes: ["HC"] });
+  });
+});
+
+describe("NEO-1109: all-capitals text, typed names, \"1st\" and the cap", () => {
+  it.each(["SUNSET AT WRIGLEY", "AARON JUDGE AS CAPTAIN", "AARON JUDGE AS CAPTAIN (image variation)"])(
+    "all capitals: a tag word an ordinary word follows stays: %j",
+    (name) => {
+      expect(taken(name)).toEqual({ name, codes: [] });
+      expect(tagWordsIn(name, STARTING_NAME_TAGS)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["BRETT KENNEDY PC", "BRETT KENNEDY", ["PC"]],
+    ["BRETT KENNEDY PC JR.", "BRETT KENNEDY JR.", ["PC"]],
+    ["AARON JUDGE, SP, VAR", "AARON JUDGE", ["SP", "VAR"]],
+    ["AARON JUDGE SP CAPTAIN", "AARON JUDGE CAPTAIN", ["SP"]],
+    ["AS AARON JUDGE", "AARON JUDGE", ["AS"]],
+    ["JACOBY DALE HC / TA", "JACOBY DALE", ["HC", "TA"]],
+  ])("all capitals: %j -> %j", (raw, name, codes) => {
+    expect(taken(raw)).toEqual({ name, codes });
+  });
+
+  it("all capitals: a first word the name needs stays", () => {
+    expect(taken("CM PUNK")).toEqual({ name: "CM PUNK", codes: [] });
+  });
+
+  it("mixed case still takes a tag inside a name", () => {
+    expect(taken("Sunset AT Wrigley")).toEqual({ name: "Sunset Wrigley", codes: ["AT"] });
+  });
+
+  it.each(["BC Place Stadium", "RB St. Clair", "Sunset AT Wrigley", "AS Aaron Judge"])(
+    "typed: a tag word an ordinary word follows stays: %j",
+    (name) => {
+      expect(takeNameTags(name, STARTING_NAME_TAGS, { typed: true })).toEqual({ name, codes: [] });
+    },
+  );
+
+  it.each([
+    ["Brett Kennedy PC", "Brett Kennedy", ["PC"]],
+    ["Pat Smith, LL, Juan Soto", "Pat Smith, Juan Soto", ["LL"]],
+    ["Pat Smith MP / N", "Pat Smith", ["MP", "N"]],
+    ["RC Pat Smith", "Pat Smith", ["RC"]],
+  ])("typed: %j -> %j", (raw, name, codes) => {
+    expect(takeNameTags(raw, STARTING_NAME_TAGS, { typed: true })).toEqual({ name, codes });
+  });
+
+  it.each(["Aaron Judge 1st Home Run", "1st Base", "Aaron Judge 1st"])("\"1st\" is a word of the name: %j", (name) => {
+    expect(taken(name)).toEqual({ name, codes: [] });
+  });
+
+  it("1ST and FBC are the first-card tag", () => {
+    expect(taken("Aaron Judge 1ST")).toEqual({ name: "Aaron Judge", codes: ["1ST"] });
+    expect(taken("Aaron Judge FBC")).toEqual({ name: "Aaron Judge", codes: ["1ST"] });
+  });
+
+  it("reads a huge all-capitals input in one linear pass", () => {
+    const run = `SMITH${" AT BAT /".repeat(100_000)}`;
+    expect(taken(run).codes).toEqual([]);
+    expect(takeNameTags(`${"(".repeat(200_000)}PC`, STARTING_NAME_TAGS, { typed: true }).codes).toEqual([]);
+  });
+
+  it("claims none past the cap, as none is taken", () => {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    const many = letters.slice(0, MAX_NAME_TAGS_PER_NAME + 1).map((c) => `${c}Z`);
+    const set = nameTagSetOf(many);
+    expect(tagWordsIn(`Pat Smith ${many.join(" / ")}`, set)).toEqual([]);
+    const fits = many.slice(0, MAX_NAME_TAGS_PER_NAME);
+    expect(tagWordsIn(`Pat Smith ${fits.join(" / ")}`, set)).toEqual(fits);
   });
 });

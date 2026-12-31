@@ -93,13 +93,14 @@ export async function editCardNamesImpl(
     throw error;
   }
   if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
-  // NEO-871 / NEO-1109: the tags come off before the names are split.
+  // NEO-871 / NEO-1109: the tags come off before the names are split. The text
+  // is typed, so a tag an ordinary word follows stays ("BC Place Stadium").
   // NEO-915: the tags a name may hold, one read of the Tags list, and the
   // codes taken are added to the card's attributes below (never dropped). The
   // card-type letters are tags on that list like any other: a typed "LL" comes
   // off the name and is stored, and one the admin has forgotten stays on it.
   const nameTags = await loadNameTags(ctx);
-  const taken = takeNameTags(text, nameTags);
+  const taken = takeNameTags(text, nameTags, { typed: true });
   const split = splitMarketplacePlayerNames(taken.name);
   if (split.unrepresentable) throw new ConvexError(EDIT_NAMES_TOO_MANY);
   const seen = new Set<string>();

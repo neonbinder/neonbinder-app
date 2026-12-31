@@ -69,7 +69,6 @@ import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-t
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import {
   isOnlyNameTags,
-  MAX_NAME_TAGS_PER_NAME,
   tagWordsIn,
   takeNameTags,
   type NameTagSet,
@@ -1398,8 +1397,9 @@ function takeTagsAfterTeamSuffix(text: string, nameTags: NameTagSet): { text: st
   if (TEAM_CARD_SUFFIXES.some((suffix) => text.endsWith(` ${suffix}`))) return asItCame;
   const match = text.match(TEXT_AFTER_TEAM_SUFFIX);
   if (!match || !isOnlyNameTags(match[2], nameTags)) return asItCame;
+  // All tags, so no codes means more than a name holds: left as it came.
   const codes = tagWordsIn(match[2], nameTags);
-  return codes.length > MAX_NAME_TAGS_PER_NAME ? asItCame : { text: match[1], codes };
+  return codes.length === 0 ? asItCame : { text: match[1], codes };
 }
 
 // NEO-246/NEO-251 `boundParsedNames` (the emit bound: over-length names

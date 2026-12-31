@@ -230,4 +230,52 @@ describe("NEO-1109: every standalone tag comes off a name, SportLots", () => {
     // "No NFL Team" is not a team card.
     expect(byNumber.get("3")?.teams).toBeUndefined();
   });
+
+  test("NEO-1109: nameTags holds only letters printed as letters; a spelled-out word is not one; \"1st\" stays", async () => {
+    const row = (number: string, description: string) =>
+      `<td class="smallleft">${number}</td><td class="smallleft">${description}</td>`;
+    const html =
+      row("1", "Mike Trout Auto Jersey /25") +
+      row("2", "Future Stars Rookie") +
+      row("3", "Mike Trout AU RC SP /25") +
+      row("4", "Aaron Judge 1st Home Run") +
+      row("5", "1st Base");
+    vi.stubGlobal("fetch", (async (_url: string | URL | Request, init?: RequestInit) => {
+      const start = Number(new URLSearchParams(String(init?.body ?? "")).get("start") ?? "1");
+      return new Response(start === 1 ? html : "<html><table></table></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      });
+    }) as unknown as typeof fetch);
+
+    const walked = await walkSlListcards("PHPSESSID=x", "309098", { maxPages: 3, nameTags: STARTING_NAME_TAGS });
+
+    expect("cards" in walked).toBe(true);
+    if (!("cards" in walked)) return;
+    const byNumber = new Map(walked.cards.map((c) => [c.cardNumber, c]));
+    expect(byNumber.get("1")?.nameTags).toBeUndefined();
+    expect(byNumber.get("1")?.attributes).toEqual(["NUM", "AU", "RELIC"]);
+    expect(byNumber.get("2")?.nameTags).toBeUndefined();
+    expect(byNumber.get("2")?.attributes).toEqual(["RC"]);
+    expect(byNumber.get("3")?.nameTags).toEqual(["AU", "RC", "SP"]);
+    expect(byNumber.get("4")).toMatchObject({ cardName: "Aaron Judge 1st Home Run" });
+    expect(byNumber.get("4")?.nameTags).toBeUndefined();
+    expect(byNumber.get("5")).toMatchObject({ cardName: "1st Base" });
+    expect(byNumber.get("5")?.attributes).toBeUndefined();
+  });
+});
+
+describe("BSC: \"1st\" is a word of the name (NEO-1109)", () => {
+  test.each(["Aaron Judge 1st Home Run", "1st Base"])("%j stays whole", (raw) => {
+    const parsed = parsePlayersFieldTagged(raw, STARTING_NAME_TAGS);
+    expect(parsed.players).toEqual([raw]);
+    expect(parsed.chips).toBeUndefined();
+  });
+
+  test("1ST is the first-card tag", () => {
+    expect(parsePlayersFieldTagged("Aaron Judge 1ST", STARTING_NAME_TAGS)).toMatchObject({
+      players: ["Aaron Judge"],
+      chips: ["1ST"],
+    });
+  });
 });

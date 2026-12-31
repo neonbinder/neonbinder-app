@@ -149,6 +149,7 @@ import {
   MAX_CARD_NUMBER_LENGTH,
   preferCardNumber,
   preferOverChecklistNumber,
+  sameNumberButForCapitals,
 } from "../lib/cards/card-number";
 // NEO-212: the SINGLE career-timeline ordering, shared with `enrichPlayer` in
 // convex/adapters/wikidata.ts. Both write `players.teamYears`, and a player
@@ -20446,6 +20447,12 @@ export const fetchCardChecklist = action({
             cardNumbersAgree(ownNumber, rowPrinted, {
               prefix: cardNumberPrefix,
             });
+          // NEO-1109: taking the row's capitals on the same number is no
+          // renumbering, so it is neither noted nor minted. An NB card's number
+          // is compared as it always was.
+          const renumbered =
+            carriedNumber !== ownNumber &&
+            (!!nbCard || !sameNumberButForCapitals(carriedNumber, ownNumber));
           const wouldLookUp = !card.teams?.length && !card.team && !!card.platformData.bsc?.ref;
           // A stem link's numbers are a stem and its suffixes ("38" for "38b"),
           // which is no disagreement: the row's number is shown as a chip, with
@@ -20459,7 +20466,7 @@ export const fetchCardChecklist = action({
               ? {}
               : m.checklistNumber !== undefined
                 ? { checklistNumber: clipSourceNumber(m.checklistNumber) }
-                : isStem || !numbersAgree || carriedNumber !== ownNumber
+                : isStem || !numbersAgree || renumbered
                   ? { checklistNumber: clipSourceNumber(rowPrinted) }
                   : {}),
             row: checklistPairedRow(
@@ -20510,7 +20517,7 @@ export const fetchCardChecklist = action({
             card.cardNumber = carriedNumber;
             // The row's print replaced the card's: ours now, not a marketplace's.
             // NEO-779: an NB card's number is its identity, not a derived one.
-            if (!nbCard) card.numberMinted = true;
+            if (!nbCard && renumbered) card.numberMinted = true;
           }
           // The numbers disagree: say so, with the checklist's own. The
           // marketplace sources' numbers (`bsc` / `sportlots`) were set when

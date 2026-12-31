@@ -782,6 +782,19 @@ describe("a team name that is no team", () => {
     }
   });
 
+  test.each(["Team|all star team|s", "teams|all star team|s", "all star team", ""])(
+    "a key that is neither a team's nor a player's (%j) is refused, the text still waiting",
+    async (key) => {
+      const t = newT();
+      const f = await seed(t, setup);
+      const before = await world(t);
+      const out = await one(t, f.w.set, { ...notATeam(f), key });
+      expect(out.cards).toMatchObject({ applied: 0, alreadySo: 0 });
+      expect(out.cards.refused.map((r) => r.cardId)).toEqual(f.cards);
+      expect(await world(t)).toEqual(before);
+    },
+  );
+
   test("a repeat is alreadySo and writes nothing", async () => {
     const t = newT();
     const f = await seed(t, setup);

@@ -34,6 +34,7 @@ import {
   inChecklistCapitals,
   preferCardNumber,
   preferOverChecklistNumber,
+  sameNumberButForCapitals,
 } from "../../../lib/cards/card-number";
 import { hasCardName } from "../../../lib/cards/unnamed-card";
 import { hasAttribute, type ChipAliasEntries } from "../cardAttributes";
@@ -417,8 +418,9 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
           : preferOverChecklistNumber(own, rowNumber);
       // A number swapped in from the row is not one a marketplace printed for
       // this card; the commit must not match a stored card by it. (An NB
-      // card's number is its own, not a derived one.)
-      if (out.cardNumber !== own && !nbCardId) out.numberMinted = true;
+      // card's number is its own, not a derived one.) NEO-1109: the row's
+      // capitals on the same number are no swap.
+      if (!nbCardId && !sameNumberButForCapitals(out.cardNumber, own)) out.numberMinted = true;
     }
     if (answer.isProspect) out.isProspect = true;
     if (answer.isRookie) out.isRookie = true;

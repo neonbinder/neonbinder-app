@@ -9,6 +9,7 @@ import {
   inChecklistCapitals,
   preferCardNumber,
   preferOverChecklistNumber,
+  sameNumberButForCapitals,
 } from "../../../lib/cards/card-number";
 import { hasCardName } from "../../../lib/cards/unnamed-card";
 // NEO-199: the wrong-player check is SHARED with the server. `fetchCardChecklist`
@@ -908,8 +909,9 @@ export function mergePair(bsc: PairingCard, sl: PairingCard, tags?: AttributeTag
   return {
     cardNumber,
     // NEO-591: a number that is not the one BSC printed is swapped in, not
-    // printed for this card (the sync flags it the same way).
-    ...(cardNumber.trim() !== bscOwn.trim() ? { numberMinted: true as const } : {}),
+    // printed for this card (the sync flags it the same way). NEO-1109: the
+    // checklist's capitals on the same number are no swap.
+    ...(!sameNumberButForCapitals(cardNumber, bscOwn) ? { numberMinted: true as const } : {}),
     ...(group ? { variationGroup: group } : {}),
     ...(numbersDifferInText(printed) ? { sourceNumbers: printed } : {}),
     cardName: bsc.cardName || sl.cardName,
@@ -1448,7 +1450,8 @@ export function baseReducer(state: State, action: Action): State {
       // for this card (the sync flags a swapped-in number the same way); a
       // minted card stays minted whatever is picked.
       const primary = (found.sourceNumbers?.bsc ?? found.sourceNumbers?.sportlots)?.trim();
-      const flag = found.numberMinted || (primary !== undefined && number !== primary);
+      const flag =
+        found.numberMinted || (primary !== undefined && !sameNumberButForCapitals(number, primary));
       const pick = (c: PairingCard): PairingCard =>
         candidateKey(c) === key
           ? { ...c, cardNumber: number, ...(flag ? { numberMinted: true as const } : {}) }
