@@ -228,13 +228,17 @@ const Cell = memo(function Cell({
   row,
   col,
   actions,
+  controlName,
 }: {
   row: GridRow;
   col: Column;
   actions: GridActions;
+  /** NEO-1108: the row's name in its controls' accessible names, where `o.value` alone is another row's too. */
+  controlName?: string;
 }) {
   const o = row.option;
   const name = row.isSet ? "the whole set" : o.value;
+  const named = controlName ?? name;
   const features: Record<string, string> = o.features ?? {};
   const cardLevel = !row.isSet; // the set row carries no autograph format
   const [failed, setFailed] = useState<string | null>(null);
@@ -265,7 +269,7 @@ const Cell = memo(function Cell({
         return (
           <TextCell
             value={o.metadata?.listingShortName ?? ""}
-            label={`Set name in titles for ${name}`}
+            label={`Set name in titles for ${named}`}
             // What this row's cards read without one (the drawer's placeholder), so the cell is not blank.
             placeholder={row.chain ? setNameInTitlesFor(o, row.chain, features) : undefined}
             wide
@@ -277,7 +281,7 @@ const Cell = memo(function Cell({
         return (
           <ChoiceChip
             pressed={on}
-            label={`Self Titled Parallels for ${o.value}`}
+            label={`Self Titled Parallels for ${controlName ?? o.value}`}
             onClick={() => run("Parallel titles", () => actions.setParallelTitles({ id: o._id, on: !on }))}
           >
             <span className="block whitespace-nowrap">Self Titled</span>
@@ -288,11 +292,11 @@ const Cell = memo(function Cell({
       case "autographFormat":
         return cardLevel ? (
           <ChoiceRadioGroup
-            label={`Autograph format for ${name}`}
+            label={`Autograph format for ${named}`}
             value={features.autographFormat ?? ""}
             options={AUTOGRAPH_FORMATS.map((format) => ({
               value: format,
-              label: `Autograph format ${format} for ${name}`,
+              label: `Autograph format ${format} for ${named}`,
               children: AUTOGRAPH_CHOICE_LABEL[format],
             }))}
             onChange={(next) => {
@@ -323,7 +327,7 @@ const Cell = memo(function Cell({
         // pressing the pressed one clears it, as the panel does.
         const chip = "focus-outline min-h-6 max-sm:min-h-11";
         return (
-          <div role="group" aria-label={`Traits for ${name}`} className="flex min-w-[13rem] flex-wrap gap-1">
+          <div role="group" aria-label={`Traits for ${named}`} className="flex min-w-[13rem] flex-wrap gap-1">
             {col.feats.flatMap((feat) => {
               const value = features[feat.key] ?? "";
               const save = (next: string) =>
@@ -333,7 +337,7 @@ const Cell = memo(function Cell({
                   <TraitChip
                     key={`${feat.key}-${choice}`}
                     pressed={value === choice}
-                    ariaLabel={`${feat.label} ${choice} for ${name}`}
+                    ariaLabel={`${feat.label} ${choice} for ${named}`}
                     className={chip}
                     onClick={() => save(value === choice ? "" : choice)}
                   >
@@ -345,7 +349,7 @@ const Cell = memo(function Cell({
                 <TraitChip
                   key={feat.key}
                   pressed={value === "true"}
-                  ariaLabel={`${feat.label} for ${name}`}
+                  ariaLabel={`${feat.label} for ${named}`}
                   className={chip}
                   onClick={() => save(value === "true" ? "" : "true")}
                 >
@@ -365,11 +369,11 @@ const Cell = memo(function Cell({
           const choices = (feat.options ?? []).slice(1);
           return (
             <ChoiceRadioGroup
-              label={`${feat.label} for ${name}`}
+              label={`${feat.label} for ${named}`}
               value={value}
               options={choices.map((choice, i) => ({
                 value: choice,
-                label: `${feat.label} ${choice} for ${name}`,
+                label: `${feat.label} ${choice} for ${named}`,
                 children: feat.toggleLabels?.[i + 1] ?? choice,
               }))}
               onChange={save}
@@ -381,7 +385,7 @@ const Cell = memo(function Cell({
           return (
             <ChoiceChip
               pressed={value === "true"}
-              label={`${feat.label} Yes for ${name}`}
+              label={`${feat.label} Yes for ${named}`}
               onClick={() => save(value === "true" ? "" : "true")}
             >
               Yes
@@ -391,7 +395,7 @@ const Cell = memo(function Cell({
         return (
           <TextCell
             value={value}
-            label={`${feat.label} for ${name}`}
+            label={`${feat.label} for ${named}`}
             numeric={feat.numeric}
             onSave={save}
           />
@@ -594,6 +598,27 @@ export default function AttributesGrid({
     [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType, otherTypes, otherLists],
   );
 
+  // NEO-1108: a list under another variant type (Mail-In, Promo, ...) whose name a row outside that
+  // type also has gets the type in its controls' accessible names. Nothing visible changes.
+  const controlNames = useMemo(() => {
+    const typeOf = new Map(
+      otherTypes.flatMap((type) =>
+        ((otherLists[type._id] ?? []) as Doc<"selectorOptions">[]).map((list) => [list._id, type] as const),
+      ),
+    );
+    const names = new Map<Id<"selectorOptions">, string>();
+    for (const { option, isSet } of rows) {
+      const type = typeOf.get(option._id);
+      if (!type || isSet) continue;
+      const same = option.value.toLowerCase();
+      const collides = rows.some(
+        (other) => !other.isSet && other.option.value.toLowerCase() === same && typeOf.get(other.option._id) !== type,
+      );
+      if (collides) names.set(option._id, `${option.value}, ${type.value}`);
+    }
+    return names;
+  }, [rows, otherTypes, otherLists]);
+
   // Phone: a card per row, each cell under its heading. From tablet up: the table.
   const phone = useMediaQuery("(max-width: 47.99rem)");
 
@@ -666,7 +691,7 @@ export default function AttributesGrid({
       {phone ? (
         <ul aria-label="Attributes by insert and parallel" className="space-y-2">
           {rows.map((row) => {
-            const name = row.isSet ? "the whole set" : row.option.value;
+            const name = row.isSet ? "the whole set" : (controlNames.get(row.option._id) ?? row.option.value);
             return (
               <li
                 key={row.option._id}
@@ -690,7 +715,7 @@ export default function AttributesGrid({
                   {COLUMNS.filter((col) => applies(row, col)).map((col) => (
                     <div key={headerOf(col)}>
                       <p className={`mb-1 text-xs wrap-anywhere ${row.isSet ? "text-ink-2" : "text-ink-3"}`}>{headerOf(col)}</p>
-                      <Cell row={row} col={col} actions={actions} />
+                      <Cell row={row} col={col} actions={actions} controlName={controlNames.get(row.option._id)} />
                     </div>
                   ))}
                 </div>
@@ -742,7 +767,7 @@ export default function AttributesGrid({
                         <div className="flex items-start gap-1.5">
                           <button
                             type="button"
-                            aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
+                            aria-label={`Edit attributes for ${row.isSet ? "the whole set" : (controlNames.get(row.option._id) ?? row.option.value)}`}
                             onClick={(event) => openDrawer(event, row.option._id)}
                             className={`flex min-w-0 flex-1 items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
                               row.depth === 1 ? "pl-4" : ""
@@ -756,7 +781,7 @@ export default function AttributesGrid({
                       </th>
                       {COLUMNS.map((col) => (
                         <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
-                          <Cell row={row} col={col} actions={actions} />
+                          <Cell row={row} col={col} actions={actions} controlName={controlNames.get(row.option._id)} />
                         </td>
                       ))}
                     </tr>

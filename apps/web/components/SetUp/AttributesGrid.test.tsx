@@ -796,6 +796,49 @@ describe("NEO-1104: the lists under the other variant types", () => {
     ]);
   });
 
+  it("adds the type to the controls of a list named like a row outside its type, and nothing visible", async () => {
+    state.otherLists = {
+      // "Rookies" is also an insert; "Redemption" is in Mail-In and in Promo; "Arcade" is alone.
+      mail1: [
+        row("m1", "insert", "Rookies", { parentId: "mail1" }),
+        row("m2", "insert", "Redemption", { parentId: "mail1" }),
+        row("m3", "insert", "Arcade", { parentId: "mail1" }),
+      ],
+      promo1: [row("n1", "insert", "redemption", { parentId: "promo1" })],
+      proof1: [],
+    };
+    renderGrid({ otherTypes });
+    showAllParallels();
+    expect(names()).toEqual(
+      [
+        "the whole set",
+        "Base",
+        "Gold Foil",
+        "Rookies",
+        "Refractor",
+        "Arcade",
+        "Redemption, Mail-In",
+        "Rookies, Mail-In",
+        "redemption, Promo",
+      ].map((name) => `Edit attributes for ${name}`),
+    );
+    expect(screen.getByRole("textbox", { name: "Set name in titles for Rookies, Mail-In" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Autograph format for Rookies, Mail-In" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Traits for Rookies, Mail-In" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Print run for Rookies, Mail-In" })).toBeTruthy();
+    // The insert under Inserts, and the list with a name of its own, are named as before.
+    expect(screen.getByRole("textbox", { name: "Print run for Rookies" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Print run for Arcade" })).toBeTruthy();
+    // The row reads the same on screen.
+    expect(screen.getByRole("button", { name: "Edit attributes for Rookies, Mail-In" }).textContent).toBe("Rookies");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: "Autograph format On Card for Rookies, Mail-In" }));
+    });
+    expect(state.mutations).toEqual([
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "m1", value: "On Card" } },
+    ]);
+  });
+
   it("waits for every list before drawing a row", () => {
     state.otherLists.promo1 = undefined;
     renderGrid({ otherTypes });
