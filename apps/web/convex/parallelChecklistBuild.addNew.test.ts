@@ -1198,14 +1198,17 @@ describe("a copy keeps the rebuild's number rule", () => {
 });
 
 describe("NEO-1109 — a marketplace number that differs from the checklist row's only by capitals", () => {
-  /** The source card #89B-12, the marketplace's "pm-12" paired by prefix, the checklist row "PM-12". */
-  async function scenario(collected: boolean) {
+  /** By default: source card #89B-12, the marketplace's "pm-12" paired by prefix, checklist row "PM-12". */
+  async function scenario(
+    collected: boolean,
+    numbers = { source: "89B-12", marketplace: "pm-12", row: "PM-12" },
+  ) {
     const t = convexTest(schema, modules);
     const { sport, setName, insert } = await seedTree(t);
     const parallelId = await seedParallel(t, insert);
     const griffey = await insertPlayer(t, sport, "Ken Griffey Jr.");
     await insertCard(t, insert, {
-      cardNumber: "89B-12",
+      cardNumber: numbers.source,
       cardName: "Ken Griffey Jr.",
       playerIds: [griffey],
       playerLinks: [{ playerId: griffey, nameOnCard: "Ken Griffey Jr." }],
@@ -1220,10 +1223,10 @@ describe("NEO-1109 — a marketplace number that differs from the checklist row'
       bscState.cards.push({ cardNumber: "500", cardName: "Someone Else", platformRef: "bsc-500" });
     }
     await linkChecklist(t, setName, parallelId, [
-      { number: "PM-12", players: ["Ken Griffey Jr."], teams: [] },
+      { number: numbers.row, players: ["Ken Griffey Jr."], teams: [] },
     ]);
     bscState.cards.push({
-      cardNumber: "pm-12",
+      cardNumber: numbers.marketplace,
       cardName: "Ken Griffey Jr.",
       players: ["Ken Griffey Jr."],
       platformRef: "bsc-1",
@@ -1244,6 +1247,15 @@ describe("NEO-1109 — a marketplace number that differs from the checklist row'
     const { result, number } = await scenario(true);
     expect(result.mode).toBe("addNew");
     expect(number).toBe("PM-12");
+  });
+
+  test.each([
+    ["rebuild", false],
+    ["addNew", true],
+  ] as const)("%s: a source card and a marketplace both spelled 12a take the row's 12A", async (mode, collected) => {
+    const { result, number } = await scenario(collected, { source: "12a", marketplace: "12a", row: "12A" });
+    expect(result.mode).toBe(mode);
+    expect(number).toBe("12A");
   });
 });
 
