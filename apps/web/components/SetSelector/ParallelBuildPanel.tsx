@@ -30,6 +30,8 @@ import { ParallelTitlesDoor, type ParallelTitleCount } from "./ParallelTitlesDia
 // NEO-940: the two sentences moved to `convex/lib/setUp/sentences.ts` (so `convex/`
 // can say them); re-exported here for every existing importer.
 import { blockedText, failedText, plural } from "../../convex/lib/setUp/sentences";
+import { copiedUnlistedText } from "../../convex/lib/setUp/buildNote";
+import { BLOCKED_NOTHING_BUILT } from "../../convex/lib/parallelBuildRefusals";
 
 // NEO-325 — the ledger pieces moved to `modules/RunLedger` on their second
 // use; re-exported so every existing import of them from here keeps working.
@@ -199,6 +201,15 @@ export type ParallelBuildResult = {
     bsc: { count: number; cards: string[] };
     sportlots: { count: number; cards: string[] };
   };
+  /**
+   * NEO-1107 — the parallel's marketplace cards not built because the source
+   * leaves them out (counted once across sides).
+   */
+  leftOutOnSource: { count: number; cards: string[] };
+  /** NEO-1107 — no marketplace listed a card: the source was copied unlinked. */
+  copiedUnlisted?: true;
+  /** NEO-1107 — with `copiedUnlisted`: the parallel's paused sides, not read. */
+  sidesPaused?: SyncSide[];
   /** WHICH cards, per bucket — each list capped at 50. */
   cards: {
     leftOff: string[];
@@ -265,7 +276,8 @@ export type ParallelLine =
    */
   | { kind: "building"; countAfter?: number }
   | { kind: "built"; result: ParallelBuildResult }
-  | { kind: "blocked"; reason?: string; deleted?: number }
+  /** `result` (NEO-1107): the server's answer, for the cards it names. */
+  | { kind: "blocked"; reason?: string; deleted?: number; result?: ParallelBuildResult }
   | { kind: "stopped" }
   | { kind: "failed"; message: string }
   /** Was being built when the set builder was left; its result never came back here. */
@@ -347,7 +359,7 @@ export const isAddNewResult = (result: ParallelBuildResult): boolean =>
  * marketplace cards that might already be here. Said instead of the
  * rebuild clauses: nothing was copied, replaced or dropped.
  */
-export function addedText(result: ParallelBuildResult): string {
+export function addedText(result: ParallelBuildResult, sourceValue?: string): string {
   const added = result.added?.count ?? 0;
   const parts = [
     added > 0 ? `Added ${plural(added, "new card", "new cards")}` : "No new cards",
@@ -358,6 +370,10 @@ export function addedText(result: ParallelBuildResult): string {
       parts.push(`${k} on ${SIDE_LABEL[side]} might already be here`);
     }
   }
+  const leftOut = result.leftOutOnSource?.count ?? 0;
+  if (leftOut > 0) {
+    parts.push(leftOutText(leftOut, sourceValue));
+  }
   if ((result.titlesToFix ?? 0) > 0) {
     parts.push(titlesToFixText(result.titlesToFix ?? 0));
   }
@@ -367,6 +383,16 @@ export function addedText(result: ParallelBuildResult): string {
 /** "3 left off — not on either marketplace's list": the built line's clause (NEO-917). The Set Up ledger says just "3 left off". */
 export function leftOffText(count: number): string {
   return `${count} left off — not on either marketplace's list`;
+}
+
+/** "Anime leaves it out" / "Anime leaves them out": why a card was left out. */
+function leavesOut(count: number, sourceValue = "the source"): string {
+  return `${sourceValue} leaves ${count === 1 ? "it" : "them"} out`;
+}
+
+/** NEO-1107 — the clause for marketplace cards the source leaves out. */
+export function leftOutText(count: number, sourceValue?: string): string {
+  return `${count} left out — ${leavesOut(count, sourceValue)}`;
 }
 
 /** NEO-535 — the built line's clause for copies whose titles need a fix. */
@@ -458,6 +484,10 @@ export const parallelLineId = (parallelId: string) =>
  *    links dropped — those cards didn't come back, 4 on BSC that Anime
  *    doesn't have"
  *
+ * NEO-1107 — a copy made because no marketplace lists the parallel leads with
+ * the Set Up ledger's own sentence, in place of the count and the "without a
+ * BSC card" clauses it already says.
+ *
  * A first build that copied nothing gets one sentence saying why instead of
  * "Built 0 cards, 48 left off". `sourceValue` names the source (the insert,
  * or Base) in the clauses that need it; without one they say "the source".
@@ -466,7 +496,7 @@ export function builtText(
   result: ParallelBuildResult,
   sourceValue?: string,
 ): string {
-  if (isAddNewResult(result)) return addedText(result);
+  if (isAddNewResult(result)) return addedText(result, sourceValue);
   const source = sourceValue ?? "the source";
   const extras = SIDES.map(
     (side) => [side, result.extraOnMarketplace?.[side]?.count ?? 0] as const,
@@ -475,11 +505,14 @@ export function builtText(
     ([side, count]) => `${count} on ${SIDE_LABEL[side]} that ${source} doesn't have`,
   );
 
+  const leftOut = result.leftOutOnSource?.count ?? 0;
+  const leftOutClauses = leftOut > 0 ? [leftOutText(leftOut, sourceValue)] : [];
   const added = result.added?.count ?? 0;
   if (!result.rebuilt && result.copied === 0 && added === 0) {
     const total = result.copied + result.notCopied;
     return [
       `Nothing copied — none of ${possessive(source)} ${plural(total, "card", "cards")} turned up on this parallel's marketplace checklists`,
+      ...leftOutClauses,
       ...extraClauses,
     ].join(", ");
   }
@@ -487,10 +520,12 @@ export function builtText(
   const verb = result.rebuilt ? "Rebuilt" : "Built";
   // NEO-917 — a parallel with nothing copied but cards added is a build of those.
   const parts = [
-    `${verb} ${plural(result.copied > 0 || added === 0 ? result.copied : added, "card", "cards")}`,
+    result.copiedUnlisted
+      ? copiedUnlistedText(result)
+      : `${verb} ${plural(result.copied > 0 || added === 0 ? result.copied : added, "card", "cards")}`,
   ];
   for (const side of SIDES) {
-    if (result.unlinked[side] > 0) {
+    if (result.unlinked[side] > 0 && !result.copiedUnlisted) {
       parts.push(`${result.unlinked[side]} without a ${SIDE_LABEL[side]} card`);
     }
   }
@@ -504,6 +539,7 @@ export function builtText(
   if (result.notCopied > 0) {
     parts.push(leftOffText(result.notCopied));
   }
+  parts.push(...leftOutClauses);
   if ((result.skippedChangedSource ?? 0) > 0) {
     parts.push(
       `${result.skippedChangedSource} skipped — ${source} changed them mid-build`,
@@ -718,15 +754,26 @@ export function buildNotice(
 type DetailBucket = { label: string; count: number; cards: string[] };
 
 /**
- * The per-bucket card lists behind a built line — which cards were left off,
- * which have no card on a side, which matched more than one, and what the
- * parallel's marketplace lists that the source does not. Only non-empty
+ * The per-bucket card lists behind a built line — which cards were left off or
+ * left out, which have no card on a side, which matched more than one, and what
+ * the parallel's marketplace lists that the source does not. Only non-empty
  * buckets; the count is the server's (lists are capped at 50, counts are not).
+ * NEO-1107: a blocked answer has lists only when nothing was built for want of
+ * a card to write.
  */
 export function detailBuckets(
   result: ParallelBuildResult,
   sourceValue: string,
 ): DetailBucket[] {
+  if (result.status === "blocked" && result.blockedReason !== BLOCKED_NOTHING_BUILT) {
+    return [];
+  }
+  const leftOutCount = result.leftOutOnSource?.count ?? 0;
+  const leftOut: DetailBucket = {
+    label: `Left out — ${leavesOut(leftOutCount, sourceValue)}`,
+    count: leftOutCount,
+    cards: result.leftOutOnSource?.cards ?? [],
+  };
   if (isAddNewResult(result)) {
     return [
       {
@@ -739,6 +786,7 @@ export function detailBuckets(
         count: result.ties?.[side]?.count ?? 0,
         cards: result.ties?.[side]?.cards ?? [],
       })),
+      leftOut,
     ].filter((b) => b.cards.length > 0);
   }
   const lists = result.cards;
@@ -750,6 +798,7 @@ export function detailBuckets(
       count: result.notCopied,
       cards: lists?.leftOff ?? [],
     },
+    leftOut,
     ...SIDES.map((side) => ({
       label: `Without a ${SIDE_LABEL[side]} card`,
       count: result.unlinked[side],
@@ -1129,6 +1178,7 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
                   kind: "blocked",
                   reason: result.blockedReason,
                   deleted: result.deletedCount,
+                  result,
                 }
               : { kind: "built", result };
         } catch (error) {
@@ -1441,8 +1491,11 @@ export default function ParallelBuildPanel({
   const list = (
     <ul className="space-y-0.5">
       {run.entries.map((entry, i) => {
-        const result = entry.line.kind === "built" ? entry.line.result : null;
-        const only = result ? sideOnlyText(result) : null;
+        const built = entry.line.kind === "built" ? entry.line.result : null;
+        // NEO-1107: a blocked line opens its cards too; the side badge is a built line's.
+        const result =
+          built ?? (entry.line.kind === "blocked" ? (entry.line.result ?? null) : null);
+        const only = built ? sideOnlyText(built) : null;
         const text = parallelLineText(entry.value, entry.line, run.sourceValue);
         const hasDetail =
           result !== null && detailBuckets(result, run.sourceValue).length > 0;

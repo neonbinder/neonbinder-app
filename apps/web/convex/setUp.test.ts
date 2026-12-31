@@ -963,6 +963,26 @@ describe("report", () => {
     expect(job?.failure).toHaveLength(300);
   });
 
+  test("failed with a note: a parallel that wrote no card keeps what to check (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId, attempt } = await claimed(t);
+    const note = { check: "x".repeat(500) };
+    await report(t, jobId, { kind: "failed", failure: "Blocked — nothing to build.", note }, attempt);
+    expect((await statusOf(t, jobId))?.note?.check).toHaveLength(300);
+    expect(byName(await jobsOf(t, w.set), "Base").check).toHaveLength(300);
+  });
+
+  test("a reported note is stripped and cut by code point, never through an emoji (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    const emoji = "\u{1F525}";
+    const note = { check: `\u200B${"x".repeat(299)}${emoji}tail`, leftOff: "Di\u200B Dale" };
+    await report(t, jobId, { kind: "built", note }, attempt);
+    const stored = (await statusOf(t, jobId))?.note;
+    expect(stored?.check).toBe(`${"x".repeat(299)}${emoji}`);
+    expect(stored?.leftOff).toBe("Di Dale");
+  });
+
   describe("a built parallel's note (NEO-1107)", () => {
     const note = { check: "1 marketplace card couldn't be placed: #1 Al Ash.", leftOff: "Left off." };
 

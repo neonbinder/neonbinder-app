@@ -247,6 +247,40 @@ describe("setUpStatus.forSet", () => {
     expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "done", settledAsk: 0 });
   });
 
+  test("notes: `leftOff` waits until no row is queued or building, `check` does not (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const jobOf = (leafId: typeof w.base) =>
+      t.run(async (ctx) => (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", leafId)).first())!._id);
+    const [built, other] = [await jobOf(w.base), await jobOf(w.aces)];
+    await t.run(async (ctx) => {
+      await ctx.db.patch(built, { note: { check: "1 to check.", leftOff: "1 left off." } });
+      await ctx.db.patch(other, { status: "queued", failure: undefined });
+    });
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([{ jobId: built, name: "Base", check: "1 to check." }]);
+    // A row with only `leftOff` says nothing yet, so it is not listed.
+    await t.run(async (ctx) => ctx.db.patch(built, { note: { leftOff: "1 left off." } }));
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([]);
+
+    await t.run(async (ctx) => ctx.db.patch(other, { status: "skipped" }));
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([{ jobId: built, name: "Base", leftOff: "1 left off." }]);
+  });
+
+  test("a failed row carries the sentence to check, when it has one (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const check = "1 marketplace card couldn't be placed: #12 Bo Birch.";
+    await t.run(async (ctx) => {
+      const job = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.aces)).first())!;
+      await ctx.db.patch(job._id, { note: { check } });
+    });
+    const open = (await forSet(t, w.set))!.jobs.open;
+    expect(open.map((j) => [j.name, j.check])).toEqual([
+      ["Aces", check],
+      ["Zeds", undefined],
+    ]);
+  });
+
   test("notes: the built rows that have something to say, by jobId and name (NEO-1107)", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });

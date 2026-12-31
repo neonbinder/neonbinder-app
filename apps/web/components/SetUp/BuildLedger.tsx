@@ -121,13 +121,16 @@ export function deriveBuildRows(
         return { job, state: "matching", text: "Needs matching", tidyCount: 0 };
       case "skipped":
         return { job, state: "skipped", text: "Skipped", tidyCount: 0 };
-      case "failed":
+      case "failed": {
+        const failure = job.failure ? `Didn't finish. ${job.failure}` : "Didn't finish";
         return {
           job,
           state: "failed",
-          text: job.failure ? `Didn't finish. ${job.failure}` : "Didn't finish",
+          // NEO-1107: a build that wrote no card names the cards it couldn't place.
+          text: job.check ? `${failure} · ${job.check}` : failure,
           tidyCount: 0,
         };
+      }
       case "built": {
         const facts = attention.get(job.leafId);
         // NEO-1107: the build's own "what to check" sentence, after the count. The row stays done.

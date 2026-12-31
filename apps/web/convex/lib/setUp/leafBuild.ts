@@ -62,6 +62,7 @@ import {
 import { attachedSidesOf } from "../../marketplaceResolvability";
 import { isKnownSite, sidesOfSites } from "../marketplacePause";
 import {
+  BLOCKED_NOTHING_BUILT,
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
   BLOCKED_SOURCE_NOT_TIDY,
 } from "../parallelBuildRefusals";
@@ -88,7 +89,8 @@ export type JobOutcome =
   | { kind: "built"; note?: BuildNote }
   | { kind: "parked"; batchId: string; sources: FetchSource[] }
   | { kind: "held" }
-  | { kind: "failed"; failure: string }
+  /** `note` (NEO-1107): a parallel build that wrote no card says what it couldn't place. */
+  | { kind: "failed"; failure: string; note?: BuildNote }
   | { kind: "aborted" };
 
 // ---------------------------------------------------------------------------
@@ -386,7 +388,8 @@ export const NOTHING_BUILT = "no cards were built for this parallel";
  * the same whether it added 2 cards or none.
  *
  * NEO-1107: a built answer carries `buildNote`'s sentences. A first build that
- * wrote no card is `failed`, never `built`, so the row can be tried again.
+ * wrote no card is `failed`, never `built`, so the row can be tried again; the
+ * build's "there were no cards to build" refusal keeps its `check` sentence.
  */
 export async function buildParallelLeaf(
   deps: ParallelBuildDeps,
@@ -410,7 +413,10 @@ export async function buildParallelLeaf(
     if (result.blockedReason !== undefined && HELD_REFUSALS.includes(result.blockedReason)) {
       return { kind: "held" };
     }
-    return { kind: "failed", failure: blockedText(result.blockedReason, result.deletedCount) };
+    const failure = blockedText(result.blockedReason, result.deletedCount);
+    const check =
+      result.blockedReason === BLOCKED_NOTHING_BUILT ? buildNote(result).check : undefined;
+    return { kind: "failed", failure, ...(check ? { note: { check } } : {}) };
   } catch (error) {
     return { kind: "failed", failure: failedText(buildErrorMessage(error)) };
   }

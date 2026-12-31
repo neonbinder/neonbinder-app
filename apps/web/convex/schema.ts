@@ -7862,8 +7862,9 @@ export default defineSchema({
     // scheduled tail (an agent's confirm). A literal, never an identity. Cleared with `confirmingUntil`.
     confirmingBy: v.optional(v.union(v.literal("browser"), v.literal("tail"))),
     failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
-    // NEO-1107: built parallels only: the build's own sentences, ≤300 chars each. Run status, like
-    // `failure`: cleared by the next report, claim, retry or requeue, and purged with the run.
+    // NEO-1107: parallel builds only (built, or failed with no card written): the build's own
+    // sentences, ≤300 chars each. Run status, like `failure`: cleared by the next report, claim,
+    // retry or requeue, and purged with the run.
     note: v.optional(setUpJobNoteValidator),
     attempts: v.number(), // bumped per claim; claim generation for report/retry
     // NEO-940: laps that ended with no settle (lease expired, Clerk 5xx, limiter refusal). The third

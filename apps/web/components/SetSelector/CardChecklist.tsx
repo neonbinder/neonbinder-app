@@ -2693,8 +2693,8 @@ export default function CardChecklist({
       // nothing here, since this section only speaks about the row on
       // screen; the parallel's own checklist shows its cards when visited.
       if (currentVariantIdRef.current !== parallelId) return;
-      const parallelResult =
-        committed && result ? { result, sourceValue } : undefined;
+      // NEO-1107: a blocked build may name cards too; `detailBuckets` decides.
+      const parallelResult = result ? { result, sourceValue } : undefined;
       setSyncNotice({
         text,
         tone: committed ? "status" : tone,

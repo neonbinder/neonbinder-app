@@ -12,8 +12,13 @@
  *            because the parent left them out. Not on the ledger (NEO-917,
  *            Jason: "no action an admin can take from it"); `set_setup` has it.
  *
- * Card names are data: they are only ever listed after the sentence's colon.
+ * Card names are data: they are only ever listed after the sentence's colon,
+ * with their invisible characters stripped (`lib/stripInvisible`). That also
+ * drops the half of a surrogate pair a cut name can end on, which a stored
+ * string may not hold.
  */
+
+import { stripInvisible } from "../stripInvisible";
 
 /** The longest either sentence may be. */
 export const MAX_NOTE_CHARS = 300;
@@ -39,12 +44,15 @@ export type BuildNoteSource = {
   leftOutOnSource?: CardList;
   /** Every marketplace asked returned nothing: the parent was copied, unlinked. */
   copiedUnlisted?: boolean;
+  /** With `copiedUnlisted`: sides the parallel holds ids on that are paused, so were not read. */
+  sidesPaused?: readonly Side[];
 };
 
 const SITE_NAMES: Record<Side, string> = { bsc: "BuySportsCards", sportlots: "SportLots" };
 
 /** `lead: a, b and 3 more.`, with as many names as fit in `MAX_NOTE_CHARS`. */
-function listSentence(lead: string, names: readonly string[], total: number): string {
+function listSentence(lead: string, rawNames: readonly string[], total: number): string {
+  const names = rawNames.map(stripInvisible);
   for (let shown = names.length; shown > 0; shown--) {
     const more = total - shown;
     const rest = more > 0 ? ` and ${more} more` : "";
@@ -54,7 +62,14 @@ function listSentence(lead: string, names: readonly string[], total: number): st
   return `${lead}.`;
 }
 
-function unlistedSentence(result: BuildNoteSource): string {
+/**
+ * No marketplace asked listed a card, so the parent was copied without links.
+ * A paused side the parallel holds ids on was not read, and that is said too.
+ * No full stop: the Set Builder panel's line runs on from it.
+ */
+export function copiedUnlistedText(
+  result: Pick<BuildNoteSource, "copied" | "sidesFetched" | "sidesPaused">,
+): string {
   const sites = (result.sidesFetched ?? []).map((side) => SITE_NAMES[side]);
   const who =
     sites.length === 0
@@ -64,11 +79,14 @@ function unlistedSentence(result: BuildNoteSource): string {
         : `${sites.join(" and ")} list`;
   const copied = result.copied ?? 0;
   const what = copied === 0 ? "it was" : copied === 1 ? "1 card was" : `${copied} cards were`;
-  return `${who} no cards for this parallel, so ${what} copied from its parent without marketplace links.`;
+  const paused = (result.sidesPaused ?? []).map((side) => SITE_NAMES[side]);
+  const unchecked =
+    paused.length > 0 ? `. ${paused.join(" and ")} is paused and wasn't checked` : "";
+  return `${who} no cards for this parallel, so ${what} copied from its parent without marketplace links${unchecked}`;
 }
 
 function checkSentence(result: BuildNoteSource): string | undefined {
-  if (result.copiedUnlisted) return unlistedSentence(result);
+  if (result.copiedUnlisted) return `${copiedUnlistedText(result)}.`;
   const lists = [result.extraOnMarketplace, result.ties].flatMap((bySide) =>
     bySide ? [bySide.bsc, bySide.sportlots] : [],
   );

@@ -1,7 +1,7 @@
 /** NEO-1107 — the two sentences a built parallel's row carries. */
 
 import { describe, expect, test } from "vitest";
-import { MAX_NOTE_CHARS, buildNote, type BuildNoteSource } from "./buildNote";
+import { MAX_NOTE_CHARS, buildNote, copiedUnlistedText, type BuildNoteSource } from "./buildNote";
 
 const none = { count: 0, cards: [] as string[] };
 const list = (cards: string[], count = cards.length) => ({ count, cards });
@@ -49,6 +49,19 @@ describe("buildNote", () => {
     );
   });
 
+  test("a paused side the parallel has ids on was not read, and the sentence says so", () => {
+    expect(
+      buildNote({ ...clean, copied: 67, copiedUnlisted: true, sidesPaused: ["sportlots"] }).check,
+    ).toBe(
+      "BuySportsCards lists no cards for this parallel, so 67 cards were copied from its parent without marketplace links. SportLots is paused and wasn't checked.",
+    );
+  });
+
+  test("the panel's line is the same sentence, without its full stop", () => {
+    const copied = { ...clean, copiedUnlisted: true };
+    expect(buildNote(copied).check).toBe(`${copiedUnlistedText(copied)}.`);
+  });
+
   test("parent cards on no list: one, then several, never counting the cards that changed mid-build", () => {
     expect(buildNote({ ...clean, notCopied: 1, cards: { leftOff: ["#16 Di Dale"] } })).toEqual({
       leftOff: "1 card from its parent is on no list for this parallel and was left off: #16 Di Dale.",
@@ -94,6 +107,17 @@ describe("buildNote", () => {
     expect(check!.endsWith(` and ${70 - shown} more.`)).toBe(true);
     // One more name would not have fitted.
     expect(check!.length + `, ${names[shown]}`.length).toBeGreaterThan(MAX_NOTE_CHARS);
+  });
+
+  test("names are stripped: an emoji cut in half and a zero-width character are dropped", () => {
+    // `safeMarketplaceText` cuts at a fixed length, which can leave the first half of an emoji.
+    const cut = `#1 Al Ash ${"\u{1F525}".slice(0, 1)}…`;
+    const { check } = buildNote({ ...clean, extraOnMarketplace: sides(list([cut])) });
+    expect(check).toBe("1 marketplace card couldn't be placed: #1 Al Ash ….");
+    expect(check!.isWellFormed()).toBe(true);
+    expect(buildNote({ ...clean, notCopied: 1, cards: { leftOff: ["#16 Di\u200B Dale"] } }).leftOff).toBe(
+      "1 card from its parent is on no list for this parallel and was left off: #16 Di Dale.",
+    );
   });
 
   test("a name too long to fit leaves the count alone", () => {

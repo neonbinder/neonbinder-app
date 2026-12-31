@@ -434,6 +434,7 @@ import {
 // NEO-253: the shared normalisation core, imported rather than transcribed —
 // this file used to carry two separate hand copies of it.
 import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
+import { picturesSamePlayers, type PicturedPlayers } from "./lib/picturedPlayers";
 import {
   collapseIdenticalRows,
   type IdenticalRow,
@@ -21771,30 +21772,6 @@ export function capChunkPlayerDefaults(
     cameoIds: defaults.cameoIds.slice(0, cameoRoom),
     cameos: defaults.cameos.slice(0, cameoRoom),
   };
-}
-
-/** NEO-1052 — who a card pictures, to compare a variation with its plain card. */
-type PicturedPlayers = {
-  linkedIds: ReadonlyArray<string>;
-  /** The names it prints, linked or still pending. */
-  names: ReadonlyArray<string>;
-  /** Whether any printed name has no player behind it yet. */
-  pending: boolean;
-};
-
-/**
- * The same linked players when both cards are wholly linked, else the same
- * printed names through the shared name matcher. A card naming nobody pictures
- * no one in particular.
- */
-function picturesSamePlayers(a: PicturedPlayers, b: PicturedPlayers): boolean {
-  if (a.linkedIds.length > 0 && b.linkedIds.length > 0 && !a.pending && !b.pending) {
-    const ids = new Set(a.linkedIds);
-    const others = new Set(b.linkedIds);
-    return ids.size === others.size && [...ids].every((id) => others.has(id));
-  }
-  const key = rosterCompareKey(a.names);
-  return key !== "" && key === rosterCompareKey(b.names);
 }
 
 /** NEO-1052 — stored plain cards asked about per `variationParentFacts` call. */

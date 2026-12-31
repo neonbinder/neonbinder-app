@@ -57,6 +57,17 @@ describe("deriveBuildRows", () => {
     expect(row.text).toBe("Didn't finish");
   });
 
+  test("a failed row names the cards it couldn't place (NEO-1107)", () => {
+    const [row] = deriveBuildRows(
+      [job({ name: "A", leafId: "a", status: "failed", failure: "Blocked.", check: "1 marketplace card couldn't be placed: #9 Player Z." })],
+      new Map(),
+    );
+    expect(row).toMatchObject({
+      state: "failed",
+      text: "Didn't finish. Blocked. · 1 marketplace card couldn't be placed: #9 Player Z.",
+    });
+  });
+
   it("says after a built row what needs checking, and the row stays done (NEO-1107)", () => {
     const check = "1 marketplace card couldn't be placed: #12 Al Ash.";
     const rows = deriveBuildRows(

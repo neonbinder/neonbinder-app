@@ -229,3 +229,4 @@
 - [Neo946 copy re-point in place](patterns_neo946_copy_repoint_in_place.md) — applyCopyChanges misses refreshPhotos and fold stamps; own price overrides the gate price
 - [Reducer replay membership + staged refusals](patterns_reducer_replay_membership_and_staged_refusals.md) — UI reducer skips pending check; id-as-title book entries; refusal on last store only; per-slot overwrite; manual redirect
 - [Neo941 checklist pieces](patterns_neo941_checklist_pieces.md) — partial overlap = start over; resend comparator must cover group + all row fields; last-piece finish
+- [Neo1107 linker cost and build note](patterns_neo1107_linker_cost_and_build_note.md) — time the disjoint-names and doubled-rows shapes against main; stored label cut

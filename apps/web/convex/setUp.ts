@@ -100,6 +100,7 @@ import {
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
 import { MAX_NOTE_CHARS, type BuildNote } from "./lib/setUp/buildNote";
+import { stripInvisible } from "./lib/stripInvisible";
 import { isRunActor } from "./lib/setUp/confirmLease";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
@@ -203,7 +204,8 @@ export const reportOutcomeValidator = v.union(
     sources: v.array(setUpFetchSourceValidator),
   }),
   v.object({ kind: v.literal("held") }),
-  v.object({ kind: v.literal("failed"), failure: v.string() }),
+  // NEO-1107: `note` is a parallel build that wrote no card saying what it couldn't place.
+  v.object({ kind: v.literal("failed"), failure: v.string(), note: v.optional(setUpJobNoteValidator) }),
 );
 
 const jobRowValidator = v.object({
@@ -221,7 +223,7 @@ const jobRowValidator = v.object({
   /** `building` with a lease that ran out reads as `queued`. */
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
-  /** NEO-1107: a built parallel's "what to check" sentence. */
+  /** NEO-1107: a parallel's "what to check" sentence: built, or failed with no card written. */
   check: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
@@ -243,11 +245,15 @@ const jobRowValidator = v.object({
 // Shared reads
 // ---------------------------------------------------------------------------
 
-/** NEO-1107: a reported note, each sentence held to its bound (`report` is public). */
+/**
+ * NEO-1107: a reported note, each sentence stripped of invisible characters and held to its bound
+ * (`report` is public). Cut by code point, so no surrogate pair is split.
+ */
 function boundedNote(note: BuildNote): BuildNote {
+  const bound = (sentence: string) => [...stripInvisible(sentence)].slice(0, MAX_NOTE_CHARS).join("");
   return {
-    ...(note.check !== undefined ? { check: note.check.slice(0, MAX_NOTE_CHARS) } : {}),
-    ...(note.leftOff !== undefined ? { leftOff: note.leftOff.slice(0, MAX_NOTE_CHARS) } : {}),
+    ...(note.check !== undefined ? { check: bound(note.check) } : {}),
+    ...(note.leftOff !== undefined ? { leftOff: bound(note.leftOff) } : {}),
   };
 }
 
@@ -1148,6 +1154,7 @@ export async function reportJob(
         ...cleared,
         status: "failed",
         failure: outcome.failure.slice(0, MAX_JOB_FAILURE_CHARS),
+        ...(outcome.note ? { note: boundedNote(outcome.note) } : {}),
       });
       break;
   }

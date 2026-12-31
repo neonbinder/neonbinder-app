@@ -5802,6 +5802,51 @@ describe("CardChecklist — NEO-312 a parallel row's Sync slot builds instead of
   });
 });
 
+describe("CardChecklist — NEO-1107 a build that wrote no card names the cards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.cards = [];
+    state.variantRow = { value: "Anime Kanji" };
+    state.ancestorChain = [];
+    state.liveCandidates = null;
+    state.buildMode = { addOnly: false };
+    mockGetParallelsForBuild.mockResolvedValue({ parallels: [], truncated: false });
+  });
+
+  const blockedResult = (blockedReason: string) =>
+    parallelBuiltResult({
+      status: "blocked",
+      blockedReason,
+      copied: 0,
+      extraOnMarketplace: {
+        bsc: { count: 1, cards: ["#99 Synthetic Extra"] },
+        sportlots: { count: 0, cards: [] },
+      },
+      leftOutOnSource: { count: 0, cards: [] },
+    });
+
+  it("says why, and 'See which cards' opens them", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("there were no cards to build for it"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Anime Kanji — Blocked — there were no cards to build for it");
+    fireEvent.click(within(alert).getByRole("button", { name: "See which cards" }));
+    expect(within(alert).getByText("On BSC, not in Anime (1)")).toBeTruthy();
+    expect(within(alert).getByText("#99 Synthetic Extra")).toBeTruthy();
+  });
+
+  it("offers no card list on any other refusal", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("this set has no Base yet"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).queryByRole("button", { name: "See which cards" })).toBeNull();
+  });
+});
+
 describe("CardChecklist — NEO-752 a check for new cards starts clean", () => {
   beforeEach(() => {
     vi.clearAllMocks();
