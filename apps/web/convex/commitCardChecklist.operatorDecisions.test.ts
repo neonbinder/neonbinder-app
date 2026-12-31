@@ -158,7 +158,9 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
     await t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
       selectorOptionId: leafId,
       sportId,
-      cards: [card({ cardNumber: "1", cardName: "Original", bscRef: "R1", printRun: 99 })],
+      // No print run at birth: a numbered card is born with the NUM chip
+      // (NEO-1055), and this test needs the un-set `attributes` baseline.
+      cards: [card({ cardNumber: "1", cardName: "Original", bscRef: "R1" })],
     });
     const before = (await storedRows(t, leafId))[0];
     // No attributes were ever written — `[]` and `undefined` are the same
@@ -183,7 +185,7 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
 
     const after = (await storedRows(t, leafId))[0];
     expect(after.cardName).toBe("Corrected");
-    expect(after.printRun).toBe(99);
+    expect(after.printRun).toBeUndefined();
     // If the server had trusted `applyFields` without re-diffing, this would
     // now be `[]` instead of staying undefined.
     expect(after.attributes).toBeUndefined();
