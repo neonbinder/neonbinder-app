@@ -16,6 +16,7 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   preNeo693Inputs,
+  preNeo1099Inputs,
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
@@ -435,5 +436,62 @@ describe("a title that fits because the set name was shortened is not flagged cu
     expect(titleFitsOnShortName(cut)).toBe(false);
     expect(generatedTitleTruncatedFlag(cut)).toBe(true);
     expect(generatedTitleTruncatedFlag({ coreFits: false })).toBe(true);
+  });
+});
+
+// ── NEO-1099: the set's year inside an insert's name, stripped before it ──
+const YEAR_INSIDE: ListingCardInputs = {
+  cardNumber: "3",
+  playerNames: ["Ryan Klesko"],
+  teamNames: ["Atlanta Braves"],
+  year: "1996",
+  manufacturer: "Score",
+  setName: "Score Select Update",
+  insertName: "Update Dugout Collection Artists Proofs of 1996",
+  sport: "Baseball",
+};
+
+describe("retitleForSetName — a title written around the description before NEO-1099", () => {
+  const before = titleDescription(preNeo1099Inputs(YEAR_INSIDE));
+
+  test("the fixture is what it claims", () => {
+    expect(before).toBe("1996 Score Select Update Dugout Collection Artists Proofs of");
+    expect(titleDescription(YEAR_INSIDE)).toBe(
+      "1996 Score Select Update Dugout Collection Artists Proofs of 1996",
+    );
+    expect(titleShowsLeftOut(YEAR_INSIDE, `${before} Klesko #3`)).toBe(true);
+  });
+
+  test("the new set name is swapped in for it and the rest kept", () => {
+    const out = retitleForSetName({
+      storedTitle: `${before} Klesko #3`,
+      inputsAfter: { ...YEAR_INSIDE, setShortName: "Select Proofs" },
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Select Proofs Klesko #3" });
+  });
+
+  test("on a split season, today's description with the season's end cut is swapped whole", () => {
+    const split = { ...YEAR_INSIDE, splitSeason: true };
+    expect(titleDescription(split)).toMatch(/^1996-97 /);
+    const out = retitleForSetName({
+      storedTitle: `${titleDescription(YEAR_INSIDE)} Klesko #3`,
+      inputsAfter: { ...split, setShortName: "Select Proofs" },
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Select Proofs Klesko #3" });
+  });
+
+  test("the title the builder wrote then is rebuilt, not read as a hand edit", () => {
+    const after = { ...YEAR_INSIDE, setShortName: "Select Proofs" };
+    const out = retitleForSetName({
+      storedTitle: assessListingTitle(preNeo1099Inputs(YEAR_INSIDE)).title,
+      inputsAfter: after,
+      oldShortName: undefined,
+      newShortName: "Select Proofs",
+    });
+    expect(out).toMatchObject({ kind: "generated", title: assessListingTitle(after).title });
   });
 });

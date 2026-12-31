@@ -33,6 +33,7 @@ import {
   earlierBuildInputs,
   titleDescription,
   preNeo864Inputs,
+  preNeo1099Inputs,
   titleBoxText,
   leavesDroppedAutographWord,
   autographWordCount,
@@ -170,8 +171,9 @@ export function retitleForSetName(args: {
   };
   const stored = storedTitle?.trim() ?? "";
   // No title yet, or the one the generator built under the old name: today's
-  // build, or one it wrote before NEO-693 or NEO-742 (existing text is never
-  // rewritten, so a card written then is still the builder's own).
+  // build, or one it wrote under an earlier rule (`earlierBuildInputs`;
+  // existing text is never rewritten, so a card written then is still the
+  // builder's own).
   if (
     stored === "" ||
     stored === before.title ||
@@ -188,25 +190,44 @@ export function retitleForSetName(args: {
   // NEO-904: the text as an earlier build said it (the whole box, the longer
   // description); today's shorter form of it is no match when the hand edit
   // goes on with an autograph word the shorter one dropped.
+  // NEO-1099: the text as it was said before that ticket's title rules is one of
+  // those earlier builds, beside the pre-NEO-864 one.
+  const production = preNeo1099Inputs(inputsBefore);
   const wholes = [
     ...(args.oldShortName ? [args.oldShortName] : []),
+    titleDescription(production),
     titleDescription(preNeo864Inputs(inputsBefore)),
   ];
   const swap = (name: string) =>
     swapSetNameInTitle(stored, name, newName, (following) =>
       leavesDroppedAutographWord(inputsBefore, name, wholes, following),
     );
-  const swapped =
-    (args.oldShortName ? swap(args.oldShortName) : undefined) ??
-    // NEO-904: a title built from the box says its first autograph word only.
-    (args.oldShortName ? swap(titleBoxText(args.oldShortName, inputsBefore)) : undefined) ??
-    // NEO-864, NEO-904: a title written around the description as it read before
-    // (words said twice, a second autograph word) holds the longer one, which
-    // today's words are a part of: the longer is tried first, so none is left over.
-    [titleDescription(inputsBefore), titleDescription(preNeo864Inputs(inputsBefore))]
+  // The longest text first, so none of a longer one is left over.
+  const swapLongest = (texts: string[]) =>
+    texts
       .sort((a, b) => b.length - a.length)
       .map(swap)
       .find((result) => result !== undefined);
+  const swapped =
+    (args.oldShortName ? swap(args.oldShortName) : undefined) ??
+    // NEO-904: a title built from the box says its first autograph word only.
+    // NEO-1099: today's reading of the box, or the one before that ticket.
+    (args.oldShortName
+      ? swapLongest([
+          titleBoxText(args.oldShortName, inputsBefore),
+          titleBoxText(args.oldShortName, production),
+        ])
+      : undefined) ??
+    // NEO-864, NEO-904, NEO-1099: a title written around the description as it
+    // read before (words said twice, a second autograph word) holds another
+    // one, which may contain today's words.
+    swapLongest([
+      titleDescription(inputsBefore),
+      // NEO-1099: a split season's end ("-27") is cut among the first things.
+      titleDescription({ ...inputsBefore, splitSeason: undefined }),
+      titleDescription(production),
+      titleDescription(preNeo864Inputs(inputsBefore)),
+    ]);
   if (swapped === undefined) return generated();
   // NEO-904: words the hand edit carries on must not add a second autograph
   // word to the title; the first in reading order stays.

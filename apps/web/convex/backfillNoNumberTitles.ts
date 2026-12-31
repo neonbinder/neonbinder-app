@@ -6,24 +6,30 @@
  * only one whose stored title says NNO, or whose stored cut facts were made by
  * counting "#NNO" as a piece that did not fit. A card that has a number now and
  * whose title still says NNO is left alone and counted (`skippedNumbered`).
- * Each changing card gets one of:
+ * It does that job only: a title that says NNO loses those words and keeps every
+ * other one. NEO-1099 changed the title rules, so every build here is made with
+ * the rules as they read before it (`preNeo1099Inputs`, plus "no NNO"): no
+ * NEO-1099 rule reaches a saved title through this pass. Each changing card
+ * gets one of:
  *
  *   - `rebuilt`: the stored title is the one the builder wrote just before
- *     NEO-1075 (every id resolves): today's title and its cut facts.
- *   - `rebuiltOlderRule`: the builder's own title under an earlier rule
- *     (`earlierBuildInputs`), so the rebuild brings the later rules too.
+ *     NEO-1075 (every id resolves), and rebuilding it only takes the word out:
+ *     the title without NNO, and fresh cut facts.
+ *   - `rebuiltOlderRule`: the same, for the builder's own title under an
+ *     earlier rule (`earlierBuildInputs`).
+ *   - `wordRemoved`: any other title that says NNO (typed, an id no longer
+ *     resolves, or a rebuild would change other words too): the same title
+ *     minus those words. Its cut facts stay as they are, and the stored reason
+ *     follows the new text.
  *   - `rebuiltNoWord`: the builder's own title that never said NNO, rebuilt
- *     because its cut facts counted the number.
- *   - `wordRemoved`: any other title that says NNO (typed, or an id no longer
- *     resolves): the same title minus those words. Its cut facts stay as they
- *     are, and the stored reason follows the new text.
- *   - `wordRemoved` with `forCopyTitle`: the builder's own title, but with the
- *     rebuilt one a copy that lists under its own title would go over eBay's
- *     80 with its Title add-on, or lose its serial number, and with the
- *     word-removed one it would not. Counted as `wordRemovedForCopyTitle`, not
- *     in `wordRemoved`.
- *   - `flagOnly`: the title is already today's; only the cut facts are written,
- *     and nothing is queued.
+ *     because its cut facts counted the number. There is no word to take out,
+ *     so this is the one kind that may change other words.
+ *   - `flagOnly`: the title is already what the rebuild writes; only the cut
+ *     facts are written, and nothing is queued.
+ *
+ * A `rebuiltNoWord` card is left alone when, with the rebuilt title, a copy
+ * that lists under its own title would go over eBay's 80 with its Title add-on,
+ * or lose its serial number, and with the stored one it would not.
  *
  * A rebuild never brings back a cut flag an operator cleared: when the stored
  * title was cut and the card's flag is off, the new title is written with
@@ -82,7 +88,16 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { assessListingTitle, earlierBuildInputs, preNeo1075Inputs } from "./features/generateListing";
+import {
+  assessListingTitle,
+  earlierBuildInputs,
+  preNeo1075Inputs,
+  preNeo1099Inputs,
+  TIDY_UP_STEP_NUMBER,
+  TIDY_UP_STEP_TEAM,
+  type ListingCardInputs,
+  type ListingTitleAssessment,
+} from "./features/generateListing";
 import {
   generatedTitleTruncatedFlag,
   NO_TITLE_CUT,
@@ -176,7 +191,6 @@ const rowValidator = v.object({
   set: v.string(),
   checklist: v.string(),
   kind: kindValidator,
-  forCopyTitle: v.optional(v.literal(true)),
   before: v.string(),
   after: v.string(),
   live: v.array(platformValidator),
@@ -191,7 +205,6 @@ const countsValidator = v.object({
   rebuiltOlderRule: v.number(),
   rebuiltNoWord: v.number(),
   wordRemoved: v.number(),
-  wordRemovedForCopyTitle: v.number(),
   flagOnly: v.number(),
   /** Changing cards that are live on eBay or MySlabs. */
   live: v.number(),
@@ -217,7 +230,6 @@ function emptyCounts(): Counts {
     rebuiltOlderRule: 0,
     rebuiltNoWord: 0,
     wordRemoved: 0,
-    wordRemovedForCopyTitle: 0,
     flagOnly: 0,
     live: 0,
     written: 0,
@@ -236,7 +248,6 @@ const EVERY_HIDDEN_CHAR = new RegExp(HIDDEN_CHARS.source, "gu");
 /** What one card comes to. */
 type Plan = {
   kind: Kind;
-  forCopyTitle: boolean;
   before: string;
   after: string;
   patch: Partial<Card>;
@@ -280,6 +291,27 @@ function sameCutFacts(a: TitleCutFields, b: TitleCutFields): boolean {
   return sameCutFields(untitled(a), untitled(b));
 }
 
+/** Where the cut list before NEO-1099 numbers a whole team and the card number. */
+const TEAM_STEP_BEFORE_NEO1099 = 19;
+const NUMBER_STEP_BEFORE_NEO1099 = 20;
+
+/**
+ * `titleCutFields` for one of this pass's builds. It reads today's step numbers
+ * (`TIDY_UP_STEP_TEAM`, `TIDY_UP_STEP_NUMBER`), so a build before NEO-1099 has
+ * its own team and number steps renumbered first.
+ */
+function cutFieldsOf(inputs: ListingCardInputs, built: ListingTitleAssessment): TitleCutFields {
+  if (inputs.preNeo1099 !== true) return titleCutFields(inputs, built, built.title);
+  const tidyUpSteps = built.tidyUpSteps.flatMap((step) =>
+    step === TEAM_STEP_BEFORE_NEO1099
+      ? [TIDY_UP_STEP_TEAM]
+      : step === NUMBER_STEP_BEFORE_NEO1099
+        ? [TIDY_UP_STEP_NUMBER]
+        : [],
+  );
+  return titleCutFields(inputs, { ...built, tidyUpSteps }, built.title);
+}
+
 /** The title to write, before anyone's copies and listings are read. */
 type TitlePlan = {
   kind: Kind;
@@ -311,19 +343,25 @@ async function planTitle(
   // Only a stored cut fact can be stale on a title that does not say NNO.
   if (!says && card.listingTitleTruncated !== true && card.listingTitleCutReason === undefined) return null;
 
-  const { inputs, unresolved } = await listingInputsForStoredCard(ctx, card, cache.titles);
+  const { inputs: today, unresolved } = await listingInputsForStoredCard(ctx, card, cache.titles);
+  // The rules saved titles were written by, plus "no NNO": no NEO-1099 rule.
+  // Except for a title only today's rules write (written since NEO-1099), which
+  // is judged as today's.
+  const writes = (build: ListingCardInputs) => assessListingTitle(build).title === card.listingTitle;
+  const production = preNeo1099Inputs(today);
+  const sinceNeo1099 = writes(today) && !writes(production) && !writes(preNeo1075Inputs(production));
+  const inputs = sinceNeo1099 ? today : production;
   const built = assessListingTitle(inputs);
-  const cut = titleCutFields(inputs, built, built.title);
+  const cut = cutFieldsOf(inputs, built);
   if (!says) {
     if (sameCutFields(card, cut)) return null;
     // Stale because of NNO: the build that counted "#NNO" cuts differently.
     const old = preNeo1075Inputs(inputs);
-    const oldBuilt = assessListingTitle(old);
-    if (sameCutFacts(titleCutFields(old, oldBuilt, oldBuilt.title), cut)) return null;
+    if (sameCutFacts(cutFieldsOf(old, assessListingTitle(old)), cut)) return null;
   }
   const resolved =
     unresolved.players === 0 && unresolved.teams === 0 && unresolved.cameos === 0 && !unresolved.parent;
-  // The builds, today's or earlier, that write the stored title: any makes it the builder's own.
+  // The builds, this one or earlier, that write the stored title: any makes it the builder's own.
   const matching = resolved
     ? [inputs, ...earlierBuildInputs(inputs)]
         .map((build) => assessListingTitle(build))
@@ -337,6 +375,8 @@ async function planTitle(
   if (built.title === card.listingTitle) {
     return cleared ? null : { kind: "flagOnly", after: built.title, patch: { ...cut } };
   }
+  // A rebuild that changes more than the word is not this pass's job.
+  if (says && built.title !== withoutNoNumber(card.listingTitle)) return wordRemovedPlan(card);
   const kind: Kind = !says
     ? "rebuiltNoWord"
     : card.listingTitle === assessListingTitle(preNeo1075Inputs(inputs)).title
@@ -439,7 +479,7 @@ async function ownTitleCopies(
 
 async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise<Planned> {
   if (!isNoNumber(card.cardNumber)) return saysIt(card.listingTitle) ? { skip: "numbered" } : null;
-  let title = await planTitle(ctx, card, cache);
+  const title = await planTitle(ctx, card, cache);
   if (title === null) return null;
 
   const rows = await ctx.db
@@ -470,18 +510,16 @@ async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise
     return serial !== undefined && copyTitle(stored, copy).split(" ").includes(serial);
   };
 
-  let forCopyTitle = false;
-  if (title.kind !== "wordRemoved" && title.kind !== "flagOnly") {
-    const rebuilt = title.after;
-    const removed = withoutNoNumber(card.listingTitle);
-    forCopyTitle = copies.some(
+  // Only a title with no word to take out is rebuilt into other words.
+  if (title.kind === "rebuiltNoWord") {
+    const worseForACopy = copies.some(
       (copy) =>
         (Boolean(copy.listingLabel?.trim()) &&
-          copyTitle(rebuilt, copy).length > EBAY_TITLE_MAX &&
-          copyTitle(removed, copy).length <= EBAY_TITLE_MAX) ||
-        (serialIn(removed, copy) && !serialIn(rebuilt, copy)),
+          copyTitle(title.after, copy).length > EBAY_TITLE_MAX &&
+          copyTitle(card.listingTitle, copy).length <= EBAY_TITLE_MAX) ||
+        (serialIn(card.listingTitle, copy) && !serialIn(title.after, copy)),
     );
-    if (forCopyTitle) title = wordRemovedPlan(card);
+    if (worseForACopy) return null;
   }
 
   if (title.after.trim() === "") return { skip: "blank" };
@@ -490,7 +528,6 @@ async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise
 
   return {
     kind: title.kind,
-    forCopyTitle,
     before: card.listingTitle,
     after: title.after,
     patch: title.patch,
@@ -517,8 +554,7 @@ async function writeCard(
 }
 
 function countPlan(counts: Counts, plan: Plan): void {
-  if (plan.forCopyTitle) counts.wordRemovedForCopyTitle += 1;
-  else counts[plan.kind] += 1;
+  counts[plan.kind] += 1;
   if (plan.live.length > 0) counts.live += 1;
 }
 
@@ -531,7 +567,6 @@ async function reportRow(ctx: MutationCtx, card: Card, plan: Plan): Promise<Row>
     set: set?.value ?? "(no set above it)",
     checklist: leaf?.value ?? "(gone)",
     kind: plan.kind,
-    ...(plan.forCopyTitle ? { forCopyTitle: true as const } : {}),
     before: plan.before,
     after: plan.after,
     live: plan.live,

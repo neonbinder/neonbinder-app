@@ -16,7 +16,10 @@ import { insertTestCard } from "../lib/testing/card-row";
 import {
   assessListingTitle,
   preNeo1075Inputs,
+  preNeo1099Inputs,
   preNeo693Inputs,
+  TIDY_UP_STEP_NUMBER,
+  TIDY_UP_STEP_TEAM,
   type ListingCardInputs,
 } from "./features/generateListing";
 import { NO_TITLE_CUT, titleCutFields, type TitleCutFields } from "./features/listingInputs";
@@ -67,7 +70,25 @@ afterEach(() => {
 const says = (title: string) => title.split(" ").some(saysNoNumber);
 const longName = (n: number) => "Aaron " + "J".padEnd(n, "u");
 
-/** The shortest name length whose two builds (before NEO-1075, and today) satisfy `wanted`. */
+/** As production wrote a title before NEO-1075: the old cut rules, "#NNO" said. */
+const beforeNeo1075 = (inputs: ListingCardInputs) => preNeo1075Inputs(preNeo1099Inputs(inputs));
+
+/**
+ * The cut facts of a build. `titleCutFields` reads today's step numbers, and the
+ * cut list before NEO-1099 numbered a whole team 19 and the card number 20.
+ */
+function cutOf(inputs: ListingCardInputs, built: ReturnType<typeof assessListingTitle>): TitleCutFields {
+  if (inputs.preNeo1099 !== true) return titleCutFields(inputs, built, built.title);
+  const tidyUpSteps = built.tidyUpSteps.flatMap((step) =>
+    step === 19 ? [TIDY_UP_STEP_TEAM] : step === 20 ? [TIDY_UP_STEP_NUMBER] : [],
+  );
+  return titleCutFields(inputs, { ...built, tidyUpSteps }, built.title);
+}
+
+/**
+ * The shortest name length whose two builds (before NEO-1075, and the one the
+ * pass rebuilds with: the same rules without NNO) satisfy `wanted`.
+ */
 function nameLengthWhere(
   inputs: ListingCardInputs,
   wanted: (old: Built, now: Built, named: ListingCardInputs) => boolean,
@@ -76,13 +97,14 @@ function nameLengthWhere(
   for (let n = 1; n < 90; n += 1) {
     const name = nameOf(n);
     const named = { ...inputs, playerNames: [name], subjectName: name } as ListingCardInputs;
-    const old = preNeo1075Inputs(named);
+    const old = beforeNeo1075(named);
+    const now = preNeo1099Inputs(named);
     const before = assessListingTitle(old);
-    const after = assessListingTitle(named);
+    const after = assessListingTitle(now);
     if (
       wanted(
-        { title: before.title, cut: titleCutFields(old, before, before.title) },
-        { title: after.title, cut: titleCutFields(named, after, after.title) },
+        { title: before.title, cut: cutOf(old, before) },
+        { title: after.title, cut: cutOf(now, after) },
         named,
       )
     ) {
@@ -99,7 +121,7 @@ const onlyTheCutFacts = (old: Built, now: Built) =>
   old.cut.listingTitleCutReason?.cut.number === true &&
   now.cut.listingTitleCutReason?.cut.number !== true;
 
-/** Today's title takes more back than the number gave up, and a copy's "FOX" no longer fits it. */
+/** The rebuild takes more back than the number gave up, so much that a copy's "FOX" no longer fits it. */
 const addOnLeavesNoRoom = (old: Built, now: Built) => {
   const withFox = (title: string) =>
     copyListingTitle({ title, sport: "Baseball", copy: { listingLabel: "FOX" }, hasOtherListing: false, max: 80 });
@@ -144,9 +166,9 @@ async function makeCard(
     return { id, playerId };
   }
   const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(id))!);
-  const used = title === "old" ? preNeo1075Inputs(inputs) : inputs;
+  const used = title === "old" ? beforeNeo1075(inputs) : inputs;
   const built = assessListingTitle(used);
-  await ctx.db.patch(id, { listingTitle: built.title, ...titleCutFields(used, built, built.title) });
+  await ctx.db.patch(id, { listingTitle: built.title, ...cutOf(used, built) });
   return { id, playerId };
 }
 
@@ -188,7 +210,7 @@ async function setup() {
       typed: (await card(5, { typed: "My NNO words #NNO nno." })).id,
       /** Only the stored cut facts counted the number. */
       flag: (await card(nameLengthWhere(template, onlyTheCutFacts), "old")).id,
-      /** The rebuilt title takes the team back; a copy's add-on leaves no room for it. */
+      /** A rebuild would bring a piece back, so only the word comes out. */
       addOn: (await card(nameLengthWhere(template, addOnLeavesNoRoom), "old")).id,
       current: (await card(7, "now")).id,
       numbered: (await card(5, { typed: "My #12 NNO words" }, { cardNumber: "12" })).id,
@@ -310,8 +332,7 @@ describe("backfillNoNumberTitles", () => {
       rebuilt: 2,
       rebuiltOlderRule: 0,
       rebuiltNoWord: 0,
-      wordRemoved: 2,
-      wordRemovedForCopyTitle: 1,
+      wordRemoved: 3,
       flagOnly: 1,
       live: 1,
       written: 0,
@@ -339,7 +360,7 @@ describe("backfillNoNumberTitles", () => {
     expect(flag.kind).toBe("flagOnly");
     expect(flag.after).toBe(flag.before);
     const addOn = rows.get(fx.ids.addOn)!;
-    expect(addOn).toMatchObject({ kind: "wordRemoved", forCopyTitle: true });
+    expect(addOn).toMatchObject({ kind: "wordRemoved" });
     expect(addOn.after).toBe(addOn.before.replace(" #NNO", ""));
     expect(addOn.copies).toHaveLength(1);
     expect(addOn.copies![0].after).toContain("FOX");
@@ -350,24 +371,22 @@ describe("backfillNoNumberTitles", () => {
     expect(await scheduled(t)).toEqual([]);
   });
 
-  test("the rebuilt title kept from the add-on copy would have gone over 80", async () => {
+  test("a rebuild that would bring words back only takes the word out, with or without a copy", async () => {
     const { t, fx } = await setup();
     await t.run((ctx) => ctx.db.patch(fx.addOnCopy, { listingLabel: undefined }));
+    const card = await get(t, fx.ids.addOn);
+    const { inputs } = await t.run((ctx) => listingInputsForStoredCard(ctx, card));
+    const rebuild = assessListingTitle(preNeo1099Inputs(inputs)).title;
+    const removed = card.listingTitle.replace(" #NNO", "");
+    // The fixture is what it claims: the rebuild would bring a piece back.
+    expect(rebuild.length).toBeGreaterThan(removed.length);
 
     const result = await dry(t);
 
-    const addOn = result.rows.find((r) => r.cardId === fx.ids.addOn);
-    // Without the add-on it is a plain rebuild (and only a sample).
-    expect(result.counts).toMatchObject({ rebuilt: 3, wordRemovedForCopyTitle: 0 });
-    expect(addOn!.after).toContain("Yankees");
-    const withAddOn = copyListingTitle({
-      title: addOn!.after,
-      sport: "Baseball",
-      copy: { serialNumber: "A1", listingLabel: "FOX" },
-      hasOtherListing: false,
-      max: 80,
-    });
-    expect(withAddOn.length).toBeGreaterThan(80);
+    expect(result.counts).toMatchObject({ rebuilt: 2, wordRemoved: 3 });
+    const row = result.rows.find((r) => r.cardId === fx.ids.addOn)!;
+    expect(row.kind).toBe("wordRemoved");
+    expect(row.after).toBe(removed);
   });
 
   test("an unarmed call is refused and writes nothing, at every entry", async () => {
@@ -450,7 +469,6 @@ describe("backfillNoNumberTitles", () => {
     expect(second.counts).toMatchObject({
       rebuilt: 0,
       wordRemoved: 0,
-      wordRemovedForCopyTitle: 0,
       flagOnly: 0,
       live: 0,
       skippedBlank: 1,
@@ -703,7 +721,7 @@ describe("backfillNoNumberTitles", () => {
     expect(after.listingTitleCutReason).toBeUndefined();
   });
 
-  test("a rebuild that would drop a copy's serial number only takes the word out", async () => {
+  test("a copy's serial number is kept when a rebuild would have dropped it", async () => {
     const { t, fx } = await setup();
     const saysSerial = (title: string) =>
       copyListingTitle({
@@ -721,15 +739,11 @@ describe("backfillNoNumberTitles", () => {
     });
     const id = await addCard(t, fx, longName(length), "old");
     await addCopy(t, fx, id, { serialNumber: "12/50" });
-    // Alone, the copy says no serial: a plain rebuild.
-    expect((await dry(t)).counts).toMatchObject({ rebuilt: 3, wordRemovedForCopyTitle: 1 });
-
     await addCopy(t, fx, id);
     const result = await dry(t);
 
-    expect(result.counts).toMatchObject({ rebuilt: 2, wordRemovedForCopyTitle: 2 });
     const row = result.rows.find((r) => r.cardId === id)!;
-    expect(row).toMatchObject({ kind: "wordRemoved", forCopyTitle: true });
+    expect(row).toMatchObject({ kind: "wordRemoved" });
     expect(row.after).toBe(row.before.replace(" #NNO", ""));
     expect(row.copies![0].after).toContain("12/50");
   });
@@ -738,9 +752,9 @@ describe("backfillNoNumberTitles", () => {
   async function withOlderTitle(t: T, id: Id<"cardChecklist">) {
     return t.run(async (ctx) => {
       const { inputs } = await listingInputsForStoredCard(ctx, (await ctx.db.get(id))!);
-      const older = preNeo693Inputs(preNeo1075Inputs(inputs));
+      const older = preNeo693Inputs(beforeNeo1075(inputs));
       const built = assessListingTitle(older);
-      await ctx.db.patch(id, { listingTitle: built.title, ...titleCutFields(older, built, built.title) });
+      await ctx.db.patch(id, { listingTitle: built.title, ...cutOf(older, built) });
       return { title: built.title, inputs };
     });
   }
@@ -752,12 +766,17 @@ describe("backfillNoNumberTitles", () => {
     const id = await addCard(t, fx, "Aaron Judge", "now", { attributes: ["TC"] });
     const older = await withOlderTitle(t, id);
     expect(says(older.title)).toBe(true);
-    expect(older.title).not.toBe(assessListingTitle(preNeo1075Inputs(older.inputs)).title);
+    expect(older.title).not.toBe(assessListingTitle(beforeNeo1075(older.inputs)).title);
 
     const result = await dry(t);
 
-    expect(result.counts).toMatchObject({ rebuilt: 14, rebuiltOlderRule: 1, rebuiltNoWord: 0 });
-    expect(result.rows.find((r) => r.cardId === id)).toMatchObject({ kind: "rebuiltOlderRule", before: older.title });
+    // Today's production rules would say the chip differently: only the word comes out.
+    expect(result.counts).toMatchObject({ rebuilt: 14, rebuiltOlderRule: 0, rebuiltNoWord: 0 });
+    expect(result.rows.find((r) => r.cardId === id)).toMatchObject({
+      kind: "wordRemoved",
+      before: older.title,
+      after: older.title.split(" ").filter((w) => !saysNoNumber(w)).join(" "),
+    });
   });
 
   test("a title that never said NNO is rebuilt, counted apart and listed", async () => {
@@ -767,12 +786,12 @@ describe("backfillNoNumberTitles", () => {
     const { inputs } = await withOlderTitle(t, probe);
     await t.run((ctx) => ctx.db.delete(probe));
     const length = nameLengthWhere(inputs, (old, now, named) => {
-      const older = preNeo693Inputs(preNeo1075Inputs(named));
+      const older = preNeo693Inputs(beforeNeo1075(named));
       const built = assessListingTitle(older);
       return (
         !says(built.title) &&
         built.title !== now.title &&
-        titleCutFields(older, built, built.title).listingTitleTruncated === true &&
+        cutOf(older, built).listingTitleTruncated === true &&
         old.cut.listingTitleCutReason?.cut.number === true &&
         now.cut.listingTitleCutReason?.cut.number !== true
       );
@@ -815,6 +834,31 @@ describe("backfillNoNumberTitles", () => {
 
     expect(await get(t, cleared)).toEqual(was);
     expect((await scheduled(t)).map((s) => s.cardId)).not.toContain(cleared);
+  });
+
+  test("a title written since NEO-1099 is judged by today's rules and keeps its own NNO word", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    // "NNO" is part of the card's own name here, and today's cut order writes
+    // another title than the old one did.
+    const nameOf = (n: number) => `NNO ${longName(n)}`;
+    const length = nameLengthWhere(
+      fx.template,
+      (_old, _now, named) => {
+        const card = { ...named, isRookie: true };
+        const today = assessListingTitle(card).title;
+        return says(today) && today !== assessListingTitle(beforeNeo1075(card)).title &&
+          today !== assessListingTitle(preNeo1099Inputs(card)).title;
+      },
+      nameOf,
+    );
+    const id = await addCard(t, fx, nameOf(length), "now", { attributes: ["RC"] });
+    const was = await get(t, id);
+
+    expect((await dry(t)).rows.map((r) => r.cardId)).not.toContain(id);
+    await runArmed(t);
+
+    expect(await get(t, id)).toEqual(was);
   });
 
   test("a full read of MySlabs slabs that are all ended or sold counts as live", async () => {
