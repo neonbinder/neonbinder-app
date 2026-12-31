@@ -7028,7 +7028,7 @@ export const seedMyTestFootballLinks = mutation({
 /**
  * NEO-677 — plant the NEO-676 fields the MLB review screens read (a player's
  * birth date and MLB id, a team's parent clubs, a league's minor-league
- * classes) on rows the spec made, so a suggestion has something to disagree
+ * classes, and NEO-1099's split season) on rows the spec made, so a suggestion has something to disagree
  * with and the panels have something to show. The nightly sync is the only
  * other writer, and it needs MLB's API.
  *
@@ -7077,7 +7077,14 @@ export const seedMyTestMlbFields = mutation({
     league: v.optional(
       v.object({
         name: v.string(),
-        minorLeagueClasses: minorLeagueClassesValidator,
+        /** Only written when given. */
+        minorLeagueClasses: v.optional(minorLeagueClassesValidator),
+        /**
+         * NEO-1099: the season spans two years ("2026-27"). Only written when
+         * given; false takes it off. No screen writes it, so a spec plants it
+         * on a league it made itself, never on one other specs share.
+         */
+        splitSeason: v.optional(v.boolean()),
       }),
     ),
   },
@@ -7188,14 +7195,15 @@ export const seedMyTestMlbFields = mutation({
     }
     let leagueRow: Doc<"leagues"> | null = null;
     if (league) {
-      if (league.minorLeagueClasses.length > MAX_MINOR_LEAGUE_CLASSES) {
+      const classes = league.minorLeagueClasses ?? [];
+      if (classes.length > MAX_MINOR_LEAGUE_CLASSES) {
         throw new Error(`The MLB fields fixture takes at most ${MAX_MINOR_LEAGUE_CLASSES} class stretches`);
       }
       leagueRow = await leagueNamed(league.name);
-      if ((leagueRow.minorLeagueClasses?.length ?? 0) > 0) {
+      if (league.minorLeagueClasses !== undefined && (leagueRow.minorLeagueClasses?.length ?? 0) > 0) {
         throw new Error("The MLB fields fixture never replaces a class list that already has entries");
       }
-      for (const stretch of league.minorLeagueClasses) {
+      for (const stretch of classes) {
         if (
           !Number.isSafeInteger(stretch.fromYear) ||
           (stretch.toYear !== undefined &&
@@ -7216,7 +7224,12 @@ export const seedMyTestMlbFields = mutation({
       });
     }
     if (leagueRow && league) {
-      await ctx.db.patch(leagueRow._id, { minorLeagueClasses: league.minorLeagueClasses, lastUpdated: now });
+      await ctx.db.patch(leagueRow._id, {
+        ...(league.minorLeagueClasses !== undefined ? { minorLeagueClasses: league.minorLeagueClasses } : {}),
+        // Stored as true or absent, as `backfillLeagueSeasonAndLevel` writes it.
+        ...(league.splitSeason !== undefined ? { splitSeason: league.splitSeason ? true : undefined } : {}),
+        lastUpdated: now,
+      });
     }
     return null;
   },
