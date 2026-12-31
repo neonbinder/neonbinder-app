@@ -1057,13 +1057,17 @@ export function preNeo864Inputs(inputs: ListingCardInputs): ListingCardInputs {
  * it.
  */
 export function preNeo1099Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...withoutLeagueFacts(inputs), preNeo1099: true };
+}
+
+/** NEO-1099: `inputs` as they were before the card's leagues said anything. */
+function withoutLeagueFacts(inputs: ListingCardInputs): ListingCardInputs {
   const { splitSeason: _splitSeason, teamSplits, ...rest } = inputs;
   return {
     ...rest,
     ...(teamSplits
       ? { teamSplits: teamSplits.map(({ highSchool: _highSchool, ...split }) => split) }
       : {}),
-    preNeo1099: true,
   };
 }
 
@@ -1271,7 +1275,10 @@ function olderBuildInputs(
  * title rules, so each is derived from `preNeo1099Inputs(current)`, and one
  * more form is today's inputs with only that (NEO-1075 ships with NEO-1099, so
  * on an "NNO" card that form has both: today's inputs with `preNeo1099` and
- * `preNeo1075`). Today's build is the caller's own `inputs`.
+ * `preNeo1075`). NEO-1099: a league is flagged (`splitSeason`, high school) on
+ * its own day, so a title built by today's rules before that is one more form:
+ * today's inputs without those two facts, when either is set. Today's build is
+ * the caller's own `inputs`.
  */
 export function earlierBuildInputs(current: ListingCardInputs): ListingCardInputs[] {
   // NEO-915: every earlier build also predates the name of a tag whose chip is
@@ -1288,6 +1295,9 @@ export function earlierBuildInputs(current: ListingCardInputs): ListingCardInput
     // form is too unless the chips' own tokens changed (an old alias).
     const sameTokens = otherAttributesOf(base).join("\n") === otherAttributesOf(inputs).join("\n");
     out.push(base, ...olderBuildInputs(base, { preNeo693: true, preNeo743: sameTokens }));
+  }
+  if (current.splitSeason === true || current.teamSplits?.some((s) => s.highSchool === true)) {
+    out.push(withoutLeagueFacts(current));
   }
   return out;
 }

@@ -66,6 +66,8 @@ type PreviewResult = {
     cardNumber: string;
     playerNames: string[];
     year?: string;
+    /** NEO-1099 — the title prints `year` as "2026-27". */
+    splitSeason?: boolean;
     manufacturer?: string;
     /**
      * NEO-272 — true when NB has not identified this set's brand: the set hangs
@@ -153,6 +155,8 @@ type PreviewResult = {
       location: string;
       name: string;
       college?: boolean;
+      /** NEO-1099 — a high school side shortens like a college. */
+      highSchool?: boolean;
       titleShortNames?: string[];
     }>;
     /** e.g. "Baseball". Optional for the same reason, and genuinely absent for

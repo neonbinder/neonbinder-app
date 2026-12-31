@@ -23,6 +23,7 @@
  */
 
 import type { Doc, Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
 
 /** The levels that may carry `leagueIds`, and the walk's whole range. */
 export const LEAGUE_BEARING_LEVELS: ReadonlySet<string> = new Set([
@@ -99,6 +100,31 @@ export async function effectiveSetLeagueIds(
   cache?: SelectorLeagueCache,
 ): Promise<Array<Id<"leagues">>> {
   return (await effectiveSetLeagues(ctx, selectorOptionId, cache)).leagueIds;
+}
+
+/**
+ * NEO-1099 (NEO-1080) — does the row's season run across two calendar years
+ * ("2026-27" in a title)? Only when it has effective leagues and EVERY one of
+ * them says `leagues.splitSeason`; no league, or one that does not, is no.
+ *
+ * Asked once for a set's title facts, never per card. `walked` is the chain
+ * rows the caller has already read, so those are not read again.
+ */
+export async function effectiveSplitSeason(
+  ctx: { db: Pick<QueryCtx["db"], "get"> },
+  selectorOptionId: Id<"selectorOptions">,
+  walked: ReadonlyArray<Doc<"selectorOptions"> | null> = [],
+): Promise<boolean> {
+  const known = new Map<Id<"selectorOptions">, Doc<"selectorOptions">>();
+  for (const row of walked) if (row) known.set(row._id, row);
+  const leagueIds = await effectiveSetLeagueIds(
+    { db: { get: async (id) => known.get(id) ?? (await ctx.db.get(id)) } },
+    selectorOptionId,
+  );
+  for (const id of leagueIds) {
+    if ((await ctx.db.get(id))?.splitSeason !== true) return false;
+  }
+  return leagueIds.length > 0;
 }
 
 /**

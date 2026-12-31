@@ -534,67 +534,20 @@ describe("NEO-1099: high school leagues", () => {
   });
 });
 
-describe("NEO-1099: splitSeason on the sport's default league", () => {
-  test.each([
-    ["Basketball", "National Basketball Association"],
-    ["Hockey", "National Hockey League"],
-  ])("%s: the default league is born with it", async (sport, name) => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedDefaultSport(t, sport);
+describe("NEO-1099: a sport's default league", () => {
+  // `leagues.splitSeason` is written by the armed backfill only.
+  test.each(["Basketball", "Hockey", "Baseball", "Football"])(
+    "%s: is born without splitSeason",
+    async (sport) => {
+      const t = convexTest(schema, modules);
+      const sportId = await seedDefaultSport(t, sport);
 
-    const league = await createDefaultLeague(t, sportId);
+      const league = await createDefaultLeague(t, sportId);
 
-    expect(league).toMatchObject({ name, level: "major", splitSeason: true });
-    // The strict returns validator accepts the new field.
-    const listed = await t.withIdentity(ADMIN).query(api.leagues.list, { sportId });
-    expect(listed[0].splitSeason).toBe(true);
-  });
-
-  test.each(["Baseball", "Football"])("%s: the default league has none", async (sport) => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedDefaultSport(t, sport);
-
-    const league = await createDefaultLeague(t, sportId);
-
-    expect(league!.splitSeason).toBeUndefined();
-  });
-
-  test("a WNBA default league has none, and neither does a WNBA added beside the NBA", async () => {
-    const t = convexTest(schema, modules);
-    const wnbaSport = await seedDefaultSport(t, "Women's Basketball", {
-      skuCode: "BK",
-      league: "WNBA",
-      espn: { path: "basketball/wnba", leagueName: "Women's National Basketball Association" },
-    });
-    expect((await createDefaultLeague(t, wnbaSport))!.splitSeason).toBeUndefined();
-
-    const basketball = await seedDefaultSport(t, "Basketball");
-    await createDefaultLeague(t, basketball);
-    const wnba = await createLeague(t, {
-      name: "Women's National Basketball Association",
-      abbreviation: "WNBA",
-      level: "major",
-      sportId: basketball,
-    });
-    await drainScheduled(t);
-    expect((await t.run((ctx) => ctx.db.get(wnba)))!.splitSeason).toBeUndefined();
-  });
-
-  test("a league that already exists is returned as it stands", async () => {
-    const t = convexTest(schema, modules);
-    const sportId = await seedDefaultSport(t, "Basketball");
-    await createLeague(t, {
-      name: "National Basketball Association",
-      level: "major",
-      sportId,
-    });
-    await drainScheduled(t);
-
-    const league = await createDefaultLeague(t, sportId);
-
-    expect(league!.splitSeason).toBeUndefined();
-    expect(await leagues(t)).toHaveLength(1);
-  });
+      expect(league).toMatchObject({ level: "major" });
+      expect(league!.splitSeason).toBeUndefined();
+    },
+  );
 });
 
 /** A league row as it stands before the NEO-1099 write. */
@@ -686,6 +639,9 @@ describe("NEO-1099: backfillLeagueSeasonAndLevel:run", () => {
     expect(await leagueRow(t, nba)).toMatchObject({ splitSeason: true, level: "major" });
     expect(await leagueRow(t, nhl)).toMatchObject({ splitSeason: true });
     expect((await leagueRow(t, wnba))!.splitSeason).toBeUndefined();
+    // The strict returns validator accepts the new field.
+    const listed = await t.withIdentity(ADMIN).query(api.leagues.list, { sportId: basketball });
+    expect(listed.find((row) => row._id === nba)!.splitSeason).toBe(true);
 
     const after = await leagueRow(t, nba);
     const again = await t.mutation(run, args);

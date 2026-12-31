@@ -25,6 +25,7 @@
 
 import { ConvexError, v } from "convex/values";
 import { derivedVariantFlags, variantTypeKindFromTitle } from "./variantRole";
+import { effectiveSplitSeason } from "./lib/selectorLeagues";
 import type { Id } from "./_generated/dataModel";
 
 /**
@@ -142,6 +143,13 @@ export type TitleChainFacts = {
    * read them), no NB role gates it: a "Proof" type's rows name their cards.
    */
   titleLevels?: TitleLevelFact[];
+  /**
+   * NEO-1099 (NEO-1080) — the season runs across two calendar years, so titles
+   * say "2026-27". Read off the chain's effective leagues by the server
+   * walkers (`lib/selectorLeagues.effectiveSplitSeason`), never by
+   * `titleChainFacts`. Always `true` when present.
+   */
+  splitSeason?: boolean;
 };
 
 /**
@@ -155,6 +163,7 @@ export const titleChainFactsFields = {
   parallelLeafValue: v.optional(v.string()),
   listingShortName: v.optional(v.string()),
   titleLevels: v.optional(v.array(titleLevelValidator)),
+  splitSeason: v.optional(v.boolean()),
 };
 
 /**
@@ -525,7 +534,7 @@ function appendUnsaid(text: string, name: string | undefined): string {
  * spin a query.
  */
 export async function findAncestorLabels(
-  ctx: { db: { get: (id: Id<"selectorOptions">) => Promise<any> } },
+  ctx: { db: { get: (id: any) => Promise<any> } },
   node: any,
 ): Promise<
   {
@@ -582,5 +591,11 @@ export async function findAncestorLabels(
     current = await ctx.db.get(parentId);
     depth += 1;
   }
-  return { ...labels, ...titleChainFacts(titleChain) };
+  // NEO-1099 — once per chain, off the leaf's effective leagues.
+  const splitSeason = await effectiveSplitSeason(ctx, node._id, titleChain);
+  return {
+    ...labels,
+    ...titleChainFacts(titleChain),
+    ...(splitSeason ? { splitSeason: true } : {}),
+  };
 }

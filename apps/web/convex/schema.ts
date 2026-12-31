@@ -589,10 +589,6 @@ export const selectorOptionFields = {
     // careers ("Head coach" on football). NB data on the sport row; absent
     // reads "Manager". Never keyed on the sport's name at read time.
     managingStintLabel: v.optional(v.string()),
-    // NEO-1099: the sport's configured default league has a season spanning two
-    // calendar years. Read only when that league row is created, to set
-    // `leagues.splitSeason`; it says nothing about the sport's other leagues.
-    leagueSplitSeason: v.optional(v.boolean()),
   })),
   // NEO-211 — a marketplace label this row's operator has already said NO to.
   //

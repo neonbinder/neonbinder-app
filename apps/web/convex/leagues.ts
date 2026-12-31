@@ -267,11 +267,6 @@ export async function findOrCreateLeague(
      */
     yearsActive?: { from: number; to?: number };
     wikidataId?: string;
-    /**
-     * NEO-1099 — written on a NEW row only; a row this call finds keeps what it
-     * has (`backfillLeagueSeasonAndLevel` sets it on existing rows).
-     */
-    splitSeason?: boolean;
   },
 ): Promise<Id<"leagues">> {
   const name = args.name.trim();
@@ -324,7 +319,6 @@ export async function findOrCreateLeague(
     nameNormalized,
     sportId: args.sportId,
     level: args.level,
-    ...(args.splitSeason ? { splitSeason: true } : {}),
     ...(args.aliases && args.aliases.length > 0 ? { aliases: args.aliases } : {}),
     ...(args.yearsActive ? { yearsActive: args.yearsActive } : {}),
     ...(args.wikidataId ? { externalIds: { wikidataId: args.wikidataId } } : {}),
@@ -582,7 +576,7 @@ export async function bornSetLeagueIds(
 export async function defaultLeagueNameFor(
   ctx: QueryCtx,
   sportId: Id<"selectorOptions">,
-): Promise<{ name: string; abbreviation?: string; splitSeason?: boolean } | undefined> {
+): Promise<{ name: string; abbreviation?: string } | undefined> {
   const sport = await ctx.db.get(sportId);
   if (!sport) return undefined;
 
@@ -593,11 +587,7 @@ export async function defaultLeagueNameFor(
 
   const name = fullName ?? abbreviation;
   if (!name) return undefined;
-  return {
-    name,
-    ...(abbreviation ? { abbreviation } : {}),
-    ...(config?.leagueSplitSeason ? { splitSeason: true } : {}),
-  };
+  return { name, ...(abbreviation ? { abbreviation } : {}) };
 }
 
 /**
@@ -672,7 +662,7 @@ export async function resolveDefaultLeagueId(
 ): Promise<Id<"leagues"> | undefined> {
   const configured = await defaultLeagueNameFor(ctx, sportId);
   if (!configured) return undefined;
-  const { name, abbreviation, splitSeason } = configured;
+  const { name, abbreviation } = configured;
 
   return await findOrCreateLeague(ctx, {
     name,
@@ -683,8 +673,6 @@ export async function resolveDefaultLeagueId(
     // `sportConfig.league` is "MLB"/"NFL"/"NBA", never a farm system — so this
     // is the one place a level can be asserted without an operator saying so.
     level: "major",
-    // NEO-1099: the NBA's and NHL's seasons span two calendar years.
-    ...(splitSeason ? { splitSeason } : {}),
     // …and the one place an alias can be. Seeding the abbreviation as an alias
     // is what makes "MLB" typed ANYWHERE — the admin quick-add, a legacy
     // `teams.league` string, a Wikidata P118 label — resolve onto Major League

@@ -3,8 +3,7 @@
  * league rows that already exist:
  *
  *  - part `"splitSeason"`: the season spans two calendar years (the NBA and NHL
- *    rows). `leagues.resolveDefaultLeagueId` sets it on rows it creates, so
- *    this reaches the rows that predate it.
+ *    rows). This is the only writer of `leagues.splitSeason`.
  *  - part `"highSchool"`: the league's level becomes `"highSchool"`.
  *
  * Rows are chosen by league ID, never by name; the report names each row, its

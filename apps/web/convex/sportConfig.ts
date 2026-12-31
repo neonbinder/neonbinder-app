@@ -72,13 +72,6 @@ export interface SportConfig {
    * never keyed on the sport's name at read time.
    */
   managingStintLabel?: string;
-  /**
-   * NEO-1099 — the CONFIGURED league's season spans two calendar years. Read
-   * only when that league row is created (`leagues.resolveDefaultLeagueId`), to
-   * set `leagues.splitSeason`. A fact about that one league, not the sport: the
-   * WNBA is basketball and its season does not.
-   */
-  leagueSplitSeason?: boolean;
 }
 
 /**
@@ -138,7 +131,6 @@ const SPORT_CONFIG_DEFAULTS: Record<string, SportConfig> = {
     espn: { path: "basketball/nba", leagueName: "National Basketball Association" },
     // Q290922 = Naismith Memorial Basketball Hall of Fame, Springfield.
     wikidata: { sportQid: "Q5372", hallOfFameQid: "Q290922" },
-    leagueSplitSeason: true,
   },
   hockey: {
     skuCode: "HK",
@@ -147,7 +139,6 @@ const SPORT_CONFIG_DEFAULTS: Record<string, SportConfig> = {
     // Q41466 = ice hockey.
     // Q1136687 = Hockey Hall of Fame, Toronto.
     wikidata: { sportQid: "Q41466", hallOfFameQid: "Q1136687" },
-    leagueSplitSeason: true,
   },
 };
 
