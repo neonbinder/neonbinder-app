@@ -57,6 +57,7 @@ test(
     const SET = `lsy${T}`.padEnd(15, "x");
     // A trailing letter, so a bare token is never the prefix of another attempt's name.
     const splitLeague = `Ly${T}s`;
+    const newSchoolLeague = `Ln${T}s`;
     const schoolLeague = `Lh${T}s`;
     const team = `Q${T}`.padEnd(13, "x");
     const school = `Sc${T}`.padEnd(14, "x");
@@ -80,6 +81,8 @@ test(
     expect([titleSchoolOnly.length, titleWholeTeam.length]).toEqual([80, 77]);
 
     const leaguesCount = page.getByRole("status").filter({ hasText: / of .* leagues/ });
+    const levelOf = (level: string) =>
+      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: level, exact: true });
     const drawer = page.getByRole("dialog", { name: /^Card #/ });
     const cardTitle = drawer.getByRole("textbox", { name: "Card title", exact: true });
     const cardName = drawer.getByRole("textbox", { name: "Card name", exact: true });
@@ -108,28 +111,28 @@ test(
     // The worker's custom sport, so League Management's Sport select offers it.
     await drillToCustom(page, { sport });
 
-    // ── Two leagues of this attempt's own, one of them a high school league ──
+    // ── Three leagues of this attempt's own; one is made as a high school league, one becomes one ──
     await page.getByRole("link", { name: "Leagues", exact: true }).click();
     await expect(leaguesCount).toBeVisible();
     await page.getByLabel("Sport", { exact: true }).selectOption({ label: sport });
     for (const [league, level] of [
       [splitLeague, "Major"],
+      [newSchoolLeague, "High School"],
       [schoolLeague, "Other"],
     ]) {
       await page.getByRole("button", { name: "Add league" }).click();
       await expect(page.getByRole("heading", { name: "Add a league" })).toBeVisible();
       await page.getByLabel("New league name").fill(league);
-      const radio = page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: level, exact: true });
-      await radio.click();
-      await expect(radio).toBeChecked();
+      await levelOf(level).click();
+      await expect(levelOf(level)).toBeChecked();
       await page.getByRole("button", { name: `Create league ${league}` }).click();
       await expect(page.getByText(new RegExp(`Added ${league}`))).toBeVisible();
+      // The Add form gives way to the new league's panel, open on the level it was made with.
+      await expect(page.getByRole("heading", { name: "Add a league" })).toBeHidden();
+      await expect(levelOf(level)).toBeChecked();
     }
-    // The school league's panel is open with the level it was made with. High School is chosen
+    // The last league's panel is still open, on "Other". High School is chosen
     // there and saved, which is how a league that already exists becomes one.
-    const levelOf = (level: string) =>
-      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: level, exact: true });
-    await expect(levelOf("Other")).toBeChecked();
     await levelOf("High School").click();
     await expect(levelOf("High School")).toBeChecked();
     await page.getByRole("button", { name: "Save", exact: true }).click();

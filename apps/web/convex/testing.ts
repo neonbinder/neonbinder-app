@@ -152,7 +152,7 @@ import { mergeLeagueSeasons } from "./lib/soccerSync/state";
 import { MAX_MANAGING_STINT_LABEL_LENGTH } from "./setSportManagingStintLabel";
 import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
-import { normalizeLeagueName } from "./leagues";
+import { findDefaultLeagueId, normalizeLeagueName } from "./leagues";
 import { assertBirthDate } from "./lib/birthDate";
 import { MIN_BIRTH_YEAR, maxBirthYear } from "../lib/players/career-years";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
@@ -7202,6 +7202,15 @@ export const seedMyTestMlbFields = mutation({
       leagueRow = await leagueNamed(league.name);
       if (league.minorLeagueClasses !== undefined && (leagueRow.minorLeagueClasses?.length ?? 0) > 0) {
         throw new Error("The MLB fields fixture never replaces a class list that already has entries");
+      }
+      // Every spec on the deployment reads a product league's titles, so the flag goes only on a
+      // league a spec made: one with no outside id that is not its sport's configured league.
+      if (
+        league.splitSeason !== undefined &&
+        (Object.values(leagueRow.externalIds ?? {}).some((id) => id !== undefined) ||
+          (await findDefaultLeagueId(ctx, leagueRow.sportId)) === leagueRow._id)
+      ) {
+        throw new Error("The MLB fields fixture never marks a real league's season");
       }
       for (const stretch of classes) {
         if (

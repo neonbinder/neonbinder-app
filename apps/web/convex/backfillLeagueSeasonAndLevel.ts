@@ -3,8 +3,8 @@
  * league rows that already exist:
  *
  *  - part `"splitSeason"`: the season spans two calendar years (the NBA and NHL
- *    rows). This is the only writer of `leagues.splitSeason`. `"value": false`
- *    takes the flag off again (default true). `value` with the other part is
+ *    rows). This is the only writer of `leagues.splitSeason` outside the
+ *    testing seed (`testing.seedMyTestMlbFields`). `"value": false` takes the flag off again (default true). `value` with the other part is
  *    refused.
  *  - part `"highSchool"`: the league's level becomes `"highSchool"`. A league
  *    whose level is `"major"` is refused, dry run included, and nothing is

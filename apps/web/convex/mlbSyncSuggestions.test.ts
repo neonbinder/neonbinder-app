@@ -1386,6 +1386,33 @@ describe("testing.seedMyTestMlbFields", () => {
     expect((await t.run(async (ctx) => ctx.db.get(league)))?.splitSeason).toBeUndefined();
   });
 
+  test("never marks a real league's season: one with an outside id, or its sport's own league (NEO-1099)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await t.run(async (ctx) => ctx.db.patch(sportId, { sportConfig: { league: "HOME" } }));
+    const linked = await seedLeague(t, sportId, "Linked League");
+    await t.run(async (ctx) => ctx.db.patch(linked, { externalIds: { wikidataId: "Q1" } }));
+    const configured = await seedLeague(t, sportId, "HOME");
+    const admin = t.withIdentity(ADMIN);
+
+    for (const [id, name] of [
+      [linked, "Linked League"],
+      [configured, "HOME"],
+    ] as const) {
+      for (const splitSeason of [true, false]) {
+        await expect(
+          admin.mutation(api.testing.seedMyTestMlbFields, { league: { name, splitSeason } }),
+        ).rejects.toThrow(/never marks a real league/);
+      }
+      expect((await t.run(async (ctx) => ctx.db.get(id)))?.splitSeason).toBeUndefined();
+    }
+    // The class list has its own rule and is still allowed on them.
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      league: { name: "HOME", minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }] },
+    });
+  });
+
   test("refuses a bad date, a real-range MLB id, an unknown or ambiguous name, writing nothing", async () => {
     vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
     const t = convexTest(schema, modules);
