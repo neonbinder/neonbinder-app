@@ -495,3 +495,63 @@ describe("retitleForSetName — a title written around the description before NE
     expect(out).toMatchObject({ kind: "generated", title: assessListingTitle(after).title });
   });
 });
+
+// ── NEO-1099: words the set already says, printed only when they fit ──
+const HELD: Array<[string, ListingCardInputs, string, string]> = [
+  [
+    "a maker's word inside the insert's name",
+    {
+      year: "2026",
+      manufacturer: "Finest",
+      setName: "Finest",
+      titleLevels: [{ name: "Team Finest", typeName: "Insert" }],
+      playerNames: ["Ja'Marr Chase"],
+      teamNames: ["Cincinnati Bengals"],
+      cardNumber: "TF-7",
+      sport: "Football",
+    },
+    "2026 Finest Team Finest Insert Chase #TF-7",
+    "Short Box Insert Chase #TF-7",
+  ],
+  [
+    "a parallel named like its set",
+    {
+      year: "2026",
+      manufacturer: "Topps",
+      setName: "Topps Inception",
+      titleLevels: [{ name: "Inception", typeName: "Parallel" }],
+      playerNames: ["Trey McBride"],
+      teamNames: ["Arizona Cardinals"],
+      cardNumber: "4",
+      printRun: 1,
+      sport: "Football",
+    },
+    "2026 Topps Inception Inception McBride #4 /1",
+    "Short Box McBride #4 /1",
+  ],
+];
+
+describe("retitleForSetName — a hand edit holding held-back words", () => {
+  test.each(HELD)("%s is replaced with the rest of the description", (_name, inputs, stored, title) => {
+    expect(assessListingTitle(inputs).title.startsWith(stored.split(" ").slice(0, 4).join(" "))).toBe(true);
+    expect(titleShowsLeftOut(inputs, stored)).toBe(true);
+    const out = retitleForSetName({
+      storedTitle: stored,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title });
+  });
+
+  test("the Base word is not part of the description and stays", () => {
+    const inputs: ListingCardInputs = { ...SCORE, insertName: undefined, titleLevels: [{ name: "Base", base: true }] };
+    const out = retitleForSetName({
+      storedTitle: `${titleDescription(inputs)} Base Klesko #3`,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Short Box Base Klesko #3" });
+  });
+});

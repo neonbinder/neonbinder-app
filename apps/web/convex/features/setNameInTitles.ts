@@ -32,6 +32,8 @@ import {
   leftOutOfTitle,
   earlierBuildInputs,
   titleDescription,
+  titleDescriptionForms,
+  effectiveLevels,
   preNeo864Inputs,
   preNeo1099Inputs,
   titleBoxText,
@@ -83,6 +85,20 @@ export function swapSetNameInTitle(
   if (at === undefined) return undefined;
   if (refuses?.(text.slice(at + want.length))) return undefined;
   return oneLine(`${text.slice(0, at)}${newName.trim()}${text.slice(at + want.length)}`);
+}
+
+/**
+ * NEO-1099 — `inputs` with no type name and no Base level, for the forms of a
+ * description a hand edit is matched against: "Insert", "Parallel" and "Base"
+ * are not part of it and stay in the operator's title.
+ */
+function wordsOnly(inputs: ListingCardInputs): ListingCardInputs {
+  return {
+    ...inputs,
+    titleLevels: effectiveLevels(inputs)
+      .filter((level) => !level.base)
+      .map(({ name }) => ({ name })),
+  };
 }
 
 /**
@@ -222,9 +238,9 @@ export function retitleForSetName(args: {
     // read before (words said twice, a second autograph word) holds another
     // one, which may contain today's words.
     swapLongest([
-      titleDescription(inputsBefore),
-      // NEO-1099: a split season's end ("-27") is cut among the first things.
-      titleDescription({ ...inputsBefore, splitSeason: undefined }),
+      // NEO-1099: today's title can also say words held back until they fit
+      // ("Team Finest") and can have cut a split season's end.
+      ...titleDescriptionForms(wordsOnly(inputsBefore)),
       titleDescription(production),
       titleDescription(preNeo864Inputs(inputsBefore)),
     ]);
