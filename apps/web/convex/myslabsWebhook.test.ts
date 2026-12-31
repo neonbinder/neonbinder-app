@@ -339,3 +339,13 @@ describe("POST /webhooks/myslabs/<token>", () => {
     expect(sales[0].items[0].applied).toBe(true);
   });
 });
+
+describe("other methods on /webhooks/myslabs/<token> (NEO-1150)", () => {
+  test.each(["GET", "PUT", "PATCH", "DELETE", "OPTIONS"])("%s answers 405 with no body", async (method) => {
+    const t = convexTest(schema, modules);
+    const response = await t.fetch(`/webhooks/myslabs/${TOKEN}`, { method });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+    expect(await response.text()).toBe("");
+  });
+});
