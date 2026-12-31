@@ -22,13 +22,13 @@
 //     is a shorter one). NEO-656: the career-gap check reads live data, so the real players
 //     whose careers miss the card's team and year (Team USA, Japan, new MLB
 //     teams) keep a blue "N need you" on the copies; blue is allowed here.
-//   * `Anime Red Refractors` is renamed to a name whose description is 65
+//   * `Anime Red Refractors` is renamed to a name whose description is 62
 //     characters (the builder says the shared word "Anime" once: the parallel's
 //     name starts with its insert's, so the description reads
 //     "2026 Bowman <parallel>"), and Anime's BA-3 title is hand edited to drop
 //     the first name ("Murakami #BA-3"). Rebuilt, BA-3 is the one card the
 //     builder fails on (it would lose "Munetaka") that the hand edit rescues,
-//     so the copy carries the edit at exactly 80 characters and is not in the
+//     so the copy carries the edit, with BSC's "/5" after it, at exactly 80 characters and is not in the
 //     dialog; every other card had to leave something out (NEO-609: a team,
 //     the number or a first name), so the other 28 are, the four whose names
 //     are longest (BA-12, BA-19, BA-20, BA-29) among them. The checklist's own
@@ -42,6 +42,8 @@
 //   Both are renamed back at the end. The arithmetic (`calc` of the builder over
 //   the 29 BA- cards of fixtures/checklists/2026-bowman-insert-anime.csv) is
 //   in the comment at LONG_PARALLEL and CARRY_PARALLEL.
+//   NEO-1107: a copy keeps the print run BSC gives it, so these parallels' titles
+//   end in it: Black "/10", Red "/5", Superfractors "/1" (Kanji has none).
 //   NEO-645, NEO-742 (a card's own name stands where the players go in its
 //   title) leaves it unchanged: every Anime card is named for its player, and a
 //   name made only of its people's names is shown as those people, with the
@@ -132,19 +134,19 @@ const OWN_TITLE = `${FIX_BOX} Oh #BA-1`;
 /** Anime's third parallel, as BSC names it. */
 const RED = "Anime Red Refractors";
 /**
- * RED renamed: the description is 65 characters, so with a player's name and
- * number no title of it fits whole: every one of the 29 has to give up its
+ * RED renamed: the description is 62 characters, so with a player's name, a
+ * number and BSC's print run ("/5", NEO-1107) no title of it fits whole: every one of the 29 has to give up its
  * team, its number or a first name (NEO-609: a Tidy Up cut, so it is on the
- * Card titles dialog). BA-12, BA-19, BA-20 and BA-29, whose names are the
- * longest, lose a first name; BA-3 (Munetaka Murakami) would too, and its hand
+ * Card titles dialog). BA-19, BA-20 and BA-29 lose a first name, and BA-12
+ * (Ken Griffey Jr) its number; BA-3 (Munetaka Murakami) would lose a first name too, and its hand
  * edit below, re-headed, is exactly 80, so it is carried and is the one card
  * off the dialog: 28 titles.
  */
-const CARRY_PARALLEL = "Anime Red Refractors Hologram Foils Anniversary Prism";
+const CARRY_PARALLEL = "Anime Red Refractors Hologram Foil Anniversary Ice";
 /** BA-3's title as the operator edits it on Anime: the first name dropped. */
 const HAND_EDIT = "2026 Bowman Anime Murakami #BA-3";
-/** What BA-3's copy on CARRY_PARALLEL reads: the edit, re-headed with that parallel's description. */
-const CARRIED_TITLE = `${descriptionOf(CARRY_PARALLEL)} Murakami #BA-3`;
+/** What BA-3's copy on CARRY_PARALLEL reads: the edit, re-headed with that parallel's description, and the copy's own print run. */
+const CARRIED_TITLE = `${descriptionOf(CARRY_PARALLEL)} Murakami #BA-3 /5`;
 // NEO-661 ── the card whose team lookup holds the build (header, third claim).
 /** Anime's card whose checklist team cell is left blank, so BSC is asked for it (and answers 429). */
 const LOOKUP_CARD = "98";
@@ -618,7 +620,7 @@ test(
     // off a loaded checklist.
     await expect(page.getByRole("button", { name: /^Edit card .+/ }).first()).toBeVisible();
     // NEO-656: blue only. The pill has no ", N to fix" suffix, so no card is pink. NEO-855:
-    // LONG_PARALLEL's name is over 20 on its own, so every sticker caption is "#BA-<n> <surname>".
+    // LONG_PARALLEL's name is over 20 on its own, so every sticker caption is a shorter one without it.
     await expect(needYou).toHaveAccessibleName(/^[1-9][0-9]* needs? you$/);
     await expect(fixCardTitles).toBeHidden();
     // NEO-581, after the reload: no door anywhere offers the fixed titles
@@ -674,8 +676,8 @@ test(
     // (NEO-609) but BA-3, whose hand edit fits, so it is carried.
     await expect(sections).toContainText(`${COPIES - 1} titles`);
     // The box holds the full description, the parallel's name in it, said once
-    // after "2026 Bowman" (65 characters: it fits, so it is not sitting out).
-    expect(descriptionOf(CARRY_PARALLEL)).toHaveLength(65);
+    // after "2026 Bowman" (62 characters: it fits, so it is not sitting out).
+    expect(descriptionOf(CARRY_PARALLEL)).toHaveLength(62);
     expect(CARRIED_TITLE).toHaveLength(80);
     await expect(titlesDialog.getByRole("textbox", { name: "Set name in titles", exact: true })).toHaveValue(
       descriptionOf(CARRY_PARALLEL),
