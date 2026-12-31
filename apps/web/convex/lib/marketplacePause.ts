@@ -6,9 +6,9 @@
  * `convex/marketplacePause.ts` is the switch: it reads the environment
  * variable and exposes the query the SPA subscribes to. Reading the
  * environment and declaring a `query` both make a module Convex-only —
- * `_generated/server` pulls `./auth` and `@clerk/backend` into whatever
- * imports it, and Vite does not polyfill `process`, so a component that
- * imported the switch itself would break the browser bundle.
+ * it brings `_generated/server` and `./auth` into whatever imports it, and
+ * Vite does not polyfill `process`, so a component that imported the switch
+ * itself would break the browser bundle.
  *
  * The SPA still needs the vocabulary: which site keys exist, how a site key
  * maps to the `PlatformSide` the resolvability layer speaks, and (for tests)

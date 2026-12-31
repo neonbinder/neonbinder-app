@@ -345,6 +345,7 @@ describe("other methods on /webhooks/myslabs/<token> (NEO-1150)", () => {
     const t = convexTest(schema, modules);
     const response = await t.fetch(`/webhooks/myslabs/${TOKEN}`, { method });
     expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
     expect(await response.text()).toBe("");
   });
 });

@@ -6,6 +6,7 @@
 
 import { describe, expect, test } from "vitest";
 import {
+  LOG_INPUT_MAX,
   LOG_MESSAGE_MAX,
   failedChecklistSides,
   failureFromMessage,
@@ -35,6 +36,17 @@ describe("scrubLogText — nothing secret or addressable reaches a log", () => {
     expect(out).not.toContain("t0k3n");
     expect(out).not.toContain("hunter2");
     expect(out).toContain("Bearer <redacted>");
+  });
+
+  test("a quoted JSON pair is redacted, and a bare pair reads as before", () => {
+    expect(scrubLogText('{"token":"abc123"}')).toBe('{"token":"<redacted>"}');
+    expect(scrubLogText('"password":"hunter2"')).toBe('"password":"<redacted>"');
+    expect(scrubLogText("token=abc")).toBe("token=<redacted>");
+  });
+
+  test("only the first part of a long message is read", () => {
+    const out = scrubLogText(`https://example.com/${"a".repeat(LOG_INPUT_MAX)} tail`);
+    expect(out).toBe("<url>");
   });
 
   test("a credential-key path and a long opaque run are redacted", () => {

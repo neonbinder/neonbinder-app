@@ -2127,7 +2127,7 @@ async function loginWithRetry(
       if (err.diagnostic) diagnostic = err.diagnostic;
       detail = err.error || response.statusText;
       console.log(
-        `[${label}] login failed: ${detail}` +
+        `[${label}] login failed: ${scrubLogText(detail)}` +
           (diagnostic?.challengeDetected ? " [challenge page detected]" : ""),
       );
       return { success: false, data: null, detail, diagnostic, errorClass: err.error_class };

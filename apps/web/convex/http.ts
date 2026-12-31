@@ -84,7 +84,9 @@ http.route({
 // opening it in a browser) matched no route, so Convex logged the real path,
 // token and all. A match is logged as the route instead. It reads and logs
 // nothing.
-const webhookMethodNotAllowed = httpAction(async () => new Response(null, { status: 405 }));
+const webhookMethodNotAllowed = httpAction(
+  async () => new Response(null, { status: 405, headers: { Allow: "POST" } }),
+);
 for (const method of ["GET", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
   http.route({ pathPrefix: "/webhooks/easypost/", method, handler: webhookMethodNotAllowed });
   http.route({ pathPrefix: "/webhooks/myslabs/", method, handler: webhookMethodNotAllowed });

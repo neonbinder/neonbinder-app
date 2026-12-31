@@ -101,6 +101,14 @@ function fitsValidator(value: unknown, validator: GenericValidator): boolean {
   }
 }
 
+/** NEO-1150 — what a bought label must carry to be recorded and returned. */
+const boughtLabelValidator = v.object({
+  shipmentId: v.string(),
+  trackingCode: v.string(),
+  labelUrl: v.string(),
+  amountCents: v.number(),
+});
+
 const rateQuoteValidator = v.object({
   shipmentId: v.string(),
   rateId: v.string(),
@@ -689,6 +697,15 @@ export const buyLetterLabel = action({
       tracker?: TrackerSnapshot;
     };
 
+    // NEO-1150 — the history write and the return would refuse anything else
+    // with an error that prints it. No values here or in the message.
+    if (!fitsValidator(bought, boughtLabelValidator)) {
+      console.error(JSON.stringify({ msg: "label_purchase_response_unreadable" }));
+      throw new ConvexError(
+        "EasyPost accepted the purchase but returned no label. Check your EasyPost dashboard before buying again.",
+      );
+    }
+
     // NEO-1150 — a tracker the validators would refuse must not cost the history
     // row: record without it, and the webhook or a refresh fills it in.
     let tracker = knownTrackerFields(bought.tracker);
@@ -960,6 +977,11 @@ export const refreshTracking = action({
 
     // NEO-1150 — cut to the known fields, as a bought label's tracker is.
     const snapshot = knownTrackerFields((await response.json()) as TrackerSnapshot);
+    // The write's validator would refuse a misshapen one with an error that
+    // prints it.
+    if (!fitsValidator(snapshot, trackerSnapshotValidator)) {
+      throw new ConvexError("Could not check for new scans.");
+    }
     const result: { applied: boolean; newScans: number } = await ctx.runMutation(
       internal.shipmentTracking.applyTrackerSnapshot,
       {

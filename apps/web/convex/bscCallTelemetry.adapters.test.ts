@@ -175,7 +175,8 @@ describe("fetchBscSelectorOptions — the filters retry loop", () => {
 
   test("http, timeout, network: every attempt recorded; errText still reads the full body; message unchanged", async () => {
     const t = convexTest(schema, modules);
-    const body = "BSC is down for maintenance " + "z".repeat(5000) + " END-OF-BODY";
+    // Long, but inside what the log scrubber reads (`LOG_INPUT_MAX`).
+    const body = "BSC is down for maintenance " + "z".repeat(3000) + " END-OF-BODY";
     stubSteps([{ status: 503, body }, "timeout", "network"]);
     const r = await call(t);
     expect(r).toEqual({ success: false, options: [], message: "BSC API request failed: fetch failed" });

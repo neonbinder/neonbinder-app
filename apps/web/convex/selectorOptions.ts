@@ -14673,7 +14673,7 @@ async function ensureSelectorOptionsFor(
       // a user-safe string (security audit, NEO-47).
       console.error(
         `[ensureSelectorOptions] sync error (${level}):`,
-        res.message,
+        scrubLogText(res.message),
       );
     }
     // NEO-211: three terminal states, not two.
@@ -14799,7 +14799,7 @@ async function ensureSelectorOptionsFor(
     // Raw exception detail → logs only; reactive `message` stays generic.
     console.error(
       `[ensureSelectorOptions] sync threw (${level}):`,
-      e instanceof Error ? e.message : e,
+      scrubLogText(e instanceof Error ? e.message : String(e)),
     );
     await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
       level,
@@ -15632,7 +15632,7 @@ async function fetchAggregatedOptionsFor(
           totalOptionsReturned: deduped.length,
         },
       }).catch((err: unknown) => {
-        console.error("[fetchAggregatedOptions] Failed to send PostHog event:", err);
+        console.error("[fetchAggregatedOptions] Failed to send PostHog event:", errorForLog(err));
       });
     }
 
@@ -15899,7 +15899,7 @@ async function fetchAggregatedOptionsFor(
       ...twinNotice,
     };
   } catch (error) {
-    console.error(`[fetchAggregatedOptions] Error:`, error);
+    console.error(`[fetchAggregatedOptions] Error:`, errorForLog(error));
     await recordAdapterCall(ctx, {
       requestId,
       operation: "fetchAggregatedOptions",
@@ -17076,7 +17076,7 @@ async function syncSetsAcrossManufacturersFor(
       if (!bscResult.success || bscResult.options.length === 0) {
         console.error(
           `[syncSetsAcrossManufacturers] BSC phase failed: ` +
-            `${bscResult.message || "No sets returned from BSC"}`,
+            `${scrubLogText(bscResult.message) || "No sets returned from BSC"}`,
         );
         failedPlatforms.push("bsc");
       } else {
@@ -17653,7 +17653,7 @@ async function syncSetsAcrossManufacturersFor(
         if (list.kind !== "ok") {
           slFailed++;
           console.error(
-            `[syncSetsAcrossManufacturers] SportLots list failed for one brand: ${list.message}`,
+            `[syncSetsAcrossManufacturers] SportLots list failed for one brand: ${scrubLogText(list.message)}`,
           );
           continue;
         }
@@ -17734,7 +17734,7 @@ async function syncSetsAcrossManufacturersFor(
       ...bscTwinNotice,
     };
   } catch (error) {
-    console.error("[syncSetsAcrossManufacturers] Error:", error);
+    console.error("[syncSetsAcrossManufacturers] Error:", errorForLog(error));
     return {
       ...EMPTY_SYNC_RESULT,
       success: false,
@@ -21010,7 +21010,7 @@ export const fetchCardChecklist = action({
         ...(checklistInfo ? { checklist: checklistInfo } : {}),
       };
     } catch (error) {
-      console.error(`[fetchCardChecklist] Error:`, error);
+      console.error(`[fetchCardChecklist] Error:`, errorForLog(error));
       return {
         success: false,
         message: `Failed to fetch checklist: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -30529,7 +30529,7 @@ export const commitCardChecklist = action({
               msg: "commit_card_counts_not_landed",
               selectorOptionId: args.selectorOptionId,
               insertedCards,
-              error: error instanceof Error ? error.message : String(error),
+              error: errorForLog(error),
             }),
           ),
         );

@@ -943,6 +943,7 @@ describe("other methods on /webhooks/easypost/<token> (NEO-1150)", () => {
     const response = await t.fetch(`/webhooks/easypost/${TOKEN}`, { method });
 
     expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
     expect(await response.text()).toBe("");
     expect([...log.mock.calls, ...warn.mock.calls, ...error.mock.calls]).toHaveLength(0);
     vi.restoreAllMocks();
@@ -1479,6 +1480,20 @@ describe("postage.refreshTracking", () => {
     expect(row?.scans).toEqual(snapshotResponse.scans);
   });
 
+  test("a snapshot that isn't a tracker is a failed check, and writes none of it (NEO-1150)", async () => {
+    const t = convexTest(schema, modules);
+    const purchaseId = await seedPurchase(t);
+    recordingStub(async () => jsonResponse({ ...snapshotResponse, scans: [null] }));
+
+    await expect(
+      t.withIdentity({ subject: USER }).action(api.postage.refreshTracking, { purchaseId }),
+    ).rejects.toThrow("Could not check for new scans.");
+
+    const row = await readPurchase(t, purchaseId);
+    expect(row?.trackingStatus).toBeUndefined();
+    expect(row?.scans).toBeUndefined();
+  });
+
   test("a second refresh inside 60s is answered from the row, with no call out", async () => {
     const t = convexTest(schema, modules);
     const purchaseId = await seedPurchase(t, {
@@ -1794,8 +1809,15 @@ describe("postage.buyLetterLabel", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
       const bought = await buyWith([theirs], t);
+      const lines = error.mock.calls.map((c) => c.join(" "));
       error.mockRestore();
 
+      const line = lines.find((l) => l.includes("label_orders_link_failed"));
+      expect(JSON.parse(line!)).toEqual({
+        msg: "label_orders_link_failed",
+        shipmentId: SHIPMENT,
+        error: "ConvexError",
+      });
       expect(bought.historySaved).toBe(true);
       expect(bought.ordersLinked).toBe(false);
       expect(bought.trackingCode).toBe("9400100000000000000000");
@@ -1927,11 +1949,18 @@ describe("postage.buyLetterLabel", () => {
 
     test("a failed history write logs the error's name, never the address it quotes", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
-      // A wrong-typed amount fails the history write, and the validator's
-      // message quotes the value it refused. The action then refuses to return it.
-      await expect(buyReturning(GOOD_TRACKER, { amountCents: ADDRESS.line1 })).rejects.toThrow();
+      // The history write mints the row's scan-page token, so this fails it
+      // with a message that quotes the address.
+      const random = vi.spyOn(crypto, "getRandomValues").mockImplementation(() => {
+        throw new Error(`refused: ${ADDRESS.line1}`);
+      });
+      const { bought, row } = await buyReturning(GOOD_TRACKER);
       const lines = error.mock.calls.map((c) => c.join(" "));
+      random.mockRestore();
       error.mockRestore();
+
+      expect(bought.historySaved).toBe(false);
+      expect(row).toBeNull();
 
       const line = lines.find((l) => l.includes("label_purchase_record_failed"));
       expect(JSON.parse(line!)).toEqual({
@@ -1941,6 +1970,41 @@ describe("postage.buyLetterLabel", () => {
       });
       expect(lines.join("\n")).not.toContain(ADDRESS.line1);
     });
+  });
+
+  describe("a buy response that is not a label (NEO-1150)", () => {
+    const LABEL = {
+      shipmentId: SHIPMENT,
+      trackingCode: "9400100000000000000000",
+      labelUrl: "https://easypost-files.example/label.png",
+      amountCents: 78,
+    };
+
+    test.each(["shipmentId", "trackingCode", "labelUrl", "amountCents"])(
+      "a wrong-typed %s says to check EasyPost, records nothing and logs no value",
+      async (field) => {
+        const t = convexTest(schema, modules);
+        stubFetch(async () => jsonResponse({ ...LABEL, [field]: [ADDRESS.line1] }));
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        await expect(
+          t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+            shipmentId: SHIPMENT,
+            rateId: "rate_1",
+            weightOz: 1,
+            to: ADDRESS,
+          }),
+        ).rejects.toThrow(
+          "EasyPost accepted the purchase but returned no label. Check your EasyPost dashboard before buying again.",
+        );
+        const lines = error.mock.calls.map((c) => c.join(" "));
+        error.mockRestore();
+
+        expect(lines).toEqual([JSON.stringify({ msg: "label_purchase_response_unreadable" })]);
+        const rows = await t.run(async (ctx: Ctx) => ctx.db.query("labelPurchases").collect());
+        expect(rows).toHaveLength(0);
+      },
+    );
   });
 
   test("a buy response without a tracker still records the purchase", async () => {

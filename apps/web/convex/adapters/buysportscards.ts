@@ -893,7 +893,7 @@ async function fetchBscSelectorOptionsFor(
             ? `BSC API request timed out after ${BSC_FETCH_TIMEOUT_MS / 1000}s`
             : `BSC API request failed: ${err instanceof Error ? err.message : String(err)}`;
           console.error(
-            `[fetchBscSelectorOptions] ${lastErrorMsg} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
+            `[fetchBscSelectorOptions] ${scrubLogText(lastErrorMsg)} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
           );
           // Timeout or network throw — retryable. Fall through to backoff.
         }
