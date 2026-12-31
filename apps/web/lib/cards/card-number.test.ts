@@ -3,6 +3,8 @@ import {
   cardNumbersDifferByEnding,
   cardNumbersDifferOnlyByPrefix,
   compareCardNumbers,
+  inChecklistCapitals,
+  preferOverChecklistNumber,
   splitCardNumberPrefix,
 } from "./card-number";
 
@@ -307,5 +309,24 @@ describe("cardNumbersDifferByEnding (NEO-917)", () => {
   it("is false for a blank or no-number card", () => {
     expect(cardNumbersDifferByEnding("NNO", "NNOA")).toBe(false);
     expect(cardNumbersDifferByEnding("", "A")).toBe(false);
+  });
+});
+
+describe("a number that differs from the checklist's only by capitals (NEO-1109)", () => {
+  it.each([
+    ["12a", "12A", "12A"],
+    ["12A", "12a", "12a"],
+    ["bcp-12", "BCP-12", "BCP-12"],
+  ])("%j beside the checklist's %j is %j", (own, checklist, picked) => {
+    expect(preferOverChecklistNumber(own, checklist)).toBe(picked);
+    expect(inChecklistCapitals(own, checklist)).toBe(picked);
+  });
+
+  it("changes nothing else: a different number keeps the usual preference", () => {
+    expect(preferOverChecklistNumber("12a", "12")).toBe("12a");
+    expect(preferOverChecklistNumber("38", "38a")).toBe("38a");
+    expect(preferOverChecklistNumber("BCP-12", "OV-1")).toBe("BCP-12");
+    expect(inChecklistCapitals("12a", undefined)).toBe("12a");
+    expect(inChecklistCapitals("12a", "13A")).toBe("12a");
   });
 });

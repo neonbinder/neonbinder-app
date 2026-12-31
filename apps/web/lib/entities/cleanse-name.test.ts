@@ -7,6 +7,7 @@
 import { describe, expect, test } from "vitest";
 import * as cleanseModule from "./cleanse-name";
 import { cleanseExternalName, stripNameJunk } from "./cleanse-name";
+import { normalizeEntityName } from "./normalize-name";
 
 describe("stripNameJunk", () => {
   test("deletes the backslash, soft hyphen and zero-width characters", () => {
@@ -80,5 +81,44 @@ describe("cleanseExternalName", () => {
 
   test("an all-junk name comes back empty", () => {
     expect(cleanseExternalName(" \\ \u200B ")).toBe("");
+  });
+});
+
+describe("cleanseExternalName repairs what a source mangled (NEO-1109)", () => {
+  test.each([
+    ["Riley O''Brien", "Riley O'Brien"],
+    ["Isnu2019t it Grand?", "Isn't it Grand?"],
+    ["Jose Ramu00edrez", "Jose Ramírez"],
+    ["Lamar\"Bo\" Jackson", "Lamar \"Bo\" Jackson"],
+    ["Ahmad\"Sauce\" Gardner", "Ahmad \"Sauce\" Gardner"],
+    ["Bret\"The Hitman\" Hart", "Bret \"The Hitman\" Hart"],
+    ["Lamar \"Bo\"Jackson", "Lamar \"Bo\" Jackson"],
+    ["Lamar\u201CBo\u201D Jackson", "Lamar \u201CBo\u201D Jackson"],
+  ])("%j -> %j", (raw, cleaned) => {
+    expect(cleanseExternalName(raw)).toBe(cleaned);
+  });
+
+  test.each([
+    "5\"x7\"",
+    "Lamar \"Bo\" Jackson",
+    "\"Sauce\" Gardner",
+    "u2019",
+    "Dru201 Jones",
+    "Mu00d7",
+    "Ken Griffey Jr.'s",
+  ])("leaves %j alone", (raw) => {
+    expect(cleanseExternalName(raw)).toBe(raw);
+  });
+
+  test("an ordinary name's stored key is what it was, and a repaired one reads as its clean spelling", () => {
+    expect(normalizeEntityName(cleanseExternalName("Ken Griffey Jr."))).toBe(
+      normalizeEntityName("Ken Griffey Jr."),
+    );
+    expect(normalizeEntityName(cleanseExternalName("Riley O''Brien"))).toBe(
+      normalizeEntityName("Riley O'Brien"),
+    );
+    expect(normalizeEntityName(cleanseExternalName("Lamar\"Bo\" Jackson"))).toBe(
+      normalizeEntityName("Lamar \"Bo\" Jackson"),
+    );
   });
 });

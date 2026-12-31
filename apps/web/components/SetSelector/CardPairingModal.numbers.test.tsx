@@ -281,12 +281,12 @@ describe("the number picker", () => {
     };
     mount({ sources: ["bsc", "checklist"], unmatchedBsc: [card] });
     expandMatched();
-    openPicker("#38A");
-    // 38A and 38a are one number, offered once, as BSC spelt it.
+    openPicker("#38a");
+    // 38A and 38a are one number, offered once, as the checklist spelt it (NEO-1109).
     const radios = Array.from(
-      screen.getByRole("radiogroup", { name: "Number for #38A" }).querySelectorAll('[role="radio"]'),
+      screen.getByRole("radiogroup", { name: "Number for #38a" }).querySelectorAll('[role="radio"]'),
     );
-    expect(radios.map((r) => r.textContent?.replace(/^✓ /, ""))).toEqual(["#38A", "#38"]);
+    expect(radios.map((r) => r.textContent?.replace(/^✓ /, ""))).toEqual(["#38a", "#38"]);
   });
 
   test("an untouched number pick closes at once", () => {

@@ -102,3 +102,19 @@ describe("isNoClaimTeamText", () => {
     },
   );
 });
+
+describe("a placeholder that names a league or sport (NEO-1109)", () => {
+  it.each(["No NFL Team", "no nba team", "No MLB Team", "No NHL  Team", "No Baseball Team", "No Soccer Team"])(
+    "reads %j as No Team",
+    (text) => {
+      expect(isNoTeamText(text)).toBe(true);
+    },
+  );
+
+  it.each(["All Star Team", "Gatorade", "No. 1 Team", "No Fear Team", "No NFL Teams", "NFL Team"])(
+    "does not read %j as No Team",
+    (text) => {
+      expect(isNoTeamText(text)).toBe(false);
+    },
+  );
+});

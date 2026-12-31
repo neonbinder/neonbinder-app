@@ -165,10 +165,10 @@ describe("ruleNameOf", () => {
 
   test("reads the codes of a multi-name card", () => {
     expect(ruleNameOf("Leo / Lina MAS", TAGS)).toEqual({ name: "Leo / Lina", codes: ["MAS"] });
-    // OFH is a code only while the Tags list holds it: otherwise the run stops
-    // at it and the name keeps its MAS (no chip), exactly as the parsers read it.
+    // OFH is a code only while the Tags list holds it: otherwise it stays on
+    // the name, and MAS still comes off (NEO-1109), exactly as the parsers read it.
     const run3 = "Tremor / Aftershock / Crazy J MAS / OFH";
-    expect(ruleNameOf(run3, TAGS)).toEqual({ name: run3, codes: [] });
+    expect(ruleNameOf(run3, TAGS)).toEqual({ name: "Tremor / Aftershock / Crazy J / OFH", codes: ["MAS"] });
     expect(ruleNameOf(run3, new Set([...TAGS, "OFH"]))).toEqual({
       name: "Tremor / Aftershock / Crazy J",
       codes: ["MAS", "OFH"],

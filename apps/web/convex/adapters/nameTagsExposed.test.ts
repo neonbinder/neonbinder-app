@@ -89,3 +89,73 @@ describe("SportLots: a walked card exposes the name's own tags", () => {
     expect(byNumber.get("43")?.nameTags).toBeUndefined();
   });
 });
+
+describe("NEO-1109: every standalone tag comes off a name, BSC", () => {
+  test("codes anywhere in the name are the card's chips and never players", () => {
+    const parsed = parsePlayersFieldTagged(
+      "Fernando Tatis Jr., Manny Machado WC, SP, VAR",
+      STARTING_NAME_TAGS,
+    );
+    // "WC" is not on the Tags list, so it stays.
+    expect(parsed.players).toEqual(["Fernando Tatis Jr.", "Manny Machado WC"]);
+    expect(parsed.nameTags).toEqual(["SP", "VAR"]);
+    expect(parsed.chips).toEqual(expect.arrayContaining(["SP", "VAR"]));
+  });
+
+  test.each([
+    ["CM Punk", ["CM Punk"]],
+    ["John Cena / CM Punk", ["John Cena", "CM Punk"]],
+    ["AS Roma", ["AS Roma"]],
+  ])("a tag word that starts a name stays: %j", (raw, players) => {
+    const parsed = parsePlayersFieldTagged(raw, STARTING_NAME_TAGS);
+    expect(parsed.players).toEqual(players);
+    expect(parsed.nameTags).toBeUndefined();
+  });
+
+  test("a code in brackets is read, and a print run before a code", () => {
+    expect(parsePlayersFieldTagged("Mike Trout (RC)", STARTING_NAME_TAGS)).toMatchObject({
+      players: ["Mike Trout"],
+      nameTags: ["RC"],
+    });
+    expect(parsePlayersFieldTagged("Mike Trout PR847, ERR", STARTING_NAME_TAGS)).toMatchObject({
+      players: ["Mike Trout"],
+      nameTags: ["ERR"],
+      unnumberedPrintRun: 847,
+    });
+  });
+
+  test("a glued nickname is spaced", () => {
+    expect(parsePlayersFieldTagged("Bret\"The Hitman\" Hart", STARTING_NAME_TAGS).players).toEqual([
+      "Bret \"The Hitman\" Hart",
+    ]);
+  });
+});
+
+describe("NEO-1109: every standalone tag comes off a name, SportLots", () => {
+  test("the tags, the lifted markers included, are exposed; a name's first word and a placeholder team are not", async () => {
+    const row = (number: string, description: string) =>
+      `<td class="smallleft">${number}</td><td class="smallleft">${description}</td>`;
+    const html =
+      row("1", "Mike Trout AU, ERR") +
+      row("2", "CM Punk SP") +
+      row("3", "No NFL Team");
+    vi.stubGlobal("fetch", (async (_url: string | URL | Request, init?: RequestInit) => {
+      const start = Number(new URLSearchParams(String(init?.body ?? "")).get("start") ?? "1");
+      return new Response(start === 1 ? html : "<html><table></table></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      });
+    }) as unknown as typeof fetch);
+
+    const walked = await walkSlListcards("PHPSESSID=x", "309098", { maxPages: 3, nameTags: STARTING_NAME_TAGS });
+
+    expect("cards" in walked).toBe(true);
+    if (!("cards" in walked)) return;
+    const byNumber = new Map(walked.cards.map((c) => [c.cardNumber, c]));
+    expect(byNumber.get("1")).toMatchObject({ cardName: "Mike Trout", players: ["Mike Trout"] });
+    expect(byNumber.get("1")?.nameTags).toEqual(["AU", "ERR"]);
+    expect(byNumber.get("2")).toMatchObject({ cardName: "CM Punk", players: ["CM Punk"], nameTags: ["SP"] });
+    // "No NFL Team" is not a team card.
+    expect(byNumber.get("3")?.teams).toBeUndefined();
+  });
+});

@@ -113,8 +113,8 @@ describe("checklistCandidates: card-type chip claims", () => {
 
     test("a token that is not a tag NeonBinder can read is refused", async () => {
       await expect(start(["TC", "N0PE"])).rejects.toThrow(/claims a tag NeonBinder cannot read/);
-      // A code the code table owns has its own door, so it is no tag claim.
-      await expect(start(["SSP"])).rejects.toThrow(/claims a tag NeonBinder cannot read/);
+      // A code the code table owns that no name prints is no tag claim.
+      await expect(start(["NUM"])).rejects.toThrow(/claims a tag NeonBinder cannot read/);
     });
 
     test("a tag a name's end can hold is accepted beside the card-type chips (NEO-915)", async () => {

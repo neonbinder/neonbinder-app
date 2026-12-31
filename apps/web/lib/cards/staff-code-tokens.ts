@@ -1,22 +1,31 @@
 /**
- * NEO-871 - the tags a minor-league staff card prints after the name ("Brett
- * Kennedy PC", "Jacoby Dale HC / TA", "Caitlin Haworth MP / N"), taken off
- * before the name is split into people and matched.
+ * NEO-871 / NEO-915 / NEO-1109 - the ONE reader of the tags a name prints
+ * ("Brett Kennedy PC", "Jacoby Dale HC / TA", "Manny Machado, SP, VAR"), taken
+ * off before the name is split into people and matched.
  *
- * NEO-871 (Jason): "When a name ends in a run of known staff codes, take the
- * whole run off before the name is split into people and matched." NEO-915
- * (Jason, 2026-12-19: "I'm still unclear why we don't want them to work the
- * same?", "we should store them all"): the codes ARE tags (`attributeTags`,
- * Catalog -> Tags), and a code taken off the end of a name is stored in the card's
- * `attributes`, as a trailing "LL" is. The tags in force are an argument, never
- * a default: a caller that forgot to read them would otherwise parse with a list
- * nobody chose.
+ * NEO-1109 (Jason, 2026-12-31): "we should just look for all
+ * tags/chips/attributes, whatever we called them, everywhere in the title. if
+ * they are there as a standalone word then we should treat them as such". So
+ * every tag in force (`attributeTags`, Catalog -> Tags) and every code-table
+ * letter (`CODE_NAME_TAGS`) is read wherever it stands as its own word,
+ * capitals, bounded by spaces, commas, slashes or brackets. It comes off the
+ * name and is stored on the card (NEO-915, Jason: "we should store them all").
+ * The tags in force are an argument, never a default: a caller that forgot to
+ * read them would otherwise parse with a list nobody chose.
  *
- * Same shape as `takeTrailingChipTokens` (`./chip-name-tokens`): capitals only,
- * whole tokens, spaces and commas tolerated, slashes between codes part of the
- * run, index-based and linear (a name is a third party's), never a backtracking
- * regex. Pure leaf module, browser-safe, shared by the BSC and SportLots
- * adapters, the published-checklist parser and the edit-names mutation.
+ * One exception, in the same ruling: a tag that is the first word of a
+ * person's name stays ("CM Punk", "John Cena / CM Punk", "AS Roma"). "Yes, if
+ * we can identify that is the persons name we should keep it." The card
+ * markers the published checklist drops wherever they stand (`CARD_MARKERS`:
+ * RC, SP, VAR ...) are never the start of a name.
+ *
+ * Words not on the list ("WC", "ALDS") stay on the name. Team names are not
+ * read by this (`takeTrailingChipTokens`, `./chip-name-tokens`).
+ *
+ * Linear (one split, then passes over the words): a name is a third party's,
+ * never a backtracking regex. Pure leaf module, browser-safe, shared by the BSC
+ * and SportLots adapters, the published-checklist parser and the edit-names
+ * mutation.
  *
  * NOT in `splitMarketplacePlayerNames`: that also reads SAVED cards (listing
  * titles, the "swap the spelling" offer), and a saved "Brett Kennedy PC" must
@@ -73,23 +82,33 @@ export function startingTagOf(token: string): StartingTag | undefined {
   return STARTING_TAGS.find((tag) => tag.token === want);
 }
 
-/** Code-table chips that always come off a name's end, whatever the Tags list says. */
-export const ALWAYS_NAME_TAGS: readonly string[] = ["MGR"];
+/**
+ * The code-table letters a name prints as tags, read whatever the Tags list
+ * says (NEO-1109). The code table (`convex/lib/cardAttributes.ts`) owns what
+ * each means.
+ */
+export const CODE_NAME_TAGS: readonly string[] = [
+  "RC", "AU", "SP", "SSP", "VAR", "ERR", "UER", "EXCH", "FY", "MGR", "RELIC",
+];
+
+/**
+ * The marker words the published checklist drops wherever they stand
+ * (`HOBBY_MARKER_PATTERN`, `./print-run-markers`), with "1ST" (and FBC, read as
+ * it). They mark the card, so a name never starts with one: the first-word
+ * exception is not for these.
+ */
+const CARD_MARKERS: ReadonlySet<string> = new Set(["RC", "AU", "SP", "SSP", "VAR", "UER", "EXCH", "1ST"]);
 
 /** At most this many distinct codes come off one name; a longer run is left on the name. */
 export const MAX_NAME_TAGS_PER_NAME = 24;
 
-/** The set the rule takes: every tag that may come off a name's end, upper case. */
+/** The set the rule takes: every tag that may come off a name, upper case. */
 export type NameTagSet = ReadonlySet<string>;
 
-/** A tag the rule can read off a name's end: capitals, two or more (and "N", below). */
+/** A tag the rule can read off a name: capitals, two or more (and "N", below). */
 const NAME_TAG_SHAPE = /^[A-Z]{2,}$/;
 
-/**
- * "1ST" is a tag (the first-card chip) but never capitals only: it is in the
- * set, so the chip reader knows it is on the list ("1st" and FBC follow it),
- * and the end-of-name reader skips it.
- */
+/** The first-card chip: never capitals only, and printed "1st" or "1ST" (or FBC). */
 const FIRST_CARD_TOKEN = "1ST";
 
 /** "N" is a code only right after another code ("MP / N"); on its own it is never taken off. */
@@ -98,11 +117,11 @@ const AFTER_CODE_ONLY = "N";
 /**
  * The set the rule takes, from the tokens of the tags in force (the Tags list;
  * a starting-tag record counts as its token): each upper-cased, kept when it is
- * capitals of two or more (or "N", or "1ST", which the end-of-name reader
- * itself never takes), plus MGR, which is always read.
+ * capitals of two or more (or "N", or "1ST"), plus the code-table letters,
+ * which are always read.
  */
 export function nameTagSetOf(tokens: Iterable<string | { readonly token: string }>): NameTagSet {
-  const out = new Set<string>(ALWAYS_NAME_TAGS);
+  const out = new Set<string>(CODE_NAME_TAGS);
   for (const entry of tokens) {
     const token = (typeof entry === "string" ? entry : entry.token).trim().toUpperCase();
     if (NAME_TAG_SHAPE.test(token) || token === AFTER_CODE_ONLY || token === FIRST_CARD_TOKEN) out.add(token);
@@ -113,77 +132,196 @@ export function nameTagSetOf(tokens: Iterable<string | { readonly token: string 
 /** The starting tags as the set the rule takes (the tests' and the demo's list). */
 export const STARTING_NAME_TAGS: NameTagSet = nameTagSetOf(STARTING_TAGS);
 
-/**
- * The longest token worth reading for a set of tags: its longest tag (never
- * under "N"'s one letter). A longer token cannot be one. A pass over the set,
- * which is small, once per name.
- */
-function longestCode(codes: NameTagSet): number {
-  let longest = AFTER_CODE_ONLY.length;
-  for (const code of codes) longest = Math.max(longest, code.length);
-  return longest;
+/** What bounds a word: whitespace, a comma, a slash, a bar, a semicolon or a bracket. */
+const SEPARATOR_RUN = /([\s,/|;()[\]{}]+)/;
+/** A separator that ends one name and starts the next (anything but spacing). */
+const NAME_BREAK = /[,/|;()[\]{}]/;
+/** A separator between the pieces of a list of names. */
+const LIST_BREAK = /[,/|;]/;
+/** Words that stand between two names and are part of neither. */
+const CONNECTORS: ReadonlySet<string> = new Set(["&", "and", "-", "\u2013", "\u2014"]);
+
+type TagReading = {
+  words: string[];
+  /** `seps[i]` is what stands before `words[i]` ("" before the first). */
+  seps: string[];
+  /** The tag `words[i]` is, when it is one that comes off. */
+  taken: Array<string | undefined>;
+  /** The tags taken, each once, in the order printed. */
+  codes: string[];
+};
+
+/** The tag one word is, "N" aside. */
+function tagOfWord(word: string, nameTags: NameTagSet): string | undefined {
+  if (word === AFTER_CODE_ONLY) return undefined;
+  if (word.toUpperCase() === FIRST_CARD_TOKEN) return nameTags.has(FIRST_CARD_TOKEN) ? FIRST_CARD_TOKEN : undefined;
+  if (nameTags.has(word)) return word;
+  // The other spellings the chip reader takes, unless a tag of their own.
+  if (word === "FBC" && nameTags.has(FIRST_CARD_TOKEN)) return FIRST_CARD_TOKEN;
+  return word === "ASR" && nameTags.has("AS") ? "AS" : undefined;
 }
 
-/** A character that bounds a token in a run: whitespace, a comma or a slash. */
-function isSeparator(ch: string): boolean {
-  return ch === "/" || ch === "," || /\s/.test(ch);
-}
-
-/**
- * The name without its trailing run of tags, and the codes taken (in the
- * order printed, each once). A name with no trailing run comes back untouched
- * with no codes. A value that is only codes has no name for them to follow, so it
- * also comes back untouched. A separator left dangling at the end ("Smith /")
- * goes with the run.
- */
-export function takeTrailingStaffCodes(
-  name: string,
-  nameTags: NameTagSet,
-): { name: string; codes: string[] } {
-  const longest = longestCode(nameTags);
-  // Tokens from the right, as [start, end) offsets, while each is a code or "N".
-  const tokens: Array<{ start: number; end: number; text: string }> = [];
-  let end = name.length;
-  for (;;) {
-    while (end > 0 && isSeparator(name[end - 1])) end--;
-    let start = end;
-    while (start > 0 && end - start <= longest && !isSeparator(name[start - 1])) start--;
-    if (end === start || end - start > longest) break;
-    const text = name.slice(start, end);
-    // "N" is read only while it is on the list, and (below) only right after a code.
-    // "1ST" is on the list for the chip reader but is never read here: capitals only.
-    if (!nameTags.has(text) || text === FIRST_CARD_TOKEN) break;
-    tokens.push({ start, end, text });
-    end = start;
+function readTags(text: string, nameTags: NameTagSet): TagReading {
+  const parts = text.split(SEPARATOR_RUN);
+  const words: string[] = [];
+  const seps: string[] = [""];
+  for (let i = 0; i < parts.length; i += 2) {
+    words.push(parts[i]);
+    if (i + 1 < parts.length) seps.push(parts[i + 1]);
   }
-  // `tokens` runs right to left. The run is the longest suffix that starts with
-  // a real code and in which every "N" has a real code just before it.
-  let kept = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].text === AFTER_CODE_ONLY) {
-      const before = tokens[i + 1];
-      if (before === undefined || before.text === AFTER_CODE_ONLY) break;
-      continue;
-    }
-    kept = i + 1;
-  }
-  // A trailing "N" alone, or run of N's, was never a code.
-  if (kept === 0) return { name, codes: [] };
-  const first = tokens[kept - 1];
-  let rest = first.start;
-  while (rest > 0 && isSeparator(name[rest - 1])) rest--;
-  if (rest === 0) return { name, codes: [] };
-  const seen = new Set<string>();
+  const taken: Array<string | undefined> = new Array(words.length).fill(undefined);
   const codes: string[] = [];
-  for (let i = kept - 1; i >= 0; i--) {
-    const code = tokens[i].text;
+  const seen = new Set<string>();
+  // The last word that was not empty.
+  let previous = -1;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word === "") continue;
+    let code = tagOfWord(word, nameTags);
+    if (word === AFTER_CODE_ONLY && nameTags.has(AFTER_CODE_ONLY)) {
+      const before = previous >= 0 ? taken[previous] : undefined;
+      if (before !== undefined && before !== AFTER_CODE_ONLY) code = AFTER_CODE_ONLY;
+    }
+    if (code !== undefined && !CARD_MARKERS.has(code)) {
+      // The first word of a person's name: nothing but spacing joins it to
+      // another word that is not a tag.
+      const starts = previous < 0 || NAME_BREAK.test(seps[i]) || CONNECTORS.has(words[previous]);
+      const next = words[i + 1] ?? "";
+      if (
+        starts &&
+        next !== "" &&
+        !NAME_BREAK.test(seps[i + 1]) &&
+        !CONNECTORS.has(next) &&
+        /\p{L}/u.test(next) &&
+        tagOfWord(next, nameTags) === undefined
+      ) {
+        code = undefined;
+      }
+    }
+    previous = i;
+    if (code === undefined) continue;
+    taken[i] = code;
     if (!seen.has(code)) {
       seen.add(code);
       codes.push(code);
     }
   }
-  // A run of more than `MAX_NAME_TAGS_PER_NAME` distinct codes is not a staff
+  return { words, seps, taken, codes };
+}
+
+/**
+ * The tags a piece of name text prints, each once, in the order printed: the
+ * claim, read from the raw text (brackets and all). Removes nothing, and reads
+ * a text that is only tags too.
+ */
+export function tagWordsIn(text: string, nameTags: NameTagSet): string[] {
+  return readTags(text, nameTags).codes;
+}
+
+/** Is `text` nothing but tags (and the separators between them)? */
+export function isOnlyNameTags(text: string, nameTags: NameTagSet): boolean {
+  const { words, taken, codes } = readTags(text, nameTags);
+  return codes.length > 0 && words.every((w, i) => w === "" || taken[i] !== undefined || CONNECTORS.has(w));
+}
+
+/** `text` without its leading and trailing spacing and list separators. Index loops: linear. */
+function trimSeparators(text: string): string {
+  const separator = (c: string) => c === "," || c === "/" || c === "|" || c === ";" || /\s/.test(c);
+  let start = 0;
+  let end = text.length;
+  while (end > start && separator(text[end - 1])) end--;
+  while (start < end && separator(text[start])) start++;
+  return text.slice(start, end);
+}
+
+/**
+ * What stands between two kept words once the words between them are gone: one
+ * list separator, and any bracket still wrapping something that stayed. A pair
+ * of brackets left with nothing inside goes.
+ */
+function joinSeparators(runs: readonly string[]): string {
+  if (runs.length === 1) return runs[0];
+  const all = runs.join("");
+  const open: number[] = [];
+  const gone = new Set<number>();
+  for (let i = 0; i < all.length; i++) {
+    if ("([{".includes(all[i])) open.push(i);
+    else if (")]}".includes(all[i]) && open.length > 0) {
+      gone.add(open.pop()!);
+      gone.add(i);
+    }
+  }
+  const left: number[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if ("()[]{}".includes(all[i]) && !gone.has(i)) left.push(i);
+  }
+  const plain = (part: string) => part.replace(/[()[\]{}]/g, "");
+  if (left.length === 0) {
+    const listed = runs.find((run) => LIST_BREAK.test(run));
+    return listed === undefined ? " " : plain(listed);
+  }
+  const brackets = left.map((i) => all[i]).join("").replace(/([)\]}])(?=[([{])/g, "$1 ");
+  const side = (part: string) => {
+    const kept = plain(part);
+    return LIST_BREAK.test(kept) ? kept : " ";
+  };
+  // A separator outside the bracket stays; one inside it went with the words.
+  const before = "([{".includes(all[left[0]]) ? side(all.slice(0, left[0])) : "";
+  const after = ")]}".includes(all[left[left.length - 1]]) ? side(all.slice(left[left.length - 1] + 1)) : "";
+  return `${before}${brackets}${after}`;
+}
+
+/**
+ * The name without its tags, and the codes taken (in the order printed, each
+ * once). A name with no tag comes back untouched with no codes, and so does a
+ * name that is only tags ("PC", "HC / TA"): there is no name for the codes to
+ * follow. Beside a name, a piece that is only tags goes with them, so it is
+ * never a player.
+ *
+ * `leave` are tags that stay on the name (and out of `codes`) while still being
+ * read as tags, so the words beside them are judged the same either way.
+ */
+export function takeNameTags(
+  name: string,
+  nameTags: NameTagSet,
+  leave?: ReadonlySet<string>,
+): { name: string; codes: string[] } {
+  const read = readTags(name, nameTags);
+  const { words, seps } = read;
+  const left = (code: string | undefined) => code === undefined || leave?.has(code) === true;
+  const taken = read.taken.map((code) => (left(code) ? undefined : code));
+  const codes = read.codes.filter((code) => !left(code));
+  // A run of more than `MAX_NAME_TAGS_PER_NAME` distinct codes is not a tag
   // run: it stays on the name, so a card can never be handed more tags than it holds.
-  if (codes.length > MAX_NAME_TAGS_PER_NAME) return { name, codes: [] };
-  return { name: name.slice(0, rest), codes };
+  if (codes.length === 0 || codes.length > MAX_NAME_TAGS_PER_NAME) return { name, codes: [] };
+  // Nothing but tags: there is no name, so the value is left as it is.
+  if (!words.some((w, i) => w !== "" && taken[i] === undefined && !CONNECTORS.has(w))) {
+    return { name, codes: [] };
+  }
+  // Which name each word sits in, and which of those names are tags alone.
+  const nameOf: number[] = [];
+  let current = 0;
+  words.forEach((word, i) => {
+    if (NAME_BREAK.test(seps[i]) || CONNECTORS.has(word) || CONNECTORS.has(words[i - 1] ?? "")) current++;
+    nameOf.push(current);
+  });
+  const hasTag = new Set<number>();
+  const hasOther = new Set<number>();
+  words.forEach((word, i) => {
+    if (word === "") return;
+    (taken[i] !== undefined ? hasTag : hasOther).add(nameOf[i]);
+  });
+  const emptied = (i: number) => hasTag.has(nameOf[i]) && !hasOther.has(nameOf[i]);
+  let out = "";
+  let pending: string[] = [];
+  words.forEach((word, i) => {
+    if (i > 0) pending.push(seps[i]);
+    if (word === "" || taken[i] !== undefined) return;
+    // An "&" beside a name that was only tags joins nothing now.
+    if (CONNECTORS.has(word) && ((i > 0 && emptied(i - 1)) || (i + 1 < words.length && emptied(i + 1)))) return;
+    out += joinSeparators(pending.length > 0 ? pending : [""]) + word;
+    pending = [];
+  });
+  if (pending.length > 0) out += joinSeparators(pending);
+  return { name: trimSeparators(out.replace(/\s+/g, " ")), codes };
 }

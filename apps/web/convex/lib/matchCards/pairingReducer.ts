@@ -4,7 +4,12 @@
  * the same code runs in `convex/`. Nothing here is edited; declarations only
  * gained `export`.
  */
-import { compareCardNumbers, preferCardNumber } from "../../../lib/cards/card-number";
+import {
+  compareCardNumbers,
+  inChecklistCapitals,
+  preferCardNumber,
+  preferOverChecklistNumber,
+} from "../../../lib/cards/card-number";
 import { hasCardName } from "../../../lib/cards/unnamed-card";
 // NEO-199: the wrong-player check is SHARED with the server. `fetchCardChecklist`
 // runs this exact function over an auto-matched pair before it discards the
@@ -892,7 +897,7 @@ export function mergePair(bsc: PairingCard, sl: PairingCard, tags?: AttributeTag
   const cardNumber =
     checklistNumber === undefined
       ? marketplaceNumber
-      : preferCardNumber(marketplaceNumber, checklistNumber);
+      : preferOverChecklistNumber(marketplaceNumber, checklistNumber);
   const printed: SourceNumbers = {
     bsc: bscOwn,
     sportlots: slOwn,
@@ -1362,7 +1367,7 @@ export function baseReducer(state: State, action: Action): State {
       const checklistPrinted = printed?.checklist;
       if (pair.card.checklistLink && hasBsc && checklistPrinted !== undefined) {
         const own: SourceNumbers = { bsc: bscOwn, checklist: checklistPrinted };
-        bscSide.cardNumber = preferCardNumber(bscOwn, checklistPrinted);
+        bscSide.cardNumber = preferOverChecklistNumber(bscOwn, checklistPrinted);
         if (numbersDifferInText(own)) bscSide.sourceNumbers = own;
         else delete bscSide.sourceNumbers;
         if (bscSide.checklistLink?.revert) {
@@ -2220,8 +2225,11 @@ export function confirmedNameOf(
  */
 export function numberSourceOptions(printed: SourceNumbers): PickOption[] {
   const out: PickOption[] = [];
-  if (printed.bsc !== undefined) out.push({ source: "bsc", value: printed.bsc });
-  if (printed.sportlots !== undefined) out.push({ source: "sportlots", value: printed.sportlots });
+  // NEO-1109: a number that differs from the checklist's only by capitals is
+  // offered the checklist's way (the two are one pill).
+  const spelled = (value: string) => inChecklistCapitals(value, printed.checklist);
+  if (printed.bsc !== undefined) out.push({ source: "bsc", value: spelled(printed.bsc) });
+  if (printed.sportlots !== undefined) out.push({ source: "sportlots", value: spelled(printed.sportlots) });
   if (printed.checklist !== undefined) {
     out.push({ source: "checklist", value: printed.checklist, own: true });
   }
@@ -2262,7 +2270,7 @@ export function numberChoiceOf(
     rowNumber !== undefined
       ? picked !== undefined && options.includes(picked)
         ? picked
-        : preferCardNumber(card.cardNumber, rowNumber).trim()
+        : preferOverChecklistNumber(card.cardNumber, rowNumber).trim()
       : card.cardNumber.trim();
   return {
     options,

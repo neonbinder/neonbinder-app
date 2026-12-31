@@ -222,6 +222,7 @@ const EXPECTED: Record<string, string[]> = {
   "attributeTags.ts#retitleCardForTag patch maybe": [],
   "cardChecklist.ts#backfillTeamToOnCardIds patch maybe": [],
   "cardChecklist.ts#applyBscAttributeFill patch maybe": [],
+  "cardChecklist.ts#confirmCardNoTeamImpl patch maybe": [],
   "cardFeaturesResolve.ts#runUpdateCardsPage patch maybe": [],
   "selectorOptions.ts#setCardFeatureImpl patch maybe": [],
   "backfillAutographChips.ts#backfillAutographChipsPage patch maybe": [],

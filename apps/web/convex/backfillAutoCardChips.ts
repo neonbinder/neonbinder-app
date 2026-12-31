@@ -9,9 +9,9 @@
  *
  * ## What it reads, and what it writes
  *
- * Each card's name is read with its trailing run of tags taken off
- * (`takeTrailingStaffCodes`, over the tags in force plus STAD), so
- * "Hawks Field STAD" ends in Field. The run's codes become chips, and the rule
+ * Each card's name is read with its tags taken off
+ * (`takeNameTags`, over the tags in force plus STAD), so
+ * "Hawks Field STAD" ends in Field. The codes become chips, and the rule
  * (`autoCardChips`) adds TC / STAD. The stored name is never changed.
  *
  * ADD-ONLY and idempotent: a chip a card already holds is left where it is,
@@ -58,7 +58,7 @@ import {
 } from "./cardAutoChips";
 import { loadNameTags } from "./lib/attributeTagStore";
 import { newStoredCardReadCache } from "./storedCardTitle";
-import { takeTrailingStaffCodes } from "../lib/cards/staff-code-tokens";
+import { takeNameTags } from "../lib/cards/staff-code-tokens";
 
 /** The string an armed run must carry. */
 export const CONFIRM_TOKEN = "BACKFILL";
@@ -179,7 +179,7 @@ export const backfillAutoCardChipsPage = internalMutation({
       if (disputed && (await autoChipsOfCard(ctx, input, teams)).length > 0) {
         counts.skippedDispute += 1;
       }
-      const codes = takeTrailingStaffCodes(card.cardName, nameTags).codes;
+      const codes = takeNameTags(card.cardName, nameTags).codes;
       const wanted = [...earned, ...codes];
       const next = withAddedChips(card.attributes, wanted);
       if (!next) continue;

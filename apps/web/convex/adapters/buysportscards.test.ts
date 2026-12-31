@@ -107,12 +107,16 @@ describe("parsePlayersField", () => {
       expect(parsePlayersField("LL")).toEqual({ players: [], teams: [], chips: ["LL"] });
     });
 
-    test("a chip letter at the front or in the middle of a name stays, and claims nothing", () => {
-      for (const raw of ["AS Roma", "AS Monaco", "CO Smith", "Pat CO Smith"]) {
+    test("a chip letter that starts a name stays, and claims nothing", () => {
+      for (const raw of ["AS Roma", "AS Monaco", "CO Smith"]) {
         const out = parsePlayersField(raw);
         expect(out.players).toEqual([raw]);
         expect("chips" in out).toBe(false);
       }
+    });
+
+    test("a chip letter standing as its own word mid-name comes off (NEO-1109)", () => {
+      expect(parsePlayersField("Pat CO Smith")).toEqual({ players: ["Pat Smith"], teams: [], chips: ["CO"] });
     });
 
     test("only the trailing run comes off, so a leading token stays beside a trailing chip", () => {
@@ -365,10 +369,12 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
     expect(normalizeBscAttributeTokens(bscRowAttributeTokens(undefined, co)).attributes).toEqual(["CO", "HC"]);
   });
 
-  test("a lone trailing N, codes in the middle and lower or title case stay", () => {
-    for (const raw of ["Pat N", "Pat Smith N", "HC Smith", "Pat HC Smith", "Pat Mas", "Pat Ga"]) {
+  test("a lone trailing N, a code that starts a name and lower or title case stay", () => {
+    for (const raw of ["Pat N", "Pat Smith N", "HC Smith", "Pat Mas", "Pat Ga"]) {
       expect(parsePlayersField(raw)).toEqual({ players: [raw], teams: [] });
     }
+    // NEO-1109: mid-name, it is a tag.
+    expect(parsePlayersField("Pat HC Smith")).toEqual({ players: ["Pat Smith"], teams: [], chips: ["HC"] });
   });
 
   test("a value that is only codes is as it was", () => {
@@ -415,10 +421,10 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
 
   test("the codes of both runs, the whole string's and the parenthetical's, are stored", () => {
     expect(parsePlayersField("Coaches (Brett Kennedy PC, Jacoby Dale HC / TA)")).toEqual({
-      players: ["Brett Kennedy PC", "Jacoby Dale"],
+      players: ["Brett Kennedy", "Jacoby Dale"],
       teams: [],
       namePrefix: "Coaches",
-      chips: ["HC", "TA"],
+      chips: ["PC", "HC", "TA"],
     });
     expect(parsePlayersField("Coaches (Al Smith, Bo Jones HC) CO")).toEqual({
       players: ["Al Smith", "Bo Jones"],
@@ -427,7 +433,7 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
       chips: ["CO", "HC"],
     });
     expect(parsePlayersField("Managers (Pete Rose MGR, Sparky Anderson MGR)")).toEqual({
-      players: ["Pete Rose MGR", "Sparky Anderson"],
+      players: ["Pete Rose", "Sparky Anderson"],
       teams: [],
       namePrefix: "Managers",
       chips: ["MGR"],
@@ -486,9 +492,11 @@ describe("parsePlayersField takes a trailing staff-code run off the name and kee
 
   test("N is stored only after another code, and only while N is on the list", () => {
     const withoutN = nameTagSetOf(STARTING_TAGS.filter((c) => c.token !== "N"));
+    // NEO-1109: MP is a tag of its own, so it comes off; "N" off the list stays.
     expect(parsePlayersField("Caitlin Haworth MP / N", withoutN)).toEqual({
-      players: ["Caitlin Haworth MP", "N"],
+      players: ["Caitlin Haworth", "N"],
       teams: [],
+      chips: ["MP"],
     });
   });
 

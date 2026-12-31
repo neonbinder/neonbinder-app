@@ -42,7 +42,7 @@ describe("checkPublishedChecklist - chips (NEO-743)", () => {
     ]);
   });
 
-  test.each([["SSP"], ["RC"], ["n0nsense"], [""], ["LL", "MGR"]])("refuses %j and names the row", (...chips) => {
+  test.each([["NUM"], ["PROSPECT"], ["n0nsense"], [""], ["LL", "MGR"]])("refuses %j and names the row", (...chips) => {
     const call = () =>
       checkPublishedChecklist({
         rows: [{ number: "9", players: ["A Guy"], teams: [] }, ...withChips(chips).rows],
@@ -70,7 +70,12 @@ describe("checkPublishedChecklist - chips (NEO-743)", () => {
 
 describe("claimedChipTokens (NEO-743)", () => {
   test("drops what is neither a card-type chip nor a tag a name's end can hold, and counts it", () => {
-    expect(claimedChipTokens(["ll", "SSP", "TC", "x"])).toEqual({ tokens: ["TC", "LL"], unknown: 2 });
+    expect(claimedChipTokens(["ll", "NUM", "TC", "x"])).toEqual({ tokens: ["TC", "LL"], unknown: 2 });
+    // NEO-1109: the code-table letters a name prints are claims (MGR is not).
+    expect(claimedChipTokens(["rc", "SP", "ERR", "RELIC"])).toEqual({
+      tokens: ["RC", "SP", "ERR", "RELIC"],
+      unknown: 0,
+    });
     // NEO-915: the card-type chips first in catalogue order, the tags after, in the order met.
     expect(claimedChipTokens(["hc", "ll", "TA", "N", "MGR", "ta"])).toEqual({
       tokens: ["LL", "HC", "TA", "N"],

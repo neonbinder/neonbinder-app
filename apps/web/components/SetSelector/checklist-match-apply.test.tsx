@@ -507,11 +507,12 @@ describe("NEO-496 — undoing the server's checklist pair", () => {
 });
 
 describe("NEO-591 — distinctNumbers", () => {
-  test("spellings that differ only in case are one number, the first spelling kept", () => {
+  test("spellings that differ only in case are one number: the checklist's, else the first", () => {
     expect(distinctNumbers({ bsc: "38A", sportlots: "38a", checklist: " 38 " })).toEqual(["38A", "38"]);
-    expect(distinctNumbers({ bsc: "nno", checklist: "NNO" })).toEqual(["nno"]);
+    expect(distinctNumbers({ bsc: "nno", checklist: "NNO" })).toEqual(["NNO"]);
+    expect(distinctNumbers({ bsc: "12a", sportlots: "12A" })).toEqual(["12a"]);
     expect(numbersDifferInText({ bsc: "38A", sportlots: "38a" })).toBe(false);
-    expect(pickedNumber({ bsc: "38A", checklist: "38a" })).toBe("38A");
+    expect(pickedNumber({ bsc: "38A", checklist: "38a" })).toBe("38a");
   });
 });
 

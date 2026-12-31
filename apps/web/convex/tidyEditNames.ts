@@ -41,7 +41,7 @@ import { mutation, type MutationCtx } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { splitMarketplacePlayerNames } from "./adapters/marketplaceNames";
 import { inChipOrder } from "../lib/cards/chip-name-tokens";
-import { takeTrailingStaffCodes } from "../lib/cards/staff-code-tokens";
+import { takeNameTags } from "../lib/cards/staff-code-tokens";
 import { loadNameTags } from "./lib/attributeTagStore";
 import { CARD_NAME_TOO_LONG, cleanCardNameForWrite } from "./lib/cardNameWrite";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
@@ -93,13 +93,13 @@ export async function editCardNamesImpl(
     throw error;
   }
   if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
-  // NEO-871: a trailing run of staff codes comes off before the names are split.
-  // NEO-915: the tags a name's end may hold, one read of the Tags list, and the
+  // NEO-871 / NEO-1109: the tags come off before the names are split.
+  // NEO-915: the tags a name may hold, one read of the Tags list, and the
   // codes taken are added to the card's attributes below (never dropped). The
   // card-type letters are tags on that list like any other: a typed "LL" comes
   // off the name and is stored, and one the admin has forgotten stays on it.
   const nameTags = await loadNameTags(ctx);
-  const taken = takeTrailingStaffCodes(text, nameTags);
+  const taken = takeNameTags(text, nameTags);
   const split = splitMarketplacePlayerNames(taken.name);
   if (split.unrepresentable) throw new ConvexError(EDIT_NAMES_TOO_MANY);
   const seen = new Set<string>();

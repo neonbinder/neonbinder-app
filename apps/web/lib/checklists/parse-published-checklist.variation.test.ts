@@ -155,12 +155,15 @@ describe("parsePublishedChecklist: lines carry variationName without changing th
       players: ["Mike Trout"],
       teams: ["Los Angeles Angels"],
       variationName: "Throwback",
+      chips: ["VAR"],
     });
     expect(line("3 Aaron Judge VAR - New York Yankees")).toEqual({
       number: "3",
       players: ["Aaron Judge"],
       teams: ["New York Yankees"],
       variationName: "Variation",
+      // NEO-1109: the printed code is the card's chip as well.
+      chips: ["VAR"],
     });
   });
 
@@ -170,6 +173,7 @@ describe("parsePublishedChecklist: lines carry variationName without changing th
       players: ["Mike Trout"],
       teams: ["Los Angeles Angels"],
       variationName: "SP - Image Variation",
+      chips: ["SP"],
     });
     expect(line("38b Mike Trout - Los Angeles Angels (Photo Variation)").variationName).toBe("Photo Variation");
   });
@@ -191,14 +195,17 @@ describe("parsePublishedChecklist: lines carry variationName without changing th
       number: "40",
       players: ["Mike Trout"],
       teams: ["Los Angeles Angels"],
+      chips: ["SP"],
     });
   });
 
   it("names, teams and numbers come out the same as with no note", () => {
     const plain = line("38b Mike Trout - Los Angeles Angels");
     const noted = line("38b Mike Trout (Photo Variation) [VAR] - Los Angeles Angels {RC}");
-    // The {RC} note is a rookie claim (NEO-715); nothing else moves.
-    const { variationName, rookie, ...rest } = noted;
+    // The {RC} note is a rookie claim (NEO-715) and [VAR] the VAR chip
+    // (NEO-1109); nothing else moves.
+    const { variationName, rookie, chips, ...rest } = noted;
+    expect(chips).toEqual(["VAR"]);
     expect(variationName).toBe("Photo Variation");
     expect(rookie).toBe(true);
     expect(rest).toEqual(plain);

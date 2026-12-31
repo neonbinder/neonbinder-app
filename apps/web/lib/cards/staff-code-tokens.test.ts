@@ -1,25 +1,29 @@
 /**
- * NEO-871 - `takeTrailingStaffCodes`: the staff role codes a minor-league staff
- * card prints after the name come off before the name is split into people.
- * NEO-915: the codes are the Tags list (`nameTagSetOf`); each is stored with the
- * card, so what the rule hands back is what the callers keep.
+ * NEO-871 / NEO-1109 - `takeNameTags`: the tags a name prints come off before
+ * the name is split into people. NEO-915: they are the Tags list
+ * (`nameTagSetOf`) and are stored with the card, so what the rule hands back is
+ * what the callers keep. NEO-1109 (Jason): "we should just look for all
+ * tags/chips/attributes, whatever we called them, everywhere in the title", a
+ * standalone word, except a tag word that starts a person's name.
  */
 import { describe, expect, it } from "vitest";
 import {
-  ALWAYS_NAME_TAGS,
+  CODE_NAME_TAGS,
   MAX_NAME_TAGS_PER_NAME,
   STARTING_NAME_TAGS,
   STARTING_TAGS,
   STARTING_TAG_TOKENS,
+  isOnlyNameTags,
   nameTagSetOf,
   startingTagOf,
-  takeTrailingStaffCodes,
+  tagWordsIn,
+  takeNameTags,
 } from "./staff-code-tokens";
 
 const taken = (name: string, codes: ReadonlySet<string> = STARTING_NAME_TAGS) =>
-  takeTrailingStaffCodes(name, codes);
+  takeNameTags(name, codes);
 
-describe("takeTrailingStaffCodes", () => {
+describe("takeNameTags", () => {
   it.each([
     ["Brett Kennedy PC", "Brett Kennedy", ["PC"]],
     ["Jacoby Dale HC / TA", "Jacoby Dale", ["HC", "TA"]],
@@ -59,12 +63,15 @@ describe("takeTrailingStaffCodes", () => {
     // "N" alone is never a code.
     ["Pat N"],
     ["Pat Smith N"],
-    ["Smith HC N N"],
-    // Codes in the middle or at the start stay.
+    // NEO-1109: a tag word that starts a person's name stays.
     ["HC Smith"],
-    ["Pat HC Smith"],
     ["MAS Smith Jones"],
-    // Capitals only, whole tokens.
+    ["CM Punk"],
+    ["John Cena / CM Punk"],
+    ["John Cena & CM Punk"],
+    ["AS Roma"],
+    ["LL Cool J"],
+    // Capitals only, whole words.
     ["Pat Mas"],
     ["Pat Ga"],
     ["Pat hc"],
@@ -72,18 +79,54 @@ describe("takeTrailingStaffCodes", () => {
     ["Pat SmithHC"],
     ["Pat HCS"],
     ["Pat HC-TA"],
-    // Not read here: "1ST" is on the list (the chip reader needs it) but is not capitals only, so it never comes off a name's end.
-    ["Pat Smith 1ST"],
     ["Pat Smith Xyz"],
-    // A value that is only codes has no name for them to follow.
-    ["HC"],
+    // Words that are not on the Tags list stay.
+    ["Pat Smith WC"],
+    ["Pat Smith VC"],
+    ["Pat Smith ALDS"],
+    // A value that is only tags has no name for them to follow.
     ["HC / TA"],
     ["MP / N"],
+    ["SP, VAR"],
+    ["HC"],
+    ["TC CO"],
     ["N"],
     [" HC "],
     [""],
   ])("leaves %j untouched", (input) => {
     expect(taken(input)).toEqual({ name: input, codes: [] });
+  });
+
+  // NEO-1109: anywhere as a standalone word, not only at the end.
+  it.each([
+    ["Pat HC Smith", "Pat Smith", ["HC"]],
+    ["Manny Machado SP, VAR", "Manny Machado", ["SP", "VAR"]],
+    ["Fernando Tatis Jr., Manny Machado WC, SP, VAR", "Fernando Tatis Jr., Manny Machado WC", ["SP", "VAR"]],
+    ["Pat Smith RC / John Doe AU", "Pat Smith / John Doe", ["RC", "AU"]],
+    ["Pat Smith ERR, John Doe", "Pat Smith, John Doe", ["ERR"]],
+    ["Pat Smith (RC)", "Pat Smith", ["RC"]],
+    ["Pat Smith [UER] (Action)", "Pat Smith (Action)", ["UER"]],
+    ["Pat Smith/ERR", "Pat Smith", ["ERR"]],
+    ["Pat Smith 1ST", "Pat Smith", ["1ST"]],
+    ["1st Pat Smith", "Pat Smith", ["1ST"]],
+    ["SP Pat Smith", "Pat Smith", ["SP"]],
+    ["Pat Smith / SP, VAR", "Pat Smith", ["SP", "VAR"]],
+    ["Pat Smith SP & John Doe", "Pat Smith & John Doe", ["SP"]],
+    ["John Doe & SP", "John Doe", ["SP"]],
+    ["CM Punk SP", "CM Punk", ["SP"]],
+    ["Pat Smith EXCH FY RELIC SSP MGR", "Pat Smith", ["EXCH", "FY", "RELIC", "SSP", "MGR"]],
+    ["Pat Smith ASR", "Pat Smith", ["AS"]],
+    ["Pat Smith FBC", "Pat Smith", ["1ST"]],
+  ])("%j -> %j, taking %j", (input, name, codes) => {
+    expect(taken(input)).toEqual({ name, codes });
+  });
+
+  it("tagWordsIn claims what a text prints, a text that is only tags included", () => {
+    expect(tagWordsIn("(SP) VAR", STARTING_NAME_TAGS)).toEqual(["SP", "VAR"]);
+    expect(tagWordsIn("AS Roma", STARTING_NAME_TAGS)).toEqual([]);
+    expect(tagWordsIn("HC", STARTING_NAME_TAGS)).toEqual(["HC"]);
+    expect(isOnlyNameTags("TC CO", STARTING_NAME_TAGS)).toBe(true);
+    expect(isOnlyNameTags("Mets TC", STARTING_NAME_TAGS)).toBe(false);
   });
 
   it("does not take an N that follows a non-code, even beside a real run", () => {
@@ -134,28 +177,27 @@ describe("takeTrailingStaffCodes", () => {
     expect(startingTagOf("XYZ")).toBeUndefined();
   });
 
-  it("only MGR is always read; the starting names are the staff codes, the twelve letter chips and 1ST", () => {
-    expect([...ALWAYS_NAME_TAGS]).toEqual(["MGR"]);
-    expect([...STARTING_NAME_TAGS].sort()).toEqual([...STARTING_TAG_TOKENS, "MGR"].sort());
+  it("the code-table letters are always read, beside the staff codes, the twelve letter chips and 1ST", () => {
+    expect([...CODE_NAME_TAGS]).toEqual([
+      "RC", "AU", "SP", "SSP", "VAR", "ERR", "UER", "EXCH", "FY", "MGR", "RELIC",
+    ]);
+    expect([...STARTING_NAME_TAGS].sort()).toEqual([...STARTING_TAG_TOKENS, ...CODE_NAME_TAGS].sort());
   });
 
   describe("nameTagSetOf (NEO-915)", () => {
-    it("keeps capitals of two or more, and N, upper-cased; always adds MGR", () => {
+    it("keeps capitals of two or more, and N, upper-cased; always adds the code letters", () => {
       const set = nameTagSetOf(["hc", " pc ", "N", "R/C", "A", "1ST", "AB1", "TRAINER", ""]);
-      expect([...set].sort()).toEqual(["1ST", "HC", "MGR", "N", "PC", "TRAINER"]);
+      expect([...set].sort()).toEqual(["1ST", "HC", "N", "PC", "TRAINER", ...CODE_NAME_TAGS].sort());
     });
 
-    it("an empty list still reads MGR", () => {
-      expect([...nameTagSetOf([])].sort()).toEqual(["MGR"]);
+    it("an empty list still reads the code letters", () => {
+      expect([...nameTagSetOf([])].sort()).toEqual([...CODE_NAME_TAGS].sort());
     });
 
     it("takes a starting-tag record as its token", () => {
-      expect([...nameTagSetOf([{ token: "HC" }, { token: "1ST", chip: "1st" }, "pc"])].sort()).toEqual([
-        "1ST",
-        "HC",
-        "MGR",
-        "PC",
-      ]);
+      expect([...nameTagSetOf([{ token: "HC" }, { token: "1ST", chip: "1st" }, "pc"])].sort()).toEqual(
+        ["1ST", "HC", "PC", ...CODE_NAME_TAGS].sort(),
+      );
     });
   });
 
@@ -178,7 +220,7 @@ describe("takeTrailingStaffCodes", () => {
     it("leaves a code that was removed", () => {
       const codes = nameTagSetOf(STARTING_TAG_TOKENS.filter((c) => c !== "HC"));
       expect(taken("Pat Smith HC", codes)).toEqual({ name: "Pat Smith HC", codes: [] });
-      expect(taken("Pat Smith PC / HC", codes)).toEqual({ name: "Pat Smith PC / HC", codes: [] });
+      expect(taken("Pat Smith PC / HC", codes)).toEqual({ name: "Pat Smith / HC", codes: ["PC"] });
       expect(taken("Pat Smith HC / PC", codes)).toEqual({ name: "Pat Smith HC", codes: ["PC"] });
     });
 
@@ -196,9 +238,9 @@ describe("takeTrailingStaffCodes", () => {
       const withN = nameTagSetOf(["HC", "N"]);
       expect(taken("Pat Smith HC / N", withN)).toEqual({ name: "Pat Smith", codes: ["HC", "N"] });
       expect(taken("Pat Smith N", withN)).toEqual({ name: "Pat Smith N", codes: [] });
-      // Off the list, N stays on the name, and so does the run it ends.
+      // Off the list, N stays on the name.
       const withoutN = nameTagSetOf(["HC"]);
-      expect(taken("Pat Smith HC / N", withoutN)).toEqual({ name: "Pat Smith HC / N", codes: [] });
+      expect(taken("Pat Smith HC / N", withoutN)).toEqual({ name: "Pat Smith / N", codes: ["HC"] });
       expect(taken("Pat Smith HC", withoutN)).toEqual({ name: "Pat Smith", codes: ["HC"] });
     });
 

@@ -148,6 +148,7 @@ import {
   compareCardNumbers,
   MAX_CARD_NUMBER_LENGTH,
   preferCardNumber,
+  preferOverChecklistNumber,
 } from "../lib/cards/card-number";
 // NEO-212: the SINGLE career-timeline ordering, shared with `enrichPlayer` in
 // convex/adapters/wikidata.ts. Both write `players.teamYears`, and a player
@@ -20439,7 +20440,7 @@ export const fetchCardChecklist = action({
           const viaRef = refPaired.has(m.cardIndex);
           const carriedNumber = nbCard
             ? nbCard.cardNumber.trim() || rowPrinted
-            : preferCardNumber(ownNumber, rowPrinted);
+            : preferOverChecklistNumber(ownNumber, rowPrinted);
           const numbersAgree =
             viaRef ||
             cardNumbersAgree(ownNumber, rowPrinted, {

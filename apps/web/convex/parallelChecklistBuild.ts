@@ -158,7 +158,7 @@ import {
   teamDefaultOf,
 } from "./lib/selectorTeams";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
-import { preferCardNumber } from "../lib/cards/card-number";
+import { inChecklistCapitals, preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import {
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
@@ -4711,9 +4711,10 @@ export const buildParallelChecklist = action({
         // sides through `preferCardNumber`), else the parallel's own
         // published-checklist row; letters over digits against the source's.
         const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
+        // NEO-1109: equal but for capitals, the checklist row's spelling.
         const preferredNumber =
           candidateNumber !== undefined
-            ? preferCardNumber(candidateNumber, card.cardNumber)
+            ? inChecklistCapitals(preferCardNumber(candidateNumber, card.cardNumber), facts?.cardNumber)
             : undefined;
         const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
         // M3 — the print run is the PARALLEL's: SportLots', else its own
@@ -4980,8 +4981,14 @@ export const buildParallelChecklist = action({
       // Wrapper rule 7 (Jason, 2026-11-18): letters over digits. A side that
       // printed a bare "1" (SportLots strips prefixes) never replaces the
       // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
+      // NEO-1109: equal but for capitals, the checklist row's spelling.
       const preferredNumber =
-        candidateNumber !== undefined ? preferCardNumber(candidateNumber, card.cardNumber) : undefined;
+        candidateNumber !== undefined
+          ? inChecklistCapitals(
+              preferCardNumber(candidateNumber, card.cardNumber),
+              checklistFacts.get(card._id)?.cardNumber,
+            )
+          : undefined;
       const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
       // J2 — only when a side was asked; an unlinked copy takes every card.
       if (!bsc && !sl && toFetch.length > 0) {

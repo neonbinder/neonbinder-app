@@ -258,7 +258,8 @@ describe("what an armed run adds", () => {
       }),
     );
     await t.action(internal.backfillAutoCardChips.run, ARMED);
-    expect((await get(t, id)).attributes).toBeUndefined();
+    // MAS is a tag of its own wherever it stands (NEO-1109); OFH is not yet.
+    expect((await get(t, id)).attributes).toEqual(["MAS"]);
     await t.run((ctx) => ctx.db.insert("attributeTags", { token: "OFH", meaning: { kind: "dropped" }, lastUpdated: 1 }));
     await t.action(internal.backfillAutoCardChips.run, ARMED);
     expect((await get(t, id)).attributes).toEqual(["MAS", "OFH"]);

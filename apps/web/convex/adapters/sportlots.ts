@@ -29,7 +29,8 @@ import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
 import { displayVariationLabel } from "../../lib/cards/variations";
 import { inChipOrder } from "../../lib/cards/chip-name-tokens";
-import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { takeNameTags, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
 // Ids (`value`, the set radio id, `platformRef`) are never passed through it.
@@ -1824,10 +1825,10 @@ export function parseSlSubjects(residual: string, nameTags: NameTagSet): { playe
 
   // NEO-333: `,` is a separator too. A bare suffix part ("Ken Griffey, Jr.")
   // re-attaches to the part before it rather than standing as a subject.
-  // NEO-871: a trailing run of staff codes ("Jacoby Dale HC / TA") comes off
+  // NEO-871 / NEO-1109: the tags ("Jacoby Dale HC / TA", "Trout, ERR") come off
   // before the split, or "TA" would stand as a subject of its own.
   const parts: string[] = [];
-  for (const part of takeTrailingStaffCodes(residual, nameTags).name.split(/\||,|\s\/\s|\s&\s/)) {
+  for (const part of takeNameTags(residual, nameTags).name.split(/\||,|\s\/\s|\s&\s/)) {
     if (parts.length > 0 && SL_SUFFIX_ONLY_PART.test(part)) {
       parts[parts.length - 1] = `${parts[parts.length - 1].trimEnd()} ${part.trim()}`;
       continue;
@@ -1999,11 +2000,14 @@ const SL_MAX_TEAM_TOKENS = 5;
  */
 export function parseSlTeamCard(residual: string): { team?: string } {
   if (/[<>]/.test(residual) || SL_CONTROL_CHARS.test(residual)) return {};
+  // NEO-1109: "No NFL Team" says there is no team; it names none.
+  if (isNoTeamText(residual)) return {};
 
   const match = residual.match(SL_TEAM_CARD_SUFFIX);
   if (!match) return {};
   const team = match[1].replace(/\s+/g, " ").trim();
   if (!team || team.length > SL_MAX_SUBJECT_LENGTH) return {};
+  if (isNoClaimTeamText(team)) return {};
   if (/\||,|\s\/\s|\s&\s/.test(team)) return {};
 
   const lowered = team.toLowerCase();
@@ -2311,13 +2315,13 @@ export async function walkSlListcards(
       // name BSC's team-card branch emits for "Philadelphia Eagles TL", so
       // the pair raises no name or roster conflict. `{}` on anything else.
       const { team: teamCardTeam } = parseSlTeamCard(residual);
-      // NEO-871: the staff-code run is off the name here too, so the card's
+      // NEO-871 / NEO-1109: the tags are off the name here too, so the card's
       // name agrees with BSC's. `platformRef` below still keeps the raw text.
       // NEO-915: and the codes are stored with the row's attributes, never on a
-      // team card (its name is the team's, with no run to read).
+      // team card (its name is the team's, with no tags to read).
       const staffRun = teamCardTeam
         ? { name: teamCardTeam, codes: [] as string[] }
-        : takeTrailingStaffCodes(residual, opts.nameTags);
+        : takeNameTags(residual, opts.nameTags);
       const cardName = teamCardTeam ?? (staffRun.name || withoutVariation || decodedDescription.trim());
       const rowAttributes = [
         ...attributes,
@@ -2334,13 +2338,19 @@ export async function walkSlListcards(
         ? { players: [teamCardTeam] }
         : parseSlSubjects(residual, opts.nameTags);
 
+      // NEO-1109: every tag taken off the description, the markers above
+      // ("AU", "RC") included (NUM is the "/99", not a word), each once.
+      const nameTags = [
+        ...new Set([...attributes.filter((code) => code !== "NUM"), ...staffRun.codes]),
+      ];
+
       pageCards.push({
         cardNumber,
         cardName,
         players,
         ...(teamCardTeam ? { teams: [teamCardTeam] } : {}),
         attributes: rowAttributes.length ? rowAttributes : undefined,
-        ...(staffRun.codes.length > 0 ? { nameTags: staffRun.codes } : {}),
+        ...(nameTags.length > 0 ? { nameTags } : {}),
         printRun,
         ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
         autographType: attributes.includes("AU") ? "Unknown" : undefined,

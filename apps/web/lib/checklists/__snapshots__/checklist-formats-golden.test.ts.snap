@@ -19599,6 +19599,9 @@ exports[`golden — CSV fixtures > 2011-leaf-pete-rose-legacy-base.csv: leaf and
       "teams": [],
     },
     {
+      "chips": [
+        "SP",
+      ],
       "noTeam": true,
       "number": "27b",
       "players": [
@@ -19732,6 +19735,9 @@ exports[`golden — CSV fixtures > 2011-leaf-pete-rose-legacy-base.csv: leaf and
       "teams": [],
     },
     {
+      "chips": [
+        "SP",
+      ],
       "noTeam": true,
       "number": "38b",
       "players": [

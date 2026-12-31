@@ -278,7 +278,7 @@ describe("editCardNames", () => {
     expect((await edit(t, id, "Brian Pozos LL HC")).names).toEqual(["Brian Pozos LL"]);
   });
 
-  test("a lone N, codes in the middle, other case and codes alone are kept as typed (NEO-871)", async () => {
+  test("a lone N, other case and codes alone are kept as typed; a code mid-name comes off (NEO-871, NEO-1109)", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -286,7 +286,7 @@ describe("editCardNames", () => {
     });
     for (const [text, names] of [
       ["Pat Smith N", ["Pat Smith N"]],
-      ["Pat HC Smith", ["Pat HC Smith"]],
+      ["Pat HC Smith", ["Pat Smith"]],
       ["Pat Smith Mas", ["Pat Smith Mas"]],
       ["HC / TA", ["HC", "TA"]],
     ] as Array<[string, string[]]>) {

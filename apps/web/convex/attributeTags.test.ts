@@ -1214,8 +1214,9 @@ describe("the tag list at its bounds, and a row the code table now owns (NEO-915
     const parsed = parsePublishedChecklist("1 Pat Smith SP\n2 Pat Jones ZZTOP\n3 Pete Rose MGR", { nameTags });
     expect(parsed.rows.map((r) => r.players).slice(1)).toEqual([["Pat Jones"], ["Pete Rose"]]);
     expect(parsed.rows[1].chips).toEqual(["ZZTOP"]);
-    // The code-table row claims nothing: SP is not a tag chip.
-    expect(parsed.rows[0].chips).toBeUndefined();
+    // The code-table row is out of the list, but SP is a code letter a name
+    // prints, so it is claimed all the same (NEO-1109).
+    expect(parsed.rows[0].chips).toEqual(["SP"]);
     expect(() =>
       checkPublishedChecklist({
         rows: parsed.rows.map(({ number, players, teams, chips, manager }) => ({
