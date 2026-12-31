@@ -71,7 +71,11 @@ import { bscLineFilters, bscRequestFilterSets } from "./lib/bscChecklistRequests
 import { fetchCacheKey, type FetchCacheSide } from "./lib/fetchCacheKey";
 import { baseRequestsOf } from "./lib/setUpBaseRequests";
 import { SL_CACHE_DOMAIN, slChecklistCacheKey } from "./lib/slChecklistRequests";
-import { fetchLineFailureKindValidator, type FetchFailureKind } from "./lib/marketplaceFetchFailure";
+import {
+  errorForLog,
+  fetchLineFailureKindValidator,
+  type FetchFailureKind,
+} from "./lib/marketplaceFetchFailure";
 import { ensureRun } from "./setUp";
 import { applyFetchRequest } from "./lib/setUpFetchRun";
 import { executorPaused, fetchDriverStateOf, stampActor } from "./lib/setUpRunState";
@@ -643,7 +647,7 @@ export const fetchOptions = action({
             bscOptions: lists,
           });
         } catch (e) {
-          console.error("[setUpFetch] storing a variant type's lists threw:", e instanceof Error ? e.message : e);
+          console.error("[setUpFetch] storing a variant type's lists threw:", errorForLog(e));
           unanswered = true;
         }
       }
