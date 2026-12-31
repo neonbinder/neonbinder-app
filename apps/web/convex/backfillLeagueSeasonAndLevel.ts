@@ -4,7 +4,8 @@
  *
  *  - part `"splitSeason"`: the season spans two calendar years (the NBA and NHL
  *    rows). This is the only writer of `leagues.splitSeason`. `"value": false`
- *    takes the flag off again (default true; this part only).
+ *    takes the flag off again (default true). `value` with the other part is
+ *    refused.
  *  - part `"highSchool"`: the league's level becomes `"highSchool"`. A league
  *    whose level is `"major"` is refused, dry run included, and nothing is
  *    written.
@@ -100,6 +101,11 @@ export const run = internalMutation({
     ),
   }),
   handler: async (ctx, args) => {
+    if (args.part === "highSchool" && args.value !== undefined) {
+      throw new ConvexError(
+        `"value" belongs to part "splitSeason": part "highSchool" takes none. Nothing was written.`,
+      );
+    }
     // Every id is read before the first write.
     const leagues: Array<Doc<"leagues">> = [];
     for (const id of new Set(args.leagueIds)) {

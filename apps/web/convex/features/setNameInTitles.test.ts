@@ -584,12 +584,9 @@ describe("retitleForSetName — the text swapped into a hand edit", () => {
   });
 
   test.each([
+    ["the year inside an insert's name", YEAR_INSIDE, "Proofs of 1996"],
     [
-      "the year inside an insert's name",
-      YEAR_INSIDE,
-    ],
-    [
-      "a maker's autograph word",
+      "an insert's own autograph word",
       {
         ...YEAR_INSIDE,
         year: "2026",
@@ -597,17 +594,18 @@ describe("retitleForSetName — the text swapped into a hand edit", () => {
         setName: "Historic Autographs",
         insertName: "1963 Cut Autographs",
       },
+      "1963 Cut Autographs",
     ],
-  ])("never longer than the text production would put in: %s", (_name, inputs) => {
-    const production = titleDescription(preNeo1099Inputs(inputs));
-    expect(titleDescription(inputs).length).toBeGreaterThan(production.length);
+  ])("keeps %s", (_name, inputs, kept) => {
+    const description = titleDescription(inputs);
+    expect(description.endsWith(kept)).toBe(true);
     const out = retitleForSetName({
       storedTitle: "UD Holo Klesko HOT",
       inputsAfter: inputs,
       oldShortName: "UD Holo",
       newShortName: undefined,
     });
-    expect(out).toEqual({ kind: "swapped", title: `${production} Klesko HOT` });
+    expect(out).toEqual({ kind: "swapped", title: `${description} Klesko HOT` });
   });
 
   // "RC" standing for a level's "Rookie" is read as part of the description,

@@ -711,6 +711,20 @@ describe("NEO-1099: backfillLeagueSeasonAndLevel:run", () => {
     expect((await leagueRow(t, nba))!.level).toBe("major");
   });
 
+  test('refuses "value" on the highSchool part, writing nothing', async () => {
+    const { t, basketball } = await world();
+    const prep = await insertRawLeague(t, basketball, "High School", "other");
+    arm();
+
+    for (const value of [true, false]) {
+      await expect(
+        t.mutation(run, { part: "highSchool", leagueIds: [prep], value, confirm: "BACKFILL" }),
+      ).rejects.toThrow(/"value" belongs to part "splitSeason"/);
+    }
+
+    expect((await leagueRow(t, prep))!.level).toBe("other");
+  });
+
   test("refuses an id with no league, writing nothing", async () => {
     const { t, nba, nhl } = await world();
     await t.run((ctx) => ctx.db.delete(nhl));
