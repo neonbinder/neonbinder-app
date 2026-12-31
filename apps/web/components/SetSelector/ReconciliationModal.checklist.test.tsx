@@ -456,6 +456,17 @@ describe("ReconciliationModal — a checklist that is the only source starts kep
     expect(ownSet("Bomb Squad")).toBeTruthy();
   });
 
+  test("a tied section stays Pending; the others are kept", () => {
+    renderModal(pending(), {
+      checklist: checklistOf([FUTURE, BOMB], { tiedSectionKeys: [BOMB.sectionKey] }),
+    });
+    expect(screen.getByText(/^Ready \(1\)/)).toBeTruthy();
+    expect(screen.getByText(/^Pending \(1\)/)).toBeTruthy();
+    expect(title("Future Stars")).toBeTruthy();
+    expect(title("Bomb Squad")).toBeNull();
+    expect(ownSet("Bomb Squad")).toBeTruthy();
+  });
+
   test("links unknown (no rowLinks): nothing is kept", () => {
     renderModal(pending(), { checklist: checklistOf([FUTURE], { rowLinks: undefined }) });
     expect(screen.getByText(/^Ready \(0\)/)).toBeTruthy();

@@ -417,7 +417,9 @@ export function seedReconciliation(props: SeedReconciliationProps): Reconciliati
   // match stay Pending as they do today." Kept by the dialog's own "Keep
   // all". Only the sections of the dialog's kind, and only while no saved row
   // has a checklist link: a section removed and saved without stays Pending
-  // on the next open. Unknown links (`rowLinks` absent) keep nothing.
+  // on the next open. Unknown links (`rowLinks` absent) keep nothing. A section
+  // whose name the matcher found tied (`tiedSectionKeys`, e.g. two saved rows)
+  // stays Pending for the operator, never a new set.
   const checklistOnly =
     initialData.autoMatched.length === 0 &&
     initialData.unmatchedBsc.length === 0 &&
@@ -430,10 +432,13 @@ export function seedReconciliation(props: SeedReconciliationProps): Reconciliati
       .filter((section) => section.kind === checklist.scope)
       .map((section) => section.sectionKey),
   );
+  const tied = new Set(checklist.tiedSectionKeys ?? []);
   const kept = reconcileSources(state, {
     type: "PROMOTE_SOLO_MANY",
     source: "checklist",
-    items: state.pending.checklist.filter((item) => ownKind.has(item.platformValue)),
+    items: state.pending.checklist.filter(
+      (item) => ownKind.has(item.platformValue) && !tied.has(item.platformValue),
+    ),
   });
   return { state: kept, savedSiblings, savedChecklistKeys };
 }

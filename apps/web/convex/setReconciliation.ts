@@ -714,6 +714,8 @@ export const rawOptionsChecklistValidator = v.object({
     }),
   ),
   unmatchedSectionKeys: v.array(v.string()),
+  /** NEO-1108 — unmatched sections whose own name tied (see `matchChecklistSections`). */
+  tiedSectionKeys: v.optional(v.array(v.string())),
 });
 export type RawOptionsChecklist = Infer<typeof rawOptionsChecklistValidator>;
 
@@ -916,7 +918,9 @@ type TargetInput = { target: ChecklistTarget; labels: string[]; blocked?: boolea
  * (rule 8); it keeps ranked candidates. MANY sections may match ONE target:
  * a row links several sections ("Base Red" and "Base Rated Prospects Red"
  * are both BSC's "Red"). A `blocked` target (a name twin) is offered, never
- * matched.
+ * matched. `tiedSectionKeys` are the unmatched sections whose exact or
+ * same-words name was such a tie (never a near name): that name is taken, so
+ * the dialog does not keep them by default (NEO-1108).
  */
 export function matchChecklistSections(
   sections: readonly SectionMatchInput[],
@@ -926,6 +930,7 @@ export function matchChecklistSections(
   matches: Array<{ sectionKey: string; target: ChecklistTarget; confidence: number }>;
   candidates: Array<{ sectionKey: string; candidates: Array<{ target: ChecklistTarget; confidence: number }> }>;
   unmatchedSectionKeys: string[];
+  tiedSectionKeys: string[];
 } {
   const byLength = (xs: readonly string[] | undefined) =>
     [...new Set((xs ?? []).map(foldSectionText).filter(Boolean))].sort(
@@ -968,6 +973,7 @@ export function matchChecklistSections(
   const matches: Array<{ sectionKey: string; target: ChecklistTarget; confidence: number }> = [];
   const candidates: Array<{ sectionKey: string; candidates: Array<{ target: ChecklistTarget; confidence: number }> }> = [];
   const unmatchedSectionKeys: string[] = [];
+  const tiedSectionKeys: string[] = [];
 
   /** The one target index a pass found, "tie", or null. */
   const unique = (hits: Set<number>): number | "tie" | null =>
@@ -1068,6 +1074,8 @@ export function matchChecklistSections(
       continue;
     }
     unmatchedSectionKeys.push(section.sectionKey);
+    // Only passes 1 and 2 set "tie"; a near-name tie leaves `found` null.
+    if (found === "tie") tiedSectionKeys.push(section.sectionKey);
     candidates.push({
       sectionKey: section.sectionKey,
       candidates: scored
@@ -1077,7 +1085,7 @@ export function matchChecklistSections(
         .slice(0, 5),
     });
   }
-  return { matches, candidates, unmatchedSectionKeys };
+  return { matches, candidates, unmatchedSectionKeys, tiedSectionKeys };
 }
 
 /**

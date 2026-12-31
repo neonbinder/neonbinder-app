@@ -15,7 +15,11 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { HANDLE_SHAPE } from "./lib/optionHandles";
 import { BSC_BATCH, SL_COUNT_BATCH, SL_FIRST_PAGE_BATCH } from "./lib/baseMatchProbeRun";
-import { RECONCILE_UNLINK_REFUSED } from "./setReconciliation";
+import {
+  RECONCILE_UNLINK_REFUSED,
+  buildRawOptionsChecklist,
+  readVariantSyncChecklistContext,
+} from "./setReconciliation";
 import { SERVER_CHECK_BUDGET_MS } from "./lib/baseMatchProbeRun";
 import {
   ACCEPT_NEEDS_OPEN_MESSAGE,
@@ -1493,6 +1497,46 @@ describe("a checklist that is the only source starts kept", () => {
     expect(out.refusals).toEqual([]);
     expect(out.wrote).toBe(true);
     expect((await rowsUnder(t, w.inserts)).map((r) => r.value).sort()).toEqual(["Bomb Squad", "Future Stars"]);
+  });
+
+  test("a section two saved rows tie on stays Pending, and the save makes no third set for it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await withChecklist(t);
+    await t.run(async (ctx) => {
+      // The set's name comes off a row's front, so both rows are exactly "bomb squad".
+      for (const value of ["Bomb Squad", "Topps Chrome Bomb Squad"]) {
+        await ctx.db.insert("selectorOptions", {
+          level: "insert",
+          value,
+          parentId: w.inserts,
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+        });
+      }
+    });
+    // The sync's own context and matcher; only the marketplaces are faked.
+    const context = await t.run((ctx) => readVariantSyncChecklistContext(ctx.db, w.inserts));
+    fake.result = raw({
+      skippedSides: ["bsc", "sportlots"],
+      checklist: buildRawOptionsChecklist(context!, { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] }),
+    });
+
+    const d = dialogOf(await callOptions(t, w.set));
+    // With no Base section in the file, the classifier reads "Base Red" as an ordinary one.
+    expect(d.sets.filter((s) => !s.saved).map((s) => s.title)).toEqual(["Future Stars", "Base Red"]);
+    expect(d.pending.checklist.map((i) => i.name)).toEqual(["Bomb Squad"]);
+    expect(d).not.toHaveProperty("tiedSectionKeys");
+
+    const out = await save(t, w.set, { actions: [] });
+    if (!out.ok) throw new Error(out.message);
+    expect(out.refusals).toEqual([]);
+    expect((await rowsUnder(t, w.inserts)).map((r) => r.value).sort()).toEqual([
+      "Base Red",
+      "Bomb Squad",
+      "Future Stars",
+      "Topps Chrome Bomb Squad",
+    ]);
   });
 
   test("a kept set can be removed: DISBAND leaves it out of the save", async () => {
