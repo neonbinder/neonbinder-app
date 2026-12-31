@@ -32,7 +32,10 @@
  *                                        ledger's lines (side, kind, status, label, counts);
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
  *                                        rows that need someone: failed, parked and building, with the
- *                                        failure sentence.
+ *                                        failure sentence. `notes` (NEO-1107) are the built rows that have
+ *                                        something to say: `check` (someone can act on it) and `leftOff`
+ *                                        (parent cards the parallel doesn't hold), at most `MAX_LISTED_JOBS`
+ *                                        (`notesTruncated`).
  *
  * What it never returns, by construction (each field is named, nothing is spread): a marketplace id
  * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, the actor's Clerk session or
@@ -96,6 +99,13 @@ const openJobValidator = v.object({
   /** NEO-942: a parked row whose Match Cards confirm is running: do not confirm it again, poll. */
   confirming: v.optional(v.literal(true)),
   attempts: v.number(),
+});
+
+const jobNoteValidator = v.object({
+  jobId: v.id("setUpJobs"),
+  name: v.string(),
+  check: v.optional(v.string()),
+  leftOff: v.optional(v.string()),
 });
 
 const parallelChoiceValidator = v.object({ id: v.id("selectorOptions"), name: v.string() });
@@ -165,6 +175,8 @@ export const forSet = query({
         counts: countsValidator,
         open: v.array(openJobValidator),
         openTruncated: v.boolean(),
+        notes: v.array(jobNoteValidator),
+        notesTruncated: v.boolean(),
       }),
     }),
   ),
@@ -223,6 +235,7 @@ export const forSet = query({
 
     const counts = { queued: 0, building: 0, parked: 0, failed: 0, built: 0, skipped: 0 };
     const needing: Array<{ job: Doc<"setUpJobs">; status: Doc<"setUpJobs">["status"] }> = [];
+    const noted: Doc<"setUpJobs">[] = [];
     if (run) {
       for (const status of JOB_STATUSES) {
         const stored = await ctx.db
@@ -232,6 +245,7 @@ export const forSet = query({
         for (const job of stored) {
           const shown = displayStatus(job, now);
           counts[shown]++;
+          if (shown === "built" && job.note) noted.push(job);
           if (shown === "failed" || shown === "parked" || shown === "building") {
             needing.push({ job, status: shown });
           }
@@ -265,6 +279,14 @@ export const forSet = query({
       });
     }
 
+    noted.sort((a, b) => a._creationTime - b._creationTime);
+    const notes = [];
+    for (const job of noted.slice(0, MAX_LISTED_JOBS)) {
+      const leaf = await ctx.db.get(job.leafId);
+      if (!leaf) continue;
+      notes.push({ jobId: job._id, name: leaf.value, ...job.note });
+    }
+
     return {
       eligible: eligibility.eligible,
       hasRun: eligibility.hasRun,
@@ -286,7 +308,13 @@ export const forSet = query({
         lines,
         linesTruncated: headers.length > MAX_STATUS_LINES,
       },
-      jobs: { counts, open, openTruncated: needing.length > MAX_LISTED_JOBS },
+      jobs: {
+        counts,
+        open,
+        openTruncated: needing.length > MAX_LISTED_JOBS,
+        notes,
+        notesTruncated: noted.length > MAX_LISTED_JOBS,
+      },
     };
   },
 });

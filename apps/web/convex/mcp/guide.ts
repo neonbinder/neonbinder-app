@@ -222,6 +222,10 @@ Fetch and Build It
   "Match Cards" below.
 - A build row that set_setup lists as failed: set_build_job with retry, once.
   If it fails again, report it (its name and failure sentence) and go on.
+- set_setup's jobs.notes lists built parallels with something to say: check
+  (cards that couldn't be placed, or a parallel no marketplace lists, copied
+  from its parent without links) and leftOff (parent cards it doesn't hold).
+  Put each in your report. A built row is not retried.
 - Answering questions (set_answer) and the open pass (set_autolink) also wake a
   build that was waiting on the answers; you need do nothing for that.
 

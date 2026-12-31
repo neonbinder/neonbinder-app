@@ -95,9 +95,11 @@ import { linkableSides, type LinkableLeaf, type LinkProbe } from "./lib/setUpLin
 import {
   setUpFetchSourceValidator,
   setUpJobKindValidator,
+  setUpJobNoteValidator,
   setUpJobStatusValidator,
 } from "./schema";
 import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
+import { MAX_NOTE_CHARS, type BuildNote } from "./lib/setUp/buildNote";
 import { isRunActor } from "./lib/setUp/confirmLease";
 import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
 import { fillSetTeamFromNameOnce } from "./setUpTeamFill";
@@ -194,7 +196,7 @@ export const renewRefusalValidator = v.union(
 );
 
 export const reportOutcomeValidator = v.union(
-  v.object({ kind: v.literal("built") }),
+  v.object({ kind: v.literal("built"), note: v.optional(setUpJobNoteValidator) }),
   v.object({
     kind: v.literal("parked"),
     batchId: v.string(),
@@ -219,6 +221,8 @@ const jobRowValidator = v.object({
   /** `building` with a lease that ran out reads as `queued`. */
   status: setUpJobStatusValidator,
   failure: v.optional(v.string()),
+  /** NEO-1107: a built parallel's "what to check" sentence. */
+  check: v.optional(v.string()),
   candidateBatchId: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
   /**
@@ -238,6 +242,14 @@ const jobRowValidator = v.object({
 // ---------------------------------------------------------------------------
 // Shared reads
 // ---------------------------------------------------------------------------
+
+/** NEO-1107: a reported note, each sentence held to its bound (`report` is public). */
+function boundedNote(note: BuildNote): BuildNote {
+  return {
+    ...(note.check !== undefined ? { check: note.check.slice(0, MAX_NOTE_CHARS) } : {}),
+    ...(note.leftOff !== undefined ? { leftOff: note.leftOff.slice(0, MAX_NOTE_CHARS) } : {}),
+  };
+}
 
 /** What a stored job's status reads as at `now`: an expired lease is queued. */
 export function displayStatus(
@@ -732,6 +744,7 @@ async function requeueFinishedJobs(
         candidateBatchId: undefined,
         sources: undefined,
         failure: undefined,
+        note: undefined,
         strandedLaps: undefined,
         clerkWait: undefined,
         updatedAt: now,
@@ -947,6 +960,7 @@ export async function claimJob(
     leaseExpiresAt: now + LEASE_MS,
     attempts: attempt,
     failure: undefined,
+    note: undefined,
     updatedAt: now,
   });
   const run = await ctx.db.get(job.runId);
@@ -1105,13 +1119,18 @@ export async function reportJob(
     confirmingUntil: undefined,
     confirmingBy: undefined,
     failure: undefined,
+    note: undefined,
     strandedLaps: undefined,
     clerkWait: undefined,
     updatedAt: now,
   };
   switch (outcome.kind) {
     case "built":
-      await ctx.db.patch(job._id, { ...cleared, status: "built" });
+      await ctx.db.patch(job._id, {
+        ...cleared,
+        status: "built",
+        ...(outcome.note ? { note: boundedNote(outcome.note) } : {}),
+      });
       break;
     case "parked":
       await ctx.db.patch(job._id, {
@@ -1205,6 +1224,7 @@ export const retry = mutation({
     await ctx.db.patch(job._id, {
       status: "queued",
       failure: undefined,
+      note: undefined,
       strandedLaps: undefined,
       clerkWait: undefined,
       updatedAt: now,
@@ -1390,6 +1410,7 @@ export async function orderedJobsOf(
         ...(sourceLeafId ? { sourceLeafId } : {}),
         status: displayStatus(job, now),
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
+        ...(job.note?.check !== undefined ? { check: job.note.check } : {}),
         ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
         ...(job.sources !== undefined ? { sources: job.sources } : {}),
         ...(job.status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now

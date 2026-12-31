@@ -130,15 +130,18 @@ export function deriveBuildRows(
         };
       case "built": {
         const facts = attention.get(job.leafId);
+        // NEO-1107: the build's own "what to check" sentence, after the count. The row stays done.
+        const check = job.check ? ` · ${job.check}` : "";
         if (facts && facts.attention > 0) {
           return {
             job,
             state: "tidy",
-            text: `Built · ${cardsLeftText(facts.attention)}`,
+            text: `Built · ${cardsLeftText(facts.attention)}${check}`,
             tidyCount: facts.attention,
           };
         }
-        return { job, state: "done", text: facts ? `Built ${cardsText(facts.total)}` : "Built", tidyCount: 0 };
+        const built = facts ? `Built ${cardsText(facts.total)}` : "Built";
+        return { job, state: "done", text: `${built}${check}`, tidyCount: 0 };
       }
       case "queued": {
         const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;

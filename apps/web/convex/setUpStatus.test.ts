@@ -247,6 +247,46 @@ describe("setUpStatus.forSet", () => {
     expect((await forSet(t, w.set))!.fetch.driver).toMatchObject({ listsState: "done", settledAsk: 0 });
   });
 
+  test("notes: the built rows that have something to say, by jobId and name (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    expect((await forSet(t, w.set))!.jobs).toMatchObject({ notes: [], notesTruncated: false });
+    const baseJob = await t.run(async (ctx) => {
+      const job = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.base)).first())!;
+      await ctx.db.patch(job._id, { note: { leftOff: "1 card was left off: #2 Bo Birch." } });
+      // A note on a row that is not built is not listed.
+      const other = (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", w.aces)).first())!;
+      await ctx.db.patch(other._id, { note: { check: "stale" } });
+      return job._id;
+    });
+    expect((await forSet(t, w.set))!.jobs.notes).toEqual([
+      { jobId: baseJob, name: "Base", leftOff: "1 card was left off: #2 Bo Birch." },
+    ]);
+  });
+
+  test("notes are capped at 100 and say there were more (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 101; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId: w.runId!,
+          setId: w.set,
+          leafId: w.aces,
+          kind: "parallel",
+          status: "built",
+          note: { check: `check ${i}` },
+          attempts: 1,
+          updatedAt: 1,
+        });
+      }
+    });
+    const { jobs } = (await forSet(t, w.set))!;
+    expect(jobs.notes).toHaveLength(100);
+    expect(jobs.notes[0]).toMatchObject({ name: "Aces", check: "check 0" });
+    expect(jobs.notesTruncated).toBe(true);
+  });
+
   test("an expired lease reads as queued, not building", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });
