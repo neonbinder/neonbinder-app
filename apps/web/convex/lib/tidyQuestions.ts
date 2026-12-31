@@ -353,7 +353,11 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     { kind: "notEntity", takes: [...NAME, CARD_IDS] },
     { kind: "editNames", takes: ["text", "cardId", CARD_IDS] },
   ],
-  teamName: [{ kind: "linkTeam", takes: [...NAME, "teamId", CARD_IDS, "saveAsAlias?"] }],
+  teamName: [
+    { kind: "linkTeam", takes: [...NAME, "teamId", CARD_IDS, "saveAsAlias?"] },
+    { kind: "noTeam", takes: [CARD_IDS] },
+    { kind: "notEntity", takes: [...NAME, CARD_IDS] },
+  ],
   noTeam: [
     { kind: "setTeams", takes: ["teamIds", CARD_IDS] },
     { kind: "noTeam", takes: [CARD_IDS] },

@@ -867,6 +867,18 @@ const RECONCILE_ACTION = {
   b: { source: "sportlots", handle: "h_ba9876543210" },
 };
 
+/** NEO-1109 — the two answers a team name takes besides linking. */
+const TEAM_NAME_ANSWERS = [
+  {
+    kind: "notEntity",
+    key: "team|all star team|k1sport",
+    cardIds: [CARD],
+    printed: "All Star Team",
+    sportId: "k1sport",
+  },
+  { kind: "noTeam", key: "team|gatorade|k1sport", cardIds: [CARD] },
+];
+
 const NAME_ANSWER = {
   kind: "linkPlayer",
   key: "playerName:tony gwynn",
@@ -1052,6 +1064,14 @@ const HAPPY: Array<{
     expectArgs: { setId: SET, answers: [NAME_ANSWER] },
     after: [["setUp:kick", { setId: SET }]],
     result: { dryRun: false, results: [{ key: NAME_ANSWER.key, status: "applied" }] },
+  },
+  {
+    tool: "set_answer",
+    args: { setId: SET, answers: TEAM_NAME_ANSWERS },
+    fn: "tidyAnswers:answer",
+    expectArgs: { setId: SET, answers: TEAM_NAME_ANSWERS },
+    after: [["setUp:kick", { setId: SET }]],
+    result: { dryRun: false, results: TEAM_NAME_ANSWERS.map((a) => ({ key: a.key, status: "applied" })) },
   },
   {
     tool: "player_search",

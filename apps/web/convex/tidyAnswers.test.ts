@@ -742,6 +742,112 @@ describe("noTeam", () => {
   });
 });
 
+// NEO-1109 — the answers a team name takes besides linking.
+describe("a team name that is no team", () => {
+  const TEXT = "All Star Team";
+  const setup = async (ctx: Ctx, w: TidyWorld) => ({
+    cards: await Promise.all(
+      [1, 2, 3].map((n) =>
+        printCard(ctx, w, {
+          number: String(n),
+          pendingTeamNames: [TEXT, "Mets"],
+          extra: { teamOnCardIds: [w.padres] },
+        }),
+      ),
+    ),
+  });
+  type F = { w: TidyWorld; cards: Card[] };
+  const notATeam = (f: F, cardIds = f.cards) => ({
+    kind: "notEntity" as const, key: "team|all star team|s", printed: TEXT, sportId: f.w.sport, cardIds,
+  });
+
+  test("Not a team drops that name only and ends as the tile's button plus Apply to all does", async () => {
+    const { result, worldA, worldB, fa } = await twin<F>(
+      setup,
+      (t, f) => one(t, f.w.set, notATeam(f)),
+      async (t, f) => {
+        await admin(t).mutation(api.tidyNames.answerName, {
+          cardId: f.cards[0], kind: "team", name: TEXT, sportId: f.w.sport, answer: { kind: "notEntity" },
+        });
+        await admin(t).action(api.tidyNames.applyNameToAll, {
+          cardId: f.cards[0], kind: "team", name: TEXT, answer: { kind: "notEntity" },
+        });
+      },
+    );
+    expect(result).toMatchObject({ status: "applied", cards: { applied: 3, alreadySo: 0, refused: [] } });
+    expect(worldA).toEqual(worldB);
+    for (const card of worldA.cardChecklist as Doc<"cardChecklist">[]) {
+      expect(card.pendingTeamNames).toEqual(["Mets"]);
+      expect(card.teamOnCardIds).toEqual([fa.w.padres]);
+    }
+  });
+
+  test("a repeat is alreadySo and writes nothing", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    await one(t, f.w.set, notATeam(f));
+    const before = await world(t);
+    const again = await one(t, f.w.set, notATeam(f));
+    expect(again).toMatchObject({ status: "alreadySo", cards: { applied: 0, alreadySo: 3, refused: [] } });
+    expect(await world(t)).toEqual(before);
+  });
+
+  test("the preview says what the answer then does, and writes nothing", async () => {
+    const t = newT();
+    const f = await seed(t, setup);
+    const before = await world(t);
+    const preview = (await answer(t, f.w.set, [notATeam(f)], true)).results[0];
+    expect(await world(t)).toEqual(before);
+    const real = await one(t, f.w.set, notATeam(f));
+    expect(preview.cards).toEqual(real.cards);
+    expect(preview.status).toBe(real.status);
+    expect(preview.titles).toEqual(real.titles);
+  });
+
+  test("a player Not a player for the same words leaves the team text alone", async () => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({
+      card: await printCard(ctx, w, { number: "1", pendingPlayerNames: [TEXT], pendingTeamNames: [TEXT] }),
+    }));
+    await one(t, f.w.set, {
+      kind: "notEntity", key: "player|all star team|s", printed: TEXT, sportId: f.w.sport, cardIds: [f.card],
+    });
+    const card = (await get(t, f.card))!;
+    expect(card.pendingPlayerNames).toBeUndefined();
+    expect(card.pendingTeamNames).toEqual([TEXT]);
+  });
+
+  test.each([
+    ["not yet stamped", undefined],
+    ["already stamped", 1_700_000_000_000],
+  ])("No Team on a card %s clears the text; preview and apply agree; a repeat is alreadySo", async (_label, stamp) => {
+    const t = newT();
+    const f = await seed(t, async (ctx, w) => ({
+      card: await printCard(ctx, w, {
+        number: "1",
+        pendingTeamNames: [TEXT],
+        extra: { listingTitle: `Stale ${TEXT}`, ...(stamp ? { teamNoneConfirmedAt: stamp } : {}) },
+      }),
+    }));
+    const noTeam = { kind: "noTeam" as const, key: "team|all star team|s", cardIds: [f.card] };
+    const before = await get(t, f.card);
+    const preview = (await answer(t, f.w.set, [noTeam], true)).results[0];
+    expect(await get(t, f.card)).toEqual(before);
+
+    const real = await one(t, f.w.set, noTeam);
+    expect(real).toMatchObject({ status: "applied", cards: { applied: 1, alreadySo: 0, refused: [] } });
+    expect(preview.cards).toEqual(real.cards);
+    expect(preview.titles).toEqual(real.titles);
+    const card = (await get(t, f.card))!;
+    expect(card.pendingTeamNames).toBeUndefined();
+    expect(card.teamNoneConfirmedAt).toBeDefined();
+    expect(card.listingTitle).not.toContain(TEXT);
+
+    const again = await one(t, f.w.set, noTeam);
+    expect(again.cards).toMatchObject({ applied: 0, alreadySo: 1, refused: [] });
+  });
+});
+
 // ─── sources, names and text ───────────────────────────────────────────────
 
 describe("pickSource", () => {
