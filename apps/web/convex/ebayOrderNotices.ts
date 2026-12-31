@@ -4,7 +4,10 @@
  * shipped one is taken only while shipped notices are on
  * (`lib/ebayEnv.ebayShippedNoticesOn`). Its seller is `data.publicUserId`,
  * never the username; a notice about something the seller bought names
- * another seller and matches no one.
+ * another seller and matches no one. A shipped notice with no usable
+ * `publicUserId` is matched on `data.orderId` instead: the owners whose stored
+ * eBay sales hold that order, looked for among at most
+ * `ORDER_ID_PROFILES_READ` eBay profiles (no index leads with the order id).
  *
  * The notice is only a CUE: when a genuine one arrives for a seller NB knows,
  * that seller's ordinary sales poll is asked to run now
@@ -20,9 +23,10 @@
  * POST, checked in this order (nothing is sent to the verifier until the
  * notice names a seller NB would act on):
  *   over 64 KB                                          413
- *   another topic, or no usable seller id               200, dropped
+ *   unreadable, another topic, or no usable seller id
+ *     (a shipped one: nor a usable order id)            200, dropped
  *   a shipped notice while the switch is off            200, dropped
- *   eBay paused, or no profile holds that seller id     200, dropped
+ *   eBay paused, or no owner matches                    200, dropped
  *   a check is already pending for the seller           200
  *   over 10 a minute for the seller, or 15 overall      200, dropped
  *   not configured                                      503
@@ -31,7 +35,10 @@
  *   signature invalid / verifier unreachable /
  *     verification not configured                       412 / 500 / 503
  *   otherwise: the poll is asked for                    200
- * Logs carry the topic, outcome and duration only: no seller, order or notice ids.
+ * Logs carry the topic, outcome and duration: no seller, order or notice ids.
+ * A notice with no usable seller id, or not read at all, also logs why
+ * (`bad_json`, `no_data`, `unknown_topic`, `no_seller`) and its shape: key
+ * names and JSON types, never a value.
  *
  * The overall limit holds its worst minute (a full bucket plus a minute's
  * refill) to 30 of the browser service's 60 webhook calls a minute, which
@@ -82,6 +89,13 @@ export const ORDER_NOTICES_PER_MINUTE = 15;
 /** NB owners one eBay account can match (seller conflicts are off on sandbox testing deployments). */
 const MAX_NOTICE_OWNERS = 50;
 const EBAY_USER_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const EBAY_ORDER_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+/** eBay profiles searched for the owner of a shipped notice's order. */
+export const ORDER_ID_PROFILES_READ = 100;
+/** What the shape log takes from an unauthenticated body: a topic, and key names. */
+const SENT_TOPIC_RE = /^[A-Z_]{1,64}$/;
+const SHAPE_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+export const SHAPE_MAX_KEYS = 20;
 /** Profiles one page of the daily subscription pass reads. */
 export const ORDER_NOTICE_SELLERS_PER_PAGE = 100;
 /** Spacing between the daily pass's per-seller calls, so it is not one burst. */
@@ -111,32 +125,81 @@ export const ebayOrderNoticeChallenge = httpAction(async (_ctx, req) => {
   return await answerEbayChallenge(req, ebayOrderNoticeToken(), endpointUrl());
 });
 
+type JsonType = "missing" | "null" | "boolean" | "number" | "string" | "array" | "object";
+/** An object's key names and their types; `+unnamed` counts the keys left out. */
+type ShapePart = JsonType | Record<string, JsonType | number>;
+type NoticeShape = Record<"top" | "metadata" | "notification" | "data" | "user", ShapePart>;
+
+/** Why NB could not take a seller from a notice, and what it was shaped like. */
+type Diagnosis = { reason: "bad_json" | "no_data" | "unknown_topic" | "no_seller"; shape?: NoticeShape };
+
+type ReadNotice =
+  | { topic: EbayNoticeTopic; ebayUserId: string }
+  | { topic: EbayNoticeTopic; orderId: string; diagnosis: Diagnosis }
+  | { topic?: string; refused: Diagnosis };
+
+function jsonType(value: unknown): JsonType {
+  if (value === undefined) return "missing";
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  const type = typeof value;
+  return type === "boolean" || type === "number" || type === "string" ? type : "object";
+}
+
+function shapePart(value: unknown): ShapePart {
+  if (!isRecord(value)) return jsonType(value);
+  const keys = Object.keys(value);
+  const named = keys.filter((key) => SHAPE_KEY_RE.test(key)).slice(0, SHAPE_MAX_KEYS);
+  const part: [string, JsonType | number][] = named.map((key) => [key, jsonType(value[key])]);
+  if (keys.length > named.length) part.push(["+unnamed", keys.length - named.length]);
+  return Object.fromEntries(part);
+}
+
 /**
- * The topic of a notice NB takes and the seller it names, or null. An order
- * notice names them at `notification.data.user.userId`, a shipped one at
- * `notification.data.publicUserId`; a username is never read.
+ * The topic of a notice NB takes and the seller it names. An order notice
+ * names them at `notification.data.user.userId`, a shipped one at
+ * `notification.data.publicUserId`, or failing that by its `data.orderId`; a
+ * username is never read.
  */
-function readNotice(raw: string): { topic: EbayNoticeTopic; ebayUserId: string } | null {
+function readNotice(raw: string): ReadNotice {
   let body: unknown = null;
   try {
     body = JSON.parse(raw);
   } catch {
-    return null;
+    return { refused: { reason: "bad_json" } };
   }
-  const metadata = isRecord(body) && isRecord(body.metadata) ? body.metadata : null;
-  const notification = isRecord(body) && isRecord(body.notification) ? body.notification : null;
-  const data = notification && isRecord(notification.data) ? notification.data : null;
-  if (!data) return null;
-  const topic = metadata?.topic;
-  let named: unknown;
-  if (topic === EBAY_ORDER_NOTICE_TOPIC) named = isRecord(data.user) ? data.user.userId : undefined;
-  else if (topic === EBAY_SHIPPED_NOTICE_TOPIC) named = data.publicUserId;
-  else return null;
-  return typeof named === "string" && EBAY_USER_ID_RE.test(named) ? { topic, ebayUserId: named } : null;
+  const metadata = isRecord(body) ? body.metadata : undefined;
+  const notification = isRecord(body) ? body.notification : undefined;
+  const data = isRecord(notification) ? notification.data : undefined;
+  const sent = isRecord(metadata) ? metadata.topic : undefined;
+  const topic = sent === EBAY_ORDER_NOTICE_TOPIC || sent === EBAY_SHIPPED_NOTICE_TOPIC ? sent : null;
+  const diagnosis = (reason: Diagnosis["reason"]): Diagnosis => ({
+    reason,
+    shape: {
+      top: shapePart(body),
+      metadata: shapePart(metadata),
+      notification: shapePart(notification),
+      data: shapePart(data),
+      user: shapePart(isRecord(data) ? data.user : undefined),
+    },
+  });
+  const sentTopic = topic ?? (typeof sent === "string" && SENT_TOPIC_RE.test(sent) ? sent : "other");
+  const refused = (reason: Diagnosis["reason"]): ReadNotice => ({ topic: sentTopic, refused: diagnosis(reason) });
+
+  if (!isRecord(data)) return refused("no_data");
+  if (topic === null) return refused("unknown_topic");
+  const named =
+    topic === EBAY_SHIPPED_NOTICE_TOPIC ? data.publicUserId : isRecord(data.user) ? data.user.userId : undefined;
+  if (typeof named === "string" && EBAY_USER_ID_RE.test(named)) return { topic, ebayUserId: named };
+  const { orderId } = data;
+  if (topic === EBAY_SHIPPED_NOTICE_TOPIC && typeof orderId === "string" && EBAY_ORDER_ID_RE.test(orderId)) {
+    return { topic, orderId, diagnosis: diagnosis("no_seller") };
+  }
+  return refused("no_seller");
 }
 
 /** Warn, never error: a flood of forged notices must not page anyone. */
-function logNotice(outcome: string, startedAt: number, topic: EbayNoticeTopic | undefined): void {
+function logNotice(outcome: string, startedAt: number, topic: string | undefined, diagnosis?: Diagnosis): void {
   const log = outcome === "unavailable" || outcome === "not_configured" ? console.warn : console.log;
   log(
     JSON.stringify({
@@ -145,6 +208,7 @@ function logNotice(outcome: string, startedAt: number, topic: EbayNoticeTopic | 
       operation: "notice",
       ...(topic !== undefined ? { topic } : {}),
       outcome,
+      ...diagnosis,
       durationMs: Date.now() - startedAt,
     }),
   );
@@ -153,21 +217,28 @@ function logNotice(outcome: string, startedAt: number, topic: EbayNoticeTopic | 
 /** POST: a seller has a new order, or one was marked shipped. See the file header for the order of the checks. */
 export const ebayOrderNotice = httpAction(async (ctx, req) => {
   const startedAt = Date.now();
-  let topic: EbayNoticeTopic | undefined;
+  let topic: string | undefined;
+  let diagnosis: Diagnosis | undefined;
   const answer = (status: number, outcome: string): Response => {
-    logNotice(outcome, startedAt, topic);
+    logNotice(outcome, startedAt, topic, diagnosis);
     return new Response(null, { status });
   };
 
   const raw = await readEbayNoticeBody(req);
   if (raw === null) return answer(413, "too_large");
   const notice = readNotice(raw);
-  if (notice === null) return answer(200, "not_an_order");
   topic = notice.topic;
+  if ("refused" in notice) {
+    diagnosis = notice.refused;
+    return answer(200, "not_an_order");
+  }
+  if ("diagnosis" in notice) diagnosis = notice.diagnosis;
   if (topic === EBAY_SHIPPED_NOTICE_TOPIC && !ebayShippedNoticesOn()) return answer(200, "switched_off");
-  const { ebayUserId } = notice;
   if (isPlatformPaused("ebay")) return answer(200, "paused");
-  const owners: string[] = await ctx.runQuery(internal.ebayOrderNotices.ownersForOrderNotice, { ebayUserId });
+  const owners: string[] =
+    "orderId" in notice
+      ? await ctx.runQuery(internal.ebayOrderNotices.ownersForShippedOrder, { orderId: notice.orderId })
+      : await ctx.runQuery(internal.ebayOrderNotices.ownersForOrderNotice, { ebayUserId: notice.ebayUserId });
   if (owners.length === 0) return answer(200, "no_owner");
 
   let allPending = true;
@@ -213,6 +284,34 @@ export const ownersForOrderNotice = internalQuery({
       .withIndex("by_ebay_user", (q) => q.eq("marketplaceAccountIds.ebayUserId", args.ebayUserId))
       .take(MAX_NOTICE_OWNERS);
     return [...new Set(profiles.map((profile) => profile.userId))];
+  },
+});
+
+/**
+ * The NB owners (connected now) whose stored eBay sales hold this order, among
+ * the first `ORDER_ID_PROFILES_READ` eBay profiles. One beyond the cap is left
+ * to the 15-minute poll.
+ */
+export const ownersForShippedOrder = internalQuery({
+  args: { orderId: v.string() },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const profiles = await ctx.db
+      .query("userProfiles")
+      .withIndex("by_ebay_user", (q) => q.gt("marketplaceAccountIds.ebayUserId", ""))
+      .take(ORDER_ID_PROFILES_READ);
+    const owners: string[] = [];
+    for (const userId of new Set(profiles.map((profile) => profile.userId))) {
+      const sale = await ctx.db
+        .query("marketplaceSales")
+        .withIndex("by_owner_platform_order", (q) =>
+          q.eq("ownerId", userId).eq("platform", "ebay").eq("orderId", args.orderId),
+        )
+        .first();
+      if (sale) owners.push(userId);
+      if (owners.length >= MAX_NOTICE_OWNERS) break;
+    }
+    return owners;
   },
 });
 

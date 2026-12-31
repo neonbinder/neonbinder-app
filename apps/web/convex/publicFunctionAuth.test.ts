@@ -3735,6 +3735,7 @@ describe("NEO-415: eBay connection surface", () => {
     ["credentials.ts", "disconnectEbayAndWithdraw", "internalAction"],
     ["credentials.ts", "verifyEbayNotification", "internalAction"],
     ["ebayOrderNotices.ts", "ownersForOrderNotice", "internalQuery"],
+    ["ebayOrderNotices.ts", "ownersForShippedOrder", "internalQuery"],
     ["ebayOrderNotices.ts", "ensureOrderNotices", "internalAction"],
     ["ebayOrderNotices.ts", "ensureAllOrderNotices", "internalMutation"],
     ["listingDrainEbay.ts", "recordEbayLinks", "internalMutation"],
