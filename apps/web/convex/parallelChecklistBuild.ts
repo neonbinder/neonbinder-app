@@ -177,7 +177,7 @@ import {
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
-import { picturesSamePlayers } from "./lib/picturedPlayers";
+import { picturesSamePlayers, type PicturedPlayers } from "./lib/picturedPlayers";
 import {
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   createCardYearTeamCache,
@@ -3398,7 +3398,7 @@ async function insertOneBorn(
     row.isRookie === true ||
     (row.isVariation === true &&
       (await rookieFromPlainCard(ctx, env, parentCard, {
-        playerIds: born.playerIds ?? [],
+        linkedIds: born.playerIds ?? [],
         names: [...(born.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingPlayerNames],
         pending: pendingPlayerNames.length > 0,
       })));
@@ -3525,24 +3525,17 @@ async function rookieFromPlainCard(
   ctx: MutationCtx,
   env: CopyPageEnv,
   parent: Doc<"cardChecklist"> | undefined,
-  born: {
-    playerIds: ReadonlyArray<Id<"players">>;
-    names: ReadonlyArray<string>;
-    pending: boolean;
-  },
+  born: PicturedPlayers,
 ): Promise<boolean> {
   if (!parent) return false;
   const tags = await tagMapForAttributes(ctx, parent.attributes, env.tagCache);
   if (!hasAttribute(parent.attributes, "RC", tags)) return false;
   const pendingNames = parent.pendingPlayerNames ?? [];
-  return picturesSamePlayers(
-    { linkedIds: born.playerIds, names: born.names, pending: born.pending },
-    {
-      linkedIds: parent.playerIds ?? [],
-      names: [...(parent.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames],
-      pending: pendingNames.length > 0,
-    },
-  );
+  return picturesSamePlayers(born, {
+    linkedIds: parent.playerIds ?? [],
+    names: [...(parent.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames],
+    pending: pendingNames.length > 0,
+  });
 }
 
 /**
