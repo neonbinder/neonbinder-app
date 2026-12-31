@@ -51,22 +51,26 @@ Before each step it also tries small trims, such as the "#", periods and some pl
 3. If the row's wording is wasteful, shorten **Set name in titles** for the whole row (**Shorten** in the wizard), never the catalog name. Remove repeated brand or set words, articles and filler such as "Authentic". Do not shorten **Refractor to Ref**.
    - It replaces the **whole start of the title, up to and including the row it is saved on**. So include the year, the brand and set, and that row's own insert and parallel names: "2026 Topps Finest" on the whole set, "2026 Topps Finest Chrome Refractor" on that insert. NeonBinder adds only the names of the rows beneath it.
    - Shorten in Tidy Up and the `setNameInTitles` answer save on the card's own row, so type its full name there. `shortName` in `set_attributes_save` saves on the row you name.
-   - It is used **only when NeonBinder's own title doesn't fit** (something was left out, or it is over 80). A title that already fits does not change, and that is not a fault.
+   - It is used **only when NeonBinder's own title doesn't fit** (something was left out, or it is over 80). A generated title that already fits does not change, and that is not a fault.
 4. **Drop Team when necessary** and **Drop Number when necessary** change no title. NeonBinder has already left the team or number out; the switch says that is fine for this row, so its cards stop asking. Shorten the wording first, then turn on Drop Team, then Drop Number, only for what those titles lost.
 5. If one card is still pink, edit that card's title. Keep the player's full name if you can, and use only abbreviations collectors recognize. If a tradeoff is uncertain, ask with two previews and their exact lengths. Never save an inaccurate title, or one over 80.
-6. Check the scope of a shared name (whole set, insert or parallel), then re-read several titles. Leave the family's other blue titles alone. Saving Shorten or a `setNameInTitles` answer retitles that row's cards by itself, which is expected; `shortName` in `set_attributes_save` changes no title already built. Don't regenerate titles any other way unless the operator asks, and preserve manual edits and active listing metadata. The "Fix card titles" list can be capped or leave out acknowledged warnings, so an empty list does not prove the titles changed.
+6. Check the scope of a shared name (whole set, insert or parallel), then re-read several titles. Leave the family's other blue titles alone. Saving Shorten or a `setNameInTitles` answer rebuilds the title of **every card in that row**, not only the cards the question names. It replaces titles typed by hand, and listed cards are sent to eBay again. Preserve manual edits and active listing metadata: if the row has hand-typed titles or listed cards, ask the operator first. `shortName` in `set_attributes_save` changes no title already built. Don't regenerate titles any other way unless the operator asks. The "Fix card titles" list can be capped or leave out acknowledged warnings, so an empty list does not prove the titles changed.
 
 **Self Titled Parallels:** when an insert's parallels repeat its name (insert "Chrome Refractor", parallel "Black Refractor"), turn it on before the build. Otherwise titles read "Chrome Refractor Black Refractor". With it on, a Set name in titles saved on the insert does not reach its parallels: save it on the whole set or on the parallel.
+
+### Team names
+
+A shorter team name in titles (Fukuoka SoftBank Hawks as **Fukuoka Hawks**) is a short name saved on the team, not a Set name in titles. Never rename the team; report it for the admin.
 
 ### Established examples
 
 These are names for the whole row's **Set name in titles**, so each is typed with its year, brand and set, and the row's own name. None of them is permission to edit titles card by card.
 
-- ONIT Athlete -> **ONIT** in listing title; collectors search ONIT. Use whole-family Shorten then conditional drop controls. If parent and child repeat a color or finish, use Self Titled Parallels.
+- ONIT Athlete -> **ONIT** in listing title; collectors search ONIT. Use whole-family Shorten. If parent and child repeat a color or finish, use Self Titled Parallels.
 - Topps Chrome Update Autographs: remove repeated Chrome Update in family so listing title prefix is still 2026 Topps Chrome Update, Auto remains; use across parallels. "VAR: All-Star Game SSP" avoids repeating Variation and retains meaningful designation.
-- Fukuoka SoftBank Hawks -> **Fukuoka Hawks** for listing SEO where appropriate, without renaming canonical team. Bandai team sets: shorten product to e.g. **2026 Bandai Professional Fan Stars Pacific League** (appropriate league; keep relevant product team when useful), then drop team/number as necessary. Similar approach for Choice sets. Remove Authentic where universal.
-- Bowman Chrome: remove duplicate Chrome in "Jumbo Chrome Autograph Relics" following 2026 Bowman Chrome; keep unique Jumbo/Auto/Relic. Spring Breakout repeated Mojo Refractor only once. Where appropriate shorten Autographs -> Auto, remove redundant Bowman/Chrome/Mega etc. only if not erasing distinct format. Use the conditional drop controls after removing excess language.
-- Stadium Club Credentials Gold Rainbow Foilboard: finish is valuable, don't destroy it just to retain team/number; use drop controls. JSN and Bucs are recognized short names for a title that is still pink, not general permission to replace names.
+- Bandai team sets: shorten product to e.g. **2026 Bandai Professional Fan Stars Pacific League** (appropriate league; keep relevant product team when useful). Similar approach for Choice sets. Remove Authentic where universal.
+- Bowman Chrome: remove duplicate Chrome in "Jumbo Chrome Autograph Relics" following 2026 Bowman Chrome; keep unique Jumbo/Auto/Relic. Spring Breakout repeated Mojo Refractor only once. Where appropriate shorten Autographs -> Auto, remove redundant Bowman/Chrome/Mega etc. only if not erasing distinct format.
+- Stadium Club Credentials Gold Rainbow Foilboard: the finish is valuable, so keep it in the row's name. NeonBinder leaves out the team or number first. JSN and Bucs are recognized short names for a title that is still pink, not general permission to replace names.
 - Always preview. No title should falsely assert RC, autograph, serial, rarity or team. Don't substitute SEO for catalog accuracy.
 
 ## QR caption decisions

@@ -305,8 +305,13 @@ describe("answersFor", () => {
     // NEO-1100: the search comes first, and the fallback is named as one.
     const autograph = answersFor("autograph")[0].note;
     expect(autograph).toMatch(/find it first/);
-    expect(autograph).toMatch(/Sticker\/Label only when the card is known to be signed and a real search finds nothing/);
+    expect(autograph).toMatch(/Sticker\/Label only when a source shows the card is signed and a real search finds nothing/);
     expect(autograph).toMatch(/say in your report that it was a fallback/);
+    expect(autograph).toMatch(/never scope row when the row mixes formats or holds any card no source shows is signed/);
+    for (const kind of ["titleOverLimit", "titleCut"]) {
+      const setName = answersFor(kind).find((a) => a.kind === "setNameInTitles")!;
+      expect(setName.note, kind).toMatch(/rebuilds every title in the row, hand-typed ones included/);
+    }
   });
 
   test("every answer takes cardIds, and the fields match what production takes", () => {

@@ -335,6 +335,9 @@ export type AnswerOption = { kind: string; takes: string[]; note?: string };
 const CARD_IDS = "cardIds";
 /** A name answer echoes the question's printed spelling and the sport it is asked in. */
 const NAME = ["printed", "sportId"];
+/** What the "Set name in titles" save covers (NEO-1100): `applySetNameToTitlesImpl` with `regenerateListing`. */
+const SET_NAME_NOTE =
+  "listingShortName is the whole start of the title: year, brand and set, and the row's own name; it rebuilds every title in the row, hand-typed ones included";
 
 /**
  * The answers each question kind accepts (plan §4, PR 2), as `tidyAnswers.answer`
@@ -370,12 +373,12 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     {
       kind: "autographFormat",
       takes: ["format", "scope (row | card)", CARD_IDS],
-      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; find it first, from the card's own words, its source, photos or listings; Sticker/Label only when the card is known to be signed and a real search finds nothing, and say in your report that it was a fallback; never scope row when the row mixes formats`,
+      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; find it first, from the card's own words, its source, photos or listings; Sticker/Label only when a source shows the card is signed and a real search finds nothing, and say in your report that it was a fallback; never scope row when the row mixes formats or holds any card no source shows is signed`,
     },
   ],
   titleOverLimit: [
     { kind: "title", takes: ["cardId", "title", CARD_IDS] },
-    { kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS] },
+    { kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS], note: SET_NAME_NOTE },
   ],
   captionOverLimit: [{ kind: "caption", takes: ["cardId", "caption", CARD_IDS] }],
   careerGap: [
@@ -383,7 +386,9 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     { kind: "addToCareer", takes: ["cardId", "playerId", "teamId", CARD_IDS] },
     { kind: "relink", takes: ["cardId", "fromPlayerId", "toPlayerId", CARD_IDS] },
   ],
-  titleCut: [{ kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS] }],
+  titleCut: [
+    { kind: "setNameInTitles", takes: ["leafId", "cardId", "listingShortName", CARD_IDS], note: SET_NAME_NOTE },
+  ],
   variationOverLimit: [{ kind: "variation", takes: ["cardId", "variation", CARD_IDS] }],
   printRun: [{ kind: "usePrintRun", takes: [CARD_IDS] }],
   unknownTag: [
