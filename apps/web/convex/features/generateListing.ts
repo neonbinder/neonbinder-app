@@ -2428,13 +2428,15 @@ const ROW = {
   variationToVar: 26,
   auto: 27,
 } as const;
-/** NEO-1100 — the steps, for the test that keeps the set-builder skill's list equal to them. */
-export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
 /**
  * The first Tidy Up step: the cameos (NEO-711, Jason 2026-12-01: "Cameo goes
  * into Tidy Up now").
  */
 const TIDY_UP_ROW: number = ROW.cameo;
+
+/** NEO-1100 — the steps and the Tidy Up line, for the test that keeps the set-builder skill equal to them. */
+export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
+export const FIRST_TIDY_UP_STEP = TIDY_UP_ROW;
 
 /** NEO-711 — the Tidy Up step "Drop Team when necessary" makes quiet. */
 export const TIDY_UP_STEP_TEAM = ROW.team;

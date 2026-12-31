@@ -682,7 +682,7 @@ const setBuildJob = defineTool({
   name: "set_build_job",
   title: "Retry or skip a failed build row",
   description:
-    "Act on one build row that set_setup lists as failed: `retry` puts it back in the queue (the Retry button), `skip` sets it aside so the build can finish without it (the Skip button; the row is not built, and parallels that copy from it are skipped with it). Any other row is refused: `ok` is false and `reason` says why.",
+    "Act on one build row that set_setup lists as failed: `retry` puts it back in the queue (the Retry button), `skip` sets it aside so the build can finish without it (the Skip button; the row is not built, and parallels that copy from it are skipped with it; skip a row BuySportsCards lists only when the admin said to). Any other row is refused: `ok` is false and `reason` says why.",
   role: "admin",
   scope: "sets:build",
   writes: true,
@@ -883,7 +883,7 @@ const setAnswerPreview = defineTool({
   name: "set_answer_preview",
   title: "Preview answers to a set's questions",
   description:
-    "Say what answers would do, without saving anything: each result lists the cards it would change, the titles before and after, and what it would refuse. Use it before any answer that reaches more than 10 cards.",
+    "Say what answers would do, without saving anything: each result lists the cards it would change, the titles before and after, and what it would refuse. Use it before any answer that reaches more than 10 cards or creates a player.",
   role: "admin",
   scope: "sets:read",
   writes: false,
@@ -906,7 +906,7 @@ const setAnswer = defineTool({
   name: "set_answer",
   title: "Answer a set's questions",
   description:
-    "Apply answers to a set's questions: this changes the set's cards, players and titles. Answer only with a source and give it in your report. Preview with set_answer_preview first when an answer reaches more than 10 cards.",
+    "Apply answers to a set's questions: this changes the set's cards, players and titles. Answer only with a source and give it in your report (for an autograph format no search can find, see the guide). Preview with set_answer_preview first when an answer reaches more than 10 cards or creates a player.",
   role: "admin",
   scope: "sets:build",
   writes: true,

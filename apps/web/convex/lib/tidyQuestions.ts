@@ -370,7 +370,7 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     {
       kind: "autographFormat",
       takes: ["format", "scope (row | card)", CARD_IDS],
-      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; find it first, from the card's own words, its source, photos or listings; Sticker/Label only when a real search finds nothing, and say in your report that it was a fallback`,
+      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; find it first, from the card's own words, its source, photos or listings; Sticker/Label only when the card is known to be signed and a real search finds nothing, and say in your report that it was a fallback; never scope row when the row mixes formats`,
     },
   ],
   titleOverLimit: [

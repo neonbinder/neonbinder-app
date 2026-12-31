@@ -7,7 +7,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { api } from "../_generated/api";
-import { TITLE_CUT_STEPS } from "../features/generateListing";
+import { FIRST_TIDY_UP_STEP, TITLE_CUT_STEPS } from "../features/generateListing";
 import schema from "../schema";
 import { MCP_TOOLS, toolsForScopes, type WriteToolContext } from "./registry";
 import { handleMcpPost, type McpDeps } from "./server";
@@ -116,13 +116,39 @@ describe("the skill's title rules (NEO-1100)", () => {
   test("its shortening order is the generator's", () => {
     const text = SET_BUILDER_SKILL_FILES["references/titles-and-captions.md"];
     const section = text.split("## How NeonBinder shortens a title")[1].split("\n## ")[0];
-    const steps = new Map(
-      [...section.matchAll(/^(\d+)\. (.+)$/gm)].map((m) => [Number(m[1]), m[2]] as const),
-    );
-    expect(steps.size).toBe(Object.keys(TITLE_CUT_STEPS).length);
+    const lines = [...section.matchAll(/^(\d+)\. (.+)$/gm)];
+    const steps = new Map(lines.map((m) => [Number(m[1]), m[2]] as const));
+    expect(lines).toHaveLength(Object.keys(TITLE_CUT_STEPS).length);
+    expect(steps.size).toBe(lines.length);
+    expect(section).toContain(`still in place at step ${FIRST_TIDY_UP_STEP} or later sends the card to Tidy Up`);
     for (const [name, step] of Object.entries(TITLE_CUT_STEPS)) {
       expect(steps.get(step), name).toMatch(SAYS[name as keyof typeof SAYS]);
     }
+  });
+});
+
+describe("the skill's limits (NEO-1100)", () => {
+  const skill = SET_BUILDER_SKILL_FILES["SKILL.md"].replace(/\s+/g, " ");
+  const identity = SET_BUILDER_SKILL_FILES["references/attributes-and-identity.md"].replace(/\s+/g, " ");
+
+  test("NeonBinder's rules decide, before anything an agent starts on", () => {
+    const limits = skill.slice(skill.indexOf("## NeonBinder's rules decide"), skill.indexOf("## Start and operate"));
+    expect(limits).toMatch(/titles, captions and card matching are the rule/);
+    expect(limits).toMatch(/report it once, .* and change no card, row or setting because of it/);
+    expect(limits).toMatch(/No per-card title or caption edits\*\*, unless that title or caption is pink or the operator asked/);
+    expect(limits).toMatch(/No page scripts and no mass edits unless the operator asked for that specific edit/);
+    expect(limits).toMatch(/state the scope and the number of cards first/);
+    expect(limits).toMatch(/Never save wrong data to get around a tool gap/);
+    expect(limits).toMatch(/Never skip or remove a list BuySportsCards has, unless the operator gives permission/);
+  });
+
+  test("Sticker/Label is the fallback after a real search, on signed cards, never for a mixed row", () => {
+    expect(skill).toMatch(/Only when a real search finds nothing\*\* .* save Sticker\/Label and log that it was a fallback/);
+    expect(skill).toMatch(/on cards a source already shows are signed/);
+    expect(skill).toMatch(/Never pick Sticker for a mixed row/);
+    expect(identity).toMatch(/if a real search finds nothing, save Sticker\/Label and log that it was a fallback/);
+    expect(identity).toMatch(/on cards a source already shows are signed/);
+    expect(identity).toMatch(/It never applies to a row known to be mixed/);
   });
 });
 

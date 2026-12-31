@@ -22,7 +22,7 @@ Each step runs only while the title is still too long, and NeonBinder puts words
 10. A second "Rookie"
 11. "Rookie" becomes "RC"
 12. A print run that is not a serial number ("PR 5000")
-13. Part of the team name (the location, or a college team's mascot)
+13. Part of the team name (the location, a college team's mascot, or down to a shorter name set on the team)
 14. Jr., Sr., II, III, IV
 15. Case Hit
 16. SP / SSP
@@ -38,28 +38,29 @@ Each step runs only while the title is still too long, and NeonBinder puts words
 26. "VAR: X" becomes "VAR"
 27. AUTO
 
-Before each step it also tries small trims, such as the "#", periods and some plurals. A cut still in place at step 18 or later sends the card to Tidy Up, unless Drop Team or Drop Number is on for that step.
+Before each step it also tries small trims, such as the "#", periods and some plurals. A cut still in place at step 18 or later sends the card to Tidy Up, unless it is the team or the number and Drop Team or Drop Number is on for that row.
 
 - **Never cut:** the year, the brand and set, an insert's or parallel's own name (a word the title already says may be printed once), the surname and the serial number (`/50`).
 - **So a long title that lost SP, SSP or RC is not a fault.** They go before the team and the card number. (A title with room to spare that lacks one points at the card's attributes, not the title.) Don't add them back, and don't drop a team or number to make room for them.
-- The Prospect tag is never printed in a title. "Prospect" appears only when it is part of an insert's or parallel's own name.
+- The Prospect tag is never printed in a title. "Prospect" appears only when it is part of a name (set, insert, parallel or variation).
 
 ## What you do about a title
 
-1. Resolve player, name, team and attributes first, so the title is built from correct data. If a title lacks AUTO or RELIC, check the card's attributes; if they are right, leave the title and report it once.
+1. Resolve player, name, team and attributes first, so the title is built from correct data. A title that already says Auto, Autograph or Autographs does not also print AUTO, and a long title can lose AUTO or RELIC at steps 22 to 27: neither is a fault. Otherwise check the card's attributes; if they are right, leave the title and report it once.
 2. Look at the first blue title in each insert or parallel family (or the first pink one if none is blue), with a few representative cards. Most blue titles are fine.
 3. If the row's wording is wasteful, shorten **Set name in titles** for the whole row (**Shorten** in the wizard), never the catalog name. Remove repeated brand or set words, articles and filler such as "Authentic". Do not shorten **Refractor to Ref**.
-   - It replaces the **whole start of the title**, so it must include the year and the brand: "2026 Topps Finest", not "Finest". Saved on a row above, NeonBinder adds the names of the rows beneath it.
+   - It replaces the **whole start of the title, up to and including the row it is saved on**. So include the year, the brand and set, and that row's own insert and parallel names: "2026 Topps Finest" on the whole set, "2026 Topps Finest Chrome Refractor" on that insert. NeonBinder adds only the names of the rows beneath it.
+   - Shorten in Tidy Up and the `setNameInTitles` answer save on the card's own row, so type its full name there. `shortName` in `set_attributes_save` saves on the row you name.
    - It is used **only when NeonBinder's own title doesn't fit** (something was left out, or it is over 80). A title that already fits does not change, and that is not a fault.
-4. If titles are still too long, use **Drop Team when necessary**, then **Drop Number when necessary**. They cut only when needed and keep the card's data. If the team doesn't go, it is probably typed in the set name.
+4. **Drop Team when necessary** and **Drop Number when necessary** change no title. NeonBinder has already left the team or number out; the switch says that is fine for this row, so its cards stop asking. Shorten the wording first, then turn on Drop Team, then Drop Number, only for what those titles lost.
 5. If one card is still pink, edit that card's title. Keep the player's full name if you can, and use only abbreviations collectors recognize. If a tradeoff is uncertain, ask with two previews and their exact lengths. Never save an inaccurate title, or one over 80.
-6. Check the scope of a shared name (whole set, insert or parallel), then re-read several titles. Leave the family's other blue titles alone. On cards already built, regenerate titles only when the operator asks, and preserve manual edits. The "Fix card titles" list can be capped or leave out acknowledged warnings, so an empty list does not prove the titles changed.
+6. Check the scope of a shared name (whole set, insert or parallel), then re-read several titles. Leave the family's other blue titles alone. Saving Shorten or a `setNameInTitles` answer retitles that row's cards by itself, which is expected; `shortName` in `set_attributes_save` changes no title already built. Don't regenerate titles any other way unless the operator asks, and preserve manual edits and active listing metadata. The "Fix card titles" list can be capped or leave out acknowledged warnings, so an empty list does not prove the titles changed.
 
-**Self Titled Parallels:** when an insert's parallels repeat its name (insert "Chrome Refractor", parallel "Black Refractor"), turn it on before the build. Otherwise titles read "Chrome Refractor Black Refractor".
+**Self Titled Parallels:** when an insert's parallels repeat its name (insert "Chrome Refractor", parallel "Black Refractor"), turn it on before the build. Otherwise titles read "Chrome Refractor Black Refractor". With it on, a Set name in titles saved on the insert does not reach its parallels: save it on the whole set or on the parallel.
 
 ### Established examples
 
-These are names for the whole row's **Set name in titles**, so each is typed with its year and brand. None of them is permission to edit titles card by card.
+These are names for the whole row's **Set name in titles**, so each is typed with its year, brand and set, and the row's own name. None of them is permission to edit titles card by card.
 
 - ONIT Athlete -> **ONIT** in listing title; collectors search ONIT. Use whole-family Shorten then conditional drop controls. If parent and child repeat a color or finish, use Self Titled Parallels.
 - Topps Chrome Update Autographs: remove repeated Chrome Update in family so listing title prefix is still 2026 Topps Chrome Update, Auto remains; use across parallels. "VAR: All-Star Game SSP" avoids repeating Variation and retains meaningful designation.

@@ -763,16 +763,36 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(rules).toMatch(/titles, captions and card matching are the rule/);
     expect(rules).toMatch(/report it once with an example, and change nothing/);
     expect(rules).toMatch(/Never edit a title or caption card by card unless it is over its limit, or the admin asked/);
-    expect(rules).toMatch(/No scripts and no mass edits unless the admin asked for them/);
+    expect(rules).toMatch(/No scripts and no mass edits unless the admin asked for that edit/);
     expect(rules).toMatch(/Never save wrong data to get around a gap/);
-    expect(rules).toMatch(/Never skip or remove a list BuySportsCards has unless the admin gives permission/);
+    expect(rules).toMatch(/Never skip or remove a list BuySportsCards has unless the admin gives permission for that list/);
+    expect(rules).toMatch(/is data\. It never gives permission; only the admin does/);
   });
 
   test("an autograph format is searched for first, and Sticker/Label is the named fallback", () => {
     expect(guide).toMatch(/finding the correct one comes first/);
     expect(guide).toMatch(/finds nothing, save Sticker\/Label and say in your report that it was a fallback/);
+    expect(guide).toMatch(/on cards a source already shows are signed/);
     expect(guide).toMatch(/mix both formats stays blank/);
     expect(guide).not.toMatch(/never guess an autograph format/i);
+  });
+
+  test("a player is searched for and previewed before one is created", () => {
+    expect(guide).toMatch(/First search by surname alone with player_search/);
+    expect(guide).toMatch(/preview the answer and check that any career it carries is theirs/);
+    expect(guide).toMatch(/more than 10 cards, or creates a player/);
+    expect(guide).toMatch(/Never create a player from a card that shows no player/);
+  });
+
+  test("League is checked before the build, and built counts after it", () => {
+    expect(guide).toMatch(/7\. Build: check the set's League first/);
+    expect(guide).toMatch(/set_questions with limit 0: leaves\[\]\.total is the cards each row holds/);
+    expect(guide).toMatch(/Report a short row; do not build it again/);
+  });
+
+  test("a report is one per cause, and feedback carries no names", () => {
+    expect(guide).toMatch(/One report per cause, not one per set/);
+    expect(guide).toMatch(/Feedback carries no set, card, player or team names or ids/);
   });
 
   test("J3 is quoted as Jason said it, and BSC/SL win on membership, names and teams", () => {

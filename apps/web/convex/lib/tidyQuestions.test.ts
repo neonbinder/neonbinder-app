@@ -305,7 +305,7 @@ describe("answersFor", () => {
     // NEO-1100: the search comes first, and the fallback is named as one.
     const autograph = answersFor("autograph")[0].note;
     expect(autograph).toMatch(/find it first/);
-    expect(autograph).toMatch(/Sticker\/Label only when a real search finds nothing/);
+    expect(autograph).toMatch(/Sticker\/Label only when the card is known to be signed and a real search finds nothing/);
     expect(autograph).toMatch(/say in your report that it was a fallback/);
   });
 
