@@ -3677,16 +3677,17 @@ function cutToFit(
   if (gaveWay) for (const cut of [...refill].reverse()) if (beforeFiller(cut)) putBack(cut);
 
   // NEO-1099 (ruling 12): the held-back words, last of all. They go only into
-  // the room the finished title has, or in place of their own level's type
-  // name, then of the other levels' filler (top level first), and are fitted
-  // with the trims the title needs WITHOUT those words: they never add a trim,
-  // and never keep one to hold it.
+  // the room the finished title has, or in place of filler ("Insert",
+  // "Parallel"): their own level's first, then the other levels' (top level
+  // first). Never in place of a type name that says something ("Autographs",
+  // "Relics"). They are fitted with the trims the title needs WITHOUT the
+  // words taken out: they never add a trim, and never keep one to hold it.
   state.parts.levels.forEach((level, index) => {
     if (level.held === undefined) return;
     const now = state.levels[index];
     const inForce = state.trims;
     const typeIn = now.typeIn;
-    now.typeIn = false;
+    if (now.filler) now.typeIn = false;
     const fitsWithHeld = () => {
       const trims = chooseForNow();
       if (!trims) return false;
@@ -3717,11 +3718,13 @@ function cutToFit(
       state.trims = inForce;
       return;
     }
+    // The level's own filler comes back, with the type name the held words
+    // bring, when both fit. A type name that says something never left.
     const ownBack = () => {
       now.typeIn = typeIn;
       now.heldTypeIn = level.heldTypeName !== undefined;
       if (!fitsNow()) {
-        now.typeIn = false;
+        if (now.filler) now.typeIn = false;
         now.heldTypeIn = false;
       }
     };

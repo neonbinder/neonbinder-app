@@ -276,6 +276,34 @@ describe("held-back words go in ahead of any level's filler", () => {
   });
 });
 
+describe('held-back words take the place of "Insert" or "Parallel" only', () => {
+  const card = (typeName: string, cardNumber: string): ListingCardInputs => ({
+    year: "2026",
+    manufacturer: "Topps",
+    setName: "Topps Reserve",
+    sport: "Football",
+    titleLevels: [{ name: "Triumvirates" }, { name: "Team Topps", typeName }],
+    playerNames: ["J.D. Martinez"],
+    cardNumber,
+    printRun: 275,
+  });
+
+  test.each([
+    ["Autographs", "4", "Team Autograph J.D. Martinez #4"],
+    ["Relics", "TR-4", "Team Relic J.D. Martinez #TR-4"],
+  ])('"%s" is not dropped to fit "Topps"', (typeName, cardNumber, said) => {
+    expect(title(card(typeName, cardNumber))).toBe(
+      `2026 Topps Reserve Triumvirates ${said} /275 Football`,
+    );
+  });
+
+  test("both are printed where both fit", () => {
+    expect(title(card("Relics", "4"))).toBe(
+      "2026 Topps Reserve Triumvirates Team Topps Relic J.D. Martinez #4 /275 Football",
+    );
+  });
+});
+
 describe("the trims are tried after AUTO, the last step, too", () => {
   const card = (setName: string): ListingCardInputs =>
     football({
