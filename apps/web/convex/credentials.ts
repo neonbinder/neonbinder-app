@@ -46,6 +46,7 @@ import {
   isAbortTimeout,
   logMarketplaceLimiter,
   scrubLogText,
+  errorForLog,
 } from "./lib/marketplaceFetchFailure";
 
 const MAX_INPUT_LENGTH = 256;
@@ -773,11 +774,15 @@ async function connectAndStore(
         message: `Connected to ${siteDisplayName(site)} successfully. Your password was not stored — only the session it created.`,
       };
     } catch (error) {
-      const detail = error instanceof Error
-        ? `${error.name}: ${error.message}${error.cause ? ` (cause: ${String(error.cause)})` : ""}`
-        : String(error);
+      // NEO-1150 — scrubbed. A failed fetch says why on its cause, so the
+      // cause and its code stay.
+      const cause = error instanceof Error ? error.cause : undefined;
+      const code = (cause as { code?: unknown } | undefined)?.code;
+      const causeText = cause
+        ? ` (cause: ${errorForLog(cause)}${typeof code === "string" ? ` [${scrubLogText(code)}]` : ""})`
+        : "";
       console.error(
-        `[saveCredentials] store site=${site} url=${browserUrl()} threw: ${detail}`,
+        `[saveCredentials] store site=${site} url=${browserUrl()} threw: ${errorForLog(error)}${causeText}`,
       );
       return {
         success: false,
@@ -900,7 +905,7 @@ export const saveCredentials = action({
           message: `Credentials deleted successfully for ${args.site}`,
         };
       } catch (error) {
-        console.error(`[saveCredentials] delete site=${args.site} threw:`, error);
+        console.error(`[saveCredentials] delete site=${args.site} threw:`, errorForLog(error));
         return {
           success: false,
           message: "Failed to delete credentials",
@@ -1845,7 +1850,7 @@ async function refreshSiteToken(
       console.warn(`[refreshSiteToken] no refresh handler for site: ${site}`);
       return false;
     } catch (error) {
-      console.error(`[refreshSiteToken] ${site} refresh threw:`, error);
+      console.error(`[refreshSiteToken] ${site} refresh threw:`, errorForLog(error));
       return false;
     }
   }, false);
@@ -1983,7 +1988,10 @@ export const testSiteCredentials = action({
             };
         }
       } catch (error) {
-        console.error(`[testSiteCredentials] Error testing credentials for ${args.site}:`, error);
+        console.error(
+          `[testSiteCredentials] Error testing credentials for ${args.site}:`,
+          errorForLog(error),
+        );
         return {
           success: false,
           message: "Authentication test failed. Please check your credentials and try again.",
@@ -2119,7 +2127,7 @@ async function loginWithRetry(
       if (err.diagnostic) diagnostic = err.diagnostic;
       detail = err.error || response.statusText;
       console.log(
-        `[${label}] login failed: ${detail}` +
+        `[${label}] login failed: ${scrubLogText(detail)}` +
           (diagnostic?.challengeDetected ? " [challenge page detected]" : ""),
       );
       return { success: false, data: null, detail, diagnostic, errorClass: err.error_class };
@@ -2146,7 +2154,7 @@ async function loginWithRetry(
         });
       }
       detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-      console.log(`[${label}] login request threw: ${detail}`);
+      console.log(`[${label}] login request threw: ${errorForLog(e)}`);
       return { success: false, data: null, detail, diagnostic };
     }
   }

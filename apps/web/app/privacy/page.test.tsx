@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("December 30, 2026").getAttribute("datetime")).toBe("2026-12-30");
+    expect(screen.getByText("December 31, 2026").getAttribute("datetime")).toBe("2026-12-31");
   });
 
   it("says what a buyer with the link and an order number sees, and that a linked order joins the label's address (NEO-800)", () => {
@@ -198,6 +198,22 @@ describe("PrivacyPage", () => {
     screen.getByText(/We never ask for or keep a buyer.s name or contact details\./);
     screen.getByText(/never in NeonBinder\./);
     screen.getByText(/One you don.t\s+confirm is deleted after 24 hours\./);
+  });
+
+  it("says what the server logs hold, that Axiom keeps them and for how long (NEO-1150)", () => {
+    renderPrivacy();
+    const analytics = within(screen.getByRole("region", { name: "Analytics and error reports" }));
+    const text = analytics.getByText(/Our servers also keep logs/).textContent!.replace(/\s+/g, " ");
+    expect(text).toContain("which function ran, how long it took and whether it failed. A log can include your account id.");
+    // Never an absolute promise: an error can quote what it refused.
+    expect(text).toContain(
+      "Logs aren't meant to hold your name, email, addresses or a buyer's details, though once in a while an error can quote the data it refused.",
+    );
+    const sharing = within(screen.getByRole("region", { name: "Who we share it with" }));
+    const axiom = sharing.getByText("Axiom").closest("li")!.textContent!.replace(/\s+/g, " ");
+    expect(axiom).toBe("Axiom to keep our server logs, so we can track down problems.");
+    const keeping = within(screen.getByRole("region", { name: "How long we keep it" }));
+    keeping.getByText(/Server logs at Axiom are deleted after 30 days\./);
   });
 
   it("says the admin AI assistant sets up card sets only and reads no collection, boxes or sales (NEO-928)", () => {

@@ -1,6 +1,6 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), what happens to photos shared as stock photos (NEO-976), where a copy's photos can go when it sells or is removed, the market prices read through a connected account (NEO-1098) and the date the policy last changed (NEO-973), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
+// one h1, the shipping labels copy (NEO-764, NEO-800), the kept order tracking number (NEO-810), what happens to photos shared as stock photos (NEO-976), where a copy's photos can go when it sells or is removed, the market prices read through a connected account (NEO-1098) and the date the policy last changed (NEO-973), server logs kept at Axiom for 30 days (NEO-1150), eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
@@ -22,7 +22,11 @@ test(
     await expect(h1).toHaveText("Privacy Policy");
     await expect(h1).toHaveCount(1);
     // NEO-973: the date moves with the text.
-    await expect(page.getByText("Last updated December 30, 2026", { exact: true })).toBeVisible();
+    await expect(page.getByText("Last updated December 31, 2026", { exact: true })).toBeVisible();
+    // NEO-1150: server logs, who keeps them and for how long.
+    await expect(page.getByText("Our servers also keep logs of what the app did and when")).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "Axiom to keep our server logs" })).toBeVisible();
+    await expect(page.getByText("Server logs at Axiom are deleted after 30 days.")).toBeVisible();
     // NEO-1098: market prices read through the seller's own connection, and when they go.
     const marketPrices = page.getByText("We keep recent market prices for the cards in your sets, read through your connected marketplace account");
     await expect(marketPrices).toBeVisible();

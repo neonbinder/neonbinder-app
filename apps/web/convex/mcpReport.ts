@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { clerkFetch } from "./lib/clerkMachine";
+import { errorForLog } from "./lib/marketplaceFetchFailure";
 
 /** The one Clerk Backend API path this action posts to. */
 const MCP_EVENTS_PATH = "/mcp_events";
@@ -43,7 +44,7 @@ export const send = internalAction({
       console.warn(
         JSON.stringify({
           msg: "mcp_report_failed",
-          error: err instanceof Error ? err.message : "unknown",
+          error: err instanceof Error ? errorForLog(err) : "unknown",
         }),
       );
     }

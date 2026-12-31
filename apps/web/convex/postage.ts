@@ -19,10 +19,14 @@
 
 import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type GenericValidator } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
-import { postalAddressValidator } from "./schema";
+import {
+  postalAddressValidator,
+  trackerSnapshotValidator,
+  trackingScanValidator,
+} from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { TrackerSnapshot } from "./shipmentTracking";
 import { MAX_ORDERS_PER_LABEL } from "./shipping";
@@ -44,6 +48,66 @@ const MAX_WEIGHT_OZ = 13;
  * seller's per-key rate budget — the same 60/min bucket the buy path uses.
  */
 const REFRESH_COOLDOWN_MS = 60_000;
+
+function pickFields<T extends object>(value: T, fields: object): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => Object.prototype.hasOwnProperty.call(fields, key)),
+  ) as T;
+}
+
+/**
+ * NEO-1150 — the browser service's tracker, cut to the fields our validators
+ * name. A field they don't know would fail `recordLabelPurchase`: the history
+ * row is lost and the validator's error prints the whole row, address included.
+ */
+function knownTrackerFields<T extends TrackerSnapshot | undefined>(tracker: T): T {
+  if (!tracker) return tracker;
+  const known = pickFields<TrackerSnapshot>(tracker, trackerSnapshotValidator.fields);
+  if (Array.isArray(known.scans)) {
+    // A null scan is left for the validators: picking from it would throw.
+    known.scans = known.scans.map((scan) =>
+      scan ? pickFields(scan, trackingScanValidator.fields) : scan,
+    );
+  }
+  return known as T;
+}
+
+/**
+ * Whether a value would pass a validator, for the kinds the tracker validators
+ * are built from. Any other kind fails.
+ */
+function fitsValidator(value: unknown, validator: GenericValidator): boolean {
+  switch (validator.kind) {
+    case "string":
+      return typeof value === "string";
+    case "float64":
+      return typeof value === "number";
+    case "array":
+      return Array.isArray(value) && value.every((item) => fitsValidator(item, validator.element));
+    case "object":
+      return (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        Object.entries(validator.fields).every(([key, field]) => {
+          const item = (value as Record<string, unknown>)[key];
+          return item === undefined
+            ? field.isOptional === "optional"
+            : fitsValidator(item, field);
+        })
+      );
+    default:
+      return false;
+  }
+}
+
+/** NEO-1150 — what a bought label must carry to be recorded and returned. */
+const boughtLabelValidator = v.object({
+  shipmentId: v.string(),
+  trackingCode: v.string(),
+  labelUrl: v.string(),
+  amountCents: v.number(),
+});
 
 const rateQuoteValidator = v.object({
   shipmentId: v.string(),
@@ -470,10 +534,12 @@ export const clearEasypostKey = action({
     try {
       await ctx.runAction(internal.shipmentTracking.removeWebhook, { userId });
     } catch (err) {
+      // NEO-1150 — the name only, here and below: a validator error's message
+      // prints the rejected object, a buyer's address with it.
       console.error(
         JSON.stringify({
           msg: "easypost_webhook_remove_failed",
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }
@@ -619,7 +685,7 @@ export const buyLetterLabel = action({
       await failureFrom(response, "Could not buy the label.");
     }
 
-    const bought = (await response.json()) as {
+    const bought = (await response.json().catch(() => null)) as {
       shipmentId: string;
       trackingCode: string;
       labelUrl: string;
@@ -630,6 +696,23 @@ export const buyLetterLabel = action({
       // does not send it, and that must not fail the purchase.
       tracker?: TrackerSnapshot;
     };
+
+    // NEO-1150 — the history write and the return would refuse anything else
+    // with an error that prints it. No values here or in the message.
+    if (!fitsValidator(bought, boughtLabelValidator)) {
+      console.error(JSON.stringify({ msg: "label_purchase_response_unreadable" }));
+      throw new ConvexError(
+        "EasyPost accepted the purchase but returned no label. Check your EasyPost dashboard before buying again.",
+      );
+    }
+
+    // NEO-1150 — a tracker the validators would refuse must not cost the history
+    // row: record without it, and the webhook or a refresh fills it in.
+    let tracker = knownTrackerFields(bought.tracker);
+    if (tracker !== undefined && !fitsValidator(tracker, trackerSnapshotValidator)) {
+      console.warn(JSON.stringify({ msg: "label_purchase_tracker_dropped" }));
+      tracker = undefined;
+    }
 
     // Record after the purchase succeeds. If this write were to fail the money
     // is already spent, so it must never be able to reject the label — hence a
@@ -649,7 +732,7 @@ export const buyLetterLabel = action({
         weightOz: args.weightOz,
         toAddress: args.to,
         labelUrl: bought.labelUrl,
-        tracker: bought.tracker,
+        tracker,
       });
       historySaved = true;
     } catch (err) {
@@ -657,7 +740,7 @@ export const buyLetterLabel = action({
         JSON.stringify({
           msg: "label_purchase_record_failed",
           shipmentId: bought.shipmentId,
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }
@@ -678,7 +761,7 @@ export const buyLetterLabel = action({
           JSON.stringify({
             msg: "label_orders_link_failed",
             shipmentId: bought.shipmentId,
-            error: err instanceof Error ? err.message : String(err),
+            error: err instanceof Error ? err.name : "unknown",
           }),
         );
       }
@@ -702,7 +785,7 @@ export const buyLetterLabel = action({
       console.error(
         JSON.stringify({
           msg: "easypost_webhook_schedule_failed",
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }
@@ -892,7 +975,15 @@ export const refreshTracking = action({
       await failureFrom(response, "Could not check for new scans.");
     }
 
-    const snapshot = (await response.json()) as TrackerSnapshot;
+    // NEO-1150 — cut to the known fields, as a bought label's tracker is.
+    const snapshot = knownTrackerFields(
+      (await response.json().catch(() => null)) as TrackerSnapshot,
+    );
+    // The write's validator would refuse a misshapen one with an error that
+    // prints it.
+    if (!fitsValidator(snapshot, trackerSnapshotValidator)) {
+      throw new ConvexError("Could not check for new scans.");
+    }
     const result: { applied: boolean; newScans: number } = await ctx.runMutation(
       internal.shipmentTracking.applyTrackerSnapshot,
       {
