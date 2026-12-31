@@ -1259,7 +1259,7 @@ describe("POST: a refused notice says why, by shape only", () => {
     ["a string", ORDER_ID, "string"],
     ["an array", [{ publicUserId: EBAY_USER, orderId: ORDER_ID }], "array"],
     ["null", null, "null"],
-  ])("a wrapper that is %s is read as the flat shape, and refused with its type", async (_l, wrapper, type) => {
+  ])("a wrapper that is %s, with no flat fields, is refused with its type", async (_l, wrapper, type) => {
     switchOn();
     const line = await refusedShape(shippedData({ itemMarkedShipped: wrapper }));
     expect(line).toMatchObject({
@@ -1267,6 +1267,18 @@ describe("POST: a refused notice says why, by shape only", () => {
       topic: SHIPPED,
       shape: { data: { itemMarkedShipped: type }, itemMarkedShipped: type },
     });
+  });
+
+  test.each([
+    ["a string", ORDER_ID],
+    ["an array", [{ publicUserId: "another-seller" }]],
+    ["null", null],
+  ])("a wrapper that is %s leaves the flat fields beside it read", async (_l, wrapper) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    expect((await post(t, shippedData({ itemMarkedShipped: wrapper, publicUserId: EBAY_USER }))).status).toBe(200);
+    expect(await nudges(t)).toBe(1);
   });
 
   test("an order notice is not read through a shipped wrapper", async () => {
