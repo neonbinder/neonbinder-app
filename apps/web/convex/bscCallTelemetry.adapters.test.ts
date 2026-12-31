@@ -229,6 +229,44 @@ describe("fetchBscSelectorOptions — the filters retry loop", () => {
 const SCOPE = { sport: ["baseball"], year: ["1996"], setName: ["score"], variant: ["insert"] };
 const card = (n: number) => ({ id: `bsc-${n}`, cardNo: String(n), players: `Player ${n}`, setName: "score" });
 
+describe("fetchAggregatedOptions — the platform errors line (NEO-1150)", () => {
+  test("logs a scrubbed copy and returns the text as it was", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Hockey",
+        platformData: { bsc: { b0: "hockey" }, sportlots: { s0: "HK" } },
+        platformSlotSeq: { bsc: 1, sportlots: 1 },
+        children: [],
+        lastUpdated: Date.now(),
+      }),
+    );
+    const secret = "upstream refused token=abc123 at https://internal.example/x";
+    // BSC fails; SportLots answers, so the warning reaches the returned message.
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      if (!String(url).includes("newinven.tpl")) throw new TypeError(secret);
+      return new Response('<form><select name="yr"><Option value="1997">1997</Option></select></form>', {
+        headers: { "content-type": "text/html" },
+      });
+    }) as typeof fetch);
+
+    const result = await t.withIdentity(ADMIN).action(api.selectorOptions.fetchAggregatedOptions, {
+      level: "year",
+      parentId: sportId,
+      parentFilters: { sport: "Hockey" },
+    });
+    await drainScheduled(t);
+
+    expect(result.success).toBe(true);
+    expect(result.message).toContain(secret);
+    const line = errors.find((l) => l.includes("Platform errors for year"));
+    expect(line).toContain("token=<redacted> at <url>");
+    expect(line).not.toContain("abc123");
+    expect(line).not.toContain("internal.example");
+  });
+});
+
 describe("fetchBscChecklist — the checklist doFetch", () => {
   const call = (t: ReturnType<typeof convexTest>, variantName: string[]) =>
     t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscChecklist, {

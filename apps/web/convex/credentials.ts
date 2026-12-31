@@ -774,11 +774,15 @@ async function connectAndStore(
         message: `Connected to ${siteDisplayName(site)} successfully. Your password was not stored — only the session it created.`,
       };
     } catch (error) {
-      const detail = error instanceof Error
-        ? `${error.name}: ${error.message}${error.cause ? ` (cause: ${String(error.cause)})` : ""}`
-        : String(error);
+      // NEO-1150 — scrubbed. A failed fetch says why on its cause, so the
+      // cause and its code stay.
+      const cause = error instanceof Error ? error.cause : undefined;
+      const code = (cause as { code?: unknown } | undefined)?.code;
+      const causeText = cause
+        ? ` (cause: ${errorForLog(cause)}${typeof code === "string" ? ` [${scrubLogText(code)}]` : ""})`
+        : "";
       console.error(
-        `[saveCredentials] store site=${site} url=${browserUrl()} threw: ${detail}`,
+        `[saveCredentials] store site=${site} url=${browserUrl()} threw: ${errorForLog(error)}${causeText}`,
       );
       return {
         success: false,
@@ -2150,7 +2154,7 @@ async function loginWithRetry(
         });
       }
       detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-      console.log(`[${label}] login request threw: ${detail}`);
+      console.log(`[${label}] login request threw: ${errorForLog(e)}`);
       return { success: false, data: null, detail, diagnostic };
     }
   }

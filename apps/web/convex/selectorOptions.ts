@@ -137,6 +137,7 @@ import {
   failureFromMessage,
   type FetchFailure,
   errorForLog,
+  scrubLogText,
 } from "./lib/marketplaceFetchFailure";
 import {
   cardNumberStem,
@@ -15465,7 +15466,11 @@ async function fetchAggregatedOptionsFor(
 
     // Debug: log platform errors and result counts
     if (Object.keys(platformErrors).length > 0) {
-      console.error(`[fetchAggregatedOptions] Platform errors for ${level}:`, JSON.stringify(platformErrors));
+      // NEO-1150 — the logged copy only; the warnings returned below keep the text.
+      const logged = Object.fromEntries(
+        Object.entries(platformErrors).map(([side, msg]) => [side, scrubLogText(msg)]),
+      );
+      console.error(`[fetchAggregatedOptions] Platform errors for ${level}:`, JSON.stringify(logged));
     }
 
     // NEO-237 (D6) — SportLots' ALL-BRANDS option is ROUTED, not stored.

@@ -933,14 +933,14 @@ describe("POST /webhooks/easypost/<token>", () => {
 
 // ─── getMyTrackingSetup ──────────────────────────────────────────────────────
 
-describe("GET /webhooks/easypost/<token> (NEO-1150)", () => {
-  test("answers 405 with no body and logs nothing", async () => {
+describe("other methods on /webhooks/easypost/<token> (NEO-1150)", () => {
+  test.each(["GET", "PUT", "PATCH", "DELETE", "OPTIONS"])("%s answers 405 with no body and logs nothing", async (method) => {
     const t = convexTest(schema, modules);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const response = await t.fetch(`/webhooks/easypost/${TOKEN}`, { method: "GET" });
+    const response = await t.fetch(`/webhooks/easypost/${TOKEN}`, { method });
 
     expect(response.status).toBe(405);
     expect(await response.text()).toBe("");
@@ -1459,6 +1459,26 @@ describe("postage.refreshTracking", () => {
     expect(row?.lastRefreshAt).toBeGreaterThan(0);
   });
 
+  test("a field we don't know, on the tracker or on a scan, is dropped and the rest applied (NEO-1150)", async () => {
+    const t = convexTest(schema, modules);
+    const purchaseId = await seedPurchase(t);
+    recordingStub(async () =>
+      jsonResponse({
+        ...snapshotResponse,
+        carrierDetail: { service: "First" },
+        scans: [{ ...snapshotResponse.scans[0], facility: "F1" }],
+      }),
+    );
+
+    const result = await t
+      .withIdentity({ subject: USER })
+      .action(api.postage.refreshTracking, { purchaseId });
+
+    expect(result).toEqual({ applied: true, newScans: 1, status: "in_transit", cooldown: false });
+    const row = await readPurchase(t, purchaseId);
+    expect(row?.scans).toEqual(snapshotResponse.scans);
+  });
+
   test("a second refresh inside 60s is answered from the row, with no call out", async () => {
     const t = convexTest(schema, modules);
     const purchaseId = await seedPurchase(t, {
@@ -1799,7 +1819,7 @@ describe("postage.buyLetterLabel", () => {
   });
 
   describe("what the browser service sends is not trusted (NEO-1150)", () => {
-    async function buyReturning(tracker: unknown) {
+    async function buyReturning(tracker: unknown, over: Record<string, unknown> = {}) {
       const t = convexTest(schema, modules);
       await t.run(async (ctx: Ctx) =>
         ctx.db.insert("userProfiles", {
@@ -1815,6 +1835,7 @@ describe("postage.buyLetterLabel", () => {
           labelUrl: "https://easypost-files.example/label.png",
           amountCents: 78,
           tracker,
+          ...over,
         }),
       );
       const bought = await t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
@@ -1846,21 +1867,72 @@ describe("postage.buyLetterLabel", () => {
       expect(row?.scans).toEqual([{ at: 1_000, status: "in_transit", message: "Origin" }]);
     });
 
+    const GOOD_TRACKER = {
+      trackerId: "trk_new",
+      status: "in_transit",
+      updatedAt: 2_000,
+      scans: [{ at: 1_000, status: "in_transit", message: "Origin" }],
+    };
+
+    test.each([
+      ["a null tracker", null],
+      ["a tracker that is not an object", "trk_new"],
+      ["a wrong-typed field", { ...GOOD_TRACKER, status: [ADDRESS.line1] }],
+      ["a null optional field", { ...GOOD_TRACKER, statusDetail: null }],
+      ["a missing required field", { ...GOOD_TRACKER, updatedAt: undefined }],
+      ["scans that are not a list", { ...GOOD_TRACKER, scans: null }],
+      ["a null scan", { ...GOOD_TRACKER, scans: [null] }],
+      ["a wrong-typed scan field", { ...GOOD_TRACKER, scans: [{ ...GOOD_TRACKER.scans[0], city: 7 }] }],
+    ])("%s still records the label, without the tracker, and logs no value", async (_name, tracker) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const { bought, row } = await buyReturning(tracker);
+      const lines = [...warn.mock.calls, ...error.mock.calls].map((c) => c.join(" "));
+      warn.mockRestore();
+      error.mockRestore();
+
+      expect(bought.historySaved).toBe(true);
+      expect(row?.easypostShipmentId).toBe(SHIPMENT);
+      expect(row?.trackerId).toBeUndefined();
+      expect(row?.trackingStatus).toBeUndefined();
+      expect(row?.scans).toBeUndefined();
+      expect(lines.filter((l) => l.includes("label_purchase_tracker_dropped"))).toEqual([
+        JSON.stringify({ msg: "label_purchase_tracker_dropped" }),
+      ]);
+      expect(lines.join("\n")).not.toContain(ADDRESS.line1);
+    });
+
+    test("a tracker with every field filled is kept whole", async () => {
+      const scan = {
+        ...GOOD_TRACKER.scans[0],
+        city: "Madison",
+        state: "WI",
+        zip: "53703",
+        country: "US",
+      };
+      const { row } = await buyReturning({
+        ...GOOD_TRACKER,
+        statusDetail: "arrived_at_facility",
+        lastScanAt: 1_000,
+        estDeliveryAt: 5_000,
+        publicTrackingUrl: "https://track.easypost.com/abc",
+        scans: [scan],
+      });
+
+      expect(row?.trackingStatusDetail).toBe("arrived_at_facility");
+      expect(row?.estDeliveryAt).toBe(5_000);
+      expect(row?.scans).toEqual([scan]);
+    });
+
     test("a failed history write logs the error's name, never the address it quotes", async () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
-      // A known field of the wrong type still fails the mutation, and the
-      // validator's message quotes the value it refused.
-      const { bought, row } = await buyReturning({
-        trackerId: "trk_new",
-        status: [ADDRESS.line1],
-        updatedAt: 2_000,
-        scans: [],
-      });
+      // A wrong-typed amount fails the history write, and the validator's
+      // message quotes the value it refused. The action then refuses to return it.
+      await expect(buyReturning(GOOD_TRACKER, { amountCents: ADDRESS.line1 })).rejects.toThrow();
       const lines = error.mock.calls.map((c) => c.join(" "));
       error.mockRestore();
 
-      expect(bought.historySaved).toBe(false);
-      expect(row).toBeNull();
       const line = lines.find((l) => l.includes("label_purchase_record_failed"));
       expect(JSON.parse(line!)).toEqual({
         msg: "label_purchase_record_failed",

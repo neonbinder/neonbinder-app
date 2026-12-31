@@ -441,6 +441,42 @@ describe("what a failed credential call logs (NEO-1150)", () => {
       "Error: Browser service request timed out after 15s: /credentials/<key>",
     );
   });
+
+  test("a failed sign-in scrubs both the request line and the store line, cause and code kept", async () => {
+    const t = convexTest(schema, modules);
+    const failure = new TypeError("fetch failed token=abc123", {
+      cause: Object.assign(new Error("connect refused https://internal.example/login?sid=s1"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+    stubFetch(async () => {
+      throw failure;
+    });
+    // The request line throwing is what carries the same error on to the store's
+    // own catch, which is otherwise hard to reach with a cause.
+    const logs: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      if (String(line).includes("login request threw")) {
+        logs.push(String(line));
+        throw failure;
+      }
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await t
+      .withIdentity({ subject: USER_A })
+      .action(api.credentials.saveCredentials, { site: SITE, username: "u", password: "p" });
+    const stored = error.mock.calls.map((c) => c.join(" ")).find((l) => l.startsWith("[saveCredentials] store"));
+    log.mockRestore();
+    error.mockRestore();
+    await drainScheduled(t);
+
+    expect(result.success).toBe(false);
+    expect(logs).toEqual(["[saveCredentials] login request threw: TypeError: fetch failed token=<redacted>"]);
+    expect(stored).toContain(
+      "threw: TypeError: fetch failed token=<redacted> (cause: Error: connect refused <url> [ECONNREFUSED])",
+    );
+  });
 });
 
 describe("saveCredentials — rejects unsupported sites without any network call", () => {

@@ -19,7 +19,7 @@
 
 import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type GenericValidator } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
 import {
@@ -60,13 +60,45 @@ function pickFields<T extends object>(value: T, fields: object): T {
  * name. A field they don't know would fail `recordLabelPurchase`: the history
  * row is lost and the validator's error prints the whole row, address included.
  */
-function knownTrackerFields(tracker: TrackerSnapshot | undefined): TrackerSnapshot | undefined {
+function knownTrackerFields<T extends TrackerSnapshot | undefined>(tracker: T): T {
   if (!tracker) return tracker;
-  const known = pickFields(tracker, trackerSnapshotValidator.fields);
+  const known = pickFields<TrackerSnapshot>(tracker, trackerSnapshotValidator.fields);
   if (Array.isArray(known.scans)) {
-    known.scans = known.scans.map((scan) => pickFields(scan, trackingScanValidator.fields));
+    // A null scan is left for the validators: picking from it would throw.
+    known.scans = known.scans.map((scan) =>
+      scan ? pickFields(scan, trackingScanValidator.fields) : scan,
+    );
   }
-  return known;
+  return known as T;
+}
+
+/**
+ * Whether a value would pass a validator, for the kinds the tracker validators
+ * are built from. Any other kind fails.
+ */
+function fitsValidator(value: unknown, validator: GenericValidator): boolean {
+  switch (validator.kind) {
+    case "string":
+      return typeof value === "string";
+    case "float64":
+      return typeof value === "number";
+    case "array":
+      return Array.isArray(value) && value.every((item) => fitsValidator(item, validator.element));
+    case "object":
+      return (
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        Object.entries(validator.fields).every(([key, field]) => {
+          const item = (value as Record<string, unknown>)[key];
+          return item === undefined
+            ? field.isOptional === "optional"
+            : fitsValidator(item, field);
+        })
+      );
+    default:
+      return false;
+  }
 }
 
 const rateQuoteValidator = v.object({
@@ -657,6 +689,14 @@ export const buyLetterLabel = action({
       tracker?: TrackerSnapshot;
     };
 
+    // NEO-1150 — a tracker the validators would refuse must not cost the history
+    // row: record without it, and the webhook or a refresh fills it in.
+    let tracker = knownTrackerFields(bought.tracker);
+    if (tracker !== undefined && !fitsValidator(tracker, trackerSnapshotValidator)) {
+      console.warn(JSON.stringify({ msg: "label_purchase_tracker_dropped" }));
+      tracker = undefined;
+    }
+
     // Record after the purchase succeeds. If this write were to fail the money
     // is already spent, so it must never be able to reject the label — hence a
     // separate mutation whose failure is logged, not thrown.
@@ -675,7 +715,7 @@ export const buyLetterLabel = action({
         weightOz: args.weightOz,
         toAddress: args.to,
         labelUrl: bought.labelUrl,
-        tracker: knownTrackerFields(bought.tracker),
+        tracker,
       });
       historySaved = true;
     } catch (err) {
@@ -918,7 +958,8 @@ export const refreshTracking = action({
       await failureFrom(response, "Could not check for new scans.");
     }
 
-    const snapshot = (await response.json()) as TrackerSnapshot;
+    // NEO-1150 — cut to the known fields, as a bought label's tracker is.
+    const snapshot = knownTrackerFields((await response.json()) as TrackerSnapshot);
     const result: { applied: boolean; newScans: number } = await ctx.runMutation(
       internal.shipmentTracking.applyTrackerSnapshot,
       {

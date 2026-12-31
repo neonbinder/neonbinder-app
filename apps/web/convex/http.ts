@@ -80,12 +80,15 @@ http.route({
   handler: handleEasypostWebhook,
 });
 
-// NEO-1150 — a GET on a webhook link (a seller opening it in a browser) matched
-// no route, so Convex logged the real path, token and all. A match is logged as
-// the route instead. It reads and logs nothing.
-const webhookGetNotAllowed = httpAction(async () => new Response(null, { status: 405 }));
-http.route({ pathPrefix: "/webhooks/easypost/", method: "GET", handler: webhookGetNotAllowed });
-http.route({ pathPrefix: "/webhooks/myslabs/", method: "GET", handler: webhookGetNotAllowed });
+// NEO-1150 — a request on a webhook link with any method but POST (a seller
+// opening it in a browser) matched no route, so Convex logged the real path,
+// token and all. A match is logged as the route instead. It reads and logs
+// nothing.
+const webhookMethodNotAllowed = httpAction(async () => new Response(null, { status: 405 }));
+for (const method of ["GET", "PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
+  http.route({ pathPrefix: "/webhooks/easypost/", method, handler: webhookMethodNotAllowed });
+  http.route({ pathPrefix: "/webhooks/myslabs/", method, handler: webhookMethodNotAllowed });
+}
 
 // ─── MySlabs sale webhook (NEO-749) ──────────────────────────────────────────
 // `POST /webhooks/myslabs/<43-char token>` — one seller's sale events. The

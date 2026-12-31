@@ -340,10 +340,10 @@ describe("POST /webhooks/myslabs/<token>", () => {
   });
 });
 
-describe("GET /webhooks/myslabs/<token> (NEO-1150)", () => {
-  test("answers 405 with no body", async () => {
+describe("other methods on /webhooks/myslabs/<token> (NEO-1150)", () => {
+  test.each(["GET", "PUT", "PATCH", "DELETE", "OPTIONS"])("%s answers 405 with no body", async (method) => {
     const t = convexTest(schema, modules);
-    const response = await t.fetch(`/webhooks/myslabs/${TOKEN}`, { method: "GET" });
+    const response = await t.fetch(`/webhooks/myslabs/${TOKEN}`, { method });
     expect(response.status).toBe(405);
     expect(await response.text()).toBe("");
   });
