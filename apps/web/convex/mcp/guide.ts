@@ -258,8 +258,9 @@ Fetch and Build It
   finished: there is no Reconcile step for them, the build covers them, and
   SportLots isn't used for them. When lists of one type share a name, those
   aren't stored and that type's column says so; the rest are stored. No tool
-  returns either notice: if two of a type's lists share a name in set_setup, or
-  a variant type may have lost its link, ask the admin before you build.
+  returns either notice. If two bsc fetch lines in set_setup share a label (it
+  doesn't say which type a line is under), ask the admin before you build. In
+  your report, say the Variant Types column may show a removed link.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the
