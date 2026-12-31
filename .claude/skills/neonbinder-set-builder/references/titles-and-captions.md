@@ -4,28 +4,81 @@
 
 Listing title (eBay limit 80 characters) should identify card with accurate, high-value keywords in natural order. The QR/price sticker has a 20-character limit and should let the person holding the card distinguish it; target <=15 for readability, 16–20 allowed and smaller text. Do not remove database details simply to fit either field.
 
-## Listing title decision order (shared rule)
+## How NeonBinder shortens a title
 
-1. Resolve player/name/team/attributes first so generation is correct. Inspect first blue warning per insert/parallel (or the first pink if no blue) and representative previews. Most blue titles are valid; don't manually fix every valid title. A missing AUTO/Prospect/true Refractor word or incorrect identity is substantive even if validator passes.
-2. First look for extraneous, redundant, non-collector-search words and use the wizard's shared **Shorten** / set or insert listing title override, not a change to canonical catalog name. Remove duplicate product/brand or parallel phrases, unnecessary articles, universal filler like "Authentic" (all cards are presumed authentic). Useful generic terms sport/team can have search value; don't reflexively strip them when they fit. Check enough characters recovered and across representative longer names.
-3. Preserve the full high-value collector terms when available: year, recognizable brand/product, player (prefer full recognizable name), meaningful insert and color/finish/variation, Rookie/RC, Prospect, Refractor, Auto, real memorabilia/patch, SP/SSP/case-hit where supported and serial denominator. Use recognized Auto instead of Autographs where needed; don't add AUTO twice when an abbreviation is not recognized by the generator. Do not shorten **Refractor to Ref** in listing titles. Do not sacrifice Prospect/Refractor or other high-value terms to retain the ordinary card number.
-4. After optimizing shared wording, use existing conditional **Drop Team when necessary** followed as needed by **Drop Number when necessary**. These are generator drop controls for overlength rows; they do not erase card metadata nor omit all team/number fields unconditionally. Retain the card number on listings when it fits, but don't treat it as more valuable than collector search words. Keep serial print run separate and valuable. Inspect regenerated examples; if embedded team phrase does not respond to Drop Team, inspect title prefix/override, not team record. Do not propose adding the automation already provided.
-5. If still pink/over 80, look for recognized compact terms, alternate ordering or name choice without sacrificing distinguishing collector words, using established or explicitly authorized conventions. Prefer preserving full names; only use recognized abbreviations verified in that context or specifically authorized. Do not assume all initials are recognized. If unavoidable tradeoff is uncertain, ask with two previews and exact character counts. Never allow inaccurate title or over-cap.
-6. Scope shared override correctly (whole set, family, parallel), confirm inheritance, re-read actual titles on several cards. For remaining blue rows of same family, leave unchanged unless real error; resolve pinks. Review new family separately. Don't turn routine Tidy Up into review of every blue. For already-built cards, verify actual generated titles; a setting may be prospective only. Use supported regenerate/update options in scope when user asks, preserve manual edits and active listing metadata. "Fix card titles" warning list may be capped or omit acknowledged warnings; empty warnings alone do not prove actual titles changed.
+NeonBinder writes every title and decides what goes when it is over 80 characters. This is the order it uses today. It is here so you can explain a title, not so you can apply it by hand. If a title doesn't follow this list, the list may be out of date: report it once and change nothing.
+
+Each step runs only while the title is still too long, and NeonBinder puts words back when there is room:
+
+1. Other tags (such as ERR or FY)
+2. The word "Base"
+3. "Variation: X" becomes "VAR: X"
+4. A repeated AUTO
+5. A repeated RC
+6. A repeated RELIC
+7. The first type word ("Insert")
+8. Further type words ("Parallel")
+9. The sport
+10. A second "Rookie"
+11. "Rookie" becomes "RC"
+12. A print run that is not a serial number ("PR 5000")
+13. Part of the team name (the location, a college team's mascot, or down to a shorter name set on the team)
+14. Jr., Sr., II, III, IV
+15. Case Hit
+16. SP / SSP
+17. RC
+18. Cameo names
+19. The whole team
+20. The card number
+21. "VAR: X" becomes "Variation", if that alone makes it fit
+22. RELIC, when the title already says Memorabilia
+23. AUTO, when the title already says Signature
+24. First names
+25. RELIC
+26. "VAR: X" becomes "VAR"
+27. AUTO
+
+Before each step it also tries small trims, such as the "#", periods and some plurals. A cut still in place at step 18 or later sends the card to Tidy Up, unless it is the team or the number and Drop Team or Drop Number is on for that row.
+
+- **Never cut:** the year, the brand and set, an insert's or parallel's own name (a word the title already says may be printed once), the surname and the serial number (`/50`).
+- **So a long title that lost SP, SSP or RC is not a fault.** They go before the team and the card number. (A title with room to spare that lacks one points at the card's attributes, not the title.) Don't add them back, and don't drop a team or number to make room for them.
+- The Prospect tag is never printed in a title. "Prospect" appears only when it is part of a name (set, insert, parallel or variation).
+
+## What you do about a title
+
+1. Resolve player, name, team and attributes first, so the title is built from correct data. A title that already says Auto, Autograph or Autographs does not also print AUTO, and a long title can lose AUTO or RELIC at steps 22 to 27: neither is a fault. Otherwise check the card's attributes; if they are right, leave the title and report it once.
+2. Look at the first blue title in each insert or parallel family (or the first pink one if none is blue), with a few representative cards. Most blue titles are fine.
+3. If the row's wording is wasteful, shorten **Set name in titles** for the whole row (**Shorten** in the wizard), never the catalog name. Remove repeated brand or set words, articles and filler such as "Authentic". Do not shorten **Refractor to Ref**.
+   - It replaces the **whole start of the title, up to and including the row it is saved on**. So include the year, the brand and set, and that row's own insert and parallel names: "2026 Topps Finest" on the whole set, "2026 Topps Finest Chrome Refractor" on that insert. NeonBinder adds only the names of the rows beneath it.
+   - Shorten in Tidy Up and the `setNameInTitles` answer save on the card's own row, so type its full name there. `shortName` in `set_attributes_save` saves on the row you name.
+   - It is used **only when NeonBinder's own title doesn't fit** (something was left out, or it is over 80). A generated title that already fits does not change, and that is not a fault.
+4. **Drop Team when necessary** and **Drop Number when necessary** change no title. NeonBinder has already left the team or number out; the switch says that is fine for this row, so its cards stop asking. Shorten the wording first, then turn on Drop Team, then Drop Number, only for what those titles lost.
+5. If one card is still pink, edit that card's title. Keep the player's full name if you can, and use only abbreviations collectors recognize. If a tradeoff is uncertain, ask with two previews and their exact lengths. Never save an inaccurate title, or one over 80.
+6. Check the scope of a shared name (whole set, insert or parallel), then re-read several titles. Leave the family's other blue titles alone. Saving Shorten or a `setNameInTitles` answer rebuilds the title of **every card in that row**, not only the cards the question names. It replaces titles typed by hand, and listed cards are sent to eBay again. Preserve manual edits and active listing metadata: if the row has hand-typed titles or listed cards, ask the operator first. `shortName` in `set_attributes_save` changes no title already built. Don't regenerate titles any other way unless the operator asks. The "Fix card titles" list can be capped or leave out acknowledged warnings, so an empty list does not prove the titles changed.
+
+**Self Titled Parallels:** when an insert's parallels repeat its name (insert "Chrome Refractor", parallel "Black Refractor"), turn it on before the build. Otherwise titles read "Chrome Refractor Black Refractor". With it on, a Set name in titles saved on the insert does not reach its parallels: save it on the whole set or on the parallel.
+
+### Team names
+
+A shorter team name in titles (Fukuoka SoftBank Hawks as **Fukuoka Hawks**) is a short name saved on the team, not a Set name in titles. Never rename the team; report it for the admin.
 
 ### Established examples
 
-- ONIT Athlete -> **ONIT** in listing title; collectors search ONIT. Use whole-family Shorten then conditional drop controls. Parent and child may duplicate color/signature; keep Auto even when generator fails to add it.
+These are names for the whole row's **Set name in titles**, so each is typed with its year, brand and set, and the row's own name. None of them is permission to edit titles card by card.
+
+- ONIT Athlete -> **ONIT** in listing title; collectors search ONIT. Use whole-family Shorten. If parent and child repeat a color or finish, use Self Titled Parallels.
 - Topps Chrome Update Autographs: remove repeated Chrome Update in family so listing title prefix is still 2026 Topps Chrome Update, Auto remains; use across parallels. "VAR: All-Star Game SSP" avoids repeating Variation and retains meaningful designation.
-- Fukuoka SoftBank Hawks -> **Fukuoka Hawks** for listing SEO where appropriate, without renaming canonical team. Bandai team sets: shorten product to e.g. **2026 Bandai Professional Fan Stars Pacific League** (appropriate league; keep relevant product team when useful), then drop team/number as necessary. Similar approach for Choice sets. Remove Authentic where universal.
-- Bowman Chrome: remove duplicate Chrome in "Jumbo Chrome Autograph Relics" following 2026 Bowman Chrome; keep unique Jumbo/Auto/Relic. Spring Breakout repeated Mojo Refractor only once. Where appropriate shorten Autographs -> Auto, remove redundant Bowman/Chrome/Mega etc. only if not erasing distinct format. **Retain Prospect and Refractor over card numbers, use conditional drop controls after removing excess language.** Avoid manual title rewrites where the generator can apply the shared rule.
-- Stadium Club Credentials Gold Rainbow Foilboard: finish is valuable, don't destroy it just to retain team/number; use drop controls. Signed Credentials Auto preview must not remove useful player identity, duplicate AUTO, or omit signature entirely. JSN and Bucs are recognized contextual candidates; not universal permission to replace names.
+- Bandai team sets: shorten product to e.g. **2026 Bandai Professional Fan Stars Pacific League** (appropriate league; keep relevant product team when useful). Similar approach for Choice sets. Remove Authentic where universal.
+- Bowman Chrome: remove duplicate Chrome in "Jumbo Chrome Autograph Relics" following 2026 Bowman Chrome; keep unique Jumbo/Auto/Relic. Spring Breakout repeated Mojo Refractor only once. Where appropriate shorten Autographs -> Auto, remove redundant Bowman/Chrome/Mega etc. only if not erasing distinct format.
+- Stadium Club Credentials Gold Rainbow Foilboard: the finish is valuable, so keep it in the row's name. NeonBinder leaves out the team or number first. JSN and Bucs are recognized short names for a title that is still pink, not general permission to replace names.
 - Always preview. No title should falsely assert RC, autograph, serial, rarity or team. Don't substitute SEO for catalog accuracy.
 
 ## QR caption decisions
 
+NeonBinder writes the caption. Edit one only when it is pink or the operator asked for that edit; the wording advice below is for those captions.
+
 - **The serial number always stays.** On a serial-numbered card, `/N` is the last thing to drop, whatever the print run and whatever order the pieces come in. If the color or finish and `/N` do not both fit, drop the color: `#PTP-26 /100`, never `Black #PTP-26`.
-- Pink = must fix. Blue 16–20 is acceptable. Keep useful blue labels as they are unless actual ambiguity or operator asks. First resolve identity/tag/variant; autofill may fix caption without manual typing (e.g. Kyle Pitts Sr -> #107 Pitts).
+- Pink = must fix. Blue 16–20 is acceptable. Leave blue labels as they are unless the operator asks. First resolve identity/tag/variant; autofill may fix caption without manual typing (e.g. Kyle Pitts Sr -> #107 Pitts).
 - Determine collision risk: same printed card code across colors, image variations, signed/unsigned or distinct subjects. Label with enough distinction to match the correct physical card, not just repeated parallel name. Use number plus surname if sufficient, or number plus short finish where printed code identifies card. Retain AU for signed when shared with unsigned. Avoid obscure acronyms when a legible full word fits.
 - Prefer whole printed code including suffix, leading zeros and hyphen. Can omit # or spaces/abbreviate long surnames where necessary (don't change actual card number/name); don't strip variation suffix. Approved caption shortcuts: Jaxon Smith-Njigba = JSN, Pete Crow-Armstrong = PCA when resolving a pink; not a canonical rename. Use curated understandable abbreviations, not arbitrary initials. Compare exact measured preview length, readability and collision risk. Keep both names when needed for dual; alternatively keep identifying code and Dual AU.
 - Examples:
@@ -35,4 +88,4 @@ Listing title (eBay limit 80 characters) should identify card with accurate, hig
   - Stadium Club color/serial: #STC-AJ Gold RF /1 and #STC-AJ AU GoldRF /1 (signed vs unsigned). Compact Gold RF is for caption, not advice to abbreviate Refractor in title. Distinguish Luminous, Luminescent and Illuminator: #SS-1 Luminous, #SS-1 Luminescent, #SS-1 Illuminator. Repeated "Stadium Squad Luminous" alone not identifying.
   - For an overlength dual caption, a distinctive insert + printed number can suffice: **Black Color Blast #4** (20), if the card has no serial number and that uniquely identifies it; title remains unchanged. Recheck measured length for two-digit codes; only use this fallback when uniquely identifies.
   - Printing plates and numbered parallels always keep `/N`, then the code, then the finish if it fits. Use approved familiar abbreviations in captions only if legible and unique.
-- The generator accepts a caption that another card also has; that is not a bug, because the QR code identifies the card. Judge whether it is good enough for someone matching the sticker to the card in hand. If a clearer one fits 20, use it. If you are unsure, ask with candidate captions and measured lengths, grouped into one question where possible, and keep building the rest. Never leave a pink. Record before/after, scope, rule and decision maker. If manual caption already valid do not replace just to optimize aesthetic preference.
+- The generator accepts a caption that another card also has; that is not a bug, because the QR code identifies the card. Judge whether it is good enough for someone matching the sticker to the card in hand. If you are unsure, leave it and ask with candidate captions and measured lengths, grouped into one question where possible, and keep building the rest. Never leave a pink. Record before/after, scope, rule and decision maker. If manual caption already valid do not replace just to optimize aesthetic preference.
