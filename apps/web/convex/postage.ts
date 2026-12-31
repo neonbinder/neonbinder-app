@@ -685,7 +685,7 @@ export const buyLetterLabel = action({
       await failureFrom(response, "Could not buy the label.");
     }
 
-    const bought = (await response.json()) as {
+    const bought = (await response.json().catch(() => null)) as {
       shipmentId: string;
       trackingCode: string;
       labelUrl: string;
@@ -976,7 +976,9 @@ export const refreshTracking = action({
     }
 
     // NEO-1150 — cut to the known fields, as a bought label's tracker is.
-    const snapshot = knownTrackerFields((await response.json()) as TrackerSnapshot);
+    const snapshot = knownTrackerFields(
+      (await response.json().catch(() => null)) as TrackerSnapshot,
+    );
     // The write's validator would refuse a misshapen one with an error that
     // prints it.
     if (!fitsValidator(snapshot, trackerSnapshotValidator)) {

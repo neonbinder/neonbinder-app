@@ -3,7 +3,8 @@
  * NEO-1150 — server logs are streamed to a third party, so no `console.*` line
  * in the files that handle credentials, addresses or marketplace bodies may
  * carry a caught value or its text unscrubbed. Read from source: most of these
- * lines sit on failure paths no test drives.
+ * lines sit on failure paths no test drives. It catches the known names and
+ * shapes below, not every unscrubbed value: one held under another name passes.
  */
 
 import { readFileSync } from "node:fs";
@@ -40,12 +41,15 @@ const RAW_NAMES = [
   "msg",
   "message",
   "platformErrors",
+  "body",
+  "responseText",
+  "res",
 ];
 
 const RAW_PROPERTIES = new Set(["message", "reason", "error", "cause", "stack"]);
 
-/** Our own fixed words, not an error's text. */
-const FIXED_TEXT = new Set(["valueCheck.reason", "renamePlan.reason", "p.reason"]);
+/** Our own fixed words, or an HTTP status number, not an error's text. */
+const FIXED_TEXT = new Set(["valueCheck.reason", "renamePlan.reason", "p.reason", "res.status"]);
 
 const COMPARISONS = new Set([
   ts.SyntaxKind.InstanceOfKeyword,
@@ -62,13 +66,15 @@ function scan(fileName: string, text: string): { calls: number; raw: string[] } 
     if (ts.isCatchClause(node) && node.variableDeclaration) {
       tainted.add(node.variableDeclaration.name.getText());
     }
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "catch"
-    ) {
-      const handler = node.arguments[0];
-      if (handler && ts.isArrowFunction(handler) && handler.parameters[0]) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      const handler =
+        method === "catch" ? node.arguments[0] : method === "then" ? node.arguments[1] : undefined;
+      if (
+        handler &&
+        (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) &&
+        handler.parameters[0]
+      ) {
         tainted.add(handler.parameters[0].name.getText());
       }
     }
@@ -142,6 +148,12 @@ describe("no raw caught error reaches a server log (NEO-1150)", () => {
     "console.error(JSON.stringify({ error: err }));",
     "console.error(errText.slice(0, 300));",
     "console.log(`failed: ${detail}`);",
+    "console.log(body);",
+    "console.log(responseText);",
+    "console.log(res);",
+    "p.catch(function (oops) { console.warn(oops); });",
+    "p.then(ok, (oops) => console.warn(oops));",
+    "p.then(ok, function (oops) { console.warn(oops); });",
   ])("the scan catches %s", (snippet) => {
     expect(scan("sample.ts", snippet).raw).not.toEqual([]);
   });

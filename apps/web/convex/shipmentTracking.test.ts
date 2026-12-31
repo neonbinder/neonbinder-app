@@ -1494,6 +1494,24 @@ describe("postage.refreshTracking", () => {
     expect(row?.scans).toBeUndefined();
   });
 
+  test("a 2xx body that isn't JSON is a failed check, and none of it is logged (NEO-1150)", async () => {
+    const t = convexTest(schema, modules);
+    const purchaseId = await seedPurchase(t);
+    recordingStub(async () => new Response(`<html>${ADDRESS.line1}`, { status: 200 }));
+    const spies = (["log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+
+    await expect(
+      t.withIdentity({ subject: USER }).action(api.postage.refreshTracking, { purchaseId }),
+    ).rejects.toThrow("Could not check for new scans.");
+    const logged = spies.flatMap((spy) => spy.mock.calls.map((c) => c.join(" "))).join("\n");
+    spies.forEach((spy) => spy.mockRestore());
+
+    expect(logged).not.toContain(ADDRESS.line1);
+    expect(logged).not.toContain("<html>");
+  });
+
   test("a second refresh inside 60s is answered from the row, with no call out", async () => {
     const t = convexTest(schema, modules);
     const purchaseId = await seedPurchase(t, {
@@ -2005,6 +2023,31 @@ describe("postage.buyLetterLabel", () => {
         expect(rows).toHaveLength(0);
       },
     );
+
+    test("a 2xx body that isn't JSON says to check EasyPost, and none of it is logged", async () => {
+      const t = convexTest(schema, modules);
+      stubFetch(async () => new Response(`<html>${ADDRESS.line1}`, { status: 200 }));
+      const spies = (["log", "warn", "error"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation(() => {}),
+      );
+
+      await expect(
+        t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+          shipmentId: SHIPMENT,
+          rateId: "rate_1",
+          weightOz: 1,
+          to: ADDRESS,
+        }),
+      ).rejects.toThrow(
+        "EasyPost accepted the purchase but returned no label. Check your EasyPost dashboard before buying again.",
+      );
+      const lines = spies.flatMap((spy) => spy.mock.calls.map((c) => c.join(" ")));
+      spies.forEach((spy) => spy.mockRestore());
+
+      expect(lines).toEqual([JSON.stringify({ msg: "label_purchase_response_unreadable" })]);
+      const rows = await t.run(async (ctx: Ctx) => ctx.db.query("labelPurchases").collect());
+      expect(rows).toHaveLength(0);
+    });
   });
 
   test("a buy response without a tracker still records the purchase", async () => {
