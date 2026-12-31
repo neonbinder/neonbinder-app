@@ -802,6 +802,12 @@ describe("parseSlTeamCard (NEO-343)", () => {
   const refused = (residual: string) =>
     expect(parseSlTeamCard(residual)).toEqual({});
 
+  test("a no-claim cell followed by \"Team\" names no team (NEO-1109)", () => {
+    for (const cell of ["N/A", "None", "TBD", "Unknown", "No Team Listed"]) {
+      refused(`${cell} Team`);
+    }
+  });
+
   test("every real 2013 Topps team card reads as its bare team name", () => {
     expect(REAL_2013_TEAM_ROWS).toHaveLength(31);
     for (const row of REAL_2013_TEAM_ROWS) {

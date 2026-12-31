@@ -51,7 +51,7 @@
 // NOT PROVED HERE (convex/mcp/*.test.ts are the proof): OAuth access tokens and their audience,
 // scope narrowing and the 403 `insufficient_scope` answer, rate limits, a non-admin's empty tool
 // list, batch refusal, the 405s, and every other tool.
-import { test, expect, LAUNCH_GATE } from "../../support/fixtures";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { anyPlayerChip, cardTitle, closeCardDrawer, openCardDrawer, playerChip } from "../../support/also-pictured";
 import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { MCP_INIT_PARAMS, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
@@ -236,6 +236,8 @@ test(
       await expect(row("No Team")).toBeVisible();
       await expect(page.getByText(TEAM_TEXT)).toHaveCount(0);
       await expect(needsYouPill(page), "the card has nothing left to ask").toHaveCount(0);
+      // The set's page only: the key is never shown here (SECRET, header).
+      await expectAccessible(page, { label: "Checklist, team text answered No Team" });
 
       // ══ 7. CLEANUP: the key is revoked, so none is left behind (no /mcp check after it; header) ══
       await page.goto("/profile/api-keys");

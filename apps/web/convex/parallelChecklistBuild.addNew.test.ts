@@ -1197,6 +1197,56 @@ describe("a copy keeps the rebuild's number rule", () => {
   });
 });
 
+describe("NEO-1109 — a marketplace number that differs from the checklist row's only by capitals", () => {
+  /** The source card #89B-12, the marketplace's "pm-12" paired by prefix, the checklist row "PM-12". */
+  async function scenario(collected: boolean) {
+    const t = convexTest(schema, modules);
+    const { sport, setName, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    const griffey = await insertPlayer(t, sport, "Ken Griffey Jr.");
+    await insertCard(t, insert, {
+      cardNumber: "89B-12",
+      cardName: "Ken Griffey Jr.",
+      playerIds: [griffey],
+      playerLinks: [{ playerId: griffey, nameOnCard: "Ken Griffey Jr." }],
+    });
+    if (collected) {
+      const held = await insertCard(t, parallelId, {
+        cardNumber: "500",
+        cardName: "Someone Else",
+        platformData: { bsc: { ref: "bsc-500", src: "b0" } },
+      });
+      await collectedBy(t, held);
+      bscState.cards.push({ cardNumber: "500", cardName: "Someone Else", platformRef: "bsc-500" });
+    }
+    await linkChecklist(t, setName, parallelId, [
+      { number: "PM-12", players: ["Ken Griffey Jr."], teams: [] },
+    ]);
+    bscState.cards.push({
+      cardNumber: "pm-12",
+      cardName: "Ken Griffey Jr.",
+      players: ["Ken Griffey Jr."],
+      platformRef: "bsc-1",
+      sourceBscSetSlug: "anime-kanji",
+    });
+    const result = await build(t, parallelId);
+    const cards = await cardsOn(t, parallelId);
+    return { result, number: cards.find((c) => c.platformData.bsc?.ref === "bsc-1")?.cardNumber };
+  }
+
+  test("a rebuilt copy stores the checklist row's spelling", async () => {
+    const { result, number } = await scenario(false);
+    expect(result.mode).toBe("rebuild");
+    expect(number).toBe("PM-12");
+  });
+
+  test("a copy added to a collected parallel stores the checklist row's spelling", async () => {
+    const { result, number } = await scenario(true);
+    expect(result.mode).toBe("addNew");
+    expect(number).toBe("PM-12");
+  });
+});
+
 describe("a build asked to only look for new cards never turns into a replacement", () => {
   test("nothing is collected any more: blocked, nothing deleted or written", async () => {
     const t = convexTest(schema, modules);

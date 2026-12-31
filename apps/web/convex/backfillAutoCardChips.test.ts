@@ -266,6 +266,23 @@ describe("what an armed run adds", () => {
     expect((await get(t, id)).cardName).toBe("Tremor / Aftershock MAS / OFH");
   });
 
+  test("a stadium whose name opens with a tag's letters gets STAD and no BC chip", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    const id = await t.run((ctx) =>
+      insertTestCard(ctx, {
+        selectorOptionId: fx.leafId,
+        cardNumber: "91",
+        cardName: "BC Place Stadium",
+        platformData: {},
+        sortOrder: 91,
+        lastUpdated: 1,
+      }),
+    );
+    await t.action(internal.backfillAutoCardChips.run, ARMED);
+    expect((await get(t, id)).attributes).toEqual(["STAD"]);
+  });
+
   test("pages resume from the cursor and sum to the whole run", async () => {
     const { t } = await setup();
     vi.stubEnv(ENV_FLAG, "1");

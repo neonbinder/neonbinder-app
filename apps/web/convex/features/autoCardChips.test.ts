@@ -176,6 +176,12 @@ describe("ruleNameOf", () => {
   });
 });
 
+describe("ruleNameOf: a word inside the name is not a tag", () => {
+  test("BC in \"BC Place Stadium\" stays on the name and gives no chip", () => {
+    expect(ruleNameOf("BC Place Stadium", TAGS)).toEqual({ name: "BC Place Stadium", codes: [] });
+  });
+});
+
 describe("autoCardChips: names that must NOT be tagged (adversarial)", () => {
   const rawhide = [{ name: "Rawhide", location: "Visalia" }];
 
