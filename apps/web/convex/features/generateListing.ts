@@ -92,7 +92,7 @@ import {
   type AttributeTagEntry,
 } from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
-import { isNoNumber } from "../../lib/cards/card-number";
+import { isNoNumber, saysNoNumber } from "../../lib/cards/card-number";
 import type { DescribedFeatureFacts } from "./deriveCardFeatures";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -350,6 +350,12 @@ export type ListingCardInputs = {
    * builder's own.
    */
   preNeo1075?: true;
+  /**
+   * NEO-1099 (existing text is never rewritten): the title with its "NNO" words
+   * taken out and nothing else changed, as the NEO-1075 repair writes an older
+   * title. Set only by `earlierBuildInputs`.
+   */
+  nnoWordsRemoved?: true;
   /**
    * NEO-1099 (existing text is never rewritten): build the title as it was
    * built before NEO-1099's cut order and title rules: the frozen cut table
@@ -769,7 +775,10 @@ type MakerInputs = Pick<
 function makerNameAt(words: readonly string[], inputs: MakerInputs): Set<number> {
   const out = new Set<number>();
   if (inputs.preNeo1099 === true) return out;
-  const maker = wordsOf(knownMaker(inputs) ?? "").map(bareWord);
+  const named = knownMaker(inputs);
+  // Every autograph word holds "au"; this is asked often, so most makers stop here.
+  if (!named || !/au/i.test(named)) return out;
+  const maker = wordsOf(named).map(bareWord);
   if (!maker.some((w) => AUTO_WORDS.has(w))) return out;
   const bare = words.map(bareWord);
   for (let i = 0; i + maker.length <= bare.length; i += 1) {
@@ -1275,10 +1284,11 @@ function olderBuildInputs(
  * title rules, so each is derived from `preNeo1099Inputs(current)`, and one
  * more form is today's inputs with only that (NEO-1075 ships with NEO-1099, so
  * on an "NNO" card that form has both: today's inputs with `preNeo1099` and
- * `preNeo1075`). NEO-1099: a league is flagged (`splitSeason`, high school) on
- * its own day, so a title built by today's rules before that is one more form:
- * today's inputs without those two facts, when either is set. Today's build is
- * the caller's own `inputs`.
+ * `preNeo1075`; and an "NNO" card also has what the NEO-1075 repair writes,
+ * `preNeo1099` alone and each form with `nnoWordsRemoved`). NEO-1099: a league
+ * is flagged (`splitSeason`, high school) on its own day, so a title built by
+ * today's rules before that is one more form: today's inputs without those two
+ * facts, when either is set. Today's build is the caller's own `inputs`.
  */
 export function earlierBuildInputs(current: ListingCardInputs): ListingCardInputs[] {
   // NEO-915: every earlier build also predates the name of a tag whose chip is
@@ -1295,6 +1305,12 @@ export function earlierBuildInputs(current: ListingCardInputs): ListingCardInput
     // form is too unless the chips' own tokens changed (an old alias).
     const sameTokens = otherAttributesOf(base).join("\n") === otherAttributesOf(inputs).join("\n");
     out.push(base, ...olderBuildInputs(base, { preNeo693: true, preNeo743: sameTokens }));
+  }
+  // NEO-1075: on a card numbered "NNO" the repair writes one of two things: the
+  // title as built just before NEO-1099, without the number, or an older title
+  // with only its "NNO" words taken out. Both are the builder's own.
+  if (printed !== production) {
+    out.push(production, ...out.map((build) => ({ ...build, nnoWordsRemoved: true as const })));
   }
   if (current.splitSeason === true || current.teamSplits?.some((s) => s.highSchool === true)) {
     out.push(withoutLeagueFacts(current));
@@ -1441,13 +1457,13 @@ const LEVEL_KEEPS_WORDS: ReadonlySet<string> = new Set([...AUTO_WORDS, ...SIGNAT
 
 /**
  * NEO-1099 (rulings 3b, 11) — how many words at the start of `words` the set
- * says once for the level: the year, and under the set itself (`topLevel`) the
- * maker's words too. An autograph or signature word is one of them only as
- * part of the maker's whole name said again.
+ * says once for the level, at every level: the year and the maker's words. An
+ * autograph or signature word is one of them only as part of the maker's whole
+ * name said again.
  */
-function openingRun(words: readonly string[], inputs: ListingCardInputs, topLevel: boolean): number {
+function openingRun(words: readonly string[], inputs: ListingCardInputs): number {
   const year = inputs.year?.trim().toLowerCase();
-  const maker = topLevel ? wordsOf(knownMaker(inputs) ?? "") : [];
+  const maker = wordsOf(knownMaker(inputs) ?? "");
   const lower = words.map((word) => word.toLowerCase());
   let at = 0;
   while (at < lower.length) {
@@ -1469,19 +1485,14 @@ function openingRun(words: readonly string[], inputs: ListingCardInputs, topLeve
  * Only a level whose own name (`raw`) opens with one loses any: the set's year
  * inside a name stays (NEO-1023).
  */
-function withoutOpeningWords(
-  name: string,
-  raw: string,
-  inputs: ListingCardInputs,
-  topLevel: boolean,
-): string {
+function withoutOpeningWords(name: string, raw: string, inputs: ListingCardInputs): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
-  if (openingRun(raw.trim().split(/\s+/), inputs, topLevel) === 0) return words.join(" ");
-  return words.slice(openingRun(words, inputs, topLevel)).join(" ");
+  if (openingRun(raw.trim().split(/\s+/), inputs) === 0) return words.join(" ");
+  return words.slice(openingRun(words, inputs)).join(" ");
 }
 
 /**
- * NEO-1099 (ruling 12) — `name` without the maker's words elsewhere in it
+ * NEO-1099 (ruling 12) — `name` without the maker's words that do not open it
  * ("Team Finest"), which are held back and offered back last. Autograph and
  * signature words stay.
  */
@@ -1530,6 +1541,17 @@ function saidBefore(words: string, name: string, inputs: ListingCardInputs): boo
 const TYPE_NAME_FOLLOWS_LEVEL = true;
 function typeNameAsSaid(typeName: string): string {
   return singularTypeName(typeName);
+}
+
+/**
+ * NEO-1099 (ruling 13) — "Insert" and "Parallel", singular or plural, are
+ * filler: they never cost a trim (`cutToFit`). Any other type name
+ * ("Autographs", "Relics") says something and is cut and trimmed for like any
+ * other word. Read through the role helper (NEO-334).
+ */
+function isFillerTypeName(typeName: string | undefined): boolean {
+  const kind = variantTypeKindFromTitle(typeName);
+  return kind === "insert" || kind === "parallel";
 }
 
 /** Is `text` the Base kind's word ("Base", "Bases"), read through the role helper? */
@@ -1650,10 +1672,10 @@ export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] 
  * NEO-864: the top level also drops its leading words that are the set's last
  * words ("Topps Chrome Update" + "Chrome Update Autographs" → "Autographs").
  *
- * NEO-1099: the year and the maker's words are dropped only where they open a
- * name (`openingRun`). A level the set already says, and a maker's word
- * elsewhere in a name, are held back (`LevelParts.held`). A maker's name is
- * never the title's autograph word.
+ * NEO-1099: the year and the maker's words that open a name are said once, at
+ * every level (`openingRun`). A level the set already says, and a maker's word
+ * that does not open its name, are held back (`LevelParts.held`). A maker's
+ * name is never the title's autograph word.
  */
 function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   const year = inputs.year?.trim();
@@ -1694,7 +1716,7 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
             ? value
             : afterSetTail(value, withoutMakerName(joined, inputs));
         if (current) {
-          const whole = once(withoutOpeningWords(once(raw), raw, inputs, true));
+          const whole = once(withoutOpeningWords(once(raw), raw, inputs));
           text = withoutMakerWords(whole, inputs) || undefined;
           if (whole && whole !== text) held = whole;
         } else {
@@ -1716,7 +1738,7 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
         trimmed = parallelAfterInsert(raw, above.text);
       }
       const whole = current
-        ? withoutOpeningWords(trimmed, raw, inputs, false)
+        ? withoutOpeningWords(trimmed, raw, inputs)
         : stripDoubledWords(trimmed, inputs);
       const stripped = current ? withoutMakerWords(whole, inputs) : whole;
       const before = [head(), ...said].filter(Boolean).join(" ");
@@ -2014,6 +2036,8 @@ type TitleState = {
     /** NEO-1099: the level's held-back words are in (`LevelParts.held`). */
     heldIn?: boolean;
     heldTypeIn?: boolean;
+    /** NEO-1099: the level's type name is filler (`isFillerTypeName`). */
+    filler?: boolean;
   }>;
   /** NEO-1099: the split season's end is in (`DescriptionParts.season`). */
   seasonIn: boolean;
@@ -2346,7 +2370,8 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
   const words = pieces
     .filter(([, text]) => Boolean(text))
     .map(([piece, text]) =>
-      text.replace(periods, (match: string) => {
+      // Rendered often: a piece with no period skips the search for one.
+      !text.includes(".") ? text : text.replace(periods, (match: string) => {
         // More than the one character: a run of initials.
         if (match.length > 1) {
           const n = runs.get(piece) ?? 0;
@@ -2510,7 +2535,8 @@ function cardNameAsSpelled(
   cardName: string,
   linked: { playerNames: string[]; printedPlayerNames: string[]; cameoNames: string[] },
 ): string {
-  const name = cardName.replace(DOUBLED_APOSTROPHE, "$1");
+  // Runs of spaces go first: `PEOPLE_SEPARATOR` is quadratic on a very long one.
+  const name = cardName.replace(/\s+/g, " ").replace(DOUBLED_APOSTROPHE, "$1");
   const names = [...linked.playerNames, ...linked.cameoNames];
   const spelled = (part: string): string => {
     if (names.includes(part)) return part;
@@ -2531,7 +2557,13 @@ type TitleNaming = {
   own: Set<string>;
 };
 
-function titleNaming(inputs: ListingCardInputs): TitleNaming {
+/**
+ * NEO-1099: `asTyped` names the card as its own name is typed, not respelled as
+ * its linked players are. The sticker caption reads it so.
+ */
+type NamingOptions = { asTyped?: boolean };
+
+function titleNaming(inputs: ListingCardInputs, options: NamingOptions = {}): TitleNaming {
   const players = distinctNames(inputs.playerNames);
   const printed = distinctNames(inputs.printedPlayerNames);
   const cameos = distinctNames(inputs.cameoNames);
@@ -2553,7 +2585,7 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
   }
   const typed = subjectOf(inputs);
   const subject =
-    typed && inputs.preNeo1099 !== true
+    typed && inputs.preNeo1099 !== true && options.asTyped !== true
       ? cardNameAsSpelled(typed, {
           playerNames: players,
           printedPlayerNames: printed,
@@ -2600,12 +2632,15 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
  * name). Reads `titleNaming`, so the chips and the title cannot disagree.
  * `byName`: the card has a name the title was built from.
  */
-export function titleSubjectParts(inputs: ListingCardInputs): {
+export function titleSubjectParts(
+  inputs: ListingCardInputs,
+  options: NamingOptions = {},
+): {
   subject?: string;
   people: string[];
   byName: boolean;
 } {
-  const naming = titleNaming(inputs);
+  const naming = titleNaming(inputs, options);
   return {
     ...(naming.subject ? { subject: naming.subject } : {}),
     people: naming.people.map((p) => p.full),
@@ -2620,10 +2655,11 @@ export function titleSubjectParts(inputs: ListingCardInputs): {
  * out) is its first-name short form (`withoutFirstName`, the title's step 23
  * cut) less its generational suffix (`withoutSuffixes`, step 13). A person
  * with no short form (one word) keeps the name it has. Additive: no title
- * path calls it.
+ * path calls it. NEO-1099: a card name is said as typed (ruling 6 is the
+ * title's alone).
  */
 export function titleSurnames(inputs: ListingCardInputs): string[] {
-  const naming = titleNaming(inputs);
+  const naming = titleNaming(inputs, { asTyped: true });
   if (naming.subject) return [naming.subject];
   return naming.people.map(({ full, short }) => withoutSuffixes(short ?? full));
 }
@@ -2677,6 +2713,9 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
       abbreviated: false,
       typeIn: !!level.typeName,
       textIn: true,
+      ...(inputs.preNeo1099 !== true && isFillerTypeName(level.typeName ?? level.heldTypeName)
+        ? { filler: true }
+        : {}),
     })),
     players,
     cameos,
@@ -2996,7 +3035,6 @@ const CUT_TABLE: CutTable = {
     ROW.caseHit,
     ROW.cameo,
     ROW.team,
-    ROW.rookieAsRc,
     ROW.number,
     ROW.shortPrint,
     ROW.rc,
@@ -3049,6 +3087,8 @@ type Cut = {
   real: boolean;
   /** Steps 5-6 (and, before NEO-1099, 4): AUTO, RC or RELIC the title already says. */
   repeat: boolean;
+  /** NEO-1099: steps 7-8 of a filler type name; it goes before any trim. */
+  filler?: true;
   out: boolean;
   /**
    * NEO-693 — the cut does not apply right now (a variation token already past
@@ -3137,6 +3177,12 @@ type Cut = {
  *
  * Before every cut, while the title is over 80, the small trims are tried
  * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
+ *
+ * NEO-1099 (ruling 13, "filler never costs"): a title that holds "Insert" or
+ * "Parallel" (steps 7-8; no other type name) is never trimmed. When trimming
+ * it would fit, the filler goes instead, top level first, and the trims are
+ * worked out without it (`cutToFit`); it comes back only into a title that
+ * needs no trim.
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
@@ -3274,6 +3320,7 @@ function planCuts(state: TitleState, repeats: Repeats, table: CutTable): Cut[] {
       false,
       index,
     );
+    if (now.filler) cuts[cuts.length - 1].filler = true;
   });
   for (const t of tokens("sport")) toggle(rows.sport, t);
   for (const t of tokens("rookie")) toggle(rows.secondRookie, t);
@@ -3491,10 +3538,20 @@ function cutToFit(
   const { state, repeats } = fullTitleState(inputs, parts);
   const table = cutTableOf(inputs);
   const length = () => renderTitle(state).length;
-  const fitsNow = () => length() <= LISTING_TITLE_MAX;
+  // NEO-1099 (ruling 13): a title holding filler fits only with no trim.
+  const fillerIn = () => state.levels.some((l) => l.filler && (l.typeIn || l.heldTypeIn));
+  const fitsUntrimmed = () => {
+    const inForce = state.trims;
+    state.trims = NO_TRIMS;
+    const fits = length() <= LISTING_TITLE_MAX;
+    state.trims = inForce;
+    return fits;
+  };
+  const fitsNow = () =>
+    length() <= LISTING_TITLE_MAX && (!hasTrims(state.trims) || !fillerIn() || fitsUntrimmed());
   // The small trims (NEO-711, NEO-713): the combination of instances that
   // removes the fewest characters and brings the title to 80, or none at all.
-  const chooseForNow = (): TrimSelection | undefined => {
+  const trimsToFit = (): TrimSelection | undefined => {
     state.trims = NO_TRIMS;
     const found: TrimInstance[] = [];
     const untrimmed = renderTitle(state, found).length;
@@ -3502,18 +3559,34 @@ function cutToFit(
     const chosen = chooseTrims(found, untrimmed - LISTING_TITLE_MAX);
     if (!chosen) return undefined;
     state.trims = chosen;
-    const fits = fitsNow();
+    const fits = length() <= LISTING_TITLE_MAX;
     state.trims = NO_TRIMS;
     return fits ? chosen : undefined;
   };
-  const trimToFit = (): boolean => {
-    const chosen = chooseForNow();
-    state.trims = chosen ?? NO_TRIMS;
-    return chosen !== undefined;
+  const chooseForNow = (): TrimSelection | undefined => {
+    const chosen = trimsToFit();
+    return chosen && hasTrims(chosen) && fillerIn() ? undefined : chosen;
   };
 
   const planned = planCuts(state, repeats, table);
   const done: Cut[] = [];
+  // NEO-1099 (ruling 13): a title holding filler that would need a trim loses
+  // the filler instead (steps 7-8, top level first), and the trims are worked
+  // out without it. A title no trim can bring to the cap keeps it until its
+  // step, so the cut order is otherwise unchanged.
+  const trimToFit = (): boolean => {
+    let chosen = trimsToFit();
+    for (const cut of planned) {
+      if (!chosen || !hasTrims(chosen) || !fillerIn()) break;
+      if (!cut.filler || cut.out) continue;
+      cut.cut();
+      cut.out = true;
+      done.push(cut);
+      chosen = trimsToFit();
+    }
+    state.trims = chosen ?? NO_TRIMS;
+    return chosen !== undefined;
+  };
   // Before step 1, whether or not the card has anything to cut at step 1.
   if (!fitsNow()) trimToFit();
   for (const cut of planned) {
@@ -3658,7 +3731,7 @@ export function assessListingTitle(
   }
   const firstNameLost = chosen.firstNamesLost > 0;
   return {
-    title: chosen.title,
+    title: inputs.nnoWordsRemoved === true ? withoutNoNumberWords(chosen.title) : chosen.title,
     fits: chosen.fits,
     firstNameLost,
     dropped: withoutQuietSteps(
@@ -3671,6 +3744,11 @@ export function assessListingTitle(
     tidyUpSteps: chosen.tidyUpSteps,
     coreFits: !chosen.tidyUp && !boxUsed,
   };
+}
+
+/** NEO-1099: `title` without its "NNO" words, as the NEO-1075 repair takes them out. */
+function withoutNoNumberWords(title: string): string {
+  return title.split(" ").filter((word) => !saysNoNumber(word)).join(" ").trim();
 }
 
 /**

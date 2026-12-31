@@ -564,13 +564,12 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
     "Variation",
   ];
 
-  test("for any inputs: fits is the length test, and nothing that is never cut is cut", () => {
-    const rand = mulberry32(20260902);
-    const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)];
-    const words = (n: number) =>
-      Array.from({ length: n }, () => pick(WORDS)).join(" ");
-
-    for (let i = 0; i < 2000; i++) {
+  // Every input is drawn here, from one seed in one order, and checked a slice
+  // at a time: all of them in one test ran close to the time limit.
+  const rand = mulberry32(20260902);
+  const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)];
+  const words = (n: number) => Array.from({ length: n }, () => pick(WORDS)).join(" ");
+  const fuzzed = Array.from({ length: 2000 }, () => {
       // Card numbers stay within real-world shape (BSC/SportLots numbers are a
       // handful of characters; sku.ts already caps its own copy at 10).
       const cardNumber = `${Math.floor(rand() * 100000)}${
@@ -616,6 +615,13 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
         parallelIsRole: rand() < 0.5,
       };
 
+    return inputs;
+  });
+  const SLICE = 500;
+
+  test.each([0, 500, 1000, 1500])("for any inputs (from %i): fits is the length test, and nothing that is never cut is cut", (from) => {
+    for (const inputs of fuzzed.slice(from, from + SLICE)) {
+      const { cardNumber } = inputs;
       const a = assessListingTitle(inputs);
       const { title, dropped } = a;
       const context = JSON.stringify(inputs);
@@ -1299,11 +1305,11 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", (
     expect(a.dropped).toEqual([]);
   });
 
-  test("a label that fits again with the fewest trims comes back (NEO-713)", () => {
-    // One word shorter than the case above: the refill puts "Insert" back and
-    // takes only the "#" off to make room ("Jr." stays); "Parallel" stays out.
+  test("a label does not come back when it would need a trim (NEO-1099, ruling 13)", () => {
+    // One word shorter than the case above: "Insert" would fit with the "#"
+    // off (NEO-713 put it back so), and filler never costs that.
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Club"] });
-    expect(a.title).toBe("1996 Score Dugout Collection Insert Gold Ken Griffey Jr. 5 Seattle Mariners Club");
+    expect(a.title).toBe("1996 Score Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Club");
     expect(a.dropped).toEqual([]);
   });
 

@@ -12,6 +12,7 @@ import {
   generateListingTitle,
   leftOutOfTitle,
   preNeo1075Inputs,
+  preNeo1099Inputs,
   preNeo693Inputs,
   preNeo742Inputs,
   preNeo743Inputs,
@@ -114,7 +115,9 @@ describe("a title stored with #NNO is still the builder's own", () => {
     attributeTags: [{ token: "XYZ", meaning: { name: "Xyzzy", chip: "SP" } }],
   };
 
-  const flagged = preNeo1075Inputs(rich);
+  // Every title that says "#NNO" was written by the rules before NEO-1099,
+  // which ships with NEO-1075.
+  const flagged = preNeo1075Inputs(preNeo1099Inputs(rich));
   const oldest = preNeo852Inputs(preNeo864Inputs(flagged));
   const builds: Array<[string, ListingCardInputs]> = [
     ["today's", flagged],

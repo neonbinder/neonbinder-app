@@ -526,40 +526,40 @@ describe("every combination keeps to one autograph word, and a signed card still
   const boxes = [undefined, "2026 Topps Chrome Gold", "2026 Topps Chrome Autographs Gold AU Refractor"];
   const lengths = [undefined, 84, 100];
 
-  test("no title carries two, and a card whose names say none still gets AUTO under 80", () => {
+  // One test a set: all of them in one ran close to the time limit.
+  test.each(sets)("%s: no title carries two, and a card whose names say none still gets AUTO under 80", (setName) => {
     let checked = 0;
-    for (const setName of sets)
-      for (const titleLevels of levels)
-        for (const cardVariation of variations)
-          for (const subjectName of subjects)
-            for (const setShortName of boxes)
-              for (const length of lengths) {
-                const raw: ListingCardInputs = {
-                  ...CARD,
-                  setName,
-                  ...(titleLevels ? { titleLevels } : {}),
-                  ...(cardVariation ? { cardVariation } : {}),
-                  ...(subjectName ? { subjectName } : {}),
-                  ...(setShortName ? { setShortName } : {}),
-                };
-                const inputs = length ? atFullLength(raw, length) : raw;
-                const a = assessListingTitle(inputs);
-                const label = JSON.stringify({ setName, titleLevels, cardVariation, subjectName, setShortName, length });
-                const nameSays = autographWords(subjectName ?? "").length > 0;
-                const namesSay = autographWords(
-                  a.shortNameUsed ? titleBoxText(setShortName ?? "") : titleDescriptionOf(inputs),
-                ).length > 0;
-                const found = autographWords(a.title, ["Juan Brito"]);
-                // At most one, ever: the set, the names, the card's name, the type names and the variation.
-                expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
-                if (!length && !nameSays && !namesSay && !setShortName && a.title.length <= LISTING_TITLE_MAX) {
-                  // A type name yields: it never stops AUTO. Only the variation's name does.
-                  const varSays = !!cardVariation && autographWords(cardVariation).length > 0;
-                  if (!varSays) expect(found, `${label} -> ${a.title}`).toContain("auto");
-                }
-                checked += 1;
+    for (const titleLevels of levels)
+      for (const cardVariation of variations)
+        for (const subjectName of subjects)
+          for (const setShortName of boxes)
+            for (const length of lengths) {
+              const raw: ListingCardInputs = {
+                ...CARD,
+                setName,
+                ...(titleLevels ? { titleLevels } : {}),
+                ...(cardVariation ? { cardVariation } : {}),
+                ...(subjectName ? { subjectName } : {}),
+                ...(setShortName ? { setShortName } : {}),
+              };
+              const inputs = length ? atFullLength(raw, length) : raw;
+              const a = assessListingTitle(inputs);
+              const label = JSON.stringify({ setName, titleLevels, cardVariation, subjectName, setShortName, length });
+              const nameSays = autographWords(subjectName ?? "").length > 0;
+              const namesSay = autographWords(
+                a.shortNameUsed ? titleBoxText(setShortName ?? "") : titleDescriptionOf(inputs),
+              ).length > 0;
+              const found = autographWords(a.title, ["Juan Brito"]);
+              // At most one, ever: the set, the names, the card's name, the type names and the variation.
+              expect(found.length, `${label} -> ${a.title}`).toBeLessThanOrEqual(1);
+              if (!length && !nameSays && !namesSay && !setShortName && a.title.length <= LISTING_TITLE_MAX) {
+                // A type name yields: it never stops AUTO. Only the variation's name does.
+                const varSays = !!cardVariation && autographWords(cardVariation).length > 0;
+                if (!varSays) expect(found, `${label} -> ${a.title}`).toContain("auto");
               }
-    expect(checked).toBe(sets.length * levels.length * variations.length * subjects.length * boxes.length * lengths.length);
+              checked += 1;
+            }
+    expect(checked).toBe(levels.length * variations.length * subjects.length * boxes.length * lengths.length);
   });
 });
 

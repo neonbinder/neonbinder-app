@@ -1093,7 +1093,8 @@ describe("NEO-1099 real cards", () => {
         isRookie: true,
         ...nfl("Las Vegas", "Raiders"),
       }),
-      "2026 Topps Midnight Rookie Horizon Signature Insert Fernando Mendoza RHS-FM AUTO",
+      // Ruling 13: "Insert" would cost the "#" and the "s", so it goes.
+      "2026 Topps Midnight Rookie Horizon Signatures Fernando Mendoza #RHS-FM AUTO",
       "2026 Topps Midnight RC Horizon Signatures Fernando Mendoza #RHS-FM AUTO Raiders",
     ],
     [
@@ -1136,7 +1137,8 @@ describe("NEO-1099 real cards", () => {
         printRun: 75,
         ...nfl("Pittsburgh", "Steelers"),
       }),
-      "2026 Topps Inception Aqua Parallel TJ Watt #129 /75 Pittsburgh Steelers Football",
+      // Ruling 13: "Parallel" would cost the periods, so it goes and they stay.
+      "2026 Topps Inception Aqua T.J. Watt #129 /75 Pittsburgh Steelers Football",
       "2026 Topps Inception Aqua Parallel TJ. Watt 129 /75 Pittsburgh Steelers Football",
     ],
     [

@@ -591,7 +591,7 @@ function withoutDroppable(piece: Piece, droppable: ReadonlySet<string>): Piece |
  */
 function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, words: CaptionWords): Piece | undefined {
   if (!name || words.playerShortNames.size === 0) return undefined;
-  const { subject, people } = titleSubjectParts(inputs);
+  const { subject, people } = titleSubjectParts(inputs, { asTyped: true });
   if (subject) return undefined;
   const surnames = titleSurnames(inputs);
   let swapped = false;
@@ -611,7 +611,7 @@ function shortNamePiece(inputs: ListingCardInputs, name: Piece | undefined, word
  * never does.
  */
 function closedNamePiece(inputs: ListingCardInputs, name: Piece | undefined): Piece | undefined {
-  if (!name || titleSubjectParts(inputs).subject) return undefined;
+  if (!name || titleSubjectParts(inputs, { asTyped: true }).subject) return undefined;
   const closed = titleSurnames(inputs).filter(Boolean).map((surname) => surname.replace(/\s+/g, ""));
   return { ...name, text: closed.join(" & "), of: name };
 }

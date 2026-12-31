@@ -920,8 +920,8 @@ describe("NEO-535 the box (Set name in titles)", () => {
 
     test("the fixture fits but its team is out: that alone is Tidy Up", () => {
       const a = assessListingTitle(chromamax);
-      // NEO-713: the refill re-picks the fewest trims, so "Insert" is back and the "#" is the trim.
-      expect(a.title).toBe("2026 Pulse Aura Chromamax Insert Special Purple Light Blue Chase Dollander CM-CD");
+      // NEO-1099 (ruling 13): "Insert" would cost the "#", so it stays out.
+      expect(a.title).toBe("2026 Pulse Aura Chromamax Special Purple Light Blue Chase Dollander #CM-CD");
       expect(a.fits).toBe(true);
       expect(a.firstNameLost).toBe(false);
       expect(a.dropped).toEqual(["Colorado Rockies"]);
@@ -1315,11 +1315,14 @@ describe("NEO-535 an insert's name enters the title on its ROLE, never on its na
   test("a row named Base under an Insert type is an insert called Base: name and label", () => {
     const facts = titleChainFacts([row("Base"), type("Insert"), setRow]);
     expect(facts).toMatchObject({ insertNameValue: "Base", insertIsRole: true });
-    const a = assessListingTitle({ ...card, insertName: facts.insertNameValue });
-    // 81 in full. NEO-711: the "#" is trim 1, tried before step 7 ("Insert"),
-    // so it alone goes and the label stays. It was "... Base George Brett
-    // #91A-AA1234567 Baseball" (74), the label cut.
-    expect(a.title).toBe(`2024 Topps ${set} Base Insert George Brett 91A-AA1234567 Baseball`);
+    // One digit off the fixture's number, so the whole title is 80 with its
+    // "#": NEO-1099 (ruling 13) keeps a label only where nothing is trimmed.
+    const a = assessListingTitle({
+      ...card,
+      cardNumber: "91A-AA123456",
+      insertName: facts.insertNameValue,
+    });
+    expect(a.title).toBe(`2024 Topps ${set} Base Insert George Brett #91A-AA123456 Baseball`);
     expect(a.title.length).toBe(80);
   });
 

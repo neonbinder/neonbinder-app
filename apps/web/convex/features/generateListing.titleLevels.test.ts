@@ -634,18 +634,18 @@ describe("type names sit after their level and never repeat it", () => {
     );
   });
 
-  test("at exactly 80 the type names stay; at 81 the '#' goes (trim 1); at 82 the top level's goes first (step 7)", () => {
+  test("at exactly 80 the type names stay; at 81 the top level's goes first (step 7), and nothing is trimmed for it", () => {
     const levels = [
       { name: "Future Stars", typeName: "Inserts" },
       { name: "Gold", typeName: "Parallels" },
     ];
     const at80 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 80));
     expect(at80.title).toMatch(/Future Stars Insert Gold Parallel Ichiro #7$/);
-    // NEO-711: the "#" is trim 1. At 81 it was "Insert" cut (74); that is
-    // now the 82 case.
+    // NEO-1099 (ruling 13): the "#" would have gone to keep "Insert" (NEO-711);
+    // filler never costs, so "Insert" goes.
     const at81 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 81));
-    expect(at81.title).toMatch(/Future Stars Insert Gold Parallel Ichiro 7$/);
-    expect(at81.title.length).toBe(80);
+    expect(at81.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
+    expect(at81.title.length).toBe(74);
     expect(at81.dropped).toEqual([]);
     const at82 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 82));
     expect(at82.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
@@ -730,21 +730,20 @@ describe("the exact 80 / 81 boundary with levels and cameos", () => {
     ...extra,
   });
 
-  test("the full title at 80 changes nothing; at 81 and 82 the trims go before a type name or the cameo", () => {
+  test("the full title at 80 changes nothing; at 81 and 82 the top type name goes before anything is trimmed", () => {
     const full = assessListingTitle(card(1, { cameoNames: ["Ken Griffey Jr."] })).title;
     const grow = 80 - full.length;
     const at80 = assessListingTitle(card(1 + grow, { cameoNames: ["Ken Griffey Jr."] }));
     expect(at80.title.length).toBe(80);
     expect(at80.title).toContain("Insert");
     expect(at80.title).toContain("Parallel");
-    // NEO-711: the trims are tried before step 1. At 81 the "#" alone goes;
-    // NEO-713: at 82 one join goes (" & " -> " ", saves 2, one instance)
-    // rather than the "#" and the period. It was "Insert" cut (old row 5)
-    // with the cameo and "#7" kept.
+    // NEO-1099 (ruling 13): NEO-711/713 trimmed the "#" (81) or the join (82)
+    // to keep both type names; filler never costs, so "Insert" goes and
+    // nothing is trimmed. The cameo and "#7" stay.
     const at81 = assessListingTitle(card(2 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr. 7");
+    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Silver Parallel Ichiro & Ken Griffey Jr. #7");
     const at82 = assessListingTitle(card(3 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro Ken Griffey Jr. #7");
+    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Silver Parallel Ichiro & Ken Griffey Jr. #7");
   });
 });
 
@@ -935,7 +934,7 @@ describe("the set's year inside a name, and words held back", () => {
     expect(assessListingTitle(reserve).title).toBe(
       "2026 Stadium Club Reserve Insert Bo Nix #T-1 Football",
     );
-    // Under another level it is a maker's word elsewhere, and comes back.
+    // Under another level it opens the name all the same, and is said once.
     expect(
       assessListingTitle({
         ...reserve,
@@ -944,6 +943,6 @@ describe("the set's year inside a name, and words held back", () => {
           { name: "Club Reserve", typeName: "Parallels" },
         ],
       }).title,
-    ).toBe("2026 Stadium Club Triumvirates Insert Club Reserve Parallel Bo Nix #T-1 Football");
+    ).toBe("2026 Stadium Club Triumvirates Insert Reserve Parallel Bo Nix #T-1 Football");
   });
 });
