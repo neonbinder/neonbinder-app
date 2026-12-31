@@ -1078,7 +1078,8 @@ a wrong pair answers 401 `{error: "invalid_client"}`.
 
 Built from eBay's Notification OpenAPI contract v1.6.7. **UNVERIFIED: nothing
 in this section has been captured from real eBay.** `recorder ebay-notice
-check` is what will confirm it.
+check` is what will confirm it. One thing has been observed (not captured): the
+shipped notice's `data.itemMarkedShipped` wrapper, below.
 
 Base `ebay/api/commerce/notification/v1`. The subscription calls take the
 seller's user token (an app token is the 401); the topic takes an app token.
@@ -1135,13 +1136,17 @@ The order body (UNVERIFIED shape):
 ```
 
 `ITEM_MARKED_SHIPPED` (NEO-1124) is also 409 unless the order is `FULFILLED`.
-Its body has no `data.user` (UNVERIFIED shape):
+Its body has no `data.user`. The `data.itemMarkedShipped` wrapper is observed
+on production 2026-12-31 (only that it is an object). The field names inside it
+come from eBay's published event spec, which shows them directly in `data`, and
+are **UNVERIFIED**. The app's handler reads both.
 
 ```ts
 { metadata: { topic: "ITEM_MARKED_SHIPPED", schemaVersion: "1.0", deprecated: false },
   notification: { notificationId, eventDate /* shippedDate */, publishDate, publishAttemptCount: 1,
-    data: { publicUserId /* the order notice's data.user.userId */, username, orderId,
-            lineItemId, itemId, transactionId /* = lineItemId */, trackingNumber, carrier, shippedDate } } }
+    data: { itemMarkedShipped: {
+              publicUserId /* the order notice's data.user.userId */, username, orderId,
+              lineItemId, itemId, transactionId /* = lineItemId */, trackingNumber, carrier, shippedDate } } } }
 ```
 
 It names the order's first line and its latest shipping fulfilment. An order
