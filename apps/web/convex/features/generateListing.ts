@@ -3021,9 +3021,9 @@ function cutTableOf(inputs: Pick<ListingCardInputs, "preNeo1099">): CutTable {
   return inputs.preNeo1099 === true ? CUT_TABLE_BEFORE_NEO1099 : CUT_TABLE;
 }
 
-/** NEO-1100 — the steps and the Tidy Up line, for the test that keeps the set-builder skill equal to them. */
+/** NEO-1100 — the steps and which send to Tidy Up, for the test that keeps the set-builder skill equal to them. */
 export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
-export const FIRST_TIDY_UP_STEP = TIDY_UP_ROW;
+export const TITLE_TIDY_UP_STEPS: ReadonlySet<number> = CUT_TABLE.tidyUp;
 
 /** NEO-711 — the Tidy Up step "Drop Team when necessary" makes quiet. */
 export const TIDY_UP_STEP_TEAM: number = ROW.team;
