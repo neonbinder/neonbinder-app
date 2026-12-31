@@ -2434,6 +2434,10 @@ const ROW = {
  */
 const TIDY_UP_ROW: number = ROW.cameo;
 
+/** NEO-1100 — the steps and the Tidy Up line, for the test that keeps the set-builder skill equal to them. */
+export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
+export const FIRST_TIDY_UP_STEP = TIDY_UP_ROW;
+
 /** NEO-711 — the Tidy Up step "Drop Team when necessary" makes quiet. */
 export const TIDY_UP_STEP_TEAM = ROW.team;
 /** NEO-711 — the Tidy Up step "Drop Number when necessary" makes quiet. */
