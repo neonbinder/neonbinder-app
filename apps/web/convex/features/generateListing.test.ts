@@ -1780,7 +1780,9 @@ describe("NEO-535 — a parallel's leading insert words are said once", () => {
       sport: "Football",
     };
     const title = generateListingTitle(proSet);
-    expect(title).toBe("2026 Pro Set Metal 1989 Base Prismatic Blue Parallel Joe Montana #89B-1 Football");
+    // NEO-1099 (ruling 12, "before 'Parallel'"): the held-back "Pro Set" takes
+    // the place of the other row's filler.
+    expect(title).toBe("2026 Pro Set Metal 1989 Pro Set Base Prismatic Blue Joe Montana #89B-1 Football");
     expect(title).not.toMatch(/Base\s+Base/);
   });
 

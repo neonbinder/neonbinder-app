@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import {
   assessListingTitle,
   earlierBuildInputs,
+  leftOutOfTitle,
   preNeo1075Inputs,
   preNeo1099Inputs,
   titleSubjectParts,
@@ -207,6 +208,143 @@ describe('"Rookie" read as "RC" does not hold a repeated RC back', () => {
     // 81 without the trailing RC, so "Rookie" must be read as "RC".
     const pad = 81 - title({ ...card(1), isRookie: false }).length + 1;
     expect(title(card(pad))).toBe(`2026 ${"S".repeat(pad)} RC Debut Ichiro RC`);
+  });
+});
+
+// Set names of growing length, to walk a card across the 80 characters.
+const PADS = Array.from({ length: 60 }, (_, index) => "S".repeat(index + 1));
+
+describe("a piece of steps 1 to 6 takes the filler's place rather than go without", () => {
+  const card = football({
+    year: "2026",
+    manufacturer: "Topps",
+    setName: "Topps Chrome",
+    titleLevels: [insert("2026 Topps Chrome Rookies"), parallel("Gold")],
+    playerNames: ["T.J. Watt"],
+    cardNumber: "158",
+    isRookie: true,
+    ...nfl("Las Vegas", "Raiders"),
+  });
+
+  test('a repeated RC stays and "Insert" goes', () => {
+    expect(title(card)).toBe(
+      "2026 Topps Chrome Rookies Gold T.J. Watt #158 RC Las Vegas Raiders Football",
+    );
+  });
+
+  // The "#" and the initials save the three characters " RC" takes.
+  test("at no length does a type word stay where RC would fit trimmed", () => {
+    for (const setName of PADS) {
+      const got = title({
+        year: "2001",
+        setName,
+        titleLevels: [insert("Rookie Debut"), parallel("Gold")],
+        playerNames: ["T.J. Watt"],
+        cardNumber: "158",
+        isRookie: true,
+      });
+      if (/\b(Insert|Parallel)\b/.test(got)) expect(got, setName).toMatch(/ RC$/);
+    }
+  });
+});
+
+describe("held-back words go in ahead of any level's filler", () => {
+  const card = (setName: string): ListingCardInputs => ({
+    year: "2026",
+    manufacturer: "Topps",
+    setName,
+    sport: "Football",
+    titleLevels: [insert("Triumvirates"), parallel("Team Topps")],
+    playerNames: ["J.D. Martinez"],
+    cardNumber: "4",
+    isRelic: true,
+    printRun: 275,
+  });
+
+  test('"Team Topps" below takes the place of the "Insert" above', () => {
+    expect(title(card("Topps Reserve"))).toBe(
+      "2026 Topps Reserve Triumvirates Team Topps J.D. Martinez #4 RELIC /275 Football",
+    );
+  });
+
+  // " Topps" is shorter than " Insert", so where one fits the other does.
+  test('at no length does "Insert" stay while "Topps" is left out', () => {
+    for (const pad of PADS) {
+      const got = title(card(pad));
+      if (/\bInsert\b/.test(got)) expect(got, pad).toContain("Team Topps");
+    }
+  });
+});
+
+describe("the trims are tried after AUTO, the last step, too", () => {
+  const card = (setName: string): ListingCardInputs =>
+    football({
+      year: "2026",
+      manufacturer: "Topps",
+      setName,
+      titleLevels: [{ name: "Heroes of the Diamond" }, { name: "Horizon Signatures" }],
+      playerNames: ["Fernando Mendoza", "J.D. Martinez"],
+      cardNumber: "1",
+      printRun: 1,
+      isAutograph: true,
+    });
+
+  test("the & goes, so the title fits", () => {
+    expect(title(card("Topps Midnight"))).toBe(
+      "2026 Topps Midnight Heroes of the Diamond Horizon Signatures Mendoza Martinez /1",
+    );
+  });
+
+  // The join (2) and the plural (1) are all there is to trim.
+  test("at no length is a title left 1 to 3 over", () => {
+    for (const pad of PADS) {
+      const got = title(card(`Topps ${pad}`));
+      expect(got.length <= 80 || got.length > 83, `${got.length} ${got}`).toBe(true);
+    }
+  });
+});
+
+describe("a card number is no person's initials (ruling 8)", () => {
+  const NUMBER = "P.P.9-123456789012345678";
+  const card: ListingCardInputs = {
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "ttlabcdefghijkl",
+    sport: "Baseball",
+    titleLevels: [insert("Patches", "Insert")],
+    playerNames: ["George Brett"],
+    cardNumber: NUMBER,
+  };
+  const TITLE = `2024 Topps ttlabcdefghijkl Patch George Brett #${NUMBER} Baseball`;
+
+  test("is trimmed as before: the plural first, nothing left out", () => {
+    const got = assessListingTitle(card);
+    expect(got.title).toBe(TITLE);
+    expect(got.dropped).toEqual([]);
+    expect(title(preNeo1099Inputs(card))).toBe(TITLE);
+  });
+
+  test('a "Set name in titles" saved on the row is not used', () => {
+    const got = assessListingTitle({ ...card, setShortName: "2024 Topps Patches" });
+    expect(got.title).toBe(TITLE);
+    expect(got.shortNameUsed).toBeUndefined();
+  });
+
+  test('its periods go one at a time, and only after its "#"', () => {
+    for (const setName of PADS) {
+      const got = title({ ...card, setName });
+      if (got.includes("123456789012345678") && !got.includes(NUMBER)) {
+        expect(got, setName).not.toContain("#");
+      }
+    }
+  });
+
+  test('one that lost a period and kept its "#" is not left out', () => {
+    const typed = TITLE.replace("#P.P.9", "#P.P9");
+    expect(leftOutOfTitle(card, typed)).toEqual([]);
+    expect(leftOutOfTitle(card, TITLE.replace("#P.P.9", "#PP9"))).toEqual([]);
+    // A build before NEO-1099 reads it as it did.
+    expect(leftOutOfTitle(preNeo1099Inputs(card), typed)).toEqual([`#${NUMBER}`]);
   });
 });
 

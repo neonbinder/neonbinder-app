@@ -2099,7 +2099,7 @@ type TitleState = {
  *
  *   initials  NEO-1099 (NEO-1046): every period of one run of initials at
  *           once ("T.J." -> "TJ", never "TJ."), one instance (saves one per
- *           period)
+ *           period). A person's initials: never read in the card number
  *   hash    the card number's "#" (saves 1)
  *   period  one other period that does not sit between two digits ("St." ->
  *           "St", "1.5" stays) (saves 1)
@@ -2363,15 +2363,17 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
     }
   });
   // Periods that do not sit between two digits, one instance at a time; since
-  // NEO-1099 a run of initials is one instance.
+  // NEO-1099 a run of initials is one instance. Initials are a person's, so
+  // the card number ("P.P.9-12") is never read for them.
   const seen = new Map<string, number>();
   const runs = new Map<string, number>();
-  const periods = state.initialsTogether ? INITIALS_RUN_OR_PERIOD : TRIM_PERIOD;
+  const periodsIn = (piece: string) =>
+    state.initialsTogether && piece !== "number" ? INITIALS_RUN_OR_PERIOD : TRIM_PERIOD;
   const words = pieces
     .filter(([, text]) => Boolean(text))
     .map(([piece, text]) =>
       // Rendered often: a piece with no period skips the search for one.
-      !text.includes(".") ? text : text.replace(periods, (match: string) => {
+      !text.includes(".") ? text : text.replace(periodsIn(piece), (match: string) => {
         // More than the one character: a run of initials.
         if (match.length > 1) {
           const n = runs.get(piece) ?? 0;
@@ -3177,12 +3179,14 @@ type Cut = {
  *
  * Before every cut, while the title is over 80, the small trims are tried
  * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
+ * NEO-1099: they are tried after the last step too.
  *
  * NEO-1099 (ruling 13, "filler never costs"): a title that holds "Insert" or
  * "Parallel" (steps 7-8; no other type name) is never trimmed. When trimming
  * it would fit, the filler goes instead, top level first, and the trims are
  * worked out without it (`cutToFit`); it comes back only into a title that
- * needs no trim.
+ * needs no trim. A piece of steps 1-6 (Base aside) that only a trim beside the
+ * filler would fit takes the filler's place too.
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
@@ -3603,10 +3607,11 @@ function cutToFit(
     done.push(cut);
   }
   // The steps after the last cut made have nothing to cut on this card, but
-  // they are still steps: the trims are tried before them too, unless that
-  // cut was the last step (26, AUTO), after which nothing is tried.
+  // they are still steps: the trims are tried before them too. NEO-1099: and
+  // after the last step (26, AUTO), where a build before it tried nothing.
   const last = done[done.length - 1];
-  if (last && last.row < table.row.auto && !fitsNow()) trimToFit();
+  const afterLast = inputs.preNeo1099 !== true;
+  if (last && (afterLast || last.row < table.row.auto) && !fitsNow()) trimToFit();
   // The refill (put-back), most valuable first (the reverse of the cut order).
   // A piece that only fits with some trims re-picks them, whether or not trims
   // were in force.
@@ -3615,9 +3620,38 @@ function cutToFit(
   const refill = [...done, ...latentCuts(state, table)].sort((a, b) => a.rank - b.rank);
   const stillOut = (c: Cut) =>
     c.out && !(c.latentText !== undefined && alreadySaid(renderTitle(state), c.latentText));
-  for (const cut of [...refill].reverse()) {
-    if (!stillOut(cut)) continue;
-    if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
+  // NEO-1099 (ruling 13, "filler never costs"): the pieces of steps 1-6 are
+  // cut ahead of the filler, but one that only a trim beside the filler would
+  // fit takes its place (top level first). Base is of no more use than the
+  // filler, so the two keep their order. When no trim would fit it either,
+  // the cut order stands.
+  const beforeFiller = (c: Cut) => c.row < table.row.topTypeName;
+  let gaveWay = false;
+  const inPlaceOfFiller = () => {
+    const inForce = state.trims;
+    const beside = trimsToFit();
+    state.trims = inForce;
+    if (!beside) return;
+    const taken: Array<TitleState["levels"][number]> = [];
+    for (const level of state.levels) {
+      if (!level.filler || !level.typeIn) continue;
+      level.typeIn = false;
+      taken.push(level);
+      gaveWay = true;
+      const trims = chooseForNow();
+      if (!trims) continue;
+      state.trims = trims;
+      // One taken before the one that made the room may still fit untrimmed.
+      for (const back of taken.slice(0, -1).reverse()) {
+        back.typeIn = true;
+        if (!fitsNow()) back.typeIn = false;
+      }
+      return;
+    }
+  };
+  const putBack = (cut: Cut) => {
+    if (!stillOut(cut)) return;
+    if (cut.repeat && refill.some((d) => d.real && stillOut(d))) return;
     for (const restore of cut.restores) {
       const restored = restore();
       if (restored === false) continue;
@@ -3629,6 +3663,7 @@ function cutToFit(
         const inForce = state.trims;
         state.trims = chooseForNow() ?? inForce;
       }
+      if (!fitsNow() && beforeFiller(cut) && cut.row !== table.row.base) inPlaceOfFiller();
       if (fitsNow()) {
         // NEO-852: a listed short name is only part of the team back.
         cut.out = restored === "partial";
@@ -3636,35 +3671,74 @@ function cutToFit(
       }
       cut.cut();
     }
-  }
+  };
+  for (const cut of [...refill].reverse()) putBack(cut);
+  // A piece tried before the filler gave way has its room now.
+  if (gaveWay) for (const cut of [...refill].reverse()) if (beforeFiller(cut)) putBack(cut);
 
   // NEO-1099 (ruling 12): the held-back words, last of all. They go only into
   // the room the finished title has, or in place of their own level's type
-  // name, and are fitted with the trims the title needs WITHOUT that type
-  // name: they never add a trim, and never keep one to hold it.
+  // name, then of the other levels' filler (top level first), and are fitted
+  // with the trims the title needs WITHOUT those words: they never add a trim,
+  // and never keep one to hold it.
   state.parts.levels.forEach((level, index) => {
     if (level.held === undefined) return;
     const now = state.levels[index];
     const inForce = state.trims;
     const typeIn = now.typeIn;
     now.typeIn = false;
-    const trims = chooseForNow();
-    if (trims) {
+    const fitsWithHeld = () => {
+      const trims = chooseForNow();
+      if (!trims) return false;
       state.trims = trims;
       now.heldIn = true;
-      if (fitsNow()) {
-        now.typeIn = typeIn;
-        now.heldTypeIn = level.heldTypeName !== undefined;
-        if (!fitsNow()) {
-          now.typeIn = false;
-          now.heldTypeIn = false;
-        }
-        return;
-      }
+      if (fitsNow()) return true;
       now.heldIn = false;
+      return false;
+    };
+    // Another level's filler gives way too, whether it is its type name or
+    // the one its own held words brought (`heldTypeIn`).
+    const taken: Array<{ from: TitleState["levels"][number]; key: "typeIn" | "heldTypeIn" }> = [];
+    let fits = fitsWithHeld();
+    for (const from of state.levels) {
+      if (fits) break;
+      if (from === now || !from.filler) continue;
+      for (const key of ["typeIn", "heldTypeIn"] as const) {
+        if (!from[key]) continue;
+        from[key] = false;
+        taken.push({ from, key });
+        fits = fitsWithHeld();
+      }
     }
-    now.typeIn = typeIn;
-    state.trims = inForce;
+    if (!fits) {
+      // Nothing made room: every type name goes back where it was.
+      for (const { from, key } of taken) from[key] = true;
+      now.typeIn = typeIn;
+      state.trims = inForce;
+      return;
+    }
+    const ownBack = () => {
+      now.typeIn = typeIn;
+      now.heldTypeIn = level.heldTypeName !== undefined;
+      if (!fitsNow()) {
+        now.typeIn = false;
+        now.heldTypeIn = false;
+      }
+    };
+    // Back comes what still fits, the lowest level's first (the cut order
+    // reversed). A type name that is not filler was never cheaper than one.
+    if (!now.filler) ownBack();
+    for (const from of [...state.levels].reverse()) {
+      if (from === now) {
+        if (now.filler) ownBack();
+        continue;
+      }
+      for (const gone of taken) {
+        if (gone.from !== from) continue;
+        from[gone.key] = true;
+        if (!fitsNow()) from[gone.key] = false;
+      }
+    }
   });
 
   // The title is final: the trims on are the fewest characters that bring
@@ -3909,10 +3983,15 @@ export function leftOutOfTitle(
     const numberWords = wordsOf(cardNumber);
     const withHash = [`#${numberWords[0]}`, ...numberWords.slice(1)];
     const foldedNumber = wordsOf(foldTrims(cardNumber));
+    // NEO-1099: a number that lost a period and kept its "#" is said too.
+    // Only today's rules: a build before them keeps its reading.
+    const foldedWithHash =
+      inputs.preNeo1099 === true ? [] : [`#${foldedNumber[0]}`, ...foldedNumber.slice(1)];
     if (
       !hasPhrase(words, numberWords) &&
       !hasPhrase(words, withHash) &&
-      !hasPhrase(foldedWords, foldedNumber)
+      !hasPhrase(foldedWords, foldedNumber) &&
+      !hasPhrase(foldedWords, foldedWithHash)
     ) {
       add(`#${cardNumber}`);
     }

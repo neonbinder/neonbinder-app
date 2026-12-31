@@ -37,7 +37,7 @@ Each step runs only while the title is still too long, and NeonBinder puts words
 25. "VAR: X" becomes "VAR"
 26. AUTO
 
-Before each step it also tries small trims, such as the "#", periods and some plurals, but never to keep "Insert" or "Parallel": those two words stay only when the title fits with nothing trimmed for them, and otherwise they go first. Any other type word (Autographs, Relics) is trimmed for like any word. A cut still in place at steps 15, 16, 18 or 21 to 26 sends the card to Tidy Up, unless it is the team or the number and Drop Team or Drop Number is on for that row. The other steps never send it there.
+Before each step, and after the last, it also tries small trims, such as the "#", periods and some plurals, but never to keep "Insert" or "Parallel": those two words stay only when the title fits with nothing trimmed for them, and otherwise they go first, also when that lets a word from steps 1 to 6 other than "Base" stay. Any other type word (Autographs, Relics) is trimmed for like any word. A cut still in place at steps 15, 16, 18 or 21 to 26 sends the card to Tidy Up, unless it is the team or the number and Drop Team or Drop Number is on for that row. The other steps never send it there.
 
 - **Never cut:** the year (only a split season's "-27" goes), the brand and set, an insert's or parallel's own name (a word the title already says may be printed once; see the held-back names below), the surname and the serial number (`/50`).
 - **So a long title that lost SP, SSP or RC is not a fault.** They go only after the whole team and the card number. (A title with room to spare that lacks one points at the card's attributes, not the title.) Don't add them back, and don't drop a team or number to make room for them.
