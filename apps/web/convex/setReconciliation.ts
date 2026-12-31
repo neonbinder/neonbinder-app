@@ -4,6 +4,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { getCurrentUserId, requireAdmin } from "./auth";
+import { errorForLog, scrubLogText } from "./lib/marketplaceFetchFailure";
 import {
   deriveOwnLevelFeatures,
   inheritableFeatures,
@@ -1657,7 +1658,7 @@ export const fetchRawOptions = action({
         if (error !== SKIP_SIDE) {
           const msg = error instanceof Error ? error.message : "Unknown error";
           platformErrors.sportlots = msg;
-          console.error(`[fetchRawOptions] SportLots error:`, error);
+          console.error(`[fetchRawOptions] SportLots error:`, errorForLog(error));
         }
       }
 
@@ -1684,7 +1685,7 @@ export const fetchRawOptions = action({
         if (error !== SKIP_SIDE) {
           const msg = error instanceof Error ? error.message : "Unknown error";
           platformErrors.bsc = msg;
-          console.error(`[fetchRawOptions] BSC error:`, error);
+          console.error(`[fetchRawOptions] BSC error:`, errorForLog(error));
         }
       }
 
@@ -1705,7 +1706,7 @@ export const fetchRawOptions = action({
             parentFilters: parentFilters || {},
           },
         }).catch((err: unknown) => {
-          console.error("[fetchRawOptions] Failed to send PostHog event:", err);
+          console.error("[fetchRawOptions] Failed to send PostHog event:", errorForLog(err));
         });
       }
 
@@ -1767,7 +1768,7 @@ export const fetchRawOptions = action({
         twinIds,
       };
     } catch (error) {
-      console.error(`[fetchRawOptions] Error:`, error);
+      console.error(`[fetchRawOptions] Error:`, errorForLog(error));
       return {
         success: false,
         bscOptions: [],
@@ -2073,7 +2074,7 @@ export const fetchSlAttachSets = action({
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[fetchSlAttachSets] SportLots error:`, error);
+      console.error(`[fetchSlAttachSets] SportLots error:`, errorForLog(error));
       return { success: false, options: [], message, pausedSides: [] };
     }
   },
@@ -2230,7 +2231,7 @@ export const fetchBscAttachOptions = action({
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[fetchBscAttachOptions] BSC error:`, error);
+      console.error(`[fetchBscAttachOptions] BSC error:`, errorForLog(error));
       return { success: false, options: [], message, pausedSides: [] };
     }
   },
@@ -3285,7 +3286,7 @@ export const storeReconciledOptions = mutation({
             // to drop the marketplace mapping the operator just confirmed.
             console.warn(
               `[storeReconciledOptions] rename refused (${renamePlan.reason}) ` +
-                `for ${row._id} at level=${level}: ${renamePlan.message}`,
+                `for ${row._id} at level=${level}: ${scrubLogText(renamePlan.message)}`,
             );
             // NEO-325 — and told to the operator, with the row in the way.
             // NEO-334 — among variant types a clash is the same WORD

@@ -97,6 +97,7 @@ import {
   isAbortTimeout,
   logMarketplaceLimiter,
   type FetchFailure,
+  errorForLog,
 } from "../lib/marketplaceFetchFailure";
 
 const SPORTLOTS_BASE_URL = "https://www.sportlots.com";
@@ -198,7 +199,7 @@ async function slSelectorFetchWithRetry(
           maxAttempts: SL_SELECTOR_FETCH_MAX_ATTEMPTS,
           timeoutMs: SL_SELECTOR_FETCH_TIMEOUT_MS,
           url,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorForLog(err),
         }),
       );
     }
@@ -1068,7 +1069,7 @@ export const fetchSportLotsSelectorOptions = action({
               level: args.level,
               attempt: selectorAttempt,
               reason: "empty_result_retry_fetch_error",
-              error: err instanceof Error ? err.message : String(err),
+              error: errorForLog(err),
             }),
           );
         }
@@ -1195,7 +1196,7 @@ export const fetchSportLotsSelectorOptions = action({
         })),
       };
     } catch (error) {
-      console.error("[fetchSportLotsSelectorOptions] Error:", error);
+      console.error("[fetchSportLotsSelectorOptions] Error:", errorForLog(error));
       await recordAdapterCall(ctx, {
         requestId,
         operation: "fetchSportLotsSelectorOptions",
@@ -2559,7 +2560,7 @@ export const fetchSportLotsChecklist = action({
         slowestPageMs: walked.slowestPageMs,
       };
     } catch (error) {
-      console.error("[fetchSportLotsChecklist] Error:", error);
+      console.error("[fetchSportLotsChecklist] Error:", errorForLog(error));
       return {
         success: false,
         cards: [],
