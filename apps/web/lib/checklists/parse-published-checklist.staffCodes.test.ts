@@ -344,11 +344,37 @@ describe("NEO-1109: every standalone tag is read, wherever it stands", () => {
     expect(row.chips).toEqual(["SP", "VAR"]);
   });
 
-  it.each(["CM Punk", "AS Roma", "LL Cool J"])("a tag word that starts a name stays: %j", (name) => {
+  it.each(["CM Punk", "AS Roma", "CM Punk Jr."])("a tag word that starts a name stays: %j", (name) => {
     for (const row of [cell(name), line(`1 ${name} - Dodgers`)]) {
       expect(row.players).toEqual([name]);
       expect(row.chips).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["AS Aaron Judge", "Aaron Judge", "AS"],
+    ["LL Batting Leaders", "Batting Leaders", "LL"],
+  ])("a leading tag the name does not need comes off: %j", (raw, name, chip) => {
+    for (const row of [cell(raw), line(`1 ${raw} - Dodgers`)]) {
+      expect(row.players).toEqual([name]);
+      expect(row.chips).toEqual([chip]);
+    }
+  });
+
+  it.each(["CM Punk PR847", "CM Punk PR 25,812", "CM Punk (PR847)", "CM Punk HOF", "CM Punk SP"])(
+    "a print run or a marker after it does not make the name's first word a tag: %j",
+    (raw) => {
+      for (const row of [cell(`"${raw}"`), line(`1 ${raw} - Dodgers`)]) {
+        expect(row.players).toEqual(["CM Punk"]);
+        expect(row.chips ?? []).not.toContain("CM");
+      }
+    },
+  );
+
+  it("and in Last / First columns", () => {
+    const row = parsePublishedChecklist("Number,First Name,Last Name,Team\n1,CM,Punk PR847,Dodgers").rows[0];
+    expect(row.players).toEqual(["CM Punk"]);
+    expect(row.chips).toBeUndefined();
   });
 
   it("and after a delimiter", () => {

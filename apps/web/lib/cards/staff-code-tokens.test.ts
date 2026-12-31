@@ -4,7 +4,8 @@
  * (`nameTagSetOf`) and are stored with the card, so what the rule hands back is
  * what the callers keep. NEO-1109 (Jason): "we should just look for all
  * tags/chips/attributes, whatever we called them, everywhere in the title", a
- * standalone word, except a tag word that starts a person's name.
+ * standalone word, except a tag word that starts a person's name: one the
+ * name needs to have two words, so exactly one ordinary word is left without it.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -65,12 +66,21 @@ describe("takeNameTags", () => {
     ["Pat Smith N"],
     // NEO-1109: a tag word that starts a person's name stays.
     ["HC Smith"],
-    ["MAS Smith Jones"],
     ["CM Punk"],
     ["John Cena / CM Punk"],
     ["John Cena & CM Punk"],
     ["AS Roma"],
+    ["John Cena & AS Roma"],
+    ["CM Punk Jr."],
+    ["CM Punk III"],
+    ["CM Punk, Jr."],
+    ["CM Punk - Raw Is War"],
+    ["CM Punk & John Cena"],
+    // Capitals at the end of a name are not ordinary words.
+    ["CM Punk WC"],
     ["LL Cool J"],
+    ["AS Monaco FC"],
+    ["CM PUNK"],
     // Capitals only, whole words.
     ["Pat Mas"],
     ["Pat Ga"],
@@ -119,6 +129,38 @@ describe("takeNameTags", () => {
     ["Pat Smith FBC", "Pat Smith", ["1ST"]],
   ])("%j -> %j, taking %j", (input, name, codes) => {
     expect(taken(input)).toEqual({ name, codes });
+  });
+
+  // Two or more ordinary words are left without it, so the name never needed it.
+  it.each([
+    ["AS Aaron Judge", "Aaron Judge", ["AS"]],
+    ["LL Batting Leaders", "Batting Leaders", ["LL"]],
+    // Capitals before the last lowercase-bearing word are initials, and count.
+    ["AS J.D. Davis", "J.D. Davis", ["AS"]],
+    ["LL JT Realmuto", "JT Realmuto", ["LL"]],
+    ["AS Aaron Judge WC", "Aaron Judge WC", ["AS"]],
+    // All capitals: every word counts.
+    ["AS AARON JUDGE", "AARON JUDGE", ["AS"]],
+    ["MAS Smith Jones", "Smith Jones", ["MAS"]],
+    ["AS Aaron Judge Jr.", "Aaron Judge Jr.", ["AS"]],
+    ["Pat Smith / AS Aaron Judge", "Pat Smith / Aaron Judge", ["AS"]],
+    ["LL Batting Leaders / CM Punk", "Batting Leaders / CM Punk", ["LL"]],
+  ])("a leading tag the name does not need comes off: %j -> %j", (input, name, codes) => {
+    expect(taken(input)).toEqual({ name, codes });
+  });
+
+  it.each([
+    ["CM Punk RC", "CM Punk", ["RC"]],
+    ["CM Punk (RC)", "CM Punk", ["RC"]],
+    ["CM Punk HC / TA", "CM Punk", ["HC", "TA"]],
+    ["CM Punk HC N", "CM Punk", ["HC", "N"]],
+    ["AS Roma LL", "AS Roma", ["LL"]],
+  ])("other tags are not ordinary words: %j -> %j", (input, name, codes) => {
+    expect(taken(input)).toEqual({ name, codes });
+  });
+
+  it.each(["CM Punk HOF", "CM Punk Exchange"])("a checklist marker word is not one either: %j", (name) => {
+    expect(tagWordsIn(name, STARTING_NAME_TAGS)).toEqual([]);
   });
 
   it("tagWordsIn claims what a text prints, a text that is only tags included", () => {

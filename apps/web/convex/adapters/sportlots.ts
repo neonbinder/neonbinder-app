@@ -34,7 +34,7 @@ import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
 // Ids (`value`, the set radio id, `platformRef`) are never passed through it.
-import { cleanseExternalName, stripNameJunk } from "../../lib/entities/cleanse-name";
+import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { fetchedIsVariation } from "../lib/parallelCardLink";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -2284,11 +2284,11 @@ export async function walkSlListcards(
       //
       // `fullDescription` itself deliberately stays raw. See platformRef.
       //
-      // NEO-643: the same head also deletes name junk (a backslash, soft
-      // hyphen, zero-width characters) and turns control characters into
-      // spaces, with `stripNameJunk` (no trim: the text is parsed next). Still
+      // NEO-643 / NEO-1109: the same head cleanses it as any external name
+      // (`cleanseExternalName`): name junk deleted, a doubled apostrophe, a
+      // lost escape and a glued nickname put back, spacing collapsed. Still
       // only the derivation path: `platformRef` below keeps `fullDescription`.
-      const decodedDescription = stripNameJunk(decodeSlEntities(fullDescription));
+      const decodedDescription = cleanseExternalName(decodeSlEntities(fullDescription));
 
       // Strip a leading "#NNN" if the description echoes the card number,
       // then run the token tokenizer to lift attributes / print run.

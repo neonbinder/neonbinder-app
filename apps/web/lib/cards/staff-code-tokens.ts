@@ -15,15 +15,23 @@
  *
  * One exception, in the same ruling: a tag that is the first word of a
  * person's name stays ("CM Punk", "John Cena / CM Punk", "AS Roma"). "Yes, if
- * we can identify that is the persons name we should keep it." The card
- * markers the published checklist drops wherever they stand (`CARD_MARKERS`:
- * RC, SP, VAR ...) are never the start of a name.
+ * we can identify that is the persons name we should keep it." We can only
+ * identify it when the name needs the tag to have two words: it stays when
+ * exactly ONE ordinary word is left in that name without it, and comes off
+ * when two or more are ("AS Aaron Judge", "LL Batting Leaders"). "That name"
+ * is the run of words up to the next name break or connector. Other tags, the
+ * checklist's marker words and a generational suffix (Jr., Sr., II, III, IV)
+ * are not ordinary words, and neither are words with no lowercase letter at the
+ * end of the name ("CM Punk WC", "LL Cool J"), unless no word has one ("AS
+ * AARON JUDGE"). Capitals before that are usually initials and count ("LL JT
+ * Realmuto"). The card markers (`CARD_MARKERS`: RC, SP, VAR ...)
+ * are never the start of a name.
  *
  * Words not on the list ("WC", "ALDS") stay on the name. Team names are not
  * read by this (`takeTrailingChipTokens`, `./chip-name-tokens`).
  *
  * Linear (one split, then passes over the words): a name is a third party's,
- * never a backtracking regex. Pure leaf module, browser-safe, shared by the BSC
+ * never a backtracking regex. Pure module, browser-safe, shared by the BSC
  * and SportLots adapters, the published-checklist parser and the edit-names
  * mutation.
  *
@@ -31,6 +39,9 @@
  * titles, the "swap the spelling" offer), and a saved "Brett Kennedy PC" must
  * keep its code there.
  */
+
+import { isGenerationalSuffix } from "../players/name-fragment";
+import { HOBBY_MARKER_PATTERN } from "./print-run-markers";
 
 /**
  * A starting tag as a record: the token a card stores, and the two things the
@@ -99,6 +110,9 @@ export const CODE_NAME_TAGS: readonly string[] = [
  */
 const CARD_MARKERS: ReadonlySet<string> = new Set(["RC", "AU", "SP", "SSP", "VAR", "UER", "EXCH", "1ST"]);
 
+/** A marker word the checklist drops from a name (HOF and Exchange are no tags). */
+const MARKER_WORD = new RegExp(`^(?:${HOBBY_MARKER_PATTERN})$`);
+
 /** At most this many distinct codes come off one name; a longer run is left on the name. */
 export const MAX_NAME_TAGS_PER_NAME = 24;
 
@@ -161,6 +175,35 @@ function tagOfWord(word: string, nameTags: NameTagSet): string | undefined {
   return word === "ASR" && nameTags.has("AS") ? "AS" : undefined;
 }
 
+/**
+ * Is exactly one ordinary word left in the name `words[i]` starts, without it?
+ * Each name has one first word, so the walks over a text never overlap.
+ */
+function oneOrdinaryWordAfter(
+  words: readonly string[],
+  seps: readonly string[],
+  i: number,
+  nameTags: NameTagSet,
+): boolean {
+  let ordinary = 0;
+  // How many of them stand up to the last one with a lowercase letter.
+  let throughLowercase = 0;
+  // Was the word before a tag, so that an "N" here is one too?
+  let afterTag = true;
+  for (let j = i + 1; j < words.length && throughLowercase < 2; j++) {
+    const word = words[j];
+    if (NAME_BREAK.test(seps[j]) || CONNECTORS.has(word)) break;
+    if (word === "") continue;
+    const codeN: boolean = afterTag && word === AFTER_CODE_ONLY && nameTags.has(AFTER_CODE_ONLY);
+    const tag: boolean = codeN || tagOfWord(word, nameTags) !== undefined;
+    afterTag = tag && !codeN;
+    if (tag || !/\p{L}/u.test(word) || MARKER_WORD.test(word) || isGenerationalSuffix(word)) continue;
+    ordinary++;
+    if (/\p{Ll}/u.test(word)) throughLowercase = ordinary;
+  }
+  return (throughLowercase || ordinary) === 1;
+}
+
 function readTags(text: string, nameTags: NameTagSet): TagReading {
   const parts = text.split(SEPARATOR_RUN);
   const words: string[] = [];
@@ -183,20 +226,9 @@ function readTags(text: string, nameTags: NameTagSet): TagReading {
       if (before !== undefined && before !== AFTER_CODE_ONLY) code = AFTER_CODE_ONLY;
     }
     if (code !== undefined && !CARD_MARKERS.has(code)) {
-      // The first word of a person's name: nothing but spacing joins it to
-      // another word that is not a tag.
+      // The first word of a person's name, when that name needs it.
       const starts = previous < 0 || NAME_BREAK.test(seps[i]) || CONNECTORS.has(words[previous]);
-      const next = words[i + 1] ?? "";
-      if (
-        starts &&
-        next !== "" &&
-        !NAME_BREAK.test(seps[i + 1]) &&
-        !CONNECTORS.has(next) &&
-        /\p{L}/u.test(next) &&
-        tagOfWord(next, nameTags) === undefined
-      ) {
-        code = undefined;
-      }
+      if (starts && oneOrdinaryWordAfter(words, seps, i, nameTags)) code = undefined;
     }
     previous = i;
     if (code === undefined) continue;

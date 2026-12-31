@@ -65,6 +65,7 @@ const LOST_ESCAPE = /u(201[89cdCD]|00[c-fC-F][0-9a-fA-F]|01[0-7][0-9a-fA-F])/g;
 /** A run in straight or curly double quotes that neither starts nor ends on a space. */
 const QUOTED_RUN = /"[^\s"](?:[^"]*[^\s"])?"|\u201C[^\s\u201C\u201D](?:[^\u201C\u201D]*[^\s\u201C\u201D])?\u201D/g;
 const LETTER = /^\p{L}$/u;
+const DIGIT = /^\p{Nd}$/u;
 
 /** Is the character at `index` a letter? False off either end. */
 function letterAt(text: string, index: number): boolean {
@@ -73,8 +74,10 @@ function letterAt(text: string, index: number): boolean {
 
 /**
  * NEO-1109: what a source mangles rather than adds: a lost escape, a doubled
- * apostrophe ("O''Brien"), and a quoted nickname glued to the name ("Lamar"Bo"
- * Jackson"). Letters only, so a size such as 5"x7" is left alone.
+ * apostrophe, and a quoted nickname glued to the name ("Lamar"Bo" Jackson").
+ * BSC doubles every apostrophe ("O''Brien", "Touch ''Em All"), so a pair with a
+ * letter on either side is one; after a digit it is inches (5''x7'') and stays.
+ * The nickname wants letters, so a size such as 5"x7" is left alone.
  */
 function repairName(text: string): string {
   return text
@@ -84,7 +87,11 @@ function repairName(text: string): string {
       if (!glued || code === 0xd7 || code === 0xf7) return match;
       return code === 0x2018 || code === 0x2019 ? "'" : String.fromCharCode(code);
     })
-    .replace(/(\p{L})''(?=\p{L})/gu, "$1'")
+    // Both sides are read off the original text, so "''O''" loses both pairs.
+    .replace(/''/g, (pair: string, at: number, whole: string) => {
+      if (DIGIT.test(whole.charAt(at - 1))) return pair;
+      return letterAt(whole, at - 1) || letterAt(whole, at + pair.length) ? "'" : pair;
+    })
     .replace(QUOTED_RUN, (run: string, at: number, whole: string) => {
       const before = letterAt(whole, at - 1) ? " " : "";
       const after = letterAt(whole, at + run.length) ? " " : "";

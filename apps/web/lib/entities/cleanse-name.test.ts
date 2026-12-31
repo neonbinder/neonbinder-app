@@ -98,7 +98,20 @@ describe("cleanseExternalName repairs what a source mangled (NEO-1109)", () => {
     expect(cleanseExternalName(raw)).toBe(cleaned);
   });
 
+  // BSC doubles every apostrophe: a letter on either side is enough.
   test.each([
+    ["Touch ''Em All (Daulton Varsho)", "Touch 'Em All (Daulton Varsho)"],
+    ["The ''Burgh (Konnor Griffin, Oneil Cruz) VC", "The 'Burgh (Konnor Griffin, Oneil Cruz) VC"],
+    ["Gimme An ''O'' (Pete Alonso, Gunnar Henderson) VC", "Gimme An 'O' (Pete Alonso, Gunnar Henderson) VC"],
+    ["Riley O''Brien", "Riley O'Brien"],
+    ["PCA''s Cycle (Pete Crow-Armstrong)", "PCA's Cycle (Pete Crow-Armstrong)"],
+  ])("a doubled apostrophe: %j -> %j, its stored key unchanged", (raw, cleaned) => {
+    expect(cleanseExternalName(raw)).toBe(cleaned);
+    expect(normalizeEntityName(cleanseExternalName(raw))).toBe(normalizeEntityName(raw));
+  });
+
+  test.each([
+    "5''x7''",
     "5\"x7\"",
     "Lamar \"Bo\" Jackson",
     "\"Sauce\" Gardner",

@@ -823,8 +823,9 @@ function readPlayers(
     names: splitNames(judged, !slashOnly, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
       .map((name) => dropChipTokens(takeNameTags(name, nameTags).name, nameTags))
       .filter((name) => name !== ""),
-    // NEO-1109: the claim is read off the cell as printed, brackets and all.
-    codes: tagWordsIn(cell, nameTags),
+    // NEO-1109: the claim is read off the cell as printed, brackets and all,
+    // less a print run, which is no word of the name ("CM Punk PR847").
+    codes: tagWordsIn(takeCellPrintRun(cell).text, nameTags),
     ...(split.unnumberedPrintRun !== undefined
       ? { unnumberedPrintRun: split.unnumberedPrintRun }
       : {}),
@@ -1752,7 +1753,8 @@ function rowFromColumns(
     const joined = personName(firstPart.name, lastPart.name);
     // NEO-1109: claimed off the two cells together as printed, so "CM" beside
     // "Punk" is a name, not a tag.
-    takeCodes(tagWordsIn(`${firstNames[i] ?? ""} ${lastNames[i] ?? ""}`, nameTags));
+    const printed = `${takeCellPrintRun(firstNames[i] ?? "").text} ${takeCellPrintRun(lastNames[i] ?? "").text}`;
+    takeCodes(tagWordsIn(printed, nameTags));
     const name = takeNameTags(joined, nameTags).name;
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
@@ -2899,7 +2901,7 @@ function readNamedColumns(
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
             // NEO-915: the tags the name prints are the card's claims.
-            const claims = claimsOfCodes(tagWordsIn(cell, nameTags));
+            const claims = claimsOfCodes(tagWordsIn(takeCellPrintRun(cell).text, nameTags));
             chips = mergeChips(chips, claims.chips);
             if (claims.manager) manager = true;
           }

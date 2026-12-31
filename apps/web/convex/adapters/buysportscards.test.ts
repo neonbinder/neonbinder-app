@@ -132,11 +132,18 @@ describe("parsePlayersField", () => {
       });
     });
 
-    test("a parenthetical list keeps a leading chip-letter word in its description", () => {
+    test("a leading chip letter in a parenthetical list's description follows the name rule (NEO-1109)", () => {
+      // Two words are left without it, so it is a tag; with one, it is kept.
       expect(parsePlayersField("AS Monaco Leaders (Kyle Schwarber, Pete Alonso) LL")).toEqual({
         players: ["Kyle Schwarber", "Pete Alonso"],
         teams: [],
-        namePrefix: "AS Monaco Leaders",
+        namePrefix: "Monaco Leaders",
+        chips: ["LL", "AS"],
+      });
+      expect(parsePlayersField("AS Monaco (Kyle Schwarber, Pete Alonso) LL")).toEqual({
+        players: ["Kyle Schwarber", "Pete Alonso"],
+        teams: [],
+        namePrefix: "AS Monaco",
         chips: ["LL"],
       });
     });

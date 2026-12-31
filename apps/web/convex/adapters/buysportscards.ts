@@ -67,7 +67,13 @@ import {
 } from "../../lib/cards/unnumbered-print-run";
 import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
-import { takeNameTags, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import {
+  isOnlyNameTags,
+  MAX_NAME_TAGS_PER_NAME,
+  tagWordsIn,
+  takeNameTags,
+  type NameTagSet,
+} from "../../lib/cards/staff-code-tokens";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
@@ -1372,6 +1378,30 @@ export function parseVariationDescription(
  */
 const TEAM_CARD_SUFFIXES = ["TC", "TL"];
 
+/**
+ * A team-card suffix with more text after it: the card text up to the last
+ * suffix that something follows, and that something. Linear: one greedy run,
+ * backed off once.
+ */
+const TEXT_AFTER_TEAM_SUFFIX = new RegExp(
+  `^(.*\\s(?:${TEAM_CARD_SUFFIXES.join("|")}))([\\s,/|;()[\\]{}].*)$`,
+);
+
+/**
+ * NEO-1109: the tags that follow a team card's suffix ("Kansas City Royals TC,
+ * SP, VAR"), taken off so the team-card branch sees "Kansas City Royals TC".
+ * Only what stands AFTER the suffix is read, so a team's own name never loses a
+ * word ("AS Roma TC"). Anything that is not all tags is left as it came.
+ */
+function takeTagsAfterTeamSuffix(text: string, nameTags: NameTagSet): { text: string; codes: string[] } {
+  const asItCame = { text, codes: [] };
+  if (TEAM_CARD_SUFFIXES.some((suffix) => text.endsWith(` ${suffix}`))) return asItCame;
+  const match = text.match(TEXT_AFTER_TEAM_SUFFIX);
+  if (!match || !isOnlyNameTags(match[2], nameTags)) return asItCame;
+  const codes = tagWordsIn(match[2], nameTags);
+  return codes.length > MAX_NAME_TAGS_PER_NAME ? asItCame : { text: match[1], codes };
+}
+
 // NEO-246/NEO-251 `boundParsedNames` (the emit bound: over-length names
 // dropped, an over-cap list refused) and the NEO-333 splitter that applies it
 // live in `./marketplaceNames`, shared with the SportLots adapter.
@@ -1482,7 +1512,7 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
    * description around a parenthetical list): the card-type chips ("LL", "CL",
    * ...), the staff codes and the code-table letters ("RC", "SP", "VAR"), the
    * card's claim. Present only when there is one. Never read from a team
-   * card's suffix.
+   * card's suffix (a team card claims only the tags after it, NEO-1109).
    */
   chips?: string[];
   /**
@@ -1517,10 +1547,13 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
   // existing teamOnCardIds field, and a matching players row is created
   // too so the card can also link via playerIds (explicit product choice —
   // see the plan this implements).
+  // NEO-1109: other tags after the suffix come off first and are the card's
+  // chips; the suffix itself claims none.
+  const teamCard = takeTagsAfterTeamSuffix(trimmed, nameTags);
   for (const suffix of TEAM_CARD_SUFFIXES) {
     const suffixPattern = new RegExp(`\\s+${suffix}$`);
-    if (suffixPattern.test(trimmed)) {
-      const teamName = trimmed.replace(suffixPattern, "").trim();
+    if (suffixPattern.test(teamCard.text)) {
+      const teamName = teamCard.text.replace(suffixPattern, "").trim();
       if (teamName) {
         // One name on both sides, so the count caps cannot bite here — the
         // LENGTH one can, and an over-long team name drops off both, leaving
@@ -1532,6 +1565,8 @@ export function parsePlayersFieldTagged(raw: string, nameTags: NameTagSet): {
         return {
           players: players.names,
           teams: teams.names,
+          ...withChips([], teamCard.codes),
+          ...withNameTags(teamCard.codes),
           ...withRun,
           ...(unrepresentable ? { unrepresentable: true as const } : {}),
         };

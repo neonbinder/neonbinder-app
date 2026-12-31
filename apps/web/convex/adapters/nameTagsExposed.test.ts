@@ -124,6 +124,43 @@ describe("NEO-1109: every standalone tag comes off a name, BSC", () => {
     });
   });
 
+  // A team card with other tags after its suffix is still a team card.
+  test.each(["TC", "TL"])("tags after a team card's %s are its chips, and the team stays", (suffix) => {
+    for (const raw of [`Kansas City Royals ${suffix}, SP, VAR`, `Kansas City Royals ${suffix} SP VAR`]) {
+      expect(parsePlayersFieldTagged(raw, STARTING_NAME_TAGS)).toEqual({
+        players: ["Kansas City Royals"],
+        teams: ["Kansas City Royals"],
+        chips: ["SP", "VAR"],
+        nameTags: ["SP", "VAR"],
+      });
+    }
+    // A plain team card is what it was: no chip for its suffix.
+    expect(parsePlayersFieldTagged(`Kansas City Royals ${suffix}`, STARTING_NAME_TAGS)).toEqual({
+      players: ["Kansas City Royals"],
+      teams: ["Kansas City Royals"],
+    });
+  });
+
+  test("a team's own name keeps a tag word, and a print run still reads", () => {
+    for (const team of ["AS Roma", "AS Saint Etienne", "Charlotte SC"]) {
+      expect(parsePlayersFieldTagged(`${team} TC`, STARTING_NAME_TAGS)).toEqual({
+        players: [team],
+        teams: [team],
+      });
+      expect(parsePlayersFieldTagged(`${team} TC, SP PR500`, STARTING_NAME_TAGS)).toEqual({
+        players: [team],
+        teams: [team],
+        chips: ["SP"],
+        nameTags: ["SP"],
+        unnumberedPrintRun: 500,
+      });
+    }
+  });
+
+  test("a suffix with anything but tags after it is not a team card", () => {
+    expect(parsePlayersFieldTagged("Kansas City Royals TC WC", STARTING_NAME_TAGS).teams).toEqual([]);
+  });
+
   test("a glued nickname is spaced", () => {
     expect(parsePlayersFieldTagged("Bret\"The Hitman\" Hart", STARTING_NAME_TAGS).players).toEqual([
       "Bret \"The Hitman\" Hart",
@@ -132,6 +169,41 @@ describe("NEO-1109: every standalone tag comes off a name, BSC", () => {
 });
 
 describe("NEO-1109: every standalone tag comes off a name, SportLots", () => {
+  test("a mangled name is repaired in the derived fields and platformRef keeps the raw text", async () => {
+    const descriptions = [
+      "Riley O''Brien",
+      "Isnu2019t Grand",
+      'Lamar"Bo" Jackson',
+      "Touch ''Em All [ VAR Gimme An ''O'' ]",
+    ];
+    const html = descriptions
+      .map((d, i) => `<td class="smallleft">${i + 1}</td><td class="smallleft">${d}</td>`)
+      .join("");
+    vi.stubGlobal("fetch", (async (_url: string | URL | Request, init?: RequestInit) => {
+      const start = Number(new URLSearchParams(String(init?.body ?? "")).get("start") ?? "1");
+      return new Response(start === 1 ? html : "<html><table></table></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      });
+    }) as unknown as typeof fetch);
+
+    const walked = await walkSlListcards("PHPSESSID=x", "309098", { maxPages: 3, nameTags: STARTING_NAME_TAGS });
+
+    expect("cards" in walked).toBe(true);
+    if (!("cards" in walked)) return;
+    expect(walked.cards.map((c) => c.cardName)).toEqual([
+      "Riley O'Brien",
+      "Isn't Grand",
+      'Lamar "Bo" Jackson',
+      "Touch 'Em All",
+    ]);
+    expect(walked.cards[0].players).toEqual(["Riley O'Brien"]);
+    // SportLots' player read refuses a name holding quotes, as it did.
+    expect(walked.cards[2].players).toBeUndefined();
+    expect(walked.cards[3].cardVariation).toContain("Gimme An 'O'");
+    expect(walked.cards.map((c) => c.platformRef)).toEqual(descriptions);
+  });
+
   test("the tags, the lifted markers included, are exposed; a name's first word and a placeholder team are not", async () => {
     const row = (number: string, description: string) =>
       `<td class="smallleft">${number}</td><td class="smallleft">${description}</td>`;
