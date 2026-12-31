@@ -21,15 +21,12 @@
  *     resolves, or a rebuild would change other words too): the same title
  *     minus those words. Its cut facts stay as they are, and the stored reason
  *     follows the new text.
- *   - `rebuiltNoWord`: the builder's own title that never said NNO, rebuilt
- *     because its cut facts counted the number. There is no word to take out,
- *     so this is the one kind that may change other words.
  *   - `flagOnly`: the title is already what the rebuild writes; only the cut
  *     facts are written, and nothing is queued.
  *
- * A `rebuiltNoWord` card is left alone when, with the rebuilt title, a copy
- * that lists under its own title would go over eBay's 80 with its Title add-on,
- * or lose its serial number, and with the stored one it would not.
+ * A title that does not say NNO is never changed. The builder's own such title,
+ * with cut facts that counted the number, whose rebuild would differ is left
+ * alone and counted (`skippedRebuildDiffers`).
  *
  * A rebuild never brings back a cut flag an operator cleared: when the stored
  * title was cut and the card's flag is off, the new title is written with
@@ -43,9 +40,9 @@
  *
  * `run` with no `confirm` writes nothing. `counts` is what an apply would do to
  * the pages this call read. `rows` holds EVERY changing card that is live on
- * eBay or MySlabs (`live` names which), every `wordRemoved`,
- * `rebuiltOlderRule` and `rebuiltNoWord` card, and a few samples of the rest,
- * each with its title `before` and `after`. A card with copies that list on
+ * eBay or MySlabs (`live` names which), every `wordRemoved` and
+ * `rebuiltOlderRule` card, and a few samples of the rest, each with its title
+ * `before` and `after`. A card with copies that list on
  * their own also shows each copy's title before and after (`copies`). "Live" is
  * any link filed under the card, whether or not anyone holds a copy, and a
  * distinct copy's own eBay link (still filed under the old card for a while
@@ -105,7 +102,7 @@ import {
   titleCutFields,
   type TitleCutFields,
 } from "./features/listingInputs";
-import { copyListingTitle, HIDDEN_CHARS } from "./lib/copyListingTitle";
+import { copyListingTitle } from "./lib/copyListingTitle";
 import { isDistinctCopy } from "./lib/distinctCopies";
 import { EBAY_COPY_SKU_PREFIX, EBAY_TITLE_MAX, foldEbayTargets } from "./lib/ebayListing";
 import { listingCopyOf } from "./lib/listingCopyRow";
@@ -118,7 +115,6 @@ import {
   type StoredCardReadCache,
 } from "./storedCardTitle";
 import { isNoNumber, saysNoNumber } from "../lib/cards/card-number";
-import { copySerialText } from "./lib/stickerCaption";
 
 /** The string an armed call must carry. */
 export const CONFIRM_TOKEN = "BACKFILL";
@@ -178,7 +174,6 @@ type Platform = typeof platformValidator.type;
 const kindValidator = v.union(
   v.literal("rebuilt"),
   v.literal("rebuiltOlderRule"),
-  v.literal("rebuiltNoWord"),
   v.literal("wordRemoved"),
   v.literal("flagOnly"),
 );
@@ -203,7 +198,6 @@ const countsValidator = v.object({
   scanned: v.number(),
   rebuilt: v.number(),
   rebuiltOlderRule: v.number(),
-  rebuiltNoWord: v.number(),
   wordRemoved: v.number(),
   flagOnly: v.number(),
   /** Changing cards that are live on eBay or MySlabs. */
@@ -220,6 +214,8 @@ const countsValidator = v.object({
   skippedTooManyCopies: v.number(),
   /** The card has a number now; its title still says NNO. Never written. */
   skippedNumbered: v.number(),
+  /** The title never said NNO and rebuilding it would change it. Never written. */
+  skippedRebuildDiffers: v.number(),
 });
 type Counts = typeof countsValidator.type;
 
@@ -228,7 +224,6 @@ function emptyCounts(): Counts {
     scanned: 0,
     rebuilt: 0,
     rebuiltOlderRule: 0,
-    rebuiltNoWord: 0,
     wordRemoved: 0,
     flagOnly: 0,
     live: 0,
@@ -238,12 +233,11 @@ function emptyCounts(): Counts {
     skippedBlank: 0,
     skippedTooManyCopies: 0,
     skippedNumbered: 0,
+    skippedRebuildDiffers: 0,
   };
 }
 
 type Card = Doc<"cardChecklist">;
-
-const EVERY_HIDDEN_CHAR = new RegExp(HIDDEN_CHARS.source, "gu");
 
 /** What one card comes to. */
 type Plan = {
@@ -254,7 +248,8 @@ type Plan = {
   live: Platform[];
   copies: Array<{ before: string; after: string }>;
 };
-type Planned = Plan | { skip: "blank" | "tooManyCopies" | "numbered" } | null;
+type Skip = { skip: "blank" | "tooManyCopies" | "numbered" | "rebuildDiffers" };
+type Planned = Plan | Skip | null;
 
 /** What one transaction reads once. */
 type PageCache = {
@@ -333,12 +328,15 @@ function wordRemovedPlan(card: Card): TitlePlan {
   return { kind: "wordRemoved", after, patch };
 }
 
-/** What a no-number card's title calls for, or null when NNO has nothing to do with it. */
+/**
+ * What a no-number card's title calls for, or null when NNO has nothing to do
+ * with it.
+ */
 async function planTitle(
   ctx: MutationCtx,
   card: Card,
   cache: PageCache,
-): Promise<TitlePlan | null> {
+): Promise<TitlePlan | Skip | null> {
   const says = saysIt(card.listingTitle);
   // Only a stored cut fact can be stale on a title that does not say NNO.
   if (!says && card.listingTitleTruncated !== true && card.listingTitleCutReason === undefined) return null;
@@ -375,13 +373,12 @@ async function planTitle(
   if (built.title === card.listingTitle) {
     return cleared ? null : { kind: "flagOnly", after: built.title, patch: { ...cut } };
   }
+  // No word to take out: this pass changes no other words.
+  if (!says) return { skip: "rebuildDiffers" };
   // A rebuild that changes more than the word is not this pass's job.
-  if (says && built.title !== withoutNoNumber(card.listingTitle)) return wordRemovedPlan(card);
-  const kind: Kind = !says
-    ? "rebuiltNoWord"
-    : card.listingTitle === assessListingTitle(preNeo1075Inputs(inputs)).title
-      ? "rebuilt"
-      : "rebuiltOlderRule";
+  if (built.title !== withoutNoNumber(card.listingTitle)) return wordRemovedPlan(card);
+  const kind: Kind =
+    card.listingTitle === assessListingTitle(preNeo1075Inputs(inputs)).title ? "rebuilt" : "rebuiltOlderRule";
   return { kind, after: built.title, patch: { listingTitle: built.title, ...(cleared ? NO_TITLE_CUT : cut) } };
 }
 
@@ -480,7 +477,7 @@ async function ownTitleCopies(
 async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise<Planned> {
   if (!isNoNumber(card.cardNumber)) return saysIt(card.listingTitle) ? { skip: "numbered" } : null;
   const title = await planTitle(ctx, card, cache);
-  if (title === null) return null;
+  if (title === null || "skip" in title) return title;
 
   const rows = await ctx.db
     .query("collectionCopies")
@@ -502,25 +499,6 @@ async function planCard(ctx: MutationCtx, card: Card, cache: PageCache): Promise
       hasOtherListing: copy.hasOtherListing,
       max: EBAY_TITLE_MAX,
     });
-
-  /** The serial number `stored` says in the copy's own title, when it says one. */
-  const serialIn = (stored: string, copy: OwnTitleCopy): boolean => {
-    if (!copy.hasOtherListing) return false;
-    const serial = copySerialText(copy.serialNumber?.replace(EVERY_HIDDEN_CHAR, ""), card.printRun);
-    return serial !== undefined && copyTitle(stored, copy).split(" ").includes(serial);
-  };
-
-  // Only a title with no word to take out is rebuilt into other words.
-  if (title.kind === "rebuiltNoWord") {
-    const worseForACopy = copies.some(
-      (copy) =>
-        (Boolean(copy.listingLabel?.trim()) &&
-          copyTitle(title.after, copy).length > EBAY_TITLE_MAX &&
-          copyTitle(card.listingTitle, copy).length <= EBAY_TITLE_MAX) ||
-        (serialIn(card.listingTitle, copy) && !serialIn(title.after, copy)),
-    );
-    if (worseForACopy) return null;
-  }
 
   if (title.after.trim() === "") return { skip: "blank" };
   const next = { ...card, ...title.patch } as Card;
@@ -624,6 +602,7 @@ export const backfillNoNumberTitlesPage = internalMutation({
       if ("skip" in plan) {
         if (plan.skip === "blank") counts.skippedBlank += 1;
         else if (plan.skip === "numbered") counts.skippedNumbered += 1;
+        else if (plan.skip === "rebuildDiffers") counts.skippedRebuildDiffers += 1;
         else counts.skippedTooManyCopies += 1;
         continue;
       }
@@ -659,7 +638,7 @@ export const run = internalAction({
     isDone: v.boolean(),
     continueCursor: v.optional(v.string()),
     counts: countsValidator,
-    /** Every live, `wordRemoved`, `rebuiltOlderRule` and `rebuiltNoWord` card, and up to `MAX_SAMPLES` others. */
+    /** Every live, `wordRemoved` and `rebuiltOlderRule` card, and up to `MAX_SAMPLES` others. */
     rows: v.array(rowValidator),
   }),
   handler: async (ctx, args) => {
@@ -780,7 +759,9 @@ export const applyApprovedRows = internalMutation({
     for (const row of args.rows) {
       const card = await ctx.db.get(row.cardId);
       const plan = card ? await planCard(ctx, card, cache) : null;
-      if (card && plan === null && card.listingTitle === row.after) {
+      // Nothing more to do: no change is due, or only one this pass never makes.
+      const settled = plan === null || ("skip" in plan && plan.skip === "rebuildDiffers");
+      if (card && settled && card.listingTitle === row.after) {
         alreadyDone += 1;
         continue;
       }

@@ -285,7 +285,13 @@ export function assessParallelCopyTitle(
       ]
         .filter(Boolean)
         .join(" ");
-    let title = headed(titleDescription(inputs));
+    let description = titleDescription(inputs);
+    // NEO-1099 (ruling 7): "-27" is dropped when it does not fit, so words that
+    // only fit behind the plain year are kept.
+    if (headed(description).length > LISTING_TITLE_MAX) {
+      description = titleDescription({ ...inputs, splitSeason: undefined });
+    }
+    let title = headed(description);
     const box = inputs.setShortName?.trim();
     if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title, { codes: false }).length > 0)) {
       title = headed(titleBoxText(box, inputs));

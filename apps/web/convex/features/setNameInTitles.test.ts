@@ -555,3 +555,82 @@ describe("retitleForSetName — a hand edit holding held-back words", () => {
     expect(out).toEqual({ kind: "swapped", title: "Short Box Base Klesko #3" });
   });
 });
+
+// ── NEO-1099 (audit): what a hand edit is given when the set name changes ──
+describe("retitleForSetName — the text swapped into a hand edit", () => {
+  const SPLIT: ListingCardInputs = {
+    cardNumber: "BA-1",
+    playerNames: ["Mike Trout"],
+    teamNames: ["Los Angeles Angels"],
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "Topps Chrome",
+    insertName: "Anime Dugout Collection Extraordinaire Series Deluxe Edition",
+    sport: "Baseball",
+    splitSeason: true,
+  };
+
+  test("clearing the set name on a split season puts the plain year in", () => {
+    expect(titleDescription(SPLIT)).toMatch(/^2024-25 /);
+    const out = retitleForSetName({
+      storedTitle: "UD Holo Trout HOT",
+      inputsAfter: SPLIT,
+      oldShortName: "UD Holo",
+      newShortName: undefined,
+    });
+    const production = titleDescription(preNeo1099Inputs(SPLIT));
+    expect(production).toMatch(/^2024 /);
+    expect(out).toEqual({ kind: "swapped", title: `${production} Trout HOT` });
+  });
+
+  test.each([
+    [
+      "the year inside an insert's name",
+      YEAR_INSIDE,
+    ],
+    [
+      "a maker's autograph word",
+      {
+        ...YEAR_INSIDE,
+        year: "2026",
+        manufacturer: "Historic Autographs",
+        setName: "Historic Autographs",
+        insertName: "1963 Cut Autographs",
+      },
+    ],
+  ])("never longer than the text production would put in: %s", (_name, inputs) => {
+    const production = titleDescription(preNeo1099Inputs(inputs));
+    expect(titleDescription(inputs).length).toBeGreaterThan(production.length);
+    const out = retitleForSetName({
+      storedTitle: "UD Holo Klesko HOT",
+      inputsAfter: inputs,
+      oldShortName: "UD Holo",
+      newShortName: undefined,
+    });
+    expect(out).toEqual({ kind: "swapped", title: `${production} Klesko HOT` });
+  });
+
+  // "RC" standing for a level's "Rookie" is read as part of the description,
+  // so the operator's own words survive the change. Unread, the description is
+  // not found and the edit is dropped for the generated title.
+  test("a hand edit that wrote RC for Rookie keeps its own words", () => {
+    const inputs: ListingCardInputs = {
+      cardNumber: "3",
+      playerNames: ["Ryan Klesko"],
+      teamNames: ["Atlanta Braves"],
+      year: "2024",
+      manufacturer: "Topps",
+      setName: "Topps Chrome",
+      titleLevels: [{ name: "Rookie Debut", typeName: "Insert" }],
+      sport: "Baseball",
+    };
+    const stored = "2024 Topps Chrome RC Debut Klesko SUPER RARE";
+    const out = retitleForSetName({
+      storedTitle: stored,
+      inputsAfter: { ...inputs, setShortName: "Short Box" },
+      oldShortName: undefined,
+      newShortName: "Short Box",
+    });
+    expect(out).toEqual({ kind: "swapped", title: "Short Box Klesko SUPER RARE" });
+  });
+});

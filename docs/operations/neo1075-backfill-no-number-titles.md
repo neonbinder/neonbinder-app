@@ -17,12 +17,9 @@ a saved title through this pass.
 | `rebuilt` | the title is what the builder wrote just before this change, and rebuilding it only takes the word out | the title without NNO, and fresh cut facts |
 | `rebuiltOlderRule` | the same, for the builder's own title under an earlier rule | the title without NNO, and fresh cut facts |
 | `wordRemoved` | any other title that says NNO (typed, an id no longer resolves, or a rebuild would change other words too) | the same title without the NNO words; its cut facts stay |
-| `rebuiltNoWord` | the builder's own title that never said NNO, with cut facts that counted the number | the rebuilt title and its cut facts. There is no word to take out, so this is the one kind that may change other words |
 | `flagOnly` | the title is already what the rebuild writes | the cut facts only; nothing is queued |
 
-A `rebuiltNoWord` card is left alone, and not listed, when a copy lists under
-its own title and the rebuilt title would take it over eBay's 80 with its Title
-add-on or lose its serial number.
+A title that does not say NNO is never changed.
 
 A title that only today's rules write (written since NEO-1099) is judged by
 today's rules. A rebuild never brings back a "cut short" flag an operator had
@@ -33,6 +30,9 @@ Skipped and counted, never written:
 - `skippedBlank`: the result would be blank.
 - `skippedTooManyCopies`: the card has more than 100 copies.
 - `skippedNumbered`: the card has a number now but its title still says NNO.
+- `skippedRebuildDiffers`: the builder's own title never said NNO, its cut facts
+  counted the number, and rebuilding it would change the title. The card keeps
+  its title and its cut facts. These cards are counted, not listed in `rows`.
 
 Number, description, caption and `lastUpdated` are never written.
 
@@ -92,11 +92,9 @@ Read it:
     jq -s '[.[].rows[] | select(.live | length > 0)]' ~/neo1075/dry-*.json
     # every card that only has the word removed
     jq -s '[.[].rows[] | select(.kind == "wordRemoved")]' ~/neo1075/dry-*.json
-    # every card whose title may change by more than the NNO words
-    jq -s '[.[].rows[] | select(.kind == "rebuiltNoWord")]' ~/neo1075/dry-*.json
 
-- `rows` holds every live card, every `wordRemoved`, `rebuiltOlderRule` and
-  `rebuiltNoWord` card, and up to 10 others a call as samples.
+- `rows` holds every live card, every `wordRemoved` and `rebuiltOlderRule`
+  card, and up to 10 others a call as samples.
 - `before` / `after` are the card's title. `copies` shows the title of each
   copy that lists on its own, before and after.
 - `live` names the platforms with a listing up (a draft or a posting one
@@ -150,10 +148,10 @@ If the new title fits, the retitle queues it and the next drain publishes it.
     npx convex env get --prod ALLOW_NO_NUMBER_TITLES_BACKFILL
     npx convex run --prod backfillNoNumberTitles:run '{}'
 
-The dry run reports 0 `rebuilt`, `rebuiltOlderRule`, `rebuiltNoWord`,
-`wordRemoved` and `flagOnly`, apart from live cards that were not approved.
-`skippedBlank`, `skippedTooManyCopies` and `skippedNumbered` stay until those
-cards are fixed by hand.
+The dry run reports 0 `rebuilt`, `rebuiltOlderRule`, `wordRemoved` and
+`flagOnly`, apart from live cards that were not approved. `skippedBlank`,
+`skippedTooManyCopies`, `skippedNumbered` and `skippedRebuildDiffers` stay
+until those cards are fixed by hand.
 
 Idempotent: a repaired card no longer matches.
 

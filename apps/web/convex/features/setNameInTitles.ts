@@ -200,9 +200,16 @@ export function retitleForSetName(args: {
   // A hand edit: only one that shows the line is touched.
   if (!titleShowsLeftOut(inputsBefore, stored)) return { kind: "leave" };
   // NEO-904: box text goes into a title as the title says it.
-  const newName = args.newShortName
-    ? titleBoxText(args.newShortName, inputsAfter) || titleDescription(inputsAfter)
-    : titleDescription(inputsAfter);
+  const nameUnder = (inputs: ListingCardInputs) =>
+    args.newShortName
+      ? titleBoxText(args.newShortName, inputs) || titleDescription(inputs)
+      : titleDescription(inputs);
+  // NEO-1099: what goes into a hand edit has the plain year, as in
+  // `setDescriptionForTitles` (no "-27" added to the operator's own title),
+  // and is never longer than the text production would put there.
+  const plain = nameUnder({ ...inputsAfter, splitSeason: undefined });
+  const before1099 = nameUnder(preNeo1099Inputs(inputsAfter));
+  const newName = before1099.length < plain.length ? before1099 : plain;
   // NEO-904: the text as an earlier build said it (the whole box, the longer
   // description); today's shorter form of it is no match when the hand edit
   // goes on with an autograph word the shorter one dropped.

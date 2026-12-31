@@ -331,7 +331,6 @@ describe("backfillNoNumberTitles", () => {
       scanned: 9,
       rebuilt: 2,
       rebuiltOlderRule: 0,
-      rebuiltNoWord: 0,
       wordRemoved: 3,
       flagOnly: 1,
       live: 1,
@@ -341,6 +340,7 @@ describe("backfillNoNumberTitles", () => {
       skippedBlank: 1,
       skippedTooManyCopies: 0,
       skippedNumbered: 1,
+      skippedRebuildDiffers: 0,
     });
     const rows = new Map(result.rows.map((r) => [r.cardId, r]));
     expect([...rows.keys()].sort()).toEqual(
@@ -771,7 +771,7 @@ describe("backfillNoNumberTitles", () => {
     const result = await dry(t);
 
     // Today's production rules would say the chip differently: only the word comes out.
-    expect(result.counts).toMatchObject({ rebuilt: 14, rebuiltOlderRule: 0, rebuiltNoWord: 0 });
+    expect(result.counts).toMatchObject({ rebuilt: 14, rebuiltOlderRule: 0, skippedRebuildDiffers: 0 });
     expect(result.rows.find((r) => r.cardId === id)).toMatchObject({
       kind: "wordRemoved",
       before: older.title,
@@ -779,7 +779,7 @@ describe("backfillNoNumberTitles", () => {
     });
   });
 
-  test("a title that never said NNO is rebuilt, counted apart and listed", async () => {
+  test("a title that never said NNO and would rebuild differently is counted and left alone", async () => {
     const { t, fx } = await setup();
     vi.stubEnv(ENV_FLAG, "1");
     const probe = await addCard(t, fx, "Aaron Judge", "now", { attributes: ["TC"] });
@@ -798,14 +798,23 @@ describe("backfillNoNumberTitles", () => {
     });
     const id = await addCard(t, fx, longName(length), "now", { attributes: ["TC"] });
     const older = await withOlderTitle(t, id);
+    const was = await get(t, id);
+    expect(says(was.listingTitle)).toBe(false);
 
     const result = await runArmed(t);
 
-    expect(result.counts).toMatchObject({ rebuiltOlderRule: 0, rebuiltNoWord: 1 });
-    const row = result.rows.find((r) => r.cardId === id)!;
-    expect(row).toMatchObject({ kind: "rebuiltNoWord", before: older.title });
-    expect((await get(t, id)).listingTitle).toBe(row.after);
-    expect(row.after).not.toBe(row.before);
+    expect(result.counts).toMatchObject({ rebuiltOlderRule: 0, skippedRebuildDiffers: 1 });
+    expect(result.rows.map((r) => r.cardId)).not.toContain(id);
+    expect(await get(t, id)).toEqual(was);
+    expect((await scheduled(t)).map((s) => s.cardId)).not.toContain(id);
+    // An approved row for it writes nothing: its title already reads as asked,
+    // or the row is handed back with nothing to apply.
+    const approved = await applyArmed(t, [{ cardId: id, before: "Earlier words", after: older.title }]);
+    expect(approved).toMatchObject({ matched: 0, written: 0, alreadyDone: 1, changedSince: [] });
+    const drifted = await applyArmed(t, [{ cardId: id, before: older.title, after: "Another title" }]);
+    expect(drifted).toMatchObject({ matched: 0, written: 0 });
+    expect(drifted.changedSince).toEqual([{ cardId: id, title: older.title, after: null }]);
+    expect(await get(t, id)).toEqual(was);
   });
 
   test("a cleared cut flag stays cleared when today's title still says NNO from the card's own name", async () => {

@@ -3,8 +3,11 @@
  * league rows that already exist:
  *
  *  - part `"splitSeason"`: the season spans two calendar years (the NBA and NHL
- *    rows). This is the only writer of `leagues.splitSeason`.
- *  - part `"highSchool"`: the league's level becomes `"highSchool"`.
+ *    rows). This is the only writer of `leagues.splitSeason`. `"value": false`
+ *    takes the flag off again (default true; this part only).
+ *  - part `"highSchool"`: the league's level becomes `"highSchool"`. A league
+ *    whose level is `"major"` is refused, dry run included, and nothing is
+ *    written.
  *
  * Rows are chosen by league ID, never by name; the report names each row, its
  * sport and its current level so a person can check the list before arming.
@@ -23,6 +26,9 @@
  *   npx convex env set ALLOW_LEAGUE_SEASON_BACKFILL 1
  *   npx convex run backfillLeagueSeasonAndLevel:run '{"part":"splitSeason","leagueIds":["<id>"],"confirm":"BACKFILL"}'
  *   npx convex env remove ALLOW_LEAGUE_SEASON_BACKFILL
+ *
+ *   # to take splitSeason off again, the same steps with "value": false
+ *   npx convex run backfillLeagueSeasonAndLevel:run '{"part":"splitSeason","value":false,"leagueIds":["<id>"]}'
  *
  * Two independent arming steps: `confirm: "BACKFILL"` per invocation and
  * `ALLOW_LEAGUE_SEASON_BACKFILL` per deployment. An armed invocation on an
@@ -68,6 +74,8 @@ export const run = internalMutation({
   args: {
     part: v.union(v.literal("splitSeason"), v.literal("highSchool")),
     leagueIds: v.array(v.id("leagues")),
+    /** Part `"splitSeason"` only: false takes the flag off. Default true. */
+    value: v.optional(v.boolean()),
     /** `"BACKFILL"` states the intent to write; anything else is a dry run. */
     confirm: v.optional(v.string()),
   },
@@ -97,12 +105,19 @@ export const run = internalMutation({
     for (const id of new Set(args.leagueIds)) {
       const league = await ctx.db.get(id);
       if (!league) throw new ConvexError(`No league has the id ${id}.`);
+      if (args.part === "highSchool" && league.level === "major") {
+        throw new ConvexError(
+          `"${league.name}" (${id}) is a major league: it cannot be made a high school league. ` +
+            `Nothing was written.`,
+        );
+      }
       leagues.push(league);
     }
 
     const intendsToWrite = args.confirm === CONFIRM_TOKEN;
     const refusedForFlag = intendsToWrite && !deploymentIsArmed();
     const armed = intendsToWrite && !refusedForFlag;
+    const splitSeason = args.value ?? true;
 
     const sports = new Map<Id<"selectorOptions">, string | null>();
     const rows = [];
@@ -113,13 +128,14 @@ export const run = internalMutation({
       }
       const changes =
         args.part === "splitSeason"
-          ? league.splitSeason !== true
+          ? (league.splitSeason === true) !== splitSeason
           : league.level !== "highSchool";
       if (changes) changed += 1;
       if (armed && changes) {
         await ctx.db.patch(league._id, {
           ...(args.part === "splitSeason"
-            ? { splitSeason: true }
+            ? // Off is the field absent, as on a row that never had it.
+              { splitSeason: splitSeason ? true : undefined }
             : {
                 level: "highSchool" as const,
                 // As `saveLeagueFields`: classes belong to a minor league only.
@@ -146,6 +162,7 @@ export const run = internalMutation({
       JSON.stringify({
         msg: "league_season_and_level",
         part: args.part,
+        ...(args.part === "splitSeason" ? { value: splitSeason } : {}),
         armed,
         refusedForFlag,
         changed,

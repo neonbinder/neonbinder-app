@@ -2399,6 +2399,8 @@ describe("NEO-345: the autograph format door is admin-gated", () => {
     ["backfillNoNumberTitles.ts", "backfillNoNumberTitlesPage", "internalMutation"],
     ["backfillNoNumberTitles.ts", "applyApproved", "internalAction"],
     ["backfillNoNumberTitles.ts", "applyApprovedRows", "internalMutation"],
+    ["backfillLeagueSeasonAndLevel.ts", "run", "internalMutation"],
+    ["backfillLeagueSeasonAndLevel.ts", "listSportSets", "internalQuery"],
     ["listingTitleRequeue.ts", "queueRetitledCard", "internalMutation"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");

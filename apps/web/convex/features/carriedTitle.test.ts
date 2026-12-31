@@ -648,3 +648,37 @@ describe("carriedTitleRest: the description before NEO-1099", () => {
     expect(rest(written, YEAR_INSIDE)).toBeUndefined();
   });
 });
+
+// NEO-1099 (ruling 7): "-27" is dropped when it does not fit, carried words
+// included.
+describe("assessParallelCopyTitle on a split season", () => {
+  const split = parallel(LONG, undefined, { splitSeason: true });
+  const plain = parallel(LONG);
+
+  test("words that fit only behind the plain year are kept", () => {
+    const words = "Trout Halos";
+    const seasoned = `${titleDescription(split)} ${words}`;
+    const unseasoned = `${titleDescription(plain)} ${words}`;
+    expect(seasoned).toMatch(/^2024-25 /);
+    expect(seasoned.length).toBeGreaterThan(80);
+    expect(unseasoned.length).toBeLessThanOrEqual(80);
+
+    const out = assessParallelCopyTitle(split, words);
+
+    expect(out.title).toBe(unseasoned);
+    expect(out.carried).toBe(true);
+    expect(out.failing).toBe(false);
+  });
+
+  test("the season's end stays when the carried words fit behind it", () => {
+    const words = "Trout";
+    expect(assessParallelCopyTitle(split, words).title).toBe(`${titleDescription(split)} ${words}`);
+  });
+
+  test("words that fit behind neither year go to the builder's title", () => {
+    const words = `Trout ${"x".repeat(20)}`;
+    const out = assessParallelCopyTitle(split, words);
+    expect(out.carried).toBeUndefined();
+    expect(out.failing).toBe(true);
+  });
+});

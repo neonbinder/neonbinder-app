@@ -674,6 +674,43 @@ describe("NEO-1099: backfillLeagueSeasonAndLevel:run", () => {
     expect((await t.mutation(run, args)).changed).toBe(0);
   });
 
+  test('"value": false takes splitSeason off, dry first; a rerun changes nothing', async () => {
+    const { t, nba, nhl } = await world();
+    await t.run((ctx) => ctx.db.patch(nba, { splitSeason: true }));
+    arm();
+    const args = { part: "splitSeason" as const, leagueIds: [nba, nhl], value: false };
+
+    const dry = await t.mutation(run, args);
+
+    // Only the row that has the flag would change.
+    expect(dry).toMatchObject({ armed: false, changed: 1 });
+    expect(dry.rows.map((r) => r.changes)).toEqual([true, false]);
+    expect((await leagueRow(t, nba))!.splitSeason).toBe(true);
+
+    const out = await t.mutation(run, { ...args, confirm: "BACKFILL" });
+
+    expect(out).toMatchObject({ armed: true, changed: 1 });
+    expect(out.rows[0].splitSeason).toBe(true);
+    expect((await leagueRow(t, nba))!.splitSeason).toBeUndefined();
+    expect((await leagueRow(t, nhl))!.splitSeason).toBeUndefined();
+    expect((await t.mutation(run, { ...args, confirm: "BACKFILL" })).changed).toBe(0);
+  });
+
+  test("refuses to make a major league a high school league, naming it and writing nothing", async () => {
+    const { t, basketball, nba } = await world();
+    const prep = await insertRawLeague(t, basketball, "High School", "other");
+    const args = { part: "highSchool" as const, leagueIds: [prep, nba] };
+    const refusal = /"National Basketball Association" .* is a major league/;
+
+    // A dry run refuses too.
+    await expect(t.mutation(run, args)).rejects.toThrow(refusal);
+    arm();
+    await expect(t.mutation(run, { ...args, confirm: "BACKFILL" })).rejects.toThrow(refusal);
+
+    expect((await leagueRow(t, prep))!.level).toBe("other");
+    expect((await leagueRow(t, nba))!.level).toBe("major");
+  });
+
   test("refuses an id with no league, writing nothing", async () => {
     const { t, nba, nhl } = await world();
     await t.run((ctx) => ctx.db.delete(nhl));
