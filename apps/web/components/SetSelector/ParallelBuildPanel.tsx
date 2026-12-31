@@ -381,8 +381,15 @@ export function addedText(result: ParallelBuildResult, sourceValue?: string): st
 }
 
 /** "3 left off — not on either marketplace's list": the built line's clause (NEO-917). The Set Up ledger says just "3 left off". */
-export function leftOffText(count: number): string {
-  return `${count} left off — not on either marketplace's list`;
+export function leftOffText(count: number, sidesFetched?: readonly SyncSide[]): string {
+  return `${count} left off — ${onNoList(sidesFetched)}`;
+}
+
+/** NEO-1107 — with no marketplace to ask, the parallel's own checklist decided. */
+function onNoList(sidesFetched?: readonly SyncSide[]): string {
+  return sidesFetched?.length === 0
+    ? "not on its checklist"
+    : "not on either marketplace's list";
 }
 
 /** "Anime leaves it out" / "Anime leaves them out": why a card was left out. */
@@ -537,7 +544,7 @@ export function builtText(
     }
   }
   if (result.notCopied > 0) {
-    parts.push(leftOffText(result.notCopied));
+    parts.push(leftOffText(result.notCopied, result.sidesFetched));
   }
   parts.push(...leftOutClauses);
   if ((result.skippedChangedSource ?? 0) > 0) {
@@ -794,7 +801,7 @@ export function detailBuckets(
     // NEO-917 — the marketplace's own cards a rebuild kept as cards of the parallel.
     { label: "Added", count: result.added?.count ?? 0, cards: result.added?.cards ?? [] },
     {
-      label: "Left off — not on either marketplace's list",
+      label: `Left off — ${onNoList(result.sidesFetched)}`,
       count: result.notCopied,
       cards: lists?.leftOff ?? [],
     },

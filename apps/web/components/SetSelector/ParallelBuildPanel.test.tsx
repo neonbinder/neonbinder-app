@@ -434,6 +434,9 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
 
   test("leftOffText is the built line's own wording (the Set Up ledger says just the count)", () => {
     expect(leftOffText(3)).toBe("3 left off — not on either marketplace's list");
+    expect(leftOffText(3, ["bsc"])).toBe("3 left off — not on either marketplace's list");
+    // NEO-1107: no marketplace was asked, so its own checklist left them off.
+    expect(leftOffText(3, [])).toBe("3 left off — not on its checklist");
   });
 
   test("a rebuild's disclosure lists the added cards", () => {
