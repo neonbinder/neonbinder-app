@@ -2,12 +2,15 @@
  * NEO-1118 — eBay's ORDER_CONFIRMATION notice, and (NEO-1124) its
  * ITEM_MARKED_SHIPPED notice on the same route, destination and token. The
  * shipped one is taken only while shipped notices are on
- * (`lib/ebayEnv.ebayShippedNoticesOn`). Its seller is `data.publicUserId`,
- * never the username; a notice about something the seller bought names
- * another seller and matches no one. A shipped notice with no usable
- * `publicUserId` is matched on `data.orderId` instead: the owners whose stored
- * eBay sales hold that order, looked for among at most
- * `ORDER_ID_PROFILES_READ` eBay profiles (no index leads with the order id).
+ * (`lib/ebayEnv.ebayShippedNoticesOn`). Its fields are read from
+ * `data.itemMarkedShipped` when that is an object (the wrapper seen on
+ * production, 2026-12-31), else from `data` itself (eBay's published spec).
+ * Its seller is their `publicUserId`, never the username; a notice about
+ * something the seller bought names another seller and matches no one. A
+ * shipped notice with no usable `publicUserId` is matched on `orderId`
+ * instead: the owners whose stored eBay sales hold that order, looked for
+ * among at most `ORDER_ID_PROFILES_READ` eBay profiles (no index leads with
+ * the order id).
  *
  * The notice is only a CUE: when a genuine one arrives for a seller NB knows,
  * that seller's ordinary sales poll is asked to run now
@@ -128,7 +131,7 @@ export const ebayOrderNoticeChallenge = httpAction(async (_ctx, req) => {
 type JsonType = "missing" | "null" | "boolean" | "number" | "string" | "array" | "object";
 /** An object's key names and their types; `+unnamed` counts the keys left out. */
 type ShapePart = JsonType | Record<string, JsonType | number>;
-type NoticeShape = Record<"top" | "metadata" | "notification" | "data" | "user", ShapePart>;
+type NoticeShape = Record<"top" | "metadata" | "notification" | "data" | "itemMarkedShipped" | "user", ShapePart>;
 
 /** Why NB could not take a seller from a notice, and what it was shaped like. */
 type Diagnosis = { reason: "bad_json" | "no_data" | "unknown_topic" | "no_seller"; shape?: NoticeShape };
@@ -157,9 +160,10 @@ function shapePart(value: unknown): ShapePart {
 
 /**
  * The topic of a notice NB takes and the seller it names. An order notice
- * names them at `notification.data.user.userId`, a shipped one at
- * `notification.data.publicUserId`, or failing that by its `data.orderId`; a
- * username is never read.
+ * names them at `notification.data.user.userId`. A shipped one names them at
+ * `publicUserId`, or failing that by its `orderId`, both read from
+ * `notification.data.itemMarkedShipped` when that is an object, else from
+ * `notification.data`. A username is never read.
  */
 function readNotice(raw: string): ReadNotice {
   let body: unknown = null;
@@ -180,6 +184,7 @@ function readNotice(raw: string): ReadNotice {
       metadata: shapePart(metadata),
       notification: shapePart(notification),
       data: shapePart(data),
+      itemMarkedShipped: shapePart(isRecord(data) ? data.itemMarkedShipped : undefined),
       user: shapePart(isRecord(data) ? data.user : undefined),
     },
   });
@@ -188,10 +193,11 @@ function readNotice(raw: string): ReadNotice {
 
   if (!isRecord(data)) return refused("no_data");
   if (topic === null) return refused("unknown_topic");
+  const shipped = isRecord(data.itemMarkedShipped) ? data.itemMarkedShipped : data;
   const named =
-    topic === EBAY_SHIPPED_NOTICE_TOPIC ? data.publicUserId : isRecord(data.user) ? data.user.userId : undefined;
+    topic === EBAY_SHIPPED_NOTICE_TOPIC ? shipped.publicUserId : isRecord(data.user) ? data.user.userId : undefined;
   if (typeof named === "string" && EBAY_USER_ID_RE.test(named)) return { topic, ebayUserId: named };
-  const { orderId } = data;
+  const { orderId } = shipped;
   if (topic === EBAY_SHIPPED_NOTICE_TOPIC && typeof orderId === "string" && EBAY_ORDER_ID_RE.test(orderId)) {
     return { topic, orderId, diagnosis: diagnosis("no_seller") };
   }
