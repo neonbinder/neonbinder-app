@@ -135,7 +135,7 @@ const LEVEL_GROUP_SELECTOR = "[data-level-group]";
  * Level is required and silent (no hint line, no alert — "we don't need more
  * words"), so a create control that is held ONLY because no level is pressed
  * answers a press by putting the operator on the group: a screen reader then
- * announces "Level, radio group, required" and the six choices, which is the
+ * announces "Level, radio group, required" and the seven choices, which is the
  * reason the press did nothing, said by the control that resolves it.
  *
  * Queried, never a captured ref: the group belongs to a child form, and the
@@ -156,7 +156,7 @@ export function focusLevelChoice(scope: ParentNode | null | undefined): void {
 }
 
 /**
- * The level, as a six-way radio group — a SINGLE-SELECT that cannot be cleared.
+ * The level, as a seven-way radio group — a SINGLE-SELECT that cannot be cleared.
  *
  * NEO-331: level is required (Jason, 2026-10-10: "force a choice"). A new
  * league opens with nothing checked, so the operator has to make the call
