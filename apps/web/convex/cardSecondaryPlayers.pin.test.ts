@@ -214,7 +214,7 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     );
   });
 
-  test("the listing title names cameos only through its own input, and drops them at step 18 (NEO-746)", () => {
+  test("the listing title names cameos only through its own input, and drops them at step 15 (NEO-1099)", () => {
     // Jason (NEO-528 + NEO-535 merge): "secondary names should be dropped
     // before we drop anything else with meaning". The title reads cameos from
     // one input (`cameoNames`), never the card's field. NEO-711's cut list
@@ -234,21 +234,24 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     // unnumbered print run at 12 and moved every step from 12 on down one.)
     // (NEO-711, Jason 2026-12-01: the generational suffixes are step 14 and
     // "Cameo goes into Tidy Up now".) NEO-746 (Jason, 2026-12-06) moved Case
-    // Hit, SP and RC to 15-17, so the cameo is 18 and the team 19. The cut
-    // order is the step number, not the source order, so the pin reads the
-    // `ROW` table.
+    // Hit, SP and RC to 15-17. NEO-1099 (NEO-1042, NEO-1025): SP and RC are
+    // cut after the whole team and the card number (19, 20), and the season
+    // end joins at 3 while the repeated-AUTO step goes, so the suffixes are
+    // 13, Case Hit 14, the cameo 15 and the team 16. The cut order is the step
+    // number, not the source order, so the pin reads the `ROW` table.
     const rows = gen.slice(gen.indexOf("const ROW = {"), gen.indexOf("} as const;", gen.indexOf("const ROW = {")));
     const step = (key: string) => Number(new RegExp(`\\n  ${key}: (\\d+),`).exec(rows)?.[1]);
     expect(step("topTypeName")).toBe(7);
     expect(step("typeName")).toBe(8);
     expect(step("sport")).toBe(9);
-    expect(step("suffix")).toBe(14);
-    expect(step("caseHit")).toBe(15);
-    expect(step("shortPrint")).toBe(16);
-    expect(step("rc")).toBe(17);
-    expect(step("cameo")).toBe(18);
-    expect(step("team")).toBe(19);
-    expect(plan).toMatch(/ROW\.cameo,\s*\(\) => \{ cameo\.in = false; \}/);
+    expect(step("suffix")).toBe(13);
+    expect(step("caseHit")).toBe(14);
+    expect(step("shortPrint")).toBe(19);
+    expect(step("rc")).toBe(20);
+    expect(step("cameo")).toBe(15);
+    expect(step("team")).toBe(16);
+    // NEO-1099: `rows` is the build's own table; `ROW` above is today's.
+    expect(plan).toMatch(/rows\.cameo,\s*\(\) => \{ cameo\.in = false; \}/);
     expect(gen).toMatch(/export function generateListingDescription\(\s*inputs: ListingCardInputs,\s*extras: \{ cameoNames\?/);
   });
 

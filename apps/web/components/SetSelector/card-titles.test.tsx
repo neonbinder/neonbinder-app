@@ -474,9 +474,11 @@ describe("NEO-535 — grouping", () => {
     expect(titleGroups[0].cards.map((c) => c.leftOut)).toEqual([["Shohei"], ["Dwight"]]);
     // A one-card group has no line: its row says it all.
     expect(titleGroups[1].leftOut).toEqual([]);
-    // NEO-746: RC is step 17, cut before the number (20) and the first name
-    // (24), so the card's RC is what the row says, and the number stays.
-    expect(titleGroups[1].cards[0].leftOut).toEqual(["Shohei", "RC"]);
+    // NEO-1099 (NEO-1042): the number (step 18) is cut before RC (20), so the
+    // number is what the row says, and RC stays.
+    expect(titleGroups[1].cards[0].leftOut).toEqual(["#3", "Shohei"]);
+    expect(titleGroups[1].cards[0].title).toMatch(/\bRC\b/);
+    expect(titleGroups[1].cards[0].title).not.toContain("#3");
   });
 
   test("groups hold still while typing: a retyped word moves from the line to the other rows", () => {
