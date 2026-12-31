@@ -121,6 +121,7 @@ test(
     for (const name of [SECTION, OTHER_SECTION]) {
       await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true })).toHaveValue(name);
     }
+    await expectAccessible(page, { within: reconcile, label: "Reconcile Inserts dialog with the checklist's lists kept" });
     await reconcile.getByRole("button", { name: "Save 2 sets", exact: true }).click();
     await expect(reconcile).toBeHidden();
     await expect(columnOption(page, "Inserts", OTHER_SECTION)).toBeVisible();

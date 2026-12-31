@@ -9,32 +9,37 @@
 //   anything) and its Variant Types are exactly BSC's `Base` and `Mail-In`.
 // - Fetch: the ledger's line for the Mail-In list, by BSC's own name for it, ends "4 cards" and Next
 //   opens. The rail has no step for Mail-In (its eight steps, by name), and the wizard's Reconcile
-//   inserts keeps only the checklist's two sections (`Ready (2)`), never the Mail-In list.
-// - Attributes: the grid's row names in order, read as one list: Whole set, Base, the insert, then
-//   `Mail Away Autographs`. The insert's name sorts after it (Z after M), so a list filed among the
-//   inserts A to Z, or left out, is a red. Its row has an insert's own cells (Set name in titles,
-//   Autograph format) and NO "Self Titled Parallels" switch, while the insert above it, which holds a
+//   inserts keeps only the checklist's three sections (`Ready (3)`), never a fourth for the Mail-In list.
+// - Attributes: the grid's row names in order, read as one list: Whole set, Base, the checklist's own
+//   insert `Mail Away Autographs`, `Zenith Legends`, then BSC's `Mail Away Autographs`. `Zenith
+//   Legends` sorts after it (Z after M), so a list filed among the inserts A to Z, or left out, is a
+//   red. The two same-named rows are told apart by their controls' names (NEO-1108): the Mail-In one
+//   is "Edit attributes for Mail Away Autographs, Mail-In", the insert's keeps its plain name.
+//   Its row has an insert's own cells (Set name in titles, Autograph format) and NO "Self Titled Parallels" switch, while the insert above it, which holds a
 //   parallel, has one. Total Cards lives in the row's drawer (NEO-710): empty before the build.
 //   axe in light and dark, on the grid holding the row. Its Autograph format is set to On Card there:
 //   BSC marks Bart Starr's card an autograph, and one with no format is a card to fix.
-// - Build: "Mail Away Autographs: Built 4 cards" (clean, so the format set on the row reached its
-//   cards) and every other row built. Browser Back reopens
+// - Build: "Mail Away Autographs: Built 4 cards" twice, the insert's and the Mail-In list's (clean, so
+//   the format set on the row reached its cards) and every other row built. Browser Back reopens
 //   Attributes, where the drawer's Total Cards now reads 4 (Build it's fill reaches the row).
 // - The Set Builder: Mail-In > Mail Away Autographs holds `Cards (4)`, each of BSC's four by number
-//   and player, wearing its BSC source. The pasted checklist has no such section, so BSC is the only
-//   place these cards can have come from.
+//   and player, wearing its BSC source. The pasted section of the same name numbers its cards
+//   MA-1 to MA-4, so BSC is the only place cards 1 to 4 can have come from. The set's Variant Types
+//   are BSC's `Base` and `Mail-In`, and the checklist's `Inserts`.
 //
 // It can fail: with the lists left out of Attributes (`otherTypes` not passed to AttributesGrid) the
-// row-order assertion goes red, reading [Whole set, Base, Zenith Legends]; with Fetch skipping the
-// type, the ledger line never appears.
+// row-order assertion goes red, one row short; with Fetch skipping the type, the ledger line never
+// appears; with `collides` always false in AttributesGrid's `controlNames`, the last row's button
+// reads "Edit attributes for Mail Away Autographs", without its type.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Football → 1996 → Unknown (via the All Brands view) → Jimmy Dean
 // All-Time Greats"): a REAL set, because only a marketplace lists a Mail-In type. BSC has 8 cards in
 // it: 4 Base and 4 under Mail-In › Mail Away Autographs, all catalogue players. This spec is its SOLE
 // WRITER and FRESH-ONLY: the build is permanent for the seed, so a rerun on the same seed fails by
-// name at "Set up this set" (rerun with --fresh). BSC lists no insert here, so the pasted checklist
-// brings two sections of the same four players: `ZENITH LEGENDS` (kept as an insert) and `ZENITH
-// LEGENDS GOLD` (its parallel, suggested by Group Parallels: the name extends it, the counts agree).
+// name at the Variant Types count or "Set up this set" (rerun with --fresh). BSC lists no insert
+// here, so the pasted checklist brings three sections of the same four players: `ZENITH LEGENDS` (kept as an insert),
+// `ZENITH LEGENDS GOLD` (its parallel, suggested by Group Parallels: the name extends it, the counts
+// agree) and `MAIL AWAY AUTOGRAPHS`, an insert with the Mail-In list's own name.
 // It also carries BASE CARDS with every team, so BSC is asked per card only for the four Mail-In cards.
 //
 // Every wait is 7 s (R5) except the BSC steps, which follow the BSC rule (`expectAfterMarketplace`,
@@ -72,6 +77,10 @@ const PLAYERS = [
 /** The checklist's own insert, which sorts after the Mail-In list by name, and its parallel. */
 const INSERT = { section: "ZENITH LEGENDS", name: "Zenith Legends", prefix: "ZL" } as const;
 const GOLD = { section: "ZENITH LEGENDS GOLD", name: "Zenith Legends Gold", prefix: "ZG" } as const;
+/** A checklist insert with the Mail-In list's own name: two rows of one name in Attributes. */
+const TWIN = { section: "MAIL AWAY AUTOGRAPHS", name: OTHER_LIST, prefix: "MA" } as const;
+/** The Mail-In list's name in its Attributes controls, told apart from the insert's (NEO-1108). */
+const OTHER_ROW = `${OTHER_LIST}, ${OTHER_TYPE}`;
 /** The wizard's steps (`components/SetUp/steps.ts`): NEO-1104 adds none. */
 const STEPS = [
   "Checklist",
@@ -105,13 +114,14 @@ test(
       what: `the Variant Types sync (${OTHER_TYPE})`,
     });
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
-    await expect(page.getByRole("listbox", { name: "Variant Types" }).getByRole("option")).toHaveCount(2);
+    const variantTypes = page.getByRole("listbox", { name: "Variant Types" }).getByRole("option");
+    await expect(variantTypes).toHaveCount(2);
     // Fresh-only: a run on this seed already set the set up (rerun with --fresh).
     const door = page.getByRole("link", { name: "Set up this set", exact: true });
     await expect(door).toBeVisible();
     await door.click();
 
-    // ══ CHECKLIST: the Base with its teams, an insert and its Gold; nothing for the Mail-In list ══
+    // ══ CHECKLIST: the Base with its teams, an insert, its Gold and an insert named like the Mail-In list ══
     await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
     const lines = (prefix: string) =>
       PLAYERS.map((card) => `${prefix === "" ? "" : `${prefix}-`}${card.number} ${card.player} - ${card.team}`);
@@ -120,10 +130,10 @@ test(
     await preview
       .getByRole("textbox", { name: "Paste the set's checklist" })
       .fill(
-        ["BASE CARDS", ...lines(""), INSERT.section, ...lines(INSERT.prefix), GOLD.section, ...lines(GOLD.prefix), ""].join("\n"),
+        ["BASE CARDS", ...lines(""), ...[INSERT, GOLD, TWIN].flatMap((list) => [list.section, ...lines(list.prefix)]), ""].join("\n"),
       );
-    await expect(preview.getByText("3 sections", { exact: true })).toBeVisible();
-    await expect(preview.getByText(`${PLAYERS.length * 3} cards`, { exact: true })).toBeVisible();
+    await expect(preview.getByText("4 sections", { exact: true })).toBeVisible();
+    await expect(preview.getByText(`${PLAYERS.length * 4} cards`, { exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
@@ -152,15 +162,16 @@ test(
     }
     await setUpNext(page).click();
 
-    // ══ RECONCILE INSERTS: only the checklist's two sections; the Mail-In list is not offered ══
+    // ══ RECONCILE INSERTS: only the checklist's three sections; the Mail-In list is not offered ══
     await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-    await expectAfterMarketplace(page, page.getByRole("heading", { name: "Ready (2)", exact: true, level: 3 }), {
+    await expectAfterMarketplace(page, page.getByRole("heading", { name: "Ready (3)", exact: true, level: 3 }), {
       platform: "BuySportsCards",
-      what: "Reconcile inserts opens with the checklist's two sections kept",
+      what: "Reconcile inserts opens with the checklist's three sections kept",
     });
-    await expectKeptLists(page, [INSERT, GOLD]);
-    await expect(page.getByText(OTHER_LIST, { exact: true })).toHaveCount(0);
-    await setUpNext(page, "Save 2 sets").click();
+    // One of the three has the Mail-In list's name, and it is the checklist's: one box, one list.
+    await expectKeptLists(page, [INSERT, GOLD, TWIN]);
+    await expect(page.getByRole("button", { name: /^Make its own set from / })).toHaveCount(0);
+    await setUpNext(page, "Save 3 sets").click();
 
     // ══ GROUP PARALLELS: the suggested Gold goes under its insert ══
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
@@ -178,19 +189,28 @@ test(
     await expect(grid.getByRole("button", { name: /^Edit attributes for / })).toHaveText([
       "Whole set",
       "Base",
+      TWIN.name,
       INSERT.name,
       OTHER_LIST,
     ]);
-    await expect(grid.getByRole("textbox", { name: `Set name in titles for ${OTHER_LIST}`, exact: true })).toBeVisible();
-    const autographFormat = grid.getByRole("radiogroup", { name: `Autograph format for ${OTHER_LIST}`, exact: true });
+    // Two rows read alike: the Mail-In one's controls also name its type, the insert's keep the plain
+    // name. In the order above, the insert's is the third row and the Mail-In one's the last.
+    const editRow = grid.getByRole("button", { name: `Edit attributes for ${OTHER_ROW}`, exact: true });
+    await expect(grid.getByRole("button", { name: /^Edit attributes for / }).nth(2)).toHaveAccessibleName(
+      `Edit attributes for ${TWIN.name}`,
+    );
+    await expect(grid.getByRole("button", { name: /^Edit attributes for / }).last()).toHaveAccessibleName(
+      `Edit attributes for ${OTHER_ROW}`,
+    );
+    await expect(grid.getByRole("textbox", { name: `Set name in titles for ${OTHER_ROW}`, exact: true })).toBeVisible();
+    const autographFormat = grid.getByRole("radiogroup", { name: `Autograph format for ${OTHER_ROW}`, exact: true });
     await expect(autographFormat).toBeVisible();
     // The switch belongs to an insert with a parallel beneath it: there on the insert, not on this row.
     await expect(grid.getByRole("button", { name: `Self Titled Parallels for ${INSERT.name}`, exact: true })).toBeVisible();
-    await expect(grid.getByRole("button", { name: `Self Titled Parallels for ${OTHER_LIST}`, exact: true })).toHaveCount(0);
+    await expect(grid.getByRole("button", { name: `Self Titled Parallels for ${OTHER_ROW}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: `Set Up wizard: Attributes with a ${OTHER_TYPE} list` });
 
     // Total Cards is in the row's drawer, empty until Build it fills it.
-    const editRow = grid.getByRole("button", { name: `Edit attributes for ${OTHER_LIST}`, exact: true });
     const drawer = page.getByRole("dialog", { name: `Attributes for ${OTHER_LIST}`, exact: true });
     const totalCards = drawer.getByLabel("Value for Total Cards", { exact: true });
     await editRow.click();
@@ -200,7 +220,7 @@ test(
 
     // The list's autograph format, set on its row before its cards exist: BSC marks one of the four an
     // autograph, and an autograph with no format is a card to fix (the row would end on Tidy Up).
-    const onCard = autographFormat.getByRole("radio", { name: `Autograph format On Card for ${OTHER_LIST}`, exact: true });
+    const onCard = autographFormat.getByRole("radio", { name: `Autograph format On Card for ${OTHER_ROW}`, exact: true });
     await onCard.click();
     await expect(onCard).toHaveAttribute("aria-checked", "true");
 
@@ -212,10 +232,15 @@ test(
       buildResults(page)
         .getByRole("listitem")
         .filter({ hasText: new RegExp(`^${name}: Built 4 cards$`) });
-    for (const name of ["Base", INSERT.name, GOLD.name, OTHER_LIST]) {
+    for (const name of ["Base", INSERT.name, GOLD.name]) {
       await expectAfterMarketplace(page, built(name), { platform: "BuySportsCards", what: `${name} built` });
     }
-    await expect(page.getByText("Built 4 of 4", { exact: true }).first()).toBeVisible();
+    // The insert and the Mail-In list share a name: both are built.
+    await expectAfterMarketplace(page, page.getByText("Built 5 of 5", { exact: true }).first(), {
+      platform: "BuySportsCards",
+      what: "every row built",
+    });
+    await expect(built(OTHER_LIST)).toHaveCount(2);
 
     // Back steps through the URL: Attributes again, its Total Cards filled for this row too.
     await page.goBack();
@@ -229,6 +254,10 @@ test(
     // ══ THE SET BUILDER: the four cards, under Mail-In, from BSC ══
     await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
+    for (const type of ["Base", OTHER_TYPE, "Inserts"]) {
+      await expect(columnOption(page, "Variant Types", type)).toBeVisible();
+    }
+    await expect(variantTypes).toHaveCount(3);
     await columnOption(page, "Variant Types", OTHER_TYPE).click();
     await page.getByRole("option", { name: OTHER_LIST }).click();
     await expect(page.getByRole("heading", { name: "Cards (4)", exact: true, level: 2 })).toBeVisible();

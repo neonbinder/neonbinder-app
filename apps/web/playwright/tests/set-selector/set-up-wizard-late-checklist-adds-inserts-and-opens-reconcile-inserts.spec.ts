@@ -29,6 +29,7 @@
 //   saves or moves on.
 // - A kept list can be removed, and stays removed (NEO-1108; Jason, 2026-12-31: "default to keep and
 //   allow the user to remove them if they want"): "Remove set Glow Stars" puts GLOW STARS in Pending,
+//   focus moves to the next list's own Remove button (Neon Nights) and the removal is announced,
 //   "Save 2 sets" saves the others, and Reconcile inserts reopened by Back holds those two in Ready,
 //   each with its section, and GLOW STARS in Pending (never kept again), the rail "not done".
 // - Next STOPS on Reconcile parallels while a parallel section is not saved (NEO-724, Jason
@@ -119,13 +120,14 @@ test(
     const door = page.getByRole("link", { name: "Set up this set", exact: true });
     await expect(door).toBeVisible();
 
-    // The rail: on a phone it is behind a disclosure naming the step, closed again on each new step.
+    // The rail: on a phone it is behind a disclosure naming the step. It is open only on the step it was
+    // opened for, so a step come back to finds it still open: press it only when it is closed.
     const rail = page.getByRole("navigation", { name: "Set up steps" });
     const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
     const openRail = async (step: string) => {
       if (!isMobile) return;
       const disclosure = page.getByRole("button", { name: new RegExp(`^${step} · \\d of 8$`) });
-      await disclosure.click();
+      if ((await disclosure.getAttribute("aria-expanded")) === "false") await disclosure.click();
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
     };
     const SKIPPED = (label: string) => new RegExp(`^${label}\\s*, skipped\\s*Not in this set$`);
@@ -211,6 +213,12 @@ test(
     await reconcile.getByRole("button", { name: `Remove set ${REMOVED.name}`, exact: true }).click();
     await expect(pendingRemoved).toBeVisible();
     await expect(nameBox(REMOVED.name)).toHaveCount(0);
+    // The pressed button left with its list: focus is on the next list's Remove button, never dropped
+    // to the page, and the removal is spoken (a visually hidden status).
+    await expect(reconcile.getByRole("button", { name: `Remove set ${NIGHTS.name}`, exact: true })).toBeFocused();
+    await expect(
+      page.getByRole("status").filter({ hasText: `Removed ${REMOVED.name}. It is back in Pending.` }),
+    ).toHaveCount(1);
     await expectKeptLists(reconcile, [STARS, NIGHTS]);
     await setUpNext(page, "Save 2 sets").click();
     // Next reads the pending count before it moves (one query round trip): auto-waiting asserts.
