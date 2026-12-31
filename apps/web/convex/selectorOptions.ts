@@ -129,6 +129,7 @@ import {
   blockedSideFailed,
   CARD_LOAD_PAGE,
   CARD_LOAD_PAGE_BYTES,
+  linkableOf,
   MAX_CARD_BYTES_FOR_BUILD,
   MAX_INSERT_CARDS_FOR_BUILD,
   sideMissingFromRun,
@@ -437,6 +438,7 @@ import {
   collapseIdenticalRows,
   type IdenticalRow,
 } from "./lib/identicalMarketplaceRows";
+import { readNameTagsForAction } from "./lib/nameTagAction";
 import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 import { normalizeStickerCaption, stickerCaptionFor } from "./lib/stickerCaption";
 // NEO-591: the one names-first pairing core, shared with the publisher
@@ -19671,15 +19673,28 @@ export const fetchCardChecklist = action({
           cardError: "cardError" in c ? c.cardError : undefined,
           autographType: c.autographType,
         });
+        // In link mode the checklist is the set's own cards, and two of them
+        // can be identical: a doubled row is then one row for each.
+        const parent = fromNb
+          ? {
+              cards: committed.map((row) => ({
+                ...linkableOf(row),
+                id: row._id,
+                ...(row.attributes ? { attributes: row.attributes } : {}),
+              })),
+              nameTags: await readNameTagsForAction(ctx),
+              prefixes: { nb: cardNumberPrefix, fetched: cardNumberPrefix },
+            }
+          : undefined;
         const bsc = collapseIdenticalRows(
           bscCards,
           (c) => asRow(c, c.sourceBscSetSlug),
-          { heldRefs: heldRefs("bsc") },
+          { heldRefs: heldRefs("bsc"), parent },
         );
         const sl = collapseIdenticalRows(
           slCards,
           (c) => asRow(c, c.sourceSlSetId),
-          { heldRefs: heldRefs("sportlots") },
+          { heldRefs: heldRefs("sportlots"), parent },
         );
         bscCards = bsc.rows;
         slCards = sl.rows;

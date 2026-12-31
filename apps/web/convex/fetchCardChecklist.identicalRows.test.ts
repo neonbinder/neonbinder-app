@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { Id } from "./_generated/dataModel";
+import { insertTestCard } from "../lib/testing/card-row";
 
 type MockCard = {
   cardNumber: string;
@@ -40,6 +41,7 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
         facetFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         sourceFacet: v.optional(v.union(v.literal("setName"), v.literal("variantName"))),
         waitKey: v.optional(v.string()),
+        cacheSetId: v.optional(v.id("selectorOptions")),
       },
       returns: v.object({
         success: v.boolean(),
@@ -82,6 +84,8 @@ vi.mock("./adapters/sportlots", async (importOriginal) => {
       args: {
         parentFilters: v.record(v.string(), v.string()),
         platformFilters: v.optional(v.record(v.string(), v.string())),
+        cacheSetId: v.optional(v.id("selectorOptions")),
+        waitKey: v.optional(v.string()),
       },
       returns: v.object({
         success: v.boolean(),
@@ -246,6 +250,73 @@ describe("fetchCardChecklist: a doubled marketplace list (NEO-1026)", () => {
 
     expect(await candidates(t)).toHaveLength(4);
     expect(collapsedLogs()).toEqual([]);
+  });
+
+  describe("link mode: the set's own cards are the checklist", () => {
+    const card = (number: string, player: string) => ({
+      cardNumber: number,
+      cardName: player,
+      pendingPlayerNames: [player],
+    });
+
+    /** A Set Up run that links, with `cards` already on the leaf. */
+    async function linking(t: T, baseId: SO, cards: Array<ReturnType<typeof card>>) {
+      await t.run(async (ctx) => {
+        const base = (await ctx.db.get(baseId))!;
+        await ctx.db.insert("setUpRuns", {
+          setId: base.parentId as SO,
+          startedByUserId: ADMIN_IDENTITY.subject,
+          startedAt: Date.now(),
+          lastActivityAt: Date.now(),
+          linking: true,
+        });
+        for (const [i, c] of cards.entries()) {
+          await insertTestCard(ctx, {
+            selectorOptionId: baseId,
+            platformData: {},
+            sortOrder: i,
+            lastUpdated: Date.now(),
+            ...c,
+          });
+        }
+      });
+    }
+
+    test("two identical cards keep both rows of a doubled list", async () => {
+      const t = convexTest(schema, modules);
+      const { baseId } = await seedTree(t);
+      await linking(t, baseId, [card("1", "Ann Example"), card("1", "Ann Example")]);
+      mockState.bscCards = DOUBLED.slice(0, 2);
+
+      const result = await fetchFor(t, baseId, { fromNbCards: true });
+
+      expect(result.success).toBe(true);
+      const rows = await candidates(t);
+      // Both refs are offered, one for each card. Which goes to which is a
+      // tie, so both cards are listed unpaired for Match Cards.
+      expect(
+        rows.flatMap((r) => (r.platformData.bsc?.ref ? [r.platformData.bsc.ref] : [])).sort(),
+      ).toEqual(["bsc-1-a", "bsc-1-z"]);
+      expect(rows.filter((r) => r.bucket === "checklistOnly" && r.nbCardId)).toHaveLength(2);
+      expect(collapsedLogs()).toEqual([]);
+    });
+
+    test("one card still gets one row of a doubled list", async () => {
+      const t = convexTest(schema, modules);
+      const { baseId } = await seedTree(t);
+      await linking(t, baseId, [card("1", "Ann Example")]);
+      mockState.bscCards = DOUBLED.slice(0, 2);
+
+      const result = await fetchFor(t, baseId, { fromNbCards: true });
+
+      expect(result.success).toBe(true);
+      const rows = await candidates(t);
+      expect(rows.map((r) => r.platformData.bsc?.ref)).toEqual(["bsc-1-a"]);
+      expect(rows[0].checklistLink).toBeDefined();
+      expect(collapsedLogs()).toEqual([
+        JSON.stringify({ msg: "identical_rows_collapsed", count: 1 }),
+      ]);
+    });
   });
 
   test("two cards with no number that read the same stay two", async () => {
