@@ -5,7 +5,7 @@
  */
 import { convexTest } from "convex-test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
 import {
   CLERK_SIGN_INS_PER_WINDOW,
@@ -24,6 +24,15 @@ import {
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
 }).glob("../**/*.*s");
+
+// The clock stands still, so a slow run cannot earn a token back between two calls.
+beforeEach(() => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function newT() {
   const t = convexTest(schema, modules);
