@@ -37,8 +37,8 @@
 // A CHECKLIST-ONLY INSERT never brings the door back (NEO-828, Jason 2026-12-14, "Skip unlinkable
 // parts"; production's case: 2026 Topps Gilded Collection, a 4-card insert BSC has no id for). The
 // pasted checklist also carries `PLAQUE AUTOGRAPHS` (#PA-1..3), a section BSC does not list: Fetch
-// adds the `Inserts` type from the checklist (NEO-718), Reconcile inserts makes the section its own
-// insert, renamed `tosins<token>`, and the first build builds it from the checklist alone. Before
+// adds the `Inserts` type from the checklist (NEO-718), Reconcile inserts keeps the section as its own
+// insert (NEO-1108), renamed `tosins<token>`, and the first build builds it from the checklist alone. Before
 // the link run the Set Builder lists the insert under Inserts with its 3 cards. BSC never gives it
 // an id of its own, so Fetch can never link its cards; once the Base's cards are linked, the run
 // and the set must read finished: Build says nothing about linking and its footer reads Done (held
@@ -80,7 +80,7 @@ import {
   drillToColdManufacturer,
   setBuilderReady,
 } from "../../support/set-builder";
-import { buildResults, expandReady, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { buildResults, expectKeptLists, setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 import { matchCardsDialog, openMatchedCards, setChecklistPanel } from "../../support/published-checklist";
 import type { Page } from "@playwright/test";
 
@@ -103,6 +103,8 @@ const CARDS = BSC_PLAYERS.length + 1;
  * look up).
  */
 const INSERT_SECTION = "PLAQUE AUTOGRAPHS";
+/** The name it opens kept under (NEO-1108): the product's Title Case of the section. */
+const INSERT_TITLE = "Plaque Autographs";
 const INSERT_CARDS = [
   { number: "PA-1", player: "Mike Berger" },
   { number: "PA-2", player: "Mike Chase" },
@@ -185,18 +187,18 @@ test(
     // Reconcile inserts: Fetch added the `Inserts` type the checklist's second section calls for
     // (NEO-718), and BSC lists no insert here.
     await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-    const ownSet = page.getByRole("button", {
-      name: `Make its own set from checklist section: ${INSERT_SECTION}`,
-      exact: true,
+    // BSC was asked and lists no insert, so the checklist is the only source with lists: its section
+    // opens kept (NEO-1108).
+    await expectAfterMarketplace(page, page.getByRole("heading", { name: "Ready (1)", exact: true, level: 3 }), {
+      platform: "BuySportsCards",
+      what: "Reconcile inserts opens with the checklist's insert section kept",
     });
-    await expectAfterMarketplace(page, ownSet, { platform: "BuySportsCards", what: "Reconcile inserts offers the checklist's insert section" });
-    await ownSet.click();
-    await expandReady(page);
+    await expectKeptLists(page, [{ section: INSERT_SECTION, name: INSERT_TITLE }]);
     const insertNameBox = page.getByRole("textbox", { name: /^NeonBinder set name for / });
     await expect(insertNameBox).toHaveCount(1);
     await insertNameBox.fill(INSERT);
     await expect(insertNameBox).toHaveValue(INSERT);
-    await expectAccessible(page, { label: "Set Up wizard, Reconcile inserts: a checklist-only section made its own set" });
+    await expectAccessible(page, { label: "Set Up wizard, Reconcile inserts: a checklist-only section kept as its own set" });
     await setUpNext(page, "Save 1 set").click();
     await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
     await setUpNext(page).click();
