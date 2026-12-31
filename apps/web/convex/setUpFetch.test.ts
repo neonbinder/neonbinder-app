@@ -952,6 +952,53 @@ describe("fetchOptions: variant types that are not Base, Insert or Parallel (NEO
     expect(await columnStatus(t, "insert", types["Mail-In"])).toBeNull();
   });
 
+  test("a failed holder read reports every same-named list and still stores the rest", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    wire.listsByVariant.promo = [
+      { label: "National Convention", slug: "national" },
+      { label: "National Convention", slug: "national-2" },
+      { label: "Show Exclusive", slug: "show" },
+    ];
+    const holderRead = vi
+      .spyOn(
+        selectorOptionsModule.heldIdsForTwinNotice as unknown as { _handler: (...a: unknown[]) => unknown },
+        "_handler",
+      )
+      .mockImplementation(() => Promise.reject(new Error("holder read refused")));
+
+    await fetchOptions(t, set);
+
+    expect(holderRead).toHaveBeenCalledTimes(1);
+    expect(await columnStatus(t, "insert", types.Promo)).toMatchObject({
+      status: "done",
+      twinsLeftTotal: 1,
+      twinsLeft: [{ name: "National Convention", bsc: ["national", "national-2"], sportlots: [] }],
+    });
+    expect(await stored(t, types.Promo)).toEqual([{ value: "Show Exclusive", bsc: ["show"], sportlots: [] }]);
+  });
+
+  test("a type whose every list another type already holds gains no rows, and the fetch still settles", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    for (const slug of ["wrapper-redemption", "box-topper"]) {
+      await insertRow(t, {
+        level: "insert",
+        value: `Moved ${slug}`,
+        parentId: types.Insert,
+        platformData: { bsc: { b0: slug } },
+      });
+    }
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([]);
+    expect(await stored(t, types.Promo)).toHaveLength(1);
+    expect(await labelsUnder(t, set, types["Mail-In"])).toEqual(["bsc:Box Topper", "bsc:Wrapper Redemption"]);
+    expect(await labelsUnder(t, set, types.Promo)).toEqual(["bsc:National Convention"]);
+    expect(await labelsUnder(t, set, types.Insert)).toContain("bsc:Anime");
+  });
+
   test("a list BSC also answers under Insert or Parallel is neither stored nor declared for another type", async () => {
     const t = convexTest(schema, modules);
     const { set, types } = await seedTypes(t, KINDLESS);
