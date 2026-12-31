@@ -29,7 +29,7 @@ import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_CARD_PLAYERS } from "../features/cardAttention";
 import { displayVariationLabel } from "../../lib/cards/variations";
 import { inChipOrder } from "../../lib/cards/chip-name-tokens";
-import { takeNameTags, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { tagWordsIn, takeNameTags, type NameTagSet } from "../../lib/cards/staff-code-tokens";
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import { readNameTagsForAction } from "../lib/nameTagAction";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
@@ -98,6 +98,7 @@ import {
   isAbortTimeout,
   logMarketplaceLimiter,
   type FetchFailure,
+  errorForLog,
 } from "../lib/marketplaceFetchFailure";
 
 const SPORTLOTS_BASE_URL = "https://www.sportlots.com";
@@ -199,7 +200,7 @@ async function slSelectorFetchWithRetry(
           maxAttempts: SL_SELECTOR_FETCH_MAX_ATTEMPTS,
           timeoutMs: SL_SELECTOR_FETCH_TIMEOUT_MS,
           url,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorForLog(err),
         }),
       );
     }
@@ -1069,7 +1070,7 @@ export const fetchSportLotsSelectorOptions = action({
               level: args.level,
               attempt: selectorAttempt,
               reason: "empty_result_retry_fetch_error",
-              error: err instanceof Error ? err.message : String(err),
+              error: errorForLog(err),
             }),
           );
         }
@@ -1196,7 +1197,7 @@ export const fetchSportLotsSelectorOptions = action({
         })),
       };
     } catch (error) {
-      console.error("[fetchSportLotsSelectorOptions] Error:", error);
+      console.error("[fetchSportLotsSelectorOptions] Error:", errorForLog(error));
       await recordAdapterCall(ctx, {
         requestId,
         operation: "fetchSportLotsSelectorOptions",
@@ -2036,7 +2037,10 @@ export type SlListcardsCard = {
   teams?: string[];
   players?: string[];
   attributes?: string[];
-  /** NEO-915 - only the codes taken off the end of the name (also in `attributes`). */
+  /**
+   * NEO-915 / NEO-1109 - only the tags the description printed as their own
+   * words (also in `attributes`); a spelled-out "Auto" or "Rookie" is not one.
+   */
   nameTags?: string[];
   printRun?: number;
   /** NEO-714 - a known print run that is not serial numbered; never a /N. */
@@ -2338,10 +2342,12 @@ export async function walkSlListcards(
         ? { players: [teamCardTeam] }
         : parseSlSubjects(residual, opts.nameTags);
 
-      // NEO-1109: every tag taken off the description, the markers above
-      // ("AU", "RC") included (NUM is the "/99", not a word), each once.
+      // NEO-1109: every tag taken off the description, each once. A marker
+      // lifted above counts only when printed as its own letters ("AU", not
+      // "Auto"; "RC", not "Rookie").
+      const printed = new Set(tagWordsIn(withoutVariation, opts.nameTags));
       const nameTags = [
-        ...new Set([...attributes.filter((code) => code !== "NUM"), ...staffRun.codes]),
+        ...new Set([...attributes.filter((code) => printed.has(code)), ...staffRun.codes]),
       ];
 
       pageCards.push({
@@ -2569,7 +2575,7 @@ export const fetchSportLotsChecklist = action({
         slowestPageMs: walked.slowestPageMs,
       };
     } catch (error) {
-      console.error("[fetchSportLotsChecklist] Error:", error);
+      console.error("[fetchSportLotsChecklist] Error:", errorForLog(error));
       return {
         success: false,
         cards: [],

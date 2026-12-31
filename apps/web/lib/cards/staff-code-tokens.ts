@@ -27,6 +27,22 @@
  * Realmuto"). The card markers (`CARD_MARKERS`: RC, SP, VAR ...)
  * are never the start of a name.
  *
+ * A text with no lowercase letter is different: its capitals say nothing about a
+ * word being a tag. There a tag inside a name stays when an ordinary word
+ * follows it in that name ("SUNSET AT WRIGLEY", "AARON JUDGE AS CAPTAIN"), and
+ * comes off at the end of one ("BRETT KENNEDY PC"). A tag that starts a name
+ * follows the first-word rule above, and the code-table letters
+ * (`CODE_NAME_TAGS`) come off wherever they stand. Bracketed notes and marker
+ * words are not looked at for that lowercase letter: the checklist parser drops
+ * them before the name, so the claim and the name are judged alike.
+ *
+ * A name an operator TYPES (`takeNameTags`' `typed`) keeps any tag an ordinary
+ * word follows, the first word included ("BC Place Stadium"), so a name can
+ * always be corrected. The code-table letters still come off.
+ *
+ * "1ST" (and FBC) is read in capitals only: "1st" is a word of a name ("1st
+ * Base"). The checklist parser claims its "1st" itself.
+ *
  * Words not on the list ("WC", "ALDS") stay on the name. Team names are not
  * read by this (`takeTrailingChipTokens`, `./chip-name-tokens`).
  *
@@ -110,6 +126,9 @@ export const CODE_NAME_TAGS: readonly string[] = [
  */
 const CARD_MARKERS: ReadonlySet<string> = new Set(["RC", "AU", "SP", "SSP", "VAR", "UER", "EXCH", "1ST"]);
 
+/** `CODE_NAME_TAGS`, as the set the all-capitals and typed rules leave alone. */
+const CODE_LETTERS: ReadonlySet<string> = new Set(CODE_NAME_TAGS);
+
 /** A marker word the checklist drops from a name (HOF and Exchange are no tags). */
 const MARKER_WORD = new RegExp(`^(?:${HOBBY_MARKER_PATTERN})$`);
 
@@ -168,7 +187,6 @@ type TagReading = {
 /** The tag one word is, "N" aside. */
 function tagOfWord(word: string, nameTags: NameTagSet): string | undefined {
   if (word === AFTER_CODE_ONLY) return undefined;
-  if (word.toUpperCase() === FIRST_CARD_TOKEN) return nameTags.has(FIRST_CARD_TOKEN) ? FIRST_CARD_TOKEN : undefined;
   if (nameTags.has(word)) return word;
   // The other spellings the chip reader takes, unless a tag of their own.
   if (word === "FBC" && nameTags.has(FIRST_CARD_TOKEN)) return FIRST_CARD_TOKEN;
@@ -204,7 +222,54 @@ function oneOrdinaryWordAfter(
   return (throughLowercase || ordinary) === 1;
 }
 
-function readTags(text: string, nameTags: NameTagSet): TagReading {
+/**
+ * Has `text` no lowercase letter at all? Bracketed notes and marker words
+ * ("1st", "Exchange") are not part of a name and are not looked at.
+ */
+function isAllCapitals(words: readonly string[], seps: readonly string[]): boolean {
+  let depth = 0;
+  for (let i = 0; i < words.length; i++) {
+    for (const ch of seps[i]) {
+      if ("([{".includes(ch)) depth++;
+      else if (")]}".includes(ch) && depth > 0) depth--;
+    }
+    if (depth === 0 && !MARKER_WORD.test(words[i]) && /\p{Ll}/u.test(words[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * For each word, does an ordinary word (no tag, marker or suffix) follow it in
+ * the same name? One pass forward to know the tags, one back.
+ */
+function ordinaryWordFollows(
+  words: readonly string[],
+  seps: readonly string[],
+  nameTags: NameTagSet,
+): boolean[] {
+  // Was the word before a tag, so that an "N" here is one too?
+  let afterTag = false;
+  const ordinary = words.map((word) => {
+    if (word === "") return false;
+    const codeN: boolean = afterTag && word === AFTER_CODE_ONLY && nameTags.has(AFTER_CODE_ONLY);
+    const tag: boolean = codeN || tagOfWord(word, nameTags) !== undefined;
+    afterTag = tag && !codeN;
+    return !tag && /\p{L}/u.test(word) && !MARKER_WORD.test(word) && !isGenerationalSuffix(word);
+  });
+  const follows: boolean[] = new Array(words.length).fill(false);
+  let found = false;
+  for (let i = words.length - 1; i >= 0; i--) {
+    follows[i] = found;
+    if (CONNECTORS.has(words[i])) found = false;
+    else {
+      found ||= ordinary[i];
+      if (NAME_BREAK.test(seps[i])) found = false;
+    }
+  }
+  return follows;
+}
+
+function readTags(text: string, nameTags: NameTagSet, typed = false): TagReading {
   const parts = text.split(SEPARATOR_RUN);
   const words: string[] = [];
   const seps: string[] = [""];
@@ -215,6 +280,9 @@ function readTags(text: string, nameTags: NameTagSet): TagReading {
   const taken: Array<string | undefined> = new Array(words.length).fill(undefined);
   const codes: string[] = [];
   const seen = new Set<string>();
+  const allCapitals = isAllCapitals(words, seps);
+  // Read only where a tag can be held back by what follows it.
+  const follows = typed || allCapitals ? ordinaryWordFollows(words, seps, nameTags) : undefined;
   // The last word that was not empty.
   let previous = -1;
   for (let i = 0; i < words.length; i++) {
@@ -225,10 +293,14 @@ function readTags(text: string, nameTags: NameTagSet): TagReading {
       const before = previous >= 0 ? taken[previous] : undefined;
       if (before !== undefined && before !== AFTER_CODE_ONLY) code = AFTER_CODE_ONLY;
     }
+    // The first word of a person's name, when that name needs it.
+    const starts = previous < 0 || NAME_BREAK.test(seps[i]) || CONNECTORS.has(words[previous]);
     if (code !== undefined && !CARD_MARKERS.has(code)) {
-      // The first word of a person's name, when that name needs it.
-      const starts = previous < 0 || NAME_BREAK.test(seps[i]) || CONNECTORS.has(words[previous]);
       if (starts && oneOrdinaryWordAfter(words, seps, i, nameTags)) code = undefined;
+    }
+    // All capitals, or typed: a word of the name when an ordinary word follows.
+    if (code !== undefined && !CODE_LETTERS.has(code) && follows?.[i] && (typed || !starts)) {
+      code = undefined;
     }
     previous = i;
     if (code === undefined) continue;
@@ -244,10 +316,12 @@ function readTags(text: string, nameTags: NameTagSet): TagReading {
 /**
  * The tags a piece of name text prints, each once, in the order printed: the
  * claim, read from the raw text (brackets and all). Removes nothing, and reads
- * a text that is only tags too.
+ * a text that is only tags too. More than `MAX_NAME_TAGS_PER_NAME` distinct
+ * codes is no tag run: none are claimed, as `takeNameTags` takes none.
  */
 export function tagWordsIn(text: string, nameTags: NameTagSet): string[] {
-  return readTags(text, nameTags).codes;
+  const { codes } = readTags(text, nameTags);
+  return codes.length > MAX_NAME_TAGS_PER_NAME ? [] : codes;
 }
 
 /** Is `text` nothing but tags (and the separators between them)? */
@@ -312,20 +386,22 @@ function joinSeparators(runs: readonly string[]): string {
  *
  * `leave` are tags that stay on the name (and out of `codes`) while still being
  * read as tags, so the words beside them are judged the same either way.
+ * `typed` marks a name an operator typed: a tag an ordinary word follows stays
+ * on it (the code-table letters aside).
  */
 export function takeNameTags(
   name: string,
   nameTags: NameTagSet,
-  leave?: ReadonlySet<string>,
+  { leave, typed }: { leave?: ReadonlySet<string>; typed?: boolean } = {},
 ): { name: string; codes: string[] } {
-  const read = readTags(name, nameTags);
+  const read = readTags(name, nameTags, typed);
   const { words, seps } = read;
   const left = (code: string | undefined) => code === undefined || leave?.has(code) === true;
   const taken = read.taken.map((code) => (left(code) ? undefined : code));
   const codes = read.codes.filter((code) => !left(code));
   // A run of more than `MAX_NAME_TAGS_PER_NAME` distinct codes is not a tag
   // run: it stays on the name, so a card can never be handed more tags than it holds.
-  if (codes.length === 0 || codes.length > MAX_NAME_TAGS_PER_NAME) return { name, codes: [] };
+  if (codes.length === 0 || read.codes.length > MAX_NAME_TAGS_PER_NAME) return { name, codes: [] };
   // Nothing but tags: there is no name, so the value is left as it is.
   if (!words.some((w, i) => w !== "" && taken[i] === undefined && !CONNECTORS.has(w))) {
     return { name, codes: [] };

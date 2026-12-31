@@ -170,7 +170,7 @@ describe("dry run through applyAnswerPage", () => {
       userId: "user_mcp",
       setId: w.set,
       dryRun: true,
-      answers: [{ kind: "notEntity", key: "k", printed: "Ana Test", sportId: w.sport, cardIds: many }],
+      answers: [{ kind: "notEntity", key: "player|ana test|s", printed: "Ana Test", sportId: w.sport, cardIds: many }],
     });
     expect(out.results[0].previewed).toEqual({ n: 50, of: 60 });
     expect(out.results[0].cards.applied).toBe(50);

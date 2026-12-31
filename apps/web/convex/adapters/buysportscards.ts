@@ -69,7 +69,6 @@ import { inChipOrder, takeTrailingChipTokens } from "../../lib/cards/chip-name-t
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import {
   isOnlyNameTags,
-  MAX_NAME_TAGS_PER_NAME,
   tagWordsIn,
   takeNameTags,
   type NameTagSet,
@@ -104,6 +103,8 @@ import {
   isAbortTimeout,
   logMarketplaceLimiter,
   type FetchFailure,
+  errorForLog,
+  scrubLogText,
 } from "../lib/marketplaceFetchFailure";
 import { bscFetch, bscHeaders, isBscBreakerRefusal, type BscCallGate, type BscGrant } from "../lib/bscHttp";
 import { bscPacedCatalogueMessage, pacedRetryAfterS } from "../lib/bscPacedCopy";
@@ -374,7 +375,7 @@ async function readBscTokenBy(
       error: "No BSC token available. Connect your BSC account first.",
     };
   } catch (error) {
-    console.error("[getBscToken] Error:", error);
+    console.error("[getBscToken] Error:", errorForLog(error));
     await recordAdapterCall(ctx, {
       requestId: rid,
       operation: "getBscToken",
@@ -889,7 +890,7 @@ async function fetchBscSelectorOptionsFor(
           const errText = await resp.text().catch(() => "");
           lastErrorMsg = `BSC API ${resp.status}`;
           console.error(
-            `[fetchBscSelectorOptions] BSC API ${resp.status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
+            `[fetchBscSelectorOptions] BSC API ${resp.status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${scrubLogText(errText, 300)}`,
           );
         } catch (err) {
           rec.fail(call, { error: err });
@@ -898,7 +899,7 @@ async function fetchBscSelectorOptionsFor(
             ? `BSC API request timed out after ${BSC_FETCH_TIMEOUT_MS / 1000}s`
             : `BSC API request failed: ${err instanceof Error ? err.message : String(err)}`;
           console.error(
-            `[fetchBscSelectorOptions] ${lastErrorMsg} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
+            `[fetchBscSelectorOptions] ${scrubLogText(lastErrorMsg)} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
           );
           // Timeout or network throw — retryable. Fall through to backoff.
         }
@@ -968,7 +969,7 @@ async function fetchBscSelectorOptionsFor(
         const status = response?.status ?? statusCode;
         const errText = response ? await response.text().catch(() => "") : "";
         console.error(
-          `[fetchBscSelectorOptions] BSC API ${status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
+          `[fetchBscSelectorOptions] BSC API ${status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${scrubLogText(errText, 300)}`,
         );
         await recordAdapterCall(ctx, {
           requestId,
@@ -1051,7 +1052,7 @@ async function fetchBscSelectorOptionsFor(
         message: `Found ${options.length} ${args.level} options from BSC`,
       };
     } catch (error) {
-      console.error("[fetchBscSelectorOptions] Error:", error);
+      console.error("[fetchBscSelectorOptions] Error:", errorForLog(error));
       await recordAdapterCall(ctx, {
         requestId,
         operation: "fetchBscSelectorOptions",
@@ -1398,8 +1399,9 @@ function takeTagsAfterTeamSuffix(text: string, nameTags: NameTagSet): { text: st
   if (TEAM_CARD_SUFFIXES.some((suffix) => text.endsWith(` ${suffix}`))) return asItCame;
   const match = text.match(TEXT_AFTER_TEAM_SUFFIX);
   if (!match || !isOnlyNameTags(match[2], nameTags)) return asItCame;
+  // All tags, so no codes means more than a name holds: left as it came.
   const codes = tagWordsIn(match[2], nameTags);
-  return codes.length > MAX_NAME_TAGS_PER_NAME ? asItCame : { text: match[1], codes };
+  return codes.length === 0 ? asItCame : { text: match[1], codes };
 }
 
 // NEO-246/NEO-251 `boundParsedNames` (the emit bound: over-length names
@@ -2140,7 +2142,7 @@ async function bscChecklistWithSession(
         // failure below reads, stay readable.
         const errText = await res.text().catch(() => "");
         console.error(
-          `[fetchBscChecklist] BSC API ${res.status} (attempt ${serverRetried ? 2 : 1}/2): ${errText.slice(0, 300)}`,
+          `[fetchBscChecklist] BSC API ${res.status} (attempt ${serverRetried ? 2 : 1}/2): ${scrubLogText(errText, 300)}`,
         );
         if (serverRetried) return res;
         serverRetried = true;
@@ -2748,7 +2750,7 @@ export const fetchBscChecklist = action({
         { recorder: rec, retryServerErrorOnce: true, ...(cacheSetId ? { cacheSetId } : {}) },
       );
     } catch (error) {
-      console.error("[fetchBscChecklist] Error:", error);
+      console.error("[fetchBscChecklist] Error:", errorForLog(error));
       return {
         success: false,
         cards: [],

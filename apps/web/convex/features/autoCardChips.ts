@@ -70,7 +70,8 @@ function formKeysOf(team: TeamForms): Set<string> {
 
 /**
  * The name the rule reads for a SAVED card: the card's name with its tags
- * taken off (`takeNameTags`, NEO-1109), so "Hawks Field STAD" ends in Field.
+ * taken off (`takeNameTags`, NEO-1109; `typed`, because an operator may have
+ * written it: "BC Place Stadium" stays), so "Hawks Field STAD" ends in Field.
  * `nameTags` is the tags in force plus whatever the caller adds. The stored name
  * is never changed; `codes` are the chips the name holds.
  */
@@ -78,7 +79,7 @@ export function ruleNameOf(
   cardName: string,
   nameTags: NameTagSet,
 ): { name: string; codes: string[] } {
-  return takeNameTags(cardName, nameTags);
+  return takeNameTags(cardName, nameTags, { typed: true });
 }
 
 /** Do these folded name tokens read as a stadium? */

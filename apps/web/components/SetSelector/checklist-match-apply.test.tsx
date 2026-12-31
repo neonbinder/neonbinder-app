@@ -516,6 +516,27 @@ describe("NEO-591 — distinctNumbers", () => {
   });
 });
 
+describe("NEO-1109 — a number that differs only by capitals", () => {
+  const apply = (own: string, row: string) => {
+    const cards = [card("a", { cardNumber: own, platformData: { bsc: { ref: "a" } } })];
+    return applyChecklistAnswers(cards, [{ cardKey: "a" }], keyOf, new Map([["a", row]]))[0] as Card & {
+      numberMinted?: true;
+      sourceNumbers?: unknown;
+    };
+  };
+
+  test("takes the checklist's spelling and is neither minted nor a number choice", () => {
+    const out = apply("12a", "12A");
+    expect(out.cardNumber).toBe("12A");
+    expect(out.numberMinted).toBeUndefined();
+    expect(out.sourceNumbers).toBeUndefined();
+  });
+
+  test("a real difference is still swapped in and minted", () => {
+    expect(apply("12", "12a")).toMatchObject({ cardNumber: "12a", numberMinted: true });
+  });
+});
+
 describe("NEO-591 — names first, numbers confirm", () => {
   test("committable keeps sourceNumbers (the commit stores them), and still takes the dialog-only fields off", () => {
     const withNumbers = {

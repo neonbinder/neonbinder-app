@@ -22,6 +22,7 @@ import CardPairingModal, {
   type PairingCard,
 } from "./CardPairingModal";
 import type { ChecklistPairAnswer, ChecklistPairRequest } from "./checklist-match-apply";
+import { mergePair } from "@/convex/lib/matchCards/pairingReducer";
 
 const bscCard = (n: string, name: string): PairingCard => ({
   cardNumber: n,
@@ -594,5 +595,24 @@ describe("a number swapped in by a hand link is minted", () => {
     await confirm();
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(confirmedCards(onConfirm)[0]).toMatchObject({ cardNumber: "13b", numberMinted: true });
+  });
+});
+
+describe("NEO-1109 — a hand link whose number differs from the checklist's only by capitals", () => {
+  const half = (card: PairingCard, checklist: string): PairingCard => ({
+    ...card,
+    sourceNumbers: { checklist },
+  });
+
+  test("takes the checklist's spelling and is neither minted nor a number choice", () => {
+    const merged = mergePair(half(bscCard("12a", "Alpha Card"), "12A"), slCard("12a", "Alpha Card"));
+    expect(merged.cardNumber).toBe("12A");
+    expect(merged.numberMinted).toBeUndefined();
+    expect(merged.sourceNumbers).toBeUndefined();
+  });
+
+  test("a real difference is still minted", () => {
+    const merged = mergePair(bscCard("12", "Alpha Card"), slCard("12a", "Alpha Card"));
+    expect(merged).toMatchObject({ cardNumber: "12a", numberMinted: true });
   });
 });

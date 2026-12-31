@@ -403,3 +403,50 @@ describe("NEO-1109: every standalone tag is read, wherever it stands", () => {
     });
   });
 });
+
+describe("NEO-1109: a staff code standing where a team does is the team", () => {
+  it.each(["BC", "SC", "GA", "AT"])("\"10 John Doe - %s\" and after a comma", (team) => {
+    for (const text of [`10 John Doe - ${team}`, `10 John Doe, ${team}`]) {
+      const row = parsePublishedChecklist(text).rows[0];
+      expect(row, text).toMatchObject({ players: ["John Doe"], teams: [team] });
+      expect(row.chips, text).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["10 John Doe, ERR", ["ERR"]],
+    ["10 John Doe, SP, VAR", ["SP", "VAR"]],
+    ["10 John Doe - LL", ["LL"]],
+  ])("%j still sets the piece aside", (text, chips) => {
+    const row = parsePublishedChecklist(text).rows[0];
+    expect(row).toMatchObject({ players: ["John Doe"], teams: [], chips });
+  });
+});
+
+describe("NEO-1109: \"1st\", all capitals and the cap", () => {
+  const cellRow = (name: string) => parsePublishedChecklist(`Number,Player\n1,"${name}"`).rows[0];
+
+  it("still claims and drops \"1st\" in a name, as a checklist always has", () => {
+    for (const row of [cellRow("Aaron Judge 1st"), parsePublishedChecklist("1 Aaron Judge 1st - Yankees").rows[0]]) {
+      expect(row.players).toEqual(["Aaron Judge"]);
+      expect(row.chips).toEqual(["1ST"]);
+    }
+  });
+
+  it.each(["AARON JUDGE AS CAPTAIN", "AARON JUDGE AS CAPTAIN (Photo Variation)", "AARON JUDGE AS CAPTAIN 1st"])(
+    "%j keeps its word and claims no AS",
+    (name) => {
+      const row = cellRow(name);
+      expect(row.players).toEqual(["AARON JUDGE AS CAPTAIN"]);
+      expect(row.chips ?? []).not.toContain("AS");
+    },
+  );
+
+  it("a name with more tags than a name holds claims none", () => {
+    const tags = "ABCDEFGHIJKLMNOPQRSTUVWXY".split("").map((c) => `${c}Z`);
+    const row = parsePublishedChecklist(`1 Pat Smith ${tags.join(" ")}`, { nameTags: nameTagSetOf(tags) }).rows[0];
+    expect(tags).toHaveLength(25);
+    expect(row.players).toEqual([`Pat Smith ${tags.join(" ")}`]);
+    expect(row.chips).toBeUndefined();
+  });
+});

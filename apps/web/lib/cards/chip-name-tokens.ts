@@ -82,6 +82,11 @@ function readerOf(tags: NameTagSet): ChipReader {
   return reader;
 }
 
+/** The letter chips on the list (every chip but "1ST" that `tags` holds). */
+export function letterChipsOf(tags: NameTagSet): ReadonlySet<string> {
+  return readerOf(tags).letters;
+}
+
 /**
  * The card-type chips a cell, line or line part prints (NEO-743): "Smith LL",
  * "(CL)", "[AS, RC]", "1st", "1ST", "ASR" (as AS) and "FBC" (as 1ST), each as

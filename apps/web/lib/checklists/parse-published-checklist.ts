@@ -138,6 +138,7 @@ import {
   inChipOrder,
   chipClaimsOf,
   dropChipTokens,
+  letterChipsOf,
   trimEndSpacesAndCommas,
 } from "../cards/chip-name-tokens";
 import {
@@ -642,14 +643,38 @@ function claimsOfCodes(codes: readonly string[]): { chips: string[]; manager: bo
 }
 
 /**
- * A line piece set aside as a note: only markers (RC, SP, 1st) or (NEO-743,
- * NEO-1109) only tags (" - LL", " - TC CL", ", ERR"), never a player or a team.
+ * The tags a name cell prints, and its "1st": the tag reader takes "1ST" and
+ * FBC only, while a checklist has always claimed "1st" in any case.
+ */
+function printedTagsIn(text: string, nameTags: NameTagSet): string[] {
+  const codes = tagWordsIn(text, nameTags);
+  return !codes.includes("1ST") && chipClaimsOf(text, nameTags).includes("1ST") ? [...codes, "1ST"] : codes;
+}
+
+/** The tags a set-aside piece may be, built once per tag set. */
+const noteTagSets = new WeakMap<NameTagSet, NameTagSet>();
+
+function noteTagsOf(nameTags: NameTagSet): NameTagSet {
+  let tags = noteTagSets.get(nameTags);
+  if (!tags) {
+    tags = new Set([...CODE_NAME_TAGS, ...letterChipsOf(nameTags)]);
+    noteTagSets.set(nameTags, tags);
+  }
+  return tags;
+}
+
+/**
+ * A line piece set aside as a note: only markers (RC, SP, 1st), card-type
+ * letters (NEO-743: " - LL", " - TC CL") or code-table letters (NEO-1109:
+ * ", ERR"), never a player or a team. A staff code there is the team ("- BC",
+ * ", GA").
  */
 function isMarkerOnlyPart(part: string, nameTags: NameTagSet): boolean {
   // NEO-790: a piece that is only a print-run token (" - PR5493", ", PR 5493",
   // " - PR5493 RC") is a marker like RC: a note, never the team.
   const cleaned = takeUnnumberedPrintRun(cleanNamePart(part)).text;
-  return cleaned.trim() === "" || isOnlyNameTags(cleaned, nameTags);
+  if (cleaned.trim() === "") return true;
+  return isOnlyNameTags(cleaned, noteTagsOf(nameTags));
 }
 
 /**
@@ -818,14 +843,14 @@ function readPlayers(
   // NEO-915: the card-type letters (TC, LL ...) come off with the other tags,
   // but "not a person" is still decided as origin/main decided it, on the text
   // with those letters on it ("Mets TC" is a team card, "Mets" is a name).
-  const judged = takeNameTags(split.name, nameTags, CARD_TYPE_LETTERS).name;
+  const judged = takeNameTags(split.name, nameTags, { leave: CARD_TYPE_LETTERS }).name;
   return {
     names: splitNames(judged, !slashOnly, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS)
       .map((name) => dropChipTokens(takeNameTags(name, nameTags).name, nameTags))
       .filter((name) => name !== ""),
     // NEO-1109: the claim is read off the cell as printed, brackets and all,
     // less a print run, which is no word of the name ("CM Punk PR847").
-    codes: tagWordsIn(takeCellPrintRun(cell).text, nameTags),
+    codes: printedTagsIn(takeCellPrintRun(cell).text, nameTags),
     ...(split.unnumberedPrintRun !== undefined
       ? { unnumberedPrintRun: split.unnumberedPrintRun }
       : {}),
@@ -1057,7 +1082,7 @@ function subjectOf(cell: string, nameTags: NameTagSet): string {
   // cell is the same subject on both reads. NEO-915: the card-type letters stay
   // on it ("Mets TC"), as they did before they were tags.
   const named = splitUnnumberedPrintRun(cleanNamePart(cell)).name;
-  return splitNames(takeNameTags(named, nameTags, CARD_TYPE_LETTERS).name).join(" / ");
+  return splitNames(takeNameTags(named, nameTags, { leave: CARD_TYPE_LETTERS }).name).join(" / ");
 }
 
 /** A card number: one token with at least one digit ("60", "BDC-12", "US1", "T-34"). */
@@ -1754,12 +1779,12 @@ function rowFromColumns(
     // NEO-1109: claimed off the two cells together as printed, so "CM" beside
     // "Punk" is a name, not a tag.
     const printed = `${takeCellPrintRun(firstNames[i] ?? "").text} ${takeCellPrintRun(lastNames[i] ?? "").text}`;
-    takeCodes(tagWordsIn(printed, nameTags));
+    takeCodes(printedTagsIn(printed, nameTags));
     const name = takeNameTags(joined, nameTags).name;
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
     // NEO-915: "not a person" is decided as origin/main decided it (see `readPlayers`).
-    const judged = takeNameTags(joined, nameTags, CARD_TYPE_LETTERS).name;
+    const judged = takeNameTags(joined, nameTags, { leave: CARD_TYPE_LETTERS }).name;
     if (isNotAPerson(judged)) notAPerson ||= dropChipTokens(judged, nameTags);
     else {
       const kept = dropChipTokens(name, nameTags);
@@ -2901,7 +2926,7 @@ function readNamedColumns(
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
             // NEO-915: the tags the name prints are the card's claims.
-            const claims = claimsOfCodes(tagWordsIn(takeCellPrintRun(cell).text, nameTags));
+            const claims = claimsOfCodes(printedTagsIn(takeCellPrintRun(cell).text, nameTags));
             chips = mergeChips(chips, claims.chips);
             if (claims.manager) manager = true;
           }

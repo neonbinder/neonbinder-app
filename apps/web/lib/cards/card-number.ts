@@ -351,6 +351,14 @@ export function inChecklistCapitals(value: string, checklist: string | undefined
 }
 
 /**
+ * Are the two the same number but for capitals (and spacing at either end)?
+ * Taking the other spelling then is no renumbering.
+ */
+export function sameNumberButForCapitals(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
  * `preferCardNumber` where the other number is the operator's checklist's: the
  * checklist's also wins when the two differ only by capitals.
  */

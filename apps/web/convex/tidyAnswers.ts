@@ -330,6 +330,7 @@ function cardIdOf(answer: AnswerInput): Id<"cardChecklist"> | undefined {
 }
 
 const NOT_ON_CARD = "That name isn't on this card.";
+const NOT_A_NAME_KEY = "That isn't a name question's key. Read the questions again and send its key as it is.";
 const NOT_THIS_CARD = "This answer is for the card named in cardId only.";
 const NOT_IN_LIST = "cardId has to be one of the cards named in cardIds.";
 const CARRIED_NOT_IN_SET = "The card named in cardId isn't in this set.";
@@ -994,15 +995,21 @@ async function dispatch(st: PageState): Promise<void> {
       });
     case "createPlayer":
       return await createPlayerFlow(st, answer);
-    case "notEntity":
+    case "notEntity": {
+      // "Not a player" or "Not a team": the answer names no kind, its question's key does (`nameKeyOf`).
+      const kind = answer.key.startsWith("team|") ? "team" : answer.key.startsWith("player|") ? "player" : null;
+      if (kind === null) {
+        for (const card of st.live) st.outcomes.set(card._id, refused(card._id, NOT_A_NAME_KEY));
+        return;
+      }
       return await nameFlow(st, {
-        // "Not a player" or "Not a team": the answer names no kind, its question's key does (`nameKeyOf`).
-        kind: answer.key.startsWith("team|") ? "team" : "player",
+        kind,
         printed: answer.printed,
         sportId: answer.sportId,
         apply: { kind: "notEntity" },
         head: { kind: "notEntity" },
       });
+    }
     case "linkTeam":
       return await nameFlow(st, {
         kind: "team",
