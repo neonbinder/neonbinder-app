@@ -121,13 +121,14 @@ test(
     await expect(door).toBeVisible();
 
     // The rail: on a phone it is behind a disclosure naming the step. It is open only on the step it was
-    // opened for, so a step come back to finds it still open: press it only when it is closed.
+    // opened for, so a step come back to finds it still open (`stillOpen`).
     const rail = page.getByRole("navigation", { name: "Set up steps" });
     const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
-    const openRail = async (step: string) => {
+    const openRail = async (step: string, { stillOpen = false } = {}) => {
       if (!isMobile) return;
       const disclosure = page.getByRole("button", { name: new RegExp(`^${step} · \\d of 8$`) });
-      if ((await disclosure.getAttribute("aria-expanded")) === "false") await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", String(stillOpen));
+      if (!stillOpen) await disclosure.click();
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
     };
     const SKIPPED = (label: string) => new RegExp(`^${label}\\s*, skipped\\s*Not in this set$`);
@@ -249,7 +250,7 @@ test(
     }
     await expect(nameBox(REMOVED.name)).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts reopened, one list Pending, Ready open" });
-    await openRail("Reconcile inserts");
+    await openRail("Reconcile inserts", { stillOpen: true });
     await expect(railStep("Reconcile inserts")).toHaveAccessibleName(NOT_DONE("Reconcile inserts"));
   },
 );

@@ -739,6 +739,24 @@ describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO
     expect(variantSyncCalls()).toHaveLength(4);
   });
 
+  test.each([
+    ["a clean sync", [{ label: "Base", slug: "base" }, { label: "Insert", slug: "insert" }]],
+    ["BSC listing no variant types", []],
+  ])("an earlier failure is not put back after %s", async (_name, variants) => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Insert", bsc: "insert" }]);
+    wire.variantStatus = 500;
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+    expect(await columnStatus(t, "variantType", set)).toMatchObject({ status: "error" });
+
+    wire.variantStatus = null;
+    wire.variants = variants;
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(2);
+    expect(await columnStatus(t, "variantType", set)).toBeNull();
+  });
+
   test("BSC answering with no variant types settles the fetch and leaves the column as it was", async () => {
     const t = convexTest(schema, modules);
     const { set, types } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);

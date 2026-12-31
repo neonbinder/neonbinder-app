@@ -257,7 +257,9 @@ Fetch and Build It
   on) by itself, when that type has none yet and the set's build isn't
   finished: there is no Reconcile step for them, the build covers them, and
   SportLots isn't used for them. When lists of one type share a name, those
-  aren't stored and that type's column says so; the rest are stored.
+  aren't stored and that type's column says so; the rest are stored. No tool
+  returns either notice: if two of a type's lists share a name in set_setup, or
+  a variant type may have lost its link, ask the admin before you build.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the

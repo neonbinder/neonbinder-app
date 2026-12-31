@@ -50,6 +50,9 @@
 // (`asked = undecided`: every part asked on every side again) reds after Match Cards is confirmed,
 // at the Build footer's held Done: the footer reads "Link remaining cards" beside "Some cards still
 // need linking.".
+// Planted break (NEO-1076, Fetch asks BSC again for missing or unlinked Insert/Parallel types): in
+// `convex/setUpFetch.ts`, `|| before.insertAndParallelHaveBscVariant === false` removed reds in the
+// first run at the "The marketplaces didn't answer." alert: nothing is asked, so nothing fails.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Hockey → 1995 → Unknown (via the All Brands view) → Tulsa Oilers
 // CHL"): a REAL set, because link mode needs a set that carries BuySportsCards' set id (a hand-made

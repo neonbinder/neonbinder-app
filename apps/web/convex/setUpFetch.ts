@@ -444,9 +444,9 @@ async function noticeTwinLists(
  * The variant-type sync as Fetch asks it: production's own call, which clears
  * the column's status after a clean sync. Fetch asks on every call while a link
  * is missing, so that would wipe the "no longer listed" notice an earlier ask
- * wrote (invariant 5). The status the column had before the ask goes back when
- * the sync had nothing new to say (clean, no BSC id, or BSC listed no types),
- * or when it failed over a notice about removed links.
+ * wrote (invariant 5). That notice goes back when the sync had nothing new to
+ * say (clean, no BSC id, or BSC listed no types), or when it failed. No other
+ * status goes back: an old failure must not outlive the ask that answered.
  */
 async function syncVariantTypesKeepingNotice(ctx: ActionCtx, setId: Id<"selectorOptions">) {
   const column = { level: "variantType" as const, parentId: setId };
@@ -457,11 +457,10 @@ async function syncVariantTypesKeepingNotice(ctx: ActionCtx, setId: Id<"selector
     force: true,
   });
   const after = await read();
+  const kept = before?.status === "done" && (before.unlinked?.length ?? 0) > 0 ? before : null;
   const nothingNew = after === null || synced.answeredEmpty === true;
-  const coveredRemoval = after?.status === "error" && (before?.unlinked?.length ?? 0) > 0;
+  const coveredRemoval = after?.status === "error" && kept !== null;
   if (!nothingNew && !coveredRemoval) return synced;
-  // A "syncing" row belongs to a call still running; it is not put back.
-  const kept = before && before.status !== "syncing" ? before : null;
   if (kept === null && after === null) return synced;
   await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
     ...column,
