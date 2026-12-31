@@ -23,6 +23,7 @@ import {
   ORDER_NOTICES_PER_SELLER_PER_MINUTE,
   ORDER_NOTICE_SELLERS_PER_PAGE,
   ORDER_NOTICE_STAGGER_MS,
+  ORDER_ID_PROFILES_READ,
   SHAPE_MAX_KEYS,
 } from "./ebayOrderNotices";
 import {
@@ -1334,10 +1335,64 @@ describe("POST: a shipped notice with no usable publicUserId", () => {
     const t = newTest();
     await seedSeller(t);
     await seedSale(t);
-    expect((await post(t, notice({ userId: undefined }))).status).toBe(200);
+    const body = JSON.parse(notice({ userId: undefined }));
+    body.notification.data.orderId = ORDER_ID;
+    expect((await post(t, JSON.stringify(body))).status).toBe(200);
     expect(calls).toEqual([]);
     expect(await nudges(t)).toBe(0);
     expect(noticeLine()).toMatchObject({ outcome: "not_an_order", reason: "no_seller" });
+  });
+
+  test.each([
+    ["last inside the cap", ORDER_ID_PROFILES_READ, "accepted", 1],
+    ["first beyond the cap", ORDER_ID_PROFILES_READ + 1, "no_owner", 0],
+  ])("a holder that is the %s (profile %i) is %s", async (_label, position, outcome, polls) => {
+    switchOn();
+    const t = newTest();
+    // The read walks profiles by eBay user id, so zero-padded ids fix the positions.
+    const id = (n: number) => `seller-${String(n).padStart(4, "0")}`;
+    await t.run(async (ctx) => {
+      for (let n = 1; n < position; n += 1) {
+        await ctx.db.insert("userProfiles", {
+          userId: `filler_${n}`,
+          marketplaceAccountIds: { ebayUserId: id(n) },
+          siteCredentials: [],
+        } as never);
+      }
+    });
+    await seedSeller(t, { ebayUserId: id(position) });
+    await seedSale(t);
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    expect(await nudges(t)).toBe(polls);
+    expect(noticeLine()).toMatchObject({ outcome });
+  });
+
+  test("two owners holding the order are each nudged once", async () => {
+    switchOn();
+    const t = newTest();
+    const other = "collector_other_002";
+    await seedSeller(t);
+    await seedSeller(t, { owner: other, ebayUserId: "other-seller" });
+    await seedSale(t);
+    await seedSale(t, { ownerId: other });
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    const polls = await scheduled(t, "runEbayNudge");
+    expect(polls.map((p) => (p.args[0] as { ownerId: string }).ownerId).sort()).toEqual([OWNER, other].sort());
+  });
+
+  test("an owner who disconnected eBay is no_owner, though the sale remains", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    await t.run(async (ctx) => {
+      const [profile] = await ctx.db.query("userProfiles").collect();
+      await ctx.db.patch(profile._id, { marketplaceAccountIds: {} });
+    });
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(noticeLine()).toMatchObject({ outcome: "no_owner" });
   });
 });
 
