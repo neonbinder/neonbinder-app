@@ -179,7 +179,7 @@ export const backfillAutoCardChipsPage = internalMutation({
       if (disputed && (await autoChipsOfCard(ctx, input, teams)).length > 0) {
         counts.skippedDispute += 1;
       }
-      const codes = takeNameTags(card.cardName, nameTags).codes;
+      const codes = takeNameTags(card.cardName, nameTags, { typed: true }).codes;
       const wanted = [...earned, ...codes];
       const next = withAddedChips(card.attributes, wanted);
       if (!next) continue;
