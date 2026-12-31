@@ -6,7 +6,8 @@
  *  - The column lists the sections no row links, opening on the ones that fit
  *    the dialog (`scope`); "Show all checklist sections" shows the rest.
  *  - A section is placed exactly like a marketplace item: Pending, pair, "Make
- *    its own set", Keep all. Nothing is created by default.
+ *    its own set", Keep all. With a marketplace list too, nothing is created by
+ *    default; a checklist that is the only source starts kept (NEO-1108).
  *  - The server's auto-matches join the set their target is, several sections
  *    to one set when they say so.
  *  - Save sends `checklistSectionKeys` only when it must, and never for a saved
@@ -117,7 +118,7 @@ describe("ReconciliationModal — checklist column", () => {
   });
 
   test("lists the sections of the dialog's kind; Show all lists the rest", () => {
-    renderModal(pending(), {
+    renderModal(pending([BSC_RED]), {
       checklist: checklistOf([FUTURE, BASE_RED, BOMB]),
     });
     expect(screen.getByLabelText("Filter checklist sections")).toBeTruthy();
@@ -138,7 +139,7 @@ describe("ReconciliationModal — checklist column", () => {
   });
 
   test("a Parallels dialog opens on the Base's runs only", () => {
-    renderModal(pending(), {
+    renderModal(pending([BSC_RED]), {
       checklist: checklistOf([FUTURE, BASE_RED], { scope: "base-child" }),
     });
     expect(
@@ -320,7 +321,7 @@ describe("ReconciliationModal — checklist column", () => {
 
 describe("ReconciliationModal — placing a section", () => {
   test("Make its own set: a Title Case set saved with only its section", async () => {
-    const { onConfirm } = renderModal(pending(), {
+    const { onConfirm } = renderModal(pending([BSC_RED]), {
       checklist: checklistOf([FUTURE]),
     });
     fireEvent.click(
@@ -341,7 +342,7 @@ describe("ReconciliationModal — placing a section", () => {
   });
 
   test("Keep all makes each listed section its own set", async () => {
-    const { onConfirm } = renderModal(pending(), {
+    const { onConfirm } = renderModal(pending([BSC_RED]), {
       checklist: checklistOf([FUTURE, BOMB, BASE_RED]),
     });
     fireEvent.click(screen.getByRole("button", { name: "Keep all 2, checklist sections" }));
@@ -370,6 +371,95 @@ describe("ReconciliationModal — placing a section", () => {
       }),
     ]);
     expect(items[0].identityOnly).toBeUndefined();
+  });
+});
+
+/**
+ * NEO-1108 (Jason, 2026-12-31): "default to keep and allow the user to remove them if they want".
+ * "If the checklist is the only source with lists, they all start kept. With two or more sources,
+ * lists that didn't match stay Pending as they do today."
+ */
+describe("ReconciliationModal — a checklist that is the only source starts kept", () => {
+  const ownSet = (name: string) =>
+    screen.queryByLabelText(`Make its own set from checklist section: ${name}`);
+  const title = (name: string) => screen.queryByLabelText(`NeonBinder set name for ${name}`);
+
+  test("Inserts: the sections of its kind are Ready and Save stores them; the other kind stays Pending", async () => {
+    const { onConfirm } = renderModal(pending(), {
+      checklist: checklistOf([FUTURE, BASE_RED, BOMB]),
+    });
+    expect(screen.getByText(/^Ready \(2\)/)).toBeTruthy();
+    expect(screen.getByText(/^Pending \(1\)/)).toBeTruthy();
+    expect(title("Future Stars")).toBeTruthy();
+    expect(title("Bomb Squad")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Show all checklist sections"));
+    expect(ownSet("Base Red")).toBeTruthy();
+
+    const items = await save(onConfirm);
+    expect(items).toEqual(
+      [
+        ["Future Stars", "future stars"],
+        ["Bomb Squad", "bomb squad"],
+      ].map(([value, key]) =>
+        expect.objectContaining({
+          value,
+          platformData: {},
+          identityOnly: true,
+          checklistSectionKeys: [key],
+        }),
+      ),
+    );
+  });
+
+  test("Parallels: the Base's runs are Ready; an insert section is not kept", () => {
+    renderModal(pending(), {
+      checklist: checklistOf([FUTURE, BASE_RED], { scope: "base-child" }),
+    });
+    expect(screen.getByText(/^Ready \(1\)/)).toBeTruthy();
+    expect(screen.getByText(/^Pending \(1\)/)).toBeTruthy();
+    expect(title("Base Red")).toBeTruthy();
+    expect(title("Future Stars")).toBeNull();
+  });
+
+  test.each([
+    ["BSC", pending([BSC_RED])],
+    ["SportLots", pending([], [SL_RED])],
+  ])("%s plus the checklist: the sections stay Pending", (_side, initialData) => {
+    renderModal(initialData, { checklist: checklistOf([FUTURE, BOMB]) });
+    expect(screen.getByText(/^Ready \(0\)/)).toBeTruthy();
+    expect(ownSet("FUTURE STARS")).toBeTruthy();
+    expect(ownSet("Bomb Squad")).toBeTruthy();
+  });
+
+  test("removing a kept section puts it back in Pending, and Save leaves it out", async () => {
+    const { onConfirm } = renderModal(pending(), { checklist: checklistOf([FUTURE, BOMB]) });
+    fireEvent.click(screen.getByLabelText("Remove set Bomb Squad"));
+    expect(ownSet("Bomb Squad")).toBeTruthy();
+    const items = await save(onConfirm);
+    expect(items.map((i) => i.value)).toEqual(["Future Stars"]);
+  });
+
+  test("opened again after a save with one removed, that section waits in Pending", () => {
+    renderModal(pending(), {
+      existingRows: [{ existingId: rowId("row-fs"), value: "Future Stars", platformData: {} }],
+      checklist: checklistOf([BOMB], {
+        rowLinks: [
+          {
+            rowId: rowId("row-fs"),
+            sections: [{ sectionKey: FUTURE.sectionKey, name: FUTURE.name }],
+          },
+        ],
+      }),
+    });
+    expect(screen.getByText(/^Ready \(1\)/)).toBeTruthy();
+    expect(title("Bomb Squad")).toBeNull();
+    expect(ownSet("Bomb Squad")).toBeTruthy();
+  });
+
+  test("links unknown (no rowLinks): nothing is kept", () => {
+    renderModal(pending(), { checklist: checklistOf([FUTURE], { rowLinks: undefined }) });
+    expect(screen.getByText(/^Ready \(0\)/)).toBeTruthy();
+    expect(ownSet("FUTURE STARS")).toBeTruthy();
   });
 });
 
@@ -472,7 +562,7 @@ describe("ReconciliationModal — auto-matched sections", () => {
   });
 
   test("a match whose target is not here stays in Pending", () => {
-    renderModal(pending(), {
+    renderModal(pending([BSC_RED]), {
       checklist: checklistOf([FUTURE], {
         matches: [
           {

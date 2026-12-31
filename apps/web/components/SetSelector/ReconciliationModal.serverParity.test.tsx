@@ -122,6 +122,22 @@ const CASES: Case[] = [
     initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [SL_PURPLE, SL_OTHER] },
   },
   {
+    name: "a checklist that is the only source starts kept (Inserts), the other kind still Pending",
+    setName: "Topps Chrome",
+    manufacturer: "Topps",
+    checklist: { ...CHECKLIST, scope: "other", matches: [], rowLinks: [] },
+    showAllChecklistInitially: true,
+    initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] },
+  },
+  {
+    name: "a checklist that is the only source starts kept (Parallels)",
+    setName: "Topps Chrome",
+    manufacturer: "Topps",
+    checklist: { ...CHECKLIST, matches: [], rowLinks: [] },
+    showAllChecklistInitially: true,
+    initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] },
+  },
+  {
     name: "a checklist for Parallels lists only the Base's coloured runs, the matched one pre-joined",
     setName: "Topps Chrome",
     manufacturer: "Topps",
