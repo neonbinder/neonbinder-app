@@ -342,6 +342,20 @@ describe("a title written before its league was flagged is still the builder's o
   };
   const split = { location: "Michigan", name: "Wolverines" };
 
+  // The flag changes only the year here, so no older build writes this title.
+  test("a split season turned on, on a rookie short print", () => {
+    const rookie: ListingCardInputs = {
+      ...card,
+      playerNames: ["Bo " + "x".repeat(33)],
+      isRookie: true,
+      shortPrint: "SP",
+    };
+    const written = assessListingTitle(rookie).title;
+    const flagged = { ...rookie, splitSeason: true };
+    expect(assessListingTitle(flagged).title).not.toBe(written);
+    expect(generatedTextForms(flagged).titles).toContain(written);
+  });
+
   test.each([
     ["splitSeason", { playerNames: [SHORT_NAME] }, { splitSeason: true }],
     ["highSchool", { teamSplits: [split] }, { teamSplits: [{ ...split, highSchool: true }] }],

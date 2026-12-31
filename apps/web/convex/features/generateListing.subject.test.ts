@@ -622,6 +622,12 @@ describe("a card name takes its linked player's spelling in the title", () => {
     expect(latson.subjectName).toBe("Ta''Niya Latson");
   });
 
+  test("a doubled apostrophe prints as one with no linked player to spell it", () => {
+    expect(title(named("Ta''Niya Latson Highlights", []))).toBe(
+      "2026 Topps Ta'Niya Latson Highlights #1",
+    );
+  });
+
   test("punctuation, spaces and capitals follow the player, one person or several", () => {
     expect(title(named("CJ STROUD", ["C.J. Stroud"]))).toBe("2026 Topps C.J. Stroud #1");
     expect(title(named("CJ Stroud & BO NIX", ["C.J. Stroud", "Bo Nix"]))).toBe(

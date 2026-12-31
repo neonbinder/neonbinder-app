@@ -146,6 +146,12 @@ describe("a title the NNO repair writes is still the builder's own", () => {
     expect(generatedTextForms(card).titles).not.toContain(`${older} Mint`);
   });
 
+  test("an older title under today's rules with only its NNO words taken out", () => {
+    expect(generatedTextForms({ ...card, playerNames: ["Fernando MMM"], subjectName: "Fernando MMM" }).titles).toContain(
+      "2026 Topps Midnight RC Horizon Signature Fernando MMM AUTO Las Vegas Raiders",
+    );
+  });
+
   test.each(["7", ""])("a card numbered %j builds no such form", (cardNumber) => {
     const builds = earlierBuildInputs({ ...card, cardNumber });
     expect(builds.filter((b) => b.nnoWordsRemoved)).toEqual([]);
@@ -446,5 +452,18 @@ describe("titles the rulings list", () => {
     ],
   ])("%s", (expected, inputs) => {
     expect(title(inputs)).toBe(expected);
+  });
+});
+
+describe("trims that save the same with the same number of changes", () => {
+  test('runs of initials are trimmed before the "#"', () => {
+    // 84 characters: the two short runs, not the long run and the "#".
+    const got = title({
+      year: "2001",
+      setName: "S".repeat(50),
+      playerNames: ["T.J. Ab C.J. Cd J.R.R. Ef"],
+      cardNumber: "7",
+    });
+    expect(got).toBe(`2001 ${"S".repeat(50)} TJ Ab CJ Cd J.R.R. Ef #7`);
   });
 });

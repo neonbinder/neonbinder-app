@@ -500,6 +500,30 @@ describe("backfillNoNumberTitles", () => {
     expect(await liveOf()).toEqual([[fx.ids.live, ["ebay"]]]);
   });
 
+  test("a MySlabs slab still posting is live: reported, and left by the walk", async () => {
+    const { t, fx } = await setup();
+    vi.stubEnv(ENV_FLAG, "1");
+    await t.run((ctx) =>
+      ctx.db.insert("myslabsListingLinks", {
+        ownerId: OWNER,
+        cardId: fx.ids.idle,
+        listingKey: "k",
+        target: { kind: "raw", condition: "B" },
+        sku: "slab-1",
+        status: "posting",
+        lastUpdated: 1,
+      }),
+    );
+    const was = await get(t, fx.ids.idle);
+
+    const row = (await dry(t)).rows.find((r) => r.cardId === fx.ids.idle)!;
+    const result = await runArmed(t);
+
+    expect(row.live).toEqual(["myslabs"]);
+    expect(result.counts).toMatchObject({ live: 2, skippedLive: 2 });
+    expect(await get(t, fx.ids.idle)).toEqual(was);
+  });
+
   test("a walk stopped early hands back a cursor that finishes the job", async () => {
     const { t } = await setup();
     const first = await t.action(internal.backfillNoNumberTitles.run, { numItems: 4, maxPages: 1 });

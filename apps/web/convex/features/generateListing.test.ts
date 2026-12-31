@@ -2431,6 +2431,37 @@ describe("a split season", () => {
     expect(leftOutOfTitle(long, a.title)).toEqual(["Los Angeles Lakers", "#239"]);
   });
 
+  test("the season's end goes at step 3, before a team's location or the sport", () => {
+    const celtic: ListingCardInputs = {
+      ...lebron,
+      setName: "Topps Chrome",
+      titleLevels: undefined,
+      playerNames: ["Bo " + "x".repeat(29)],
+      cardNumber: "7",
+      teamNames: ["Boston Celtics"],
+      teamSplits: [{ location: "Boston", name: "Celtics" }],
+    };
+    expect(generateListingTitle(celtic)).toBe(
+      `2026 Topps Chrome Bo ${"x".repeat(29)} #7 Boston Celtics Basketball`,
+    );
+  });
+
+  test("the season's end goes (step 3) before \"Variation:\" shortens (step 4)", () => {
+    const player = "Bo " + "x".repeat(37);
+    const varied: ListingCardInputs = {
+      year: "2026",
+      manufacturer: "Topps",
+      setName: "Topps Chrome",
+      splitSeason: true,
+      playerNames: [player],
+      cardNumber: "7",
+      cardVariation: "Sliding",
+    };
+    expect(generateListingTitle(varied)).toBe(
+      `2026 Topps Chrome ${player} #7 Variation: Sliding`,
+    );
+  });
+
   test("a saved set name is used as typed", () => {
     const boxed: ListingCardInputs = {
       ...lebron,
