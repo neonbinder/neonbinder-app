@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery, type ReactMutation } from "convex/react";
+import { useMutation, useQueries, useQuery, type ReactMutation } from "convex/react";
 import { ChevronDownIcon, ChevronRightIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -490,15 +490,20 @@ export interface AttributesGridProps {
   baseId?: Id<"selectorOptions">;
   insertTypeId?: Id<"selectorOptions">;
   parallelTypeId?: Id<"selectorOptions">;
+  /** NEO-1104: every other variant type (Mail-In, Promo, ...), in set order (`otherVariantTypesOf`). */
+  otherTypes?: ReadonlyArray<Doc<"selectorOptions">>;
   /** True while the drawer is open (the footer holds its Next then). */
   onEditingChange?: (editing: boolean) => void;
 }
+
+const NO_OTHER_TYPES: ReadonlyArray<Doc<"selectorOptions">> = [];
 
 export default function AttributesGrid({
   setId,
   baseId,
   insertTypeId,
   parallelTypeId,
+  otherTypes = NO_OTHER_TYPES,
   onEditingChange,
 }: AttributesGridProps) {
   const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
@@ -535,6 +540,26 @@ export default function AttributesGrid({
     api.selectorOptions.getSelectorOptions,
     parallelTypeId ? { level: "insert", parentId: parallelTypeId } : "skip",
   );
+  // One list query per other type. Keyed on the ids: `useQueries` re-subscribes on every new object.
+  const otherKey = otherTypes.map((type) => type._id).join(",");
+  const otherQueries = useMemo(
+    () =>
+      Object.fromEntries(
+        (otherKey ? otherKey.split(",") : []).map((id) => [
+          id,
+          {
+            query: api.selectorOptions.getSelectorOptions,
+            args: { level: "insert" as const, parentId: id as Id<"selectorOptions"> },
+          },
+        ]),
+      ),
+    [otherKey],
+  );
+  const otherLists = useQueries(otherQueries);
+  // Fail as `useQuery` does for the reads above; `useQueries` hands the error back instead.
+  for (const answer of Object.values(otherLists)) {
+    if (answer instanceof Error) throw answer;
+  }
 
   const actions = useMemo<GridActions>(
     () => ({ setFeature, setShortName, setParallelTitles, setFormat }),
@@ -546,7 +571,8 @@ export default function AttributesGrid({
     setChain !== undefined &&
     (!baseId || base !== undefined) &&
     (!insertTypeId || (insertType !== undefined && insertTree !== undefined)) &&
-    (!parallelTypeId || (parallelType !== undefined && baseParallels !== undefined));
+    (!parallelTypeId || (parallelType !== undefined && baseParallels !== undefined)) &&
+    otherTypes.every((type) => otherLists[type._id] !== undefined);
 
   const rows = useMemo<GridRow[]>(
     () =>
@@ -560,8 +586,12 @@ export default function AttributesGrid({
             parallelType,
             insertType,
             insertTree,
+            otherTypes: otherTypes.map((type) => ({
+              type,
+              lists: otherLists[type._id] as Doc<"selectorOptions">[] | undefined,
+            })),
           }),
-    [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType],
+    [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType, otherTypes, otherLists],
   );
 
   // Phone: a card per row, each cell under its heading. From tablet up: the table.

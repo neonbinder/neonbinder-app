@@ -46,6 +46,7 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
         baseId={facts.base?._id}
         insertTypeId={facts.insertType?._id}
         parallelTypeId={facts.parallelType?._id}
+        otherTypes={facts.otherTypes}
         onEditingChange={setEditing}
       />
       <StepFooter

@@ -7,7 +7,8 @@
  *
  * Ported, not re-derived (the rule is `AttributesGrid.tsx`'s fill, NEO-681):
  *   - the rows are the grid's rows, in the grid's order (`attributesRowsOf`): the whole set, the
- *     Base, the Base's parallels, then each insert A to Z with its parallels;
+ *     Base, the Base's parallels, then each insert A to Z with its parallels, then the lists under
+ *     every other variant type (NEO-1104);
  *   - a row's offered count is its card count (`loadRowCardCounts`: the checklist sections it is
  *     linked to, else its marketplace fetch); the whole-set row offers the Base's count;
  *   - a row that already holds a Total Cards, or has no count, is left alone;
@@ -26,15 +27,15 @@ import { requireAdmin } from "./auth";
 import { insertTreeOf, readSelectorOptionRows, setSelectorOptionFeatureOf } from "./selectorOptions";
 import { attributesRowsOf, type AttributesRow } from "./lib/attributesRows";
 import { loadRowCardCounts, type RowCardCountReader } from "./lib/rowCardCounts";
-import { variantTypeOfKind } from "./lib/setUpFacts";
+import { otherVariantTypesOf, variantTypeOfKind } from "./lib/setUpFacts";
 
 // Reads only, so a query (the Attributes grid's `setUpAttributes.grid`, NEO-941) reads the same rows.
 type Ctx = Pick<QueryCtx, "db">;
 
 /**
  * The set's grid rows, read live from its own tree: its variant types by kind, the Base parallels
- * (the inserts under the Parallel type) and the insert tree (the Insert type's inserts with their
- * parallels). `null` when the id is not a set.
+ * (the inserts under the Parallel type), the insert tree (the Insert type's inserts with their
+ * parallels) and the lists under every other variant type. `null` when the id is not a set.
  */
 export async function attributesRowsOfSet(
   ctx: Ctx,
@@ -53,6 +54,12 @@ export async function attributesRowsOfSet(
   const baseParallels = parallelType
     ? await readSelectorOptionRows(ctx, { level: "insert", parentId: parallelType._id })
     : undefined;
+  const otherTypes = await Promise.all(
+    otherVariantTypesOf(types, set.children).map(async (type) => ({
+      type,
+      lists: await readSelectorOptionRows(ctx, { level: "insert", parentId: type._id }),
+    })),
+  );
   const rows = attributesRowsOf({
     set,
     // The chain only feeds the grid's title placeholders; the fill never reads it.
@@ -62,6 +69,7 @@ export async function attributesRowsOfSet(
     parallelType,
     insertType,
     insertTree,
+    otherTypes,
   });
   return { rows, base };
 }

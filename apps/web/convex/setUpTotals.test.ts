@@ -272,6 +272,36 @@ describe("fillOfferedTotals", () => {
   });
 });
 
+describe("NEO-1104: the lists under the other variant types", () => {
+  test("Total Cards is offered and filled on a Mail-In list", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedSet(t);
+    const redemption = await t.run(async (ctx) => {
+      const mailIn = await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Mail-In",
+        parentId: w.set,
+        platformData: {},
+        children: [],
+        lastUpdated: NOW,
+      });
+      const list = await ctx.db.insert("selectorOptions", {
+        level: "insert",
+        value: "Redemption",
+        parentId: mailIn,
+        platformData: { bsc: { b1: "bsc-redemption" } },
+        children: [],
+        lastUpdated: NOW,
+      });
+      await ctx.db.patch(w.set, { children: [w.base, w.inserts, w.parallels, mailIn] });
+      return list;
+    });
+    await fetchLine(t, w.set, { side: "bsc", platformValue: "bsc-redemption", rowCount: 9 });
+    expect(await fill(t, w.set)).toEqual({ offered: 1 });
+    expect((await t.run((ctx) => ctx.db.get(redemption)))?.features?.totalCardCount).toBe("9");
+  });
+});
+
 describe("who may fill", () => {
   test("a signed-out caller and a member are refused, and nothing is written", async () => {
     const t = convexTest(schema, modules);

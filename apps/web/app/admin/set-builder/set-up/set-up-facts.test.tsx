@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SetRow } from "./set-up-facts";
 import { baseIsMapped, setBuilderPath } from "./set-up-facts";
+import { otherVariantTypesOf } from "@/convex/lib/setUpFacts";
 
 function base(platformData?: Record<string, Record<string, string>>): SetRow {
   return { platformData } as unknown as SetRow;
@@ -40,6 +41,20 @@ describe("baseIsMapped (Jason, 2026-11-26)", () => {
   it("is not mapped without a Base, or while the paused list is loading", () => {
     expect(baseIsMapped(undefined, [])).toBe(false);
     expect(baseIsMapped(base({ ...BSC, ...SL }), undefined)).toBe(false);
+  });
+});
+
+describe("otherVariantTypesOf (NEO-1104)", () => {
+  const type = (_id: string, value: string) => ({ _id, value });
+  const types = [type("m", "Mail-In"), type("b", "Base"), type("p", "Promo"), type("i", "Inserts"), type("l", "Parallels")];
+
+  it("is every type but Base, Insert and Parallel, in set order", () => {
+    expect(otherVariantTypesOf(types, ["b", "p", "i", "l", "m"]).map((t) => t.value)).toEqual(["Promo", "Mail-In"]);
+  });
+
+  it("is empty for a set without such types, and while the types load", () => {
+    expect(otherVariantTypesOf(types.filter((t) => ["b", "i", "l"].includes(t._id)), ["b", "i", "l"])).toEqual([]);
+    expect(otherVariantTypesOf(undefined, undefined)).toEqual([]);
   });
 });
 

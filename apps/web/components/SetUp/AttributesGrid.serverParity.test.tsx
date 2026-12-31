@@ -5,7 +5,8 @@
  * its rows through `attributesRowsOf`, the same list the server reads; this renders the real grid on a
  * seeded set (its queries answered from the same database) and asks the server for the same set, then
  * compares, row by row and in order, which cells a row has and what each holds. Rows: the set, the Base,
- * an insert with parallels, a bare insert, a self-titled insert, and a Base parallel.
+ * an insert with parallels, a bare insert, a self-titled insert, a Base parallel, and (NEO-1104) the
+ * lists under Mail-In and Promo; a Proof type with no lists has none.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { convexTest } from "convex-test";
@@ -25,6 +26,7 @@ const answers = vi.hoisted(() => ({
   chain: [] as unknown[],
   tree: [] as unknown[],
   baseParallels: [] as unknown[],
+  otherLists: {} as Record<string, unknown[]>,
 }));
 
 vi.mock("convex/react", async () => {
@@ -45,6 +47,8 @@ vi.mock("convex/react", async () => {
           return undefined;
       }
     },
+    useQueries: (requests: Record<string, { args: { parentId: string } }>) =>
+      Object.fromEntries(Object.entries(requests).map(([key, r]) => [key, answers.otherLists[r.args.parentId]])),
     useMutation: () => () => Promise.resolve(null),
   };
 });
@@ -84,17 +88,33 @@ async function seed(t: ReturnType<typeof convexTest>) {
     const refractor = await row("parallel", "Refractor", rookies, { features: { autographFormat: "On Card" } });
     const aces = await row("insert", "Aces", insertType);
     const legends = await row("insert", "Legends", insertType, { metadata: { parallelsNameThemselves: true } });
-    await ctx.db.patch(set, { children: [base, insertType, parallelType] });
+    const mailIn = await row("variantType", "Mail-In", set);
+    const promo = await row("variantType", "Promo", set);
+    const proof = await row("variantType", "Proof", set);
+    const redemption = await row("insert", "Redemption", mailIn, { features: { autographFormat: "Sticker/Label" } });
+    const national = await row("insert", "National", promo, { metadata: { listingShortName: "National Promo" } });
+    await ctx.db.patch(mailIn, { children: [redemption] });
+    await ctx.db.patch(promo, { children: [national] });
+    // Set order: Promo before Mail-In, the reverse of how they were made.
+    await ctx.db.patch(set, { children: [base, insertType, parallelType, promo, mailIn, proof] });
     await ctx.db.patch(parallelType, { children: [gold] });
     await ctx.db.patch(insertType, { children: [rookies, aces, legends] });
     await ctx.db.patch(rookies, { children: [refractor] });
 
     // What the grid's own queries answer, from the same rows.
+    const otherTypes = [];
+    const otherLists: Record<string, unknown[]> = {};
+    for (const id of [promo, mailIn, proof]) {
+      otherTypes.push((await ctx.db.get(id))!);
+      otherLists[id] = await readSelectorOptionRows(ctx, { level: "insert", parentId: id });
+    }
     const byId: Record<string, unknown> = {};
     for (const id of [set, base, insertType, parallelType]) byId[id] = await ctx.db.get(id);
     return {
       ids: { set, base, insertType, parallelType },
       byId,
+      otherTypes,
+      otherLists,
       chain: [await ctx.db.get(sport), await ctx.db.get(year), await ctx.db.get(set)],
       tree: await insertTreeOf(ctx, insertType),
       baseParallels: await readSelectorOptionRows(ctx, { level: "insert", parentId: parallelType }),
@@ -133,7 +153,7 @@ function domCells(): Array<[string, Cells]> {
 }
 
 describe("Attributes: the grid's visible cells equal the server's", () => {
-  test("the set, the Base, an insert with parallels, a bare insert, a self-titled insert and a Base parallel", async () => {
+  test("the set, the Base, a Base parallel, inserts (with parallels, bare, self-titled), then Promo and Mail-In lists", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t);
     const out = await t.withIdentity(ADMIN).query(api.setUpAttributes.grid, { setId: w.ids.set });
@@ -151,22 +171,27 @@ describe("Attributes: the grid's visible cells equal the server's", () => {
     answers.chain = w.chain;
     answers.tree = w.tree;
     answers.baseParallels = w.baseParallels;
+    answers.otherLists = w.otherLists;
     render(
       <AttributesGrid
         setId={w.ids.set}
         baseId={w.ids.base}
         insertTypeId={w.ids.insertType}
         parallelTypeId={w.ids.parallelType}
+        otherTypes={w.otherTypes}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Show all parallels" }));
 
     expect(domCells()).toEqual(serverCells);
-    // Not vacuous: both sides say the five kinds of row differ.
+    expect(serverCells.slice(-2).map(([name]) => name)).toEqual(["National", "Redemption"]);
+    // Not vacuous: both sides say the kinds of row differ.
     const by = Object.fromEntries(serverCells);
     expect(by["the whole set"]).toEqual({ shortName: "" });
     expect(by["Rookies"]).toEqual({ shortName: "Rookie Class", parallelTitles: false, autographFormat: "On Card", printRun: "99" });
     expect(by["Aces"]).toEqual({ shortName: "", autographFormat: "", printRun: "" });
     expect(by["Legends"]).toEqual({ shortName: "", parallelTitles: true, autographFormat: "", printRun: "" });
+    expect(by["National"]).toEqual({ shortName: "National Promo", autographFormat: "", printRun: "" });
+    expect(by["Redemption"]).toEqual({ shortName: "", autographFormat: "Sticker/Label", printRun: "" });
   });
 });

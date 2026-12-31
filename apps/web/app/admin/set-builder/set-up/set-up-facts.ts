@@ -1,7 +1,8 @@
+import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
-import { baseIsMapped, setUpTitle, variantTypeOfKind } from "@/convex/lib/setUpFacts";
+import { baseIsMapped, otherVariantTypesOf, setUpTitle, variantTypeOfKind } from "@/convex/lib/setUpFacts";
 import { DRILL_LEVELS, serializeDrillPath } from "@/components/SetSelector/useDrillUrlState";
 
 /**
@@ -25,6 +26,8 @@ export interface SetUpFacts {
   base: SetRow | undefined;
   insertType: SetRow | undefined;
   parallelType: SetRow | undefined;
+  /** NEO-1104: every other variant type (Mail-In, Promo, ...), in set order. */
+  otherTypes: SetRow[];
   /**
    * Whether the Base has been mapped (`baseIsMapped`). Jason, 2026-11-26, on
    * counting a BSC link too: "yes that should be the rule, with an exception
@@ -66,6 +69,8 @@ export function useSetUpFacts(setId: Id<"selectorOptions">): SetUpFacts {
   const setName = chain?.find((row) => row.level === "setName")?.value ?? "";
   const ofKind = (kind: "base" | "insert" | "parallel") => variantTypeOfKind(types, kind);
   const base = ofKind("base");
+  const setChildren = set?.children;
+  const otherTypes = useMemo(() => otherVariantTypesOf(types, setChildren), [types, setChildren]);
 
   return {
     set,
@@ -76,6 +81,7 @@ export function useSetUpFacts(setId: Id<"selectorOptions">): SetUpFacts {
     base,
     insertType: ofKind("insert"),
     parallelType: ofKind("parallel"),
+    otherTypes,
     baseMapped: baseIsMapped(base, Array.isArray(paused) ? paused : undefined),
     builderPath: setBuilderPath(chain),
   };

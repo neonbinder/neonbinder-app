@@ -33,6 +33,8 @@ const state = vi.hoisted(() => ({
   tree: [] as unknown[],
   mutations: [] as Array<{ name: string; args: unknown }>,
   fail: false,
+  /** NEO-1104: the lists under each other variant type, by the type's id. */
+  otherLists: {} as Record<string, unknown[] | undefined>,
   /** Every query the grid subscribed to, by name. */
   queried: [] as string[],
 }));
@@ -56,6 +58,8 @@ vi.mock("convex/react", async () => {
           return undefined;
       }
     },
+    useQueries: (requests: Record<string, { args: { parentId: string } }>) =>
+      Object.fromEntries(Object.entries(requests).map(([key, r]) => [key, state.otherLists[r.args.parentId]])),
     useMutation: (ref: never) => {
       const name = nameOf(ref);
       return (args: unknown) => {
@@ -89,6 +93,7 @@ beforeEach(() => {
   state.fail = false;
   state.tree = [{ insert: INSERT, parallels: [REFRACTOR] }];
   state.queried = [];
+  state.otherLists = {};
 });
 
 describe("Attributes grid", () => {
@@ -744,3 +749,57 @@ describe("Attributes grid colours and folding", () => {
 function apiRef(name: keyof typeof api.selectorOptions) {
   return api.selectorOptions[name];
 }
+
+describe("NEO-1104: the lists under the other variant types", () => {
+  const MAIL_IN = row("mail1", "variantType", "Mail-In");
+  const PROMO = row("promo1", "variantType", "Promo");
+  const PROOF = row("proof1", "variantType", "Proof");
+  const otherTypes = [MAIL_IN, PROMO, PROOF] as never;
+  const names = () => screen.getAllByRole("button", { name: /^Edit attributes for / }).map((b) => b.getAttribute("aria-label"));
+
+  beforeEach(() => {
+    state.otherLists = {
+      mail1: [row("m2", "insert", "Redemption", { parentId: "mail1" }), row("m1", "insert", "Arcade", { parentId: "mail1" })],
+      promo1: [row("n1", "insert", "National", { parentId: "promo1" })],
+      proof1: [],
+    };
+  });
+
+  it("follows the inserts, type by type in the order given, A to Z; a type with no lists adds no row", () => {
+    renderGrid({ otherTypes });
+    showAllParallels();
+    expect(names()).toEqual(
+      ["the whole set", "Base", "Gold Foil", "Rookies", "Refractor", "Arcade", "Redemption", "National"].map(
+        (name) => `Edit attributes for ${name}`,
+      ),
+    );
+  });
+
+  it("offers each list the insert's cells, and no Self Titled Parallels", () => {
+    renderGrid({ otherTypes });
+    for (const name of ["Arcade", "National"]) {
+      expect(screen.getByRole("textbox", { name: `Set name in titles for ${name}` })).toBeTruthy();
+      expect(screen.getByRole("radiogroup", { name: `Autograph format for ${name}` })).toBeTruthy();
+      expect(screen.getByRole("group", { name: `Traits for ${name}` })).toBeTruthy();
+      expect(screen.getByRole("textbox", { name: `Print run for ${name}` })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: `Self Titled Parallels for ${name}` })).toBeNull();
+    }
+  });
+
+  it("saves a list's autograph format on that row alone", async () => {
+    renderGrid({ otherTypes });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: "Autograph format On Card for National" }));
+    });
+    expect(state.mutations).toEqual([
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "n1", value: "On Card" } },
+    ]);
+  });
+
+  it("waits for every list before drawing a row", () => {
+    state.otherLists.promo1 = undefined;
+    renderGrid({ otherTypes });
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Edit attributes for / })).toBeNull();
+  });
+});
