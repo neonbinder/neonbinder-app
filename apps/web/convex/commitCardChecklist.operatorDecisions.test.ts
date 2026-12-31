@@ -158,14 +158,11 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
     await t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
       selectorOptionId: leafId,
       sportId,
-      // No print run at birth: a numbered card is born with the NUM chip
-      // (NEO-1055), and this test needs the un-set `attributes` baseline.
-      cards: [card({ cardNumber: "1", cardName: "Original", bscRef: "R1" })],
+      cards: [card({ cardNumber: "1", cardName: "Original", bscRef: "R1", printRun: 99 })],
     });
     const before = (await storedRows(t, leafId))[0];
-    // No attributes were ever written — `[]` and `undefined` are the same
-    // statement per `sameContentValue`, so this pins the un-set baseline.
-    expect(before.attributes).toBeUndefined();
+    // A numbered card is born with the NUM chip (NEO-1055).
+    expect(before.attributes).toEqual(["NUM"]);
 
     await t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
       selectorOptionId: leafId,
@@ -176,7 +173,7 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
           cardName: "Corrected", // named AND differs -> applied
           bscRef: "R1",
           printRun: 25, // differs but NOT named -> untouched
-          attributes: [], // named but semantically EQUAL to undefined -> untouched
+          attributes: ["NUM"], // named but EQUAL to the stored value -> untouched
           applyFields: ["cardName", "attributes"],
           baseVersion: before.lastUpdated,
         }),
@@ -185,10 +182,29 @@ describe("commitCardChecklist — applyFields server-side re-diff", () => {
 
     const after = (await storedRows(t, leafId))[0];
     expect(after.cardName).toBe("Corrected");
-    expect(after.printRun).toBeUndefined();
+    expect(after.printRun).toBe(99);
+    expect(after.attributes).toEqual(["NUM"]);
+    await drainScheduled(t);
+  });
+
+  test("a named empty list over a never-set field is equal, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+    const commit = (over: Partial<Parameters<typeof card>[0]> = {}) =>
+      t.withIdentity(ADMIN_IDENTITY).action(api.selectorOptions.commitCardChecklist, {
+        selectorOptionId: leafId,
+        sportId,
+        cards: [card({ cardNumber: "1", cardName: "Original", bscRef: "R1", ...over })],
+      });
+    await commit();
+    const before = (await storedRows(t, leafId))[0];
+    expect(before.attributes).toBeUndefined();
+
+    await commit({ attributes: [], applyFields: ["attributes"], baseVersion: before.lastUpdated });
+
     // If the server had trusted `applyFields` without re-diffing, this would
     // now be `[]` instead of staying undefined.
-    expect(after.attributes).toBeUndefined();
+    expect((await storedRows(t, leafId))[0].attributes).toBeUndefined();
     await drainScheduled(t);
   });
 });

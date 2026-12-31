@@ -5155,6 +5155,19 @@ export const buildParallelChecklist = action({
     // already stopped the build, writing nothing). Nothing is deleted,
     // re-linked or renamed: a card the parallel has is left exactly as it is.
     if (addOnly) {
+      // NEO-1107 — the section copies this run may make: never a card the
+      // parallel already holds, nor one the plan copies from a list.
+      const heldKeys = new Set(oldKeys);
+      const rowsHere = claimedByCards(oldLinkable, section, parallelPrefixes, nameTags);
+      const sectionCopiesHere = (
+        bornRows: readonly FetchedParallelCard[],
+        planning: ReadonlySet<string>,
+      ) =>
+        sectionCopies(bornRows, {
+          holds: (card) =>
+            planning.has(card._id) || heldKeys.has(cardKey(linkableById.get(card._id)!, nameTags)),
+          rows: rowsHere,
+        });
       const planned = planNewParallelCards({
         existing: oldLinkable,
         source: linkable,
@@ -5165,6 +5178,15 @@ export const buildParallelChecklist = action({
         fetched: { bsc: rows.bsc, sportlots: rows.sportlots },
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
         nameTags,
+        // As the first build: the section's copies are chosen provisionally, so
+        // a contested row is not born beside one, and again after the plan.
+        otherCopies: (candidates, copied) => {
+          const provisional = sectionCopiesHere(candidates, copied);
+          return insertCards.cards.flatMap((card) => {
+            const row = provisional.get(card._id);
+            return row ? [copyFacts(copyOf(card, row))] : [];
+          });
+        },
       });
       leftOutOnSource = countLeftOut(planned.leftOut);
       const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
@@ -5238,15 +5260,10 @@ export const buildParallelChecklist = action({
       }
 
       // NEO-1107 — the section's own cards the parallel does not hold yet.
-      const heldKeys = new Set(oldKeys);
-      const rowsHere = claimedByCards(oldLinkable, section, parallelPrefixes, nameTags);
-      const planning = new Set(newCopies.map((c) => c.sourceCardId));
-      const bornRows = rowsOfBorn(planned.born);
-      const fromSection = sectionCopies(bornRows, {
-        holds: (card) =>
-          planning.has(card._id) || heldKeys.has(cardKey(linkableById.get(card._id)!, nameTags)),
-        rows: rowsHere,
-      });
+      const fromSection = sectionCopiesHere(
+        rowsOfBorn(planned.born),
+        new Set<string>(newCopies.map((c) => c.sourceCardId)),
+      );
       for (const card of insertCards.cards) {
         const row = fromSection.get(card._id);
         if (row) newCopies.push(copyOf(card, row));

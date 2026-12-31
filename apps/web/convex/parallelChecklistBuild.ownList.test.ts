@@ -77,6 +77,35 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
   };
 });
 
+/** SportLots lists by set id: "sl-par" the parallel's, "sl-src" the source's. */
+const sl = vi.hoisted(() => ({
+  bySlId: {} as Record<string, StubCard[]>,
+  fails: new Set<string>(),
+  calls: [] as string[],
+}));
+vi.mock("./adapters/sportlots", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./adapters/sportlots")>();
+  const { action } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    fetchSportLotsChecklist: action({
+      args: {
+        parentFilters: v.record(v.string(), v.string()),
+        platformFilters: v.optional(v.record(v.string(), v.string())),
+        cacheSetId: v.optional(v.string()),
+      },
+      returns: v.any(),
+      handler: async (_ctx, args) => {
+        const slId = args.platformFilters?.parallel ?? "";
+        sl.calls.push(slId);
+        if (sl.fails.has(slId)) return { success: false, cards: [] };
+        return { success: true, cards: sl.bySlId[slId] ?? [] };
+      },
+    }),
+  };
+});
+
 /** Makes the read of the parallel's own checklist sections throw. */
 const sectionRead = vi.hoisted(() => ({ fails: false }));
 vi.mock("./lib/publishedChecklistSections", async (importOriginal) => {
@@ -96,6 +125,9 @@ beforeEach(() => {
   bsc.source = [];
   bsc.sourceFails = false;
   bsc.calls = [];
+  sl.bySlId = {};
+  sl.fails = new Set();
+  sl.calls = [];
 });
 
 type T = ReturnType<typeof convexTest>;
@@ -107,6 +139,9 @@ type SectionRow = {
   variationName?: string;
   chips?: string[];
   printRun?: number;
+  noTeam?: boolean;
+  rookie?: boolean;
+  prospect?: boolean;
 };
 type Mode = "rebuild" | "addNew";
 
@@ -207,11 +242,18 @@ const listed = (
  * sport → year → set → Insert type → source insert → parallel. In `addNew` the
  * parallel holds one card a collector owns, on no list and in no source.
  */
-async function seed(t: T, mode: Mode, options: { linked?: boolean } = {}) {
+async function seed(
+  t: T,
+  mode: Mode,
+  options: { linked?: boolean; sportlots?: boolean; parallel?: Record<string, unknown> } = {},
+) {
+  const slot = (id: string) => (options.sportlots ? { sportlots: { s0: id } } : {});
   const sport = await node(t, "sport", "Baseball", undefined, {
-    platformData: { bsc: { b0: "baseball" } },
+    platformData: { bsc: { b0: "baseball" }, ...slot("BB") },
   });
-  const year = await node(t, "year", "2024", sport, { platformData: { bsc: { b0: "2024" } } });
+  const year = await node(t, "year", "2024", sport, {
+    platformData: { bsc: { b0: "2024" }, ...slot("2024") },
+  });
   const set = await node(t, "setName", "Bowman", year, {
     platformData: { bsc: { b0: "bowman" } },
   });
@@ -220,19 +262,22 @@ async function seed(t: T, mode: Mode, options: { linked?: boolean } = {}) {
     platformFacets: { bsc: { b0: "variant" } },
   });
   const source = await node(t, "insert", "Anime", type, {
-    platformData: { bsc: { b0: "src-slug" } },
+    platformData: { bsc: { b0: "src-slug" }, ...slot("sl-src") },
   });
   const parallel = await node(
     t,
     "parallel",
     "Anime Gold",
     source,
-    options.linked === false
-      ? {}
-      : {
-          platformData: { bsc: { b0: "par-slug" } },
-          platformFacets: { bsc: { b0: "variantName" } },
-        },
+    {
+      ...(options.linked === false
+        ? {}
+        : {
+            platformData: { bsc: { b0: "par-slug" }, ...slot("sl-par") },
+            platformFacets: { bsc: { b0: "variantName" } },
+          }),
+      ...options.parallel,
+    },
   );
   if (mode === "addNew") await collect(t, await addCard(t, parallel, { number: "900", who: "Anchor Person" }));
   return { set, source, parallel };
@@ -454,6 +499,17 @@ describe.each<Mode>(["rebuild", "addNew"])("which cards a parallel gets — %s",
     const { source, parallel } = await seed(t, mode);
     await addCard(t, source, { number: "1", who: "Aaron Able", ref: "s-1" });
     bsc.own = [listed("p-1", "1", "Aaron Able")];
+
+    await build(t, parallel);
+
+    expect(bsc.calls).toEqual(["own"]);
+  });
+
+  test("a source holding no ref on a side has no list requested for it", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+    bsc.own = [listed("p-1", "1", "Aaron Able"), listed("p-2", "2", "Bob Baker")];
 
     await build(t, parallel);
 
@@ -832,10 +888,10 @@ describe.each<Mode>(["rebuild", "addNew"])("the section row's number — %s (NEO
   });
 });
 
-describe("partial lists and dropped links (NEO-1107)", () => {
+describe.each<Mode>(["rebuild", "addNew"])("a born card beside a section card — %s (NEO-1107)", (mode) => {
   test("a born card of the same player does not stand in for a section card by name", async () => {
     const t = convexTest(schema, modules);
-    const { set, source, parallel } = await seed(t, "rebuild");
+    const { set, source, parallel } = await seed(t, mode);
     await addCard(t, source, { number: "TT-B", who: "Aaron Able" });
     await addCard(t, source, { number: "TT-MT", who: "Aaron Able" });
     await section(t, set, parallel, [row("TT-B", "Aaron Able"), row("TT-MT", "Aaron Able")]);
@@ -845,9 +901,30 @@ describe("partial lists and dropped links (NEO-1107)", () => {
 
     // The section card is built; the 250 is not born beside that unlinked copy,
     // it stays with the operator.
-    expect(await shape(t, parallel)).toEqual(["TT-B Aaron Able p-b", "TT-MT Aaron Able -"]);
-    expect(result.extraOnMarketplace.bsc).toEqual({ count: 1, cards: ["#250 Aaron Able"] });
+    expect(await shape(t, parallel)).toEqual(
+      expect.arrayContaining(["TT-B Aaron Able p-b", "TT-MT Aaron Able -"]),
+    );
+    if (mode === "rebuild") {
+      expect(await shape(t, parallel)).toHaveLength(2);
+      expect(result.extraOnMarketplace.bsc).toEqual({ count: 1, cards: ["#250 Aaron Able"] });
+    }
   });
+
+  test("a born card never takes the only section row of that player by name", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "TT-B", who: "Aaron Able" });
+    await addCard(t, source, { number: "TT-MT", who: "Aaron Able" });
+    await section(t, set, parallel, [row("TT-MT", "Aaron Able")]);
+    bsc.own = [listed("p-b", "TT-B", "Aaron Able"), listed("p-250", "250", "Aaron Able")];
+
+    await build(t, parallel);
+
+    expect(await shape(t, parallel)).toContain("TT-MT Aaron Able -");
+  });
+});
+
+describe("partial lists and dropped links (NEO-1107)", () => {
 
   test("a side that answers with no rows never costs the old cards their links", async () => {
     const t = convexTest(schema, modules);
@@ -877,6 +954,250 @@ describe("partial lists and dropped links (NEO-1107)", () => {
 
     expect((await made(t, parallel)).map((c) => [c.cardNumber, c.cardVariation, c.platformData.bsc?.ref])).toEqual([
       ["38b", "Photo Variation", "p-b"],
+    ]);
+  });
+});
+
+describe.each<Mode>(["rebuild", "addNew"])("an unlinked copy and a second number — %s (NEO-1107)", (mode) => {
+  test("an unlinked section copy and a same-kind different number of that player are two cards", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "12", who: "Aaron Able" });
+    await section(t, set, parallel, [row("12", "Aaron Able")]);
+    bsc.own = [listed("p-250", "250", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["12 Aaron Able -", "250 Aaron Able p-250"]);
+    expect(result.extraOnMarketplace.bsc.count).toBe(0);
+  });
+});
+
+describe.each<Mode>(["rebuild", "addNew"])("a row two source cards contest — %s (NEO-1107)", (mode) => {
+  const leftForOperator = (result: Awaited<ReturnType<typeof build>>) =>
+    mode === "rebuild" ? result.extraOnMarketplace.bsc.count : result.ties?.bsc.count;
+
+  test("it is not born beside a copy of that player linked only on the other side", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, mode, { sportlots: true });
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, source, { number: "12", who: "Aaron Able" });
+    bsc.own = [listed("p-142", "142", "Aaron Able")];
+    sl.bySlId["sl-par"] = [listed("sl-12", "12", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["12 Aaron Able -"]);
+    expect((await made(t, parallel))[0].platformData.sportlots?.ref).toBe("sl-12");
+    expect(leftForOperator(result)).toBe(1);
+  });
+
+  test("it is not born beside an unlinked section copy that is plausibly it", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, source, { number: "NNO", who: "Aaron Able" });
+    await section(t, set, parallel, [row("NNO", "Aaron Able")]);
+    bsc.own = [listed("p-142", "142", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["NNO Aaron Able -"]);
+    expect(leftForOperator(result)).toBe(1);
+  });
+});
+
+describe("a row two source cards contest, beside a card already held (NEO-1107)", () => {
+  test("it is not born beside a held card of that player that lacks this side", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "addNew");
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, source, { number: "142", who: "Aaron Able" });
+    await addCard(t, parallel, {
+      number: "7",
+      who: "Aaron Able",
+      platformData: { sportlots: { ref: "sl-7", src: "s0" } },
+    });
+    bsc.own = [listed("p-142", "142", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["7 Aaron Able -"]);
+    expect(result.ties?.bsc.count).toBe(1);
+  });
+});
+
+describe("a copy that holds the other side's link (NEO-1107)", () => {
+  test("a same-kind different number of that player on this side is not born, and is counted", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "rebuild", { sportlots: true });
+    await addCard(t, source, { number: "12", who: "Aaron Able", ref: "s-1" });
+    bsc.source = [listed("s-1", "12", "Aaron Able")];
+    bsc.own = [listed("p-1", "12", "Aaron Able")];
+    sl.bySlId["sl-par"] = [listed("sl-250", "250", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["12 Aaron Able p-1"]);
+    expect(result.extraOnMarketplace.sportlots).toEqual({
+      count: 1,
+      cards: ["#250 Aaron Able"],
+    });
+  });
+});
+
+/** The source card both marketplaces hold, and each side's two lists. */
+async function twoSided(t: T, mode: Mode) {
+  const seeded = await seed(t, mode, { sportlots: true });
+  await addCard(t, seeded.source, {
+    number: "1",
+    who: "Aaron Able",
+    platformData: { bsc: { ref: "s-1", src: "b0" }, sportlots: { ref: "sl-s-1", src: "s0" } },
+  });
+  bsc.source = [listed("s-1", "1", "Aaron Able"), listed("s-2", "2", "Bob Baker")];
+  bsc.own = [listed("p-1", "1", "Aaron Able"), listed("p-2", "2", "Bob Baker")];
+  sl.bySlId["sl-src"] = [listed("sl-s-1", "1", "Aaron Able"), listed("sl-s-2", "2", "Bob Baker")];
+  sl.bySlId["sl-par"] = [listed("sl-p-1", "1", "Aaron Able"), listed("sl-p-2", "2", "Bob Baker")];
+  return seeded;
+}
+
+describe.each<Mode>(["rebuild", "addNew"])("a parallel on both sides — %s (NEO-1107)", (mode) => {
+  test("a card the source left out on both sides is left out once", async () => {
+    const t = convexTest(schema, modules);
+    const { parallel } = await twoSided(t, mode);
+
+    const result = await build(t, parallel);
+
+    expect(sl.calls).toContain("sl-src");
+    expect(await shape(t, parallel)).toEqual(["1 Aaron Able p-1"]);
+    expect(result.leftOutOnSource).toEqual({ count: 1, cards: ["#2 Bob Baker"] });
+  });
+
+  test("a failed SportLots read of the source stops the build before anything is written", async () => {
+    const t = convexTest(schema, modules);
+    const { parallel } = await twoSided(t, mode);
+    sl.fails.add("sl-src");
+    const all = () => t.run((ctx) => ctx.db.query("cardChecklist").collect());
+    const before = await all();
+
+    const result = await build(t, parallel);
+
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(blockedSideFailed("sportlots", "other"));
+    expect(await all()).toEqual(before);
+  });
+});
+
+/** The team `addCard` puts on source cards, by its row id. */
+const neutrals = (t: T, rowId: SO) => t.run((ctx) => teamId(ctx, rowId));
+
+/** A player whose career gives exactly the Neutrals for the set's year. */
+async function careerPlayer(t: T, name: string, rowId: SO) {
+  const team = await neutrals(t, rowId);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("players", {
+      name,
+      nameNormalized: normalizePlayerName(name),
+      sportId: await testCardSport(ctx, rowId),
+      teamYears: [{ teamId: team, fromYear: 2020 }],
+      lastUpdated: SENTINEL,
+    });
+  });
+}
+
+describe.each<Mode>(["rebuild", "addNew"])("a card built from a section row — %s (NEO-1107)", (mode) => {
+  /** Builds one section-only card, "9 Zed Zane", and returns it. */
+  async function fromRow(
+    extra: Partial<SectionRow>,
+    options: Parameters<typeof seed>[2] & { teamDefault?: boolean; noCareer?: boolean } = {},
+  ) {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode, options);
+    const team = await neutrals(t, parallel);
+    if (options.teamDefault) {
+      await t.run((ctx) => ctx.db.patch(parallel, { teamIds: [team] }));
+    }
+    if (!options.noCareer) await careerPlayer(t, "Zed Zane", parallel);
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+    await section(t, set, parallel, [row("1", "Aaron Able"), row("9", "Zed Zane", extra)]);
+
+    await build(t, parallel);
+
+    const card = (await made(t, parallel)).find((c) => c.cardNumber === "9")!;
+    return { card, team };
+  }
+
+  test("the team the row prints is put on the card", async () => {
+    // No career: only the row's own team can put one on the card.
+    const { card, team } = await fromRow({ teams: ["Neutral Neutrals"] }, { noCareer: true });
+
+    expect(card.teamOnCardIds).toEqual([team]);
+    expect(card.pendingTeamNames ?? []).toEqual([]);
+  });
+
+  test("a row that says No Team is confirmed teamless: no default and no career team", async () => {
+    const { card } = await fromRow({ noTeam: true }, { teamDefault: true });
+
+    expect(card.teamOnCardIds ?? []).toEqual([]);
+    expect(card.teamNoneConfirmedAt).toEqual(expect.any(Number));
+    expect(card.teamNoneConfirmedByUserId).toBe(ADMIN.subject);
+  });
+
+  test("a row that says No Team gets no team from the player's career", async () => {
+    const { card } = await fromRow({ noTeam: true });
+
+    expect(card.teamOnCardIds ?? []).toEqual([]);
+  });
+
+  test("a row that says nothing about a team takes the player's career team", async () => {
+    const { card, team } = await fromRow({});
+
+    expect(card.teamOnCardIds).toEqual([team]);
+  });
+
+  test("a row that says nothing about a team takes the parallel's default", async () => {
+    const { card, team } = await fromRow({}, { teamDefault: true });
+
+    expect(card.teamOnCardIds).toEqual([team]);
+    expect(card.teamNoneConfirmedAt).toBeUndefined();
+  });
+
+  test("the row's rookie claim is on the card", async () => {
+    const { card } = await fromRow({ rookie: true });
+
+    expect(card.attributes).toContain("RC");
+  });
+
+  test("the row's prospect claim is on the card", async () => {
+    const { card } = await fromRow({ prospect: true, teams: ["Neutral Neutrals"] });
+
+    expect(card.attributes).toContain("PROSPECT");
+  });
+
+  test("the row's print run is on the card, with NUM", async () => {
+    const { card } = await fromRow({ printRun: 25 });
+
+    expect(card.printRun).toBe(25);
+    expect(card.attributes).toContain("NUM");
+  });
+});
+
+describe.each<Mode>(["rebuild", "addNew"])("the parallel's default print run — %s (NEO-1107)", (mode) => {
+  test("a copy and a born card with no run of their own are both numbered", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, mode, {
+      parallel: { features: { defaultPrintRun: "50" } },
+    });
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+    bsc.own = [listed("p-1", "1", "Aaron Able"), listed("p-4", "4", "Dee Dunn")];
+
+    await build(t, parallel);
+
+    expect((await made(t, parallel)).map((c) => [c.cardNumber, c.attributes ?? []])).toEqual([
+      ["1", ["NUM"]],
+      ["4", ["NUM"]],
     ]);
   });
 });

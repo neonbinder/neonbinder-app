@@ -104,6 +104,16 @@ export type NewParallelCardsInput = {
   sourceLeftOut?: Partial<Record<PlatformSide, readonly FetchedParallelCard[]>>;
   /** NEO-1107 — fetched cards the parallel's own checklist section lists. */
   listedBySection?: ReadonlySet<FetchedParallelCard>;
+  /**
+   * NEO-1107 — the copies the caller will make from no marketplace row (its
+   * checklist section's), chosen provisionally against the rows that may be born
+   * (`candidates`): a contested row is withheld beside one of them too.
+   * `copied` are the source cards this plan already copies.
+   */
+  otherCopies?: (
+    candidates: readonly FetchedParallelCard[],
+    copied: ReadonlySet<string>,
+  ) => readonly RebuildCopyFacts[];
 };
 
 /** A new marketplace card that pairs with a source card the parallel lacks. */
@@ -488,6 +498,13 @@ export function planNewParallelCards(
       },
     })),
   ];
+  if (input.otherCopies && SIDES.some((side) => contested[side].length > 0)) {
+    const candidates = SIDES.flatMap((side) => {
+      const open = new Set([...leftover[side], ...contested[side]]);
+      return (fetched[side] ?? []).filter((f) => open.has(f));
+    });
+    unlinkedCopies.push(...input.otherCopies(candidates, new Set(copiesBySource.keys())));
+  }
   const checked = withholdLeftoverSeenOnACopy(contested, unlinkedCopies, nameTags);
   const leftOut: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
   for (const side of SIDES) {
