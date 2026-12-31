@@ -585,7 +585,7 @@ const setFetch = defineTool({
   name: "set_fetch",
   title: "Fetch a set's marketplace lists",
   description:
-    "Start the set's marketplace fetch, the Fetch step: it asks the marketplaces for the set's lists and then for each line, and goes on with no one watching. It returns at once; poll set_setup to see it settle. Safe to repeat. `retryFailed` asks again only the lines that failed (the Retry all button).",
+    "Start the set's marketplace fetch, the Fetch step: it asks the marketplaces for the set's lists and then for each line, and goes on with no one watching. It can store BuySportsCards' lists under the variant types other than Base, Insert and Parallel (Mail-In, Promo and so on), and its variant-type sync can take a BuySportsCards link off a type BuySportsCards no longer returns, leaving a notice. It returns at once; poll set_setup to see it settle. Safe to repeat. `retryFailed` asks again only the lines that failed (the Retry all button).",
   role: "admin",
   scope: "sets:build",
   writes: true,

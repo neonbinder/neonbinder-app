@@ -602,6 +602,9 @@ async function seedTypes(t: T, extra: Array<{ value: string; bsc?: string }>) {
   return { sport, year, set, types };
 }
 
+const columnStatus = (t: T, level: "variantType" | "insert", parentId: SetId) =>
+  asAdmin(t).query(api.selectorOptions.getSelectorSyncStatus, { level, parentId });
+
 const labelsUnder = async (t: T, setId: SetId, variantTypeId: SetId) =>
   (await status(t, setId)).lines
     .filter((l) => l.variantTypeId === variantTypeId)
@@ -700,9 +703,43 @@ describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO
 
     const rows = await rowsUnder(t, "variantType", set);
     expect(rows.find((r) => r._id === types.Inserts)?.platformData).toEqual({});
+    // With no notice to protect, a real failure is stored as production stores it.
+    expect(await columnStatus(t, "variantType", set)).toMatchObject({ status: "error" });
   });
 
-  test("BSC answering with no variant types settles the fetch, and the column still says so", async () => {
+  test("a notice about a removed link survives the next asks, clean, empty, failed or without a set id", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, [{ value: "Insert", bsc: "insert" }]);
+    wire.variants = [{ label: "Base", slug: "base" }];
+
+    await fetchOptions(t, set);
+    const notice = await columnStatus(t, "variantType", set);
+    expect(notice).toMatchObject({ status: "done", unlinkedTotal: 1 });
+    expect(notice?.unlinked?.[0]).toMatchObject({ side: "bsc", id: types.Insert });
+
+    // A clean sync: nothing new to say.
+    await fetchOptions(t, set);
+    expect(await columnStatus(t, "variantType", set)).toEqual(notice);
+
+    // BSC answers with no variant types.
+    wire.variants = [];
+    await fetchOptions(t, set);
+    expect(await columnStatus(t, "variantType", set)).toEqual(notice);
+
+    // A real failure does not cover the removed link.
+    wire.variantStatus = 500;
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+    expect(await columnStatus(t, "variantType", set)).toEqual(notice);
+
+    // No BSC id on the set.
+    wire.variantStatus = null;
+    await t.run(async (ctx) => ctx.db.patch(set, { platformData: {} }));
+    await fetchOptions(t, set);
+    expect(await columnStatus(t, "variantType", set)).toEqual(notice);
+    expect(variantSyncCalls()).toHaveLength(4);
+  });
+
+  test("BSC answering with no variant types settles the fetch and leaves the column as it was", async () => {
     const t = convexTest(schema, modules);
     const { set, types } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
     wire.variants = [];
@@ -711,6 +748,7 @@ describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO
 
     expect(variantSyncCalls()).toHaveLength(1);
     expect(await labelsUnder(t, set, types.Parallel)).toEqual(["bsc:Anime", "bsc:Chrome"]);
+    expect(await columnStatus(t, "variantType", set)).toBeNull();
     const answer = await asAdmin(t).action(api.selectorOptions.ensureSelectorOptions, {
       level: "variantType",
       parentId: set,
@@ -893,18 +931,131 @@ describe("fetchOptions: variant types that are not Base, Insert or Parallel (NEO
     expect(await stored(t, types.Promo)).toHaveLength(1);
   });
 
-  test("two BSC lists sharing a name are left for the operator (the plan says open)", async () => {
+  test("two BSC lists sharing a name are left, the rest stored, and the column says so", async () => {
     const t = convexTest(schema, modules);
     const { set, types } = await seedTypes(t, KINDLESS);
     wire.listsByVariant.promo = [
       { label: "National Convention", slug: "national" },
       { label: "National Convention", slug: "national-2" },
+      { label: "Show Exclusive", slug: "show" },
     ];
 
     await fetchOptions(t, set);
 
+    expect(await stored(t, types.Promo)).toEqual([{ value: "Show Exclusive", bsc: ["show"], sportlots: [] }]);
+    expect(await labelsUnder(t, set, types.Promo)).toHaveLength(3);
+    expect(await columnStatus(t, "insert", types.Promo)).toMatchObject({
+      status: "done",
+      twinsLeftTotal: 1,
+      twinsLeft: [{ name: "National Convention", bsc: ["national", "national-2"], sportlots: [] }],
+    });
+    expect(await columnStatus(t, "insert", types["Mail-In"])).toBeNull();
+  });
+
+  test("a list BSC also answers under Insert or Parallel is neither stored nor declared for another type", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    wire.listsByVariant.insert = [{ label: "Anime", slug: "anime" }];
+    wire.listsByVariant.parallel = [{ label: "Gold", slug: "gold" }];
+    wire.listsByVariant["mail-in"] = [
+      { label: "Anime", slug: "anime" },
+      { label: "Gold", slug: "gold" },
+      { label: "Box Topper", slug: "box-topper" },
+    ];
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([{ value: "Box Topper", bsc: ["box-topper"], sportlots: [] }]);
+    expect(await labelsUnder(t, set, types["Mail-In"])).toEqual(["bsc:Box Topper"]);
+    expect(await labelsUnder(t, set, types.Insert)).toEqual(["bsc:Anime"]);
+  });
+
+  test("with BSC failing the Insert lists, no other type's lists are stored until a Retry answers", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    wire.listsByVariant.insert = [{ label: "Anime", slug: "anime" }];
+    wire.listsByVariant.parallel = [{ label: "Gold", slug: "gold" }];
+    wire.listsByVariant.promo = [
+      { label: "Anime", slug: "anime" },
+      { label: "National Convention", slug: "national" },
+    ];
+    wire.failVariant = "insert";
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+
     expect(await stored(t, types.Promo)).toEqual([]);
     expect(await labelsUnder(t, set, types.Promo)).toHaveLength(2);
+
+    wire.failVariant = null;
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types.Promo)).toEqual([
+      { value: "National Convention", bsc: ["national"], sportlots: [] },
+    ]);
+  });
+
+  test("storing one type's lists throwing leaves the fetch unanswered and carries on with the rest", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    storeSpy().mockImplementationOnce(() => Promise.reject(new Error("store refused")));
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([]);
+    expect(await stored(t, types.Promo)).toHaveLength(1);
+    expect(await labelsUnder(t, set, types["Mail-In"])).toHaveLength(2);
+    expect(await labelsUnder(t, set, types.Promo)).toHaveLength(1);
+  });
+
+  test("a set whose build is finished gains no rows under other types", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    const base = (await rowsUnder(t, "variantType", set)).find((r) => r.value === "Base")!;
+    await t.run(async (ctx) => {
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId: set,
+        startedByUserId: "admin_neo681_fetch",
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+      });
+      await ctx.db.insert("setUpJobs", {
+        runId,
+        setId: set,
+        leafId: base._id,
+        kind: "checklist",
+        status: "built",
+        attempts: 1,
+        updatedAt: SENTINEL,
+      });
+    });
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([]);
+    expect(await stored(t, types.Promo)).toEqual([]);
+  });
+
+  test("another type's lines come after the Base's, so they are the ones past the cap", async () => {
+    // The Base counts as mapped with a SportLots id; SportLots is paused so only BSC lines are written.
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "sportlots";
+    const t = convexTest(schema, modules);
+    const { set, base, insertType, parallelType } = await seedSet(t, { baseSlId: "777" });
+    const mailIn = await insertRow(t, {
+      level: "variantType",
+      value: "Mail-In",
+      parentId: set,
+      platformData: { bsc: { b0: "mail-in" } },
+      platformFacets: { bsc: { b0: "variant" } },
+    });
+    // First in the set's own order.
+    await t.run(async (ctx) => ctx.db.patch(set, { children: [mailIn, base, insertType, parallelType] }));
+    wire.optionCount = 199; // Insert and Parallel: 398 lines, the Base 1, room for 1 more.
+
+    await fetchOptions(t, set);
+
+    const { lines } = await status(t, set);
+    const count = (id: SetId) => lines.filter((l) => l.variantTypeId === id).length;
+    expect([count(insertType), count(parallelType), count(base), count(mailIn)]).toEqual([199, 199, 1, 1]);
   });
 
   test("a ready checklist does not hold the BSC lists back", async () => {

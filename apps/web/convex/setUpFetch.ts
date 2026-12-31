@@ -16,7 +16,9 @@
  *                 yet. A variant type that is not Base, Insert or Parallel
  *                 (Mail-In, Promo, ...) is BSC's alone (NEO-1104): no SportLots
  *                 lines, and its lists are stored here when it has none, since
- *                 no Reconcile step saves them.
+ *                 no Reconcile step saves them. A list BSC also answers under
+ *                 Insert or Parallel belongs there, and these types' lines come
+ *                 last, after the Base's.
  *   fetchLine     fetches ONE line's request through the adapter's cache seam,
  *                 so it is asked once and every later step (the Reconcile Base
  *                 check, the build, Match Cards) is served from the cache. A
@@ -59,6 +61,9 @@ import { variantTypeKind } from "./variantRole";
 import { planVariantSync } from "./lib/reconcile/planVariantSync";
 import { parallelsInTree } from "./lib/reconcile/heldElsewhere";
 import { storeReconciledUntilDone } from "./lib/reconcile/storeReconciledUntilDone";
+import { buildTwinsLeft, twinNoticeIdOk } from "./selectorSyncStore";
+import { selectorValueKey } from "./selectorSyncMatch";
+import { buildIsFinished } from "./lib/setUpFacts";
 import type { RawOptionsResult } from "./lib/reconcile/reconcileTypes";
 import { pausedSides } from "./marketplacePause";
 import { slotEntries, slotFacet, slotIds } from "./platformSlots";
@@ -332,6 +337,9 @@ type OptionItem = { value: string; platformValue: string };
  * lists, only when `planVariantSync` says "store", and with no side covered, so
  * nothing is ever detached. SportLots' answer is left out: it lists the whole
  * brand. The checklist is left out too: the view is BSC's answer only.
+ *
+ * Lists that share a name (NEO-325) are not stored; the others are, and the
+ * column gets the twin notice production's columns get.
  */
 async function storeBscLists(
   ctx: ActionCtx,
@@ -344,6 +352,10 @@ async function storeBscLists(
     parentId: variantTypeId,
   });
   if (existing.length > 0) return;
+  const twins = new Set(answer.twinIds?.bsc ?? []);
+  // Before the store, so a store that stops part way still leaves the notice.
+  await noticeTwinLists(ctx, variantTypeId, answer.bscOptions, twins);
+  const lists = answer.bscOptions.filter((o) => !twins.has(o.platformValue));
   const used = await ctx.runQuery(api.selectorOptions.getUsedInsertIdentifiersBySet, {
     setId,
     excludeVariantTypeId: variantTypeId,
@@ -353,10 +365,10 @@ async function storeBscLists(
   const plan = planVariantSync(
     {
       success: answer.success,
-      bscOptions: answer.bscOptions,
+      bscOptions: lists,
       slOptions: [],
       autoMatched: [],
-      unmatchedBsc: answer.bscOptions,
+      unmatchedBsc: lists,
       unmatchedSl: [],
       errors: [],
       twinIds: answer.twinIds,
@@ -379,6 +391,79 @@ async function storeBscLists(
       returnedIds: plan.returnedIds,
     },
   );
+}
+
+/**
+ * NEO-325's "names left for you" notice on a variant type's column, built as
+ * `fetchAggregatedOptions` builds it: the ids no row holds yet, and every id
+ * when the holder read cannot say. `twins` is judged on BSC's full answer.
+ */
+async function noticeTwinLists(
+  ctx: ActionCtx,
+  variantTypeId: Id<"selectorOptions">,
+  lists: RawOptionsResult["bscOptions"],
+  twins: ReadonlySet<string>,
+): Promise<void> {
+  const groups = new Map<string, { name: string; key: string; bsc: string[]; sportlots: string[] }>();
+  for (const list of lists) {
+    if (!twins.has(list.platformValue)) continue;
+    const key = selectorValueKey(list.value);
+    const group = groups.get(key) ?? { name: list.value, key, bsc: [], sportlots: [] };
+    group.bsc.push(list.platformValue);
+    groups.set(key, group);
+  }
+  if (groups.size === 0) return;
+  const column = { level: "insert" as const, parentId: variantTypeId };
+  let held: { bsc: string[]; sportlots: string[] } | null = null;
+  try {
+    held = await ctx.runQuery(internal.selectorOptions.heldIdsForTwinNotice, {
+      ...column,
+      bsc: [...groups.values()].flatMap((g) => g.bsc).filter((id) => twinNoticeIdOk("bsc", id)),
+      sportlots: [],
+    });
+  } catch {
+    console.warn("[setUpFetch] twin holder read failed; every twin id is reported");
+  }
+  const notice = buildTwinsLeft(
+    [...groups.values()],
+    held ? { bsc: new Set(held.bsc), sportlots: new Set(held.sportlots) } : null,
+  );
+  if (notice.twinsLeftTotal === 0) return;
+  await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+    ...column,
+    status: "done",
+    ...notice,
+  });
+}
+
+/**
+ * The variant-type sync as Fetch asks it: production's own call, which clears
+ * the column's status after a clean sync. Fetch asks on every call while a link
+ * is missing, so that would wipe the "no longer listed" notice an earlier ask
+ * wrote (invariant 5). The status the column had before the ask goes back when
+ * the sync had nothing new to say (clean, no BSC id, or BSC listed no types),
+ * or when it failed over a notice about removed links.
+ */
+async function syncVariantTypesKeepingNotice(ctx: ActionCtx, setId: Id<"selectorOptions">) {
+  const column = { level: "variantType" as const, parentId: setId };
+  const read = () => ctx.runQuery(api.selectorOptions.getSelectorSyncStatus, column);
+  const before = await read();
+  const synced = await ctx.runAction(api.selectorOptions.ensureSelectorOptions, {
+    ...column,
+    force: true,
+  });
+  const after = await read();
+  const nothingNew = after === null || synced.answeredEmpty === true;
+  const coveredRemoval = after?.status === "error" && (before?.unlinked?.length ?? 0) > 0;
+  if (!nothingNew && !coveredRemoval) return synced;
+  // A "syncing" row belongs to a call still running; it is not put back.
+  const kept = before && before.status !== "syncing" ? before : null;
+  if (kept === null && after === null) return synced;
+  await ctx.runMutation(internal.selectorOptions.setSelectorSyncStatus, {
+    ...column,
+    ...(kept ?? {}),
+  });
+  return synced;
 }
 
 export const fetchOptions = action({
@@ -410,12 +495,8 @@ export const fetchOptions = action({
         // Production's own door: it runs the same variant-type sync and stores
         // its outcome in the column's sync status, so a link the sync detaches
         // (that side fetched fine, no longer returns it) leaves the notice the
-        // Variant Types column shows (invariant 5: the operator is told).
-        const synced = await ctx.runAction(api.selectorOptions.ensureSelectorOptions, {
-          level: "variantType",
-          parentId: args.setId,
-          force: true,
-        });
+        // Variant Types column shows.
+        const synced = await syncVariantTypesKeepingNotice(ctx, args.setId);
         // BSC answering with no variant types at all is an answer, not a failure.
         if (synced.reason === "error" && synced.answeredEmpty !== true) unanswered = true;
       }
@@ -439,45 +520,52 @@ export const fetchOptions = action({
     // The marketplaces' lists, one call per variant type but the Base: the same
     // call the Reconcile steps make, served from the cache after the first
     // (`fetchRawOptions` names the set to the adapters).
-    for (const type of context.variantTypes) {
-      if (type.kind === "base") continue;
-      // NEO-1104: a type with no kind is BSC's alone, so with BSC paused there
-      // is nothing to ask.
-      const bscOnly = type.kind === null;
-      if (bscOnly && paused.has("bsc")) continue;
-      const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, { id: type.id });
-      const options = await ctx.runAction(api.setReconciliation.fetchRawOptions, {
+    const listsOf = async (variantTypeId: Id<"selectorOptions">) => ({
+      chain: await ctx.runQuery(api.selectorOptions.getAncestorChain, { id: variantTypeId }),
+      options: await ctx.runAction(api.setReconciliation.fetchRawOptions, {
         level: "insert",
-        parentId: type.id,
-      });
-      // A kindless type ignores how SportLots' side of the call went.
-      const failed =
-        !options.success ||
-        options.errors.some((error) => !bscOnly || error.platform === "bsc");
-      if (failed) unanswered = true;
-      else if (bscOnly) {
-        await storeBscLists(ctx, args.setId, type.id, options as RawOptionsResult);
-      }
-
-      if (!paused.has("bsc")) {
-        for (const option of options.bscOptions as OptionItem[]) {
-          const filters = bscLineFilters(chain, option.platformValue);
-          if (missingBscChecklistScope(filters).length > 0) continue;
-          for (const request of bscRequestFilterSets(filters)) {
-            const requestKey = fetchCacheKey("bsc", "checklist", bscDomain, request);
-            if (requestKey === null) continue;
-            add({
-              side: "bsc",
-              requestKey,
-              domain: bscDomain,
-              label: option.value,
-              platformValue: option.platformValue,
-              variantTypeId: type.id,
-            });
-          }
+        parentId: variantTypeId,
+      }),
+    });
+    const addBscLines = (
+      variantTypeId: Id<"selectorOptions">,
+      chain: Parameters<typeof bscLineFilters>[0],
+      options: OptionItem[],
+    ) => {
+      for (const option of options) {
+        const filters = bscLineFilters(chain, option.platformValue);
+        if (missingBscChecklistScope(filters).length > 0) continue;
+        for (const request of bscRequestFilterSets(filters)) {
+          const requestKey = fetchCacheKey("bsc", "checklist", bscDomain, request);
+          if (requestKey === null) continue;
+          add({
+            side: "bsc",
+            requestKey,
+            domain: bscDomain,
+            label: option.value,
+            platformValue: option.platformValue,
+            variantTypeId,
+          });
         }
       }
-      if (!bscOnly && !paused.has("sportlots")) {
+    };
+
+    // NEO-1104: the BSC lists answered under Insert or Parallel belong there.
+    // With BSC's side of either call failed we can't know which those are, so
+    // no other type's lists are stored until a Retry answers it.
+    const underInsertOrParallel = new Set<string>();
+    let insertOrParallelBscFailed = false;
+    for (const type of context.variantTypes) {
+      if (type.kind !== "insert" && type.kind !== "parallel") continue;
+      const { chain, options } = await listsOf(type.id);
+      if (!options.success || options.errors.length > 0) unanswered = true;
+      if (!options.success || options.errors.some((error) => error.platform === "bsc")) {
+        insertOrParallelBscFailed = true;
+      }
+      for (const option of options.bscOptions) underInsertOrParallel.add(option.platformValue);
+
+      if (!paused.has("bsc")) addBscLines(type.id, chain, options.bscOptions);
+      if (!paused.has("sportlots")) {
         for (const option of options.slOptions as OptionItem[]) {
           const requestKey = slChecklistCacheKey(option.platformValue);
           if (requestKey === null) continue;
@@ -526,6 +614,40 @@ export const fetchOptions = action({
           });
         }
       }
+    }
+
+    // NEO-1104: a type with no kind (Mail-In, Promo, ...) is BSC's alone, so
+    // with BSC paused there is nothing to ask. Last, so at MAX_FETCH_LINES its
+    // lines are the ones left out.
+    const otherTypes = paused.has("bsc")
+      ? []
+      : context.variantTypes.filter((type) => type.kind === null);
+    // A finished set gains no rows from a Fetch.
+    const finished =
+      otherTypes.length > 0 &&
+      buildIsFinished(
+        (await ctx.runQuery(api.setUp.jobs, { setId: args.setId })).map((job) => job.status),
+      );
+    for (const type of otherTypes) {
+      const { chain, options } = await listsOf(type.id);
+      const lists = options.bscOptions.filter(
+        (option) => !underInsertOrParallel.has(option.platformValue),
+      );
+      // How SportLots' side of the call went does not matter here.
+      if (!options.success || options.errors.some((error) => error.platform === "bsc")) {
+        unanswered = true;
+      } else if (!finished && !insertOrParallelBscFailed) {
+        try {
+          await storeBscLists(ctx, args.setId, type.id, {
+            ...(options as RawOptionsResult),
+            bscOptions: lists,
+          });
+        } catch (e) {
+          console.error("[setUpFetch] storing a variant type's lists threw:", e instanceof Error ? e.message : e);
+          unanswered = true;
+        }
+      }
+      addBscLines(type.id, chain, lists);
     }
 
     // NEO-754: declared in batches (one header read per batch, not per line),

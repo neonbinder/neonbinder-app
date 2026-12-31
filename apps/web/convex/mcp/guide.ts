@@ -216,11 +216,14 @@ Fetch and Build It
   once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1 until
   the first ask settles; call set_fetch once, then poll.
 - The Fetch asks BuySportsCards again for the set's variant types while Inserts
-  or Parallels are missing or have no BuySportsCards link. It also stores
+  or Parallels are missing or have no BuySportsCards link. That sync can take a
+  BuySportsCards link off a variant type BuySportsCards no longer returns; the
+  Variant Types column then shows a notice. The Fetch also stores
   BuySportsCards' lists under every other variant type (Mail-In, Promo and so
-  on) by itself, when that type has none yet: there is no Reconcile step for
-  them, the build covers them, and SportLots isn't used for them. When two of a
-  type's lists share a name, none of that type's lists are stored.
+  on) by itself, when that type has none yet and the set's build isn't
+  finished: there is no Reconcile step for them, the build covers them, and
+  SportLots isn't used for them. When lists of one type share a name, those
+  aren't stored and that type's column says so; the rest are stored.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the
