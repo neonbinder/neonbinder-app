@@ -263,7 +263,7 @@ export default function BuildLedger({
           <li key={row.key} className="leading-5">
             <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 py-0.5">
               <RunGlyph kind={KIND[row.state]} />
-              <span className={`min-w-0 flex-1 break-words ${row.indented ? "pl-3" : ""}`}>
+              <span className={`min-w-0 flex-1 basis-40 break-words ${row.indented ? "pl-3" : ""}`}>
                 <span className="font-semibold">{row.name}</span>
                 {": "}
                 {row.text}

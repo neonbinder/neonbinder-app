@@ -7,18 +7,25 @@
 
 import { collapseIdenticalRows, identicalRowKey } from "./identicalMarketplaceRows";
 import {
+  fetchedIsVariation,
   linkCardsToSide,
   rowAsCard,
+  sameWhoFinder,
   type FetchedParallelCard,
+  type LinkableNbCard,
 } from "./parallelCardLink";
+import { exactChecklistNumber, isNoNumber } from "../../lib/cards/card-number";
 import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 
 export type ParallelSourceList = {
   /** NB card id → the listed row under the ref it holds. */
   rowByCardId: Map<string, FetchedParallelCard>;
   /**
-   * Listed rows no card holds, in list order: a row identical to a held one is
-   * not left out, and identical left-out rows are one.
+   * Listed rows the source left out, in list order: no card holds them, they
+   * are of a marketplace set some card's row came from, and no card without a
+   * ref here could be them (its number and variation flag, or its players). A
+   * row identical to a held one is not left out, and identical left-out rows
+   * are one.
    */
   leftOut: FetchedParallelCard[];
 };
@@ -29,7 +36,8 @@ export type ParallelSourceList = {
  */
 export function readParallelSourceList(
   rows: readonly FetchedParallelCard[],
-  cards: readonly { id: string; ref?: string }[],
+  cards: readonly (LinkableNbCard & { ref?: string })[],
+  nameTags: NameTagSet,
 ): ParallelSourceList {
   const heldRefs = new Set(cards.flatMap((c) => (c.ref ? [c.ref] : [])));
   const byRef = new Map<string, FetchedParallelCard[]>();
@@ -57,10 +65,24 @@ export function readParallelSourceList(
       return key === null ? [] : [key];
     }),
   );
+  // A set no card's row came from says nothing about what the source left out.
+  const heldSets = new Set(rows.filter((r) => heldRefs.has(r.ref)).map((r) => r.setId));
+  // The cards with no ref here, by number and by who, read once.
+  const refless = cards.filter((c) => !c.ref);
+  const reflessNumbers = new Set(
+    refless.map((c) => `${c.isVariation ? 1 : 0}\u0000${exactChecklistNumber(c.cardNumber)}`),
+  );
+  const reflessSameWho = sameWhoFinder(refless, nameTags);
+  const couldBeRefless = (row: FetchedParallelCard): boolean =>
+    (!isNoNumber(row.cardNumber) &&
+      reflessNumbers.has(
+        `${fetchedIsVariation(row) ? 1 : 0}\u0000${exactChecklistNumber(row.cardNumber)}`,
+      )) ||
+    reflessSameWho(row).some((positions) => positions.length > 0);
   const unheld = rows.filter((row) => {
-    if (heldRefs.has(row.ref)) return false;
+    if (heldRefs.has(row.ref) || !heldSets.has(row.setId)) return false;
     const key = identicalRowKey(row);
-    return key === null || !heldKeys.has(key);
+    return (key === null || !heldKeys.has(key)) && !couldBeRefless(row);
   });
   return { rowByCardId, leftOut: collapseIdenticalRows(unheld, (r) => r).rows };
 }
@@ -76,11 +98,12 @@ export function leftoversLeftOutOnSource(
   leftOut: readonly FetchedParallelCard[],
   options: { nameTags: NameTagSet; prefixes?: { nb?: string; fetched?: string } },
 ): Set<FetchedParallelCard> {
+  // Both are what is left of a list, never the whole of one.
   const result = linkCardsToSide(
     leftOut.map((row, i) => rowAsCard(row, String(i))),
     leftovers,
     options.prefixes,
-    { nameTags: options.nameTags },
+    { nameTags: options.nameTags, partialList: true },
   );
   const matched = new Set<FetchedParallelCard>();
   for (const outcome of result.outcomes.values()) {

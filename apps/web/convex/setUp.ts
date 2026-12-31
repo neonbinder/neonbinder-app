@@ -204,7 +204,7 @@ export const reportOutcomeValidator = v.union(
     sources: v.array(setUpFetchSourceValidator),
   }),
   v.object({ kind: v.literal("held") }),
-  // NEO-1107: `note` is a parallel build that wrote no card saying what it couldn't place.
+  // NEO-1107: `note` is a parallel build that wrote no card saying what it couldn't place or left off.
   v.object({ kind: v.literal("failed"), failure: v.string(), note: v.optional(setUpJobNoteValidator) }),
 );
 

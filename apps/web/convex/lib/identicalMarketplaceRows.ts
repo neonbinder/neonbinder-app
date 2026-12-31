@@ -9,7 +9,7 @@
  */
 
 import {
-  linkCardsToSide,
+  rowClaimants,
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
@@ -35,6 +35,8 @@ export type CollapseOptions = {
     cards: readonly LinkableNbCard[];
     nameTags: NameTagSet;
     prefixes?: { nb?: string; fetched?: string };
+    /** `LinkOptions.variationNamesFrom`, for this side. */
+    variationNamesFrom?: ReadonlySet<string>;
   };
 };
 
@@ -85,17 +87,17 @@ export function collapseIdenticalRows<T>(
   });
 
   const dropped = new Set<number>();
+  const { parent, heldRefs } = options;
+  // The parent is indexed once, and only when a group needs it.
+  let claimantsOf: ReturnType<typeof rowClaimants> | undefined;
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const { parent, heldRefs } = options;
     if (parent) {
-      const claim = linkCardsToSide(
-        parent.cards,
-        [{ ...group[0].row, ref: group[0].ref }],
-        parent.prefixes,
-        { nameTags: parent.nameTags },
-      );
-      if (claim.linked + claim.ambiguous >= 2) continue;
+      claimantsOf ??= rowClaimants(parent.cards, parent.prefixes, {
+        nameTags: parent.nameTags,
+        variationNamesFrom: parent.variationNamesFrom,
+      });
+      if (claimantsOf({ ...group[0].row, ref: group[0].ref }) >= 2) continue;
     }
     const byRef = [...group].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
     const held = byRef.filter((e) => heldRefs?.has(e.ref));

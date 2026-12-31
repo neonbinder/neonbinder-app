@@ -281,6 +281,25 @@ describe("setUpStatus.forSet", () => {
     ]);
   });
 
+  test("a failed row's `leftOff` waits until no row is queued or building (NEO-1107)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { jobs: true });
+    const jobOf = (leafId: typeof w.base) =>
+      t.run(async (ctx) => (await ctx.db.query("setUpJobs").withIndex("by_leaf", (q) => q.eq("leafId", leafId)).first())!._id);
+    const [failed, other] = [await jobOf(w.aces), await jobOf(w.base)];
+    const note = { check: "1 to check.", leftOff: "1 left off." };
+    await t.run(async (ctx) => {
+      await ctx.db.patch(failed, { note });
+      await ctx.db.patch(other, { status: "queued" });
+    });
+    const aces = async () => (await forSet(t, w.set))!.jobs.open.find((j) => j.name === "Aces")!;
+    expect(await aces()).toMatchObject({ status: "failed", check: note.check });
+    expect((await aces()).leftOff).toBeUndefined();
+
+    await t.run(async (ctx) => ctx.db.patch(other, { status: "skipped" }));
+    expect(await aces()).toMatchObject(note);
+  });
+
   test("notes: the built rows that have something to say, by jobId and name (NEO-1107)", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { jobs: true });

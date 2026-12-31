@@ -389,7 +389,7 @@ export const NOTHING_BUILT = "no cards were built for this parallel";
  *
  * NEO-1107: a built answer carries `buildNote`'s sentences. A first build that
  * wrote no card is `failed`, never `built`, so the row can be tried again; the
- * build's "there were no cards to build" refusal keeps its `check` sentence.
+ * build's "there were no cards to build" refusal keeps both sentences.
  */
 export async function buildParallelLeaf(
   deps: ParallelBuildDeps,
@@ -414,9 +414,8 @@ export async function buildParallelLeaf(
       return { kind: "held" };
     }
     const failure = blockedText(result.blockedReason, result.deletedCount);
-    const check =
-      result.blockedReason === BLOCKED_NOTHING_BUILT ? buildNote(result).check : undefined;
-    return { kind: "failed", failure, ...(check ? { note: { check } } : {}) };
+    const note = result.blockedReason === BLOCKED_NOTHING_BUILT ? buildNote(result) : {};
+    return { kind: "failed", failure, ...(note.check || note.leftOff ? { note } : {}) };
   } catch (error) {
     return { kind: "failed", failure: failedText(buildErrorMessage(error)) };
   }

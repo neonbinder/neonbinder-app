@@ -6,7 +6,7 @@
  */
 
 import { convexTest } from "convex-test";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -14,6 +14,7 @@ import type { MutationCtx } from "./_generated/server";
 import { normalizePlayerName } from "./players";
 import {
   BLOCKED_NOTHING_MATCHED,
+  BLOCKED_SECTION_UNREAD,
   blockedSideFailed,
 } from "./parallelChecklistBuild";
 import { insertTestCard, testCardSport } from "../lib/testing/card-row";
@@ -76,7 +77,21 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
   };
 });
 
+/** Makes the read of the parallel's own checklist sections throw. */
+const sectionRead = vi.hoisted(() => ({ fails: false }));
+vi.mock("./lib/publishedChecklistSections", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/publishedChecklistSections")>();
+  return {
+    ...actual,
+    sectionByKey: async (...args: Parameters<typeof actual.sectionByKey>) => {
+      if (sectionRead.fails) throw new Error("section read failed");
+      return actual.sectionByKey(...args);
+    },
+  };
+});
+
 beforeEach(() => {
+  sectionRead.fails = false;
   bsc.own = [];
   bsc.source = [];
   bsc.sourceFails = false;
@@ -460,6 +475,25 @@ describe.each<Mode>(["rebuild", "addNew"])("which cards a parallel gets — %s",
     expect(await shape(t, parallel)).toEqual([]);
   });
 
+  test("a checklist section that can't be read stops the build before anything is written", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "1", who: "Aaron Able", ref: "s-1" });
+    await section(t, set, parallel, [row("1", "Aaron Able")]);
+    bsc.own = [listed("p-1", "1", "Aaron Able")];
+    bsc.source = [listed("s-1", "1", "Aaron Able")];
+    const all = () => t.run((ctx) => ctx.db.query("cardChecklist").collect());
+    const before = await all();
+    sectionRead.fails = true;
+
+    const result = await build(t, parallel);
+
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_SECTION_UNREAD);
+    expect(result.mode).toBe(mode);
+    expect(await all()).toEqual(before);
+  });
+
   test("a variation is keyed by its name: the copy takes the parallel's own letter", async () => {
     const t = convexTest(schema, modules);
     const { source, parallel } = await seed(t, mode);
@@ -671,6 +705,44 @@ describe.each<Mode>(["rebuild", "addNew"])("which cards a parallel gets — %s",
   });
 });
 
+describe("a parallel copied because no marketplace lists it, with one paused", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("says which paused side it holds ids on and did not read", async () => {
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "rebuild");
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+    // Without the pause SportLots would be asked: its sport and year are linked too.
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("selectorOptions").collect()) {
+        if (row.level !== "sport" && row.level !== "year" && row._id !== parallel) continue;
+        await ctx.db.patch(row._id, {
+          platformData: { ...row.platformData, sportlots: { s0: "900" } },
+        });
+      }
+    });
+
+    const result = await build(t, parallel);
+
+    expect(result.copiedUnlisted).toBe(true);
+    expect(result.sidesPaused).toEqual(["sportlots"]);
+    expect(result.sidesFetched).toEqual(["bsc"]);
+  });
+
+  test("with no ids on the paused side there is nothing to say", async () => {
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "rebuild");
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+
+    const result = await build(t, parallel);
+
+    expect(result.copiedUnlisted).toBe(true);
+    expect(result).not.toHaveProperty("sidesPaused");
+  });
+});
+
 describe("a parallel that already holds cards", () => {
   test("a second ref a card holds is kept and is not reported as no longer listed", async () => {
     const t = convexTest(schema, modules);
@@ -698,5 +770,113 @@ describe("a parallel that already holds cards", () => {
     expect(result.status).toBe("blocked");
     expect(result.blockedReason).toBe(BLOCKED_NOTHING_MATCHED);
     expect(await shape(t, parallel)).toEqual(["7 Old Owen -"]);
+  });
+});
+
+describe.each<Mode>(["rebuild", "addNew"])("left out on the source — %s (NEO-1107)", (mode) => {
+  test("a row a parent card with no ref has the number of was not left out", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "1", who: "Aaron Able", ref: "s-1" });
+    await addCard(t, source, { number: "5", who: "John Smith" });
+    bsc.source = [listed("s-1", "1", "Aaron Able"), listed("s-5", "5", "Jon Smyth")];
+    bsc.own = [listed("p-1", "1", "Aaron Able"), listed("p-5", "5", "Jon Smyth")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["1 Aaron Able p-1", "5 Jon Smyth p-5"]);
+    expect(result.leftOutOnSource.count).toBe(0);
+  });
+
+  test("a parent set no parent card came from left nothing out", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, mode);
+    await addCard(t, source, { number: "1", who: "Aaron Able", ref: "s-1" });
+    bsc.source = [
+      listed("s-1", "1", "Aaron Able", { sourceBscSetSlug: "src-slug" }),
+      listed("s-7", "7", "Gil Gray", { sourceBscSetSlug: "src-two" }),
+    ];
+    bsc.own = [listed("p-1", "1", "Aaron Able"), listed("p-7", "7", "Gil Gray")];
+
+    const result = await build(t, parallel);
+
+    expect(await shape(t, parallel)).toEqual(["1 Aaron Able p-1", "7 Gil Gray p-7"]);
+    expect(result.leftOutOnSource.count).toBe(0);
+  });
+});
+
+describe.each<Mode>(["rebuild", "addNew"])("the section row's number — %s (NEO-1107)", (mode) => {
+  test.each([
+    ["no prefix on the parent", undefined, false],
+    ["the parent's prefix, its list not read", "89B-", false],
+    ["the parent's prefix, its list read for another row", "89B-", true],
+  ])("%s", async (_name, prefix, unrelated) => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode);
+    if (prefix) {
+      await t.run((ctx) => ctx.db.patch(source, { metadata: { cardNumberPrefix: prefix } }));
+    }
+    await addCard(t, source, { number: "89B-12", who: "Aaron Able", ref: "s-1" });
+    await section(t, set, parallel, [row("89M-12", "Aaron Able")]);
+    bsc.source = [listed("s-1", "12", "Aaron Able")];
+    bsc.own = [
+      listed("p-1", "12", "Aaron Able"),
+      ...(unrelated ? [listed("p-2", "77", "Bob Baker")] : []),
+    ];
+
+    await build(t, parallel);
+
+    expect((await shape(t, parallel)).filter((c) => c.includes("Aaron"))).toEqual([
+      "89M-12 Aaron Able p-1",
+    ]);
+  });
+});
+
+describe("partial lists and dropped links (NEO-1107)", () => {
+  test("a born card of the same player does not stand in for a section card by name", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, "rebuild");
+    await addCard(t, source, { number: "TT-B", who: "Aaron Able" });
+    await addCard(t, source, { number: "TT-MT", who: "Aaron Able" });
+    await section(t, set, parallel, [row("TT-B", "Aaron Able"), row("TT-MT", "Aaron Able")]);
+    bsc.own = [listed("p-b", "TT-B", "Aaron Able"), listed("p-250", "250", "Aaron Able")];
+
+    const result = await build(t, parallel);
+
+    // The section card is built; the 250 is not born beside that unlinked copy,
+    // it stays with the operator.
+    expect(await shape(t, parallel)).toEqual(["TT-B Aaron Able p-b", "TT-MT Aaron Able -"]);
+    expect(result.extraOnMarketplace.bsc).toEqual({ count: 1, cards: ["#250 Aaron Able"] });
+  });
+
+  test("a side that answers with no rows never costs the old cards their links", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, "rebuild");
+    await addCard(t, source, { number: "1", who: "Aaron Able" });
+    await addCard(t, parallel, { number: "1", who: "Aaron Able", ref: "p-1" });
+    await section(t, set, parallel, [row("1", "Aaron Able")]);
+    const all = () => t.run((ctx) => ctx.db.query("cardChecklist").collect());
+    const before = await all();
+
+    const result = await build(t, parallel);
+
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_NOTHING_MATCHED);
+    expect(await all()).toEqual(before);
+  });
+
+  test("a source card with no ref takes a row whose variation name differs", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "rebuild");
+    await addCard(t, source, { number: "38b", who: "Ken Kay", cardVariation: "Photo Variation" });
+    bsc.own = [
+      listed("p-b", "38b", "Ken Kay", { isVariation: true, cardVariation: "Image Variation" }),
+    ];
+
+    await build(t, parallel);
+
+    expect((await made(t, parallel)).map((c) => [c.cardNumber, c.cardVariation, c.platformData.bsc?.ref])).toEqual([
+      ["38b", "Photo Variation", "p-b"],
+    ]);
   });
 });

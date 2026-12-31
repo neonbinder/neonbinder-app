@@ -105,12 +105,14 @@ export function pairSectionWithSource(
 /**
  * Which of `targets` any of `claimers` matches, paired or tied. Used both ways:
  * the marketplace rows a section lists, and the section rows a list carries.
+ * `partialList`: one of the two is only part of a list (see `LinkOptions`).
  */
 export function claimedByAny<T extends FetchedParallelCard>(
   claimers: readonly FetchedParallelCard[],
   targets: readonly T[],
   prefixes: Prefixes,
   nameTags: NameTagSet,
+  partialList?: boolean,
 ): Set<T> {
   if (claimers.length === 0 || targets.length === 0) return new Set();
   return claimedByCards(
@@ -118,6 +120,7 @@ export function claimedByAny<T extends FetchedParallelCard>(
     targets,
     prefixes,
     nameTags,
+    partialList,
   );
 }
 
@@ -127,10 +130,11 @@ export function claimedByCards<T extends FetchedParallelCard>(
   targets: readonly T[],
   prefixes: Prefixes,
   nameTags: NameTagSet,
+  partialList?: boolean,
 ): Set<T> {
   if (cards.length === 0 || targets.length === 0) return new Set();
   const unclaimed = new Set<FetchedParallelCard>(
-    linkCardsToSide(cards, targets, prefixes, { nameTags }).unclaimed,
+    linkCardsToSide(cards, targets, prefixes, { nameTags, partialList }).unclaimed,
   );
   return new Set(targets.filter((t) => !unclaimed.has(t)));
 }

@@ -32,12 +32,13 @@
  *                                        ledger's lines (side, kind, status, label, counts);
  *   - `jobs`                             counts by status (an expired lease reads as queued) and the
  *                                        rows that need someone: failed, parked and building, with the
- *                                        failure sentence (a failed row may also carry `check`,
- *                                        NEO-1107). `notes` (NEO-1107) are the built rows that have
+ *                                        failure sentence (a failed row may also carry `check` and
+ *                                        `leftOff`, NEO-1107). `notes` (NEO-1107) are the built rows that have
  *                                        something to say: `check` (someone can act on it) and `leftOff`
  *                                        (parent cards the parallel doesn't hold), at most `MAX_LISTED_JOBS`
  *                                        (`notesTruncated`). `leftOff` is for the report at the end, so
- *                                        it is sent only once no row is queued or building.
+ *                                        on either kind of row it is sent only once no row is queued or
+ *                                        building.
  *
  * What it never returns, by construction (each field is named, nothing is spread): a marketplace id
  * (a fetch line's `platformValue`, a job's candidate batch), the run's actor, the actor's Clerk session or
@@ -99,6 +100,8 @@ const openJobValidator = v.object({
   failure: v.optional(v.string()),
   /** NEO-1107: a failed row that wrote no card: the marketplace cards it couldn't place. */
   check: v.optional(v.string()),
+  /** NEO-1107: and the parent cards it doesn't hold. Sent only once no row is queued or building. */
+  leftOff: v.optional(v.string()),
   sources: v.optional(v.array(setUpFetchSourceValidator)),
   /** NEO-942: a parked row whose Match Cards confirm is running: do not confirm it again, poll. */
   confirming: v.optional(v.literal(true)),
@@ -262,6 +265,9 @@ export const forSet = query({
         rank[a.status as keyof typeof rank] - rank[b.status as keyof typeof rank] ||
         a.job._creationTime - b.job._creationTime,
     );
+    // NEO-1107: the poll stays small while a build runs. `leftOff` is for the report at the end, so it
+    // waits until no row is queued or building; `check` is always sent.
+    const settled = counts.queued === 0 && counts.building === 0;
     const open = [];
     for (const { job, status } of needing.slice(0, MAX_LISTED_JOBS)) {
       const leaf = await ctx.db.get(job.leafId);
@@ -276,6 +282,7 @@ export const forSet = query({
         status,
         ...(job.failure !== undefined ? { failure: job.failure } : {}),
         ...(job.note?.check !== undefined ? { check: job.note.check } : {}),
+        ...(settled && job.note?.leftOff !== undefined ? { leftOff: job.note.leftOff } : {}),
         ...(status === "parked" && job.sources !== undefined ? { sources: job.sources } : {}),
         ...(status === "parked" && job.confirmingUntil !== undefined && job.confirmingUntil > now
           ? { confirming: true as const }
@@ -284,9 +291,6 @@ export const forSet = query({
       });
     }
 
-    // NEO-1107: the poll stays small while a build runs. `leftOff` is for the report at the end, so it
-    // waits until no row is queued or building; `check` is always sent.
-    const settled = counts.queued === 0 && counts.building === 0;
     const said = noted.filter((job) => job.note?.check !== undefined || (settled && job.note?.leftOff !== undefined));
     said.sort((a, b) => a._creationTime - b._creationTime);
     const notes = [];

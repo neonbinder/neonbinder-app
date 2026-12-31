@@ -402,12 +402,14 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
     // NEO-917: the notice says BSC's own cards were added, none of them left out on BSC...
     await expect(builtNotice).toContainText(`, ${CHROME_OWN_CARDS.length} added that Base doesn't have`);
     await expect(builtNotice).not.toContainText("on BSC that Base doesn't have");
-    // ...and its disclosure names them.
-    const seeCards = builtNotice.getByRole("button", { name: SEE_CARDS, expanded: false });
+    // ...and its disclosure names them. The button and lists sit beside the live
+    // sentence, in the group it names.
+    const noticeBox = page.getByRole("group", { name: new RegExp(`^${PARALLEL} — Built ${COPIED_CARDS} cards`) });
+    const seeCards = noticeBox.getByRole("button", { name: SEE_CARDS, expanded: false });
     await seeCards.click();
-    await expect(builtNotice.getByText(`Added (${CHROME_OWN_CARDS.length})`, { exact: true })).toBeVisible();
+    await expect(noticeBox.getByText(`Added (${CHROME_OWN_CARDS.length})`, { exact: true })).toBeVisible();
     for (const card of CHROME_OWN_CARDS) {
-      await expect(builtNotice.getByRole("listitem").filter({ hasText: `${card.number} ${card.player}` })).toBeVisible();
+      await expect(noticeBox.getByRole("listitem").filter({ hasText: `${card.number} ${card.player}` })).toBeVisible();
     }
   }
   await expect(someCard).toBeVisible();

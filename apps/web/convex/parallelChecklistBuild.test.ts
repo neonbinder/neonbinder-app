@@ -38,6 +38,7 @@ import { teamRowFields } from "./lib/teamRow";
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import { captureBscTeamLane } from "../lib/testing/bsc-team-lane";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
+import { buildParallelLeaf } from "./lib/setUp/leafBuild";
 
 const modules = (
   import.meta as unknown as {
@@ -89,6 +90,8 @@ vi.mock("./adapters/buysportscards", async (importOriginal) => {
         platformFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         facetFilters: v.optional(v.record(v.string(), v.array(v.string()))),
         sourceFacet: v.optional(v.string()),
+        // The Set Up job runner's own call carries one (`buildParallelLeaf`).
+        waitKey: v.optional(v.string()),
       },
       returns: v.any(),
       handler: async (_ctx, args) => {
@@ -2436,8 +2439,43 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
     expect(result.status).toBe("blocked");
     expect(result.blockedReason).toBe(BLOCKED_NOTHING_BUILT);
     expect(result.copied).toBe(0);
+    // The marketplace cards it couldn't place are still named.
+    expect(result.notCopied).toBe(1);
+    expect(result.extraOnMarketplace.bsc.count).toBe(2);
+    expect([...result.extraOnMarketplace.bsc.cards].sort()).toEqual([
+      "#SSSb1-ABA Adrian Beltre",
+      "#SSSb1-ABX Adrian Beltre",
+    ]);
     expect(result.added).toBeUndefined();
     expect(await cardsOn(t, parallelId)).toEqual([]);
+  });
+
+  test("a first build with nothing to write fails its job with a note naming the unplaced cards", async () => {
+    const t = convexTest(schema, modules);
+    const { sport, insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await playerCard(t, insert, sport, "SSSb1-AB", "Adrian Beltre");
+    bscState.cards = [
+      fetchedCard("SSSb1-ABA", "Adrian Beltre", "bsc-a"),
+      fetchedCard("SSSb1-ABX", "Adrian Beltre", "bsc-x"),
+    ];
+
+    const outcome = await buildParallelLeaf(
+      {
+        buildParallel: (args) =>
+          t.withIdentity(ADMIN).action(api.parallelChecklistBuild.buildParallelChecklist, args),
+      },
+      parallelId,
+    );
+
+    expect(outcome).toEqual({
+      kind: "failed",
+      failure: `Blocked — ${BLOCKED_NOTHING_BUILT}`,
+      note: {
+        check: "2 marketplace cards couldn't be placed: #SSSb1-ABA Adrian Beltre, #SSSb1-ABX Adrian Beltre.",
+        leftOff: "1 card from its parent is on no list for this parallel and was left off: #SSSb1-AB Adrian Beltre.",
+      },
+    });
   });
 
   test("a card BSC and SportLots both list is one added card holding both links", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery, useAction, useMutation, useConvex } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { userFacingMessage } from "../../lib/errors/user-facing-message";
@@ -1283,6 +1283,7 @@ export default function CardChecklist({
    * where that result is said. See `parallelParkRef`.
    */
   const syncNoticeRef = useRef<HTMLDivElement>(null);
+  const syncNoticeTextId = useId();
   /**
    * a11y (NEO-312, WCAG 2.4.3) — armed when a parallel-row build reports. The
    * build can swap which button is on screen under the operator's focus: a
@@ -3762,9 +3763,11 @@ export default function CardChecklist({
             // NEO-306: a programmatic focus park (see `syncNoticeRef`) —
             // reachable by script, never a Tab stop, with its own ring (2.4.7).
             tabIndex={-1}
-            role={syncNotice.tone === "error" ? "alert" : "status"}
-            aria-live={syncNotice.tone === "error" ? undefined : "polite"}
-            aria-atomic="true"
+            // NEO-1107: a group named by its sentence, so parking here still
+            // reads the result. The live role is on the sentence alone: the
+            // box also holds a disclosure, and opening it must not re-read it.
+            role="group"
+            aria-labelledby={syncNoticeTextId}
             className={
               // a11y (1.4.3): mirrors the status box below it exactly (same
               // structure, the danger notice swapped in for info) rather than
@@ -3775,7 +3778,14 @@ export default function CardChecklist({
                 : "p-2 mb-3 bg-notice-info-bg border border-notice-info-rule rounded-md text-notice-info-ink text-sm focus-outline"
             }
           >
-            {syncNotice.text}
+            <span
+              id={syncNoticeTextId}
+              role={syncNotice.tone === "error" ? "alert" : "status"}
+              aria-live={syncNotice.tone === "error" ? undefined : "polite"}
+              aria-atomic="true"
+            >
+              {syncNotice.text}
+            </span>
             {/* NEO-312 — a parallel-row build's "which cards" lists, the same
                 ones the run's ledger opens. A disclosure button beside the
                 sentence (the notice's own in-banner button shape), and the

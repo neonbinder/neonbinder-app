@@ -176,7 +176,8 @@ import {
 } from "./lib/selectorTeams";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
-import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { picturesSamePlayers } from "./lib/picturedPlayers";
 import {
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   createCardYearTeamCache,
@@ -226,11 +227,12 @@ import { sourceNumbersValidator } from "./schema";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
 import {
+  BLOCKED_NOTHING_BUILT,
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
   BLOCKED_SOURCE_NOT_TIDY,
 } from "./lib/parallelBuildRefusals";
 // Re-exported: the tests and the build read them from here.
-export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
+export { BLOCKED_NOTHING_BUILT, BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
 import { autoChipsOfCard, newTeamFormsCache } from "./cardAutoChips";
@@ -565,8 +567,6 @@ export const BLOCKED_NOTHING_MATCHED =
   "none of the cards it's built from turned up on its marketplace checklists, so its cards were left as they were";
 /** NEO-1107 — the parallel's own checklist decides which cards exist. */
 export const BLOCKED_SECTION_UNREAD = "its own checklist couldn't be read — try again";
-/** NEO-1107 — a first build that would write no card, so it can be tried again. */
-export const BLOCKED_NOTHING_BUILT = "there were no cards to build for it";
 /** NEO-321 — a base parallel whose set has no variantType titled "Base". */
 export const BLOCKED_NO_BASE = "this set has no Base yet";
 /** NEO-321 — more than one variantType of the set is titled "Base". */
@@ -3518,8 +3518,8 @@ async function insertOneBorn(
  * NEO-1052, NEO-1107 — is a born variation a rookie card because the plain card
  * it is a variation of is one? Only when both picture the same player(s): the
  * same linked players when both are wholly linked, else the same printed names.
- * The checklist commit's rule (`picturesSamePlayers` in `selectorOptions.ts`),
- * read off the parallel's plain card and the card about to be born.
+ * The checklist commit's rule (`lib/picturedPlayers`), read off the parallel's
+ * plain card and the card about to be born.
  */
 async function rookieFromPlainCard(
   ctx: MutationCtx,
@@ -3534,18 +3534,14 @@ async function rookieFromPlainCard(
   if (!parent) return false;
   const tags = await tagMapForAttributes(ctx, parent.attributes, env.tagCache);
   if (!hasAttribute(parent.attributes, "RC", tags)) return false;
-  const theirs = parent.playerIds ?? [];
   const pendingNames = parent.pendingPlayerNames ?? [];
-  if (born.playerIds.length > 0 && theirs.length > 0 && !born.pending && pendingNames.length === 0) {
-    const mine = new Set<string>(born.playerIds);
-    const others = new Set<string>(theirs);
-    return mine.size === others.size && [...mine].every((id) => others.has(id));
-  }
-  const key = rosterCompareKey(born.names);
-  return (
-    key !== "" &&
-    key ===
-      rosterCompareKey([...(parent.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames])
+  return picturesSamePlayers(
+    { linkedIds: born.playerIds, names: born.names, pending: born.pending },
+    {
+      linkedIds: parent.playerIds ?? [],
+      names: [...(parent.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames],
+      pending: pendingNames.length > 0,
+    },
   );
 }
 
@@ -3861,6 +3857,11 @@ export type BuildParallelResult = {
    * with no links.
    */
   copiedUnlisted?: true;
+  /**
+   * NEO-1107 — with `copiedUnlisted` only: the sides the parallel holds ids on
+   * that were not read because they are paused.
+   */
+  sidesPaused?: PlatformSide[];
   cards: {
     leftOff: string[];
     unlinked: SideLists;
@@ -4451,6 +4452,8 @@ export const buildParallelChecklist = action({
     leftOutOnSource: extraValidator,
     /** NEO-1107 — no marketplace listed a card, so the source was copied unlinked. */
     copiedUnlisted: v.optional(v.literal(true)),
+    /** NEO-1107 — with `copiedUnlisted`: the parallel's sides that are paused, so were not read. */
+    sidesPaused: v.optional(v.array(platformSideValidator)),
     /**
      * Which insert cards landed in each bucket, as NB display strings
      * (`#12 Player Name`), at most `MAX_LISTED_CARDS` each. No marketplace
@@ -4514,12 +4517,16 @@ export const buildParallelChecklist = action({
         earlierLinksMissing?: SideCounts;
         stillListedNotRelinked?: SideCounts;
         legacyLinksRemoved?: SideCounts;
+        /** NEO-1107 — `BLOCKED_NOTHING_BUILT` only: what was read and not built. */
+        notCopied?: number;
+        leftOff?: string[];
+        extraOnMarketplace?: BuildParallelResult["extraOnMarketplace"];
       } = {},
     ): BuildParallelResult => {
       const result: BuildParallelResult = {
         status: "blocked",
         copied: 0,
-        notCopied: 0,
+        notCopied: extra.notCopied ?? 0,
         unlinked: zero(),
         ambiguous: zero(),
         sidesFetched: extra.sidesFetched ?? [],
@@ -4531,12 +4538,12 @@ export const buildParallelChecklist = action({
         ...(extra.deletedCount !== undefined
           ? { deletedCount: extra.deletedCount }
           : {}),
-        extraOnMarketplace: {
+        extraOnMarketplace: extra.extraOnMarketplace ?? {
           bsc: { count: 0, cards: [] },
           sportlots: { count: 0, cards: [] },
         },
         leftOutOnSource,
-        cards: { leftOff: [], unlinked: emptyLists(), ambiguous: emptyLists() },
+        cards: { leftOff: extra.leftOff ?? [], unlinked: emptyLists(), ambiguous: emptyLists() },
         rebuilt: false,
         blockedReason,
         mode,
@@ -4813,6 +4820,14 @@ export const buildParallelChecklist = action({
     }));
     // Each old card's key, once — every lookup below goes through it.
     const oldKeys = oldLinkable.map((c) => cardKey(c, nameTags));
+    const sourceRefOf = (
+      card: (typeof insertCards.cards)[number],
+      side: PlatformSide,
+    ): string | undefined => (side === "bsc" ? card.bscRef : card.slRef);
+    // NEO-1107 — a source card's variation name is a side's own only where it
+    // holds a ref there (`LinkOptions.variationNamesFrom`).
+    const namedBy = (side: PlatformSide): ReadonlySet<string> =>
+      new Set(insertCards.cards.flatMap((c) => (sourceRefOf(c, side) ? [c._id as string] : [])));
     const prefixes = { nb: plan.sourcePrefix, fetched: plan.parallelPrefix };
     const parallelPrefixes = { nb: plan.parallelPrefix, fetched: plan.parallelPrefix };
 
@@ -4827,7 +4842,7 @@ export const buildParallelChecklist = action({
             return ref ? [ref] : [];
           }),
         ),
-        parent: { cards: linkable, nameTags, prefixes },
+        parent: { cards: linkable, nameTags, prefixes, variationNamesFrom: namedBy(side) },
       });
       rows[side] = result.rows;
       collapsed[side] = result.collapsed;
@@ -4854,7 +4869,11 @@ export const buildParallelChecklist = action({
         if (refs) refs.add(ref);
         else earlierRefsByKey.set(key, new Set([ref]));
       }
-      return linkCardsToSide(source, rows[side], prefixes, { earlierRefsByKey, nameTags });
+      return linkCardsToSide(source, rows[side], prefixes, {
+        earlierRefsByKey,
+        nameTags,
+        variationNamesFrom: namedBy(side),
+      });
     };
     const results: Partial<Record<PlatformSide, SideLinkResult>> = {};
     for (const side of toFetch) results[side] = linkSide(side, linkable);
@@ -4862,10 +4881,6 @@ export const buildParallelChecklist = action({
     // NEO-1107 — the SOURCE's own list, read only when a row is left to
     // explain: what that marketplace calls and numbers each source card, and
     // which of its rows no source card holds (left out on the source).
-    const sourceRefOf = (
-      card: (typeof insertCards.cards)[number],
-      side: PlatformSide,
-    ): string | undefined => (side === "bsc" ? card.bscRef : card.slRef);
     const asked = toFetch.filter((side) => {
       if (!plan.source.fetch[side]) return false;
       if (!insertCards.cards.some((c) => sourceRefOf(c, side))) return false;
@@ -4898,10 +4913,11 @@ export const buildParallelChecklist = action({
       }
       const read = readParallelSourceList(
         got.cards,
-        insertCards.cards.map((c) => {
-          const ref = sourceRefOf(c, side);
-          return { id: c._id as string, ...(ref ? { ref } : {}) };
+        linkable.map((c, j) => {
+          const ref = sourceRefOf(insertCards.cards[j], side);
+          return ref ? { ...c, ref } : c;
         }),
+        nameTags,
       );
       sourceBySide[side] = linkable.map((c) => {
         const listed = read.rowByCardId.get(c.id);
@@ -4989,19 +5005,17 @@ export const buildParallelChecklist = action({
       const bsc = linkedOn("bsc", card._id);
       const sl = linkedOn("sportlots", card._id);
       const facts = checklistFacts.get(card._id);
-      // NEO-616, NEO-1107 — a side that prints its own number for its own
-      // copy gives it; one that numbers it as it numbers the source card
-      // keeps NB's; else the parallel's own checklist row. Both sides: the
-      // number NB prefers (letters, then digits, BSC first on a tie).
+      // NEO-616 — a side that prints its own number for its own copy gives
+      // it; else the parallel's own checklist row. Both sides: the number NB
+      // prefers (letters, then digits, BSC first on a tie).
       const own = toFetch.flatMap((side) => {
         const number = results[side]?.ownNumbers.get(card._id);
         return number === undefined ? [] : [number];
       });
-      const keeps = toFetch.some((side) => results[side]?.sameNumberAsListed.has(card._id));
       const candidateNumber =
         own.length === 2
           ? preferCardNumber(own[0], own[1])
-          : (own[0] ?? (keeps ? undefined : facts?.cardNumber));
+          : (own[0] ?? facts?.cardNumber);
       // Wrapper rule 7 (Jason, 2026-11-18): letters over digits. A side that
       // printed a bare "1" (SportLots strips prefixes) never replaces the
       // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
@@ -5065,7 +5079,8 @@ export const buildParallelChecklist = action({
         rows: ReadonlySet<SectionCard>;
       },
     ): Map<Id<"cardChecklist">, SectionCard> => {
-      const claimed = claimedByAny(bornRows, section, parallelPrefixes, nameTags);
+      // The born rows are what is left of the lists, so no name-only pair.
+      const claimed = claimedByAny(bornRows, section, parallelPrefixes, nameTags, true);
       const out = new Map<Id<"cardChecklist">, SectionCard>();
       for (const card of insertCards.cards) {
         const row = sectionPairs.rowBySourceId.get(card._id);
@@ -5152,6 +5167,7 @@ export const buildParallelChecklist = action({
         source: linkable,
         sourceBySide,
         sourceLeftOut,
+        sourceRefs: { bsc: namedBy("bsc"), sportlots: namedBy("sportlots") },
         listedBySection,
         fetched: { bsc: rows.bsc, sportlots: rows.sportlots },
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
@@ -5189,11 +5205,9 @@ export const buildParallelChecklist = action({
         const facts = checklistFacts.get(card._id);
         // The rebuild's own number rule (NEO-616), expression for expression:
         // the number a side prints for its own copy (the planner's, both sides
-        // through `preferCardNumber`), else NB's own where a side numbers it as
-        // it numbers the source card, else the parallel's own
+        // through `preferCardNumber`), else the parallel's own
         // published-checklist row; letters over digits against the source's.
-        const candidateNumber =
-          pc.prefixNumber ?? (pc.keepNumber ? undefined : facts?.cardNumber);
+        const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
         const preferredNumber =
           candidateNumber !== undefined
             ? preferCardNumber(candidateNumber, card.cardNumber)
@@ -5542,14 +5556,25 @@ export const buildParallelChecklist = action({
     // Nothing copied over cards the parallel already holds: refused, as on main,
     // and nothing is deleted. A first build (no old cards) with nothing copied
     // still births the marketplace's own cards. NEO-1107 — a parallel's own
-    // section supplies its cards, so it is not this case.
-    if (copies.length === 0 && sectionBornCount === 0 && old.cards.length > 0) {
+    // section supplies its cards, so it is not this case, unless the old cards
+    // are linked on a side asked here and no new card would hold any link.
+    const dropsEveryLink =
+      old.cards.some((c) => toFetch.some((side) => oldRefOf(c, side))) &&
+      ![...copies, ...bornShaped.drafts].some((c) => c.bsc || c.sportlots);
+    if ((copies.length === 0 && sectionBornCount === 0 && old.cards.length > 0) || dropsEveryLink) {
       return blocked(BLOCKED_NOTHING_MATCHED, { sidesFetched: answered });
     }
     // NEO-1107 — a first build with no card to write is said, so it can be run
     // again, rather than reported as built and empty.
     if (old.cards.length === 0 && copies.length + bornShaped.drafts.length === 0) {
-      return blocked(BLOCKED_NOTHING_BUILT, { sidesFetched: answered });
+      // The marketplace cards it couldn't place are still said, or nobody
+      // would learn which they are.
+      return blocked(BLOCKED_NOTHING_BUILT, {
+        sidesFetched: answered,
+        notCopied: insertCards.cards.length,
+        leftOff: lists.leftOff,
+        extraOnMarketplace,
+      });
     }
     // Before anything is deleted: a build never makes a parallel the next
     // rebuild would refuse for size.
@@ -5830,6 +5855,8 @@ export const buildParallelChecklist = action({
     await refreshPrintRun();
 
     const copied = newIdOf.size;
+    // A side the parallel holds ids on that is paused was never read.
+    const pausedOwned = SIDES.filter((side) => plan.owned[side] && plan.paused[side]);
     const result: BuildParallelResult = {
       status: "built",
       copied,
@@ -5847,7 +5874,10 @@ export const buildParallelChecklist = action({
       leftOutOnSource,
       // NEO-1107 — no marketplace listed a card: the source was copied whole.
       ...(copyWholeSource && allRowsEmpty && copied > 0
-        ? { copiedUnlisted: true as const }
+        ? {
+            copiedUnlisted: true as const,
+            ...(pausedOwned.length > 0 ? { sidesPaused: pausedOwned } : {}),
+          }
         : {}),
       cards: lists,
       rebuilt: deletedTotal > 0,

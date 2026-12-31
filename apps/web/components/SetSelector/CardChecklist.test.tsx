@@ -5832,9 +5832,25 @@ describe("CardChecklist — NEO-1107 a build that wrote no card names the cards"
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Anime Kanji — Blocked — there were no cards to build for it");
-    fireEvent.click(within(alert).getByRole("button", { name: "See which cards" }));
-    expect(within(alert).getByText("On BSC, not in Anime (1)")).toBeTruthy();
-    expect(within(alert).getByText("#99 Synthetic Extra")).toBeTruthy();
+    const box = screen.getByRole("group", { name: /^Anime Kanji — Blocked — / });
+    fireEvent.click(within(box).getByRole("button", { name: "See which cards" }));
+    expect(within(box).getByText("On BSC, not in Anime (1)")).toBeTruthy();
+    expect(within(box).getByText("#99 Synthetic Extra")).toBeTruthy();
+  });
+
+  it("opening the card list adds nothing inside the live element", async () => {
+    mockBuildParallelChecklist.mockResolvedValue(blockedResult("there were no cards to build for it"));
+    renderParallelRow();
+    fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
+
+    const alert = await screen.findByRole("alert");
+    const before = alert.innerHTML;
+    fireEvent.click(screen.getByRole("button", { name: "See which cards" }));
+
+    const card = screen.getByText("#99 Synthetic Extra");
+    expect(alert.contains(card)).toBe(false);
+    expect(alert.querySelector("button")).toBeNull();
+    expect(alert.innerHTML).toBe(before);
   });
 
   it("offers no card list on any other refusal", async () => {
@@ -5842,8 +5858,9 @@ describe("CardChecklist — NEO-1107 a build that wrote no card names the cards"
     renderParallelRow();
     fireEvent.click(screen.getByRole("button", { name: "Build from Anime" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(within(alert).queryByRole("button", { name: "See which cards" })).toBeNull();
+    await screen.findByRole("alert");
+    const box = screen.getByRole("group", { name: /^Anime Kanji — Blocked — / });
+    expect(within(box).queryByRole("button", { name: "See which cards" })).toBeNull();
   });
 });
 
@@ -5958,7 +5975,7 @@ describe("CardChecklist — NEO-312 held controls (a11y 1)", () => {
     expect(addCrossRelease.getAttribute("aria-disabled")).toBe("true");
     expect(addCrossRelease.getAttribute("aria-describedby")).toBe(PARALLEL_BUILD_HEADING_ID);
 
-    const group = screen.getByRole("group", { hidden: true });
+    const group = screen.getByRole("group", { hidden: true, name: "" });
     expect(group.getAttribute("aria-disabled")).toBe("true");
     expect(group.getAttribute("aria-describedby")).toBe(PARALLEL_BUILD_HEADING_ID);
   });

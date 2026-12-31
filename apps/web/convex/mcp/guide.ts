@@ -221,8 +221,9 @@ Fetch and Build It
 - A build row that set_setup lists as parked is waiting on Match Cards: see
   "Match Cards" below.
 - A build row that set_setup lists as failed: set_build_job with retry, once.
-  If it fails again, report it (its name, failure sentence and check, when it
-  has one) and go on.
+  If it fails again, report it (its name, failure sentence, and check and
+  leftOff when present; leftOff appears once no row is queued or building)
+  and go on.
 - set_setup's jobs.notes lists built parallels with something to say: check
   (cards that couldn't be placed, or a parallel no marketplace lists, copied
   from its parent without links) and leftOff (parent cards it doesn't hold;

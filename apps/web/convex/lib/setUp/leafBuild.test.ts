@@ -348,18 +348,26 @@ describe("buildParallelLeaf: what a built answer says (NEO-1107)", () => {
     leftOutOnSource: { count: 1, cards: ["#5 Fay Fir"] },
   };
 
-  test("a build refused for want of a card keeps what it couldn't place, and only that", async () => {
+  test("a build refused for want of a card keeps what it couldn't place and what it left off", async () => {
     expect(await buildParallelLeaf(answer(nothingBuilt), LEAF)).toEqual({
       kind: "failed",
       failure: `Blocked — ${BLOCKED_NOTHING_BUILT}`,
-      note: { check: "1 marketplace card couldn't be placed: #12 Bo Birch." },
+      note: {
+        check: "1 marketplace card couldn't be placed: #12 Bo Birch.",
+        leftOff: "5 cards were left off, 4 on no list and 1 left out on its parent: #5 Fay Fir and 4 more.",
+      },
     });
   });
 
-  test("with nothing to place, it is a plain failure", async () => {
+  test("with nothing to place or left off, it is a plain failure", async () => {
     expect(
       await buildParallelLeaf(
-        answer({ ...nothingBuilt, extraOnMarketplace: rebuild.extraOnMarketplace }),
+        answer({
+          ...nothingBuilt,
+          notCopied: 0,
+          extraOnMarketplace: rebuild.extraOnMarketplace,
+          leftOutOnSource: { count: 0, cards: [] },
+        }),
         LEAF,
       ),
     ).toEqual({ kind: "failed", failure: `Blocked — ${BLOCKED_NOTHING_BUILT}` });

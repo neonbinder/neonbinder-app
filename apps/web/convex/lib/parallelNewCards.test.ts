@@ -239,12 +239,12 @@ describe("planNewParallelCards — a source card the parallel lacks", () => {
     expect(kept.leftOut.bsc).toEqual([]);
   });
 
-  test("a copy numbered as the marketplace numbers the source card keeps NB's number", () => {
+  test("a copy numbered as the marketplace numbers the source card has no number of its own", () => {
     const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "38b" })];
     const asListed = onMarketplace({ ref: "src-1", who: "Player P", cardNumber: "38" });
     const fetched = { bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "38" })] };
     const result = plan({ source, fetched, sourceBySide: { bsc: [{ ...source[0], asListed }] } });
-    expect(result.copies).toEqual([{ sourceCardId: "s1", bsc: fetched.bsc[0], keepNumber: true }]);
+    expect(result.copies).toEqual([{ sourceCardId: "s1", bsc: fetched.bsc[0] }]);
   });
 
   test("38 and 250 never pair, to a source card or to an existing one", () => {
@@ -526,5 +526,85 @@ describe("planNewParallelCards — attach (NEO-779, step 2's pairs)", () => {
     const result = plan({ existing, fetched });
     expect(result.attach).toEqual([]);
     expect(result.born).toHaveLength(1);
+  });
+});
+
+describe("planNewParallelCards — a partial list is never matched by name alone (NEO-1107)", () => {
+  test("a new HL-9 is born, never put on the parallel's unlinked 22", () => {
+    const linked = onParallel({ id: "p1", who: "Player A", cardNumber: "TT-A", bscRef: "b-a" });
+    const unlinked = onParallel({ id: "p2", who: "Player A", cardNumber: "22" });
+    const source = [
+      sourceCard({ id: "s1", who: "Player A", cardNumber: "TT-A" }),
+      sourceCard({ id: "s2", who: "Player A", cardNumber: "22" }),
+    ];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-a", who: "Player A", cardNumber: "TT-A" }),
+        onMarketplace({ ref: "b-hl", who: "Player A", cardNumber: "HL-9" }),
+      ],
+    };
+    const result = plan({ existing: [linked, unlinked], source, fetched });
+    expect(result.attach).toEqual([]);
+    expect(result.born).toEqual([{ cardNumber: "HL-9", bsc: fetched.bsc[1] }]);
+  });
+
+  test("a new TT-MT beside the parallel's 22 is built, not a tie", () => {
+    const existing = [onParallel({ id: "p1", who: "Player A", cardNumber: "22", bscRef: "b-22" })];
+    const source = [sourceCard({ id: "s1", who: "Player A", cardNumber: "22" })];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-22", who: "Player A", cardNumber: "22" }),
+        onMarketplace({ ref: "b-tt", who: "Player A", cardNumber: "TT-MT" }),
+      ],
+    };
+    const result = plan({ existing, source, fetched });
+    expect(result.ties.bsc).toEqual([]);
+    expect(result.born).toEqual([{ cardNumber: "TT-MT", bsc: fetched.bsc[1] }]);
+  });
+
+  test("cross-side leftovers of two number kinds are two cards", () => {
+    const bsc = [onMarketplace({ ref: "b", who: "Player A", cardNumber: "DOM-AB" })];
+    const sportlots = [onMarketplace({ ref: "s", who: "Player A", cardNumber: "22" })];
+    const { born } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined, STARTING_NAME_TAGS);
+    expect(born).toEqual([
+      { cardNumber: "DOM-AB", bsc: bsc[0] },
+      { cardNumber: "22", sportlots: sportlots[0] },
+    ]);
+  });
+});
+
+describe("planNewParallelCards — variation names across sources (NEO-1107)", () => {
+  const photo = { isVariation: true, cardVariation: "Photo Variation" };
+  const image = { isVariation: true, cardVariation: "Image Variation" };
+
+  test("the parallel's own unlinked 38b takes BSC's differently named 38b", () => {
+    const existing = [onParallel({ id: "p1", who: "Player A", cardNumber: "38b", ...photo })];
+    const fetched = { bsc: [onMarketplace({ ref: "b", who: "Player A", cardNumber: "38b", ...image })] };
+    const result = plan({ existing, fetched });
+    expect(result.alreadyHere.bsc).toEqual(fetched.bsc);
+    expect(result.born).toEqual([]);
+    expect(result.ties.bsc).toEqual([]);
+  });
+
+  test("a source card with no ref on the side takes a differently named row", () => {
+    const source = [onParallel({ id: "s1", who: "Player A", cardNumber: "38b", ...photo })];
+    const fetched = { bsc: [onMarketplace({ ref: "b", who: "Player A", cardNumber: "38b", ...image })] };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([{ sourceCardId: "s1", bsc: fetched.bsc[0] }]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("a source card holding a ref on the side does not", () => {
+    const source = [onParallel({ id: "s1", who: "Player A", cardNumber: "38b", ...photo })];
+    const fetched = { bsc: [onMarketplace({ ref: "b", who: "Player A", cardNumber: "38b", ...image })] };
+    const result = plan({ source, fetched, sourceRefs: { bsc: new Set(["s1"]) } });
+    expect(result.copies).toEqual([]);
+  });
+
+  test("BSC's and SportLots' differently named 38b are one card with both links", () => {
+    const bsc = [onMarketplace({ ref: "b", who: "Player A", cardNumber: "38b", ...photo })];
+    const sportlots = [onMarketplace({ ref: "s", who: "Player A", cardNumber: "38b", ...image })];
+    const { born } = pairLeftoverAcrossSides({ bsc, sportlots }, undefined, STARTING_NAME_TAGS);
+    expect(born).toEqual([{ cardNumber: "38b", bsc: bsc[0], sportlots: sportlots[0] }]);
   });
 });
