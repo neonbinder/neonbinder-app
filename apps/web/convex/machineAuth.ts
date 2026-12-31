@@ -53,10 +53,8 @@
  *
  * ## What is deliberately NOT touched
  *
- * `verifyClerkToken` and `getClerkUserIdFromToken` in convex/auth.ts are dead
- * code and STAY dead. They verify an inbound JWT with `@clerk/backend`, which is
- * a different job from this one: this endpoint never inspects a JWT, it asks
- * Clerk to issue one. Wiring them in here would create a second, hand-rolled
+ * Verifying an inbound JWT. This endpoint never inspects a JWT, it asks Clerk to
+ * issue one. A hand-rolled `@clerk/backend` check here would be a second
  * token-validation path alongside the one Convex already performs from
  * auth.config.ts — two places to keep correct, with the weaker one reachable
  * over HTTP. convex/auth.ts and convex/auth.config.ts are unmodified by NEO-172.

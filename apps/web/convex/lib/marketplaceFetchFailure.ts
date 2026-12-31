@@ -106,6 +106,9 @@ export type FetchFailure = Infer<typeof fetchFailureValidator>;
 /** The longest adapter message a log line carries, after scrubbing. */
 export const LOG_MESSAGE_MAX = 240;
 
+/** The most of a message the scrubber reads. */
+export const LOG_INPUT_MAX = 4000;
+
 /**
  * Make a free-text message safe to log: no URL (with or without a query), no
  * bearer token, no JWT, no `token=` / `cookie=` style pair, no credential key
@@ -116,18 +119,29 @@ export function scrubLogText(
   max: number = LOG_MESSAGE_MAX,
 ): string | undefined {
   if (text === undefined) return undefined;
-  let s = String(text);
+  // NEO-1150 — capped before the patterns run: the URL one is quadratic on a
+  // long unbroken run, and whole response bodies come through here.
+  let s = String(text).slice(0, LOG_INPUT_MAX);
   s = s.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, "<url>");
   s = s.replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer <redacted>");
   s = s.replace(/\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}/g, "<jwt>");
   s = s.replace(
-    /\b(access_token|refresh_token|id_token|token|cookie|set-cookie|password|passwd|secret|authorization|api[_-]?key|sid|session_?id|jsessionid|phpsessid)(\s*[=:]\s*)[^\s;,&"']+/gi,
+    /\b(access_token|refresh_token|id_token|token|cookie|set-cookie|password|passwd|secret|authorization|api[_-]?key|sid|session_?id|jsessionid|phpsessid)(["']?\s*[=:]\s*["']?)[^\s;,&"']+/gi,
     "$1$2<redacted>",
   );
   s = s.replace(/\/credentials\/[^\s/"']+/g, "/credentials/<key>");
   s = s.replace(/[A-Za-z0-9+/_=-]{32,}/g, "<redacted>");
   s = s.replace(/\s+/g, " ").trim();
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/**
+ * A caught value as a log line may carry it (NEO-1150): its name and scrubbed
+ * message, never the object, which can hold request data.
+ */
+export function errorForLog(err: unknown): string {
+  if (err instanceof Error) return `${err.name}: ${scrubLogText(err.message)}`;
+  return scrubLogText(String(err)) ?? "";
 }
 
 /**
