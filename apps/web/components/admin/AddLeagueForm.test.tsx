@@ -332,13 +332,14 @@ describe("AddLeagueForm — the level group as a radiogroup (NEO-331)", () => {
   /** The group moves focus on the next animation frame. */
   const flushFrame = () => act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
 
-  it("is required, and offers all six levels as radios", () => {
+  it("is required, and offers all seven levels as radios", () => {
     renderForm({ lockSport: true, sportLabel: "Baseball" });
     expect(group().getAttribute("aria-required")).toBe("true");
     expect(radios().map((r) => r.textContent)).toEqual([
       "Major",
       "Minor",
       "College",
+      "High School",
       "International",
       "Independent",
       "Other",
@@ -382,9 +383,9 @@ describe("AddLeagueForm — the level group as a radiogroup (NEO-331)", () => {
     fireEvent.keyDown(radios()[0], { key: "ArrowLeft" });
     await flushFrame();
     expect(checked()).toEqual(["Other"]);
-    expect(document.activeElement).toBe(radios()[5]);
+    expect(document.activeElement).toBe(radios()[6]);
 
-    fireEvent.keyDown(radios()[5], { key: "ArrowRight" });
+    fireEvent.keyDown(radios()[6], { key: "ArrowRight" });
     await flushFrame();
     expect(checked()).toEqual(["Major"]);
     expect(document.activeElement).toBe(radios()[0]);

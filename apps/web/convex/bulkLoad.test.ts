@@ -820,6 +820,20 @@ describe("upsertLeagues", () => {
     expect(await scheduledCount(t)).toHaveLength(0);
   });
 
+  test("NEO-1099: a dataset league can be level highSchool", async () => {
+    armed();
+    const t = convexTest(schema, modules);
+    await seedSport(t);
+    const res = await t.mutation(internal.bulkLoad.upsertLeagues, {
+      confirm: CONFIRM,
+      sport: "Baseball",
+      leagues: [{ name: "High School", level: "highSchool" }],
+    });
+    const league = await t.run(async (ctx) => ctx.db.get(res.results[0].id!));
+    expect(league!.level).toBe("highSchool");
+    expect(league!.splitSeason).toBeUndefined();
+  });
+
   test("dryRun resolves an existing alias to the found row and reports a new name as created: true, unwritten", async () => {
     armed();
     const t = convexTest(schema, modules);

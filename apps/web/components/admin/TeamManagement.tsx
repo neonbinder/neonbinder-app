@@ -162,6 +162,7 @@ const LEVEL_ORDER: readonly string[] = [
   "major",
   "minor",
   "college",
+  "highSchool",
   "international",
   "independent",
   "other",

@@ -53,6 +53,7 @@ import type * as backfillCardFeatures from "../backfillCardFeatures.js";
 import type * as backfillCopyCondition from "../backfillCopyCondition.js";
 import type * as backfillFitsState from "../backfillFitsState.js";
 import type * as backfillKnownBrands from "../backfillKnownBrands.js";
+import type * as backfillLeagueSeasonAndLevel from "../backfillLeagueSeasonAndLevel.js";
 import type * as backfillListingDescriptions from "../backfillListingDescriptions.js";
 import type * as backfillListingShortNames from "../backfillListingShortNames.js";
 import type * as backfillNoNumberTitles from "../backfillNoNumberTitles.js";
@@ -679,6 +680,7 @@ declare const fullApi: ApiFromModules<{
   backfillCopyCondition: typeof backfillCopyCondition;
   backfillFitsState: typeof backfillFitsState;
   backfillKnownBrands: typeof backfillKnownBrands;
+  backfillLeagueSeasonAndLevel: typeof backfillLeagueSeasonAndLevel;
   backfillListingDescriptions: typeof backfillListingDescriptions;
   backfillListingShortNames: typeof backfillListingShortNames;
   backfillNoNumberTitles: typeof backfillNoNumberTitles;

@@ -53,6 +53,7 @@ export type LeagueLevel =
   | "major"
   | "minor"
   | "college"
+  | "highSchool"
   | "international"
   | "independent"
   | "other";
@@ -79,13 +80,13 @@ export interface CreatedLeague {
 }
 
 /**
- * The six levels, in the order an operator thinks about them: the two
- * professional tiers a card most often names, then the three that explain an
+ * The seven levels, in the order an operator thinks about them: the two
+ * professional tiers a card most often names, then the four that explain an
  * unfamiliar league, then the escape hatch.
  *
  * A button group rather than a select, and that is the one real interface
- * decision on this form. Six short, mutually exclusive values that all fit on
- * two lines — a select would hide five of six behind a click, and "which of
+ * decision on this form. Seven short, mutually exclusive values that wrap onto
+ * a few lines — a select would hide six of seven behind a click, and "which of
  * these is set, and is one set at all?" is the exact question an operator opens
  * this panel to answer. A group answers it without being opened.
  */
@@ -93,6 +94,7 @@ export const LEVELS: ReadonlyArray<{ value: LeagueLevel; label: string }> = [
   { value: "major", label: "Major" },
   { value: "minor", label: "Minor" },
   { value: "college", label: "College" },
+  { value: "highSchool", label: "High School" },
   { value: "international", label: "International" },
   { value: "independent", label: "Independent" },
   { value: "other", label: "Other" },

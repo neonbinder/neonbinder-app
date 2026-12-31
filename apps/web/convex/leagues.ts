@@ -51,6 +51,7 @@ export const LEAGUE_LEVELS = [
   "major",
   "minor",
   "college",
+  "highSchool",
   "international",
   "independent",
   "other",
@@ -62,6 +63,7 @@ export const leagueLevelValidator = v.union(
   v.literal("major"),
   v.literal("minor"),
   v.literal("college"),
+  v.literal("highSchool"),
   v.literal("international"),
   v.literal("independent"),
   v.literal("other"),
@@ -90,6 +92,8 @@ export const leagueDocValidator = v.object({
   sportId: v.id("selectorOptions"),
   // NEO-331: required, with the schema — see `leagues.level` there.
   level: leagueLevelValidator,
+  // NEO-1099: see `leagues.splitSeason` on the schema.
+  splitSeason: v.optional(v.boolean()),
   yearsActive: v.optional(leagueYearsActiveValidator),
   externalIds: v.optional(
     v.object({
@@ -263,6 +267,11 @@ export async function findOrCreateLeague(
      */
     yearsActive?: { from: number; to?: number };
     wikidataId?: string;
+    /**
+     * NEO-1099 — written on a NEW row only; a row this call finds keeps what it
+     * has (`backfillLeagueSeasonAndLevel` sets it on existing rows).
+     */
+    splitSeason?: boolean;
   },
 ): Promise<Id<"leagues">> {
   const name = args.name.trim();
@@ -315,6 +324,7 @@ export async function findOrCreateLeague(
     nameNormalized,
     sportId: args.sportId,
     level: args.level,
+    ...(args.splitSeason ? { splitSeason: true } : {}),
     ...(args.aliases && args.aliases.length > 0 ? { aliases: args.aliases } : {}),
     ...(args.yearsActive ? { yearsActive: args.yearsActive } : {}),
     ...(args.wikidataId ? { externalIds: { wikidataId: args.wikidataId } } : {}),
@@ -572,7 +582,7 @@ export async function bornSetLeagueIds(
 export async function defaultLeagueNameFor(
   ctx: QueryCtx,
   sportId: Id<"selectorOptions">,
-): Promise<{ name: string; abbreviation?: string } | undefined> {
+): Promise<{ name: string; abbreviation?: string; splitSeason?: boolean } | undefined> {
   const sport = await ctx.db.get(sportId);
   if (!sport) return undefined;
 
@@ -583,7 +593,11 @@ export async function defaultLeagueNameFor(
 
   const name = fullName ?? abbreviation;
   if (!name) return undefined;
-  return { name, ...(abbreviation ? { abbreviation } : {}) };
+  return {
+    name,
+    ...(abbreviation ? { abbreviation } : {}),
+    ...(config?.leagueSplitSeason ? { splitSeason: true } : {}),
+  };
 }
 
 /**
@@ -658,7 +672,7 @@ export async function resolveDefaultLeagueId(
 ): Promise<Id<"leagues"> | undefined> {
   const configured = await defaultLeagueNameFor(ctx, sportId);
   if (!configured) return undefined;
-  const { name, abbreviation } = configured;
+  const { name, abbreviation, splitSeason } = configured;
 
   return await findOrCreateLeague(ctx, {
     name,
@@ -669,6 +683,8 @@ export async function resolveDefaultLeagueId(
     // `sportConfig.league` is "MLB"/"NFL"/"NBA", never a farm system — so this
     // is the one place a level can be asserted without an operator saying so.
     level: "major",
+    // NEO-1099: the NBA's and NHL's seasons span two calendar years.
+    ...(splitSeason ? { splitSeason } : {}),
     // …and the one place an alias can be. Seeding the abbreviation as an alias
     // is what makes "MLB" typed ANYWHERE — the admin quick-add, a legacy
     // `teams.league` string, a Wikidata P118 label — resolve onto Major League
@@ -790,9 +806,10 @@ const LEAGUE_LEVEL_ORDER: Record<LeagueLevel, number> = {
   major: 0,
   minor: 1,
   college: 2,
-  international: 3,
-  independent: 4,
-  other: 5,
+  highSchool: 3,
+  international: 4,
+  independent: 5,
+  other: 6,
 };
 
 function leagueLevelRank(level: LeagueLevel): number {

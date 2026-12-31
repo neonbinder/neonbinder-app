@@ -589,6 +589,10 @@ export const selectorOptionFields = {
     // careers ("Head coach" on football). NB data on the sport row; absent
     // reads "Manager". Never keyed on the sport's name at read time.
     managingStintLabel: v.optional(v.string()),
+    // NEO-1099: the sport's configured default league has a season spanning two
+    // calendar years. Read only when that league row is created, to set
+    // `leagues.splitSeason`; it says nothing about the sport's other leagues.
+    leagueSplitSeason: v.optional(v.boolean()),
   })),
   // NEO-211 — a marketplace label this row's operator has already said NO to.
   //
@@ -3751,10 +3755,15 @@ export default defineSchema({
       v.literal("major"),
       v.literal("minor"),
       v.literal("college"),
+      // NEO-1099: a high school league. Its team names shorten to the school.
+      v.literal("highSchool"),
       v.literal("international"),
       v.literal("independent"),
       v.literal("other"),
     ),
+    // NEO-1099: this league's season spans two calendar years ("2026-27").
+    // Absent means no. Set on the NBA and NHL rows.
+    splitSeason: v.optional(v.boolean()),
     // NEO-240: the league's own lifespan, mirroring `teams.yearsActive`.
     //
     // Vintage sets reference leagues that no longer exist (the Federal League,
