@@ -7,7 +7,8 @@
 // our specifications."
 //
 // The flow: two leagues made on League Management under the worker's custom sport, one of them
-// with Level "High School"; a hand-made 2026 set whose Attributes panel gets the other league.
+// made with Level "Other" and moved to "High School" in its edit panel (Save, then a reload reads
+// it back); a hand-made 2026 set whose Attributes panel gets the other league.
 //   * Card #1, no team: its title says "2026". The league is then flagged split-season (no screen
 //     writes that flag, so `seedMlbFields` plants it). The saved title does not change by itself
 //     (nothing rewrites a stored title); Regenerate makes it "2026-27".
@@ -20,7 +21,8 @@
 //
 // R2 - every title is a whole-value match. With the flag not planted, card #1 stays "2026" after
 // Regenerate and fails; an order that cuts "-27" later costs card #2 its "Insert" or "#" and fails;
-// a high school team cut like any other keeps the mascot and drops the school, and fails.
+// a high school team cut like any other keeps the mascot and drops the school, and fails: so does an
+// edit panel whose Save loses the level, as the league was made "Other".
 //
 // Title arithmetic - exact on every runner, computed with the generator (`assessListingTitle`).
 // Every token is padded to a fixed length; the sport's name ("E2E Test Sport 8" or "... 12") varies
@@ -112,7 +114,7 @@ test(
     await page.getByLabel("Sport", { exact: true }).selectOption({ label: sport });
     for (const [league, level] of [
       [splitLeague, "Major"],
-      [schoolLeague, "High School"],
+      [schoolLeague, "Other"],
     ]) {
       await page.getByRole("button", { name: "Add league" }).click();
       await expect(page.getByRole("heading", { name: "Add a league" })).toBeVisible();
@@ -120,22 +122,33 @@ test(
       const radio = page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: level, exact: true });
       await radio.click();
       await expect(radio).toBeChecked();
-      if (league === schoolLeague) await expectAccessible(page, { label: "Add a league, Level High School" });
       await page.getByRole("button", { name: `Create league ${league}` }).click();
       await expect(page.getByText(new RegExp(`Added ${league}`))).toBeVisible();
     }
-    // Read back from the stored league: its panel opens with the level it was given.
-    await expect(
-      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: "High School", exact: true }),
-    ).toBeChecked();
+    // The school league's panel is open with the level it was made with. High School is chosen
+    // there and saved, which is how a league that already exists becomes one.
+    const levelOf = (level: string) =>
+      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio", { name: level, exact: true });
+    await expect(levelOf("Other")).toBeChecked();
+    await levelOf("High School").click();
+    await expect(levelOf("High School")).toBeChecked();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${schoolLeague}.`, { exact: true })).toBeVisible();
+    // Read back from the server: the reloaded panel opens on the saved level.
+    await page.goto("/admin/leagues");
+    await expect(leaguesCount).toBeVisible();
+    await page.getByLabel("Filter leagues").fill(schoolLeague);
+    await page.getByRole("button", { name: schoolLeague }).click();
+    await expect(levelOf("High School")).toBeChecked();
+    await expect(levelOf("Other")).not.toBeChecked();
+    await expectAccessible(page, { label: "League Management, a league saved as High School" });
 
     // ── The set, with the split league put on it in the Attributes panel ──
     const setRow: CustomTarget = { sport, year: "2026", manufacturer: "Topps", set: SET };
     await drillToCustom(page, setRow);
     await openAttributesPanel(page);
-    const leagueRow = page
-      .getByRole("region", { name: "Set attributes panel" })
-      .getByRole("group", { name: "League", exact: true });
+    const attributes = page.getByRole("region", { name: "Set attributes panel" });
+    const leagueRow = attributes.getByRole("group", { name: "League", exact: true });
     const addLeague = leagueRow.getByRole("combobox", { name: "Add league" });
     await addLeague.click();
     await addLeague.fill(splitLeague);
@@ -143,7 +156,7 @@ test(
       .getByRole("listbox", { name: "Add league suggestions" })
       .getByRole("option", { name: new RegExp(`^${splitLeague}`) })
       .click();
-    await expect(page.getByText("Saved League").first()).toBeVisible();
+    await expect(attributes.getByRole("status").filter({ hasText: "Saved League" })).toBeVisible();
     // Its only league: a second one that is not split would keep the title at "2026".
     await expect(leagueRow.getByRole("listitem")).toHaveCount(1);
     await expect(leagueRow.getByRole("button", { name: `Remove ${splitLeague}`, exact: true })).toBeVisible();
