@@ -757,6 +757,24 @@ describe("the guide covers every Set Up stage before Build", () => {
     );
   });
 
+  // NEO-1100. The limits sit above the stages: a client may cut long instructions short.
+  test("NeonBinder's rules decide, and that comes before the stages", () => {
+    const rules = guide.slice(guide.indexOf("NeonBinder's rules decide"), guide.indexOf("Set Up, stage by stage"));
+    expect(rules).toMatch(/titles, captions and card matching are the rule/);
+    expect(rules).toMatch(/report it once with an example, and change nothing/);
+    expect(rules).toMatch(/Never edit a title or caption card by card unless it is over its limit, or the admin asked/);
+    expect(rules).toMatch(/No scripts and no mass edits unless the admin asked for them/);
+    expect(rules).toMatch(/Never save wrong data to get around a gap/);
+    expect(rules).toMatch(/Never skip or remove a list BuySportsCards has unless the admin gives permission/);
+  });
+
+  test("an autograph format is searched for first, and Sticker/Label is the named fallback", () => {
+    expect(guide).toMatch(/finding the correct one comes first/);
+    expect(guide).toMatch(/finds nothing, save Sticker\/Label and say in your report that it was a fallback/);
+    expect(guide).toMatch(/mix both formats stays blank/);
+    expect(guide).not.toMatch(/never guess an autograph format/i);
+  });
+
   test("J3 is quoted as Jason said it, and BSC/SL win on membership, names and teams", () => {
     expect(guide).toContain(
       "there are many sources of checklists, so long as the agent feels it is reliable it is acceptable but the agent must then be aware of the status if there are conflicts then BSC/SL should be more trusted than an uploaded checklist",

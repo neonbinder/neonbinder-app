@@ -340,8 +340,8 @@ const NAME = ["printed", "sportId"];
  * The answers each question kind accepts (plan §4, PR 2), as `tidyAnswers.answer`
  * takes them. Every answer also carries the question's `key`. Left out on
  * purpose: Drop Team / Drop Number (the human reviewer's), a team created from
- * a name (not offered yet, D12), and an autograph format saved as a guess
- * (D11), which is why that answer says so.
+ * a name (not offered yet, D12). An autograph format is searched for first, and
+ * is Sticker/Label only when nothing is found (NEO-1100), which that answer says.
  */
 const ANSWERS: Record<string, AnswerOption[]> = {
   playerName: [
@@ -370,7 +370,7 @@ const ANSWERS: Record<string, AnswerOption[]> = {
     {
       kind: "autographFormat",
       takes: ["format", "scope (row | card)", CARD_IDS],
-      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; only when the card's own words or its source name it, never a guess`,
+      note: `format is one of ${AUTOGRAPH_FORMATS.join(", ")}; find it first, from the card's own words, its source, photos or listings; Sticker/Label only when a real search finds nothing, and say in your report that it was a fallback`,
     },
   ],
   titleOverLimit: [

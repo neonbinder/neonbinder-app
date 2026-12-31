@@ -8,11 +8,19 @@ When the authorized operator provides one set, set URL, or queue (including "bui
 
 - Build already complete while step 1 opens: inspect progress/Done, don't repeat setup. A resumed single-team set may already have cards built and no pending Tidy Up; skip completed steps. When Close fails, Escape may dismiss attributes panel; verify it actually closes. Saved team can persist despite timeout, read before retry.
 - Fetch limits and source coverage: Configured batch completion counts are not comprehensive checklist proof. Missing autograph rows, omitted families, and absent base parallels can remain even with all configured groups complete. If user approves available batch proceed, label partial and quantify gaps.
+- "Built" can mean none or only some of a parallel's cards. Compare each parallel's built count with the count you expected, and report a short row with both numbers.
 - Compare before/after counts at each stage. A fluctuating startup counter, stale queue, repeated prompt or hidden extra review rows is not definitive. Reload/inspect actual saved state, resolve next available rows; if still blocked record group/card/symptom and stop rather than repeat or make live destructive changes.
 - Correct parser and source mappings before repeated builds. A bad import (checklist-only AU/run flags, parsed names or variants) requires targeted audit and correction, not blindly overriding the entire parent or rebuilding. Preserve old work. If upload/replacement approved pilot one group and verify original IDs/mappings/manual attributes persist. Deletion of set or cards only with explicit approval and confirmed scope/impact, never assume a past set-specific approval.
 - Reconcile duplicate representation with row-level matching. If UI cannot remove a persistent stale draft, capture its ID/links, confirm no cards, descendants, inventory or listings before seeking/using exact user approval; verify canonical record remains. Do not remove legitimate variations or links; distinguish ordinary base, image variation and separate inserts.
 - Title warning UI can show at most a subset, including stale acknowledgments. Actual preview and saved card metadata are authoritative. Verify captions regenerate after identity resolution.
 - For tool errors, check UI and reload where safe; don't flood repeated requests. If login/access/approval/manual takeover is needed, follow tool-specific workflow. Don't inspect hidden/private data beyond delegated task.
+
+## Filing issues
+
+- **One issue per cause**, not one per set or per card. Search the existing issues first. If the cause is already filed, don't add a "seen again" comment for each set; comment only when you have something new about the cause.
+- **Say which kind it is:** it breaks a NeonBinder rule (name the rule), or it asks to change one. "I would have done it differently" is a request to change a rule.
+- If all you have is `submit_feedback`, you can't search: send each cause once, not once per set.
+- Keep it general and sanitized, as SKILL.md's Gaps and Finish sections say.
 
 ## Decision record
 
@@ -61,7 +69,7 @@ Use these synthetic scenarios to test the workflow and future automation before 
 - Combine manufacturer Hobby and Mega checklists with common and distinct sections; preserve raw codes and all subjects, and distinguish proven derived variants. Compare an aggregate regular base plus image variations with the manufacturer’s regular base. Exercise a parallel that legitimately contains a nested variation and a second parallel that does not.
 - Distinguish same-count but different subject lists, separate dual/single and signed/unsigned families, and keep a verified smaller child roster. Select the most common color per family; verify an independently numbered autograph and a checklist-only card actually receive their expected flags. Verify a signed suffix matches correctly without merging two different names sharing a code.
 - Simulate 100% configured group progress with a missing family or incomplete child roster. Preserve known IDs and manual work; reconcile a bounded pilot without reintroducing stale drafts. Confirm a retried write does not create duplicates or discard marketplace links.
-- Verify one first-blue title decision per family, redundant-name shortening, then conditional Drop Team/Drop Number without loss of Prospect or Refractor. Check a title generator that fails to include Auto, dual captions, a shared code with differing finishes, and 16–20-character blue labels.
+- Verify one first-blue title decision per family, redundant-name shortening, then conditional Drop Team/Drop Number, with the year and brand still in the title and no card's title retyped. Check that a title rule the agent disagrees with is reported once and changes no card. Check dual captions, a shared code with differing finishes, and 16–20-character blue labels.
 - Check a single-team roster with staff, nickname and role parsing, two namesakes on different teams, genuine multi-subject and multi-sport cards, national team cards, high-school and historical affiliations, mascots, and non-athlete historic subjects. Confirm that invalid career warnings never lead to fabricated stints or dirty aliases.
 - Respect a resumed set that is already built and an independent batch with one blocked set. Log only meaningful changes and uncertainties. Never turn an earlier approval for a specific record into standing authorization.
 

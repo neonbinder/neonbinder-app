@@ -302,7 +302,11 @@ describe("answersFor", () => {
       "captionOverLimit", "careerGap", "titleCut", "variationOverLimit", "printRun", "unknownTag",
     ].flatMap((k) => answersFor(k).map((a) => a.kind));
     expect(all.join(" ")).not.toMatch(/drop|createTeam/i);
-    expect(answersFor("autograph")[0].note).toMatch(/never a guess/);
+    // NEO-1100: the search comes first, and the fallback is named as one.
+    const autograph = answersFor("autograph")[0].note;
+    expect(autograph).toMatch(/find it first/);
+    expect(autograph).toMatch(/Sticker\/Label only when a real search finds nothing/);
+    expect(autograph).toMatch(/say in your report that it was a fallback/);
   });
 
   test("every answer takes cardIds, and the fields match what production takes", () => {

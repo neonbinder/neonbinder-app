@@ -7,6 +7,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { api } from "../_generated/api";
+import { TITLE_CUT_STEPS } from "../features/generateListing";
 import schema from "../schema";
 import { MCP_TOOLS, toolsForScopes, type WriteToolContext } from "./registry";
 import { handleMcpPost, type McpDeps } from "./server";
@@ -75,6 +76,52 @@ describe("mcpAccess.setBuilderSkill", () => {
         admin.query(api.mcpAccess.setBuilderSkill, { file: file as never }),
         file,
       ).rejects.toThrow(/validator/i);
+    }
+  });
+});
+
+describe("the skill's title rules (NEO-1100)", () => {
+  // What each step's line in the skill must say. A step added, moved or removed in the generator
+  // fails here until `references/titles-and-captions.md` says the same.
+  const SAYS: Record<keyof typeof TITLE_CUT_STEPS, RegExp> = {
+    other: /^Other tags/,
+    base: /"Base"/,
+    variationShort: /^"Variation: X" becomes "VAR: X"/,
+    autoRepeat: /^A repeated AUTO/,
+    rcRepeat: /^A repeated RC/,
+    relicRepeat: /^A repeated RELIC/,
+    topTypeName: /^The first type word/,
+    typeName: /^Further type words/,
+    sport: /^The sport/,
+    secondRookie: /^A second "Rookie"/,
+    rookieAsRc: /^"Rookie" becomes "RC"/,
+    unnumberedPrintRun: /^A print run that is not a serial number/,
+    teamPart: /^Part of the team name/,
+    suffix: /^Jr\., Sr\./,
+    caseHit: /^Case Hit$/,
+    shortPrint: /^SP \/ SSP$/,
+    rc: /^RC$/,
+    cameo: /^Cameo names$/,
+    team: /^The whole team$/,
+    number: /^The card number$/,
+    variationToWord: /^"VAR: X" becomes "Variation"/,
+    relicMemorabilia: /^RELIC, when .*Memorabilia/,
+    autoSignature: /^AUTO, when .*Signature/,
+    firstName: /^First names$/,
+    relic: /^RELIC$/,
+    variationToVar: /^"VAR: X" becomes "VAR"$/,
+    auto: /^AUTO$/,
+  };
+
+  test("its shortening order is the generator's", () => {
+    const text = SET_BUILDER_SKILL_FILES["references/titles-and-captions.md"];
+    const section = text.split("## How NeonBinder shortens a title")[1].split("\n## ")[0];
+    const steps = new Map(
+      [...section.matchAll(/^(\d+)\. (.+)$/gm)].map((m) => [Number(m[1]), m[2]] as const),
+    );
+    expect(steps.size).toBe(Object.keys(TITLE_CUT_STEPS).length);
+    for (const [name, step] of Object.entries(TITLE_CUT_STEPS)) {
+      expect(steps.get(step), name).toMatch(SAYS[name as keyof typeof SAYS]);
     }
   });
 });

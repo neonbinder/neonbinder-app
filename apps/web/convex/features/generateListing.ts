@@ -2428,6 +2428,8 @@ const ROW = {
   variationToVar: 26,
   auto: 27,
 } as const;
+/** NEO-1100 — the steps, for the test that keeps the set-builder skill's list equal to them. */
+export const TITLE_CUT_STEPS: Readonly<Record<keyof typeof ROW, number>> = ROW;
 /**
  * The first Tidy Up step: the cameos (NEO-711, Jason 2026-12-01: "Cameo goes
  * into Tidy Up now").

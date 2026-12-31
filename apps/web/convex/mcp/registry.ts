@@ -1350,7 +1350,7 @@ const setAttributesSave = defineTool({
   name: "set_attributes_save",
   title: "Attributes: save changes",
   description:
-    "Save attribute changes, at most 100 a call, each applied or refused on its own (`results`, one entry per change in the order sent). A change names a row from set_attributes and one `field`: `shortName` (Set name in titles), `parallelTitles` (Self Titled Parallels, on an insert with parallels), `autographFormat` (an insert's choice carries down to its parallels), `feature` (a key and value from `catalog`) or `teams` (the whole set's row only). Total Cards is the `totalCardCount` feature: set_build fills each empty one with the offered count, so set it here only to correct one. Save only what a source supports; leave the rest blank. `ok` is false with a `message` when nothing was tried.",
+    "Save attribute changes, at most 100 a call, each applied or refused on its own (`results`, one entry per change in the order sent). A change names a row from set_attributes and one `field`: `shortName` (Set name in titles), `parallelTitles` (Self Titled Parallels, on an insert with parallels), `autographFormat` (an insert's choice carries down to its parallels), `feature` (a key and value from `catalog`) or `teams` (the whole set's row only). Total Cards is the `totalCardCount` feature: set_build fills each empty one with the offered count, so set it here only to correct one. Save only what a source supports; leave the rest blank (for an autograph format no search can find, see the guide). `ok` is false with a `message` when nothing was tried.",
   role: "admin",
   scope: "sets:build",
   writes: true,
