@@ -23,6 +23,7 @@ import {
   ORDER_NOTICES_PER_SELLER_PER_MINUTE,
   ORDER_NOTICE_SELLERS_PER_PAGE,
   ORDER_NOTICE_STAGGER_MS,
+  SHAPE_MAX_KEYS,
 } from "./ebayOrderNotices";
 import {
   FAKE_EBAY_ORDER_NOTICE_DESTINATION_ID,
@@ -1063,7 +1064,7 @@ describe("POST: the shipped notice", () => {
     expect((await post(t, shippedNotice({ user: { userId: "slabking" } }))).status).toBe(200);
     expect(calls).toEqual([]);
     expect(await nudges(t)).toBe(0);
-    expect(outcomes("ebay_order_notice")).toEqual(["not_an_order", "no_owner", "not_an_order"]);
+    expect(outcomes("ebay_order_notice")).toEqual(["no_owner", "no_owner", "no_owner"]);
   });
 
   test("a purchase (another seller's id) is dropped before verification and spends no limit", async () => {
@@ -1139,6 +1140,204 @@ describe("POST: the shipped notice", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     await t.finishInProgressScheduledFunctions();
     expect(Math.max(...orderReads)).toBeGreaterThan(last);
+  });
+});
+
+describe("POST: a refused notice says why, by shape only", () => {
+  const noticeLines = () =>
+    lines.filter((l) => l.includes('"ebay_order_notice"')).map((l) => JSON.parse(l) as Record<string, unknown>);
+  const SECRETS = [EBAY_USER, "slabking", ORDER_ID, "9400100", "49feeaeb", "400000000001", OWNER];
+  const noValues = () => {
+    for (const line of lines) for (const value of SECRETS) expect(line).not.toContain(value);
+  };
+  const refusedShape = async (body: string) => {
+    const t = newTest();
+    await seedSeller(t);
+    expect((await post(t, body)).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    noValues();
+    const [line] = noticeLines();
+    expect(line.outcome).toBe("not_an_order");
+    return line;
+  };
+
+  test("bad_json has no shape", async () => {
+    const line = await refusedShape(`{"${EBAY_USER}": slabking`);
+    expect(line).toMatchObject({ reason: "bad_json" });
+    expect(line).not.toHaveProperty("shape");
+    expect(line).not.toHaveProperty("topic");
+  });
+
+  test.each([
+    ["missing", {}, "missing"],
+    ["null", { data: null }, "null"],
+    ["a string", { data: ORDER_ID }, "string"],
+    ["an array", { data: [ORDER_ID] }, "array"],
+  ])("no_data: data %s", async (_label, notification, type) => {
+    const line = await refusedShape(JSON.stringify({ metadata: { topic: SHIPPED }, notification }));
+    expect(line).toMatchObject({ reason: "no_data", topic: SHIPPED, shape: { data: type, user: "missing" } });
+  });
+
+  test.each([
+    ["ITEM_SOLD", "ITEM_SOLD"],
+    ["item.sold", "other"],
+    [`ORDER_${ORDER_ID}`, "other"],
+    ["A".repeat(65), "other"],
+    [12, "other"],
+  ])("unknown_topic: %j is logged as %s", async (sent, logged) => {
+    const line = await refusedShape(
+      JSON.stringify({ metadata: { topic: sent }, notification: { data: { orderId: ORDER_ID } } }),
+    );
+    expect(line).toMatchObject({ reason: "unknown_topic", topic: logged, shape: { data: { orderId: "string" } } });
+  });
+
+  test("no_seller on an order notice gives every level's keys and types, null apart from missing", async () => {
+    const line = await refusedShape(notice({ userId: null }));
+    expect(line).toMatchObject({ reason: "no_seller", topic: "ORDER_CONFIRMATION" });
+    expect(line.shape).toEqual({
+      top: { metadata: "object", notification: "object" },
+      metadata: { topic: "string", schemaVersion: "string", deprecated: "boolean" },
+      notification: {
+        notificationId: "string",
+        eventDate: "string",
+        publishDate: "string",
+        publishAttemptCount: "number",
+        data: "object",
+      },
+      data: { user: "object", order: "object" },
+      user: { userId: "null", username: "string" },
+    });
+  });
+
+  test("no_seller on a shipped notice with no usable order id either", async () => {
+    switchOn();
+    const line = await refusedShape(shippedNotice({ publicUserId: 12, orderId: `${ORDER_ID} x` }));
+    expect(line).toMatchObject({
+      reason: "no_seller",
+      topic: SHIPPED,
+      shape: { data: { publicUserId: "number", orderId: "string" }, user: "missing" },
+    });
+  });
+
+  test("hostile key names are counted, not logged, and the line stays bounded", async () => {
+    const data: Record<string, unknown> = {
+      [EBAY_USER + " x"]: 1,
+      [ORDER_ID]: 1,
+      "a\nforged": 1,
+      ["k".repeat(5_000)]: 1,
+    };
+    for (let i = 0; i < 500; i += 1) data[`field_${i}`] = "slabking";
+    const body = JSON.stringify({ metadata: { topic: "x" }, notification: { data } }).replace(
+      '"field_0"',
+      '"__proto__":1,"field_0"',
+    );
+    const line = await refusedShape(body);
+    const shape = line.shape as { data: Record<string, unknown> };
+    expect(Object.keys(shape.data)).toHaveLength(SHAPE_MAX_KEYS + 1);
+    expect(shape.data["+unnamed"]).toBe(505 - SHAPE_MAX_KEYS);
+    for (const line of lines) {
+      expect(line).not.toContain("forged");
+      expect(line).not.toContain("kkkk");
+      expect(line.length).toBeLessThan(2_000);
+    }
+  });
+});
+
+describe("POST: a shipped notice with no usable publicUserId", () => {
+  async function seedSale(t: T, over: { ownerId?: string; platform?: "ebay" | "bsc"; orderId?: string } = {}) {
+    const orderId = over.orderId ?? ORDER_ID;
+    await t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceSales", {
+        ownerId: over.ownerId ?? OWNER,
+        platform: over.platform ?? "ebay",
+        orderId,
+        orderNo: orderId,
+        orderDate: NOW,
+        status: "PAID",
+        totals: {},
+        items: [],
+        firstSeenAt: NOW,
+        lastUpdated: NOW,
+      });
+    });
+  }
+  const sales = (t: T) => t.run(async (ctx) => await ctx.db.query("marketplaceSales").collect());
+  const noticeLine = () => JSON.parse(lines.filter((l) => l.includes('"ebay_order_notice"'))[0]);
+
+  test.each([
+    ["absent", undefined],
+    ["null", null],
+    ["not an id", "a b/c"],
+    ["not a string", 12],
+  ])("%s: the owner of the stored order is nudged, after verification, and nothing is written", async (_l, id) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSeller(t, { owner: "collector_other_002", ebayUserId: "other-seller" });
+    await seedSale(t);
+    const before = await sales(t);
+    expect((await post(t, shippedNotice({ publicUserId: id }))).status).toBe(200);
+    expect(verifyCalls()).toHaveLength(1);
+    const polls = await scheduled(t, "runEbayNudge");
+    expect(polls.map((p) => p.args[0])).toEqual([expect.objectContaining({ ownerId: OWNER })]);
+    expect(await sales(t)).toEqual(before);
+    expect(noticeLine()).toMatchObject({ outcome: "accepted", topic: SHIPPED, reason: "no_seller" });
+    for (const line of lines) for (const v of [EBAY_USER, "slabking", ORDER_ID, OWNER]) expect(line).not.toContain(v);
+  });
+
+  test("an order NB does not hold, or holds only for another marketplace, is no_owner with no verify", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t, { platform: "bsc" });
+    await seedSale(t, { orderId: "11-11111-11111" });
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(noticeLine()).toMatchObject({ outcome: "no_owner", reason: "no_seller" });
+  });
+
+  test("a buyer's notice (another seller's id) is not looked up by its order", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    expect((await post(t, shippedNotice({ publicUserId: "another-seller" }))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(noticeLine()).toMatchObject({ outcome: "no_owner" });
+    expect(noticeLine()).not.toHaveProperty("reason");
+  });
+
+  test("an invalid signature is 412 and nothing is nudged", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    verifyAnswer = () => json({ valid: false });
+    expect((await post(t, shippedNotice({}))).status).toBe(412);
+    expect(await nudges(t)).toBe(0);
+  });
+
+  test("with the switch off the order is not looked up", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    expect((await post(t, shippedNotice({}))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(noticeLine()).toMatchObject({ outcome: "switched_off", reason: "no_seller" });
+  });
+
+  test("an order notice with no user id is not looked up by its order", async () => {
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    expect((await post(t, notice({ userId: undefined }))).status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await nudges(t)).toBe(0);
+    expect(noticeLine()).toMatchObject({ outcome: "not_an_order", reason: "no_seller" });
   });
 });
 
