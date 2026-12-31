@@ -1319,7 +1319,7 @@ const setAttributes = defineTool({
   name: "set_attributes",
   title: "Attributes: the grid",
   description:
-    "Read the Attributes grid for a set: its rows in the screen's order (the whole set, the Base, the Base's parallels, then each insert A to Z with its parallels), each with its stored values, the Total Cards the step would offer (`offeredTotal`), and `fieldsOff` (the fields that do not apply to that row). `catalog` lists the attributes a `feature` change may set and `autographFormats` the formats. At most 100 rows a call: when `nextCursor` is not null, call again with it. `ok` is false with a `message` for a row that is not a set.",
+    "Read the Attributes grid for a set: its rows in the screen's order (the whole set, the Base, the Base's parallels, then each insert A to Z with its parallels, then the lists under every other variant type, such as Mail-In and Promo, type by type in set order and A to Z), each with its stored values, the Total Cards the step would offer (`offeredTotal`), and `fieldsOff` (the fields that do not apply to that row). `catalog` lists the attributes a `feature` change may set and `autographFormats` the formats. At most 100 rows a call: when `nextCursor` is not null, call again with it. `ok` is false with a `message` for a row that is not a set.",
   role: "admin",
   scope: "sets:read",
   writes: false,

@@ -623,6 +623,65 @@ describe("the stage tools on the real functions", () => {
     expect((await runTool(t, "set_group_options", { setId: w.aces })).structured).toMatchObject({ ok: false });
   });
 
+  test("set_attributes returns a Mail-In list after the inserts (NEO-1108)", async () => {
+    const t = newT();
+    const w = await seed(t);
+    const redemption = await t.run(async (ctx) => {
+      const row = (level: "variantType" | "insert", value: string, parentId: SO) =>
+        ctx.db.insert("selectorOptions", { level, value, parentId, platformData: {}, children: [], lastUpdated: NOW });
+      // Named to sort before the inserts: its place comes from the variant type, not the alphabet.
+      const mailIn = await row("variantType", "Mail-In", w.set);
+      const list = await row("insert", "Aardvark Redemption", mailIn);
+      await ctx.db.patch(w.set, { children: [w.base, mailIn, w.inserts] });
+      return list;
+    });
+    const grid = await runTool(t, "set_attributes", { setId: w.set });
+    const rows = grid.structured.rows as Array<{ rowId: string; name: string }>;
+    expect(rows.map((r) => r.name)).toEqual(["Chrome", "Base", "Aces", "Zeds", "Aardvark Redemption"]);
+    expect(rows.at(-1)?.rowId).toBe(redemption);
+  });
+
+  test("Reconcile with only a checklist opens with its lists in dialog.sets, and an empty actions save stores them (NEO-1108)", async () => {
+    const t = newT();
+    // No marketplace id anywhere on the chain, so neither side is asked and the checklist is the only source.
+    const w = await seedBare(t);
+    const inserts = await t.run(async (ctx) => {
+      const row = (value: string) =>
+        ctx.db.insert("selectorOptions", {
+          level: "variantType",
+          value,
+          parentId: w.set,
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+        });
+      const base = await row("Base");
+      const type = await row("Inserts");
+      await ctx.db.patch(w.set, { children: [base, type] });
+      return type;
+    });
+    expect((await runTool(t, "set_checklist_import", { setId: w.set, text: TEXT })).structured).toMatchObject({
+      ok: true,
+    });
+
+    const options = await runTool(t, "set_reconcile_options", { setId: w.set, which: "inserts" });
+    expect(options.structured).toMatchObject({
+      ok: true,
+      kind: "open",
+      dialog: { sets: [{ title: "Aces", saved: false }], pending: { checklist: [] } },
+    });
+
+    const saved = await runTool(t, "set_reconcile_save", { setId: w.set, which: "inserts", actions: [] });
+    expect(saved.structured).toMatchObject({ ok: true, wrote: true, refusals: [] });
+    const stored = await t.run(async (ctx) =>
+      ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", inserts))
+        .collect(),
+    );
+    expect(stored.map((r) => r.value)).toEqual(["Aces"]);
+  });
+
   test("set_attributes_save applies each change on its own and refuses the rest by sentence", async () => {
     const t = newT();
     const w = await seed(t);
