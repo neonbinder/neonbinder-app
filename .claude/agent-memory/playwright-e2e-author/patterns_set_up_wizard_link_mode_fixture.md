@@ -61,3 +61,11 @@ Types "Inserts" -> Inserts column -> the insert -> `Cards (N)`; two `goBack`s re
 the later "Back to Fetch" history step still works. Plant for the slotless skip: `asked = undecided`
 in `linkableSides`; reds at the post-confirm Done (footer "Link remaining cards"). `plant` on a
 fresh-only spec needs `--fresh` with `--expect` (else no reseed and a precondition red).
+
+**NEO-1108 (Fetch links a hand-made Base):** the wizard's Fetch now runs the Variant Types sync on every
+ask while Inserts or Parallels are missing or unlinked (a first run too), so `bscFake.clear()` right after
+the refused column sync no longer leaves the Base unlinked. Keep the one `answersUnavailable(filters)` rule
+on through the whole first run, `clear()` just before pressing "Link remaining cards". With BSC down the
+Fetch footer is "Retry all" (no Next); the way on is the rail link `Map Base, not done` (on a phone open the
+rail toggle first). Reached by the rail Map Base never auto-saves: press its Next. That Next asks the
+marketplaces again, so clearing the fault any earlier would link the Base.
