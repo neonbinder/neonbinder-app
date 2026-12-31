@@ -17,6 +17,8 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import * as cacheModule from "./marketplaceFetchCache";
+import * as reconciliationModule from "./setReconciliation";
+import * as sportlotsModule from "./adapters/sportlots";
 import * as selectorOptionsModule from "./selectorOptions";
 
 const modules = (
@@ -102,6 +104,12 @@ const wire = {
   variants: [] as Array<{ label: string; slug: string }>,
   /** When set, the variant-type sync's call (a request with no `variant` filter) answers this status. */
   variantStatus: null as number | null,
+  /** The variant-type sync's call times out instead of answering. */
+  variantTimesOut: false,
+  /** The lists BSC answers under one `variant` slug, instead of Anime and Chrome. */
+  listsByVariant: {} as Record<string, Array<{ label: string; slug: string }>>,
+  /** The lists call under this `variant` slug answers 500. */
+  failVariant: null as string | null,
 };
 
 const BASE_CARDS = [
@@ -117,6 +125,9 @@ beforeEach(() => {
   wire.optionCount = 2;
   wire.variants = [];
   wire.variantStatus = null;
+  wire.variantTimesOut = false;
+  wire.listsByVariant = {};
+  wire.failVariant = null;
   st.token = "test-bsc-token";
   st.addStepFails = null;
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -149,14 +160,20 @@ beforeEach(() => {
     }
     if (text.includes("/search/bulk-upload/filters")) {
       wire.options.push(body.filters ?? {});
+      if (wire.variantTimesOut && body.filters?.variant === undefined) {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }
       if (wire.variantStatus !== null && body.filters?.variant === undefined) {
         return new Response("boom", { status: wire.variantStatus });
       }
+      const under = body.filters?.variant?.[0] ?? "";
+      if (under !== "" && under === wire.failVariant) return new Response("boom", { status: 500 });
       return ok({
         aggregations: {
           variant: wire.variants.map((variant) => ({ ...variant, count: 5 })),
-          variantName:
-            wire.optionCount === 2
+          variantName: wire.listsByVariant[under]
+            ? wire.listsByVariant[under].map((list) => ({ ...list, count: 3 }))
+            : wire.optionCount === 2
               ? [
                   { label: "Anime", slug: "anime", count: 4 },
                   { label: "Chrome", slug: "chrome", count: 2 },
@@ -424,6 +441,12 @@ describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () =
     const { set, base } = await seedSet(t);
     await mapBaseOnly(t, base);
     await startLinkingRun(t, set);
+    // Insert and Parallel stay listed, so their links stay and nothing else asks for the sync.
+    wire.variants = [
+      { label: "Base", slug: "base" },
+      { label: "Insert", slug: "insert" },
+      { label: "Parallel", slug: "parallel" },
+    ];
 
     await fetchOptions(t, set);
 
@@ -530,6 +553,379 @@ describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () =
     const row = await rowOf(t, base);
     expect(row?.platformData.bsc).toEqual({ b0: "2024-bowman" });
     expect(row?.platformFacets?.bsc).toEqual({ b0: "setName" });
+  });
+});
+
+/** The variant-type sync's calls: production's `fetchAggregatedOptions` at level variantType. */
+function spyVariantSync() {
+  const spy = vi.spyOn(
+    selectorOptionsModule.fetchAggregatedOptions as unknown as { _handler: (...a: unknown[]) => unknown },
+    "_handler",
+  );
+  return () =>
+    spy.mock.calls.filter((call) => (call[1] as { level?: string } | undefined)?.level === "variantType");
+}
+
+const rowsUnder = (t: T, level: "variantType" | "insert", parentId: SetId) =>
+  t.run(async (ctx) =>
+    ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", level).eq("parentId", parentId))
+      .collect(),
+  );
+
+/** sport > year > set > Base, each linked to BSC, plus one variant type per extra entry. */
+async function seedTypes(t: T, extra: Array<{ value: string; bsc?: string }>) {
+  const linked = (slug: string) => ({
+    platformData: { bsc: { b0: slug } },
+    platformFacets: { bsc: { b0: "variant" } },
+  });
+  const sport = await insertRow(t, { level: "sport", value: "Baseball", platformData: { bsc: { b0: "baseball" } } });
+  const year = await insertRow(t, { level: "year", value: "2024", parentId: sport, platformData: { bsc: { b0: "2024" } } });
+  const set = await insertRow(t, {
+    level: "setName",
+    value: "Bowman",
+    parentId: year,
+    platformData: { bsc: { b0: "bowman" } },
+    subtreeCardCount: 0,
+  });
+  await insertRow(t, { level: "variantType", value: "Base", parentId: set, ...linked("base") });
+  const types: Record<string, SetId> = {};
+  for (const type of extra) {
+    types[type.value] = await insertRow(t, {
+      level: "variantType",
+      value: type.value,
+      parentId: set,
+      ...(type.bsc ? linked(type.bsc) : {}),
+    });
+  }
+  return { sport, year, set, types };
+}
+
+const labelsUnder = async (t: T, setId: SetId, variantTypeId: SetId) =>
+  (await status(t, setId)).lines
+    .filter((l) => l.variantTypeId === variantTypeId)
+    .map((l) => `${l.side}:${l.label}`)
+    .sort();
+
+describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO-1076)", () => {
+  let variantSyncCalls: ReturnType<typeof spyVariantSync>;
+  const EVERY_TYPE = [
+    { label: "Base", slug: "base" },
+    { label: "Insert", slug: "insert" },
+    { label: "Parallel", slug: "parallel" },
+  ];
+
+  beforeEach(() => {
+    wire.variants = EVERY_TYPE;
+    variantSyncCalls = spyVariantSync();
+  });
+
+  test("id-less Inserts and Parallels get linked, and their lists are declared in the same call", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, [{ value: "Inserts" }, { value: "Parallels" }]);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(1);
+    const rows = await rowsUnder(t, "variantType", set);
+    expect(rows.map((r) => r.value).sort()).toEqual(["Base", "Inserts", "Parallels"]);
+    for (const [title, slug] of [["Inserts", "insert"], ["Parallels", "parallel"]] as const) {
+      const row = rows.find((r) => r._id === types[title])!;
+      expect(Object.values(row.platformData.bsc ?? {})).toEqual([slug]);
+      expect(Object.values(row.platformFacets?.bsc ?? {})).toEqual(["variant"]);
+      expect(await labelsUnder(t, set, types[title])).toEqual(["bsc:Anime", "bsc:Chrome"]);
+    }
+  });
+
+  test("a missing type is asked for, added and its lists declared", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(1);
+    const insert = (await rowsUnder(t, "variantType", set)).find((r) => r.value === "Insert")!;
+    expect(await labelsUnder(t, set, insert._id)).toEqual(["bsc:Anime", "bsc:Chrome"]);
+  });
+
+  test("is asked on every call while a type is missing, and no more once both are linked", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
+    wire.variants = EVERY_TYPE.filter((v) => v.slug !== "insert");
+
+    await fetchOptions(t, set);
+    await fetchOptions(t, set);
+    expect(variantSyncCalls()).toHaveLength(2);
+
+    // BSC fills Insert in later: the next call picks it up, and the one after asks nothing.
+    wire.variants = EVERY_TYPE;
+    await fetchOptions(t, set);
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(3);
+    expect((await rowsUnder(t, "variantType", set)).map((r) => r.value).sort()).toEqual([
+      "Base",
+      "Insert",
+      "Parallel",
+    ]);
+  });
+
+  test("a linking run whose Base and types are all unlinked asks once per call", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Inserts" }]);
+    await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: set,
+        startedByUserId: "admin_neo681_fetch",
+        startedAt: SENTINEL,
+        lastActivityAt: SENTINEL,
+        linking: true,
+      }),
+    );
+    const base = (await rowsUnder(t, "variantType", set)).find((r) => r.value === "Base")!;
+    await t.run(async (ctx) => ctx.db.patch(base._id, { platformData: {}, platformFacets: {} }));
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(1);
+  });
+
+  test("an error leaves the fetch unanswered, and the types as they were", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, [{ value: "Inserts" }, { value: "Parallels" }]);
+    wire.variantStatus = 500;
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+
+    const rows = await rowsUnder(t, "variantType", set);
+    expect(rows.find((r) => r._id === types.Inserts)?.platformData).toEqual({});
+  });
+
+  test("BSC answering with no variant types settles the fetch, and the column still says so", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
+    wire.variants = [];
+
+    await expect(fetchOptions(t, set)).resolves.toBeNull();
+
+    expect(variantSyncCalls()).toHaveLength(1);
+    expect(await labelsUnder(t, set, types.Parallel)).toEqual(["bsc:Anime", "bsc:Chrome"]);
+    const answer = await asAdmin(t).action(api.selectorOptions.ensureSelectorOptions, {
+      level: "variantType",
+      parentId: set,
+      force: true,
+    });
+    expect(answer).toMatchObject({ reason: "error", answeredEmpty: true });
+    const notice = await asAdmin(t).query(api.selectorOptions.getSelectorSyncStatus, {
+      level: "variantType",
+      parentId: set,
+    });
+    expect(notice).toMatchObject({ status: "error" });
+  });
+
+  test("BSC timing out leaves the fetch unanswered", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
+    wire.variantTimesOut = true;
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+  });
+
+  test("a sync that throws is not read as an empty answer", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
+    vi.spyOn(
+      selectorOptionsModule.storeSelectorOptions as unknown as { _handler: (...a: unknown[]) => unknown },
+      "_handler",
+    ).mockImplementation(() => Promise.reject(new Error("store refused")));
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+  });
+
+  test("paused BSC: no call", async () => {
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "buysportscards";
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Inserts" }, { value: "Mail-In", bsc: "mail-in" }]);
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(0);
+    expect(wire.options).toHaveLength(0);
+  });
+
+  test("a set with no BSC id sends BSC nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTypes(t, [{ value: "Inserts" }]);
+    await t.run(async (ctx) => ctx.db.patch(set, { platformData: {} }));
+
+    await fetchOptions(t, set);
+
+    expect(variantSyncCalls()).toHaveLength(0);
+    expect(wire.options).toHaveLength(0);
+    expect(wire.checklist).toHaveLength(0);
+  });
+});
+
+describe("fetchOptions: variant types that are not Base, Insert or Parallel (NEO-1104)", () => {
+  const KINDLESS = [
+    { value: "Insert", bsc: "insert" },
+    { value: "Parallel", bsc: "parallel" },
+    { value: "Mail-In", bsc: "mail-in" },
+    { value: "Promo", bsc: "promo" },
+  ];
+  const storeSpy = () =>
+    vi.spyOn(
+      reconciliationModule.storeReconciledOptions as unknown as { _handler: (...a: unknown[]) => unknown },
+      "_handler",
+    );
+  /** SportLots answers every list call with the brand's list; calls past `failAfter` fail. */
+  const sportlots = (failAfter = Number.POSITIVE_INFINITY) => {
+    let calls = 0;
+    return vi
+      .spyOn(
+        sportlotsModule.fetchSportLotsSelectorOptions as unknown as { _handler: (...a: unknown[]) => Promise<unknown> },
+        "_handler",
+      )
+      .mockImplementation(async () =>
+        ++calls > failAfter
+          ? { success: false, options: [], message: "down" }
+          : { success: true, options: [{ value: "Brand Thing", platformValue: "9001" }] },
+      );
+  };
+  const giveSportLotsIds = (t: T, ids: { sport: SetId; year: SetId }) =>
+    t.run(async (ctx) => {
+      await ctx.db.patch(ids.sport, { platformData: { bsc: { b0: "baseball" }, sportlots: { s0: "BB" } } });
+      await ctx.db.patch(ids.year, { platformData: { bsc: { b0: "2024" }, sportlots: { s0: "2024" } } });
+    });
+  const stored = async (t: T, typeId: SetId) =>
+    (await rowsUnder(t, "insert", typeId))
+      .map((r) => ({
+        value: r.value,
+        bsc: Object.values(r.platformData.bsc ?? {}),
+        sportlots: Object.values(r.platformData.sportlots ?? {}),
+      }))
+      .sort((a, b) => a.value.localeCompare(b.value));
+
+  beforeEach(() => {
+    wire.listsByVariant = {
+      "mail-in": [
+        { label: "Wrapper Redemption", slug: "wrapper-redemption" },
+        { label: "Box Topper", slug: "box-topper" },
+      ],
+      promo: [{ label: "National Convention", slug: "national" }],
+    };
+  });
+
+  test("a Mail-In and a Promo type get their lists stored and their BSC lines declared, never SportLots'", async () => {
+    const t = convexTest(schema, modules);
+    const seeded = await seedTypes(t, KINDLESS);
+    const { set, types } = seeded;
+    await giveSportLotsIds(t, seeded);
+    sportlots();
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([
+      { value: "Box Topper", bsc: ["box-topper"], sportlots: [] },
+      { value: "Wrapper Redemption", bsc: ["wrapper-redemption"], sportlots: [] },
+    ]);
+    expect(await stored(t, types.Promo)).toEqual([
+      { value: "National Convention", bsc: ["national"], sportlots: [] },
+    ]);
+    expect(await labelsUnder(t, set, types["Mail-In"])).toEqual(["bsc:Box Topper", "bsc:Wrapper Redemption"]);
+    expect(await labelsUnder(t, set, types.Promo)).toEqual(["bsc:National Convention"]);
+    // Insert and Parallel are as before: both sides declared, nothing stored.
+    expect(await labelsUnder(t, set, types.Insert)).toContain("sportlots:Brand Thing");
+    expect(await stored(t, types.Insert)).toEqual([]);
+    expect(await stored(t, types.Parallel)).toEqual([]);
+  });
+
+  test("SportLots failing for a kindless type leaves the fetch answered", async () => {
+    const t = convexTest(schema, modules);
+    const seeded = await seedTypes(t, KINDLESS);
+    await giveSportLotsIds(t, seeded);
+    sportlots(2); // Insert and Parallel are asked first, in set order.
+
+    await fetchOptions(t, seeded.set);
+
+    expect(await stored(t, seeded.types.Promo)).toHaveLength(1);
+  });
+
+  test("a second fetch stores nothing twice and still declares the lines once", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    const store = storeSpy();
+
+    await fetchOptions(t, set);
+    expect(store).toHaveBeenCalledTimes(2);
+    for (const call of store.mock.calls) {
+      expect((call[1] as { coveredSides?: string[] }).coveredSides).toEqual([]);
+    }
+    const lines = (await status(t, set)).lines.length;
+    await fetchOptions(t, set);
+
+    expect(store).toHaveBeenCalledTimes(2);
+    expect(await stored(t, types["Mail-In"])).toHaveLength(2);
+    expect((await status(t, set)).lines).toHaveLength(lines);
+  });
+
+  test("a type that already has lists keeps them as they are, and its lines are declared", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    await insertRow(t, { level: "insert", value: "Hand Made", parentId: types.Promo });
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types.Promo)).toEqual([{ value: "Hand Made", bsc: [], sportlots: [] }]);
+    expect(await labelsUnder(t, set, types.Promo)).toEqual(["bsc:National Convention"]);
+  });
+
+  test("a BSC error stores nothing for that type and leaves the fetch unanswered", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    wire.failVariant = "mail-in";
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+
+    expect(await stored(t, types["Mail-In"])).toEqual([]);
+    expect(await labelsUnder(t, set, types["Mail-In"])).toEqual([]);
+    expect(await stored(t, types.Promo)).toHaveLength(1);
+  });
+
+  test("two BSC lists sharing a name are left for the operator (the plan says open)", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    wire.listsByVariant.promo = [
+      { label: "National Convention", slug: "national" },
+      { label: "National Convention", slug: "national-2" },
+    ];
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types.Promo)).toEqual([]);
+    expect(await labelsUnder(t, set, types.Promo)).toHaveLength(2);
+  });
+
+  test("a ready checklist does not hold the BSC lists back", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, KINDLESS);
+    const who = asAdmin(t);
+    const { checklistId } = await who.mutation(api.publishedChecklists.start, {
+      setId: set,
+      fileName: "bowman.csv",
+      format: "csv",
+    });
+    await who.mutation(api.publishedChecklists.addSections, {
+      checklistId,
+      firstOrdinal: 0,
+      sections: [{ name: "Ballpark Stars", rows: [{ number: "1", players: ["Player 1"], teams: ["Team"] }] }],
+    });
+    await who.mutation(api.publishedChecklists.finish, { checklistId, sectionCount: 1, rowCount: 1 });
+
+    await fetchOptions(t, set);
+
+    expect(await stored(t, types["Mail-In"])).toHaveLength(2);
   });
 });
 
@@ -922,6 +1318,11 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
       });
     const base = await linked("Base", "base");
     const parallelType = await linked("Parallel", "parallel");
+    // What BSC lists for this set: with no Insert type, Fetch asks BSC for the types (NEO-1076).
+    wire.variants = [
+      { label: "Base", slug: "base" },
+      { label: "Parallel", slug: "parallel" },
+    ];
     for (const title of extraTitles) await insertRow(t, { level: "variantType", value: title, parentId: set });
     return { set, base, parallelType };
   }
@@ -984,6 +1385,17 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
     expect(context.variantTypes).toContainEqual({ id: inserts.id, title: "Inserts", kind: "insert" });
   });
 
+  test("with BSC paused the variant-type sync does not run, and the add step still adds Inserts", async () => {
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "buysportscards";
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+    await upload(t, set, SECTIONS, { finish: true });
+
+    await fetchOptions(t, set);
+
+    expect(await titles(t, set)).toEqual(["Base", "Inserts", "Parallel"]);
+  });
+
   test("no ready checklist: nothing is added", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedWithoutInserts(t);
@@ -1039,6 +1451,8 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
     const { set } = await seedWithoutInserts(t);
     await upload(t, set, SECTIONS, { finish: true });
     st.addStepFails = "store refused";
+    // Without BSC, only the add step can add the kind, so its failure is what is tested.
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "buysportscards";
 
     await expect(fetchOptions(t, set)).rejects.toThrow("store refused");
 

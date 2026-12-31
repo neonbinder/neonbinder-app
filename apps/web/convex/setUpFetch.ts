@@ -6,11 +6,17 @@
  * open (every marketplace token read is bound to the caller's identity, so no
  * scheduled function can do this):
  *
- *   fetchOptions  asks each marketplace for the lists of inserts and parallels
+ *   fetchOptions  asks BSC for the set's variant types again while Inserts or
+ *                 Parallels are missing or have no BSC link (NEO-1076), then
+ *                 asks for the lists under every variant type but the Base
  *                 (through the cached `fetchRawOptions` path), and writes one
  *                 LABELLED line per request that will be made: one per option
  *                 per side, and the Base's own once it is mapped. A line is a
- *                 `waiting` header of the fetch cache; nothing is fetched yet.
+ *                 `waiting` header of the fetch cache; no card list is fetched
+ *                 yet. A variant type that is not Base, Insert or Parallel
+ *                 (Mail-In, Promo, ...) is BSC's alone (NEO-1104): no SportLots
+ *                 lines, and its lists are stored here when it has none, since
+ *                 no Reconcile step saves them.
  *   fetchLine     fetches ONE line's request through the adapter's cache seam,
  *                 so it is asked once and every later step (the Reconcile Base
  *                 check, the build, Match Cards) is served from the cache. A
@@ -24,8 +30,10 @@
  * (`bscLineFilters`, pinned by `bscCacheKeyEquality.test.ts`).
  *
  * The cache is marketplace INPUT only (invariant 2a): no line, count or label
- * here is NB data, and `marketplaceFetchCache.statusForSet` is the only thing a
- * client reads. The cache is written only while the set has a run
+ * here is NB data (the rows the variant-type sync and a BSC-only type's lists
+ * write are, and they go through the production stores), and
+ * `marketplaceFetchCache.statusForSet` is the only thing a client reads. The
+ * cache is written only while the set has a run
  * (`ensureRun`); a set with cards and no run is refused like `go` refuses it,
  * unless a marketplace still has a part of it to link (NEO-779): then the run is
  * a linking run and the lines are the same ones, read for the set's own cards
@@ -48,6 +56,10 @@ import { resolveBscTarget } from "./lib/bscHttp";
 import { missingBscChecklistScope } from "./bscFacets";
 import { MAX_VARIANT_TYPES_PER_SET, pickBaseVariantType } from "./parallelChecklistBuild";
 import { variantTypeKind } from "./variantRole";
+import { planVariantSync } from "./lib/reconcile/planVariantSync";
+import { parallelsInTree } from "./lib/reconcile/heldElsewhere";
+import { storeReconciledUntilDone } from "./lib/reconcile/storeReconciledUntilDone";
+import type { RawOptionsResult } from "./lib/reconcile/reconcileTypes";
 import { pausedSides } from "./marketplacePause";
 import { slotEntries, slotFacet, slotIds } from "./platformSlots";
 import { bscLineFilters, bscRequestFilterSets } from "./lib/bscChecklistRequests";
@@ -58,7 +70,7 @@ import { fetchLineFailureKindValidator, type FetchFailureKind } from "./lib/mark
 import { ensureRun } from "./setUp";
 import { applyFetchRequest } from "./lib/setUpFetchRun";
 import { executorPaused, fetchDriverStateOf, stampActor } from "./lib/setUpRunState";
-import type { MutationCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { addChecklistVariantTypes } from "./selectorOptions";
 import { fetchCacheStatusValidator } from "./schema";
 import { MAX_DECLARE_LINES_PER_CALL } from "./marketplaceFetchCache";
@@ -77,6 +89,18 @@ type LineHeader = {
   label?: string;
   platformValue?: string;
   variantTypeId?: Id<"selectorOptions">;
+};
+
+/** What `lineContext` answers; the fields past `variantTypes` are absent for anything but a set's row. */
+type LineContext = {
+  variantTypes: Array<{
+    id: Id<"selectorOptions">;
+    title: string;
+    kind: "base" | "insert" | "parallel" | null;
+  }>;
+  baseId?: Id<"selectorOptions">;
+  baseHasBscVariant?: boolean;
+  insertAndParallelHaveBscVariant?: boolean;
 };
 
 /**
@@ -149,8 +173,10 @@ export const lineContext = internalQuery({
     baseId: v.optional(v.id("selectorOptions")),
     /** NEO-779: the Base holds a BSC slot tagged `variant` (only the variant-type sync writes one). */
     baseHasBscVariant: v.optional(v.boolean()),
+    /** NEO-1076: the set has an Insert type AND a Parallel type, each holding a `variant`-tagged BSC slot. */
+    insertAndParallelHaveBscVariant: v.optional(v.boolean()),
   }),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<LineContext> => {
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") return { variantTypes: [] };
     const types = await ctx.db
@@ -167,7 +193,12 @@ export const lineContext = internalQuery({
         (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
     );
     const picked = pickBaseVariantType(types);
+    const hasBscVariant = (type: Doc<"selectorOptions">) =>
+      slotEntries(type, "bsc").some((entry) => slotFacet(type, "bsc", entry.slot) === "variant");
     return {
+      insertAndParallelHaveBscVariant: (["insert", "parallel"] as const).every((kind) =>
+        types.some((type) => variantTypeKind(type) === kind && hasBscVariant(type)),
+      ),
       variantTypes: types.map((type) => ({
         id: type._id,
         title: type.value,
@@ -176,9 +207,7 @@ export const lineContext = internalQuery({
       ...("base" in picked
         ? {
             baseId: picked.base._id,
-            baseHasBscVariant: slotEntries(picked.base, "bsc").some(
-              (entry) => slotFacet(picked.base, "bsc", entry.slot) === "variant",
-            ),
+            baseHasBscVariant: hasBscVariant(picked.base),
           }
         : {}),
     };
@@ -296,6 +325,62 @@ type LineSpec = {
 /** Marketplace-sourced text kept on a line: display only, cut by `declareLine`. */
 type OptionItem = { value: string; platformValue: string };
 
+/**
+ * NEO-1104: a variant type with no kind (Mail-In, Promo, ...) has no Reconcile
+ * step to save its lists, so BSC's answer is stored here, as production stores
+ * a one-marketplace column (`VariantForm.doSync`): only while the type has no
+ * lists, only when `planVariantSync` says "store", and with no side covered, so
+ * nothing is ever detached. SportLots' answer is left out: it lists the whole
+ * brand. The checklist is left out too: the view is BSC's answer only.
+ */
+async function storeBscLists(
+  ctx: ActionCtx,
+  setId: Id<"selectorOptions">,
+  variantTypeId: Id<"selectorOptions">,
+  answer: RawOptionsResult,
+): Promise<void> {
+  const existing = await ctx.runQuery(api.selectorOptions.getSelectorOptions, {
+    level: "insert",
+    parentId: variantTypeId,
+  });
+  if (existing.length > 0) return;
+  const used = await ctx.runQuery(api.selectorOptions.getUsedInsertIdentifiersBySet, {
+    setId,
+    excludeVariantTypeId: variantTypeId,
+  });
+  const tree = await ctx.runQuery(api.selectorOptions.getInsertTreeByVariantType, { variantTypeId });
+  const brand = await ctx.runQuery(api.setParallelConversion.getBrandSlHolders, { variantTypeId });
+  const plan = planVariantSync(
+    {
+      success: answer.success,
+      bscOptions: answer.bscOptions,
+      slOptions: [],
+      autoMatched: [],
+      unmatchedBsc: answer.bscOptions,
+      unmatchedSl: [],
+      errors: [],
+      twinIds: answer.twinIds,
+    },
+    {
+      held: parallelsInTree(tree),
+      brandHeld: brand.rows.map((r) => ({ key: r.key, name: r.name, bsc: [], sportlots: r.sportlots })),
+      used,
+      embedded: true,
+    },
+  );
+  if (plan.kind !== "store") return;
+  await storeReconciledUntilDone(
+    (args) => ctx.runMutation(api.setReconciliation.storeReconciledOptions, args),
+    {
+      level: "insert" as const,
+      parentId: variantTypeId,
+      reconciledItems: plan.items,
+      coveredSides: [],
+      returnedIds: plan.returnedIds,
+    },
+  );
+}
+
 export const fetchOptions = action({
   args: { setId: v.id("selectorOptions") },
   returns: v.null(),
@@ -310,13 +395,18 @@ export const fetchOptions = action({
 
     // NEO-779 (R-B1): a linking run's Base was built before BSC had its variant
     // (an operator added it by hand, BSC was paused, or the set row was linked
-    // later). Only the variant-type sync writes a Base's BSC `variant`, so run
-    // production's own call (SetVariantForm's, level variantType from the set)
-    // before anything reads the lists. Once the Base carries the tag it is not
-    // asked again, which also keeps Map Base's askAgain from repeating it.
-    if (linking && !paused.has("bsc")) {
+    // later). NEO-1076: and an Insert or Parallel type that is missing, or has no
+    // BSC link (made from a checklist), is never asked of BSC below. Only the
+    // variant-type sync writes a BSC `variant`, so run production's own call
+    // (SetVariantForm's, level variantType from the set) before anything reads
+    // the lists: at most once per call, and on every call while either holds, so
+    // a type BSC fills in later is still picked up. A set with no BSC id is
+    // refused inside that call before anything is sent.
+    if (!paused.has("bsc")) {
       const before = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
-      if (before.baseId !== undefined && before.baseHasBscVariant !== true) {
+      const baseUntagged =
+        linking && before.baseId !== undefined && before.baseHasBscVariant !== true;
+      if (baseUntagged || before.insertAndParallelHaveBscVariant === false) {
         // Production's own door: it runs the same variant-type sync and stores
         // its outcome in the column's sync status, so a link the sync detaches
         // (that side fetched fine, no longer returns it) leaves the notice the
@@ -326,7 +416,8 @@ export const fetchOptions = action({
           parentId: args.setId,
           force: true,
         });
-        if (synced.reason === "error") unanswered = true;
+        // BSC answering with no variant types at all is an answer, not a failure.
+        if (synced.reason === "error" && synced.answeredEmpty !== true) unanswered = true;
       }
     }
     // NEO-718: a checklist that became ready after the variant types were
@@ -345,17 +436,28 @@ export const fetchOptions = action({
       specs.push(spec);
     };
 
-    // The marketplaces' lists, one call per insert and parallel variant type:
-    // the same call the Reconcile steps make, served from the cache after the
-    // first (`fetchRawOptions` names the set to the adapters).
+    // The marketplaces' lists, one call per variant type but the Base: the same
+    // call the Reconcile steps make, served from the cache after the first
+    // (`fetchRawOptions` names the set to the adapters).
     for (const type of context.variantTypes) {
-      if (type.kind === null || type.kind === "base") continue;
+      if (type.kind === "base") continue;
+      // NEO-1104: a type with no kind is BSC's alone, so with BSC paused there
+      // is nothing to ask.
+      const bscOnly = type.kind === null;
+      if (bscOnly && paused.has("bsc")) continue;
       const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, { id: type.id });
       const options = await ctx.runAction(api.setReconciliation.fetchRawOptions, {
         level: "insert",
         parentId: type.id,
       });
-      if (!options.success || options.errors.length > 0) unanswered = true;
+      // A kindless type ignores how SportLots' side of the call went.
+      const failed =
+        !options.success ||
+        options.errors.some((error) => !bscOnly || error.platform === "bsc");
+      if (failed) unanswered = true;
+      else if (bscOnly) {
+        await storeBscLists(ctx, args.setId, type.id, options as RawOptionsResult);
+      }
 
       if (!paused.has("bsc")) {
         for (const option of options.bscOptions as OptionItem[]) {
@@ -375,7 +477,7 @@ export const fetchOptions = action({
           }
         }
       }
-      if (!paused.has("sportlots")) {
+      if (!bscOnly && !paused.has("sportlots")) {
         for (const option of options.slOptions as OptionItem[]) {
           const requestKey = slChecklistCacheKey(option.platformValue);
           if (requestKey === null) continue;
