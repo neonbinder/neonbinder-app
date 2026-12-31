@@ -114,12 +114,19 @@
  *     card: it is not in `unclaimed` (`tied`), so nothing is born from it.
  *   • NAME (NEO-1107, last): the same players and variation flag, exactly one
  *     such card on each whole side, and numbers of different KINDS
- *     (`cardNumberClass`: "22" / "DOM-JHM"). "38" and "250" never pair.
+ *     (`cardNumberClass`: "22" / "DOM-JHM"). "38" and "250" never pair, and
+ *     neither does one stem with a variation letter added or changed
+ *     ("38" / "38b", "38a" / "38").
+ *
+ * Variation names are compared by their words, the generic one ("var",
+ * "variation") left out, and one contains another only on whole words.
+ *
+ * Tags narrow a tie only on a side where some fetched row carries one.
  *
  * A fetched card some card claimed and no card linked is in `contested`.
  */
 
-import { cardNumberStem, suggestVariationPairings, variationLabelKey } from "../../lib/cards/variations";
+import { cardNumberStem, variationLabelKey } from "../../lib/cards/variations";
 import {
   MAX_CARD_NUMBER_LENGTH,
   cardNumberClass,
@@ -326,16 +333,32 @@ function tagKey(attributes: readonly string[] | undefined): string {
     .join("\u0000");
 }
 
+/** The words that say only "this is a variation", never which one. */
+const GENERIC_VARIATION_WORDS: ReadonlySet<string> = new Set(["var", "variation", "variations"]);
+
+/**
+ * A variation name's words without the generic ones, each fenced by "|" so that
+ * containment is by whole words ("art" is not inside "heart"). "" when nothing
+ * is left: the name reads as blank.
+ */
+function variationWords(raw: string | undefined): string {
+  const words = variationLabelKey(raw ?? "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 0 && !GENERIC_VARIATION_WORDS.has(w));
+  return words.length > 0 ? `|${words.join("|")}|` : "";
+}
+
 /** Both variation names present, and neither equals nor contains the other. */
 function variationNamesDiffer(a: string | undefined, b: string | undefined): boolean {
-  const left = a?.trim();
-  const right = b?.trim();
-  return !!left && !!right && suggestVariationPairings([left], [right]).pairs.length === 0;
+  const left = variationWords(a);
+  const right = variationWords(b);
+  return !!left && !!right && !left.includes(right) && !right.includes(left);
 }
 
 /** Both variation names present and the same. */
 function variationNamesEqual(a: string | undefined, b: string | undefined): boolean {
-  return !!a?.trim() && !!b?.trim() && variationLabelKey(a) === variationLabelKey(b);
+  const left = variationWords(a);
+  return !!left && left === variationWords(b);
 }
 
 /** The letters after a number ("38c" → "c"), "" when there are none. */
@@ -727,7 +750,10 @@ export function linkCardsToSide(
   // candidates, or a candidate with several claimants, drops the pairs whose
   // tags differ when it has one whose tags are equal.
   const fetchedTags = fetched.map((f) => tagKey(tagsOfRow(f)));
-  const tagsEqual = (id: string, i: number): boolean => claimTags.get(id) === fetchedTags[i];
+  // A side whose rows carry no tag says nothing about tags: its ties stay ties.
+  const sideHasTags = fetchedTags.some((t) => t !== "");
+  const tagsEqual = (id: string, i: number): boolean =>
+    sideHasTags && claimTags.get(id) === fetchedTags[i];
   const rowsWithEqualClaim = new Set<number>();
   for (const [id, hits] of candidates) {
     for (const i of hits) if (tagsEqual(id, i)) rowsWithEqualClaim.add(i);
@@ -873,6 +899,8 @@ export function linkCardsToSide(
       sameWho(who, fetched[i], options.nameTags)
     );
   };
+  const stemOf = (cardNumber: string, prefix: string | undefined): string =>
+    cardNumberStem(stripPrefixKeepCase(exactChecklistNumber(cardNumber), prefix)).toUpperCase();
   // Walked from the rows nothing took or claimed, so a build whose rows are
   // all spoken for costs nothing here.
   for (let i = 0; i < fetched.length; i++) {
@@ -889,6 +917,10 @@ export function linkCardsToSide(
     if (hits.length !== 1 || hits[0] !== i) continue;
     if (variationNamesDiffer(reading.cardVariation, fetched[i].cardVariation)) continue;
     if (cardNumberClass(reading.cardNumber) === cardNumberClass(fetched[i].cardNumber)) continue;
+    // One stem, a variation letter added or changed: left unlinked.
+    if (stemOf(reading.cardNumber, prefixes.nb) === stemOf(fetched[i].cardNumber, prefixes.fetched)) {
+      continue;
+    }
     outcomes.set(card.id, { kind: "linked", card: fetched[i], via: "name" });
     taken.add(i);
   }

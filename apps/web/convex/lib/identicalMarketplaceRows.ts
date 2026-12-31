@@ -17,7 +17,12 @@ import { isNoNumber } from "../../lib/cards/card-number";
 import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 
 /** A marketplace row as compared here. A row with no ref is never collapsed. */
-export type IdenticalRow = Omit<FetchedParallelCard, "ref"> & { ref?: string };
+export type IdenticalRow = Omit<FetchedParallelCard, "ref"> & {
+  ref?: string;
+  sportlotsRef?: string;
+  cardError?: string;
+  autographType?: string;
+};
 
 export type CollapseOptions = {
   /** Refs cards already hold on this side: a held ref is the one kept. */
@@ -52,6 +57,9 @@ export function identicalRowKey(row: IdenticalRow): string | null {
     row.unnumberedPrintRun ?? null,
     set(row.attributes),
     set(row.nameTags),
+    row.sportlotsRef ?? "",
+    row.cardError ?? "",
+    row.autographType ?? "",
   ]);
 }
 

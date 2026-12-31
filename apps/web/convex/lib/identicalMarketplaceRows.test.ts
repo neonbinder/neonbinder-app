@@ -1,7 +1,7 @@
 /** NEO-1107 — rows equal in everything but the ref become one. */
 
 import { describe, expect, test } from "vitest";
-import { collapseIdenticalRows } from "./identicalMarketplaceRows";
+import { collapseIdenticalRows, type IdenticalRow } from "./identicalMarketplaceRows";
 import type { FetchedParallelCard, LinkableNbCard } from "./parallelCardLink";
 import { STARTING_NAME_TAGS } from "../../lib/cards/staff-code-tokens";
 
@@ -40,7 +40,7 @@ describe("collapseIdenticalRows", () => {
     ).toEqual(["b", "c"]);
   });
 
-  test.each<[string, Partial<FetchedParallelCard>]>([
+  test.each<[string, Partial<IdenticalRow>]>([
     ["set", { setId: "other" }],
     ["number case", { cardNumber: "1A" }],
     ["name", { cardName: "Player B" }],
@@ -52,6 +52,9 @@ describe("collapseIdenticalRows", () => {
     ["unnumbered run", { unnumberedPrintRun: 5 }],
     ["attributes", { attributes: ["BTS"] }],
     ["name tags", { nameTags: ["HC"] }],
+    ["SportLots ref", { sportlotsRef: "12" }],
+    ["card error", { cardError: "wrong birth year" }],
+    ["autograph type", { autographType: "Unknown" }],
   ])("one differing field (%s) keeps both", (_, over) => {
     expect(collapse([row("a", { cardNumber: "1a" }), row("b", { cardNumber: "1a", ...over })]).collapsed).toBe(0);
   });

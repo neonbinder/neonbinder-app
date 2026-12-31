@@ -720,16 +720,10 @@ describe("linkCardsToSide — a number that differs only in its ending (NEO-917)
     ["38b", "38"],
     ["38", "38a"],
     ["38a", "38"],
-  ])("%s against %s is never an ending; digits against letters pair by name (NEO-1107)", (nbNumber, theirNumber) => {
+    ["38a", "38b"],
+  ])("%s against %s is a variation letter, never an ending", (nbNumber, theirNumber) => {
     const nbCards = [nb({ id: "n1", cardNumber: nbNumber, ...who("Ken Griffey") })];
     const parallelCards = [fetched({ ref: "p1", cardNumber: theirNumber, ...theirs("Ken Griffey") })];
-    const r = linkCardsToSide(nbCards, parallelCards);
-    expect(r.outcomes.get("n1")).toMatchObject({ kind: "linked", via: "name" });
-  });
-
-  test("38a against 38b is a variation letter, never an ending", () => {
-    const nbCards = [nb({ id: "n1", cardNumber: "38a", ...who("Ken Griffey") })];
-    const parallelCards = [fetched({ ref: "p1", cardNumber: "38b", ...theirs("Ken Griffey") })];
     const r = linkCardsToSide(nbCards, parallelCards);
     expect(r.outcomes.get("n1")?.kind).not.toBe("linked");
     expect(r.unclaimed).toEqual(parallelCards);
@@ -1017,6 +1011,16 @@ describe("linkCardsToSide — tags break a tie (NEO-1107)", () => {
     expect(r.contested).toEqual([]);
   });
 
+  test("a side that sends no tag cannot settle a tie on tags", () => {
+    for (const tags of [undefined, ["SP", "RC", "unmatched-sl"]]) {
+      const rows = [row("r", tags)];
+      const r = linkCardsToSide([card("t", ["BTS"]), card("p", [])], rows);
+      expect(r.linked).toBe(0);
+      expect(r.outcomes.get("p")).toEqual({ kind: "ambiguous" });
+      expect(r.contested).toEqual(rows);
+    }
+  });
+
   test("tags never block an exactly-one match", () => {
     const r = linkCardsToSide([card("t", ["BTS"])], [row("r", ["IH"])]);
     expect(r.outcomes.get("t")).toMatchObject({ kind: "linked" });
@@ -1075,8 +1079,32 @@ describe("linkCardsToSide — the variation's name is the key (NEO-1107)", () =>
   });
 
   test("another letter needs the names equal, not only contained", () => {
-    const r = linkCardsToSide([base("a", "38c", "Image")], [row("r", "38b", "Image Variation")]);
+    const r = linkCardsToSide([base("a", "38c", "Image")], [row("r", "38b", "Throwback Image")]);
     expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["Image Variation", "Gold Wave Image Var."],
+    ["Image", "Image Variation"],
+    ["Etch Variations", "Etch VAR"],
+    ["Variation", "Image Variation"],
+  ])("the generic word says nothing: %s against %s is one variation", (mine, theirs) => {
+    const r = linkCardsToSide([base("a", "38b", mine)], [row("r", "38b", theirs)]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test("equal once the generic word is gone settles another letter", () => {
+    const r = linkCardsToSide([base("a", "38c", "Image Var.")], [row("r", "38b", "Image Variation")]);
+    expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "key" });
+  });
+
+  test.each([
+    ["Award Winner", "Etch Variation"],
+    ["Art Variation", "Heart Image Variation"],
+  ])("%s against %s differs: containment is by whole words", (mine, theirs) => {
+    const r = linkCardsToSide([base("a", "38b", mine)], [row("r", "38b", theirs)]);
+    expect(r.outcomes.get("a")).toEqual({ kind: "none" });
+    expect(r.unclaimed).toHaveLength(1);
   });
 
   test("a blank name does not block the same number", () => {
@@ -1118,6 +1146,14 @@ describe("linkCardsToSide — the name tier (NEO-1107)", () => {
     const r = linkCardsToSide([card("a", "22")], [row("r", "DOM-AB")]);
     expect(r.outcomes.get("a")).toMatchObject({ kind: "linked", via: "name" });
     expect(r.ownNumbers.get("a")).toBe("DOM-AB");
+  });
+
+  test.each([
+    ["DK-38", "DK-38b", { nb: "DK-" }],
+    ["38b", "DK-38", { fetched: "DK-" }],
+  ])("%s against %s is one stem once the set's prefix is off, never by name", (mine, theirs, prefixes) => {
+    const r = linkCardsToSide([card("a", mine)], [row("r", theirs)], prefixes);
+    expect(r.outcomes.get("a")?.kind).not.toBe("linked");
   });
 
   test("two numbers of one kind never pair by name", () => {
