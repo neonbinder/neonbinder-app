@@ -46,6 +46,7 @@ import {
   isAbortTimeout,
   logMarketplaceLimiter,
   scrubLogText,
+  errorForLog,
 } from "./lib/marketplaceFetchFailure";
 
 const MAX_INPUT_LENGTH = 256;
@@ -900,7 +901,7 @@ export const saveCredentials = action({
           message: `Credentials deleted successfully for ${args.site}`,
         };
       } catch (error) {
-        console.error(`[saveCredentials] delete site=${args.site} threw:`, error);
+        console.error(`[saveCredentials] delete site=${args.site} threw:`, errorForLog(error));
         return {
           success: false,
           message: "Failed to delete credentials",
@@ -1845,7 +1846,7 @@ async function refreshSiteToken(
       console.warn(`[refreshSiteToken] no refresh handler for site: ${site}`);
       return false;
     } catch (error) {
-      console.error(`[refreshSiteToken] ${site} refresh threw:`, error);
+      console.error(`[refreshSiteToken] ${site} refresh threw:`, errorForLog(error));
       return false;
     }
   }, false);
@@ -1983,7 +1984,10 @@ export const testSiteCredentials = action({
             };
         }
       } catch (error) {
-        console.error(`[testSiteCredentials] Error testing credentials for ${args.site}:`, error);
+        console.error(
+          `[testSiteCredentials] Error testing credentials for ${args.site}:`,
+          errorForLog(error),
+        );
         return {
           success: false,
           message: "Authentication test failed. Please check your credentials and try again.",

@@ -136,6 +136,7 @@ import {
   failedChecklistSides,
   failureFromMessage,
   type FetchFailure,
+  errorForLog,
 } from "./lib/marketplaceFetchFailure";
 import {
   cardNumberStem,
@@ -15426,7 +15427,7 @@ async function fetchAggregatedOptionsFor(
     } else {
       const msg = slOutcome.reason instanceof Error ? slOutcome.reason.message : "Unknown error";
       platformErrors.sportlots = msg;
-      console.error(`[fetchAggregatedOptions] SportLots error:`, slOutcome.reason);
+      console.error(`[fetchAggregatedOptions] SportLots error:`, errorForLog(slOutcome.reason));
     }
 
     if (bscOutcome.kind === "skipped") {
@@ -15459,7 +15460,7 @@ async function fetchAggregatedOptionsFor(
     } else {
       const msg = bscOutcome.reason instanceof Error ? bscOutcome.reason.message : "Unknown error";
       platformErrors.bsc = msg;
-      console.error(`[fetchAggregatedOptions] BSC error:`, bscOutcome.reason);
+      console.error(`[fetchAggregatedOptions] BSC error:`, errorForLog(bscOutcome.reason));
     }
 
     // Debug: log platform errors and result counts
@@ -19416,7 +19417,7 @@ export const fetchCardChecklist = action({
             ...(cacheSetId ? { cacheSetId } : {}),
           },
         ).catch((err) => {
-          console.error(`[fetchCardChecklist] SportLots error:`, err);
+          console.error(`[fetchCardChecklist] SportLots error:`, errorForLog(err));
           return { success: false, cards: [] as SlCard[], message: String(err) };
         });
         if (!result.success) {
@@ -19506,7 +19507,7 @@ export const fetchCardChecklist = action({
             ...(cacheSetId ? { cacheSetId } : {}),
           },
         ).catch((err) => {
-          console.error(`[fetchCardChecklist] BSC error:`, err);
+          console.error(`[fetchCardChecklist] BSC error:`, errorForLog(err));
           return { success: false, cards: [] as any[], message: String(err) };
         });
       };

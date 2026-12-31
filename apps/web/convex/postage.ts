@@ -22,7 +22,11 @@ import { api, internal } from "./_generated/api";
 import { ConvexError, v } from "convex/values";
 import { getCurrentUserId } from "./auth";
 import { browserAuthHeaders, browserFetch, credKey } from "./credentials";
-import { postalAddressValidator } from "./schema";
+import {
+  postalAddressValidator,
+  trackerSnapshotValidator,
+  trackingScanValidator,
+} from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { TrackerSnapshot } from "./shipmentTracking";
 import { MAX_ORDERS_PER_LABEL } from "./shipping";
@@ -44,6 +48,26 @@ const MAX_WEIGHT_OZ = 13;
  * seller's per-key rate budget — the same 60/min bucket the buy path uses.
  */
 const REFRESH_COOLDOWN_MS = 60_000;
+
+function pickFields<T extends object>(value: T, fields: object): T {
+  return Object.fromEntries(
+    Object.entries(value).filter(([key]) => Object.prototype.hasOwnProperty.call(fields, key)),
+  ) as T;
+}
+
+/**
+ * NEO-1150 — the browser service's tracker, cut to the fields our validators
+ * name. A field they don't know would fail `recordLabelPurchase`: the history
+ * row is lost and the validator's error prints the whole row, address included.
+ */
+function knownTrackerFields(tracker: TrackerSnapshot | undefined): TrackerSnapshot | undefined {
+  if (!tracker) return tracker;
+  const known = pickFields(tracker, trackerSnapshotValidator.fields);
+  if (Array.isArray(known.scans)) {
+    known.scans = known.scans.map((scan) => pickFields(scan, trackingScanValidator.fields));
+  }
+  return known;
+}
 
 const rateQuoteValidator = v.object({
   shipmentId: v.string(),
@@ -470,10 +494,12 @@ export const clearEasypostKey = action({
     try {
       await ctx.runAction(internal.shipmentTracking.removeWebhook, { userId });
     } catch (err) {
+      // NEO-1150 — the name only, here and below: a validator error's message
+      // prints the rejected object, a buyer's address with it.
       console.error(
         JSON.stringify({
           msg: "easypost_webhook_remove_failed",
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }
@@ -649,7 +675,7 @@ export const buyLetterLabel = action({
         weightOz: args.weightOz,
         toAddress: args.to,
         labelUrl: bought.labelUrl,
-        tracker: bought.tracker,
+        tracker: knownTrackerFields(bought.tracker),
       });
       historySaved = true;
     } catch (err) {
@@ -657,7 +683,7 @@ export const buyLetterLabel = action({
         JSON.stringify({
           msg: "label_purchase_record_failed",
           shipmentId: bought.shipmentId,
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }
@@ -678,7 +704,7 @@ export const buyLetterLabel = action({
           JSON.stringify({
             msg: "label_orders_link_failed",
             shipmentId: bought.shipmentId,
-            error: err instanceof Error ? err.message : String(err),
+            error: err instanceof Error ? err.name : "unknown",
           }),
         );
       }
@@ -702,7 +728,7 @@ export const buyLetterLabel = action({
       console.error(
         JSON.stringify({
           msg: "easypost_webhook_schedule_failed",
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof Error ? err.name : "unknown",
         }),
       );
     }

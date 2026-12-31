@@ -180,7 +180,10 @@ describe("fetchBscSelectorOptions — the filters retry loop", () => {
     const r = await call(t);
     expect(r).toEqual({ success: false, options: [], message: "BSC API request failed: fetch failed" });
     // The caller's own read of the 503 body, after the recorder's clone.
-    expect(errors.some((l) => l.includes("BSC API 503 (attempt 1/3): BSC is down for maintenance zzz"))).toBe(true);
+    // Logged scrubbed (NEO-1150): the long run is redacted, and the end still shows it was all read.
+    expect(
+      errors.some((l) => l.includes("BSC API 503 (attempt 1/3): BSC is down for maintenance <redacted> END-OF-BODY")),
+    ).toBe(true);
     const stored = await rows(t);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({

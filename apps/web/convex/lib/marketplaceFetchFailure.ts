@@ -131,6 +131,15 @@ export function scrubLogText(
 }
 
 /**
+ * A caught value as a log line may carry it (NEO-1150): its name and scrubbed
+ * message, never the object, which can hold request data.
+ */
+export function errorForLog(err: unknown): string {
+  if (err instanceof Error) return `${err.name}: ${scrubLogText(err.message)}`;
+  return scrubLogText(String(err)) ?? "";
+}
+
+/**
  * A failure read off a free-text message, for the paths that carry no
  * structured `failure`: a thrown `runAction`, or an adapter that predates it.
  * Patterns are the adapters' own wording.

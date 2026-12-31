@@ -933,6 +933,22 @@ describe("POST /webhooks/easypost/<token>", () => {
 
 // ─── getMyTrackingSetup ──────────────────────────────────────────────────────
 
+describe("GET /webhooks/easypost/<token> (NEO-1150)", () => {
+  test("answers 405 with no body and logs nothing", async () => {
+    const t = convexTest(schema, modules);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await t.fetch(`/webhooks/easypost/${TOKEN}`, { method: "GET" });
+
+    expect(response.status).toBe(405);
+    expect(await response.text()).toBe("");
+    expect([...log.mock.calls, ...warn.mock.calls, ...error.mock.calls]).toHaveLength(0);
+    vi.restoreAllMocks();
+  });
+});
+
 describe("getMyTrackingSetup", () => {
   test("never returns the url token or the secret", async () => {
     const t = convexTest(schema, modules);
@@ -1779,6 +1795,79 @@ describe("postage.buyLetterLabel", () => {
       expect(bought.historySaved).toBe(true);
       expect(bought.ordersLinked).toBe(false);
       expect((await t.run(async (ctx: Ctx) => ctx.db.get(a)))?.labelPurchaseId).toBeUndefined();
+    });
+  });
+
+  describe("what the browser service sends is not trusted (NEO-1150)", () => {
+    async function buyReturning(tracker: unknown) {
+      const t = convexTest(schema, modules);
+      await t.run(async (ctx: Ctx) =>
+        ctx.db.insert("userProfiles", {
+          userId: USER,
+          returnAddress: { ...ADDRESS, name: "Seller" },
+        }),
+      );
+      await seedWebhookRow(t, { webhookId: "hook_1" });
+      stubFetch(async () =>
+        jsonResponse({
+          shipmentId: SHIPMENT,
+          trackingCode: "9400100000000000000000",
+          labelUrl: "https://easypost-files.example/label.png",
+          amountCents: 78,
+          tracker,
+        }),
+      );
+      const bought = await t.withIdentity({ subject: USER }).action(api.postage.buyLetterLabel, {
+        shipmentId: SHIPMENT,
+        rateId: "rate_1",
+        weightOz: 1,
+        to: ADDRESS,
+      });
+      const row = await t.run(async (ctx: Ctx) =>
+        ctx.db
+          .query("labelPurchases")
+          .withIndex("by_user", (q) => q.eq("userId", USER))
+          .first(),
+      );
+      return { bought, row };
+    }
+
+    test("a field we don't know, on the tracker or on a scan, still records the label", async () => {
+      const { bought, row } = await buyReturning({
+        trackerId: "trk_new",
+        status: "in_transit",
+        updatedAt: 2_000,
+        carrierDetail: { service: "First" },
+        scans: [{ at: 1_000, status: "in_transit", message: "Origin", facility: "F1" }],
+      });
+
+      expect(bought.historySaved).toBe(true);
+      expect(row?.trackingStatus).toBe("in_transit");
+      expect(row?.scans).toEqual([{ at: 1_000, status: "in_transit", message: "Origin" }]);
+    });
+
+    test("a failed history write logs the error's name, never the address it quotes", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      // A known field of the wrong type still fails the mutation, and the
+      // validator's message quotes the value it refused.
+      const { bought, row } = await buyReturning({
+        trackerId: "trk_new",
+        status: [ADDRESS.line1],
+        updatedAt: 2_000,
+        scans: [],
+      });
+      const lines = error.mock.calls.map((c) => c.join(" "));
+      error.mockRestore();
+
+      expect(bought.historySaved).toBe(false);
+      expect(row).toBeNull();
+      const line = lines.find((l) => l.includes("label_purchase_record_failed"));
+      expect(JSON.parse(line!)).toEqual({
+        msg: "label_purchase_record_failed",
+        shipmentId: SHIPMENT,
+        error: "Error",
+      });
+      expect(lines.join("\n")).not.toContain(ADDRESS.line1);
     });
   });
 

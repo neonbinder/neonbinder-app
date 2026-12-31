@@ -419,6 +419,30 @@ describe("saveCredentials — clear branch (atomic flag update, replaces deleteS
   });
 });
 
+describe("what a failed credential call logs (NEO-1150)", () => {
+  test("a timed-out delete logs no user id, though the thrown path held it", async () => {
+    const t = convexTest(schema, modules);
+    await seedHasCredentials(t, USER_A, SITE);
+    stubFetch(async () => {
+      throw new DOMException("aborted", "TimeoutError");
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await t
+      .withIdentity({ subject: USER_A })
+      .action(api.credentials.saveCredentials, { site: SITE });
+    const calls = error.mock.calls;
+    error.mockRestore();
+
+    expect(result).toEqual({ success: false, message: "Failed to delete credentials" });
+    const call = calls.find((c) => String(c[0]).startsWith("[saveCredentials] delete"));
+    // A string, never the Error object.
+    expect(call?.[1]).toBe(
+      "Error: Browser service request timed out after 15s: /credentials/<key>",
+    );
+  });
+});
+
 describe("saveCredentials — rejects unsupported sites without any network call", () => {
   test("returns an error and never calls fetch for an unknown site", async () => {
     const t = convexTest(schema, modules);

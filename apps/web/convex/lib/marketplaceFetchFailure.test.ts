@@ -11,6 +11,7 @@ import {
   failureFromMessage,
   isAbortTimeout,
   scrubLogText,
+  errorForLog,
 } from "./marketplaceFetchFailure";
 
 describe("scrubLogText — nothing secret or addressable reaches a log", () => {
@@ -162,5 +163,18 @@ describe("failedChecklistSides — a failed side is never an empty side (NEO-387
     });
     expect(out.map((f) => f.side)).toEqual(["bsc", "sportlots"]);
     expect(out[0].failure.kind).toBe("timeout");
+  });
+});
+
+describe("errorForLog (NEO-1150)", () => {
+  test("is the error's name and scrubbed message, with no stack or extra fields", () => {
+    const err = Object.assign(new TypeError("token=abc123 at https://example.com/x?sid=1"), {
+      request: { address: "1 Card Way" },
+    });
+    expect(errorForLog(err)).toBe("TypeError: token=<redacted> at <url>");
+  });
+
+  test("scrubs a thrown value that is not an Error", () => {
+    expect(errorForLog("cookie=abc123")).toBe("cookie=<redacted>");
   });
 });
