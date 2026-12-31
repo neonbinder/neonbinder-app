@@ -9,8 +9,9 @@
 //      ends in hard asserts (R2).
 //   1. One card numbered NNO with a print run of 1 in a per-attempt hand-made set of the worker's own sport;
 //      its stored title never says NNO, nor does a regenerated one or what the drawer says it was built from.
-//      Then "#NNO" is typed onto the end of it and saved. A box, every other box in-person BEFORE MySlabs
-//      connects, then MySlabs connected.
+//      The regenerated one gains "/1" and nothing else: the print run was set after the title was stored, and
+//      that edit leaves a stored title alone. Then "#NNO" is typed onto the end of it and saved. A box, every
+//      other box in-person BEFORE MySlabs connects, then MySlabs connected.
 //   2. Two copies in the box, both 1/1s from the start: the first ($12) with its Title add-on offered and
 //      left blank, the second ($34) through "Add another copy", which says another copy has this title.
 //      Sync: "Synced, 1 listed", and MySlabs holds ONE slab for the set, the first copy's.
@@ -27,9 +28,9 @@
 //
 // What would turn this red: both copies listing under one title or as one slab, the second copy held as an
 // error on Sync status, a slab sent at the other copy's price, an add-on missing from the slab's title,
-// "NNO" in the title NB writes, in its "Title built from" list or in the second slab's title, the typed "#NNO"
-// cut from the first slab's, a sale taking the wrong copy or the other slab down, a Pick List row that does not
-// say which copy sold.
+// "NNO" in the title NB writes, in its "Title built from" list or in the second slab's title, a regenerated
+// title without "/1" or changed in any other way, the typed "#NNO" cut from the first slab's, a sale
+// taking the wrong copy or the other slab down, a Pick List row that does not say which copy sold.
 //
 // Waits. Every step gets the standard 7 s (GUIDE hard rule 3); `LAUNCH_GATE` is for full page loads.
 //
@@ -201,18 +202,22 @@ test(
     // R9: the Set Builder drill helper is inside addCustomCard.
     await addCustomCard(page, env, { set, variantType: "Insert", insertName: INSERT, cardNumber: NUM, playerName: subject });
     await setPrintRunOfOne(page, NUM);
-    // The card's title as NB wrote it.
+    // The card's title as NB wrote it when the card was added, before it had a print run.
     await editCardButton(page, NUM).click();
     const cardDrawer = page.getByRole("dialog", { name: /^Card #/ });
     const storedTitle = cardDrawer.getByRole("textbox", { name: "Card title", exact: true });
     await expect(storedTitle).toHaveValue(new RegExp(`\\b${set}\\b.*\\b${subject}\\b`));
-    const generatedTitle = await storedTitle.inputValue();
-    expect(generatedTitle, "the unnumbered card's title never says so (NEO-1075)").not.toContain(NUM);
+    const bornTitle = await storedTitle.inputValue();
+    expect(bornTitle, "the unnumbered card's title never says so (NEO-1075)").not.toContain(NUM);
+    const sportTail = ` ${target.sport}`;
+    expect(bornTitle.endsWith(sportTail), `the title ends with the sport: ${bornTitle}`).toBe(true);
     // The facts behind it, up as soon as the drawer has them: the set is one, the missing number is not.
     const builtFrom = cardDrawer.getByRole("list", { name: "Title built from", exact: true }).getByRole("listitem");
     await expect(builtFrom.filter({ hasText: set })).toHaveCount(1);
     await expect(builtFrom.filter({ hasText: /nno/i })).toHaveCount(0);
-    // Rebuilt from those same facts, it is the same title (one with NNO in it would show here).
+    // Rebuilt from the card as it is now, it gains exactly the print run, before the sport (a missing number
+    // would show here).
+    const generatedTitle = `${bornTitle.slice(0, -sportTail.length)} /1${sportTail}`;
     const regenerate = cardDrawer.getByRole("button", { name: "Regenerate card title", exact: true });
     await regenerate.click();
     await expect(regenerate).toBeVisible();
@@ -224,8 +229,8 @@ test(
     // lists under.
     const sharedTitle = `${generatedTitle} #${NUM}`;
     // The copy with words of its own: the title plus the add-on, without the typed "#NNO". At 80 or under
-    // nothing else is dropped (the sport makes way only over the limit). At their longest (worker 11, a
-    // five-digit token) these are 73 and 78.
+    // nothing else is dropped (the sport makes way only over the limit). At their longest, "/1" included (a
+    // two-digit worker, a five-digit random in the token), these are 73 and 78.
     const titleB = `${generatedTitle} ${ADD_ON}`;
     expect(sharedTitle.length, `the title has room for "#${NUM}": ${sharedTitle}`).toBeLessThanOrEqual(80);
     expect(titleB.length, `the title has room for the add-on: ${titleB}`).toBeLessThanOrEqual(80);
