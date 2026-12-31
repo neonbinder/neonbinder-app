@@ -6,11 +6,13 @@
 
 import { describe, expect, test } from "vitest";
 import {
+  LOG_INPUT_MAX,
   LOG_MESSAGE_MAX,
   failedChecklistSides,
   failureFromMessage,
   isAbortTimeout,
   scrubLogText,
+  errorForLog,
 } from "./marketplaceFetchFailure";
 
 describe("scrubLogText — nothing secret or addressable reaches a log", () => {
@@ -34,6 +36,17 @@ describe("scrubLogText — nothing secret or addressable reaches a log", () => {
     expect(out).not.toContain("t0k3n");
     expect(out).not.toContain("hunter2");
     expect(out).toContain("Bearer <redacted>");
+  });
+
+  test("a quoted JSON pair is redacted, and a bare pair reads as before", () => {
+    expect(scrubLogText('{"token":"abc123"}')).toBe('{"token":"<redacted>"}');
+    expect(scrubLogText('"password":"hunter2"')).toBe('"password":"<redacted>"');
+    expect(scrubLogText("token=abc")).toBe("token=<redacted>");
+  });
+
+  test("only the first part of a long message is read", () => {
+    const out = scrubLogText(`https://example.com/${"a".repeat(LOG_INPUT_MAX)} tail`);
+    expect(out).toBe("<url>");
   });
 
   test("a credential-key path and a long opaque run are redacted", () => {
@@ -162,5 +175,18 @@ describe("failedChecklistSides — a failed side is never an empty side (NEO-387
     });
     expect(out.map((f) => f.side)).toEqual(["bsc", "sportlots"]);
     expect(out[0].failure.kind).toBe("timeout");
+  });
+});
+
+describe("errorForLog (NEO-1150)", () => {
+  test("is the error's name and scrubbed message, with no stack or extra fields", () => {
+    const err = Object.assign(new TypeError("token=abc123 at https://example.com/x?sid=1"), {
+      request: { address: "1 Card Way" },
+    });
+    expect(errorForLog(err)).toBe("TypeError: token=<redacted> at <url>");
+  });
+
+  test("scrubs a thrown value that is not an Error", () => {
+    expect(errorForLog("cookie=abc123")).toBe("cookie=<redacted>");
   });
 });

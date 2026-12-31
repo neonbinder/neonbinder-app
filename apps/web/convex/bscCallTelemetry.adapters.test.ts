@@ -175,12 +175,16 @@ describe("fetchBscSelectorOptions — the filters retry loop", () => {
 
   test("http, timeout, network: every attempt recorded; errText still reads the full body; message unchanged", async () => {
     const t = convexTest(schema, modules);
-    const body = "BSC is down for maintenance " + "z".repeat(5000) + " END-OF-BODY";
+    // Long, but inside what the log scrubber reads (`LOG_INPUT_MAX`).
+    const body = "BSC is down for maintenance " + "z".repeat(3000) + " END-OF-BODY";
     stubSteps([{ status: 503, body }, "timeout", "network"]);
     const r = await call(t);
     expect(r).toEqual({ success: false, options: [], message: "BSC API request failed: fetch failed" });
     // The caller's own read of the 503 body, after the recorder's clone.
-    expect(errors.some((l) => l.includes("BSC API 503 (attempt 1/3): BSC is down for maintenance zzz"))).toBe(true);
+    // Logged scrubbed (NEO-1150): the long run is redacted, and the end still shows it was all read.
+    expect(
+      errors.some((l) => l.includes("BSC API 503 (attempt 1/3): BSC is down for maintenance <redacted> END-OF-BODY")),
+    ).toBe(true);
     const stored = await rows(t);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({
@@ -225,6 +229,44 @@ describe("fetchBscSelectorOptions — the filters retry loop", () => {
 
 const SCOPE = { sport: ["baseball"], year: ["1996"], setName: ["score"], variant: ["insert"] };
 const card = (n: number) => ({ id: `bsc-${n}`, cardNo: String(n), players: `Player ${n}`, setName: "score" });
+
+describe("fetchAggregatedOptions — the platform errors line (NEO-1150)", () => {
+  test("logs a scrubbed copy and returns the text as it was", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Hockey",
+        platformData: { bsc: { b0: "hockey" }, sportlots: { s0: "HK" } },
+        platformSlotSeq: { bsc: 1, sportlots: 1 },
+        children: [],
+        lastUpdated: Date.now(),
+      }),
+    );
+    const secret = "upstream refused token=abc123 at https://internal.example/x";
+    // BSC fails; SportLots answers, so the warning reaches the returned message.
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      if (!String(url).includes("newinven.tpl")) throw new TypeError(secret);
+      return new Response('<form><select name="yr"><Option value="1997">1997</Option></select></form>', {
+        headers: { "content-type": "text/html" },
+      });
+    }) as typeof fetch);
+
+    const result = await t.withIdentity(ADMIN).action(api.selectorOptions.fetchAggregatedOptions, {
+      level: "year",
+      parentId: sportId,
+      parentFilters: { sport: "Hockey" },
+    });
+    await drainScheduled(t);
+
+    expect(result.success).toBe(true);
+    expect(result.message).toContain(secret);
+    const line = errors.find((l) => l.includes("Platform errors for year"));
+    expect(line).toContain("token=<redacted> at <url>");
+    expect(line).not.toContain("abc123");
+    expect(line).not.toContain("internal.example");
+  });
+});
 
 describe("fetchBscChecklist — the checklist doFetch", () => {
   const call = (t: ReturnType<typeof convexTest>, variantName: string[]) =>

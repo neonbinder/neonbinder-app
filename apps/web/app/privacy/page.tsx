@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-12-30", label: "December 30, 2026" };
+const LAST_UPDATED = { iso: "2026-12-31", label: "December 31, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -370,6 +370,12 @@ export default function PrivacyPage() {
               your name, email, addresses or card details. PostHog session recording is switched off.
             </P>
             <P>
+              Our servers also keep logs of what the app did and when: which function ran, how long it
+              took and whether it failed. A log can include your account id. Logs aren&apos;t meant to
+              hold your name, email, addresses or a buyer&apos;s details, though once in a while an error
+              can quote the data it refused.
+            </P>
+            <P>
               We use Sentry to catch errors and slow pages. Sentry also replays a sample of visits (about
               one in ten, and visits where something broke) so we can see what went wrong. Every bit of
               text on the screen and everything you type is masked in those replays, and the private
@@ -416,6 +422,10 @@ export default function PrivacyPage() {
               <li><strong className="text-ink font-semibold">Anthropic</strong> to help identify cards from scans.</li>
               <li><strong className="text-ink font-semibold">PostHog</strong> for analytics.</li>
               <li><strong className="text-ink font-semibold">Sentry</strong> for error reports.</li>
+              <li>
+                <strong className="text-ink font-semibold">Axiom</strong> to keep our server logs, so we
+                can track down problems.
+              </li>
               <li><strong className="text-ink font-semibold">EasyPost</strong>, if you buy postage.</li>
               <li>
                 <strong className="text-ink font-semibold">The marketplaces you connect</strong>
@@ -516,6 +526,7 @@ export default function PrivacyPage() {
               set&apos;s inserts and parallels to parts of its checklist go when those are rebuilt or
               deleted. When you ask us to delete your account, we delete it and the data tied to it.
               PostHog and Sentry keep analytics and error reports for their own standard periods.
+              Server logs at Axiom are deleted after 30 days.
             </P>
           </Section>
 
