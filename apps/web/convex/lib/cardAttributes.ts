@@ -272,6 +272,21 @@ export function withoutAttribute(
   return attrs.filter((a) => !isChip(a, want, tags));
 }
 
+/**
+ * NEO-1107 — `attributes` with the `NUM` chip set to match the card: present
+ * exactly when the card has a print run or its OWN marketplace row is tagged
+ * numbered. Only `NUM` (and its bare "SN" spelling) is added or removed; the
+ * rest keep their order.
+ */
+export function withNumberedChip(
+  attributes: ReadonlyArray<string>,
+  card: { printRun?: number; rowAttributes?: ReadonlyArray<string> | null },
+): string[] {
+  const numbered = card.printRun !== undefined || hasAttribute(card.rowAttributes, "NUM");
+  if (!numbered) return withoutAttribute(attributes, "NUM");
+  return hasAttribute(attributes, "NUM") ? [...attributes] : [...attributes, "NUM"];
+}
+
 /** The chips whose detail lives in `cardChecklist.cardError`. */
 export const ERROR_DETAIL_TOKENS: ReadonlyArray<string> = ["ERR", "UER"];
 

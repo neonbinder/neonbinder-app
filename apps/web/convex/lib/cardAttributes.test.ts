@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  withNumberedChip,
   ATTRIBUTE_TOKENS,
   CARD_TRAIT_FEATURE_KEYS,
   CARD_TYPE_CHIP_TOKENS,
@@ -442,5 +443,19 @@ describe("a tag whose chip is RC in the vocabulary (NEO-743, NEO-915: RC keeps i
     expect(cardTraits({ attributes: ["CO", "HC"] }, tags).other).toEqual(["CO", "HC"]);
     expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
     expect(withoutAttribute(["RC", "HC", "CO", "Foo"], "CO", tags)).toEqual(["RC", "HC", "Foo"]);
+  });
+});
+
+describe("withNumberedChip (NEO-1107)", () => {
+  test("adds NUM for a print run or a numbered row, and keeps the rest in order", () => {
+    expect(withNumberedChip(["RC", "BTS"], { printRun: 10 })).toEqual(["RC", "BTS", "NUM"]);
+    expect(withNumberedChip(["RC"], { rowAttributes: ["NUM"] })).toEqual(["RC", "NUM"]);
+    expect(withNumberedChip(["RC"], { rowAttributes: ["SN"] })).toEqual(["RC", "NUM"]);
+    expect(withNumberedChip(["NUM", "RC"], { printRun: 1 })).toEqual(["NUM", "RC"]);
+  });
+
+  test("removes a carried NUM when the card is not numbered", () => {
+    expect(withNumberedChip(["RC", "NUM", "BTS"], { rowAttributes: ["SP"] })).toEqual(["RC", "BTS"]);
+    expect(withNumberedChip(["SN", "RC"], {})).toEqual(["RC"]);
   });
 });

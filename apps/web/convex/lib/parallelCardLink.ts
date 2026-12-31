@@ -30,7 +30,7 @@
  *   2. WHO is on the card — `playersKey` of the names printed on it
  *      (`playerLinks[].nameOnCard` plus any still-pending names), else
  *      `nameKey(cardName)`. A team card (no names, a team on it) is keyed on
- *      its number alone.
+ *      its number alone, or on its title when it has no number.
  *   3. Whether it is a VARIATION, on both ends. SportLots files a card and its
  *      variations under one number with one player, so without this every base
  *      card that has a variation would match two SportLots rows and fail the
@@ -38,6 +38,22 @@
  *
  * The first number tier that yields any candidate is the one used; a later
  * tier never widens an earlier one.
+ *
+ * ## What else is read (NEO-1107)
+ *
+ *   • NO NUMBER (blank / "NNO") is never a key, at any tier or in any reach
+ *     count: such a card is looked up by who is on it, among the fetched cards
+ *     that have no number either.
+ *   • VARIATION NAME is the key and the letter only confirms. Two names that
+ *     are both present and neither equals nor contains the other
+ *     (`suggestVariationPairings`) are different cards at every tier. The stem
+ *     tier crosses two different letters ("38c" / "38b") only on equal names.
+ *   • THE SOURCE'S OWN READING (`asListed`): what this marketplace calls and
+ *     numbers the NB card is tried first, then NB's strings, so a name or
+ *     number corrected in NB still links.
+ *   • TAGS (`attributes`, without the printing's own chips) only break a tie
+ *     on the full key: several candidates, or several claimants, narrow to
+ *     equal tag sets. An exactly-one match is never blocked by them.
  *
  * ## The guard, on BOTH ends (invariant 7)
  *
@@ -96,18 +112,26 @@
  *     add-new build's source cards already on the parallel). A fetched card
  *     that is an ending candidate of a card left unlinked is a TIE, not a new
  *     card: it is not in `unclaimed` (`tied`), so nothing is born from it.
+ *   • NAME (NEO-1107, last): the same players and variation flag, exactly one
+ *     such card on each whole side, and numbers of different KINDS
+ *     (`cardNumberClass`: "22" / "DOM-JHM"). "38" and "250" never pair.
+ *
+ * A fetched card some card claimed and no card linked is in `contested`.
  */
 
-import { cardNumberStem } from "../../lib/cards/variations";
+import { cardNumberStem, suggestVariationPairings, variationLabelKey } from "../../lib/cards/variations";
 import {
   MAX_CARD_NUMBER_LENGTH,
+  cardNumberClass,
   cardNumbersDifferByEnding,
   cardNumbersDifferOnlyByPrefix,
   exactChecklistNumber,
+  isNoNumber,
   splitCardNumberPrefix,
 } from "../../lib/cards/card-number";
 import { nameKey, playersKey } from "../../lib/cards/card-name";
 import { takeTrailingStaffCodes, type NameTagSet } from "../../lib/cards/staff-code-tokens";
+import { cardTraits } from "./cardAttributes";
 
 /** One NB card of the insert, reduced to what the key reads. */
 export type LinkableNbCard = {
@@ -122,7 +146,21 @@ export type LinkableNbCard = {
   /** Linked to a parent card, or carrying a variation name. */
   isVariation: boolean;
   cardVariation?: string;
+  /** The card's chips as stored; read only to break a tie. */
+  attributes?: string[];
+  /**
+   * NEO-1107 — this side's own reading of the card: the row the SOURCE's list
+   * holds under the card's ref. Tried before NB's strings. Absent, the card is
+   * read from NB's strings alone.
+   */
+  asListed?: ListedReading;
 };
+
+/** What one marketplace calls and numbers an NB card. A fetched row fits. */
+export type ListedReading = Pick<
+  FetchedParallelCard,
+  "cardNumber" | "cardName" | "players" | "isVariation" | "cardVariation" | "attributes" | "nameTags"
+>;
 
 /** One card the parallel's fetch returned on one side. */
 export type FetchedParallelCard = {
@@ -151,15 +189,17 @@ export type FetchedParallelCard = {
    * "RC") are not here and are not carried.
    */
   nameTags?: string[];
+  /** NEO-1107 — the row's tags as parsed ("BTS", "NUM", "SP"); read to break a tie. */
+  attributes?: string[];
 };
 
 /**
  * How a link was made: the full key, the number alone, an earlier link, a
- * number that differs from the NB card's only in its prefix (NEO-616), or one
+ * number that differs from the NB card's only in its prefix (NEO-616), one
  * that is the NB card's number plus (or minus) extra letters at the end
- * (NEO-917).
+ * (NEO-917), or the name alone across two kinds of number (NEO-1107).
  */
-export type LinkVia = "key" | "number" | "earlierLink" | "prefix" | "ending";
+export type LinkVia = "key" | "number" | "earlierLink" | "prefix" | "ending" | "name";
 
 export type CardLinkOutcome =
   | { kind: "linked"; card: FetchedParallelCard; via: LinkVia }
@@ -185,6 +225,24 @@ export type SideLinkResult = {
    * fetch order.
    */
   tied: FetchedParallelCard[];
+  /**
+   * NEO-1107 — fetched cards some card claimed by its key and no card linked,
+   * in fetch order. In neither `unclaimed` nor `tied`.
+   */
+  contested: FetchedParallelCard[];
+  /**
+   * NEO-1107 — NB card id → the number this side prints for its copy, where
+   * the link says the copy has its own: a `prefix`, `ending` or `name` link,
+   * or a variation under another letter. The caller still applies
+   * `preferCardNumber(own, the NB number)`.
+   */
+  ownNumbers: Map<string, string>;
+  /**
+   * NEO-1107 — NB card ids linked to a card numbered exactly as `asListed`
+   * numbers the NB card on this marketplace: the copy keeps NB's number. Such
+   * a card is never in `ownNumbers`.
+   */
+  sameNumberAsListed: Set<string>;
 };
 
 export type LinkOptions = {
@@ -229,7 +287,63 @@ function cardNameToCompare(cardName: string, nameTags: NameTagSet): string {
   return takeTrailingStaffCodes(cardName, nameTags).name;
 }
 
-function identityOf(card: LinkableNbCard, nameTags: NameTagSet): Identity {
+/** One way of reading an NB card: the source's own (`asListed`), or NB's. */
+type Reading = Omit<LinkableNbCard, "id" | "asListed">;
+
+/** The readings of a card, the source's own first. */
+function readingsOf(card: LinkableNbCard): Reading[] {
+  const listed = card.asListed;
+  if (!listed) return [card];
+  return [
+    {
+      cardNumber: listed.cardNumber,
+      cardName: listed.cardName,
+      namesOnCard: listed.players ?? [],
+      isTeamCard: card.isTeamCard,
+      isVariation: fetchedIsVariation(listed),
+      ...(listed.cardVariation ? { cardVariation: listed.cardVariation } : {}),
+      attributes: tagsOfRow(listed),
+    },
+    card,
+  ];
+}
+
+/** A marketplace row's tags: its attributes and the ones taken off its name. */
+function tagsOfRow(f: Pick<FetchedParallelCard, "attributes" | "nameTags">): string[] {
+  return [...(f.attributes ?? []), ...(f.nameTags ?? [])];
+}
+
+/**
+ * A tag set for comparing: every chip that says something about the card
+ * itself. `cardTraits().other` already leaves out the printing's chips (NUM,
+ * AU, RELIC, RC, SP, SSP, VAR, ...), the `unmatched-*` markers and print runs.
+ */
+function tagKey(attributes: readonly string[] | undefined): string {
+  return cardTraits({ attributes })
+    .other.map((t) => t.toUpperCase())
+    .filter((t) => t !== "REF-COLLISION")
+    .sort()
+    .join("\u0000");
+}
+
+/** Both variation names present, and neither equals nor contains the other. */
+function variationNamesDiffer(a: string | undefined, b: string | undefined): boolean {
+  const left = a?.trim();
+  const right = b?.trim();
+  return !!left && !!right && suggestVariationPairings([left], [right]).pairs.length === 0;
+}
+
+/** Both variation names present and the same. */
+function variationNamesEqual(a: string | undefined, b: string | undefined): boolean {
+  return !!a?.trim() && !!b?.trim() && variationLabelKey(a) === variationLabelKey(b);
+}
+
+/** The letters after a number ("38c" → "c"), "" when there are none. */
+function variationLetters(n: string): string {
+  return /^\d+([a-z]+)$/i.exec(n)?.[1].toUpperCase() ?? "";
+}
+
+function identityOf(card: Reading, nameTags: NameTagSet): Identity {
   const names = namesToCompare(card.namesOnCard, nameTags);
   if (names.length > 0) {
     return {
@@ -238,7 +352,7 @@ function identityOf(card: LinkableNbCard, nameTags: NameTagSet): Identity {
       nameKey: nameKey(cardNameToCompare(card.cardName, nameTags)),
     };
   }
-  if (card.isTeamCard) return { kind: "number" };
+  if (card.isTeamCard && !isNoNumber(card.cardNumber)) return { kind: "number" };
   return { kind: "name", key: nameKey(cardNameToCompare(card.cardName, nameTags)) };
 }
 
@@ -250,7 +364,7 @@ function identityOf(card: LinkableNbCard, nameTags: NameTagSet): Identity {
  * tiebreak, SKU carry). Never unique on its own: callers apply exactly-one.
  */
 export function cardKey(card: Omit<LinkableNbCard, "id">, nameTags: NameTagSet): string {
-  const who = identityOf({ ...card, id: "" }, nameTags);
+  const who = identityOf(card, nameTags);
   const whoKey =
     who.kind === "number" ? "#team" : who.kind === "players" ? `p:${who.key}` : `n:${who.key}`;
   // Case kept (NEO-489): "1a" and "1A" are two checklist entries. Both ends
@@ -274,16 +388,37 @@ function sameWho(id: Identity, f: FetchedParallelCard, nameTags: NameTagSet): bo
 
 /**
  * NEO-917 — is a marketplace card the same player(s) as an NB card, by the
- * linker's own name test (`sameWho`)? A card keyed on its number alone (a team
- * card) names no player, so it is never the same player as anything.
+ * linker's own name test (`sameWho`)? A card keyed on its number alone (a
+ * numbered team card) names no player, so it is never the same player as
+ * anything. A team card with no number is read by its title.
  */
 export function sameWhoAsCard(
   card: LinkableNbCard,
   f: FetchedParallelCard,
   nameTags: NameTagSet,
 ): boolean {
-  const who = identityOf(card, nameTags);
-  return who.kind !== "number" && sameWho(who, f, nameTags);
+  return readingsOf(card).some((reading) => {
+    const who = identityOf(reading, nameTags);
+    return who.kind !== "number" && sameWho(who, f, nameTags);
+  });
+}
+
+/**
+ * NEO-1107 — a marketplace row read as a card, to ask the linker about it.
+ * Shaped as a stored card would be: its roster, its team shape, its tags.
+ */
+export function rowAsCard(f: FetchedParallelCard, id: string): LinkableNbCard {
+  const namesOnCard = (f.players ?? []).map((n) => n.trim()).filter(Boolean);
+  return {
+    id,
+    cardNumber: f.cardNumber,
+    cardName: f.cardName,
+    namesOnCard,
+    isTeamCard: namesOnCard.length === 0 && (f.teams?.length ?? 0) > 0,
+    isVariation: fetchedIsVariation(f),
+    ...(f.cardVariation?.trim() ? { cardVariation: f.cardVariation } : {}),
+    attributes: tagsOfRow(f),
+  };
 }
 
 /** Name suffixes that are not a surname: "Ken Griffey Jr." → "griffey". */
@@ -313,7 +448,7 @@ function fetchedNames(f: FetchedParallelCard, nameTags: NameTagSet): string[] {
  * common between the NB card's printed names (else its title) and the
  * marketplace card's.
  */
-function namesLooselyAgree(card: LinkableNbCard, f: FetchedParallelCard, nameTags: NameTagSet): boolean {
+function namesLooselyAgree(card: Reading, f: FetchedParallelCard, nameTags: NameTagSet): boolean {
   const nbNames = namesToCompare(card.namesOnCard, nameTags);
   const mine = surnamesOf(nbNames.length > 0 ? nbNames : [cardNameToCompare(card.cardName, nameTags)]);
   if (mine.size === 0) return false;
@@ -403,7 +538,13 @@ export function linkCardsToSide(
   const stripped = new Map<string, number[]>();
   const stem = new Map<string, number[]>();
   const fetchedSpellings: string[] = [];
+  // NEO-1107 — a card with no number is in none of the number indexes.
+  const unnumbered: number[] = [];
   fetched.forEach((f, i) => {
+    if (isNoNumber(f.cardNumber)) {
+      unnumbered.push(i);
+      return;
+    }
     push(exact, f.cardNumber.trim(), i);
     const kept = stripPrefixKeepCase(f.cardNumber, prefixes.fetched);
     fetchedSpellings.push(kept);
@@ -418,9 +559,15 @@ export function linkCardsToSide(
   const twinNumbers = new Set([
     ...caseTwins(fetchedSpellings),
     ...caseTwins(nbCards.map((c) => stripPrefixKeepCase(c.cardNumber, prefixes.nb))),
+    ...caseTwins(
+      nbCards.flatMap((c) =>
+        c.asListed ? [stripPrefixKeepCase(c.asListed.cardNumber, prefixes.nb)] : [],
+      ),
+    ),
   ]);
 
-  const numberTiers = (card: LinkableNbCard): Array<number[] | undefined> => {
+  const numberTiers = (card: Reading): Array<number[] | undefined> => {
+    if (isNoNumber(card.cardNumber)) return [];
     const kept = stripPrefixKeepCase(card.cardNumber, prefixes.nb);
     const s = kept.toUpperCase();
     if (twinNumbers.has(s)) {
@@ -430,18 +577,36 @@ export function linkCardsToSide(
       exact.get(card.cardNumber.trim()),
       strippedKept.get(kept),
       stripped.get(s),
-      card.isVariation ? stem.get(cardNumberStem(s).toUpperCase()) : undefined,
+      card.isVariation ? stemTier(card, s) : undefined,
     ];
   };
-  const sameVariation = (card: LinkableNbCard, i: number): boolean =>
-    fetchedIsVariation(fetched[i]) === card.isVariation;
+  /** The stem's cards; across two different letters, only on equal names. */
+  const stemTier = (card: Reading, s: string): number[] => {
+    const mine = variationLetters(s);
+    return (stem.get(cardNumberStem(s).toUpperCase()) ?? []).filter((i) => {
+      const theirs = variationLetters(
+        stripPrefixKeepCase(fetched[i].cardNumber, prefixes.fetched),
+      );
+      return (
+        !mine ||
+        !theirs ||
+        mine === theirs ||
+        variationNamesEqual(card.cardVariation, fetched[i].cardVariation)
+      );
+    });
+  };
+  const sameVariation = (card: Reading, i: number): boolean =>
+    fetchedIsVariation(fetched[i]) === card.isVariation &&
+    !variationNamesDiffer(card.cardVariation, fetched[i].cardVariation);
 
   /** The full key: number tier, variation, and who. */
-  const candidatesOf = (card: LinkableNbCard): number[] => {
+  const candidatesOf = (card: Reading): number[] => {
     const who = identityOf(card, options.nameTags);
     const accept = (i: number): boolean =>
       sameVariation(card, i) && sameWho(who, fetched[i], options.nameTags);
-    for (const tier of numberTiers(card)) {
+    // No number: who is on it, among the cards with no number either.
+    const tiers = isNoNumber(card.cardNumber) ? [unnumbered] : numberTiers(card);
+    for (const tier of tiers) {
       const hits = (tier ?? []).filter(accept);
       if (hits.length === 0) continue;
       if (hits.length > 1 && card.isVariation && card.cardVariation?.trim()) {
@@ -460,7 +625,7 @@ export function linkCardsToSide(
   };
 
   /** The number alone (variation-aware): the first tier with any hit. */
-  const numberCandidatesOf = (card: LinkableNbCard): number[] => {
+  const numberCandidatesOf = (card: Reading): number[] => {
     for (const tier of numberTiers(card)) {
       const hits = (tier ?? []).filter((i) => sameVariation(card, i));
       if (hits.length > 0) return hits;
@@ -468,23 +633,41 @@ export function linkCardsToSide(
     return [];
   };
 
+  const readings = new Map(nbCards.map((c) => [c.id, readingsOf(c)]));
+  /** The first reading that finds anything, and what it finds. */
+  const firstHits = (
+    card: LinkableNbCard,
+    hitsOf: (reading: Reading) => number[],
+  ): { hits: number[]; reading: Reading } => {
+    for (const reading of readings.get(card.id) ?? []) {
+      const hits = hitsOf(reading);
+      if (hits.length > 0) return { hits, reading };
+    }
+    return { hits: [], reading: card };
+  };
+
   // Every NB card that COUNTS a fetched card among its candidates claims it,
   // not only the cards with a single candidate: a fetched card two NB cards
   // could both be is not known to be either's.
   const candidates = new Map<string, number[]>();
   const claimsByFetched = new Map<number, number>();
+  // The tags of the reading that claimed, for the tie-break.
+  const claimTags = new Map<string, string>();
   // Reachable by NUMBER at any tier, from any card — the reverse end of the
   // spelling fallback's guard, deliberately wider than the forward end.
   const numberReach = new Map<number, number>();
   for (const card of nbCards) {
-    const hits = candidatesOf(card);
+    const { hits, reading } = firstHits(card, candidatesOf);
     candidates.set(card.id, hits);
+    claimTags.set(card.id, tagKey(reading.attributes));
     for (const i of hits) {
       claimsByFetched.set(i, (claimsByFetched.get(i) ?? 0) + 1);
     }
     const reach = new Set<number>();
-    for (const tier of numberTiers(card)) {
-      for (const i of tier ?? []) if (sameVariation(card, i)) reach.add(i);
+    for (const r of readings.get(card.id) ?? []) {
+      for (const tier of numberTiers(r)) {
+        for (const i of tier ?? []) if (sameVariation(r, i)) reach.add(i);
+      }
     }
     for (const i of reach) numberReach.set(i, (numberReach.get(i) ?? 0) + 1);
   }
@@ -497,7 +680,7 @@ export function linkCardsToSide(
     const split = splitCardNumberPrefix(f.cardNumber);
     if (split) push(byRemainder, split.remainder, i);
   });
-  const prefixCandidatesOf = (card: LinkableNbCard): number[] => {
+  const prefixCandidatesOf = (card: Reading): number[] => {
     const split = splitCardNumberPrefix(card.cardNumber);
     if (!split) return [];
     const who = identityOf(card, options.nameTags);
@@ -519,9 +702,9 @@ export function linkCardsToSide(
     push(byPrinted, printed, i);
     for (const base of endingBases(printed)) push(byEndingBase, base, i);
   });
-  const endingCandidatesOf = (card: LinkableNbCard): number[] => {
+  const endingCandidatesOf = (card: Reading): number[] => {
     const who = identityOf(card, options.nameTags);
-    // A team card is keyed on its number alone: no player to be "the same".
+    // A numbered team card is keyed on its number alone: no player to be "the same".
     if (who.kind === "number") return [];
     if (card.cardNumber.trim().length > MAX_CARD_NUMBER_LENGTH) return [];
     const printed = exactChecklistNumber(card.cardNumber);
@@ -540,15 +723,44 @@ export function linkCardsToSide(
       .sort((a, b) => a - b);
   };
 
+  // NEO-1107 — tags break a tie, and only a tie: a card with several
+  // candidates, or a candidate with several claimants, drops the pairs whose
+  // tags differ when it has one whose tags are equal.
+  const fetchedTags = fetched.map((f) => tagKey(tagsOfRow(f)));
+  const tagsEqual = (id: string, i: number): boolean => claimTags.get(id) === fetchedTags[i];
+  const rowsWithEqualClaim = new Set<number>();
+  for (const [id, hits] of candidates) {
+    for (const i of hits) if (tagsEqual(id, i)) rowsWithEqualClaim.add(i);
+  }
+  const narrowed = new Map<string, number[]>();
+  const narrowedClaims = new Map<number, number>();
+  for (const [id, hits] of candidates) {
+    const cardTied = hits.length > 1 && hits.some((i) => tagsEqual(id, i));
+    const kept = hits.filter(
+      (i) =>
+        tagsEqual(id, i) ||
+        !(cardTied || ((claimsByFetched.get(i) ?? 0) > 1 && rowsWithEqualClaim.has(i))),
+    );
+    narrowed.set(id, kept);
+    for (const i of kept) narrowedClaims.set(i, (narrowedClaims.get(i) ?? 0) + 1);
+  }
+
   const outcomes = new Map<string, CardLinkOutcome>();
   const taken = new Set<number>();
   for (const card of nbCards) {
     const hits = candidates.get(card.id) ?? [];
+    const kept = narrowed.get(card.id) ?? [];
     if (hits.length === 0) {
       outcomes.set(card.id, { kind: "none" });
-    } else if (hits.length === 1 && claimsByFetched.get(hits[0]) === 1) {
-      outcomes.set(card.id, { kind: "linked", card: fetched[hits[0]], via: "key" });
-      taken.add(hits[0]);
+    } else if (
+      kept.length === 1 &&
+      narrowedClaims.get(kept[0]) === 1 &&
+      // What narrowing left alone must be an equal-tags pair: a tie is never
+      // settled by elimination onto a card with other tags.
+      (tagsEqual(card.id, kept[0]) || (hits.length === 1 && claimsByFetched.get(kept[0]) === 1))
+    ) {
+      outcomes.set(card.id, { kind: "linked", card: fetched[kept[0]], via: "key" });
+      taken.add(kept[0]);
     } else {
       // Two candidates for this card, or one candidate two cards want.
       outcomes.set(card.id, { kind: "ambiguous" });
@@ -572,7 +784,7 @@ export function linkCardsToSide(
     // Every card not already linked by its key counts, an ambiguous one too:
     // one that is an equally good candidate for the fetched card is a tie.
     if (outcomes.get(card.id)?.kind === "linked") continue;
-    const hits = prefixCandidatesOf(card);
+    const { hits } = firstHits(card, prefixCandidatesOf);
     prefixHits.set(card.id, hits);
     for (const i of hits) prefixReach.set(i, (prefixReach.get(i) ?? 0) + 1);
   }
@@ -587,7 +799,9 @@ export function linkCardsToSide(
     if (outcomes.get(card.id)?.kind === "linked") continue;
     if ((prefixHits.get(card.id) ?? []).length > 0) continue;
     if (options.noEndingFor?.has(card.id)) continue;
-    const hits = endingCandidatesOf(card).filter((i) => !prefixReach.has(i));
+    const { hits } = firstHits(card, (r) =>
+      endingCandidatesOf(r).filter((i) => !prefixReach.has(i)),
+    );
     endingHits.set(card.id, hits);
     for (const i of hits) {
       endingReach.set(i, (endingReach.get(i) ?? 0) + 1);
@@ -600,12 +814,12 @@ export function linkCardsToSide(
       // Spelling: exactly one by number, reachable by number from this card
       // alone, no card's full key wants it, and a surname agrees — never a
       // different player on the same number.
-      const byNumber = numberCandidatesOf(card);
+      const { hits: byNumber, reading } = firstHits(card, numberCandidatesOf);
       if (
         byNumber.length === 1 &&
         numberReach.get(byNumber[0]) === 1 &&
         (claimsByFetched.get(byNumber[0]) ?? 0) === 0 &&
-        namesLooselyAgree(card, fetched[byNumber[0]], options.nameTags)
+        namesLooselyAgree(reading, fetched[byNumber[0]], options.nameTags)
       ) {
         propose(card.id, byNumber[0], "number");
         continue;
@@ -650,6 +864,62 @@ export function linkCardsToSide(
     taken.add(i);
   }
 
+  // NEO-1107 — the name tier, last: only for a card nothing else reached.
+  const samePlayersAs = (card: Reading, i: number): boolean => {
+    const who = identityOf(card, options.nameTags);
+    return (
+      who.kind !== "number" &&
+      fetchedIsVariation(fetched[i]) === card.isVariation &&
+      sameWho(who, fetched[i], options.nameTags)
+    );
+  };
+  // Walked from the rows nothing took or claimed, so a build whose rows are
+  // all spoken for costs nothing here.
+  for (let i = 0; i < fetched.length; i++) {
+    if (taken.has(i) || (claimsByFetched.get(i) ?? 0) > 0) continue;
+    const namesakes = nbCards.filter((card) =>
+      (readings.get(card.id) ?? []).some((r) => samePlayersAs(r, i)),
+    );
+    if (namesakes.length !== 1) continue;
+    const [card] = namesakes;
+    if (outcomes.get(card.id)?.kind !== "none") continue;
+    const { hits, reading } = firstHits(card, (r) =>
+      fetched.flatMap((_, j) => (samePlayersAs(r, j) ? [j] : [])),
+    );
+    if (hits.length !== 1 || hits[0] !== i) continue;
+    if (variationNamesDiffer(reading.cardVariation, fetched[i].cardVariation)) continue;
+    if (cardNumberClass(reading.cardNumber) === cardNumberClass(fetched[i].cardNumber)) continue;
+    outcomes.set(card.id, { kind: "linked", card: fetched[i], via: "name" });
+    taken.add(i);
+  }
+
+  const ownNumbers = new Map<string, string>();
+  const sameNumberAsListed = new Set<string>();
+  for (const card of nbCards) {
+    const outcome = outcomes.get(card.id);
+    if (outcome?.kind !== "linked") continue;
+    const printed = outcome.card.cardNumber;
+    if (
+      card.asListed &&
+      exactChecklistNumber(card.asListed.cardNumber) === exactChecklistNumber(printed)
+    ) {
+      sameNumberAsListed.add(card.id);
+      continue;
+    }
+    const mine = stripPrefixKeepCase(card.cardNumber, prefixes.nb).toUpperCase();
+    const theirs = stripPrefixKeepCase(printed, prefixes.fetched).toUpperCase();
+    const otherLetter =
+      card.isVariation && mine !== theirs && cardNumberStem(mine) === cardNumberStem(theirs);
+    if (
+      outcome.via === "prefix" ||
+      outcome.via === "ending" ||
+      outcome.via === "name" ||
+      otherLetter
+    ) {
+      ownNumbers.set(card.id, printed.trim());
+    }
+  }
+
   let linked = 0;
   let ambiguous = 0;
   let none = 0;
@@ -666,5 +936,18 @@ export function linkCardsToSide(
     (_, i) =>
       !taken.has(i) && (claimsByFetched.get(i) ?? 0) === 0 && endingReached.has(i),
   );
-  return { outcomes, linked, ambiguous, none, unclaimed, tied };
+  const contested = fetched.filter(
+    (_, i) => !taken.has(i) && (claimsByFetched.get(i) ?? 0) > 0,
+  );
+  return {
+    outcomes,
+    linked,
+    ambiguous,
+    none,
+    unclaimed,
+    tied,
+    contested,
+    ownNumbers,
+    sameNumberAsListed,
+  };
 }
