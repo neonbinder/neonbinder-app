@@ -636,9 +636,8 @@ export function linkCardsToSide(
         // Several variations of one card by one player: the variation's own
         // name is the only thing left that can tell them apart, and it has to
         // leave exactly one.
-        const label = nameKey(card.cardVariation);
-        const named = hits.filter(
-          (i) => nameKey(fetched[i].cardVariation ?? "") === label,
+        const named = hits.filter((i) =>
+          variationNamesEqual(card.cardVariation, fetched[i].cardVariation),
         );
         if (named.length === 1) return named;
       }

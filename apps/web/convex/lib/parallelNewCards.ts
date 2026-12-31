@@ -26,7 +26,11 @@
  *      end). A new card that pairs with a source card whose `cardKey` is not on
  *      the parallel is a COPY of it. One whose key is already on the parallel
  *      is a TIE. A card no source card claims is BORN from the marketplace
- *      row.
+ *      row, and so (NEO-1107) is one that source cards claim and none is paired
+ *      with, unless a claimant is already on the parallel or an unlinked copy
+ *      is plausibly that card: those are TIES. A card the source left out of
+ *      its own list is not born (`leftOut`), unless the parallel's own
+ *      checklist section lists it.
  *   4. Across sides, a BORN card of one side and a BORN card of the other
  *      share one NB card only on an exactly-one pair (`linkCardsToSide` with
  *      one side's cards as the NB cards and the other's as the fetched ones);
@@ -38,8 +42,9 @@
  * born "CH-142" reads like a copy paired by prefix, which keeps "CH-142".
  * A COPY's number is the build's own rule (NEO-616), which needs the checklist
  * facts the action reads: the planner hands back each copy's `prefixNumber` (the
- * number the sides paired it by in the prefix alone) and the action applies
- * `buildParallelChecklist`'s own `ownNumber` expression to it.
+ * number a side prints for its own copy, the linker's `ownNumbers`) and
+ * `keepNumber` (a side numbers it as it numbers the source card), and the
+ * action applies `buildParallelChecklist`'s own `ownNumber` expression to them.
  */
 
 import {
@@ -50,7 +55,13 @@ import {
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
-import { exactChecklistNumber, preferCardNumber } from "../../lib/cards/card-number";
+import { leftoversLeftOutOnSource } from "./parallelSourceList";
+import {
+  cardNumberClass,
+  exactChecklistNumber,
+  isNoNumber,
+  preferCardNumber,
+} from "../../lib/cards/card-number";
 import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 import type { PlatformSide } from "../platformSlots";
 
@@ -79,6 +90,15 @@ export type NewParallelCardsInput = {
   prefixes: { source?: string; parallel?: string };
   /** NEO-915 — the tags a name's end may hold, read once per action (see `LinkOptions`). */
   nameTags: NameTagSet;
+  /**
+   * NEO-1107 — `source` with each card's `asListed` for that side. Absent, the
+   * side reads `source`.
+   */
+  sourceBySide?: Partial<Record<PlatformSide, readonly LinkableNbCard[]>>;
+  /** NEO-1107 — the source's own listed rows no source card holds, per side. */
+  sourceLeftOut?: Partial<Record<PlatformSide, readonly FetchedParallelCard[]>>;
+  /** NEO-1107 — fetched cards the parallel's own checklist section lists. */
+  listedBySection?: ReadonlySet<FetchedParallelCard>;
 };
 
 /** A new marketplace card that pairs with a source card the parallel lacks. */
@@ -87,13 +107,18 @@ export type PlannedCopy = {
   bsc?: FetchedParallelCard;
   sportlots?: FetchedParallelCard;
   /**
-   * NEO-616 — the number a side paired this copy by when it differs from the
-   * source's in the prefix alone (both sides: the one `preferCardNumber` picks,
+   * NEO-616 — the number a side prints for this copy when the copy has its own
+   * (`SideLinkResult.ownNumbers`; both sides: the one `preferCardNumber` picks,
    * BSC first on a tie). The build's `candidateNumber`: absent, the action falls
    * back to the parallel's own published-checklist row, exactly as the rebuild
    * does, then lets `preferCardNumber` weigh it against the source's number.
    */
   prefixNumber?: string;
+  /**
+   * NEO-1107 — a side numbers this card as it numbers the source card and no
+   * side gives it its own: the copy keeps NB's number.
+   */
+  keepNumber?: true;
 };
 
 /** A new marketplace card no source card claims. */
@@ -114,6 +139,8 @@ export type NewParallelCardsPlan = {
    * ambiguity, a source card already on the parallel, or a cross-side rival.
    */
   ties: Record<PlatformSide, FetchedParallelCard[]>;
+  /** NEO-1107 — new cards not born because the source left them out, in fetch order. */
+  leftOut: Record<PlatformSide, FetchedParallelCard[]>;
   /**
    * Cards the parallel already has, per side, in fetch order: a ref one of its
    * cards holds, or a card the linker pairs with one that holds none.
@@ -225,12 +252,17 @@ export type RebuildCopyFacts = {
 };
 
 /**
- * NEO-917 (rebuild only) — a leftover marketplace card from one side is NOT
- * born when a copy in this build lacks that side and is plausibly the same card:
- * the same player(s) (the linker's own name test, `sameWhoAsCard`), or the same
- * number and variation flag. It stays counted in `extraOnMarketplace`, as on
- * main, instead of becoming a second card beside the copy. The add-new build
- * does not use it.
+ * NEO-917 — a leftover marketplace card from one side is NOT born when a copy
+ * lacks that side and is plausibly the same card: the same player(s) (the
+ * linker's own name test, `sameWhoAsCard`), or the same number and variation
+ * flag. It stays counted for the operator instead of becoming a second card
+ * beside the copy. The add-new build applies it (NEO-1107) only to cards the
+ * source cards contest.
+ *
+ * NEO-1107 — a card with no number never matches by number. And a copy linked
+ * on NEITHER side is the same player's card only when the numbers agree or are
+ * of different kinds: unlinked copies are common, and a player's second card
+ * is not the first one.
  */
 export function withholdLeftoverSeenOnACopy(
   leftover: Record<PlatformSide, readonly FetchedParallelCard[]>,
@@ -245,18 +277,42 @@ export function withholdLeftoverSeenOnACopy(
   for (const side of SIDES) {
     const lacking = copies.filter((c) => !c.linked[side]);
     for (const f of leftover[side]) {
-      const number = exactChecklistNumber(f.cardNumber);
-      const seen = lacking.some(
-        (c) =>
-          sameWhoAsCard(c.card, f, nameTags) ||
-          ((exactChecklistNumber(c.cardNumber) === number ||
-            exactChecklistNumber(c.card.cardNumber) === number) &&
-            fetchedIsVariation(f) === c.card.isVariation),
-      );
+      const number = isNoNumber(f.cardNumber) ? null : exactChecklistNumber(f.cardNumber);
+      const seen = lacking.some((c) => {
+        const numberAgrees =
+          number !== null &&
+          (exactChecklistNumber(c.cardNumber) === number ||
+            exactChecklistNumber(c.card.cardNumber) === number);
+        if (numberAgrees && fetchedIsVariation(f) === c.card.isVariation) return true;
+        if (!sameWhoAsCard(c.card, f, nameTags)) return false;
+        return (
+          c.linked.bsc ||
+          c.linked.sportlots ||
+          numberAgrees ||
+          cardNumberClass(c.cardNumber) !== cardNumberClass(f.cardNumber)
+        );
+      });
       (seen ? withheld : kept)[side].push(f);
     }
   }
   return { kept, withheld };
+}
+
+/**
+ * NEO-1107 — how many cards a per-side list of rows is (a card both sides list
+ * counts once, paired as the born cards are), and the rows to name them by.
+ */
+export function cardsAcrossSides(
+  rows: Record<PlatformSide, readonly FetchedParallelCard[]>,
+  parallelPrefix: string | undefined,
+  nameTags: NameTagSet,
+): FetchedParallelCard[] {
+  const paired = pairLeftoverAcrossSides(rows, parallelPrefix, nameTags);
+  return [
+    ...paired.born.map((b) => (b.bsc ?? b.sportlots)!),
+    ...paired.ties.bsc,
+    ...paired.ties.sportlots,
+  ];
 }
 
 export function planNewParallelCards(
@@ -280,10 +336,17 @@ export function planNewParallelCards(
     sportlots: new Map(),
   };
   const copiesBySource = new Map<string, PlannedCopy>();
-  /** Per source card, the parallel's own number a side paired it by, prefix tier only (NEO-616). */
+  /** Per source card, the number a side prints for its own copy (NEO-616). */
   const prefixNumbers = new Map<string, Partial<Record<PlatformSide, string>>>();
+  /** Source cards a side numbers as it numbers the source card (NEO-1107). */
+  const keepsNumber = new Set<string>();
   /** Per side, the new cards no source card claims. */
   const leftover: Record<PlatformSide, FetchedParallelCard[]> = {
+    bsc: [],
+    sportlots: [],
+  };
+  /** Per side, the new cards source cards claim and none is paired with. */
+  const contested: Record<PlatformSide, FetchedParallelCard[]> = {
     bsc: [],
     sportlots: [],
   };
@@ -328,17 +391,21 @@ export function planNewParallelCards(
     // 3. The new cards against the insert's source cards.
     // NEO-917 — a source card already on the parallel takes no ending: a new
     // card "S-ABA" is not its twin when the parallel already holds "S-AB".
-    const toSource = linkCardsToSide(
-      source,
-      fresh,
-      { nb: prefixes.source, fetched: prefixes.parallel },
-      {
-        nameTags,
-        noEndingFor: new Set(
-          source.filter((c) => parallelKeys.has(cardKey(c, nameTags))).map((c) => c.id),
-        ),
-      },
-    );
+    const sideSource = input.sourceBySide?.[side] ?? source;
+    const onParallel = sideSource.filter((c) => parallelKeys.has(cardKey(c, nameTags)));
+    const sourcePrefixes = { nb: prefixes.source, fetched: prefixes.parallel };
+    const toSource = linkCardsToSide(sideSource, fresh, sourcePrefixes, {
+      nameTags,
+      noEndingFor: new Set(onParallel.map((c) => c.id)),
+    });
+    /** A source card already on the parallel claims this card by its key. */
+    const claimedOnParallel = (f: FetchedParallelCard): boolean => {
+      if (onParallel.length === 0) return false;
+      const alone = linkCardsToSide(onParallel, [f], sourcePrefixes, { nameTags });
+      return [...alone.outcomes.values()].some(
+        (o) => o.kind === "ambiguous" || (o.kind === "linked" && o.via === "key"),
+      );
+    };
     const claimed = new Set<FetchedParallelCard>();
     for (const [sourceId, outcome] of toSource.outcomes) {
       if (outcome.kind !== "linked") continue;
@@ -351,19 +418,69 @@ export function planNewParallelCards(
       }
       const copy = copiesBySource.get(sourceId) ?? { sourceCardId: sourceId };
       copy[side] = outcome.card;
-      if (outcome.via === "prefix" || outcome.via === "ending") {
+      const own = toSource.ownNumbers.get(sourceId);
+      if (own !== undefined) {
         const numbers = prefixNumbers.get(sourceId) ?? {};
-        numbers[side] = outcome.card.cardNumber.trim();
+        numbers[side] = own;
         prefixNumbers.set(sourceId, numbers);
       }
+      if (toSource.sameNumberAsListed.has(sourceId)) keepsNumber.add(sourceId);
       copiesBySource.set(sourceId, copy);
     }
     const sourceUnclaimed = new Set(toSource.unclaimed);
+    const sourceContested = new Set(toSource.contested);
     for (const f of fresh) {
       if (claimed.has(f)) continue;
       if (sourceUnclaimed.has(f)) leftover[side].push(f);
+      else if (sourceContested.has(f) && !claimedOnParallel(f)) contested[side].push(f);
       else ties[side].add(f);
     }
+  }
+
+  // A contested card is not born beside an unlinked copy that is plausibly it,
+  // whether this run makes the copy or the parallel already holds it.
+  const attachedOn = (cardId: string, side: PlatformSide): boolean =>
+    [...attachBySide[side].values()].includes(cardId);
+  const unlinkedCopies: RebuildCopyFacts[] = [
+    ...[...copiesBySource.values()].flatMap((copy): RebuildCopyFacts[] => {
+      const card = sourceById.get(copy.sourceCardId);
+      if (!card) return [];
+      return [
+        {
+          card,
+          cardNumber: card.cardNumber,
+          linked: { bsc: copy.bsc !== undefined, sportlots: copy.sportlots !== undefined },
+        },
+      ];
+    }),
+    ...existing.map((card) => ({
+      card,
+      cardNumber: card.cardNumber,
+      linked: {
+        bsc: card.bscRef !== undefined || attachedOn(card.id, "bsc"),
+        sportlots: card.slRef !== undefined || attachedOn(card.id, "sportlots"),
+      },
+    })),
+  ];
+  const checked = withholdLeftoverSeenOnACopy(contested, unlinkedCopies, nameTags);
+  const leftOut: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+  for (const side of SIDES) {
+    for (const f of checked.withheld[side]) ties[side].add(f);
+    const born = new Set([...leftover[side], ...checked.kept[side]]);
+    const inOrder = (fetched[side] ?? []).filter((f) => born.has(f));
+    // NEO-1107 — a card the source left out is left out here too.
+    const rows = input.sourceLeftOut?.[side] ?? [];
+    const omitted =
+      rows.length > 0
+        ? leftoversLeftOutOnSource(inOrder, rows, {
+            nameTags,
+            prefixes: { nb: prefixes.source, fetched: prefixes.parallel },
+          })
+        : new Set<FetchedParallelCard>();
+    const isLeftOut = (f: FetchedParallelCard): boolean =>
+      omitted.has(f) && !input.listedBySection?.has(f);
+    leftOut[side] = inOrder.filter(isLeftOut);
+    leftover[side] = inOrder.filter((f) => !isLeftOut(f));
   }
 
   // 4. Across sides: one card holds both links only on an exactly-one pair.
@@ -380,7 +497,9 @@ export function planNewParallelCards(
       // The build's `candidateNumber` (NEO-616), the prefix-paired part: the
       // number NB prefers across sides (BSC first on a tie).
       const numbers = prefixNumbers.get(copy.sourceCardId);
-      if (!numbers) return copy;
+      if (!numbers) {
+        return keepsNumber.has(copy.sourceCardId) ? { ...copy, keepNumber: true as const } : copy;
+      }
       const prefixNumber =
         numbers.bsc !== undefined && numbers.sportlots !== undefined
           ? preferCardNumber(numbers.bsc, numbers.sportlots)
@@ -402,6 +521,7 @@ export function planNewParallelCards(
     copies,
     born,
     attach,
+    leftOut,
     ties: {
       bsc: inFetchOrder("bsc", ties.bsc),
       sportlots: inFetchOrder("sportlots", ties.sportlots),

@@ -19,6 +19,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
 import {
   BLOCKED_CROSS_LISTED,
+  BLOCKED_NOTHING_BUILT,
   BLOCKED_NOTHING_MATCHED,
   BLOCKED_SCANS,
   BLOCKED_TOO_MANY_CARDS,
@@ -1096,11 +1097,14 @@ describe("buildParallelChecklist — the happy path", () => {
   });
 
   test("a card with no link on any side is not copied (J2)", async () => {
+    // NEO-1107 — with lists that have cards. Lists that answer with none are
+    // the copy-the-whole-source case below.
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);
     const parallelId = await seedParallel(t, insert);
     await insertCard(t, insert, { cardNumber: "99", cardName: "Nobody Fetched" });
-    bscState.cards = []; // nothing matches
+    await insertCard(t, insert, { cardNumber: "1", cardName: "Ken Griffey Jr." });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
     slState.bySlId["SL-PARALLEL-1"] = [];
 
     const result = await t
@@ -1108,9 +1112,10 @@ describe("buildParallelChecklist — the happy path", () => {
       .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
 
     expect(result.status).toBe("built");
-    expect(result.copied).toBe(0);
+    expect(result.copied).toBe(1);
     expect(result.notCopied).toBe(1);
-    expect(await cardsOn(t, parallelId)).toHaveLength(0);
+    expect(result.copiedUnlisted).toBeUndefined();
+    expect((await cardsOn(t, parallelId)).map((c) => c.cardNumber)).toEqual(["1"]);
   });
 
   test("variation pairs are copied together, with variationOfCardId remapped", async () => {
@@ -2299,7 +2304,8 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
     expect(cards.map((c) => [c.cardNumber, c.sku])).toEqual([["500", "NB-BB-KEEP"]]);
   });
 
-  test("a card BSC lists that SportLots files under another number is not born beside its copy: same player", async () => {
+  // NEO-1107 — the name is the key across two kinds of number (letters/digits).
+  test("a card BSC lists that SportLots files under another number links both: same player", async () => {
     const t = convexTest(schema, modules);
     const { sport, insert } = await seedTree(t);
     const parallelId = await seedParallel(t, insert);
@@ -2312,11 +2318,12 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
     expect(result.status).toBe("built");
     expect(result.copied).toBe(1);
     expect(result.added).toBeUndefined();
-    expect(result.extraOnMarketplace.sportlots.count).toBe(1);
+    expect(result.extraOnMarketplace.sportlots.count).toBe(0);
     const cards = await cardsOn(t, parallelId);
     expect(cards).toHaveLength(1);
+    expect(cards[0].cardNumber).toBe("SSSb1-AB");
     expect(cards[0].platformData.bsc?.ref).toBe("bsc-adrian");
-    expect(cards[0].platformData.sportlots).toBeUndefined();
+    expect(cards[0].platformData.sportlots?.ref).toBe("sl-1");
   });
 
   test("a two-player card on BSC and a SportLots team-style row on the same number: one card, the row counted extra", async () => {
@@ -2425,11 +2432,11 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
 
     const result = await build(t, parallelId);
 
-    expect(result.status).toBe("built");
+    // NEO-1107 — a first build with nothing to write says so and can be rerun.
+    expect(result.status).toBe("blocked");
+    expect(result.blockedReason).toBe(BLOCKED_NOTHING_BUILT);
     expect(result.copied).toBe(0);
-    expect(result.notCopied).toBe(1);
     expect(result.added).toBeUndefined();
-    expect(result.extraOnMarketplace.bsc.count).toBe(2);
     expect(await cardsOn(t, parallelId)).toEqual([]);
   });
 

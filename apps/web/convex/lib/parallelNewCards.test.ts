@@ -193,7 +193,9 @@ describe("planNewParallelCards — a source card the parallel lacks", () => {
     expect(result.born).toEqual([]);
   });
 
-  test("two source cards that both claim a new card leave it a tie", () => {
+  // NEO-1107 — claimed by two and paired with neither: still a card of the
+  // parallel, born as its own.
+  test("two source cards that both claim a new card: it is born, copied from neither", () => {
     const source = [
       sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "142" }),
       sourceCard({ id: "s2", who: "Aidan Hutchinson", cardNumber: "142" }),
@@ -202,9 +204,47 @@ describe("planNewParallelCards — a source card the parallel lacks", () => {
       bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
     };
     const result = plan({ source, fetched });
-    expect(result.ties.bsc).toEqual(fetched.bsc);
+    expect(result.born).toEqual([{ cardNumber: "142", bsc: fetched.bsc[0] }]);
+    expect(result.ties.bsc).toEqual([]);
     expect(result.copies).toEqual([]);
+  });
+
+  test("a contested card one claimant of which is already on the parallel stays a tie", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const source = [
+      sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "142" }),
+      sourceCard({ id: "s2", who: "Aidan Hutchinson", cardNumber: "142" }),
+    ];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" }),
+        onMarketplace({ ref: "b-2", who: "Aidan Hutchinson", cardNumber: "142" }),
+      ],
+    };
+    const result = plan({ existing, source, fetched });
+    expect(result.ties.bsc).toEqual(fetched.bsc);
     expect(result.born).toEqual([]);
+    expect(result.copies).toEqual([]);
+  });
+
+  test("a row the source left out is not born, unless the parallel's section lists it", () => {
+    const row = onMarketplace({ ref: "b-9", who: "Player Out", cardNumber: "9" });
+    const listed = onMarketplace({ ref: "src-9", who: "Player Out", cardNumber: "9" });
+    const input = { fetched: { bsc: [row] }, sourceLeftOut: { bsc: [listed] } };
+    const left = plan(input);
+    expect(left.born).toEqual([]);
+    expect(left.leftOut.bsc).toEqual([row]);
+    const kept = plan({ ...input, listedBySection: new Set([row]) });
+    expect(kept.born).toEqual([{ cardNumber: "9", bsc: row }]);
+    expect(kept.leftOut.bsc).toEqual([]);
+  });
+
+  test("a copy numbered as the marketplace numbers the source card keeps NB's number", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "38b" })];
+    const asListed = onMarketplace({ ref: "src-1", who: "Player P", cardNumber: "38" });
+    const fetched = { bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "38" })] };
+    const result = plan({ source, fetched, sourceBySide: { bsc: [{ ...source[0], asListed }] } });
+    expect(result.copies).toEqual([{ sourceCardId: "s1", bsc: fetched.bsc[0], keepNumber: true }]);
   });
 
   test("38 and 250 never pair, to a source card or to an existing one", () => {

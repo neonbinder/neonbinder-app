@@ -123,12 +123,29 @@ import { idForSlot, slotIds, type PlatformSide } from "./platformSlots";
 import { platformSideValidator } from "./selectorSyncStore";
 import {
   boundPendingNames,
+  checklistOnlyCard,
   clipSourceNumber,
   createCareerTeamFill,
   MAX_CARD_NUMBER_LENGTH,
   printedNumbersDiffer,
   resolveCardSlots,
+  resolveChecklistCommaTexts,
+  resolveChecklistPlaceTexts,
 } from "./selectorOptions";
+import { hasAttribute, withNumberedChip } from "./lib/cardAttributes";
+import { bornCardPrintRun } from "./features/deriveCardFeatures";
+import { checklistClaimsNoTeam } from "../lib/checklists/no-team";
+import type { PublishedChecklistStoredRow } from "./lib/publishedChecklistCheck";
+import { collapseIdenticalRows } from "./lib/identicalMarketplaceRows";
+import { leftoversLeftOutOnSource, readParallelSourceList } from "./lib/parallelSourceList";
+import {
+  claimedByAny,
+  claimedByCards,
+  pairSectionWithSource,
+  sectionRowsAsCards,
+  variationNumbersOf,
+  type SectionCard,
+} from "./lib/parallelSection";
 import {
   bornCardPlayers,
   cardTagTokens,
@@ -159,7 +176,7 @@ import {
 } from "./lib/selectorTeams";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS, parallelBuildHold } from "./features/cardAttention";
 import { preferCardNumber } from "../lib/cards/card-number";
-import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
 import {
   CARD_YEAR_TEAM_READS_PER_TRANSACTION,
   createCardYearTeamCache,
@@ -170,18 +187,24 @@ import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveVariationParents } from "../lib/cards/variations";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import {
+  cardsAcrossSides,
   pairLeftoverAcrossSides,
   planNewParallelCards,
   withholdLeftoverSeenOnACopy,
   type PlannedBorn,
+  type RebuildCopyFacts,
 } from "./lib/parallelNewCards";
-import { checklistRowFactsForCards, type ChecklistRowFacts } from "./lib/variantPrintRun";
+import {
+  checklistRowFactsForCards,
+  validPrintRun,
+  type ChecklistRowFacts,
+} from "./lib/variantPrintRun";
 import {
   cardKey,
   linkCardsToSide,
-  type CardLinkOutcome,
   type FetchedParallelCard,
   type LinkableNbCard,
+  type SideLinkResult,
 } from "./lib/parallelCardLink";
 import { readNameTagsForAction } from "./lib/nameTagAction";
 import type { ListingTeamSplit } from "./features/generateListing";
@@ -540,6 +563,10 @@ export const BLOCKED_PARALLEL_TOO_MANY_CARDS =
   "it holds more than one rebuild can replace (more than 5,000 cards, or too much card data)";
 export const BLOCKED_NOTHING_MATCHED =
   "none of the cards it's built from turned up on its marketplace checklists, so its cards were left as they were";
+/** NEO-1107 — the parallel's own checklist decides which cards exist. */
+export const BLOCKED_SECTION_UNREAD = "its own checklist couldn't be read — try again";
+/** NEO-1107 — a first build that would write no card, so it can be tried again. */
+export const BLOCKED_NOTHING_BUILT = "there were no cards to build for it";
 /** NEO-321 — a base parallel whose set has no variantType titled "Base". */
 export const BLOCKED_NO_BASE = "this set has no Base yet";
 /** NEO-321 — more than one variantType of the set is titled "Base". */
@@ -1706,6 +1733,13 @@ export const loadParallelBuildContext = internalQuery({
        * the BSC request. Absent when the chain has none.
        */
       cacheSetId: v.optional(v.id("selectorOptions")),
+      /** NEO-1107 — the request the SOURCE's own checklist fetch makes. */
+      source: v.object({
+        fetch: sideFlagsValidator,
+        bscFilters: v.record(v.string(), v.array(v.string())),
+        bscSourceFacet: v.optional(bscFacetValidator),
+        slIds: v.array(v.string()),
+      }),
       /** The deepest prefix on the SOURCE row's own chain. */
       sourcePrefix: v.optional(v.string()),
       parallelPrefix: v.optional(v.string()),
@@ -1736,6 +1770,7 @@ export const loadParallelBuildContext = internalQuery({
         : (await loadChain(ctx, source._id)).chain;
     const sourcePrefix = prefixOf(sourceChain);
     const parallelPrefix = prefixOf(chain);
+    const sourcePlan = planParallelSides(sourceChain, pausedSides());
     const anySourceCard = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) =>
@@ -1758,6 +1793,12 @@ export const loadParallelBuildContext = internalQuery({
       slIds: plan.slIds,
       slOverCap: plan.slOverCap,
       ...(cacheSetId ? { cacheSetId } : {}),
+      source: {
+        fetch: sourcePlan.fetch,
+        bscFilters: sourcePlan.bscFilters,
+        ...(sourcePlan.bscSourceFacet ? { bscSourceFacet: sourcePlan.bscSourceFacet } : {}),
+        slIds: sourcePlan.slIds,
+      },
       ...(sourcePrefix ? { sourcePrefix } : {}),
       ...(parallelPrefix ? { parallelPrefix } : {}),
     };
@@ -1859,8 +1900,16 @@ const linkableCardFields = {
   cardVariation: v.optional(v.string()),
 };
 
+/** NEO-1107 — the chips and held refs the tag tie-break and the source list read. */
+const linkedCardFields = {
+  attributes: v.optional(v.array(v.string())),
+  bscRef: v.optional(v.string()),
+  slRef: v.optional(v.string()),
+};
+
 const linkableCardValidator = v.object({
   ...linkableCardFields,
+  ...linkedCardFields,
   variationOfCardId: v.optional(v.id("cardChecklist")),
   sortOrder: v.number(),
 });
@@ -1920,8 +1969,13 @@ export const loadInsertCardsForLink = internalQuery({
         // NEO-645 (J3), NEO-661 — the card's hold (`parallelBuildHold`), from
         // the row alone, no extra read: pink, or waiting on its team lookup.
         const hold = parallelBuildHold(row);
+        const bscRef = row.platformData?.bsc?.ref;
+        const slRef = row.platformData?.sportlots?.ref;
         return {
           ...linkableOf(row),
+          ...(row.attributes?.length ? { attributes: row.attributes } : {}),
+          ...(bscRef ? { bscRef } : {}),
+          ...(slRef ? { slRef } : {}),
           ...(hold === "fix" ? { pink: true as const } : {}),
           ...(hold === "lookup" ? { awaitingLookup: true as const } : {}),
           ...(row.variationOfCardId ? { variationOfCardId: row.variationOfCardId } : {}),
@@ -1950,8 +2004,7 @@ export const loadParallelCardsForLink = internalQuery({
     cards: v.array(
       v.object({
         ...linkableCardFields,
-        bscRef: v.optional(v.string()),
-        slRef: v.optional(v.string()),
+        ...linkedCardFields,
         sku: v.optional(v.string()),
         /**
          * NEO-752 — the marketplace set the card's link came from (BSC's, else
@@ -1978,6 +2031,7 @@ export const loadParallelCardsForLink = internalQuery({
           (parallel && slSrc ? idForSlot(parallel, "sportlots", slSrc) : undefined);
         return {
           ...linkableOf(row),
+          ...(row.attributes?.length ? { attributes: row.attributes } : {}),
           ...(bscRef ? { bscRef } : {}),
           ...(slRef ? { slRef } : {}),
           ...(row.sku ? { sku: row.sku } : {}),
@@ -2248,6 +2302,8 @@ const copyValidator = v.object({
    */
   cardNumber: v.optional(v.string()),
   keepSku: v.optional(v.string()),
+  /** NEO-1107 — the parallel's own row for this card is tagged numbered. */
+  rowNumbered: v.optional(v.literal(true)),
 });
 type CopyArg = Infer<typeof copyValidator>;
 
@@ -2708,6 +2764,14 @@ async function insertOneCopy(
     },
   };
 
+  // NEO-1107 — NUM says what THIS parallel's card is, both ways: its run
+  // (settled as the insert settles it) or its own row's tag. Every other chip
+  // carries as above.
+  card.attributes = withNumberedChip(card.attributes ?? [], {
+    printRun: bornCardPrintRun(copy.printRun, set.inheritedFeatures),
+    rowAttributes: copy.rowNumbered ? ["NUM"] : [],
+  });
+
   // NEO-535 — the copy's title, in Jason's order (features/carriedTitle):
   // the builder's own for the parallel card; else the source's hand edit,
   // re-headed; else the builder's flagged result, counted for the Card
@@ -3001,6 +3065,13 @@ const bornValidator = v.object({
   variationOfBornKey: v.optional(v.string()),
   /** NEO-917 — a rebuild only: the SKU of the old card this one clearly replaces. */
   keepSku: v.optional(v.string()),
+  /** NEO-1107 — the row this card is born from is tagged numbered. */
+  rowNumbered: v.optional(v.literal(true)),
+  /** NEO-1107 — the claims of a checklist row this card is built from. */
+  isRookie: v.optional(v.literal(true)),
+  isProspect: v.optional(v.literal(true)),
+  /** NEO-1107 — that row says "No Team": confirmed by the admin who built it. */
+  noTeamByUserId: v.optional(v.string()),
 });
 type BornArg = Infer<typeof bornValidator>;
 
@@ -3081,6 +3152,11 @@ async function bornSetYear(ctx: MutationCtx, env: CopyPageEnv): Promise<number |
  *   - `sortOrder` after the parallel's last card; a variation's parent is the
  *     one the action resolved (`resolveVariationParents`), else none.
  *
+ * NEO-1107 — a variation born from a row is a rookie card when the plain card
+ * it is a variation of is one and both picture the same player(s)
+ * (`rookieFromPlainCard`). A card built from a checklist row that says
+ * "No Team" takes no team and is confirmed teamless, as the commit does.
+ *
  * `canDefer` is false for the first card a page handles: a page that made no
  * progress would be asked again forever, so that card cannot be deferred
  * (the commit's own livelock guard). Its first name to read teams starts on the
@@ -3095,9 +3171,10 @@ async function insertOneBorn(
   row: BornArg,
   sortOrder: number,
   ledger: CardCountLedger,
-  parentOfBorn: Id<"cardChecklist"> | undefined,
+  parentCard: Doc<"cardChecklist"> | undefined,
   canDefer: boolean,
 ): Promise<BornOutcome> {
+  const parentOfBorn = parentCard?._id;
   const { parallelId, parallel, parallelSnapshot } = env;
   const sportId = requireCardSport(await env.parallelSport());
   const cardNumber = row.cardNumber.trim();
@@ -3221,7 +3298,9 @@ async function insertOneBorn(
       teamOnCardIds: resolvedTeamIds.length > 0 ? resolvedTeamIds : undefined,
       pendingTeamNames,
     },
-    env.parallelTeamIds && !listingNamesATeam ? { teamIds: env.parallelTeamIds } : null,
+    env.parallelTeamIds && !listingNamesATeam && row.noTeamByUserId === undefined
+      ? { teamIds: env.parallelTeamIds }
+      : null,
   );
   let teamOnCardIds: Array<Id<"teams">> | undefined = teamDefault.defaulted
     ? teamDefault.ids
@@ -3241,6 +3320,7 @@ async function insertOneBorn(
   if (
     (teamOnCardIds ?? []).length === 0 &&
     env.parallelNoTeam === undefined &&
+    row.noTeamByUserId === undefined &&
     !listingNamesATeam &&
     pendingTeamNames.length === 0 &&
     pendingPlayerNames.length === 0 &&
@@ -3292,6 +3372,7 @@ async function insertOneBorn(
   // counts), for a card the above left with no team and no ruling, asked of
   // the card as it will be born.
   const noTeamStamp = await (async () => {
+    if (row.noTeamByUserId !== undefined) return stampNoTeam(row.noTeamByUserId, Date.now());
     const verdict = noTeamCardVerdict({
       teamOnCardIds,
       pendingTeamNames,
@@ -3312,6 +3393,15 @@ async function insertOneBorn(
 
   // NEO-923 — the chips the new card's name earns (TC: named after its team,
   // STAD: a stadium), read off the row as it is inserted, like `teamCard`.
+  // Only a born variation asks: a card that says it is a rookie already does.
+  const isRookie =
+    row.isRookie === true ||
+    (row.isVariation === true &&
+      (await rookieFromPlainCard(ctx, env, parentCard, {
+        playerIds: born.playerIds ?? [],
+        names: [...(born.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingPlayerNames],
+        pending: pendingPlayerNames.length > 0,
+      })));
   const bornAutoChips = await autoChipsOfCard(
     ctx,
     {
@@ -3340,6 +3430,13 @@ async function insertOneBorn(
     }),
     autoChips: bornAutoChips,
     printRun: row.printRun,
+    // NEO-1107 — the NUM chip says the card is numbered (its run, or its own
+    // row's tag); no other chip of a marketplace row is born.
+    ...(bornCardPrintRun(row.printRun, parallelSnapshot) !== undefined || row.rowNumbered
+      ? { attributes: ["NUM"] }
+      : {}),
+    ...(isRookie ? { isRookie: true } : {}),
+    ...(row.isProspect ? { isProspect: true } : {}),
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,
     ...(row.isVariation === true ? { isVariation: true } : {}),
@@ -3415,6 +3512,41 @@ async function insertOneBorn(
     env.lookupOwed.push(id);
   }
   return { kind: "born", id, label: cardLabel({ cardNumber, cardName }), titleFails };
+}
+
+/**
+ * NEO-1052, NEO-1107 — is a born variation a rookie card because the plain card
+ * it is a variation of is one? Only when both picture the same player(s): the
+ * same linked players when both are wholly linked, else the same printed names.
+ * The checklist commit's rule (`picturesSamePlayers` in `selectorOptions.ts`),
+ * read off the parallel's plain card and the card about to be born.
+ */
+async function rookieFromPlainCard(
+  ctx: MutationCtx,
+  env: CopyPageEnv,
+  parent: Doc<"cardChecklist"> | undefined,
+  born: {
+    playerIds: ReadonlyArray<Id<"players">>;
+    names: ReadonlyArray<string>;
+    pending: boolean;
+  },
+): Promise<boolean> {
+  if (!parent) return false;
+  const tags = await tagMapForAttributes(ctx, parent.attributes, env.tagCache);
+  if (!hasAttribute(parent.attributes, "RC", tags)) return false;
+  const theirs = parent.playerIds ?? [];
+  const pendingNames = parent.pendingPlayerNames ?? [];
+  if (born.playerIds.length > 0 && theirs.length > 0 && !born.pending && pendingNames.length === 0) {
+    const mine = new Set<string>(born.playerIds);
+    const others = new Set<string>(theirs);
+    return mine.size === others.size && [...mine].every((id) => others.has(id));
+  }
+  const key = rosterCompareKey(born.names);
+  return (
+    key !== "" &&
+    key ===
+      rosterCompareKey([...(parent.playerLinks ?? []).map((l) => l.nameOnCard), ...pendingNames])
+  );
 }
 
 /**
@@ -3595,7 +3727,7 @@ export const insertNewParallelCardsPage = internalMutation({
           born,
           nextSort,
           env.countLedger,
-          parentRow?.selectorOptionId === args.parallelId ? parentId : undefined,
+          parentRow?.selectorOptionId === args.parallelId ? parentRow : undefined,
           // The page's first card always answers (it would be asked again forever).
           processed > 1,
         );
@@ -3719,6 +3851,16 @@ export type BuildParallelResult = {
     bsc: { count: number; cards: string[] };
     sportlots: { count: number; cards: string[] };
   };
+  /**
+   * NEO-1107 — the parallel's marketplace cards not built because the set it
+   * is built from leaves them out (counted once across sides).
+   */
+  leftOutOnSource: { count: number; cards: string[] };
+  /**
+   * NEO-1107 — the marketplaces listed no card, so the whole source was copied
+   * with no links.
+   */
+  copiedUnlisted?: true;
   cards: {
     leftOff: string[];
     unlinked: SideLists;
@@ -3762,8 +3904,14 @@ type BscChecklistCard = {
   cardVariation?: string;
   /** NEO-714 — the print run that is not serial numbered (BSC's "PR25812"). */
   unnumberedPrintRun?: number;
-  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  /** NEO-915 — the tags taken off the end of the name. */
   nameTags?: string[];
+  /** NEO-1107 — the row's tags, read by the linker and the NUM chip. */
+  attributes?: string[];
+  printRun?: number;
+  sportlotsRef?: string;
+  cardError?: string;
+  autographType?: string;
   platformRef?: string;
   sourceBscSetSlug?: string;
 };
@@ -3780,9 +3928,14 @@ type SlChecklistCard = {
   printRun?: number;
   /** NEO-714 — the print run that is not serial numbered. */
   unnumberedPrintRun?: number;
-  /** NEO-915 — the tags taken off the end of the name (the row's other attributes are not read). */
+  /** NEO-915 — the tags taken off the end of the name. */
   nameTags?: string[];
+  /** NEO-1107 — the row's tags, read by the linker and the NUM chip. */
+  attributes?: string[];
+  cardError?: string;
+  autographType?: string;
   platformRef?: string;
+  sportlotsRef?: string;
 };
 
 /**
@@ -3795,9 +3948,71 @@ function printedTeams(c: { team?: string; teams?: string[] }): { teams?: string[
   return names.length > 0 ? { teams: names } : {};
 }
 
+/** A fetched card plus the row's own facts two "identical" rows must share. */
+type FetchedRow = FetchedParallelCard & {
+  sportlotsRef?: string;
+  cardError?: string;
+  autographType?: string;
+};
+
 type SideFetch =
-  | { ok: true; cards: FetchedParallelCard[] }
+  | { ok: true; cards: FetchedRow[] }
   | { ok: false; failure: FetchFailure };
+
+/** NEO-1107 — the row's tags and card-level facts, kept on the fetched card. */
+function rowFacts(c: BscChecklistCard | SlChecklistCard): Partial<FetchedRow> {
+  return {
+    ...(c.attributes?.length ? { attributes: c.attributes } : {}),
+    ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
+    ...(c.sportlotsRef ? { sportlotsRef: c.sportlotsRef } : {}),
+    ...(c.cardError ? { cardError: c.cardError } : {}),
+    ...(c.autographType ? { autographType: c.autographType } : {}),
+  };
+}
+
+/** One BSC row as the linker reads it; none for a row with no ref. */
+function fetchedBscRow(c: BscChecklistCard): FetchedRow[] {
+  if (!c.platformRef) return [];
+  return [
+    {
+      ref: c.platformRef,
+      ...(c.sourceBscSetSlug ? { setId: c.sourceBscSetSlug } : {}),
+      cardNumber: c.cardNumber,
+      cardName: c.cardName,
+      ...(c.players ? { players: c.players } : {}),
+      ...printedTeams(c),
+      ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
+      ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+      ...(c.unnumberedPrintRun !== undefined
+        ? { unnumberedPrintRun: c.unnumberedPrintRun }
+        : {}),
+      ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
+      ...rowFacts(c),
+    },
+  ];
+}
+
+/** One SportLots row of `slId`'s list; none for a row with no ref. */
+function fetchedSlRow(c: SlChecklistCard, slId: string): FetchedRow[] {
+  if (!c.platformRef) return [];
+  return [
+    {
+      ref: c.platformRef,
+      setId: slId,
+      cardNumber: c.cardNumber,
+      cardName: c.cardName,
+      ...(c.players ? { players: c.players } : {}),
+      ...printedTeams(c),
+      ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
+      ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+      ...(c.unnumberedPrintRun !== undefined
+        ? { unnumberedPrintRun: c.unnumberedPrintRun }
+        : {}),
+      ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
+      ...rowFacts(c),
+    },
+  ];
+}
 
 /**
  * NEO-321 follow-up — what one side's fetch reported, for its timing/failure
@@ -3811,6 +4026,8 @@ type SideFetchTrace = {
   /** SportLots: marketplace sets this build reads, and how many answered. */
   sets?: number;
   setsOk?: number;
+  /** NEO-1107 — set on a read of the SOURCE's own list. */
+  list?: "source";
 };
 
 /** Adapter result fields this module reads beyond the cards. */
@@ -3849,6 +4066,10 @@ type BornDraft = {
   isManager?: true;
   /** NEO-917 — a rebuild only: the SKU of the old card this one clearly replaces. */
   keepSku?: string;
+  rowNumbered?: true;
+  isRookie?: true;
+  isProspect?: true;
+  noTeamByUserId?: string;
 };
 
 /**
@@ -3874,6 +4095,7 @@ function shapeBornCards(born: readonly PlannedBorn[]): {
       : b.sportlots!.cardName || `Card #${b.sportlots!.cardNumber}`;
     const players = b.bsc?.players?.length ? b.bsc.players : (b.sportlots?.players ?? []);
     const unnumbered = b.bsc?.unnumberedPrintRun ?? b.sportlots?.unnumberedPrintRun;
+    const bornRun = b.sportlots?.printRun ?? validPrintRun(b.bsc?.printRun);
     const variation = b.bsc?.cardVariation ?? b.sportlots?.cardVariation;
     // The commit's `bsc.teams ?? sl.teams`: BSC's, else SportLots'.
     const teams = b.bsc?.teams ?? b.sportlots?.teams ?? [];
@@ -3900,7 +4122,11 @@ function shapeBornCards(born: readonly PlannedBorn[]): {
       ...(sourceNumbers ? { sourceNumbers } : {}),
       ...(b.bsc ? { bsc: linkOfFetched(b.bsc) } : {}),
       ...(b.sportlots ? { sportlots: linkOfFetched(b.sportlots) } : {}),
-      ...(b.sportlots?.printRun !== undefined ? { printRun: b.sportlots.printRun } : {}),
+      // NEO-1107 — SportLots' run, else BSC's.
+      ...(bornRun !== undefined ? { printRun: bornRun } : {}),
+      ...(hasAttribute(b.bsc?.attributes, "NUM") || hasAttribute(b.sportlots?.attributes, "NUM")
+        ? { rowNumbered: true as const }
+        : {}),
       ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
       ...(variation ? { cardVariation: variation } : {}),
       ...(claimedChips.length > 0 ? { claimedChips } : {}),
@@ -3910,10 +4136,49 @@ function shapeBornCards(born: readonly PlannedBorn[]): {
         : {}),
     };
   });
-  const newBorn = [...drafts].sort(
+  return { planned, overlong, drafts, newBorn: variationsLast(drafts) };
+}
+
+/** Cards before the variations of them, otherwise in their own order. */
+function variationsLast(drafts: readonly BornDraft[]): BornDraft[] {
+  return [...drafts].sort(
     (a, b) => (a.isVariation === true ? 1 : 0) - (b.isVariation === true ? 1 : 0),
   );
-  return { planned, overlong, drafts, newBorn };
+}
+
+/**
+ * NEO-1107 — a card built from a row of the parallel's own checklist section,
+ * unlinked: read as the checklist commit reads a card only the checklist lists
+ * (`checklistOnlyCard`).
+ */
+function sectionDraft(
+  row: PublishedChecklistStoredRow,
+  card: SectionCard,
+  resolveText: (text: string) => readonly string[] | null,
+  resolvePlace: (text: string) => string | null,
+  adminId: string,
+): BornDraft {
+  const made = checklistOnlyCard(row, resolveText, resolvePlace);
+  const printRun = validPrintRun(row.printRun);
+  return {
+    key: `section-${card.index}`,
+    cardNumber: made.cardNumber,
+    cardName: made.cardName,
+    players: made.players ?? [],
+    ...(made.teams?.length ? { teams: made.teams } : {}),
+    ...(printRun !== undefined ? { printRun } : {}),
+    ...(made.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: made.unnumberedPrintRun }
+      : {}),
+    ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
+    ...(card.isVariation ? { isVariation: true as const } : {}),
+    ...(made.claimedChips?.length ? { claimedChips: made.claimedChips } : {}),
+    ...(made.isManager ? { isManager: true as const } : {}),
+    ...(made.isRookie ? { isRookie: true as const } : {}),
+    ...(made.isProspect ? { isProspect: true as const } : {}),
+    ...(hasAttribute(card.attributes, "NUM") ? { rowNumbered: true as const } : {}),
+    ...(checklistClaimsNoTeam(made) ? { noTeamByUserId: adminId } : {}),
+  };
 }
 
 /** The marketplace set a card came from: the key a variation's parent is looked up within. */
@@ -4179,6 +4444,14 @@ export const buildParallelChecklist = action({
       sportlots: extraValidator,
     }),
     /**
+     * NEO-1107 — cards the parallel's marketplace lists that the set it is
+     * built from leaves out, so they were not built. Names as
+     * `extraOnMarketplace`'s: `safeMarketplaceText`, capped, to an admin.
+     */
+    leftOutOnSource: extraValidator,
+    /** NEO-1107 — no marketplace listed a card, so the source was copied unlinked. */
+    copiedUnlisted: v.optional(v.literal(true)),
+    /**
      * Which insert cards landed in each bucket, as NB display strings
      * (`#12 Player Name`), at most `MAX_LISTED_CARDS` each. No marketplace
      * ref or string.
@@ -4230,6 +4503,8 @@ export const buildParallelChecklist = action({
     let skipped: PlatformSide[] = [];
     // NEO-752 — decided by the block check: a collected card means add only.
     let mode: BuildMode = "rebuild";
+    // NEO-1107 — known once the lists are read; every answer after that says it.
+    let leftOutOnSource: { count: number; cards: string[] } = { count: 0, cards: [] };
 
     const blocked = (
       blockedReason: string,
@@ -4260,6 +4535,7 @@ export const buildParallelChecklist = action({
           bsc: { count: 0, cards: [] },
           sportlots: { count: 0, cards: [] },
         },
+        leftOutOnSource,
         cards: { leftOff: [], unlinked: emptyLists(), ambiguous: emptyLists() },
         rebuilt: false,
         blockedReason,
@@ -4397,12 +4673,20 @@ export const buildParallelChecklist = action({
       return { failure: failureFromMessage(message), message };
     };
 
-    const fetchBsc = async (): Promise<SideFetch> => {
+    // One request per list: the parallel's own, and (NEO-1107) the source's.
+    const fetchBscList = async (
+      request: {
+        filters: Record<string, string[]>;
+        sourceFacet?: typeof plan.bscSourceFacet;
+      },
+      list?: "source",
+    ): Promise<SideFetch> => {
       const trace: SideFetchTrace = {
         side: "bsc",
         startedAt: Date.now(),
         pages: 0,
         slowestPageMs: 0,
+        ...(list ? { list } : {}),
       };
       try {
         const result = await ctx.runAction(
@@ -4410,8 +4694,8 @@ export const buildParallelChecklist = action({
           {
             // Telemetry only in the adapter; no NB value is sent.
             parentFilters: {},
-            facetFilters: plan.bscFilters,
-            ...(plan.bscSourceFacet ? { sourceFacet: plan.bscSourceFacet } : {}),
+            facetFilters: request.filters,
+            ...(request.sourceFacet ? { sourceFacet: request.sourceFacet } : {}),
             ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
             ...(plan.cacheSetId ? { cacheSetId: plan.cacheSetId } : {}),
           },
@@ -4421,28 +4705,7 @@ export const buildParallelChecklist = action({
           return sideFailed(trace, failureOf(result), result.message, false);
         }
         const cards: BscChecklistCard[] = result.cards;
-        const bscCards = cards.flatMap((c) =>
-            c.platformRef
-              ? [
-                  {
-                    ref: c.platformRef,
-                    ...(c.sourceBscSetSlug ? { setId: c.sourceBscSetSlug } : {}),
-                    cardNumber: c.cardNumber,
-                    cardName: c.cardName,
-                    ...(c.players ? { players: c.players } : {}),
-                    ...printedTeams(c),
-                    ...(c.isVariation !== undefined
-                      ? { isVariation: c.isVariation }
-                      : {}),
-                    ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-                    ...(c.unnumberedPrintRun !== undefined
-                      ? { unnumberedPrintRun: c.unnumberedPrintRun }
-                      : {}),
-                    ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
-                  },
-                ]
-              : [],
-        );
+        const bscCards = cards.flatMap(fetchedBscRow);
         logSideFetchOk(args.parallelId, sourceKind, trace, bscCards.length);
         return { ok: true, cards: bscCards };
       } catch (err) {
@@ -4453,23 +4716,32 @@ export const buildParallelChecklist = action({
         return sideFailed(trace, thrown.failure, thrown.message, true);
       }
     };
-    const fetchSl = async (): Promise<SideFetch> => {
-      const cards: FetchedParallelCard[] = [];
+    const fetchSlList = async (
+      slIds: readonly string[],
+      list?: "source",
+    ): Promise<SideFetch> => {
+      const cards: FetchedRow[] = [];
       const trace: SideFetchTrace = {
         side: "sportlots",
         startedAt: Date.now(),
         pages: 0,
         slowestPageMs: 0,
-        sets: plan.slIds.length,
+        sets: slIds.length,
         setsOk: 0,
+        ...(list ? { list } : {}),
       };
-      for (const slId of plan.slIds) {
+      for (const slId of slIds) {
         try {
           const result = await ctx.runAction(
             api.adapters.sportlots.fetchSportLotsChecklist,
-            // The parallel's own set id, at the parallel level, and nothing
-            // else: no ancestor id and no NB name can reach `selset`.
-            { parentFilters: {}, platformFilters: { parallel: slId } },
+            // The row's own set id, at the parallel level, and nothing else:
+            // no ancestor id and no NB name can reach `selset`. The source's
+            // list is read under its set's Set Up run, as its own fetch is.
+            {
+              parentFilters: {},
+              platformFilters: { parallel: slId },
+              ...(list && plan.cacheSetId ? { cacheSetId: plan.cacheSetId } : {}),
+            },
           );
           tally(trace, result);
           if (!result.success) {
@@ -4477,24 +4749,7 @@ export const buildParallelChecklist = action({
           }
           trace.setsOk = (trace.setsOk ?? 0) + 1;
           const slCards: SlChecklistCard[] = result.cards;
-          for (const c of slCards) {
-            if (!c.platformRef) continue;
-            cards.push({
-              ref: c.platformRef,
-              setId: slId,
-              cardNumber: c.cardNumber,
-              cardName: c.cardName,
-              ...(c.players ? { players: c.players } : {}),
-              ...printedTeams(c),
-              ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
-              ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-              ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
-              ...(c.unnumberedPrintRun !== undefined
-                ? { unnumberedPrintRun: c.unnumberedPrintRun }
-                : {}),
-              ...(c.nameTags?.length ? { nameTags: c.nameTags } : {}),
-            });
-          }
+          cards.push(...slCards.flatMap((c) => fetchedSlRow(c, slId)));
         } catch (err) {
           console.error(
             `[buildParallelChecklist] sportlots fetch threw: ${err instanceof Error ? err.name : "unknown"}`,
@@ -4509,8 +4764,10 @@ export const buildParallelChecklist = action({
 
     const fetched: Partial<Record<PlatformSide, SideFetch>> = {};
     const [bscFetch, slFetch] = await Promise.all([
-      plan.fetch.bsc ? fetchBsc() : Promise.resolve(undefined),
-      plan.fetch.sportlots ? fetchSl() : Promise.resolve(undefined),
+      plan.fetch.bsc
+        ? fetchBscList({ filters: plan.bscFilters, sourceFacet: plan.bscSourceFacet })
+        : Promise.resolve(undefined),
+      plan.fetch.sportlots ? fetchSlList(plan.slIds) : Promise.resolve(undefined),
     ]);
     if (bscFetch) fetched.bsc = bscFetch;
     if (slFetch) fetched.sportlots = slFetch;
@@ -4523,7 +4780,8 @@ export const buildParallelChecklist = action({
         });
       }
     }
-    const fetchedCards = (side: PlatformSide): FetchedParallelCard[] => {
+    // The list as the marketplace gave it: what "no longer listed" reads.
+    const rawCards = (side: PlatformSide): FetchedRow[] => {
       const got = fetched[side];
       return got?.ok ? got.cards : [];
     };
@@ -4539,36 +4797,53 @@ export const buildParallelChecklist = action({
       isTeamCard: c.isTeamCard,
       isVariation: c.isVariation,
       ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+      ...(c.attributes ? { attributes: c.attributes } : {}),
     }));
-    const keyOfOld = (card: (typeof old.cards)[number]): string =>
-      cardKey({
-        cardNumber: card.cardNumber,
-        cardName: card.cardName,
-        namesOnCard: card.namesOnCard,
-        isTeamCard: card.isTeamCard,
-        isVariation: card.isVariation,
-        ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-      }, nameTags);
-
+    const oldLinkable = old.cards.map((c) => ({
+      id: c._id as string,
+      cardNumber: c.cardNumber,
+      cardName: c.cardName,
+      namesOnCard: c.namesOnCard,
+      isTeamCard: c.isTeamCard,
+      isVariation: c.isVariation,
+      ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+      ...(c.attributes ? { attributes: c.attributes } : {}),
+      ...(c.bscRef ? { bscRef: c.bscRef } : {}),
+      ...(c.slRef ? { slRef: c.slRef } : {}),
+    }));
     // Each old card's key, once — every lookup below goes through it.
-    const oldKeys = old.cards.map(keyOfOld);
+    const oldKeys = oldLinkable.map((c) => cardKey(c, nameTags));
+    const prefixes = { nb: plan.sourcePrefix, fetched: plan.parallelPrefix };
+    const parallelPrefixes = { nb: plan.parallelPrefix, fetched: plan.parallelPrefix };
 
-    const outcomes: Partial<Record<PlatformSide, Map<string, CardLinkOutcome>>> = {};
-    const ambiguous = zero();
-    const extraOnMarketplace = {
-      bsc: { count: 0, cards: [] as string[] },
-      sportlots: { count: 0, cards: [] as string[] },
-    };
-    // NEO-917 — per side, the fetched cards no insert card claimed (the cards
-    // this build keeps as the parallel's own) and the ones it left for the
-    // operator because a number ending could not settle them.
-    const unclaimedBySide: Record<PlatformSide, FetchedParallelCard[]> = {
-      bsc: [],
-      sportlots: [],
-    };
-    const tiedBySide: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
-    // NEO-752 — the add-new build pairs through `planNewParallelCards` instead.
-    for (const side of addOnly ? [] : toFetch) {
+    // NEO-1107 — a list that prints one card twice is one row before linking.
+    const rows: Record<PlatformSide, FetchedRow[]> = { bsc: [], sportlots: [] };
+    const collapsed = zero();
+    for (const side of toFetch) {
+      const result = collapseIdenticalRows(rawCards(side), (row) => row, {
+        heldRefs: new Set(
+          old.cards.flatMap((c) => {
+            const ref = oldRefOf(c, side);
+            return ref ? [ref] : [];
+          }),
+        ),
+        parent: { cards: linkable, nameTags, prefixes },
+      });
+      rows[side] = result.rows;
+      collapsed[side] = result.collapsed;
+    }
+    if (collapsed.bsc + collapsed.sportlots > 0) {
+      console.log(
+        JSON.stringify({
+          msg: "parallel_rows_collapsed",
+          parallelId: args.parallelId,
+          sourceKind,
+          ...collapsed,
+        }),
+      );
+    }
+
+    const linkSide = (side: PlatformSide, source: readonly LinkableNbCard[]): SideLinkResult => {
       // Security 2 — the old cards' links, by key, break a tie.
       const earlierRefsByKey = new Map<string, Set<string>>();
       for (const [i, card] of old.cards.entries()) {
@@ -4579,31 +4854,78 @@ export const buildParallelChecklist = action({
         if (refs) refs.add(ref);
         else earlierRefsByKey.set(key, new Set([ref]));
       }
-      const result = linkCardsToSide(
-        linkable,
-        fetchedCards(side),
-        { nb: plan.sourcePrefix, fetched: plan.parallelPrefix },
-        { earlierRefsByKey, nameTags },
+      return linkCardsToSide(source, rows[side], prefixes, { earlierRefsByKey, nameTags });
+    };
+    const results: Partial<Record<PlatformSide, SideLinkResult>> = {};
+    for (const side of toFetch) results[side] = linkSide(side, linkable);
+
+    // NEO-1107 — the SOURCE's own list, read only when a row is left to
+    // explain: what that marketplace calls and numbers each source card, and
+    // which of its rows no source card holds (left out on the source).
+    const sourceRefOf = (
+      card: (typeof insertCards.cards)[number],
+      side: PlatformSide,
+    ): string | undefined => (side === "bsc" ? card.bscRef : card.slRef);
+    const asked = toFetch.filter((side) => {
+      if (!plan.source.fetch[side]) return false;
+      if (!insertCards.cards.some((c) => sourceRefOf(c, side))) return false;
+      const outcomes = [...results[side]!.outcomes.values()];
+      if (outcomes.some((o) => o.kind === "ambiguous")) return true;
+      const byKey = new Set(
+        outcomes.flatMap((o) => (o.kind === "linked" && o.via === "key" ? [o.card] : [])),
       );
-      outcomes[side] = result.outcomes;
-      ambiguous[side] = result.ambiguous;
-      unclaimedBySide[side] = result.unclaimed;
-      tiedBySide[side] = result.tied;
+      return rows[side].some((row) => !byKey.has(row));
+    });
+    const sourceLists = await Promise.all(
+      asked.map((side) =>
+        side === "bsc"
+          ? fetchBscList(
+              {
+                filters: plan.source.bscFilters,
+                sourceFacet: plan.source.bscSourceFacet,
+              },
+              "source",
+            )
+          : fetchSlList(plan.source.slIds.slice(0, MAX_SL_SETS_PER_BUILD), "source"),
+      ),
+    );
+    const sourceBySide: Partial<Record<PlatformSide, LinkableNbCard[]>> = {};
+    const sourceLeftOut: Partial<Record<PlatformSide, FetchedParallelCard[]>> = {};
+    for (const [i, side] of asked.entries()) {
+      const got = sourceLists[i];
+      if (!got.ok) {
+        return blocked(blockedSideFailed(side, got.failure.kind), { sidesFetched: answered });
+      }
+      const read = readParallelSourceList(
+        got.cards,
+        insertCards.cards.map((c) => {
+          const ref = sourceRefOf(c, side);
+          return { id: c._id as string, ...(ref ? { ref } : {}) };
+        }),
+      );
+      sourceBySide[side] = linkable.map((c) => {
+        const listed = read.rowByCardId.get(c.id);
+        return listed ? { ...c, asListed: listed } : c;
+      });
+      sourceLeftOut[side] = read.leftOut;
+      results[side] = linkSide(side, sourceBySide[side]!);
     }
 
     // NEO-616 — where SportLots states no run for a card, the parallel's OWN
     // linked checklist rows may (a file such as a foil x colour layout prints
     // one per card); and a row whose number differs from its source card's
-    // only in the prefix gives the copy that number (Jason, 2026-11-24). Read
-    // for every build, SportLots runs or not: a stored checklist too big to
-    // read, or a read that fails, leaves every run and number as it would have
-    // been without the checklist. SportLots wins a run where it has one.
+    // only in the prefix gives the copy that number (Jason, 2026-11-24).
+    // NEO-1107 — the same rows also say which cards the parallel holds, so a
+    // read that fails stops the build. A stored checklist too big to read
+    // leaves everything as it would have been without one.
+    let sectionRows: PublishedChecklistStoredRow[] = [];
     let checklistFacts = new Map<Id<"cardChecklist">, ChecklistRowFacts>();
     try {
       const stored = await ctx.runQuery(internal.publishedChecklists.rowsForLeaf, {
         selectorOptionId: args.parallelId,
       });
       if (stored.kind === "rows" && stored.rows.length > 0) {
+        sectionRows = stored.rows;
         checklistFacts = checklistRowFactsForCards(
           insertCards.cards.map((c) => ({
             id: c._id,
@@ -4621,7 +4943,183 @@ export const buildParallelChecklist = action({
           error: err instanceof Error ? err.name : "unknown",
         }),
       );
+      return blocked(BLOCKED_SECTION_UNREAD, { sidesFetched: answered });
     }
+
+    const allRows = [...rows.bsc, ...rows.sportlots];
+    const section = sectionRowsAsCards(sectionRows, variationNumbersOf([...linkable, ...allRows]));
+    const sectionPairs = pairSectionWithSource(section, linkable, prefixes, nameTags);
+    /** Fetched cards the section lists, and section rows a list carries. */
+    const listedBySection = claimedByAny(section, allRows, parallelPrefixes, nameTags);
+    const sectionRowsOnAList = claimedByAny(allRows, section, parallelPrefixes, nameTags);
+
+    const linkedOn = (side: PlatformSide, cardId: string): FetchedRow | undefined => {
+      const outcome = results[side]?.outcomes.get(cardId);
+      return outcome?.kind === "linked" ? (outcome.card as FetchedRow) : undefined;
+    };
+    const linkedAnywhere = (cardId: string): boolean =>
+      toFetch.some((side) => linkedOn(side, cardId) !== undefined);
+    const linkableById = new Map(linkable.map((c) => [c.id, c]));
+
+    type Copy = {
+      sourceCardId: Id<"cardChecklist">;
+      expect: { cardNumber: string; cardName: string; namesOnCard: string[] };
+      key: string;
+      bsc?: { ref: string; setId?: string };
+      sportlots?: { ref: string; setId?: string };
+      printRun?: number;
+      /** NEO-714 — the copy's own print run that is not serial numbered. */
+      unnumberedPrintRun?: number;
+      /** NEO-1107 — a row of the parallel's own for this card is tagged numbered. */
+      rowNumbered?: true;
+      /** NEO-616 — the parallel's own number, when it differs from its source's. */
+      cardNumber?: string;
+      keepSku?: string;
+      variationOfCardId?: Id<"cardChecklist">;
+      sortOrder: number;
+    };
+    /**
+     * One source card as the parallel's: its links, and its number and runs.
+     * `sectionRow` is set for a card only the parallel's own section carries.
+     */
+    const copyOf = (
+      card: (typeof insertCards.cards)[number],
+      sectionRow?: SectionCard,
+    ): Copy => {
+      const bsc = linkedOn("bsc", card._id);
+      const sl = linkedOn("sportlots", card._id);
+      const facts = checklistFacts.get(card._id);
+      // NEO-616, NEO-1107 — a side that prints its own number for its own
+      // copy gives it; one that numbers it as it numbers the source card
+      // keeps NB's; else the parallel's own checklist row. Both sides: the
+      // number NB prefers (letters, then digits, BSC first on a tie).
+      const own = toFetch.flatMap((side) => {
+        const number = results[side]?.ownNumbers.get(card._id);
+        return number === undefined ? [] : [number];
+      });
+      const keeps = toFetch.some((side) => results[side]?.sameNumberAsListed.has(card._id));
+      const candidateNumber =
+        own.length === 2
+          ? preferCardNumber(own[0], own[1])
+          : (own[0] ?? (keeps ? undefined : facts?.cardNumber));
+      // Wrapper rule 7 (Jason, 2026-11-18): letters over digits. A side that
+      // printed a bare "1" (SportLots strips prefixes) never replaces the
+      // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
+      const preferredNumber =
+        candidateNumber !== undefined
+          ? preferCardNumber(candidateNumber, card.cardNumber)
+          : undefined;
+      const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
+      // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else its
+      // own published-checklist row (NEO-616).
+      const printRun = sl?.printRun ?? validPrintRun(bsc?.printRun) ?? facts?.printRun;
+      // NEO-714 — BSC's, else SportLots', else the checklist row's.
+      const unnumbered =
+        bsc?.unnumberedPrintRun ?? sl?.unnumberedPrintRun ?? facts?.unnumberedPrintRun;
+      const numbered = [bsc, sl, sectionRow].some((row) => hasAttribute(row?.attributes, "NUM"));
+      return {
+        sourceCardId: card._id,
+        expect: {
+          cardNumber: card.cardNumber,
+          cardName: card.cardName,
+          namesOnCard: card.namesOnCard,
+        },
+        key: cardKey(linkableById.get(card._id)!, nameTags),
+        ...(bsc ? { bsc: { ref: bsc.ref, ...(bsc.setId ? { setId: bsc.setId } : {}) } } : {}),
+        ...(sl ? { sportlots: { ref: sl.ref, ...(sl.setId ? { setId: sl.setId } : {}) } } : {}),
+        ...(printRun !== undefined ? { printRun } : {}),
+        ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
+        ...(numbered ? { rowNumbered: true as const } : {}),
+        ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
+        ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
+        sortOrder: card.sortOrder,
+      };
+    };
+    /** What a page takes of a copy. */
+    const copyArg = (c: Copy) => ({
+      sourceCardId: c.sourceCardId,
+      expect: c.expect,
+      ...(c.bsc ? { bsc: c.bsc } : {}),
+      ...(c.sportlots ? { sportlots: c.sportlots } : {}),
+      ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
+      ...(c.unnumberedPrintRun !== undefined
+        ? { unnumberedPrintRun: c.unnumberedPrintRun }
+        : {}),
+      ...(c.rowNumbered ? { rowNumbered: true as const } : {}),
+      ...(c.cardNumber !== undefined ? { cardNumber: c.cardNumber } : {}),
+      ...(c.keepSku ? { keepSku: c.keepSku } : {}),
+    });
+    const copyFacts = (c: Copy): RebuildCopyFacts => ({
+      card: linkableById.get(c.sourceCardId)!,
+      cardNumber: c.cardNumber ?? c.expect.cardNumber,
+      linked: { bsc: c.bsc !== undefined, sportlots: c.sportlots !== undefined },
+    });
+
+    // NEO-1107 — a source card on no marketplace list that the parallel's own
+    // section lists is copied unlinked, unless a card born from a marketplace
+    // row is that section row.
+    const sectionCopies = (
+      bornRows: readonly FetchedParallelCard[],
+      here: {
+        holds: (card: (typeof insertCards.cards)[number]) => boolean;
+        rows: ReadonlySet<SectionCard>;
+      },
+    ): Map<Id<"cardChecklist">, SectionCard> => {
+      const claimed = claimedByAny(bornRows, section, parallelPrefixes, nameTags);
+      const out = new Map<Id<"cardChecklist">, SectionCard>();
+      for (const card of insertCards.cards) {
+        const row = sectionPairs.rowBySourceId.get(card._id);
+        if (!row || claimed.has(row) || here.rows.has(row)) continue;
+        if (linkedAnywhere(card._id) || here.holds(card)) continue;
+        out.set(card._id, row);
+      }
+      return out;
+    };
+    // A section row no source card is paired with and no list carries is a
+    // card of its own. One that several source cards tie on is too, unless an
+    // unlinked copy is plausibly that card.
+    const sectionOwnRows = (
+      here: ReadonlySet<SectionCard>,
+      cards: readonly RebuildCopyFacts[],
+    ): SectionCard[] => {
+      const free = (row: SectionCard) => !sectionRowsOnAList.has(row) && !here.has(row);
+      const tied = withholdLeftoverSeenOnACopy(
+        { bsc: sectionPairs.tied.filter(free), sportlots: [] },
+        cards.map((c) => ({ ...c, linked: { bsc: false, sportlots: false } })),
+        nameTags,
+      ).kept.bsc as SectionCard[];
+      return [...sectionPairs.unpaired.filter(free), ...tied].sort((a, b) => a.index - b.index);
+    };
+    /** `shaped` plus the cards built from `cards`, the section's own rows. */
+    const withSectionCards = async (
+      shaped: ReturnType<typeof shapeBornCards>,
+      cards: readonly SectionCard[],
+    ): Promise<ReturnType<typeof shapeBornCards>> => {
+      if (cards.length === 0) return shaped;
+      const texts = cards.flatMap((c) => sectionRows[c.index].teams);
+      const resolveText = await resolveChecklistCommaTexts(ctx, args.parallelId, texts);
+      const resolvePlace = await resolveChecklistPlaceTexts(ctx, args.parallelId, texts);
+      const made = cards
+        .map((c) => sectionDraft(sectionRows[c.index], c, resolveText, resolvePlace, adminId))
+        .filter((d) => d.cardNumber.length <= MAX_CARD_NUMBER_LENGTH);
+      const drafts = [...shaped.drafts, ...made];
+      return {
+        // `planned` and `drafts` line up by index (`bornParentsOf`).
+        planned: [...shaped.planned, ...made.map((d) => ({ cardNumber: d.cardNumber }))],
+        overlong: shaped.overlong,
+        drafts,
+        newBorn: variationsLast(drafts),
+      };
+    };
+    const rowsOfBorn = (born: readonly PlannedBorn[]): FetchedParallelCard[] =>
+      born.flatMap((b) => [...(b.bsc ? [b.bsc] : []), ...(b.sportlots ? [b.sportlots] : [])]);
+    const countLeftOut = (bySide: Record<PlatformSide, readonly FetchedParallelCard[]>) => {
+      const cards = cardsAcrossSides(bySide, plan.parallelPrefix, nameTags);
+      return {
+        count: cards.length,
+        cards: cards.slice(0, MAX_LISTED_CARDS).map((c) => safeMarketplaceText(cardLabel(c))),
+      };
+    };
 
     // NEO-616 — the parallel's own print run, from the cards it now holds.
     // The build is already done: a failure here is logged, never the build's.
@@ -4650,22 +5148,16 @@ export const buildParallelChecklist = action({
     // re-linked or renamed: a card the parallel has is left exactly as it is.
     if (addOnly) {
       const planned = planNewParallelCards({
-        existing: old.cards.map((c) => ({
-          id: c._id,
-          cardNumber: c.cardNumber,
-          cardName: c.cardName,
-          namesOnCard: c.namesOnCard,
-          isTeamCard: c.isTeamCard,
-          isVariation: c.isVariation,
-          ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-          ...(c.bscRef ? { bscRef: c.bscRef } : {}),
-          ...(c.slRef ? { slRef: c.slRef } : {}),
-        })),
+        existing: oldLinkable,
         source: linkable,
-        fetched: { bsc: fetchedCards("bsc"), sportlots: fetchedCards("sportlots") },
+        sourceBySide,
+        sourceLeftOut,
+        listedBySection,
+        fetched: { bsc: rows.bsc, sportlots: rows.sportlots },
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
         nameTags,
       });
+      leftOutOnSource = countLeftOut(planned.leftOut);
       const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
       const linkOf = linkOfFetched;
 
@@ -4690,40 +5182,35 @@ export const buildParallelChecklist = action({
         }
       }
 
-      type NewCopy = {
-        sourceCardId: Id<"cardChecklist">;
-        expect: { cardNumber: string; cardName: string; namesOnCard: string[] };
-        bsc?: { ref: string; setId?: string };
-        sportlots?: { ref: string; setId?: string };
-        printRun?: number;
-        unnumberedPrintRun?: number;
-        cardNumber?: string;
-        variationOfCardId?: Id<"cardChecklist">;
-        sortOrder: number;
-      };
-      const newCopies: NewCopy[] = [];
+      const newCopies: Copy[] = [];
       for (const pc of planned.copies) {
         const card = sourceCardById.get(pc.sourceCardId);
         if (!card) continue;
         const facts = checklistFacts.get(card._id);
         // The rebuild's own number rule (NEO-616), expression for expression:
-        // the number a side paired by in the prefix alone (the planner's, both
-        // sides through `preferCardNumber`), else the parallel's own
+        // the number a side prints for its own copy (the planner's, both sides
+        // through `preferCardNumber`), else NB's own where a side numbers it as
+        // it numbers the source card, else the parallel's own
         // published-checklist row; letters over digits against the source's.
-        const candidateNumber = pc.prefixNumber ?? facts?.cardNumber;
+        const candidateNumber =
+          pc.prefixNumber ?? (pc.keepNumber ? undefined : facts?.cardNumber);
         const preferredNumber =
           candidateNumber !== undefined
             ? preferCardNumber(candidateNumber, card.cardNumber)
             : undefined;
         const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
-        // M3 — the print run is the PARALLEL's: SportLots', else its own
-        // published-checklist row (NEO-616). NEO-714 — the unnumbered run:
+        // M3 — the print run is the PARALLEL's: SportLots', else BSC's, else
+        // its own published-checklist row (NEO-616). NEO-714 — the unnumbered run:
         // BSC's, else SportLots', else the checklist row's.
         const unnumbered =
           pc.bsc?.unnumberedPrintRun ??
           pc.sportlots?.unnumberedPrintRun ??
           facts?.unnumberedPrintRun;
-        const printRun = pc.sportlots?.printRun ?? facts?.printRun;
+        const printRun =
+          pc.sportlots?.printRun ?? validPrintRun(pc.bsc?.printRun) ?? facts?.printRun;
+        const numbered = [pc.bsc, pc.sportlots].some((row) =>
+          hasAttribute(row?.attributes, "NUM"),
+        );
         newCopies.push({
           sourceCardId: card._id,
           expect: {
@@ -4731,15 +5218,41 @@ export const buildParallelChecklist = action({
             cardName: card.cardName,
             namesOnCard: card.namesOnCard,
           },
+          key: cardKey(linkableById.get(card._id)!, nameTags),
           ...(pc.bsc ? { bsc: linkOf(pc.bsc) } : {}),
           ...(pc.sportlots ? { sportlots: linkOf(pc.sportlots) } : {}),
           ...(printRun !== undefined ? { printRun } : {}),
           ...(unnumbered !== undefined ? { unnumberedPrintRun: unnumbered } : {}),
+          ...(numbered ? { rowNumbered: true as const } : {}),
           ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
           ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
           sortOrder: card.sortOrder,
         });
       }
+
+      // NEO-1107 — the section's own cards the parallel does not hold yet.
+      const heldKeys = new Set(oldKeys);
+      const rowsHere = claimedByCards(oldLinkable, section, parallelPrefixes, nameTags);
+      const planning = new Set(newCopies.map((c) => c.sourceCardId));
+      const bornRows = rowsOfBorn(planned.born);
+      const fromSection = sectionCopies(bornRows, {
+        holds: (card) =>
+          planning.has(card._id) || heldKeys.has(cardKey(linkableById.get(card._id)!, nameTags)),
+        rows: rowsHere,
+      });
+      for (const card of insertCards.cards) {
+        const row = fromSection.get(card._id);
+        if (row) newCopies.push(copyOf(card, row));
+      }
+      const ownRows = sectionOwnRows(rowsHere, [
+        ...newCopies.map(copyFacts),
+        ...oldLinkable.map((card) => ({
+          card,
+          cardNumber: card.cardNumber,
+          linked: { bsc: false, sportlots: false },
+        })),
+      ]);
+
       // Parents before their variations, as the rebuild inserts them.
       newCopies.sort((a, b) => {
         const va = a.variationOfCardId ? 1 : 0;
@@ -4755,20 +5268,13 @@ export const buildParallelChecklist = action({
         if (bucket) bucket.push(c._id);
         else parallelIdByKey.set(oldKeys[i], [c._id]);
       });
-      const keyOfSource = (c: (typeof insertCards.cards)[number]): string =>
-        cardKey({
-          cardNumber: c.cardNumber,
-          cardName: c.cardName,
-          namesOnCard: c.namesOnCard,
-          isTeamCard: c.isTeamCard,
-          isVariation: c.isVariation,
-          ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
-        }, nameTags);
       const parentOnParallel = (
         sourceParentId: Id<"cardChecklist">,
       ): Id<"cardChecklist"> | undefined => {
         const parent = sourceCardById.get(sourceParentId);
-        const hits = parent ? (parallelIdByKey.get(keyOfSource(parent)) ?? []) : [];
+        const hits = parent
+          ? (parallelIdByKey.get(cardKey(linkableById.get(parent._id)!, nameTags)) ?? [])
+          : [];
         return hits.length === 1 ? hits[0] : undefined;
       };
 
@@ -4776,7 +5282,7 @@ export const buildParallelChecklist = action({
       // no bound on (the commit refuses it at its boundary): such a card is not
       // inserted, and the side(s) that printed it are left for the operator as
       // ties, as for any card this build cannot place.
-      const shaped = shapeBornCards(planned.born);
+      const shaped = await withSectionCards(shapeBornCards(planned.born), ownRows);
       const tieSides: Record<PlatformSide, FetchedParallelCard[]> = {
         bsc: [...planned.ties.bsc],
         sportlots: [...planned.ties.sportlots],
@@ -4836,17 +5342,7 @@ export const buildParallelChecklist = action({
           {
             parallelId: args.parallelId,
             sourceId: plan.sourceId,
-            copies: pageCopies.map((c) => ({
-              sourceCardId: c.sourceCardId,
-              expect: c.expect,
-              ...(c.bsc ? { bsc: c.bsc } : {}),
-              ...(c.sportlots ? { sportlots: c.sportlots } : {}),
-              ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
-              ...(c.unnumberedPrintRun !== undefined
-                ? { unnumberedPrintRun: c.unnumberedPrintRun }
-                : {}),
-              ...(c.cardNumber !== undefined ? { cardNumber: c.cardNumber } : {}),
-            })),
+            copies: pageCopies.map(copyArg),
             born: [],
             remap,
             ...queuedByField(adminId),
@@ -4907,6 +5403,7 @@ export const buildParallelChecklist = action({
           bsc: { count: 0, cards: [] },
           sportlots: { count: 0, cards: [] },
         },
+        leftOutOnSource,
         cards: { leftOff: [], unlinked: emptyLists(), ambiguous: emptyLists() },
         rebuilt: false,
         mode: "addNew",
@@ -4921,23 +5418,63 @@ export const buildParallelChecklist = action({
       return result;
     }
 
-    type Copy = {
-      sourceCardId: Id<"cardChecklist">;
-      expect: { cardNumber: string; cardName: string; namesOnCard: string[] };
-      key: string;
-      bsc?: { ref: string; setId?: string };
-      sportlots?: { ref: string; setId?: string };
-      printRun?: number;
-      /** NEO-714 — the copy's own print run that is not serial numbered. */
-      unnumberedPrintRun?: number;
-      /** NEO-616 — the parallel's own number, when it differs from its source's only in the prefix. */
-      cardNumber?: string;
-      keepSku?: string;
-      variationOfCardId?: Id<"cardChecklist">;
-      sortOrder: number;
-    };
+    // NEO-1107 — which cards this parallel gets. With no card to read from any
+    // marketplace and no section of its own, it is the whole source, unlinked.
+    const allRowsEmpty = toFetch.length > 0 && allRows.length === 0;
+    const copyWholeSource =
+      section.length === 0 &&
+      (toFetch.length === 0 || (allRowsEmpty && old.cards.length === 0));
+    const nothingHere = { holds: () => false, rows: new Set<SectionCard>() };
+
+    // NEO-917 (Jason, 2026-12-19: "Keep the parallel's unmatched cards: add
+    // them as their own cards. 'Check for new cards' already does this."): the
+    // marketplace cards no insert card claimed become cards of the parallel,
+    // paired across sides and shaped by the add-new build's own code
+    // (`pairLeftoverAcrossSides`, `shapeBornCards`). A parent card found on no
+    // marketplace is still left off (J2). A rival, an over-long number and a
+    // card a number ending could not settle stay with the operator and are
+    // counted in `extraOnMarketplace`.
+    // NEO-1107 — so are the cards source cards claim and none is paired with.
+    // A leftover a copy lacking its side is plausibly the same card as (the same
+    // player(s), or the same number and variation flag) is not born beside that
+    // copy: it stays counted in `extraOnMarketplace`, as on main.
+    const candidates: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+    for (const side of toFetch) {
+      const unheld = new Set([...results[side]!.unclaimed, ...results[side]!.contested]);
+      candidates[side] = rows[side].filter((row) => unheld.has(row));
+    }
+    const provisional = sectionCopies([...candidates.bsc, ...candidates.sportlots], nothingHere);
+    const seenOnCopy = withholdLeftoverSeenOnACopy(
+      candidates,
+      insertCards.cards.flatMap((card) => {
+        const row = provisional.get(card._id);
+        if (row) return [copyFacts(copyOf(card, row))];
+        return copyWholeSource || linkedAnywhere(card._id) ? [copyFacts(copyOf(card))] : [];
+      }),
+      nameTags,
+    );
+    // NEO-1107 — a card the source left out is left out here too, unless the
+    // parallel's own section lists it.
+    const omitted: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+    const toPair: Record<PlatformSide, FetchedParallelCard[]> = { bsc: [], sportlots: [] };
+    for (const side of toFetch) {
+      const kept = seenOnCopy.kept[side];
+      const leftOut = sourceLeftOut[side]
+        ? leftoversLeftOutOnSource(kept, sourceLeftOut[side]!, { nameTags, prefixes })
+        : new Set<FetchedParallelCard>();
+      for (const row of kept) {
+        (leftOut.has(row) && !listedBySection.has(row) ? omitted : toPair)[side].push(row);
+      }
+    }
+    leftOutOnSource = countLeftOut(omitted);
+    const bornPlan = pairLeftoverAcrossSides(toPair, plan.parallelPrefix, nameTags);
+    const marketBorn = shapeBornCards(bornPlan.born);
+
+    const fromSection = sectionCopies(rowsOfBorn(marketBorn.planned), nothingHere);
     const copies: Copy[] = [];
     const unlinked = zero();
+    const ambiguous = zero();
+    for (const side of toFetch) ambiguous[side] = results[side]!.ambiguous;
     const lists = {
       leftOff: [] as string[],
       unlinked: emptyLists(),
@@ -4948,43 +5485,15 @@ export const buildParallelChecklist = action({
     };
     for (const card of insertCards.cards) {
       const label = cardLabel(card);
-      const outcomeOn = (side: PlatformSide) => outcomes[side]?.get(card._id);
+      const outcomeOn = (side: PlatformSide) => results[side]?.outcomes.get(card._id);
       for (const side of toFetch) {
         if (outcomeOn(side)?.kind === "ambiguous") {
           listPush(lists.ambiguous[side], label);
         }
       }
-      const link = (side: PlatformSide): FetchedParallelCard | undefined => {
-        const outcome = outcomeOn(side);
-        return outcome?.kind === "linked" ? outcome.card : undefined;
-      };
-      const bsc = link("bsc");
-      const sl = link("sportlots");
-      // NEO-616 — a card linked by a number that differs from its source's
-      // only in the prefix (NEO-917: or only in extra letters at the end) keeps
-      // that number (the parallel's own printing), not the source's. Both sides: the number NB prefers (letters, then
-      // digits, BSC first on a tie). Else the parallel's own checklist row.
-      const prefixNumberOn = (side: PlatformSide): string | undefined => {
-        const outcome = outcomeOn(side);
-        return outcome?.kind === "linked" &&
-          (outcome.via === "prefix" || outcome.via === "ending")
-          ? outcome.card.cardNumber.trim()
-          : undefined;
-      };
-      const bscNumber = prefixNumberOn("bsc");
-      const slNumber = prefixNumberOn("sportlots");
-      const candidateNumber =
-        bscNumber !== undefined && slNumber !== undefined
-          ? preferCardNumber(bscNumber, slNumber)
-          : (bscNumber ?? slNumber ?? checklistFacts.get(card._id)?.cardNumber);
-      // Wrapper rule 7 (Jason, 2026-11-18): letters over digits. A side that
-      // printed a bare "1" (SportLots strips prefixes) never replaces the
-      // source's lettered "89B-1"; a lettered "T88-12" does replace a bare "12".
-      const preferredNumber =
-        candidateNumber !== undefined ? preferCardNumber(candidateNumber, card.cardNumber) : undefined;
-      const ownNumber = preferredNumber !== card.cardNumber ? preferredNumber : undefined;
-      // J2 — only when a side was asked; an unlinked copy takes every card.
-      if (!bsc && !sl && toFetch.length > 0) {
+      const sectionRow = fromSection.get(card._id);
+      // J2 — a card on none of this parallel's lists is not one of its cards.
+      if (!copyWholeSource && !linkedAnywhere(card._id) && !sectionRow) {
         listPush(lists.leftOff, label);
         continue;
       }
@@ -4994,79 +5503,24 @@ export const buildParallelChecklist = action({
           listPush(lists.unlinked[side], label);
         }
       }
-      copies.push({
-        sourceCardId: card._id,
-        expect: {
-          cardNumber: card.cardNumber,
-          cardName: card.cardName,
-          namesOnCard: card.namesOnCard,
-        },
-        key: cardKey({
-          cardNumber: card.cardNumber,
-          cardName: card.cardName,
-          namesOnCard: card.namesOnCard,
-          isTeamCard: card.isTeamCard,
-          isVariation: card.isVariation,
-          ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
-        }, nameTags),
-        ...(bsc ? { bsc: { ref: bsc.ref, ...(bsc.setId ? { setId: bsc.setId } : {}) } } : {}),
-        ...(sl ? { sportlots: { ref: sl.ref, ...(sl.setId ? { setId: sl.setId } : {}) } } : {}),
-        // M3 — the print run is the PARALLEL's. SportLots states it per card
-        // and wins; failing that, the parallel's own linked checklist rows
-        // (NEO-616).
-        ...(sl?.printRun !== undefined
-          ? { printRun: sl.printRun }
-          : checklistFacts.get(card._id)?.printRun !== undefined
-            ? { printRun: checklistFacts.get(card._id)!.printRun }
-            : {}),
-        // NEO-714 — the card's own print run that is not serial numbered: its
-        // own BSC row's, else its own SportLots row's (BSC first, as a synced
-        // card merges), else the parallel's own published-checklist row, as
-        // `printRun` falls back via `checklistFacts`. Never the source card's.
-        ...(bsc?.unnumberedPrintRun !== undefined ||
-        sl?.unnumberedPrintRun !== undefined ||
-        checklistFacts.get(card._id)?.unnumberedPrintRun !== undefined
-          ? {
-              unnumberedPrintRun: (bsc?.unnumberedPrintRun ??
-                sl?.unnumberedPrintRun ??
-                checklistFacts.get(card._id)?.unnumberedPrintRun)!,
-            }
-          : {}),
-        ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
-        ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
-        sortOrder: card.sortOrder,
-      });
+      copies.push(copyOf(card, sectionRow));
     }
-
-    // NEO-917 (Jason, 2026-12-19: "Keep the parallel's unmatched cards: add
-    // them as their own cards. 'Check for new cards' already does this."): the
-    // marketplace cards no insert card claimed become cards of the parallel,
-    // paired across sides and shaped by the add-new build's own code
-    // (`pairLeftoverAcrossSides`, `shapeBornCards`). A parent card found on no
-    // marketplace is still left off (J2). A rival, an over-long number and a
-    // card a number ending could not settle stay with the operator and are
-    // counted in `extraOnMarketplace`.
-    // A leftover a copy lacking its side is plausibly the same card as (the same
-    // player(s), or the same number and variation flag) is not born beside that
-    // copy: it stays counted in `extraOnMarketplace`, as on main.
-    const linkableById = new Map(linkable.map((c) => [c.id as string, c]));
-    const seenOnCopy = withholdLeftoverSeenOnACopy(
-      unclaimedBySide,
-      copies.map((c) => ({
-        card: linkableById.get(c.sourceCardId as string)!,
-        cardNumber: c.cardNumber ?? c.expect.cardNumber,
-        linked: { bsc: c.bsc !== undefined, sportlots: c.sportlots !== undefined },
-      })),
-      nameTags,
+    const bornShaped = await withSectionCards(
+      marketBorn,
+      sectionOwnRows(nothingHere.rows, copies.map(copyFacts)),
     );
-    const bornPlan = pairLeftoverAcrossSides(seenOnCopy.kept, plan.parallelPrefix, nameTags);
-    const bornShaped = shapeBornCards(bornPlan.born);
+    const sectionBornCount = bornShaped.drafts.length - marketBorn.drafts.length;
+
     const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
     const unplaced: Record<PlatformSide, Set<FetchedParallelCard>> = {
-      bsc: new Set([...bornPlan.ties.bsc, ...tiedBySide.bsc, ...seenOnCopy.withheld.bsc]),
+      bsc: new Set([
+        ...bornPlan.ties.bsc,
+        ...(results.bsc?.tied ?? []),
+        ...seenOnCopy.withheld.bsc,
+      ]),
       sportlots: new Set([
         ...bornPlan.ties.sportlots,
-        ...tiedBySide.sportlots,
+        ...(results.sportlots?.tied ?? []),
         ...seenOnCopy.withheld.sportlots,
       ]),
     };
@@ -5074,8 +5528,12 @@ export const buildParallelChecklist = action({
       if (b.bsc) unplaced.bsc.add(b.bsc);
       if (b.sportlots) unplaced.sportlots.add(b.sportlots);
     }
+    const extraOnMarketplace = {
+      bsc: { count: 0, cards: [] as string[] },
+      sportlots: { count: 0, cards: [] as string[] },
+    };
     for (const side of toFetch) {
-      const left = fetchedCards(side).filter((f) => unplaced[side].has(f));
+      const left = rows[side].filter((f) => unplaced[side].has(f));
       extraOnMarketplace[side] = {
         count: left.length,
         cards: left.slice(0, MAX_LISTED_CARDS).map((c) => safeMarketplaceText(cardLabel(c))),
@@ -5083,9 +5541,15 @@ export const buildParallelChecklist = action({
     }
     // Nothing copied over cards the parallel already holds: refused, as on main,
     // and nothing is deleted. A first build (no old cards) with nothing copied
-    // still births the marketplace's own cards.
-    if (copies.length === 0 && old.cards.length > 0) {
+    // still births the marketplace's own cards. NEO-1107 — a parallel's own
+    // section supplies its cards, so it is not this case.
+    if (copies.length === 0 && sectionBornCount === 0 && old.cards.length > 0) {
       return blocked(BLOCKED_NOTHING_MATCHED, { sidesFetched: answered });
+    }
+    // NEO-1107 — a first build with no card to write is said, so it can be run
+    // again, rather than reported as built and empty.
+    if (old.cards.length === 0 && copies.length + bornShaped.drafts.length === 0) {
+      return blocked(BLOCKED_NOTHING_BUILT, { sidesFetched: answered });
     }
     // Before anything is deleted: a build never makes a parallel the next
     // rebuild would refuse for size.
@@ -5157,6 +5621,8 @@ export const buildParallelChecklist = action({
           }, nameTags),
         ) ?? []
       ).filter((i) => {
+        // With no side asked there is no ref to compare: the key alone.
+        if (toFetch.length === 0) return true;
         const card = old.cards[i];
         return (
           (draft.bsc !== undefined && card.bscRef === draft.bsc.ref) ||
@@ -5189,8 +5655,10 @@ export const buildParallelChecklist = action({
       if (draft.sportlots) newRefs.sportlots.add(draft.sportlots.ref);
     }
     const listedRefs = {
-      bsc: new Set(fetchedCards("bsc").map((c) => c.ref)),
-      sportlots: new Set(fetchedCards("sportlots").map((c) => c.ref)),
+      // The lists as fetched: a ref whose identical twin was collapsed away
+      // is still listed.
+      bsc: new Set(rawCards("bsc").map((c) => c.ref)),
+      sportlots: new Set(rawCards("sportlots").map((c) => c.ref)),
     };
     const classify = (refsBySide: Record<PlatformSide, Iterable<string>>, relinked: typeof newRefs) => {
       const gone = zero();
@@ -5285,18 +5753,7 @@ export const buildParallelChecklist = action({
           parallelId: args.parallelId,
           sourceId: plan.sourceId,
           ...(firstCreatedId ? { firstCreatedId } : {}),
-          copies: pageCopies.map((c) => ({
-            sourceCardId: c.sourceCardId,
-            expect: c.expect,
-            ...(c.bsc ? { bsc: c.bsc } : {}),
-            ...(c.sportlots ? { sportlots: c.sportlots } : {}),
-            ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
-            ...(c.unnumberedPrintRun !== undefined
-              ? { unnumberedPrintRun: c.unnumberedPrintRun }
-              : {}),
-            ...(c.cardNumber !== undefined ? { cardNumber: c.cardNumber } : {}),
-            ...(c.keepSku ? { keepSku: c.keepSku } : {}),
-          })),
+          copies: pageCopies.map(copyArg),
           remap,
           ...queuedByField(adminId),
         },
@@ -5387,6 +5844,11 @@ export const buildParallelChecklist = action({
       skippedChangedSource: missing + changedSources,
       titlesToFix,
       extraOnMarketplace,
+      leftOutOnSource,
+      // NEO-1107 — no marketplace listed a card: the source was copied whole.
+      ...(copyWholeSource && allRowsEmpty && copied > 0
+        ? { copiedUnlisted: true as const }
+        : {}),
       cards: lists,
       rebuilt: deletedTotal > 0,
       mode: "rebuild",
@@ -5554,6 +6016,7 @@ function logSideFetchOk(
       parallelId,
       sourceKind,
       side: trace.side,
+      ...(trace.list ? { list: trace.list } : {}),
       elapsedMs: Date.now() - trace.startedAt,
       pages: trace.pages,
       slowestPageMs: trace.slowestPageMs,
@@ -5583,6 +6046,7 @@ function logSideFetchFailed(
       parallelId,
       sourceKind,
       side: trace.side,
+      ...(trace.list ? { list: trace.list } : {}),
       reason: failure.kind,
       errorClass: classifyAdapterError(message) ?? failure.kind,
       ...(failure.httpStatus !== undefined ? { httpStatus: failure.httpStatus } : {}),
@@ -5632,6 +6096,8 @@ function logBuild(
         bsc: result.extraOnMarketplace.bsc.count,
         sportlots: result.extraOnMarketplace.sportlots.count,
       },
+      leftOutOnSource: result.leftOutOnSource.count,
+      ...(result.copiedUnlisted ? { copiedUnlisted: true } : {}),
       sidesFetched: result.sidesFetched,
       sidesSkipped: result.sidesSkipped,
       rebuilt: result.rebuilt,

@@ -612,8 +612,9 @@ describe("buildParallelChecklist — a collected parallel adds only its new card
     const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
     bscState.cards = [
       bscGriffey,
-      // The same card again under another ref: the source card it pairs with is already here.
-      { ...bscGriffey, platformRef: "bsc-1-again" },
+      // Another listing of the same card: the source card it pairs with is
+      // already here. (NEO-1107: rows equal in everything but the ref are one.)
+      { ...bscGriffey, platformRef: "bsc-1-again", attributes: ["SN"] },
     ];
     slState.bySlId["SL-PARALLEL-1"] = [slGriffey];
 

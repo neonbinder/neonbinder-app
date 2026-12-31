@@ -251,6 +251,19 @@ describe("linkCardsToSide — several variations of one card, by variation name"
   });
 });
 
+describe("linkCardsToSide — the several-variations tie-break reads names by their words (NEO-1107)", () => {
+  test("\"Image Var.\" narrows two same-number variations to \"Image Variation\"", () => {
+    const card = nb({ id: "n1", cardNumber: "38b", isVariation: true, cardVariation: "Image Var." });
+    const rows = [
+      // The blank name blocks neither, so both are candidates until the name narrows them.
+      fetched({ ref: "p1", cardNumber: "38b", isVariation: true }),
+      fetched({ ref: "p2", cardNumber: "38b", isVariation: true, cardVariation: "Image Variation" }),
+    ];
+    const result = linkCardsToSide([card], rows);
+    expect(result.outcomes.get("n1")).toEqual({ kind: "linked", card: rows[1], via: "key" });
+  });
+});
+
 describe("linkCardsToSide — the spelling fallback (number + shared surname)", () => {
   test("a differently-spelled name still links by number when a surname agrees", () => {
     const nbCards = [
