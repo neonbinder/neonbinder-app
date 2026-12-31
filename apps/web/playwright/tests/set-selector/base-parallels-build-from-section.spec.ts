@@ -19,8 +19,8 @@
 // NEO-917 — A BUILD KEEPS THE MARKETPLACE'S OWN CARDS. A card the parallel's
 // marketplace lists and no Base card claims is added as a card of the parallel.
 // The first run's line says how many (", N added that Base doesn't have"), the
-// line opens onto them under "Added (N)", and the parallel's total is the copies
-// plus those cards. Which parallel is built first is the seed's order, so N is
+// line opens onto them under "Added (N)", and the line's leading count is the
+// parallel's total, copies and added cards together (NEO-1107). Which parallel is built first is the seed's order, so N is
 // read off the line; a parallel whose marketplace lists only Base's cards says
 // nothing and shows no Added list. 2026 Bowman's Chrome, which always has two,
 // pins the exact case (inventory-bsc-listing-2026-bowman-chrome-prefix).
@@ -105,7 +105,8 @@ test(
     const builtLine = (await built.textContent()) ?? "";
     const parallel = builtLine.split(" — ")[0].trim();
     expect(parallel.length).toBeGreaterThan(0);
-    const copied = Number(/ — (?:Built|Rebuilt) ([0-9]+) cards?/.exec(builtLine)?.[1]);
+    // NEO-1107: what the parallel now holds, the added cards included.
+    const builtCards = Number(/ — (?:Built|Rebuilt) ([0-9]+) cards?/.exec(builtLine)?.[1]);
     // NEO-917: the marketplace cards no Base card claims, which this build kept.
     const kept = Number(/, ([0-9]+) added that Base doesn't have/.exec(builtLine)?.[1] ?? 0);
     test.info().annotations.push({ type: "built line", description: builtLine });
@@ -152,8 +153,8 @@ test(
     const cardsHeading = page.getByRole("heading", { level: 2, name: /^Cards \([0-9]+\)$/ });
     await expect(cardsHeading).toBeVisible();
     const totalBefore = Number(/\(([0-9]+)\)/.exec((await cardsHeading.textContent()) ?? "")?.[1]);
-    expect(totalBefore, `"${parallel}" holds its ${copied} copies of Base and the ${kept} card(s) Base doesn't have`).toBe(
-      copied + kept,
+    expect(totalBefore, `"${parallel}" holds the ${builtCards} cards its line says, the ${kept} Base doesn't have among them`).toBe(
+      builtCards,
     );
 
     await page.getByRole("button", { name: /^Edit card .+/ }).last().click();
@@ -188,7 +189,7 @@ test(
       await expect(section).toBeVisible();
       const summary = section.getByText(
         new RegExp(
-          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(addOnlySentence(parallel))} The rest get a fresh copy of Base.s cards, linked to their own marketplace cards\\.`,
+          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(addOnlySentence(parallel))} The rest get the cards listed for them, matched to Base\\.`,
         ),
       );
       await expect(summary).toBeVisible();

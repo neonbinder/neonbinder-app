@@ -1289,9 +1289,16 @@ export function linkableOf(row: Doc<"cardChecklist">) {
   };
 }
 
-/** The NB display string a result list names a card by: `#12 Player Name`. */
-function cardLabel(card: { cardNumber: string; cardName: string }): string {
-  return `#${card.cardNumber} ${card.cardName}`;
+/**
+ * The string a result list names a card by: `#12 Player Name`, then the
+ * variation's name when the card has one (`#38b Player Name, Etch
+ * Variation`), so two cards sharing a number or a name read apart. NB cards
+ * and marketplace rows both. The number and name come first, so
+ * `safeMarketplaceText`'s cut takes the variation's end before them.
+ */
+function cardLabel(card: { cardNumber: string; cardName: string; cardVariation?: string }): string {
+  const variation = card.cardVariation?.trim();
+  return `#${card.cardNumber} ${card.cardName}${variation ? `, ${variation}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -3511,7 +3518,12 @@ async function insertOneBorn(
   ) {
     env.lookupOwed.push(id);
   }
-  return { kind: "born", id, label: cardLabel({ cardNumber, cardName }), titleFails };
+  return {
+    kind: "born",
+    id,
+    label: cardLabel({ cardNumber, cardName, cardVariation: row.cardVariation }),
+    titleFails,
+  };
 }
 
 /**
@@ -4449,8 +4461,8 @@ export const buildParallelChecklist = action({
     sidesPaused: v.optional(v.array(platformSideValidator)),
     /**
      * Which insert cards landed in each bucket, as NB display strings
-     * (`#12 Player Name`), at most `MAX_LISTED_CARDS` each. No marketplace
-     * ref or string.
+     * (`cardLabel`), at most `MAX_LISTED_CARDS` each. No marketplace ref or
+     * string.
      */
     cards: v.object({
       leftOff: v.array(v.string()),

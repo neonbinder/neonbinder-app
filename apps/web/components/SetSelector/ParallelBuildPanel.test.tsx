@@ -406,13 +406,19 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
 
   test("says how many cards were added that the source doesn't have, beside the left-off count", () => {
     expect(builtText(keptResult(), "Rainbow Blue")).toBe(
-      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have",
+      "Built 180 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have",
     );
   });
 
   test("a parallel with nothing copied but cards added is a build of those, not 'nothing copied', and still says how many were added", () => {
     expect(builtText(keptResult({ copied: 0, notCopied: 0 }), "Rainbow Blue")).toBe(
       "Built 168 cards, 168 added that Rainbow Blue doesn't have",
+    );
+  });
+
+  test("a rebuild's leading count is the parallel's total too (NEO-1107)", () => {
+    expect(builtText(keptResult({ rebuilt: true, notCopied: 0 }), "Rainbow Blue")).toBe(
+      "Rebuilt 180 cards, 168 added that Rainbow Blue doesn't have",
     );
   });
 
@@ -428,7 +434,7 @@ describe("builtText / detailBuckets — a build that kept the marketplace's own 
       extraOnMarketplace: { bsc: { count: 1, cards: ["#999 Too Long"] }, sportlots: { count: 0, cards: [] } },
     });
     expect(builtText(result, "Rainbow Blue")).toBe(
-      "Built 12 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have, 1 on BSC that Rainbow Blue doesn't have",
+      "Built 180 cards, 2 left off — not on either marketplace's list, 168 added that Rainbow Blue doesn't have, 1 on BSC that Rainbow Blue doesn't have",
     );
   });
 

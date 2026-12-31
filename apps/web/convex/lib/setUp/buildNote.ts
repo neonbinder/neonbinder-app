@@ -13,6 +13,7 @@
  *            Jason: "no action an admin can take from it"); `set_setup` has it.
  *
  * Card names are data: they are only ever listed after the sentence's colon,
+ * split by semicolons (a name may hold a comma: its variation's, or "Jr."),
  * with their invisible characters stripped (`lib/stripInvisible`). That also
  * drops the half of a surrogate pair a cut name can end on, which a stored
  * string may not hold.
@@ -50,13 +51,13 @@ export type BuildNoteSource = {
 
 const SITE_NAMES: Record<Side, string> = { bsc: "BuySportsCards", sportlots: "SportLots" };
 
-/** `lead: a, b and 3 more.`, with as many names as fit in `MAX_NOTE_CHARS`. */
+/** `lead: a; b and 3 more.`, with as many names as fit in `MAX_NOTE_CHARS`. */
 function listSentence(lead: string, rawNames: readonly string[], total: number): string {
   const names = rawNames.map(stripInvisible);
   for (let shown = names.length; shown > 0; shown--) {
     const more = total - shown;
     const rest = more > 0 ? ` and ${more} more` : "";
-    const text = `${lead}: ${names.slice(0, shown).join(", ")}${rest}.`;
+    const text = `${lead}: ${names.slice(0, shown).join("; ")}${rest}.`;
     if (text.length <= MAX_NOTE_CHARS) return text;
   }
   return `${lead}.`;

@@ -1283,7 +1283,7 @@ describe("a variation copy whose parent is already on the parallel", () => {
 
     const result = await build(t, parallelId);
 
-    expect(result.added?.cards).toEqual(["#1b Ken Griffey Jr."]);
+    expect(result.added?.cards).toEqual(["#1b Ken Griffey Jr., Sliding"]);
     const copy = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "1b")!;
     expect(copy.variationOfCardId).toBe(held);
   });

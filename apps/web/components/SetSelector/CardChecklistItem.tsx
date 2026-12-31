@@ -280,14 +280,13 @@ export default function CardChecklistItem({
   // each other — a resolved team is a link the rest of the product can act on,
   // an unconfirmed one is a string waiting for the next sync's resolve pass.
   //
-  // TEXT ONLY, and inside the SAME single truncated sub-line as everything
-  // else. Not a chip, not a second line, not a link: this row's height must
-  // not depend on its content. A row that changes size re-measures the
-  // Virtuoso list and reflows every row below it, which is the dropped-tap
-  // flake the reserved-height note on that line explains at length. Pending
-  // names disappear from a row (updateCard clears them on a real link) exactly
-  // like an enrichment-resolved team appears on one, so this is precisely the
-  // content that must not move a row.
+  // TEXT ONLY, and inside the SAME single sub-line element as everything
+  // else. Not a chip, not an element of its own, not a link: a row that
+  // changes size re-measures the Virtuoso list and reflows every row below it,
+  // which is the dropped-tap flake the reserved-height note on that line
+  // explains at length. Pending names disappear from a row (updateCard clears
+  // them on a real link) exactly like an enrichment-resolved team appears on
+  // one, so they share its line rather than add one.
   for (const pendingName of card.pendingTeamNames ?? []) {
     subParts.push(`${pendingName} (unconfirmed)`);
   }
@@ -377,9 +376,9 @@ export default function CardChecklistItem({
   // and Edit/Del wrap to line 2, right-aligned. On one line at 412px the fixed
   // pieces left the name ~5px (one letter and an ellipsis), and a card with an
   // RC badge pushed "Del" past the row's edge, clipped by the list. Every row
-  // has the same two lines, so a row's height still never changes after it
-  // renders (the Virtuoso reflow the reserved slots below guard against). sm
-  // and up are the single line exactly as before.
+  // has the same two lines. The subtitle wraps (NEO-1107), so a long one makes
+  // the row taller; Virtuoso measures each row, no height is fixed. sm and up
+  // are the single line for a row that fits.
   return (
     <div
       onClick={() => onEdit(card._id)}
@@ -439,7 +438,10 @@ export default function CardChecklistItem({
           keyboard/Maestro-targeted opener. */}
       <div className="flex-1 min-w-0 max-sm:basis-[calc(100%-5.75rem)]">
         <div className="text-sm font-medium truncate">{card.cardName}</div>
-        {/* Always reserve this secondary line's height, even when empty. The
+        {/* NEO-1107: the line wraps and is never clipped — cut at phone width,
+            a /10 read "/1…" and a variation's name lost its end.
+
+            Always reserve this secondary line's height, even when empty. The
             NEO-90 background enrichment resolves a card's team AFTER the row
             first renders; if this line only existed when non-empty, that later
             team would ADD a line and GROW the row. A row height change
@@ -447,12 +449,12 @@ export default function CardChecklistItem({
             shifts the Edit button out from under Maestro's already-read tap
             coordinate mid-tap — CardChecklist.tsx's "bounds-then-tap window
             races Virtuoso's height recompute", the long-standing dropped-tap
-            flake (checklist-bsc-team-enrichment). A constant row height,
-            regardless of enrichment state, removes that reflow; a resolved team
-            fills the reserved space instead of growing the row. min-h matches
-            the filled text-xs line height so the reserved line is invisible. */}
+            flake (checklist-bsc-team-enrichment). The reserved line removes
+            that reflow for every line that fits; a resolved team fills the
+            reserved space instead of growing the row. min-h matches the
+            filled text-xs line height so the reserved line is invisible. */}
         <div
-          className="text-xs text-ink-3 truncate min-h-[1rem]"
+          className="text-xs text-ink-3 wrap-break-word min-h-[1rem]"
           aria-hidden={subParts.length === 0 ? true : undefined}
         >
           {subParts.map((part, i) => (

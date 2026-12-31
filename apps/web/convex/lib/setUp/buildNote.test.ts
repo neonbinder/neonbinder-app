@@ -28,7 +28,7 @@ describe("buildNote", () => {
     });
     expect(
       buildNote({ ...clean, extraOnMarketplace: sides(list(["#12 Al Ash"]), list(["#13 Bo Birch"])) }),
-    ).toEqual({ check: "2 marketplace cards couldn't be placed: #12 Al Ash, #13 Bo Birch." });
+    ).toEqual({ check: "2 marketplace cards couldn't be placed: #12 Al Ash; #13 Bo Birch." });
   });
 
   test("an add-only run's ties read the same way", () => {
@@ -73,7 +73,18 @@ describe("buildNote", () => {
         skippedChangedSource: 1,
         cards: { leftOff: ["#16 Di Dale", "#17 Ed Elm"] },
       }).leftOff,
-    ).toBe("2 cards from its parent are on no list for this parallel and were left off: #16 Di Dale, #17 Ed Elm.");
+    ).toBe("2 cards from its parent are on no list for this parallel and were left off: #16 Di Dale; #17 Ed Elm.");
+  });
+
+  test("names are split by semicolons, so a variation's comma stays inside its name", () => {
+    expect(
+      buildNote({
+        ...clean,
+        leftOutOnSource: { count: 2, cards: ["#38b Ken Kay, Etch Variation", "#40 Lee Low"] },
+      }).leftOff,
+    ).toBe(
+      "2 cards were left out because its parent left them out: #38b Ken Kay, Etch Variation; #40 Lee Low.",
+    );
   });
 
   test("cards left out because the parent left them out: one, then several", () => {
@@ -81,7 +92,7 @@ describe("buildNote", () => {
       leftOff: "1 card was left out because its parent left it out: #5 Fay Fir.",
     });
     expect(buildNote({ ...clean, leftOutOnSource: list(["#5 Fay Fir", "#6 Gus Gum"]) }).leftOff).toBe(
-      "2 cards were left out because its parent left them out: #5 Fay Fir, #6 Gus Gum.",
+      "2 cards were left out because its parent left them out: #5 Fay Fir; #6 Gus Gum.",
     );
   });
 
@@ -89,12 +100,12 @@ describe("buildNote", () => {
     expect(
       buildNote({ ...clean, notCopied: 1, cards: { leftOff: ["#16 Di Dale"] }, leftOutOnSource: list(["#5 Fay Fir"]) })
         .leftOff,
-    ).toBe("2 cards were left off, 1 on no list and 1 left out on its parent: #16 Di Dale, #5 Fay Fir.");
+    ).toBe("2 cards were left off, 1 on no list and 1 left out on its parent: #16 Di Dale; #5 Fay Fir.");
   });
 
   test("a count past the listed names says how many more", () => {
     expect(buildNote({ ...clean, extraOnMarketplace: sides(list(["#1 Al", "#2 Bo"], 60)) }).check).toBe(
-      "60 marketplace cards couldn't be placed: #1 Al, #2 Bo and 58 more.",
+      "60 marketplace cards couldn't be placed: #1 Al; #2 Bo and 58 more.",
     );
   });
 
@@ -102,11 +113,11 @@ describe("buildNote", () => {
     const names = Array.from({ length: 50 }, (_, i) => `#${i + 1} Synthetic Player Number ${i + 1}`);
     const { check } = buildNote({ ...clean, extraOnMarketplace: sides(list(names, 70)) });
     expect(check!.length).toBeLessThanOrEqual(MAX_NOTE_CHARS);
-    const shown = names.filter((name) => check!.includes(`${name},`) || check!.includes(`${name} and `)).length;
+    const shown = names.filter((name) => check!.includes(`${name};`) || check!.includes(`${name} and `)).length;
     expect(shown).toBeGreaterThan(0);
     expect(check!.endsWith(` and ${70 - shown} more.`)).toBe(true);
     // One more name would not have fitted.
-    expect(check!.length + `, ${names[shown]}`.length).toBeGreaterThan(MAX_NOTE_CHARS);
+    expect(check!.length + `; ${names[shown]}`.length).toBeGreaterThan(MAX_NOTE_CHARS);
   });
 
   test("names are stripped: an emoji cut in half and a zero-width character are dropped", () => {

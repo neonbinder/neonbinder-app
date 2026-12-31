@@ -630,11 +630,15 @@ describe.each<Mode>(["rebuild", "addNew"])("which cards a parallel gets — %s",
       listed("p-etch", "266b", "Ann Ace", { isVariation: true, cardVariation: "Etch Variation" }),
     ];
 
-    await build(t, parallel);
+    const result = await build(t, parallel);
 
     expect((await made(t, parallel)).map((c) => [c.cardNumber, c.cardVariation])).toEqual([
       ["266b", "Etch Variation"],
     ]);
+    // The card left off shares its number with the one built: named by its variation.
+    if (mode === "rebuild") {
+      expect(result.cards.leftOff).toEqual(["#266b Ann Ace, Award Winner Variation"]);
+    }
   });
 
   test("a list that prints each card twice builds one of each", async () => {
@@ -1044,6 +1048,26 @@ describe("a copy that holds the other side's link (NEO-1107)", () => {
     expect(result.extraOnMarketplace.sportlots).toEqual({
       count: 1,
       cards: ["#250 Aaron Able"],
+    });
+  });
+});
+
+describe("a marketplace row in a list is named by its variation too (NEO-1107)", () => {
+  test("a row the build couldn't place", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "rebuild", { sportlots: true });
+    await addCard(t, source, { number: "12", who: "Aaron Able", ref: "s-1" });
+    bsc.source = [listed("s-1", "12", "Aaron Able")];
+    bsc.own = [listed("p-1", "12", "Aaron Able")];
+    sl.bySlId["sl-par"] = [
+      listed("sl-250", "250", "Aaron Able", { isVariation: true, cardVariation: "Etch Variation" }),
+    ];
+
+    const result = await build(t, parallel);
+
+    expect(result.extraOnMarketplace.sportlots).toEqual({
+      count: 1,
+      cards: ["#250 Aaron Able, Etch Variation"],
     });
   });
 });

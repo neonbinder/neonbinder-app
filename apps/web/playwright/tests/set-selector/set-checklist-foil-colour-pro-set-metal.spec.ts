@@ -177,9 +177,13 @@ function rowSays(page: Page, number: string, text: string): Locator {
  */
 const ADDED = 185;
 
-/** A built parallel's ledger line, one string in one element (ParallelBuildPanel). */
+/**
+ * A built parallel's ledger line, one string in one element (ParallelBuildPanel). Its count is what
+ * the parallel holds (NEO-1107): the file's four, and BSC's ADDED on the two BSC lists.
+ */
 function builtLine(page: Page, parallel: string): Locator {
-  return page.getByText(new RegExp(`^${parallel} — Built 4 cards`));
+  const cards = parallel === BLUE || parallel === MINI_GOLD ? CARDS.length + ADDED : CARDS.length;
+  return page.getByText(new RegExp(`^${parallel} — Built ${cards} cards`));
 }
 
 test(

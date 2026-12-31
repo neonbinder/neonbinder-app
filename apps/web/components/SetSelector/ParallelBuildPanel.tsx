@@ -525,11 +525,11 @@ export function builtText(
   }
 
   const verb = result.rebuilt ? "Rebuilt" : "Built";
-  // NEO-917 — a parallel with nothing copied but cards added is a build of those.
+  // The count is what the parallel holds: the copies and the cards added.
   const parts = [
     result.copiedUnlisted
       ? copiedUnlistedText(result)
-      : `${verb} ${plural(result.copied > 0 || added === 0 ? result.copied : added, "card", "cards")}`,
+      : `${verb} ${plural(result.copied + added, "card", "cards")}`,
   ];
   for (const side of SIDES) {
     if (result.unlinked[side] > 0 && !result.copiedUnlisted) {

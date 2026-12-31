@@ -7,8 +7,9 @@
 //   1. The set's checklist holds the section "Sol Ice Red": #1 /25, #2 /10, its Bat Variation
 //      #2b /10 and #9 /5.
 //   2. The insert "Arc" saves four cards: #1, #2 (RC), #3 and #4. None is numbered.
-//   3. Grouped under Arc, the parallel offers "Build from Arc". The notice says 2 cards built, 2 left
-//      off because its checklist doesn't list them, and 2 added; "See which cards" names all four.
+//   3. Grouped under Arc, the parallel offers "Build from Arc". The notice says 4 cards built, 2 left
+//      off because its checklist doesn't list them, and 2 of the 4 added; "See which cards" names those
+//      two and the two left off, #2b with its variation's name.
 //   4. The parallel holds #1, #2, #2b and #9 and nothing else, each numbered with its own run. #9 has the
 //      team and the RC its row prints. #2b's row prints no RC: it is a rookie card because #2, its plain
 //      card, is one and pictures the same player. Back returns to Arc's four.
@@ -56,7 +57,7 @@ const SECTION = [
   { number: "1", player: "Gunnar Henderson", cell: "Gunnar Henderson", team: "No Team", run: 25 },
   { number: "2", player: "Colt Keith", cell: "Colt Keith", team: "No Team", run: 10 },
   { number: "9", player: "Jackson Chourio", cell: "Jackson Chourio RC", team: "Milwaukee Brewers", run: 5 },
-  { number: "2b", player: "Colt Keith", cell: "Colt Keith (Bat Variation)", team: "No Team", run: 10 },
+  { number: "2b", player: "Colt Keith", cell: "Colt Keith (Bat Variation)", team: "No Team", run: 10, variation: "Bat Variation" },
 ] as const;
 const ADDED = SECTION.filter((row) => !ARC.some((card) => card.number === row.number));
 const LEFT_OFF = ARC.filter((card) => !SECTION.some((row) => row.number === card.number));
@@ -165,7 +166,7 @@ test(
     await page.getByRole("button", { name: `Build from ${INSERT}`, exact: true, disabled: false }).click();
 
     // The whole sentence, so no other clause is there. It is the group's name and its status.
-    const sentence = `${PARALLEL} — Built 2 cards, ${LEFT_OFF.length} left off — not on its checklist, ${ADDED.length} added that ${INSERT} doesn't have.`;
+    const sentence = `${PARALLEL} — Built ${SECTION.length} cards, ${LEFT_OFF.length} left off — not on its checklist, ${ADDED.length} added that ${INSERT} doesn't have.`;
     const notice = page.getByRole("group", { name: sentence, exact: true });
     await expect(notice).toBeVisible();
     await expect(notice.getByRole("status")).toHaveText(sentence);
@@ -178,7 +179,7 @@ test(
     await expect(notice.getByText(`Added (${ADDED.length})`, { exact: true })).toBeVisible();
     await expect(notice.getByText(`Left off — not on its checklist (${LEFT_OFF.length})`, { exact: true })).toBeVisible();
     await expect(notice.getByRole("listitem")).toHaveText(
-      [...ADDED, ...LEFT_OFF].map((card) => `#${card.number} ${card.player}`),
+      [...ADDED, ...LEFT_OFF].map((card) => `#${card.number} ${card.player}${"variation" in card ? `, ${card.variation}` : ""}`),
     );
     // The lists stay out of the status, so opening them reads nothing aloud again.
     await expect(notice.getByRole("status")).toHaveText(sentence);

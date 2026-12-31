@@ -2472,7 +2472,7 @@ describe("buildParallelChecklist — number endings and the marketplace's own ca
       kind: "failed",
       failure: `Blocked — ${BLOCKED_NOTHING_BUILT}`,
       note: {
-        check: "2 marketplace cards couldn't be placed: #SSSb1-ABA Adrian Beltre, #SSSb1-ABX Adrian Beltre.",
+        check: "2 marketplace cards couldn't be placed: #SSSb1-ABA Adrian Beltre; #SSSb1-ABX Adrian Beltre.",
         leftOff: "1 card from its parent is on no list for this parallel and was left off: #SSSb1-AB Adrian Beltre.",
       },
     });

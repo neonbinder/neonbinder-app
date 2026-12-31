@@ -287,8 +287,8 @@ test(
     // tick by tick, each its own 7 s plus BSC's seconds (GUIDE R5), to its end.
     await followParallelBuild(page, "Base", { what: "the parallels build stopping" });
     await expect(page.getByRole("heading", { name: /^Base parallels — stopped after [1-9][0-9]* of [0-9]+/ })).toBeVisible();
-    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toBeVisible();
-    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length} card`)).toContainText(`, ${ADDED} added that Base doesn't have`);
+    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length + ADDED} cards`)).toBeVisible();
+    await expect(ledgerLine(`${FIRST_PARALLEL} — Built ${BASE_CARDS.length + ADDED} cards`)).toContainText(`, ${ADDED} added that Base doesn't have`);
     const titles = page.getByRole("dialog", { name: "Card titles" });
     await expect(titles).toBeVisible();
     for (const player of BASE_CARDS) {
