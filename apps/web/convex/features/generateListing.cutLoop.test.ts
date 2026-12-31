@@ -106,9 +106,10 @@ describe("NEO-535 worked examples", () => {
   test("2. Alejandro Rosario, no box: the number then his first name", () => {
     const a = golden(
       { ...leafMetal, cardNumber: "91A-AR1", playerNames: ["Alejandro Rosario"] },
-      // NEO-713: "Autographs" trims to "Autograph" and the "Insert" label comes back.
-      "2026 Leaf Metal 1991 Gold Prospects Autograph Insert Prismatic Silver Rosario /5",
-      80,
+      // NEO-1099 (ruling 12): the maker's "Leaf" inside the insert's name takes
+      // the "Insert" label's place, with no plural trimmed to keep that label.
+      "2026 Leaf Metal 1991 Gold Leaf Prospects Autographs Prismatic Silver Rosario /5",
+      79,
     );
     expect(a.firstNameLost).toBe(true);
     expect(a.dropped).toEqual(["#91A-AR1", "Alejandro"]);

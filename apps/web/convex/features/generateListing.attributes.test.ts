@@ -104,9 +104,10 @@ describe("Reprint and Case Hit (Jason, Q1)", () => {
   });
 
   // NEO-746 (Jason, 2026-12-06: "Case Hit should not be where it is"): Case Hit
-  // is step 15 and SP step 16, above the Tidy Up line, RELIC step 25.
-  test("Case Hit goes first (step 15), then SP (16), and RELIC (25) after them, none of it Tidy Up", () => {
-    // No number on this card, so the number (step 20) is not what goes first.
+  // and SP never send a card to Tidy Up. NEO-1099: Case Hit is step 14, SP
+  // step 19, RELIC step 24.
+  test("Case Hit goes first (step 14), then SP (19), and RELIC (24) after them, only RELIC Tidy Up", () => {
+    // No number on this card, so the number (step 18) is not what goes first.
     const inputs = {
       year: "2001",
       cardNumber: "",
@@ -115,14 +116,14 @@ describe("Reprint and Case Hit (Jason, Q1)", () => {
       shortPrint: "SP",
       isRelic: true,
     };
-    // Over by a little: only Case Hit goes (step 15).
+    // Over by a little: only Case Hit goes (step 14).
     const a = assessListingTitle(atFullLength(inputs, 80 + " Case Hit".length));
     expect(a.title).not.toContain("Case Hit");
     expect(a.title).toContain(" SP");
     expect(a.dropped).toEqual(["Case Hit"]);
     expect(a.tidyUp).toBe(false);
     // Over by more: SP goes next. NEO-746: SP/SSP moved from after RELIC to
-    // step 16. It was RELIC cut and SP kept.
+    // step 19. It was RELIC cut and SP kept.
     const b = assessListingTitle(atFullLength(inputs, 80 + " Case Hit SP".length));
     expect(b.title).not.toMatch(/Case Hit|\bSP\b/);
     expect(b.title).toMatch(/ Ichiro RELIC$/);
@@ -133,7 +134,7 @@ describe("Reprint and Case Hit (Jason, Q1)", () => {
     expect(c.title).toMatch(/ Ichiro$/);
     expect(c.dropped).toEqual(["Case Hit", "SP", "RELIC"]);
     expect(c.tidyUp).toBe(true);
-    expect(c.tidyUpSteps).toEqual([25]);
+    expect(c.tidyUpSteps).toEqual([24]);
   });
 
   test("a title left without them lists them as left out; one that says them does not", () => {
@@ -287,17 +288,22 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("a title that says Signature cuts the pair at step 23, after RC (step 17)", () => {
+  // NEO-1099: "Signature" no longer moves AUTO ahead: the pair is step 26,
+  // after the number (18) and RC (20).
+  test("a title that says Signature cuts the pair no sooner: after the number (18) and RC (20), step 26", () => {
     const card = { ...ichiro, isAutograph: true, isRookie: true, otherAttributes: ["EXCH"] };
-    // NEO-746: RC is step 17, so it is cut before the pair (23): at 90 only
-    // RC is out, and the pair stays.
-    const early = assessListingTitle(atFullLengthSaying("Signature", card, 90));
-    expect(early.dropped).toEqual(["RC"]);
-    expect(early.title).toMatch(/\bAUTO EXCH$/);
-    // At 100 RC is out and the pair goes too.
-    const a = assessListingTitle(atFullLengthSaying("Signature", card, 100));
-    expect(a.title).not.toMatch(/\bAUTO\b|EXCH/);
-    expect(a.title).not.toMatch(/\bRC\b/);
+    const at = (n: number) => assessListingTitle(atFullLengthSaying("Signature", card, n));
+    const number = at(90);
+    expect(number.dropped).toEqual(["#7"]);
+    expect(number.title).toMatch(/Ichiro AUTO EXCH RC$/);
+    const rookie = at(92);
+    expect(rookie.dropped).toEqual(["#7", "RC"]);
+    expect(rookie.title).toMatch(/Ichiro AUTO EXCH$/);
+    // At 100 the pair goes too, and RC comes back into its room.
+    const a = at(100);
+    expect(a.title).toMatch(/Ichiro RC$/);
+    expect(a.dropped).toEqual(["#7", "AUTO"]);
+    expect(a.tidyUpSteps).toEqual([18, 26]);
   });
 
   test("EXCH on a card without AU is an ordinary end-of-title code: step 1, cut first, listed, no Tidy Up", () => {

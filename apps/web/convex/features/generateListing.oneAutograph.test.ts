@@ -17,6 +17,8 @@ import {
   titleDescription,
   titleWithPieceBack,
   type ListingCardInputs,
+  autographWordCount,
+  preNeo1099Inputs,
 } from "./generateListing";
 import { LISTING_TITLE_MAX } from "./listingLimits";
 import { carriedTitleRest, assessParallelCopyTitle } from "./carriedTitle";
@@ -250,9 +252,9 @@ describe("a variation's name that says the word means AUTO is never given", () =
     }
   });
 
-  test("a card with no autograph word anywhere is cut to Tidy Up at step 27 as on main", () => {
+  test("a card with no autograph word anywhere is cut to Tidy Up at step 26 (AUTO)", () => {
     const a = assessListingTitle(padded(CARD, 60));
-    expect(a.tidyUpSteps).toEqual([20, 24, 27]);
+    expect(a.tidyUpSteps).toEqual([18, 23, 26]);
     expect(a.dropped).toContain("AUTO");
     expect(a.title).toBe(assessListingTitle(preNeo864Inputs(padded(CARD, 60))).title);
   });
@@ -689,5 +691,66 @@ describe("old text and hand edits read as main reads them", () => {
       newShortName: box,
     });
     expect(out).toEqual({ kind: "swapped", title: "Signed 2024 Heritage Autos Black Vladimir Guerrero Jr." });
+  });
+});
+
+/**
+ * NEO-1099 (ruling 3b). Jason: "I'm fine with "Historic Autographs" couting as
+ * AUTO for cards that also have Signature in them" and "we shouldn't lose the
+ * Autographs from the insert name".
+ */
+describe("a maker's name is never the title's autograph word", () => {
+  const aaron: ListingCardInputs = {
+    year: "2026",
+    manufacturer: "Historic Autographs",
+    setName: "Historic Autographs 1963",
+    titleLevels: [{ name: "Cut Autographs", typeName: "Inserts" }],
+    playerNames: ["Hank Aaron"],
+    cardNumber: "NNO",
+    printRun: 3,
+    isAutograph: true,
+    sport: "Non Sport",
+  };
+  const inserted = (name: string): ListingCardInputs => ({
+    ...aaron,
+    titleLevels: [{ name, typeName: "Inserts" }],
+  });
+
+  test("the insert keeps its own Autographs", () => {
+    expect(title(aaron)).toBe(
+      "2026 Historic Autographs 1963 Cut Autographs Insert Hank Aaron /3 Non Sport",
+    );
+    expect(title(preNeo1099Inputs(aaron))).toBe(
+      "2026 Historic Autographs 1963 Cut Insert Hank Aaron /3 Non Sport",
+    );
+  });
+
+  test("a signed card whose words say neither gets AUTO", () => {
+    expect(title(inserted("Legends"))).toBe(
+      "2026 Historic Autographs 1963 Legends Insert Hank Aaron AUTO /3 Non Sport",
+    );
+    expect(leftOutOfTitle(inserted("Legends"), "2026 Historic Autographs 1963 Legends Hank Aaron /3")).toEqual([
+      "AUTO",
+    ]);
+    expect(
+      titleWithPieceBack(inserted("Legends"), "2026 Historic Autographs 1963 Legends Hank Aaron /3", "AUTO"),
+    ).toContain("AUTO");
+  });
+
+  test("beside Signature the maker counts as the AUTO, and none is added or left out", () => {
+    const signed = inserted("Cut Signatures");
+    const a = assessListingTitle(signed);
+    expect(a.title).toBe("2026 Historic Autographs 1963 Cut Signatures Insert Hank Aaron /3 Non Sport");
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+    expect(leftOutOfTitle(signed, a.title)).toEqual([]);
+  });
+
+  test("the box text and the word count pass over the maker's name", () => {
+    const box = "Historic Autographs Cut Autographs AUTO";
+    expect(titleBoxText(box, aaron)).toBe("Historic Autographs Cut Autographs");
+    expect(titleBoxText(box, preNeo1099Inputs(aaron))).toBe("Historic Autographs Cut");
+    expect(autographWordCount(aaron, "Historic Autographs Cut Autographs")).toBe(1);
+    expect(autographWordCount(aaron, "Historic Autographs Cuts")).toBe(0);
   });
 });

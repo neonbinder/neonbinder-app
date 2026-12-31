@@ -18,6 +18,7 @@ import { describe, expect, test } from "vitest";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  preNeo1099Inputs,
   titleSubjectParts,
   type ListingCardInputs,
 } from "./generateListing";
@@ -561,7 +562,8 @@ describe("the card name stands where the players go (NEO-742)", () => {
         cameoNames: ["Mike Trout"],
         subjectName: "Ronald Acuna Jr / Mike Trout",
       });
-      expect(a.title).toBe("2026 Topps Base Ronald Acuna Jr & Mike Trout Baseball");
+      // NEO-1099 (ruling 6): the player's own spelling, accent and period.
+      expect(a.title).toBe("2026 Topps Base Ronald Acuña Jr. & Mike Trout Baseball");
     });
   });
 });
@@ -584,7 +586,7 @@ describe("titleSubjectParts (NEO-742 \"Title built from\" chips)", () => {
     });
     expect(parts.subject).toBeUndefined();
     expect(parts.byName).toBe(true);
-    expect(parts.people).toEqual(["Ronald Acuna Jr", "Mike Trout"]);
+    expect(parts.people).toEqual(["Ronald Acuña Jr.", "Mike Trout"]);
   });
 
   test.each([
@@ -594,5 +596,49 @@ describe("titleSubjectParts (NEO-742 \"Title built from\" chips)", () => {
     expect(
       titleSubjectParts({ ...hopping, playerNames: ["Ronald Acuña Jr."], cameoNames: [], subjectName }),
     ).toEqual({ people: ["Ronald Acuña Jr."], byName: false });
+  });
+});
+
+/**
+ * NEO-1099 (ruling 6). Jason: "Ideally the wording in the title matches what is
+ * printed on the card": only punctuation, spacing, capitals and accents take
+ * the linked player's spelling.
+ */
+describe("a card name takes its linked player's spelling in the title", () => {
+  const named = (subjectName: string, playerNames: string[]): ListingCardInputs => ({
+    year: "2026",
+    manufacturer: "Topps",
+    setName: "Topps",
+    cardNumber: "1",
+    subjectName,
+    playerNames,
+  });
+  const title = (inputs: ListingCardInputs) => assessListingTitle(inputs).title;
+
+  test("a doubled apostrophe prints as one, and the old form keeps it", () => {
+    const latson = named("Ta''Niya Latson", ["Ta'Niya Latson"]);
+    expect(title(latson)).toBe("2026 Topps Ta'Niya Latson #1");
+    expect(title(preNeo1099Inputs(latson))).toBe("2026 Topps Ta''Niya Latson #1");
+    expect(latson.subjectName).toBe("Ta''Niya Latson");
+  });
+
+  test("punctuation, spaces and capitals follow the player, one person or several", () => {
+    expect(title(named("CJ STROUD", ["C.J. Stroud"]))).toBe("2026 Topps C.J. Stroud #1");
+    expect(title(named("CJ Stroud & BO NIX", ["C.J. Stroud", "Bo Nix"]))).toBe(
+      "2026 Topps C.J. Stroud & Bo Nix #1",
+    );
+  });
+
+  test("a different printed name stays as printed", () => {
+    const gooden = { ...named("Doc Gooden", ["Dwight Gooden"]), printedPlayerNames: ["Doc Gooden"] };
+    expect(title(gooden)).toBe("2026 Topps Doc Gooden #1");
+  });
+
+  test("a name with extra words loses none of its characters", () => {
+    const leaders = named("Leaders RBI (Kyle Schwarber / Pete Alonso)", [
+      "Kyle Schwarber",
+      "Pete Alonso",
+    ]);
+    expect(title(leaders)).toBe("2026 Topps Leaders RBI (Kyle Schwarber / Pete Alonso) #1");
   });
 });

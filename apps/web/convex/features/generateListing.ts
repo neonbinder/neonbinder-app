@@ -127,11 +127,16 @@ import {
  * and no Location carries `location: ""`; that split gives the title nothing
  * but the list (`teamTitleShortNames`). An absent or empty list changes
  * nothing.
+ *
+ * NEO-1099 (NEO-1039) — `highSchool`: the team's league is a high school
+ * league (`leagues.level === "highSchool"`). Shortened like a college team:
+ * the school stays, the mascot goes.
  */
 export type ListingTeamSplit = {
   location: string;
   name: string;
   college?: boolean;
+  highSchool?: boolean;
   titleShortNames?: string[];
 };
 
@@ -194,6 +199,13 @@ export type ListingCardInputs = {
   printedPlayerNames?: string[];
   /** Mirrors the year node's value verbatim — same field `features.season` holds. */
   year?: string;
+  /**
+   * NEO-1099 (NEO-1080) — the set's season runs across two years: the
+   * builder's title prints the year "2026" as "2026-27", and the "-27" is cut
+   * at step 3. `year` itself is unchanged, and a saved "Set name in titles" is
+   * used as typed.
+   */
+  splitSeason?: boolean;
   manufacturer?: string;
   /**
    * NEO-272 — `selectorOptions.metadata.isBrandUnknown` on the ancestor
@@ -342,9 +354,12 @@ export type ListingCardInputs = {
    * NEO-1099 (existing text is never rewritten): build the title as it was
    * built before NEO-1099's cut order and title rules: the frozen cut table
    * (`CUT_TABLE_BEFORE_NEO1099`), initials trimmed one period at a time, "PR N"
-   * printed beside an equal /N, and "Variation:" ahead of a name that already
-   * says it. Set by `preNeo1099Inputs` (and so by `preNeo864Inputs`), to
-   * recognise a title written then as still the builder's own.
+   * printed beside an equal /N, "Variation:" ahead of a name that already says
+   * it, a maker's name counting as the autograph word, the year and the
+   * maker's words stripped from anywhere in a level's name, the words the set
+   * already says never put back, and a card name spelled as typed. Set by
+   * `preNeo1099Inputs` (and so by `preNeo864Inputs`), to recognise a title
+   * written then as still the builder's own.
    */
   preNeo1099?: true;
   /**
@@ -627,12 +642,15 @@ function teamNicknames(splits: ReadonlyArray<ListingTeamSplit> | undefined): Map
 
 /**
  * NEO-711 — each split team's whole name → what step 12 leaves of it: the
- * nickname ("New York Yankees" -> "Yankees"), or, for a college team, its
- * location, the school ("Michigan Wolverines" -> "Michigan"). Same keys and
- * same "no location or no nickname: nothing to cut" rule as `teamNicknames`.
+ * nickname ("New York Yankees" -> "Yankees"), or, for a college or (NEO-1099)
+ * high school team, its location, the school ("Michigan Wolverines" ->
+ * "Michigan"). Same keys and same "no location or no nickname: nothing to
+ * cut" rule as `teamNicknames`.
  */
 function teamShortForms(splits: ReadonlyArray<ListingTeamSplit> | undefined): Map<string, string> {
-  return teamSplitWords(splits, (split) => (split.college ? split.location : split.name));
+  return teamSplitWords(splits, (split) =>
+    split.college || split.highSchool ? split.location : split.name,
+  );
 }
 
 /**
@@ -661,7 +679,7 @@ function shortestName(names: ReadonlyArray<string>): string {
 
 function teamSplitWords(
   splits: ReadonlyArray<ListingTeamSplit> | undefined,
-  pick: (split: { location: string; name: string; college?: boolean }) => string,
+  pick: (split: ListingTeamSplit) => string,
 ): Map<string, string> {
   const out = new Map<string, string>();
   for (const split of splits ?? []) {
@@ -670,7 +688,7 @@ function teamSplitWords(
     if (!location || !nickname) continue;
     out.set(
       teamFullName({ name: nickname, location }),
-      pick({ location, name: nickname, college: split.college }),
+      pick({ ...split, location, name: nickname }),
     );
   }
   return out;
@@ -737,9 +755,61 @@ function titleNameWords(
   return words;
 }
 
-/** NEO-904 — does `text` say an autograph word (AU, AUTO, Autograph ...) that is no person's own word? */
-function saysAutograph(text: string, people: ReadonlySet<string> = new Set()): boolean {
-  return bareWordsOf(text).some((w) => AUTO_WORDS.has(w) && !people.has(w));
+/** What the maker-name checks read of a card. */
+type MakerInputs = Pick<
+  ListingCardInputs,
+  "manufacturer" | "manufacturerBrandUnknown" | "preNeo1099"
+>;
+
+/**
+ * NEO-1099 (ruling 3b) — a maker's name never counts as the title's autograph
+ * word ("Historic Autographs"). The places in `words` that are that name, said
+ * as a run; none when the name carries no autograph word.
+ */
+function makerNameAt(words: readonly string[], inputs: MakerInputs): Set<number> {
+  const out = new Set<number>();
+  if (inputs.preNeo1099 === true) return out;
+  const maker = wordsOf(knownMaker(inputs) ?? "").map(bareWord);
+  if (!maker.some((w) => AUTO_WORDS.has(w))) return out;
+  const bare = words.map(bareWord);
+  for (let i = 0; i + maker.length <= bare.length; i += 1) {
+    if (maker.every((w, j) => bare[i + j] === w)) maker.forEach((_, j) => out.add(i + j));
+  }
+  return out;
+}
+
+/** `text` without the maker's name, for reading what the rest of it says (`makerNameAt`). */
+function withoutMakerName(text: string, inputs: MakerInputs): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const maker = makerNameAt(words, inputs);
+  return words.filter((_, i) => !maker.has(i)).join(" ");
+}
+
+/**
+ * NEO-904 — does `text` say an autograph word (AU, AUTO, Autograph ...) that is
+ * no person's own word, and (NEO-1099, with `maker`) not the maker's name?
+ */
+function saysAutograph(
+  text: string,
+  people: ReadonlySet<string> = new Set(),
+  maker?: MakerInputs,
+): boolean {
+  const said = maker ? withoutMakerName(text, maker) : text;
+  return bareWordsOf(said).some((w) => AUTO_WORDS.has(w) && !people.has(w));
+}
+
+/**
+ * NEO-1099 (ruling 3b) — the maker's autograph name counts as the title's AUTO
+ * on a card whose own words say Signature: `title` holds that name, and the
+ * rest of it, or one of `own`, says "Signature(s)".
+ */
+function makerCountsAsAuto(
+  inputs: MakerInputs,
+  title: string,
+  own: ReadonlyArray<string | undefined>,
+): boolean {
+  if (makerNameAt(title.trim().split(/\s+/), inputs).size === 0) return false;
+  return [withoutMakerName(title, inputs), ...own].some((t) => !!t && says(t, SIGNATURE_WORDS));
 }
 
 /**
@@ -747,16 +817,20 @@ function saysAutograph(text: string, people: ReadonlySet<string> = new Set()): b
  * first in reading order stays ("Chrome Autographs" + "Gold AU Refractor" says
  * the first only). `seen`: an earlier piece of the title already said one, so
  * all of this text's go. Reports whether one has been said by the end of it.
+ * NEO-1099: the maker's name (with `maker`) is kept as it is and is not one.
  */
 function withoutLaterAutographWords(
   text: string,
   seen: boolean,
   people: ReadonlySet<string> = new Set(),
+  maker?: MakerInputs,
 ): { text: string; seen: boolean } {
   let said = seen;
   const kept: string[] = [];
-  for (const word of text.trim().split(/\s+/).filter(Boolean)) {
-    if (AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const makers = maker ? makerNameAt(words, maker) : undefined;
+  for (const [index, word] of words.entries()) {
+    if (!makers?.has(index) && AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))) {
       if (said) continue;
       said = true;
     }
@@ -769,11 +843,17 @@ function withoutLaterAutographWords(
  * NEO-904 — `text` with every autograph word dropped, except a word that is a
  * person's own ("Au" the surname). Empty when nothing else is left.
  */
-function withoutAutographWords(text: string, people: ReadonlySet<string>): string {
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word && !(AUTO_WORDS.has(bareWord(word)) && !people.has(bareWord(word))))
+function withoutAutographWords(
+  text: string,
+  people: ReadonlySet<string>,
+  maker: MakerInputs,
+): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const makers = makerNameAt(words, maker);
+  return words
+    .filter(
+      (word, i) => makers.has(i) || !AUTO_WORDS.has(bareWord(word)) || people.has(bareWord(word)),
+    )
     .join(" ");
 }
 
@@ -784,10 +864,12 @@ function withoutAutographWords(text: string, people: ReadonlySet<string>): strin
  */
 export function titleBoxText(
   box: string,
-  inputs: Pick<ListingCardInputs, "preNeo864"> = {},
+  inputs: Pick<ListingCardInputs, "preNeo864"> & MakerInputs = {},
 ): string {
   const text = box.trim();
-  return inputs.preNeo864 === true ? text : withoutLaterAutographWords(text, false).text;
+  return inputs.preNeo864 === true
+    ? text
+    : withoutLaterAutographWords(text, false, undefined, inputs).text;
 }
 
 /**
@@ -816,7 +898,9 @@ export function leavesDroppedAutographWord(
 /** NEO-904 — how many autograph words `text` carries (a person's own word aside). */
 export function autographWordCount(inputs: ListingCardInputs, text: string): number {
   const people = personWordsOf(inputs);
-  return bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length;
+  return bareWordsOf(withoutMakerName(text, inputs)).filter(
+    (w) => AUTO_WORDS.has(w) && !people.has(w),
+  ).length;
 }
 
 /**
@@ -831,7 +915,7 @@ export function withOneAutographWord(
   seen: boolean,
 ): string {
   if (inputs.preNeo864 === true) return text;
-  return withoutLaterAutographWords(text, seen, personWordsOf(inputs)).text;
+  return withoutLaterAutographWords(text, seen, personWordsOf(inputs), inputs).text;
 }
 
 /** The words of the builder's description: the set, then each level's own name. */
@@ -854,8 +938,10 @@ function titleVariationName(
   const name = variationOf(inputs).name;
   if (!name || inputs.preNeo864 === true) return name;
   const people = personWordsOf(inputs);
-  const seen = saysAutograph(descriptionOf(parts)) || (!!subject && saysAutograph(subject, people));
-  return withoutLaterAutographWords(name, seen).text || undefined;
+  const seen =
+    saysAutograph(descriptionOf(parts), undefined, inputs) ||
+    (!!subject && saysAutograph(subject, people, inputs));
+  return withoutLaterAutographWords(name, seen, undefined, inputs).text || undefined;
 }
 
 const REPRINT_WORDS: ReadonlySet<string> = new Set(["reprint", "reprints"]);
@@ -966,11 +1052,19 @@ export function preNeo864Inputs(inputs: ListingCardInputs): ListingCardInputs {
 
 /**
  * NEO-1099 (existing text is never rewritten): `inputs` as the card's title
- * was built before NEO-1099 (`ListingCardInputs.preNeo1099`). Every older
- * form is built on top of it.
+ * was built before NEO-1099 (`ListingCardInputs.preNeo1099`), when there was
+ * no split season and no high school team. Every older form is built on top of
+ * it.
  */
 export function preNeo1099Inputs(inputs: ListingCardInputs): ListingCardInputs {
-  return { ...inputs, preNeo1099: true };
+  const { splitSeason: _splitSeason, teamSplits, ...rest } = inputs;
+  return {
+    ...rest,
+    ...(teamSplits
+      ? { teamSplits: teamSplits.map(({ highSchool: _highSchool, ...split }) => split) }
+      : {}),
+    preNeo1099: true,
+  };
 }
 
 /**
@@ -1317,7 +1411,8 @@ export function withoutFirstName(name: string): string | undefined {
  * NEO-535 — the builder's description strips the year and the
  * maker's words out of an insert's or a parallel's name, so the title does
  * not say them twice: "1991 Gold Leaf Prospects" under Leaf reads "1991 Gold
- * Prospects". Only whole words, compared case-insensitively.
+ * Prospects". Only whole words, compared case-insensitively. NEO-1099: only a
+ * build before it strips them from anywhere in the name.
  */
 function stripDoubledWords(name: string, inputs: ListingCardInputs): string {
   const doubled = new Set<string>();
@@ -1329,6 +1424,77 @@ function stripDoubledWords(name: string, inputs: ListingCardInputs): string {
     .split(/\s+/)
     .filter((word) => word && !doubled.has(word.toLowerCase()))
     .join(" ");
+}
+
+/** NEO-1099 — words a level's name keeps even when the maker's name says them too. */
+const LEVEL_KEEPS_WORDS: ReadonlySet<string> = new Set([...AUTO_WORDS, ...SIGNATURE_WORDS]);
+
+/**
+ * NEO-1099 (rulings 3b, 11) — how many words at the start of `words` the set
+ * says once for the level: the year, and under the set itself (`topLevel`) the
+ * maker's words too. An autograph or signature word is one of them only as
+ * part of the maker's whole name said again.
+ */
+function openingRun(words: readonly string[], inputs: ListingCardInputs, topLevel: boolean): number {
+  const year = inputs.year?.trim().toLowerCase();
+  const maker = topLevel ? wordsOf(knownMaker(inputs) ?? "") : [];
+  const lower = words.map((word) => word.toLowerCase());
+  let at = 0;
+  while (at < lower.length) {
+    if (year && lower[at] === year) {
+      at += 1;
+    } else if (maker.length > 0 && maker.every((w, i) => lower[at + i] === w)) {
+      at += maker.length;
+    } else if (maker.includes(lower[at]) && !LEVEL_KEEPS_WORDS.has(bareWord(lower[at]))) {
+      at += 1;
+    } else {
+      break;
+    }
+  }
+  return at;
+}
+
+/**
+ * NEO-1099 — `name` without its opening words the set says (`openingRun`).
+ * Only a level whose own name (`raw`) opens with one loses any: the set's year
+ * inside a name stays (NEO-1023).
+ */
+function withoutOpeningWords(
+  name: string,
+  raw: string,
+  inputs: ListingCardInputs,
+  topLevel: boolean,
+): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (openingRun(raw.trim().split(/\s+/), inputs, topLevel) === 0) return words.join(" ");
+  return words.slice(openingRun(words, inputs, topLevel)).join(" ");
+}
+
+/**
+ * NEO-1099 (ruling 12) — `name` without the maker's words elsewhere in it
+ * ("Team Finest"), which are held back and offered back last. Autograph and
+ * signature words stay.
+ */
+function withoutMakerWords(name: string, inputs: ListingCardInputs): string {
+  const maker = new Set(wordsOf(knownMaker(inputs) ?? ""));
+  return name
+    .split(/\s+/)
+    .filter(
+      (word) =>
+        word && (!maker.has(word.toLowerCase()) || LEVEL_KEEPS_WORDS.has(bareWord(word))),
+    )
+    .join(" ");
+}
+
+/**
+ * NEO-1099 (ruling 3b) — do `words` (the set, and the levels above) already
+ * say every word of `name`? The maker's autograph word does not say a level's.
+ */
+function saidBefore(words: string, name: string, inputs: ListingCardInputs): boolean {
+  return alreadySaid(
+    says(name, LEVEL_KEEPS_WORDS) ? withoutMakerName(words, inputs) : words,
+    name,
+  );
 }
 
 /**
@@ -1377,6 +1543,14 @@ type LevelParts = {
   rc?: string;
   /** The variant type's name (steps 7-8). */
   typeName?: string;
+  /**
+   * NEO-1099 (ruling 12) — the level's words with what is held back in them:
+   * a level the set already says, or a maker's word elsewhere in its name.
+   * Offered to the finished title only (`cutToFit`).
+   */
+  held?: string;
+  /** The type name a lower level the set already says gets once its words are in. */
+  heldTypeName?: string;
 };
 
 /** The description half of a title: the builder's own, or the box text. */
@@ -1385,7 +1559,26 @@ type DescriptionParts = {
   head: string;
   /** Every level of the chain, top level first. Empty for the box text. */
   levels: LevelParts[];
+  /**
+   * NEO-1099 (ruling 7) — a split season: `head` opens with `year`, and the
+   * title says it with `end` ("2026-27") until step 3.
+   */
+  season?: { year: string; end: string };
 };
+
+/** NEO-1099 — `head` with the split season's end on its year. */
+function withSeason(head: string, season: DescriptionParts["season"]): string {
+  if (!season || (head !== season.year && !head.startsWith(`${season.year} `))) return head;
+  return `${season.year}${season.end}${head.slice(season.year.length)}`;
+}
+
+/** NEO-1099 — the split season the card's year is printed with, if it has one. */
+function seasonOf(inputs: ListingCardInputs): DescriptionParts["season"] {
+  const year = inputs.year?.trim();
+  if (inputs.preNeo1099 === true || inputs.splitSeason !== true || !year) return undefined;
+  if (!/^\d{4}$/.test(year)) return undefined;
+  return { year, end: `-${String((Number(year) + 1) % 100).padStart(2, "0")}` };
+}
 
 /**
  * The levels the title names (NEO-609): the caller's `titleLevels` when it
@@ -1446,6 +1639,11 @@ export function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] 
  * Base is a token of its own (cut first, Q1): it takes no part in any of that.
  * NEO-864: the top level also drops its leading words that are the set's last
  * words ("Topps Chrome Update" + "Chrome Update Autographs" → "Autographs").
+ *
+ * NEO-1099: the year and the maker's words are dropped only where they open a
+ * name (`openingRun`). A level the set already says, and a maker's word
+ * elsewhere in a name, are held back (`LevelParts.held`). A maker's name is
+ * never the title's autograph word.
  */
 function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   const year = inputs.year?.trim();
@@ -1457,6 +1655,7 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
   // NEO-904 — a title carries one autograph word: the first in reading order.
   const oneAutograph = inputs.preNeo864 !== true;
   let autographSeen = false;
+  const current = inputs.preNeo1099 !== true;
   let above: { raw: string; text?: string } | undefined;
   for (const level of effectiveLevels(inputs)) {
     if (level.base) {
@@ -1464,7 +1663,9 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       continue;
     }
     const raw = level.name;
+    const typeRaw = level.typeName?.trim();
     let text: string | undefined;
+    let held: string | undefined;
     if (above === undefined) {
       const joined = setTokens.join(" ");
       const last = setTokens[setTokens.length - 1];
@@ -1474,13 +1675,23 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       } else if (last && startsWithWord(raw, last)) {
         headTokens = setTokens.slice(0, -1);
         text = raw;
-      } else if (!alreadySaid(joined, raw)) {
+      } else if (!(current ? saidBefore(joined, raw, inputs) : alreadySaid(joined, raw))) {
         // NEO-864 — the set's last words, when they open the name, are said
         // once: on the name as it is, and again once the maker and year words
         // are stripped ("Topps Update Autographs" under "Topps Chrome Update").
         const once = (value: string) =>
-          inputs.preNeo864 === true ? value : afterSetTail(value, joined);
-        text = once(stripDoubledWords(once(raw), inputs)) || undefined;
+          inputs.preNeo864 === true
+            ? value
+            : afterSetTail(value, withoutMakerName(joined, inputs));
+        if (current) {
+          const whole = once(withoutOpeningWords(once(raw), raw, inputs, true));
+          text = withoutMakerWords(whole, inputs) || undefined;
+          if (whole && whole !== text) held = whole;
+        } else {
+          text = once(stripDoubledWords(once(raw), inputs)) || undefined;
+        }
+      } else if (current) {
+        held = raw;
       }
     } else {
       // NEO-535 — the leading words a level shares with the one above it are
@@ -1494,8 +1705,21 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       if (wordsOf(trimmed).length === wordsOf(raw).length && above.text !== undefined) {
         trimmed = parallelAfterInsert(raw, above.text);
       }
-      const stripped = stripDoubledWords(trimmed, inputs);
-      if (stripped && !alreadySaid([head(), ...said].filter(Boolean).join(" "), stripped)) {
+      const whole = current
+        ? withoutOpeningWords(trimmed, raw, inputs, false)
+        : stripDoubledWords(trimmed, inputs);
+      const stripped = current ? withoutMakerWords(whole, inputs) : whole;
+      const before = [head(), ...said].filter(Boolean).join(" ");
+      const saidAlready =
+        !stripped ||
+        (current ? saidBefore(before, stripped, inputs) : alreadySaid(before, stripped));
+      // Held back: a maker's word elsewhere in a name that is printed, or the
+      // whole of a level the set (not just the level above) already says.
+      if (current && whole !== stripped && !saidAlready) held = whole;
+      else if (current && whole && saidAlready && saidBefore(setTokens.join(" "), whole, inputs)) {
+        held = whole;
+      }
+      if (!saidAlready) {
         text = stripped;
         // A type name never lands inside a level's own name. When this level
         // opens with words the one above it says, the two read as one name
@@ -1519,16 +1743,19 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       }
     }
     if (oneAutograph) {
-      autographSeen = autographSeen || saysAutograph(head());
+      autographSeen = autographSeen || saysAutograph(head(), undefined, inputs);
+      if (held !== undefined) {
+        held =
+          withoutLaterAutographWords(held, autographSeen, undefined, inputs).text || undefined;
+      }
       if (text !== undefined) {
-        const once = withoutLaterAutographWords(text, autographSeen);
+        const once = withoutLaterAutographWords(text, autographSeen, undefined, inputs);
         text = once.text || undefined;
         autographSeen = once.seen;
       }
     }
     // The top level keeps its type name even when the set already says its
     // words ("2026 Topps Chrome Update Insert"); a lower level, only with them.
-    const typeRaw = level.typeName?.trim();
     const typeName =
       typeRaw &&
       !(leavesOutBase(inputs) && isBaseWord(typeRaw)) &&
@@ -1536,11 +1763,22 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
       !endsWithTypeName(text ?? raw, typeRaw)
         ? typeNameAsSaid(typeRaw)
         : undefined;
+    const heldTypeName =
+      held !== undefined &&
+      text === undefined &&
+      above !== undefined &&
+      typeRaw &&
+      !isBaseWord(typeRaw) &&
+      !endsWithTypeName(held, typeRaw)
+        ? typeNameAsSaid(typeRaw)
+        : undefined;
     levels.push({
       text,
       rc: text && rookieAsRc(text) !== text ? rookieAsRc(text) : undefined,
       typeName,
       ...(typeName && isBaseWord(typeName) ? { typeBase: true as const } : {}),
+      ...(held !== undefined ? { held } : {}),
+      ...(heldTypeName ? { heldTypeName } : {}),
     });
     if (text) said.push(text);
     above = { raw, text };
@@ -1556,11 +1794,14 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     const variation = variationOf(inputs);
     let said =
       isAutographed(inputs) ||
-      saysAutograph(head()) ||
-      levels.some((l) => !l.base && saysAutograph(l.text ?? "")) ||
-      (!!naming.subject && saysAutograph(naming.subject, people)) ||
-      (variation.is && saysAutograph(variation.name ?? "", people));
+      saysAutograph(head(), undefined, inputs) ||
+      levels.some((l) => !l.base && saysAutograph(l.text ?? "", undefined, inputs)) ||
+      (!!naming.subject && saysAutograph(naming.subject, people, inputs)) ||
+      (variation.is && saysAutograph(variation.name ?? "", people, inputs));
     for (const level of levels) {
+      if (level.heldTypeName && said && saysAutograph(level.heldTypeName)) {
+        level.heldTypeName = undefined;
+      }
       if (!level.typeName || !saysAutograph(level.typeName)) continue;
       if (said) {
         level.typeName = undefined;
@@ -1571,7 +1812,14 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     }
   }
   // NEO-904 — a set name that carries two autograph words keeps the first.
-  return { head: oneAutograph ? withoutLaterAutographWords(head(), false).text : head(), levels };
+  const season = seasonOf(inputs);
+  return {
+    head: oneAutograph
+      ? withoutLaterAutographWords(head(), false, undefined, inputs).text
+      : head(),
+    levels,
+    ...(season ? { season } : {}),
+  };
 }
 
 /** The box text as a description: verbatim, no type names, nothing to shorten. */
@@ -1593,7 +1841,10 @@ function levelWords(name: string | undefined, typeName: string | undefined): str
  */
 export function titleDescription(inputs: ListingCardInputs): string {
   const parts = builderDescriptionParts(inputs);
-  return [parts.head, ...parts.levels.filter((l) => !l.base).map((l) => l.text)]
+  return [
+    withSeason(parts.head, parts.season),
+    ...parts.levels.filter((l) => !l.base).map((l) => l.text),
+  ]
     .filter(Boolean)
     .join(" ");
 }
@@ -1602,19 +1853,27 @@ export function titleDescription(inputs: ListingCardInputs): string {
  * NEO-535 — every form the builder's description can take in a title it
  * wrote, longest first: with and without each level's type name (steps
  * 7-8, or 2 for Base), with each level's "Rookie" read as "RC" (step 17),
- * and with or without the Base word (step 2). What `features/carriedTitle` looks for in a
+ * and with or without the Base word (step 2), a split season's end (step 3)
+ * and any words held back. What `features/carriedTitle` looks for in a
  * source card's hand-edited title to tell its description from the
  * operator's own words. Ignores `setShortName` (the caller adds the box text
  * as its own candidate).
  */
 export function titleDescriptionForms(inputs: ListingCardInputs): string[] {
   const parts = builderDescriptionParts(inputs);
-  let forms: string[][] = [[parts.head]];
+  let forms: string[][] = [...new Set([withSeason(parts.head, parts.season), parts.head])].map(
+    (head) => [head],
+  );
   for (const level of parts.levels) {
     const names = level.text
       ? [level.text, ...(level.rc ? [level.rc] : []), ...(level.base ? [undefined] : [])]
       : [undefined];
-    const types = level.typeName ? [level.typeName, undefined] : [undefined];
+    if (level.held) {
+      names.push(level.held);
+      if (rookieAsRc(level.held) !== level.held) names.push(rookieAsRc(level.held));
+    }
+    const typeName = level.typeName ?? level.heldTypeName;
+    const types = typeName ? [typeName, undefined] : [undefined];
     const next: string[][] = [];
     for (const form of forms) {
       for (const name of names) {
@@ -1738,7 +1997,16 @@ type TitleState = {
    * name in (steps 7-8), and its own words in (only a Base level's are ever
    * cut, step 2).
    */
-  levels: Array<{ abbreviated: boolean; typeIn: boolean; textIn: boolean }>;
+  levels: Array<{
+    abbreviated: boolean;
+    typeIn: boolean;
+    textIn: boolean;
+    /** NEO-1099: the level's held-back words are in (`LevelParts.held`). */
+    heldIn?: boolean;
+    heldTypeIn?: boolean;
+  }>;
+  /** NEO-1099: the split season's end is in (`DescriptionParts.season`). */
+  seasonIn: boolean;
   players: Array<{ full: string; short?: string; firstOut: boolean }>;
   /** NEO-528 — the cameos, after the players; each whole name in or out. */
   cameos: Array<{ name: string; in: boolean }>;
@@ -1982,10 +2250,22 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
   const trims = state.trims;
   // [period key (the piece it sits in), text], one per piece; periods are
   // trimmed piece by piece after the blank pieces are dropped.
-  const pieces: Array<[string, string]> = [["head", state.parts.head]];
+  const pieces: Array<[string, string]> = [
+    ["head", state.seasonIn ? withSeason(state.parts.head, state.parts.season) : state.parts.head],
+  ];
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
-    const raw = !now.textIn ? undefined : now.abbreviated && level.rc ? level.rc : level.text;
+    const held = now.heldIn ? level.held : undefined;
+    const raw =
+      held !== undefined
+        ? now.abbreviated
+          ? rookieAsRc(held)
+          : held
+        : !now.textIn
+          ? undefined
+          : now.abbreviated && level.rc
+            ? level.rc
+            : level.text;
     // The listed plurals, in a level's own name only.
     const name = raw
       ? pickedPlurals(raw, (n, saved) => {
@@ -1994,7 +2274,12 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
           return trims.plurals.has(key);
         })
       : raw;
-    for (const word of levelWords(name, now.typeIn ? level.typeName : undefined)) {
+    const typeName = now.typeIn
+      ? level.typeName
+      : now.heldTypeIn
+        ? level.heldTypeName
+        : undefined;
+    for (const word of levelWords(name, typeName)) {
       pieces.push([`level${index}`, word]);
     }
   });
@@ -2187,9 +2472,48 @@ function subjectOf(inputs: ListingCardInputs): string | undefined {
  *    no player is named.
  *
  * `own` is what a cameo must not repeat: the players' NB names, plus the parts.
+ * NEO-1099: the card name is first spelled as its linked players are
+ * (`cardNameAsSpelled`).
  */
 /** The words between two people in a card name that the title prints as " & ". */
 const PEOPLE_JOIN = /\s+(?:&|and)\s+/gi;
+
+/** NEO-1099: what parts a card name's people, kept when the name is taken apart. */
+const PEOPLE_SEPARATOR = /(\s+(?:&|and)\s+|\s*[,/|]\s*)/i;
+
+/** NEO-1099: an apostrophe typed twice between two letters ("Ta''Niya"). */
+const DOUBLED_APOSTROPHE = /(?<=\p{L})(['’])\1+(?=\p{L})/gu;
+
+/** NEO-1099: what two spellings of one name share once punctuation, spaces, capitals and accents go. */
+function spellingKey(name: string): string {
+  return foldNameForCompare(name).replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * NEO-1099 (ruling 6; NEO-1081, NEO-1000) — the card's name as the TITLE spells
+ * it. A name, or each person of a name made only of people, that is a linked
+ * player's (or cameo's) name apart from punctuation, spaces, capitals and
+ * accents takes that spelling. Any other name stays as typed ("Doc Gooden"),
+ * less a doubled apostrophe. Nothing stored changes.
+ */
+function cardNameAsSpelled(
+  cardName: string,
+  linked: { playerNames: string[]; printedPlayerNames: string[]; cameoNames: string[] },
+): string {
+  const name = cardName.replace(DOUBLED_APOSTROPHE, "$1");
+  const names = [...linked.playerNames, ...linked.cameoNames];
+  const spelled = (part: string): string => {
+    if (names.includes(part)) return part;
+    const key = spellingKey(part);
+    return (key && names.find((other) => spellingKey(other) === key)) || part;
+  };
+  const whole = spelled(name);
+  if (whole !== name) return whole;
+  // A part of a longer name is respelled only when every word of it is a
+  // person's: "Leaders (Pete Alonso)" keeps its own punctuation.
+  const parts = name.split(PEOPLE_SEPARATOR).map(spelled).join("");
+  return isPeopleOnlyCardName({ cardName: parts, ...linked }) ? parts : name;
+}
 
 type TitleNaming = {
   subject?: string;
@@ -2217,7 +2541,15 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
       own,
     };
   }
-  const subject = subjectOf(inputs);
+  const typed = subjectOf(inputs);
+  const subject =
+    typed && inputs.preNeo1099 !== true
+      ? cardNameAsSpelled(typed, {
+          playerNames: players,
+          printedPlayerNames: printed,
+          cameoNames: cameos,
+        })
+      : typed;
   if (!subject) {
     return {
       people: players.map((full) => ({ full, short: withoutFirstName(full) })),
@@ -2339,6 +2671,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     players,
     cameos,
     suffixesOut: false,
+    seasonIn: true,
     ...(cardNumber ? { number: { text: cardNumber, mode: "hash" as const } } : {}),
     tail: [],
     trims: NO_TRIMS,
@@ -2358,8 +2691,8 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const oneAutograph = inputs.preNeo864 !== true;
   const variationName = titleVariationName(inputs, parts, subject);
   const nameWords = titleNameWords(inputs, naming);
-  if (oneAutograph && subject && saysAutograph(description, nameWords)) {
-    const without = withoutAutographWords(subject, nameWords);
+  if (oneAutograph && subject && saysAutograph(description, nameWords, inputs)) {
+    const without = withoutAutographWords(subject, nameWords, inputs);
     if (without && without !== subject) state.subjectWithout = without;
   }
   const context = [description, variation.name].filter(Boolean).join(" ");
@@ -2398,9 +2731,13 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     if (!oneAutograph) {
       pushChip("auto", "AUTO");
     } else if (
-      !saysAutograph(description, nameWords) &&
-      !(subject && saysAutograph(subject, nameWords)) &&
-      !(variation.is && saysAutograph(variation.name ?? "", nameWords))
+      !saysAutograph(description, nameWords, inputs) &&
+      !(subject && saysAutograph(subject, nameWords, inputs)) &&
+      !(variation.is && saysAutograph(variation.name ?? "", nameWords, inputs)) &&
+      !makerCountsAsAuto(inputs, description, [
+        subject,
+        variation.is ? variation.name : undefined,
+      ])
     ) {
       // NEO-904 (Jason: "only AU or AUTO or Autograph should be in a title,
       // never more than one of those") — the names, the card's name and the
@@ -2518,7 +2855,7 @@ const ROW = {
   /** NEO-693 — the other chips (ERR, UER, FY ...), last first. */
   other: 1,
   base: 2,
-  /** NEO-1099 (NEO-1080): a split season's end ("-27"). Nothing uses it yet. */
+  /** NEO-1099 (NEO-1080): a split season's end ("-27"). Quiet. */
   seasonEnd: 3,
   /** NEO-693 — "Variation: X" -> "VAR: X", "Variation" -> "VAR". */
   variationShort: 4,
@@ -2598,6 +2935,8 @@ const ROW_BEFORE_NEO1099 = {
 type CutTable = {
   row: Readonly<
     Record<Exclude<keyof typeof ROW, "seasonEnd">, number> & {
+      /** NEO-1099: a split season's end. A build before it had none. */
+      seasonEnd?: number;
       /** Only before NEO-1099: AUTO the title already says. */
       autoRepeat?: number;
       /** Only before NEO-1099: AUTO beside "Signature", ahead of first names. */
@@ -2723,7 +3062,8 @@ type Cut = {
  *      last first among themselves
  *   2  Base: a Base level's word, or a type named Base (a variation card is
  *      built without it)
- *   3  a split season's end ("-27"; NEO-1080). Nothing uses it yet
+ *   3  a split season's end ("2026-27" -> "2026"; NEO-1080). Quiet: not a
+ *      real cut, never listed as left out
  *   4  "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693). A name that
  *      says "Variation" takes no label, so has no such step (NEO-1015)
  *   5  RC, when the title says Rookie/Rookies/RC (repeat)
@@ -2788,7 +3128,12 @@ type Cut = {
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
  * false and the card is flagged `titleOverLimit`.
  *
- * Steps 7, 8, 17 and the levels exist only on the builder's description,
+ * NEO-1099: a maker's name is never one of those autograph words, though
+ * beside "Signature" it stands for the AUTO (`makerCountsAsAuto`). Words held
+ * back (`LevelParts.held`) are no step: `cutToFit` offers them to the finished
+ * title.
+ *
+ * Steps 3, 7, 8, 17 and the levels exist only on the builder's description,
  * never on the box.
  */
 function planCuts(state: TitleState, repeats: Repeats, table: CutTable): Cut[] {
@@ -2844,6 +3189,14 @@ function planCuts(state: TitleState, repeats: Repeats, table: CutTable): Cut[] {
       add(rows.base, () => { now.typeIn = false; }, [() => { now.typeIn = true; }], false, index);
     }
   });
+  // Step 3 (NEO-1099): a split season's end.
+  if (state.parts.season && rows.seasonEnd !== undefined) {
+    add(
+      rows.seasonEnd,
+      () => { state.seasonIn = false; },
+      [() => { state.seasonIn = true; }],
+    );
+  }
   // NEO-693 (Jason, 2026-11-29): the variation's words come down in steps
   // (4, then 21 or 25).
   for (const t of tokens("variation")) {
@@ -3198,6 +3551,35 @@ function cutToFit(
     }
   }
 
+  // NEO-1099 (ruling 12): the held-back words, last of all. They go only into
+  // the room the finished title has, or in place of their own level's type
+  // name, and are fitted with the trims the title needs WITHOUT that type
+  // name: they never add a trim, and never keep one to hold it.
+  state.parts.levels.forEach((level, index) => {
+    if (level.held === undefined) return;
+    const now = state.levels[index];
+    const inForce = state.trims;
+    const typeIn = now.typeIn;
+    now.typeIn = false;
+    const trims = chooseForNow();
+    if (trims) {
+      state.trims = trims;
+      now.heldIn = true;
+      if (fitsNow()) {
+        now.typeIn = typeIn;
+        now.heldTypeIn = level.heldTypeName !== undefined;
+        if (!fitsNow()) {
+          now.typeIn = false;
+          now.heldTypeIn = false;
+        }
+        return;
+      }
+      now.heldIn = false;
+    }
+    now.typeIn = typeIn;
+    state.trims = inForce;
+  });
+
   // The title is final: the trims on are the fewest characters that bring
   // THIS title to 80 (NEO-713), which words put back may have changed.
   if (hasTrims(state.trims)) {
@@ -3355,9 +3737,13 @@ export function leftOutOfTitle(
   const add = (value: string) => {
     if (value && !out.includes(value)) out.push(value);
   };
+  const parts = builderDescriptionParts(inputs);
+  // NEO-1099: "2026-27" says the year, and a title that lost "-27" says it too.
+  const season = parts.season;
   const wordIn = (word: string) => {
     const lower = word.toLowerCase();
     if (present.has(lower) || bare.has(bareWord(lower))) return true;
+    if (season && lower === season.year && present.has(`${season.year}${season.end}`)) return true;
     if (lower === "rookie" && present.has("rc")) return true;
     if (lower === "rookies" && present.has("rcs")) return true;
     const foldedWord = wordsOf(foldTrims(word));
@@ -3367,7 +3753,6 @@ export function leftOutOfTitle(
   const phraseIn = (phrase: string) =>
     hasPhrase(words, wordsOf(phrase)) || hasPhrase(foldedWords, wordsOf(foldTrims(phrase)));
 
-  const parts = builderDescriptionParts(inputs);
   const box = inputs.setShortName?.trim();
   // NEO-904 — a title carries one autograph word: when the text says one (in
   // any form, a person's own word aside), none of the description's is left out.
@@ -3375,7 +3760,7 @@ export function leftOutOfTitle(
   const naming0 = titleNaming(inputs);
   const people = personWordsOf(inputs);
   for (const person of naming0.people) for (const word of bareWordsOf(person.full)) people.add(word);
-  const textSaysAutograph = oneAutograph && saysAutograph(text, people);
+  const textSaysAutograph = oneAutograph && saysAutograph(text, people, inputs);
   // The title carries the box text as the generator writes it (the first
   // autograph word only), or whole as an earlier build wrote it.
   if (!(box && (phraseIn(box) || phraseIn(titleBoxText(box, inputs))))) {
@@ -3512,7 +3897,10 @@ export function leftOutOfTitle(
       add("Variation");
     }
   }
-  if (isAutographed(inputs) && !(oneAutograph ? textSaysAutograph : repeatOf(autoWordsOf(inputs)))) {
+  const saysAuto = oneAutograph
+    ? textSaysAutograph || makerCountsAsAuto(inputs, text, [])
+    : repeatOf(autoWordsOf(inputs));
+  if (isAutographed(inputs) && !saysAuto) {
     add("AUTO");
   }
   if (inputs.printRun && !present.has(`/${inputs.printRun}`)) add(`/${inputs.printRun}`);
@@ -3546,7 +3934,8 @@ function holdsEarlierWording(
   tokens: readonly string[],
   piece: string,
 ): boolean {
-  const earlier = wordsOf(titleDescription(preNeo864Inputs(inputs)));
+  // NEO-864's rules alone: NEO-1099's own are no sign of that build.
+  const earlier = wordsOf(titleDescription({ ...inputs, preNeo864: true }));
   if (earlier.join(" ") === wordsOf(titleDescription(inputs)).join(" ")) return false;
   const text = wordsOf(tokens.join(" "));
   const box = inputs.setShortName?.trim();
@@ -3592,7 +3981,7 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
   if (inputs.preNeo864 !== true) {
     const people = personWordsOf(inputs);
     if (
-      bareWordsOf(text).filter((w) => AUTO_WORDS.has(w) && !people.has(w)).length >= 2 ||
+      autographWordCount(inputs, text) >= 2 ||
       holdsEarlierWording(inputs, tokens, piece)
     ) {
       return titleWithPieceBack(preNeo864Inputs(inputs), text, item);
@@ -3603,7 +3992,9 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
   // form (the line can list both when the text says neither).
   if (inputs.preNeo864 !== true) {
     const people = personWordsOf(inputs);
-    if (saysAutograph(piece, people) && saysAutograph(text, people)) return tokens.join(" ");
+    if (saysAutograph(piece, people, inputs) && saysAutograph(text, people, inputs)) {
+      return tokens.join(" ");
+    }
   }
   // The box text stands in for the description exactly when the title carries
   // it (`leftOutOfTitle` reads it the same way).
@@ -3614,6 +4005,9 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
       hasPhrase(wordsOf(foldTrims(text)), wordsOf(foldTrims(box))));
   const parts = box && carriesBox ? boxDescriptionParts(box, inputs) : builderDescriptionParts(inputs);
   const fullState = fullTitleState(inputs, parts).state;
+  // NEO-1099: a title that lost the split season's end is placed against one without it.
+  const season = parts.season;
+  if (season && !tokens.includes(`${season.year}${season.end}`)) fullState.seasonIn = false;
   const full = renderTitle(fullState).split(/\s+/).filter(Boolean);
   const fullBare = full.map(bareWord);
   const textBare = tokens.map(bareWord);
