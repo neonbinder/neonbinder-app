@@ -135,6 +135,18 @@ function listRow(page: Page, section: Locator, label: string, sport: string): Lo
     .filter({ has: page.getByText(sport, { exact: true }) });
 }
 
+/** Mobile: the control can be scrolled to, and its box is inside the phone's width. */
+async function expectInsidePhoneWidth(page: Page, control: Locator, what: string): Promise<void> {
+  await control.scrollIntoViewIfNeeded();
+  await expect(control, `${what} is on screen`).toBeInViewport();
+  const box = await control.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box, `${what} has a box`).not.toBeNull();
+  expect(viewport, "the phone viewport").not.toBeNull();
+  expect(box!.x, `${what} starts inside the left edge`).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width, `${what} ends inside the right edge`).toBeLessThanOrEqual(viewport!.width);
+}
+
 interface ListRead {
   /** The heading's count: every set listed, shown or not. */
   total: number;
@@ -190,7 +202,11 @@ test(
     const fixtureYearRows = setsToBuildRegion(page).getByRole("listitem").filter({ hasText: new RegExp(`^${FIXTURE.year}`) });
     const foundYear = await oldestYearShown(page);
     // Found newer (nothing saved yet): no set of 2026 is listed. Found at 2026 or older: nothing to say yet.
-    if (foundYear > FIXTURE_YEAR) await expect(fixtureYearRows).toHaveCount(0);
+    if (foundYear > FIXTURE_YEAR) {
+      await expect(fixtureYearRows).toHaveCount(0);
+      // The page at its starting year, before 2026 is saved: on a fresh seed, an empty list.
+      await expectAccessible(page, { label: "Sets to Build at the newer year, before 2026 is saved" });
+    }
     await coverSetsFrom(page, FIXTURE_YEAR);
     await expect(fixtureYearRows.first()).toBeVisible();
     // The choice is the deployment's, not the address's, and a reload keeps it.
@@ -255,15 +271,9 @@ test(
     // NEO-872: the link says where it came from (no Sport filter yet, so no `sport`).
     await expect(setUpDoor).toHaveAttribute("href", /^\/catalog\/set-builder\/set-up\?set=[^&]+&from=sets-to-build$/);
     if (isMobile) {
-      // The door sits inside the phone's width: nothing runs off the right edge.
-      await setUpDoor.scrollIntoViewIfNeeded();
-      await expect(setUpDoor).toBeInViewport();
-      const box = await setUpDoor.boundingBox();
-      const viewport = page.viewportSize();
-      expect(box, "the row's door has a box").not.toBeNull();
-      expect(viewport, "the phone viewport").not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
+      // The door and the Oldest year select sit inside the phone's width: nothing runs off the right edge.
+      await expectInsidePhoneWidth(page, setUpDoor, "the row's door");
+      await expectInsidePhoneWidth(page, oldestYear, "the Oldest year select");
     }
     // The whole page, both selects with it (NEO-1159).
     await expect(oldestYear).toBeVisible();

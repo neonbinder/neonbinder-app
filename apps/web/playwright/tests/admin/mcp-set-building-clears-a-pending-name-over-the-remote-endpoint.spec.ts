@@ -10,7 +10,9 @@
 //   4. With the key as a Bearer: `initialize` negotiates the protocol version and hands back an
 //      `Mcp-Session-Id` (later calls echo it and get the same one back). The instructions it sends
 //      point at `set_builder_skill`, which serves the current set-building skill, one file a call
-//      (NEO-972; checked here because this is the quickest spec holding a key). `set_questions`
+//      (NEO-972; checked here because this is the quickest spec holding a key). `sets_to_build`
+//      lists the sets from the saved Oldest year through the current one, with the years it read
+//      (NEO-1159; one call, here for the same reason). `set_questions`
 //      asks about the printed name on #1; `set_answer_preview` says what adding the player would do
 //      and saves nothing (the question is still asked, the drawer still names no player);
 //      `set_answer` applies it and the question is gone.
@@ -40,6 +42,10 @@
 // none), so the card's one problem is the name. Not fresh-only. Nothing is deleted: the sport, its
 // rows, the card and the player the answer makes stand.
 //
+// THE OLDEST YEAR IS SHARED by the whole deployment and no reset clears it (support/sets-to-build.ts):
+// this spec only ever widens it, to 2026, whose sets every seed leaves to build, so the client's list
+// is never empty in a later year. An older year already saved stays.
+//
 // NOT PROVED HERE (convex/mcp/*.test.ts are the proof): OAuth access tokens and their audience,
 // scope narrowing and the 403 `insufficient_scope` answer, rate limits, a non-admin's empty tool
 // list, batch refusal, the 405s, and every other tool.
@@ -49,6 +55,7 @@ import { createApiKey, revokeApiKey } from "../../support/api-keys";
 import { MCP_INIT_PARAMS, mcpClient, mcpSiteUrl } from "../../support/mcp-client";
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { coverSetsFrom, SEEDED_SETS_YEAR } from "../../support/sets-to-build";
 import { needsYouPill, pinkTile, settleWalkAfterCommit, tidyTile, tidyUpName, tidyWalk } from "../../support/tidy-walk";
 
 test.use({ screenshot: "off", trace: "off" });
@@ -62,6 +69,11 @@ type Question = {
   sportId?: string;
   cards: Array<{ cardId: string; cardNumber: string }>;
   answers: Array<{ kind: string }>;
+};
+type SetsToBuild = {
+  sets: Array<{ setId: string; label: string; sportLabel: string }>;
+  total: number;
+  years: { oldest: number; newest: number; options: number[] };
 };
 type AnswerResult = { key: string; status: string; cards: { applied: number }; titles: unknown[] };
 
@@ -110,6 +122,9 @@ test(
       };
       await expectDrawer(false, "a pending name is not a player on the card");
 
+      // NEO-1159: the list the client asks for below reaches back to the seed's sets (only ever widened).
+      await coverSetsFrom(page, SEEDED_SETS_YEAR);
+
       // ══ 2. THE KEY, made the way an admin makes one ══
       await page.goto("/profile/api-keys");
       await expect(page.getByRole("button", { name: "Add new key" })).toBeVisible();
@@ -156,6 +171,15 @@ test(
       expect(titles, "the reference's own heading").toContain("# SEO listing titles and physical QR captions");
       expect(titles, "the reference, not SKILL.md again").not.toContain(SKILL_HEADING);
       await client.toolError("set_builder_skill", { file: "references/no-such-file.md" });
+
+      // NEO-1159: the work list, from the saved oldest year through the current one (UTC, the server's clock).
+      const toBuild = (await client.call("sets_to_build", {})) as unknown as SetsToBuild;
+      expect(toBuild.years.oldest, "the list reaches back to the seed's year").toBeLessThanOrEqual(SEEDED_SETS_YEAR);
+      expect(toBuild.years.newest, "the list runs to the current year").toBe(new Date().getUTCFullYear());
+      expect(toBuild.years.options[0], "the years on offer start at the newest").toBe(toBuild.years.newest);
+      expect(toBuild.years.options, "the seed's year is on offer").toContain(SEEDED_SETS_YEAR);
+      expect(toBuild.sets.length, "the seed's sets are listed").toBeGreaterThan(0);
+      expect(toBuild.total, "the total counts every set, listed or cut").toBeGreaterThanOrEqual(toBuild.sets.length);
 
       const questionsNow = async () => {
         const worklist = (await client.call("set_questions", { setId })) as { complete?: boolean; questions?: Question[] };

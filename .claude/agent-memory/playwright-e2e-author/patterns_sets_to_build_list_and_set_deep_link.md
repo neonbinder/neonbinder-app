@@ -10,6 +10,11 @@ metadata:
   until a spec saves 2026: `coverSetsFrom(page, SEEDED_SETS_YEAR)` in `support/sets-to-build.ts`. The value is global to
   the deployment and no E2E reset clears it: only ever widen it. "It widens" holds on every run only as 2026 -> 2024
   (the start state may already be 2026); do it late, so no worker that read "nothing saved" can save over it.
+- The spec's newer-year branch (`if (foundYear > FIXTURE_YEAR)`) is skipped on any deployment that already saved 2026,
+  and a reseed keeps that value: a green run may not have run it. Locally, save the current year first with a throwaway
+  spec (`saveOldestYear`), run with `--fresh`, then look for that `accessibility: ...` step title in the run's JSON.
+- The MCP `sets_to_build` answer is asserted in `mcp-set-building-clears-a-pending-name...` (quickest spec with a key,
+  not fresh-only). `yearOptions` starting a year late reds its "start at the newest" line.
 - The seed's year-wide 2026 Sets sync (setup.spec, Baseball) leaves ~350 BSC sets with no Base, so the
   page's h2/region reads "Sets to Build , N+" (bare "Sets to Build" until the once-on-mount read lands, so
   wait on the counted name) and shows only the 50 NEWEST by set creation. A seed-created set you
