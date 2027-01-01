@@ -19,3 +19,8 @@ to cover the re-run.
   results by `appendFileSync` (see [[reference_vitest_console_hidden_in_passing_tests]]).
 - When differences remain, add a generator switch that removes the suspected
   input shape and confirm the count goes to zero before blaming it.
+- A generated "operator edit" must write a value the code under test can never
+  mint (`12q`, not `12d`), or it is a no-op in one world and reads as a
+  difference.
+- To say whether a leftover difference is yours, run the same seeds with the
+  previous function swapped in and compare the two sets of differing seeds.

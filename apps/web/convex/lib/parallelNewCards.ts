@@ -425,42 +425,19 @@ export type RebuildCopyFacts = {
   linked: Record<PlatformSide, boolean>;
 };
 
-/** Letters and nothing else: what NB puts after a printed number. */
-const ONLY_LETTERS = /^[A-Za-z]+$/;
-
 /**
  * NEO-1107 — the parallel's cards under the numbers their sources printed, for
- * pairing and for "is it already here". A card is read differently only when it
- * is a variation, holds `sourceNumbers`, the parent has no card on its stored
- * number (`cardNumbersAgree`, each side's set prefix off), and that number is
- * one of the printed ones plus letters. It then reads as the marketplace's
- * number (`preferCardNumber` across the two), else the checklist's. The stored
- * `cardNumber` never changes.
+ * pairing and for "is it already here". Only a card still on the number a build
+ * lettered it with (`letteredNumber`) is read differently: as the marketplace's
+ * number in `sourceNumbers` (`preferCardNumber` across the two), else the
+ * checklist's. The stored `cardNumber` never changes.
  */
-export function heldAsPrinted<C extends LinkableNbCard & { sourceNumbers?: SourceNumbers }>(
-  cards: readonly C[],
-  parents: readonly LinkableNbCard[],
-  prefixes: { source?: string; parallel?: string },
-): C[] {
-  let parentKeys: Set<string> | undefined;
+export function heldAsPrinted<
+  C extends LinkableNbCard & { sourceNumbers?: SourceNumbers; letteredNumber?: string },
+>(cards: readonly C[]): C[] {
   return cards.map((card) => {
-    const printed = card.isVariation ? card.sourceNumbers : undefined;
-    if (!printed) return card;
-    const stored = card.cardNumber.trim();
-    const { bsc, sportlots, checklist } = printed;
-    const lettered = [bsc, sportlots, checklist].some((number) => {
-      const plain = number?.trim();
-      return !!plain && stored.startsWith(plain) && ONLY_LETTERS.test(stored.slice(plain.length));
-    });
-    if (!lettered) return card;
-    parentKeys ??= new Set(
-      parents.flatMap(
-        (c) =>
-          cardNumberAgreeKeys(strippedCardNumber(c.cardNumber, prefixes.source, false)).held,
-      ),
-    );
-    const own = strippedCardNumber(stored, prefixes.parallel, false);
-    if (cardNumberAgreeKeys(own).sought.some((key) => parentKeys!.has(key))) return card;
+    if (card.letteredNumber !== card.cardNumber) return card;
+    const { bsc, sportlots, checklist } = card.sourceNumbers ?? {};
     const market =
       bsc !== undefined && sportlots !== undefined
         ? preferCardNumber(bsc, sportlots)

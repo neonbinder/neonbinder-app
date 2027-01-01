@@ -3442,7 +3442,11 @@ export async function loadLeafChecklistCards(
 
   // A guest row's `sortOrder` was stamped against its home checklist and
   // means nothing here, so order the merged list by card number instead.
-  const merged: CardChecklistRow[] = [...homeCards, ...guestCards];
+  // NEO-1107 — `letteredNumber` is the parallel build's own; no reader of these
+  // rows needs it, so it never reaches a client.
+  const merged: CardChecklistRow[] = [...homeCards, ...guestCards].map(
+    ({ letteredNumber: _letteredNumber, ...card }) => card,
+  );
   return merged.sort((a, b) =>
     compareCardNumbers(a.cardNumber, b.cardNumber),
   );

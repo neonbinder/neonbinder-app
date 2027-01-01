@@ -3334,6 +3334,10 @@ export default defineSchema({
     // What each source numbered the card, for the "Numbers didn't match" note.
     // The commit used to accept this and drop it.
     sourceNumbers: v.optional(sourceNumbersValidator),
+    // NEO-1107 — the number a parallel build lettered this card with
+    // (`bornVariationNumbers`, so held to a card number's cap). While
+    // `cardNumber` still equals it, `heldAsPrinted` reads `sourceNumbers`.
+    letteredNumber: v.optional(v.string()),
     // NEO-24: per-card override of marketplace-agnostic feature map. Inherits
     // merged ancestor `selectorOptions.features` at card-creation time
     // (`commitCardChecklist`). Subsequent edits via `setSelectorOptionFeature`

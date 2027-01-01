@@ -212,6 +212,8 @@ export type NewCardRow = {
    */
   sourceDisagreements?: Doc<"cardChecklist">["sourceDisagreements"];
   sourceNumbers?: Doc<"cardChecklist">["sourceNumbers"];
+  /** NEO-1107 — a parallel build's own letter on the card it lettered; a copy never passes it. */
+  letteredNumber?: string;
   /**
    * NEO-312 — the features map to merge the card's observed facts ONTO,
    * instead of `set.inheritedFeatures`. A parallel copy passes
@@ -541,6 +543,7 @@ export function buildCardRowForInsert(
       ? { sourceDisagreements: card.sourceDisagreements }
       : {}),
     ...(card.sourceNumbers ? { sourceNumbers: card.sourceNumbers } : {}),
+    ...(card.letteredNumber !== undefined ? { letteredNumber: card.letteredNumber } : {}),
     ...(card.pendingTeamNames.length
       ? { pendingTeamNames: card.pendingTeamNames }
       : {}),

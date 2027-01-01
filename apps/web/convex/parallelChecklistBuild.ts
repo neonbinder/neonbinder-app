@@ -2017,8 +2017,9 @@ export const loadParallelCardsForLink = internalQuery({
         ...linkableCardFields,
         ...linkedCardFields,
         sku: v.optional(v.string()),
-        /** NEO-1107 — what each source printed (`heldAsPrinted`). */
+        /** NEO-1107 — what each source printed, and NB's letter (`heldAsPrinted`). */
         sourceNumbers: v.optional(sourceNumbersValidator),
+        letteredNumber: v.optional(v.string()),
         /**
          * NEO-752 — the marketplace set the card's link came from (BSC's, else
          * SportLots'), read off its stored `src` slot on the parallel. A born
@@ -2049,6 +2050,7 @@ export const loadParallelCardsForLink = internalQuery({
           ...(slRef ? { slRef } : {}),
           ...(row.sku ? { sku: row.sku } : {}),
           ...(row.sourceNumbers ? { sourceNumbers: row.sourceNumbers } : {}),
+          ...(row.letteredNumber !== undefined ? { letteredNumber: row.letteredNumber } : {}),
           ...(setId ? { setId } : {}),
         };
       }),
@@ -3071,6 +3073,8 @@ const bornValidator = v.object({
   isManager: v.optional(v.boolean()),
   /** NEO-591 — a card both sides printed, under different numbers: both, clipped. */
   sourceNumbers: v.optional(sourceNumbersValidator),
+  /** NEO-1107 — the letter NB gave the card; equals `cardNumber`. */
+  letteredNumber: v.optional(v.string()),
   /** The action's own name for this card, so a later variation can name it as its parent. */
   key: v.optional(v.string()),
   /** A variation's parent: a card already on the parallel, or one copied this run. */
@@ -3472,6 +3476,7 @@ async function insertOneBorn(
     // NEO-591 — both sources printed a number and they differ: both are kept,
     // as the checklist sync keeps them, so Match Cards can say so.
     ...(row.sourceNumbers ? { sourceNumbers: row.sourceNumbers } : {}),
+    ...(row.letteredNumber !== undefined ? { letteredNumber: row.letteredNumber } : {}),
     parallelName: parallel.value,
     ...(row.keepSku ? { keepSku: row.keepSku } : {}),
     ...(noTeamStamp || parentOfBorn
@@ -4068,6 +4073,7 @@ type BornDraft = {
   players: string[];
   teams?: string[];
   sourceNumbers?: SourceNumbers;
+  letteredNumber?: string;
   bsc?: { ref: string; setId?: string };
   sportlots?: { ref: string; setId?: string };
   printRun?: number;
@@ -4830,16 +4836,12 @@ export const buildParallelChecklist = action({
       ...(c.bscRef ? { bscRef: c.bscRef } : {}),
       ...(c.slRef ? { slRef: c.slRef } : {}),
       ...(c.sourceNumbers ? { sourceNumbers: c.sourceNumbers } : {}),
+      ...(c.letteredNumber !== undefined ? { letteredNumber: c.letteredNumber } : {}),
     }));
     // NEO-1107 — an add-only run keeps these cards, so it reads a lettered one
     // under the number its source printed: to pair, to say it is already here
     // and to withhold. A rebuild replaces them and reads them as stored.
-    const oldLinkable = addOnly
-      ? heldAsPrinted(storedLinkable, linkable, {
-          source: plan.sourcePrefix,
-          parallel: plan.parallelPrefix,
-        })
-      : storedLinkable;
+    const oldLinkable = addOnly ? heldAsPrinted(storedLinkable) : storedLinkable;
     // Each old card's key, once — every lookup below goes through it.
     const oldKeys = oldLinkable.map((c) => cardKey(c, nameTags));
     const sourceRefOf = (
@@ -5152,7 +5154,8 @@ export const buildParallelChecklist = action({
      * NEO-1107 — letters the born variations the parent set lacks
      * (`bornVariationNumbers`), in place: everything after reads the final
      * number. A lettered card keeps what each source printed in
-     * `sourceNumbers`, which is what a later run reads it by (`heldAsPrinted`).
+     * `sourceNumbers` and its letter in `letteredNumber`, which is what a later
+     * run reads it by (`heldAsPrinted`).
      * Called once parents are resolved, which group on the source's.
      */
     const letterBornVariations = (
@@ -5191,6 +5194,7 @@ export const buildParallelChecklist = action({
           ...(checklist !== undefined ? { checklist: printed(checklist) } : {}),
         };
         draft.cardNumber = cardNumber;
+        draft.letteredNumber = cardNumber;
       }
     };
     const rowsOfBorn = (born: readonly PlannedBorn[]): FetchedParallelCard[] =>

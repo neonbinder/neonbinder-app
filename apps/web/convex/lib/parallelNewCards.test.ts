@@ -615,13 +615,10 @@ describe("heldAsPrinted — a lettered card reads as its source printed it (NEO-
     ...onParallel({ id: "p1", who: "Aaron Able", cardNumber, isVariation: true }),
     ...extra,
   });
-  const parent = (cardNumber: string) =>
-    onParallel({ id: `s-${cardNumber}`, who: "Aaron Able", cardNumber });
-  const read = (
-    held: ReturnType<typeof card>,
-    parents = [parent("401")],
-    prefixes: { source?: string; parallel?: string } = {},
-  ) => heldAsPrinted([held], parents, prefixes)[0].cardNumber;
+  /** A card a build lettered `cardNumber`. */
+  const lettered = (cardNumber: string, sourceNumbers: Record<string, string>) =>
+    card(cardNumber, { letteredNumber: cardNumber, sourceNumbers });
+  const read = (held: ReturnType<typeof card>) => heldAsPrinted([held])[0].cardNumber;
 
   test.each<[string, Record<string, string>, string]>([
     ["401b", { bsc: "401" }, "401"],
@@ -633,43 +630,32 @@ describe("heldAsPrinted — a lettered card reads as its source printed it (NEO-
     // The marketplaces' number NB prefers, before the checklist's.
     ["401c", { bsc: "401", sportlots: "401", checklist: "401c" }, "401"],
     ["CH-401b", { bsc: "401", sportlots: "CH-401", checklist: "CH-401" }, "CH-401"],
+    // The checklist's letter, under another prefix than BSC's.
+    ["12b", { bsc: "CH-12", checklist: "12b" }, "CH-12"],
   ])("%s holding %o reads as %s", (stored, sourceNumbers, expected) => {
-    expect(read(card(stored, { sourceNumbers }))).toBe(expected);
+    expect(read(lettered(stored, sourceNumbers))).toBe(expected);
   });
 
   test("the stored number does not change", () => {
-    const held = card("401b", { sourceNumbers: { bsc: "401" } });
+    const held = lettered("401b", { bsc: "401" });
     read(held);
     expect(held.cardNumber).toBe("401b");
   });
 
-  test.each<[string, ReturnType<typeof card>, ReturnType<typeof parent>[]]>([
-    ["holds no source numbers", card("401b"), [parent("401")]],
+  test.each<[string, ReturnType<typeof card>]>([
+    ["holds no source numbers", card("401b", { letteredNumber: "401b" })],
+    ["holds an empty note", lettered("401b", {})],
+    ["no build lettered, on SportLots' number", card("38b", { sourceNumbers: { sportlots: "38" } })],
     [
-      "is not a variation",
-      card("401b", { isVariation: false, sourceNumbers: { bsc: "401" } }),
-      [parent("401")],
+      "no build lettered, on the checklist's letter",
+      card("38b", { sourceNumbers: { bsc: "38", checklist: "38b" } }),
     ],
     [
-      "is on a number the parent has",
-      card("401b", { sourceNumbers: { bsc: "401" } }),
-      [parent("401"), parent("401b")],
+      "was renumbered since",
+      card("12d", { letteredNumber: "12b", sourceNumbers: { bsc: "12" } }),
     ],
-    [
-      "is no printed number plus letters",
-      card("402b", { sourceNumbers: { bsc: "401", sportlots: "402b" } }),
-      [parent("401")],
-    ],
-    ["adds more than letters", card("4012", { sourceNumbers: { bsc: "401" } }), [parent("401")]],
-  ])("a card that %s reads as stored", (_name, held, parents) => {
-    expect(read(held, parents)).toBe(held.cardNumber);
-  });
-
-  test("the parent's number is matched with each side's set prefix off", () => {
-    const held = card("PAR-401b", { sourceNumbers: { bsc: "PAR-401" } });
-    const prefixes = { source: "SRC-", parallel: "PAR-" };
-    expect(read(held, [parent("SRC-401")], prefixes)).toBe("PAR-401");
-    expect(read(held, [parent("SRC-401b")], prefixes)).toBe("PAR-401b");
+  ])("a card that %s reads as stored", (_name, held) => {
+    expect(read(held)).toBe(held.cardNumber);
   });
 
   test("a row of the printed number pairs with the card, and its letter is its own card's", () => {
@@ -683,13 +669,14 @@ describe("heldAsPrinted — a lettered card reads as its source printed it (NEO-
       });
     const held = card("401b", {
       cardVariation: "Image Variation",
+      letteredNumber: "401b",
       sourceNumbers: { bsc: "401" },
     });
     const fetched = { sportlots: [row("o-i", "401"), row("o-b", "401b")] };
 
     const result = plan({
-      existing: heldAsPrinted([held], [parent("401")], {}),
-      source: [parent("401")],
+      existing: heldAsPrinted([held]),
+      source: [onParallel({ id: "s-401", who: "Aaron Able", cardNumber: "401" })],
       fetched,
     });
 
