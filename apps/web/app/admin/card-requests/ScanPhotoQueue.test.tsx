@@ -17,6 +17,8 @@ import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 
 const server = vi.hoisted(() => ({
   photos: [] as unknown[],
+  /** Photos of other checklists, by id; any other reads `photos`. */
+  others: new Map<string, unknown[]>(),
   status: "Exhausted" as string,
   listeners: new Set<() => void>(),
   loadMore: vi.fn(),
@@ -45,14 +47,15 @@ vi.mock("convex/react", async () => {
       return { rows: [], more: false };
     },
     useMutation: (ref: never) => server.mutations.get(getFunctionName(ref))!,
-    usePaginatedQuery: () => {
+    usePaginatedQuery: (_ref: never, { checklistId }: { checklistId: string }) => {
       const [, tick] = useState(0);
       useEffect(() => {
         const listener = () => tick((n) => n + 1);
         server.listeners.add(listener);
         return () => void server.listeners.delete(listener);
       }, []);
-      return { results: server.photos, status: server.status, loadMore: server.loadMore };
+      const results = server.others.get(checklistId) ?? server.photos;
+      return { results, status: server.status, loadMore: server.loadMore };
     },
   };
 });
@@ -131,6 +134,7 @@ beforeEach(() => {
     reads: [],
     queue: [],
   });
+  server.others.clear();
   server.loadMore.mockReset();
   server.read.mockReset().mockResolvedValue({ checklists: [ROW], next: null });
   server.one.mockReset().mockResolvedValue({ ...ROW, liveCount: 0, waitingCount: 0 });
@@ -418,7 +422,7 @@ describe("a checklist's photos", () => {
     expect(button("Approve front of #13 Player 13")).toBeTruthy();
   });
 
-  it("says when nothing is left, keeping the checklist's name, and leads back to the list", async () => {
+  it("says when nothing is left and no other is listed, keeping the checklist's name, and leads back to the list", async () => {
     await show("/admin/card-requests?kind=photos&open=v1");
     server.read.mockResolvedValue({ checklists: [], next: null });
     await change([]);
@@ -576,32 +580,159 @@ describe("a checklist's photos", () => {
       }
     },
   );
+});
 
-  it("leads on to the next checklist once one is finished, waiting ones listed first", async () => {
-    const second = { ...ROW, checklistId: "v2", waitingCount: 0 };
-    const third = { ...ROW, checklistId: "v3" };
-    server.read.mockResolvedValue({ checklists: [second, ROW, third], next: null });
-    await show("/admin/card-requests?kind=photos&open=v1");
-    const counts = () => within(list()).getAllByRole("button").map((b) => b.textContent);
-    expect(counts()[2]).toContain("2 live, 0 waiting");
+describe("a finished checklist", () => {
+  const bowman = { ...set, name: "Bowman" };
+  const NEXT = { ...ROW, checklistId: "v3", set: bowman };
+  const ABOVE = { ...ROW, checklistId: "v0", set: bowman };
+  const NEXT_NAME = "2024 Bowman Gold Refractor";
+  const DONE = "Nothing left to review here. Nice.";
 
-    server.read.mockResolvedValue({ checklists: [second, third], next: null });
+  /** `rows` listed until the open checklist, v1, is finished; `others` hold a photo each. */
+  const listed = (...rows: (typeof ROW)[]) => {
+    server.read.mockResolvedValue({ checklists: rows, next: null });
+    for (const row of rows) {
+      if (row.checklistId !== "v1") server.others.set(row.checklistId, [photo(`z-${row.checklistId}`, 5, "front")]);
+    }
+  };
+  const unlisted = (...rows: (typeof ROW)[]) => server.read.mockResolvedValue({ checklists: rows, next: null });
+  const heading = () => screen.getByRole("heading", { level: 3 });
+  const onNext = (id = "v3") => {
+    expect(url()).toBe(`/admin/card-requests?kind=photos&open=${id}`);
+    expect(heading().textContent).toBe(NEXT_NAME);
+    expect(screen.queryByText(DONE)).toBeNull();
+  };
+
+  it("opens the one below by itself, waiting ones listed first", async () => {
+    const live = { ...ROW, checklistId: "v2", waitingCount: 0 };
+    listed(live, ROW, NEXT);
+    await show();
+    unlisted(live, NEXT);
     await change([]);
     // v1 was first of the waiting ones: v3 is next, ahead of the live-only v2.
-    const next = await screen.findByRole("button", { name: "Next checklist" });
-    expect(next.compareDocumentPosition(button("Back to the list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await press("Next checklist");
-    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3 }));
+    onNext();
+    expect(document.activeElement).toBe(heading());
   });
 
-  it("has no Next checklist after the last one", async () => {
-    const above = { ...ROW, checklistId: "v0" };
-    server.read.mockResolvedValue({ checklists: [above, ROW], next: null });
-    await show("/admin/card-requests?kind=photos&open=v1");
-    server.read.mockResolvedValue({ checklists: [above], next: null });
+  it("goes round to one above when none is below", async () => {
+    listed(ABOVE, ROW);
+    await show();
+    unlisted(ABOVE);
     await change([]);
-    expect(button("Back to the list")).toBeTruthy();
+    onNext("v0");
+  });
+
+  it("takes the finished one's place in history, so Back skips it and the list is still one step back", async () => {
+    listed(ROW, NEXT);
+    await show("/admin/card-requests?kind=cards");
+    await act(async () => void fireEvent.click(screen.getByRole("radio", { name: "Shared photos" })));
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    unlisted(NEXT);
+    await change([]);
+    onNext();
+    unlisted();
+    server.others.set("v3", []);
+    await change([]);
+    // The last one: the box, and the way back.
+    expect(screen.getByText(DONE)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Next checklist" })).toBeNull();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    await press("Back to the list");
+    expect(url()).toBe("/admin/card-requests?kind=photos");
+    await press("Browser Back");
+    expect(url()).toBe("/admin/card-requests?kind=cards");
+  });
+
+  it("stays put when it was already empty as it opened", async () => {
+    listed(ABOVE, ROW, NEXT);
+    server.photos = [];
+    await show();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    expect(screen.getByText(DONE)).toBeTruthy();
+    expect(button("Back to the list")).toBeTruthy();
+    await press("Next checklist");
+    onNext();
+  });
+
+  it("moves once the list has answered, with no box in the meantime", async () => {
+    let answer!: (page: unknown) => void;
+    server.read.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    server.others.set("v3", [photo("z", 5, "front")]);
+    await show();
+    await change([]);
+    expect(screen.queryByText(DONE)).toBeNull();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    await act(async () => answer({ checklists: [NEXT], next: null }));
+    onNext();
+  });
+
+  it("keeps the notice and its Undo for the one just left, without going back to it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    fireEvent.click(box("Select all shown"));
+    await press("Reject selected (3)");
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    await said("Rejected 3 photos.");
+    await press("Undo");
+    expect(mutation("undoRejectPhotos")).toHaveBeenCalledWith({ photoIds: ["a", "c", "b"] });
+    await said("Put back 1 photo.");
+    onNext();
+  });
+
+  // The photos leave with the live read, which can land before the mutation answers.
+  it.each([
+    ["approveChecklist", "Approve all (3)", null, "Approved 3 photos.", { approved: 3, dropped: 0, more: false }],
+    ["rejectChecklist", "Reject all (3)", "Yes, reject all", "Rejected 3 photos.", { rejected: 3, more: false, rejectedAt: 111 }],
+  ] as const)("puts the keyboard on the new heading after %s", async (name, press1, press2, words, answered) => {
+    for (const answersFirst of [true, false]) {
+      let answer = () => {};
+      set_(name, vi.fn(() => new Promise((resolve) => (answer = () => resolve(answered)))));
+      listed(ROW, NEXT);
+      server.photos = [photo("a", 13, "front"), photo("b", 27, "front"), photo("c", 13, "back")];
+      await show();
+      button(press1).focus();
+      await press(press1);
+      if (press2) {
+        button(press2).focus();
+        await press(press2);
+      }
+      const settle = () =>
+        act(async () => {
+          answer();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      if (answersFirst) await settle();
+      await change([]);
+      if (!answersFirst) await settle();
+      onNext();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(heading());
+      await said(words);
+      expect(button("Approve all (1)").getAttribute("aria-disabled")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("leaves the keyboard on a list row it had moved to", async () => {
+    listed(ROW, NEXT);
+    await show();
+    const row = within(list()).getByRole("button", { name: /Bowman/ });
+    row.focus();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("keeps the keyboard in the list when the row it was on goes", async () => {
+    listed(ROW, NEXT);
+    await show();
+    within(list()).getByRole("button", { name: /Topps Chrome/ }).focus();
+    unlisted(NEXT);
+    await change([]);
+    await act(async () => {});
+    onNext();
+    expect(document.activeElement).toBe(list());
   });
 });

@@ -331,6 +331,13 @@ export default function AdminCollectorRequestsPage() {
     next.set("open", id);
     setParams(next, { state: { fromList: openId === null } satisfies OpenState });
   };
+  // A finished checklist gives its place to the next one, so Back never lands
+  // on it; how it was opened stays true.
+  const moveOnTo = (id: string) => {
+    const next = new URLSearchParams(params);
+    next.set("open", id);
+    setParams(next, { replace: true, state: location.state });
+  };
   // Opened from the list: one step back is the list (the chip's own entry
   // sits before it). Opened from a link: drop the item in place.
   const backToList = () => {
@@ -383,7 +390,13 @@ export default function AdminCollectorRequestsPage() {
       </div>
 
       {view === "photos" ? (
-        <ScanPhotoQueue openId={openId} onOpen={openItem} onBack={backToList} listRef={queueRef} />
+        <ScanPhotoQueue
+          openId={openId}
+          onOpen={openItem}
+          onMoveOn={moveOnTo}
+          onBack={backToList}
+          listRef={queueRef}
+        />
       ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
           <section

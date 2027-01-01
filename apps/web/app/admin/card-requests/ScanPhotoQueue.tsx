@@ -29,7 +29,7 @@ import { isEditableTarget } from "@/lib/dom/is-editable-target";
  * asks first.
  *
  * One save at a time: a photo's Approve or Reject pressed during one waits its
- * turn. A finished checklist leads on to the next one.
+ * turn. A checklist finished here opens the next one by itself.
  *
  * The checklist list counts many rows, so it is read on demand and again after
  * each action, never subscribed to; while a whole-checklist pass finishes in
@@ -256,11 +256,14 @@ function useOpenChecklist(checklistId: string | null, listing: Listing | undefin
 export default function ScanPhotoQueue({
   openId,
   onOpen,
+  onMoveOn,
   onBack,
   listRef,
 }: {
   openId: string | null;
   onOpen: (checklistId: string) => void;
+  /** Opens a checklist in the finished one's place. */
+  onMoveOn: (checklistId: string) => void;
   onBack: () => void;
   /** The list pane: the page sends the keyboard here when a checklist closes. */
   listRef: Ref<HTMLElement>;
@@ -429,17 +432,22 @@ export default function ScanPhotoQueue({
   // Every page read so far, not only each page by itself.
   const rows = waitingFirst(listing?.rows ?? []);
 
-  // The checklists above the open one when it was opened: "Next checklist" is
-  // the first after it that isn't one of those. It may have moved, or gone.
+  // The checklists above the open one when it was opened: the next one is the
+  // first after it that isn't one of those. It may have moved, or gone.
   const [above, setAbove] = useState<{ of: string; ids: string[] } | null>(null);
   if (openId && listing && above?.of !== openId) {
     const at = rows.findIndex((row) => row.checklistId === openId);
     setAbove({ of: openId, ids: rows.slice(0, Math.max(at, 0)).map((row) => row.checklistId) });
   } else if (!openId && above) setAbove(null);
+  const others = rows.filter((row) => row.checklistId !== openId);
   const nextId =
     above && above.of === openId
-      ? rows.find((row) => row.checklistId !== openId && !above.ids.includes(row.checklistId))?.checklistId
+      ? others.find((row) => !above.ids.includes(row.checklistId))?.checklistId
       : undefined;
+  // A checklist finished here moves on by itself, round to those above once none is below.
+  const onwardId = above && above.of === openId ? (nextId ?? others[0]?.checklistId) : undefined;
+  // The checklist just opened by itself, until its review is up.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -477,6 +485,7 @@ export default function ScanPhotoQueue({
                   return (
                     <li key={row.checklistId}>
                       <button
+                        ref={listButtonRef}
                         type="button"
                         aria-current={open ? "true" : undefined}
                         onClick={() => onOpen(row.checklistId)}
@@ -524,6 +533,17 @@ export default function ScanPhotoQueue({
                 onRejectAll={rejectAll}
                 onEmptied={() => reload()}
                 onNext={nextId ? () => onOpen(nextId) : undefined}
+                onMoveOn={
+                  onwardId
+                    ? () => {
+                        setMovedTo(onwardId);
+                        onMoveOn(onwardId);
+                      }
+                    : undefined
+                }
+                listPending={!listing && !failed}
+                movedOn={movedTo === openId}
+                onArrived={() => setMovedTo(null)}
                 onBack={onBack}
               />
             </Sentry.ErrorBoundary>
@@ -641,6 +661,10 @@ function ChecklistPhotos({
   onRejectAll,
   onEmptied,
   onNext,
+  onMoveOn,
+  listPending,
+  movedOn,
+  onArrived,
   onBack,
 }: {
   checklistId: Id<"selectorOptions">;
@@ -655,6 +679,13 @@ function ChecklistPhotos({
   onEmptied: () => void;
   /** Opens the checklist after this one; absent when there is none. */
   onNext: (() => void) | undefined;
+  /** Opens the next checklist in this one's place; absent when no other is listed. */
+  onMoveOn: (() => void) | undefined;
+  /** The checklist list hasn't answered yet. */
+  listPending: boolean;
+  /** This one was opened by itself, from a finished checklist. */
+  movedOn: boolean;
+  onArrived: () => void;
   onBack: () => void;
 }) {
   const { results, status, loadMore } = usePaginatedQuery(
@@ -683,6 +714,15 @@ function ChecklistPhotos({
     if (empty) emptied();
   }, [empty]);
 
+  // Seen with photos here and now empty: the next checklist opens by itself. One
+  // already empty when opened (an old link, a stale row) stays, so two never bounce.
+  const finished = empty && order.length > 0;
+  const leaving = finished && onMoveOn !== undefined;
+  const moveOn = useEffectEvent(() => onMoveOn?.());
+  useEffect(() => {
+    if (leaving) moveOn();
+  }, [leaving]);
+
   // The name outlives the last photo and the list's line, so an emptied checklist still says what it was.
   const named = row ? titleOf(row) : ordered[0] ? titleOf(ordered[0].card) : null;
   const [title, setTitle] = useState(named);
@@ -697,7 +737,13 @@ function ChecklistPhotos({
   });
 
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const arrive = useEffectEvent(() => {
+    const active = document.activeElement;
+    // Opened by itself: a keyboard that has gone off to something else stays there.
+    if (!movedOn || !active || active === document.body) heading.current?.focus();
+    onArrived();
+  });
+  useEffect(() => arrive(), []);
 
   // Where the keyboard goes once the photos just decided have left the list:
   // "Select all shown" after several (or after a reject, so Undo is close
@@ -846,7 +892,8 @@ function ChecklistPhotos({
         />
       )}
 
-      {empty ? (
+      {/* Nothing while the next one is on its way, or may be: no box to flash by. */}
+      {leaving || (finished && listPending) ? null : empty ? (
         <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-rule-strong p-4">
           <p className="text-sm text-ink-2">Nothing left to review here. Nice.</p>
           <div className="flex flex-wrap gap-2">
