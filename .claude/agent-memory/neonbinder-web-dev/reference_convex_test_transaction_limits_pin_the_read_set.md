@@ -41,6 +41,9 @@ batch): indexed three-field prefix passed at `documentsRead: 5`, the batch-wide
   To measure an edit's cost, bisect the cap (pass at N, fail at N-1) and write
   both numbers in the test comment.
 - `t.run` returns `null` for an `undefined` result: assert `toBeNull()`.
+- It is also the way to make ONE of an action's `ctx.runQuery` calls throw (NEO-1159,
+  per-partition failure handling): each query has its own cap, so seed one
+  partition past it and the others under it. No mock or test seam needed.
 - To measure instead of bisect (NEO-939): `ctx.meta.getTransactionMetrics()`
   works in convex-test with no limits set, and a `ctx.runQuery`/`runMutation`
   inside `t.run` (or `t.withIdentity(x).run`) is counted in the outer

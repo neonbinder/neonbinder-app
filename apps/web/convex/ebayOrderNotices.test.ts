@@ -983,23 +983,33 @@ const ME = { subject: OWNER, issuer: "https://clerk.test" };
 
 const switchOn = () => vi.stubEnv("EBAY_SHIPPED_NOTICES", "on");
 
-function shippedNotice(data: Record<string, unknown> = { publicUserId: EBAY_USER }): string {
+/** The shipped fields, over the defaults, under `data.itemMarkedShipped` as production sends them; `flat` puts them in `data`. */
+function shippedNotice(
+  over: Record<string, unknown> = { publicUserId: EBAY_USER },
+  { flat = false }: { flat?: boolean } = {},
+): string {
+  const fields = {
+    username: "slabking",
+    orderId: ORDER_ID,
+    lineItemId: "10000000000001",
+    itemId: "400000000001",
+    transactionId: "2000000000001",
+    trackingNumber: "9400100000000000000000",
+    carrier: "USPS",
+    shippedDate: "2026-12-30T11:59:00.000Z",
+    ...over,
+  };
+  return shippedData(flat ? fields : { itemMarkedShipped: fields });
+}
+
+/** A shipped notice around exactly this `data`. */
+function shippedData(data: Record<string, unknown>): string {
   return JSON.stringify({
     metadata: { topic: SHIPPED, schemaVersion: "1.0", deprecated: false },
     notification: {
       notificationId: "7d1b0c1e-0000-4000-8000-000000000001",
       eventDate: "2026-12-30T12:00:00.000Z",
-      data: {
-        username: "slabking",
-        orderId: ORDER_ID,
-        lineItemId: "10000000000001",
-        itemId: "400000000001",
-        transactionId: "2000000000001",
-        trackingNumber: "9400100000000000000000",
-        carrier: "USPS",
-        shippedDate: "2026-12-30T11:59:00.000Z",
-        ...data,
-      },
+      data,
     },
   });
 }
@@ -1043,11 +1053,14 @@ const topicOutcomes = () =>
   });
 
 describe("POST: the shipped notice", () => {
-  test("a verified one asks for the seller's poll, matched on publicUserId, and its log names the topic", async () => {
+  test.each([
+    ["wrapped in itemMarkedShipped", false],
+    ["with its fields in data", true],
+  ])("a verified one %s asks for the seller's poll, matched on publicUserId, and its log names the topic", async (_l, flat) => {
     switchOn();
     const t = newTest();
     await seedSeller(t);
-    expect((await post(t, shippedNotice())).status).toBe(200);
+    expect((await post(t, shippedNotice(undefined, { flat }))).status).toBe(200);
     expect(verifyCalls()).toHaveLength(1);
     expect(await nudges(t)).toBe(1);
     const logged = lines.filter((l) => l.includes('"ebay_order_notice"'));
@@ -1207,6 +1220,7 @@ describe("POST: a refused notice says why, by shape only", () => {
         data: "object",
       },
       data: { user: "object", order: "object" },
+      itemMarkedShipped: "missing",
       user: { userId: "null", username: "string" },
     });
   });
@@ -1217,8 +1231,61 @@ describe("POST: a refused notice says why, by shape only", () => {
     expect(line).toMatchObject({
       reason: "no_seller",
       topic: SHIPPED,
-      shape: { data: { publicUserId: "number", orderId: "string" }, user: "missing" },
+      shape: {
+        data: { itemMarkedShipped: "object" },
+        itemMarkedShipped: { publicUserId: "number", orderId: "string" },
+        user: "missing",
+      },
     });
+  });
+
+  test("a wrapper with neither field is refused with its own keys and types", async () => {
+    switchOn();
+    const line = await refusedShape(shippedData({ itemMarkedShipped: { trackingNumber: "9400100000000000000000", lines: [ORDER_ID] } }));
+    expect(line).toMatchObject({ reason: "no_seller", topic: SHIPPED });
+    expect(line.shape).toMatchObject({
+      data: { itemMarkedShipped: "object" },
+      itemMarkedShipped: { trackingNumber: "string", lines: "array" },
+    });
+  });
+
+  test("fields beside a wrapper object are not read", async () => {
+    switchOn();
+    const line = await refusedShape(shippedData({ itemMarkedShipped: {}, publicUserId: EBAY_USER, orderId: ORDER_ID }));
+    expect(line).toMatchObject({ reason: "no_seller", shape: { itemMarkedShipped: {} } });
+  });
+
+  test.each([
+    ["a string", ORDER_ID, "string"],
+    ["an array", [{ publicUserId: EBAY_USER, orderId: ORDER_ID }], "array"],
+    ["null", null, "null"],
+  ])("a wrapper that is %s, with no flat fields, is refused with its type", async (_l, wrapper, type) => {
+    switchOn();
+    const line = await refusedShape(shippedData({ itemMarkedShipped: wrapper }));
+    expect(line).toMatchObject({
+      reason: "no_seller",
+      topic: SHIPPED,
+      shape: { data: { itemMarkedShipped: type }, itemMarkedShipped: type },
+    });
+  });
+
+  test.each([
+    ["a string", ORDER_ID],
+    ["an array", [{ publicUserId: "another-seller" }]],
+    ["null", null],
+  ])("a wrapper that is %s leaves the flat fields beside it read", async (_l, wrapper) => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    expect((await post(t, shippedData({ itemMarkedShipped: wrapper, publicUserId: EBAY_USER }))).status).toBe(200);
+    expect(await nudges(t)).toBe(1);
+  });
+
+  test("an order notice is not read through a shipped wrapper", async () => {
+    const body = JSON.parse(notice({ userId: undefined }));
+    body.notification.data.itemMarkedShipped = { publicUserId: EBAY_USER, user: { userId: EBAY_USER } };
+    const line = await refusedShape(JSON.stringify(body));
+    expect(line).toMatchObject({ reason: "no_seller", topic: "ORDER_CONFIRMATION" });
   });
 
   test("hostile key names are counted, not logged, and the line stays bounded", async () => {
@@ -1233,14 +1300,18 @@ describe("POST: a refused notice says why, by shape only", () => {
       '"field_0"',
       '"__proto__":1,"field_0"',
     );
-    const line = await refusedShape(body);
-    const shape = line.shape as { data: Record<string, unknown> };
-    expect(Object.keys(shape.data)).toHaveLength(SHAPE_MAX_KEYS + 1);
-    expect(shape.data["+unnamed"]).toBe(505 - SHAPE_MAX_KEYS);
-    for (const line of lines) {
-      expect(line).not.toContain("forged");
-      expect(line).not.toContain("kkkk");
-      expect(line.length).toBeLessThan(2_000);
+    const wrapped = `{"metadata":{"topic":"x"},"notification":{"data":{"itemMarkedShipped":${JSON.stringify(data)}}}}`;
+    for (const [sent, level, count] of [[body, "data", 505], [wrapped, "itemMarkedShipped", 504]] as const) {
+      lines.length = 0;
+      const line = await refusedShape(sent);
+      const shape = line.shape as Record<string, Record<string, unknown>>;
+      expect(Object.keys(shape[level])).toHaveLength(SHAPE_MAX_KEYS + 1);
+      expect(shape[level]["+unnamed"]).toBe(count - SHAPE_MAX_KEYS);
+      for (const logged of lines) {
+        expect(logged).not.toContain("forged");
+        expect(logged).not.toContain("kkkk");
+        expect(logged.length).toBeLessThan(2_000);
+      }
     }
   });
 });
@@ -1283,8 +1354,24 @@ describe("POST: a shipped notice with no usable publicUserId", () => {
     const polls = await scheduled(t, "runEbayNudge");
     expect(polls.map((p) => p.args[0])).toEqual([expect.objectContaining({ ownerId: OWNER })]);
     expect(await sales(t)).toEqual(before);
-    expect(noticeLine()).toMatchObject({ outcome: "accepted", topic: SHIPPED, reason: "no_seller" });
+    expect(noticeLine()).toMatchObject({
+      outcome: "accepted",
+      topic: SHIPPED,
+      reason: "no_seller",
+      shape: { data: { itemMarkedShipped: "object" }, itemMarkedShipped: { orderId: "string", carrier: "string" } },
+    });
     for (const line of lines) for (const v of [EBAY_USER, "slabking", ORDER_ID, OWNER]) expect(line).not.toContain(v);
+  });
+
+  test("the flat shape is matched on its orderId too", async () => {
+    switchOn();
+    const t = newTest();
+    await seedSeller(t);
+    await seedSale(t);
+    expect((await post(t, shippedNotice({}, { flat: true }))).status).toBe(200);
+    expect(verifyCalls()).toHaveLength(1);
+    expect(await nudges(t)).toBe(1);
+    expect(noticeLine()).toMatchObject({ outcome: "accepted", reason: "no_seller", shape: { itemMarkedShipped: "missing" } });
   });
 
   test("an order NB does not hold, or holds only for another marketplace, is no_owner with no verify", async () => {

@@ -484,6 +484,10 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
 - A card with a team and no player is born a Team Card, so a hand-added one's title ends in
   " TC" while there is room (NEO-915). Chips close the title after the sport, are the first
   thing a full title gives up, and are then listed in "Left out to fit" (no Tidy Up check).
+- `support/sets-to-build.ts` (NEO-1159): Catalog -> Sets to Build and its "Oldest
+  year" select. The saved year is global to the deployment and no reset clears it,
+  so call `coverSetsFrom(page, year)`, which only widens; `saveOldestYear` is for
+  the one spec that owns the select.
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).

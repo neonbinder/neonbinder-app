@@ -15,8 +15,8 @@
 // reaches "Built 1 of 1 · Base: Built 2 cards". NEO-872 (Jason: "when I click done instead of
 // leaving me on the Set Builder page it should bring me back to the Sets to Build, with the same
 // filter selected"): the wizard is opened as Sets to Build's "Set up" link opens it, with
-// `&from=sets-to-build&sport=<Baseball's id>` (the link itself, which lists only this year's BSC
-// sets, is pinned by admin-sets-to-build.spec.ts; this hand-made set can never be listed there), both
+// `&from=sets-to-build&sport=<Baseball's id>` (the link itself, which lists only sets with a BSC
+// id, is pinned by admin-sets-to-build.spec.ts; this hand-made set can never be listed there), both
 // params ride every step move, and Done lands on `/catalog/sets-to-build?sport=<id>` with the Sport
 // filter on Baseball and the list read for Baseball. (Done with no `from` opening the Set Builder is
 // pinned by set-up-wizard-build-skip-sets-a-failed-row-aside-and-done-unlocks.spec.ts.) Back returns
@@ -179,7 +179,7 @@ test(
     await expect(stepHeading("Checklist")).toBeVisible();
     await expect(page).toHaveURL(/\/catalog\/set-builder\/set-up\?set=/);
     // NEO-872: reopened as Sets to Build's "Set up" link opens it, filtered to this set's sport (that
-    // page lists only this year's BSC sets, so it can never list this hand-made one; the link's href
+    // page lists only sets with a BSC id, so it can never list this hand-made one; the link's href
     // is admin-sets-to-build.spec.ts's proof). Both params must ride every step move to reach Done.
     const fromSetsToBuild = new URL(page.url());
     fromSetsToBuild.searchParams.set("from", "sets-to-build");

@@ -17,9 +17,9 @@
 // carries the same count as an "MLB teams" tile ("N to review", in the "Admin
 // to-do" section) that opens this screen in review mode. That section's tiles
 // share one row on desktop (NEO-853): the spec plants a player suggestion too, so
-// all three tiles are up (players, teams, and the sets still to build the seed
-// leaves). On the phone each tile fills the line, and a question's buttons sit
-// inside the viewport.
+// all three tiles are up (players, teams, and the sets still to build: the seed
+// leaves 2026's, and Sets to Build is made to reach back to them first, NEO-1159). On
+// the phone each tile fills the line, and a question's buttons sit inside the viewport.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): Team Management has no "add a
 // team", so every team is born in a hand-made player's career editor
@@ -45,6 +45,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded, teamsCounter } from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { seedMlbFields, seedMlbSuggestion } from "../../support/mlb-suggestions";
+import { coverSetsFrom, SEEDED_SETS_YEAR } from "../../support/sets-to-build";
 
 /** The "Needs review (N)" toggle; N is other workers' business too, so only its words are matched. */
 function reviewToggle(page: Page): Locator {
@@ -130,6 +131,10 @@ test(
     await seedMlbSuggestion(page, { kind: "teamParentClub", targetName: kept, season });
     // A player to review too, so the dashboard's players tile is up beside the teams one.
     await seedMlbSuggestion(page, { kind: "playerName", targetName: player, season, mlbName: playerRenamed });
+
+    // NEO-1159: the third tile needs sets to build, and with no oldest year saved the list is the current
+    // year's alone: empty on a seed whose sets are 2026's. The saved year is every worker's, so it is only ever widened.
+    await coverSetsFrom(page, SEEDED_SETS_YEAR);
 
     // ── The Dashboard's tile: the count, and the way into review mode ──
     // A full load of the dashboard is a cold app load that waits on the Clerk session: the launch gate (R4).

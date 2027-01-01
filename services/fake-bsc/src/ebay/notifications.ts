@@ -3,7 +3,8 @@
  * notices"): two topics (ORDER_CONFIRMATION and, NEO-1124,
  * ITEM_MARKED_SHIPPED), one destination id, one subscription per seller and
  * topic, and the signed notices a test control asks for. Modelled from eBay's OpenAPI contract v1.6.7; nothing here has
- * been captured from real eBay yet (UNVERIFIED in CONTRACT.md).
+ * been captured from real eBay yet (UNVERIFIED in CONTRACT.md). One shape has
+ * been observed: the shipped notice's `data.itemMarkedShipped` wrapper.
  *
  * The destination itself (config, createDestination) is not modelled: the app
  * never calls it, only the recorder's `ebay-notice setup` does, on real eBay.
@@ -141,8 +142,11 @@ export function orderNoticeBody(s: EbaySellerState, orderId: string, now: number
 /**
  * The ITEM_MARKED_SHIPPED notice (NEO-1124) for a FULFILLED order, under the
  * same subscription rule as the order notice. It names one line (the order's
- * first) and its latest shipping fulfilment. There is no `data.user`:
- * `publicUserId` is the id ORDER_CONFIRMATION carries as `data.user.userId`.
+ * first) and its latest shipping fulfilment. Its fields sit in
+ * `data.itemMarkedShipped`: that wrapper is observed on production
+ * (2026-12-31); the field names inside it are from eBay's published spec and
+ * UNVERIFIED. There is no `data.user`: `publicUserId` is the id
+ * ORDER_CONFIRMATION carries as `data.user.userId`.
  * An order injected as FULFILLED has no fulfilment: tracking and carrier are
  * empty and it shipped when it was last modified.
  */
@@ -164,15 +168,17 @@ export function shippedNoticeBody(s: EbaySellerState, orderId: string, now: numb
         publishDate: new Date(now).toISOString(),
         publishAttemptCount: 1,
         data: {
-          publicUserId: s.userId,
-          username: s.username,
-          orderId: order.orderId,
-          lineItemId: line.lineItemId,
-          itemId: line.legacyItemId,
-          transactionId: line.lineItemId,
-          trackingNumber: shipment?.shipmentTrackingNumber ?? "",
-          carrier: shipment?.shippingCarrierCode ?? "",
-          shippedDate,
+          itemMarkedShipped: {
+            publicUserId: s.userId,
+            username: s.username,
+            orderId: order.orderId,
+            lineItemId: line.lineItemId,
+            itemId: line.legacyItemId,
+            transactionId: line.lineItemId,
+            trackingNumber: shipment?.shipmentTrackingNumber ?? "",
+            carrier: shipment?.shippingCarrierCode ?? "",
+            shippedDate,
+          },
         },
       },
     }),
