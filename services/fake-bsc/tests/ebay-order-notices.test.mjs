@@ -455,16 +455,19 @@ describe("fake eBay: ITEM_MARKED_SHIPPED", () => {
     assert.equal(n.notification.eventDate, "2026-03-02T10:00:00.000Z");
     assert.ok(!Number.isNaN(Date.parse(n.notification.publishDate)));
     assert.equal(n.notification.publishAttemptCount, 1);
+    // The wrapper production sends; no field sits directly in data.
     assert.deepEqual(n.notification.data, {
-      publicUserId: order.notification.data.user.userId,
-      username: order.notification.data.user.username,
-      orderId,
-      lineItemId: line.orderLineItemId,
-      itemId: line.listingId,
-      transactionId: line.orderLineItemId,
-      trackingNumber: "9400FAKE2",
-      carrier: "USPS",
-      shippedDate: "2026-03-02T10:00:00.000Z",
+      itemMarkedShipped: {
+        publicUserId: order.notification.data.user.userId,
+        username: order.notification.data.user.username,
+        orderId,
+        lineItemId: line.orderLineItemId,
+        itemId: line.listingId,
+        transactionId: line.orderLineItemId,
+        trackingNumber: "9400FAKE2",
+        carrier: "USPS",
+        shippedDate: "2026-03-02T10:00:00.000Z",
+      },
     });
     assert.equal((await notice({ ns, orderId: "00-00000-00000", topic: "ITEM_MARKED_SHIPPED" })).status, 404);
   });
@@ -477,11 +480,12 @@ describe("fake eBay: ITEM_MARKED_SHIPPED", () => {
     const addedBy = Date.now();
     await new Promise((resolve) => setTimeout(resolve, 20));
     const { data, eventDate } = (await verified(await notice({ ns, orderId, topic: "ITEM_MARKED_SHIPPED" }))).notification;
-    assert.equal(data.trackingNumber, "");
-    assert.equal(data.carrier, "");
+    const { trackingNumber, carrier, shippedDate } = data.itemMarkedShipped;
+    assert.equal(trackingNumber, "");
+    assert.equal(carrier, "");
     // Adding the order was its last change; the notice goes out later.
-    assert.ok(Date.parse(data.shippedDate) <= addedBy, "not the time of the notice");
-    assert.equal(eventDate, data.shippedDate);
+    assert.ok(Date.parse(shippedDate) <= addedBy, "not the time of the notice");
+    assert.equal(eventDate, shippedDate);
   });
 
   it("the default notice is the order notice, byte for byte as before; another topic is 400", async () => {
