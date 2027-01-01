@@ -25,6 +25,9 @@
 // there. The finished box is checked by opening Base once it is empty, which always keeps it;
 // "nothing else listed" itself is ScanPhotoQueue.test.tsx's.
 //
+// "Approve all" and "Reject all" keep one place whatever the checklist's name: beside it, level
+// with its top, even when it wraps; on a phone, under it.
+//
 // Not here: the question that starts sharing and the "Not reviewed yet" mark
 // (collection/add-cards-asks-once-to-share-photos-as-stock-photos), so sharing is turned on in
 // Settings. It is turned on a second time for the move: only a sharing collector's moved copy
@@ -228,6 +231,35 @@ test(
         }
       }
       await expectAccessible(page, { label: "Collector Requests, Shared photos: one checklist, live and waiting" });
+
+      // --- The whole-checklist buttons: beside the name and level with its top however it wraps; under it on a phone ------
+      const boxesOf = async () => ({
+        name: (await openedName.boundingBox())!,
+        button: (await review.getByRole("button", { name: "Approve all (6)", exact: true }).boundingBox())!,
+      });
+      if (isMobile) {
+        await expect
+          .poll(async () => {
+            const { name, button } = await boxesOf();
+            return button.y >= name.y + name.height;
+          })
+          .toBe(true);
+      } else {
+        const viewport = page.viewportSize()!;
+        // The narrowest two-column review pane: this name and both buttons can't share a line unless the name wraps.
+        await page.setViewportSize({ width: 1024, height: viewport.height });
+        await expect
+          .poll(async () => {
+            const { name, button } = await boxesOf();
+            return {
+              wraps: name.height > 40, // one line is 28 px
+              right: button.x >= name.x + name.width,
+              level: Math.abs(button.y - name.y) <= 1,
+            };
+          })
+          .toEqual({ wraps: true, right: true, level: true });
+        await page.setViewportSize(viewport);
+      }
 
       // --- One approved: it leaves the list ---------------------------------------------------------------
       await photo("front", abe).approve.click();

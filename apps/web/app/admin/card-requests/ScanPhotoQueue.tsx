@@ -865,8 +865,8 @@ function ChecklistPhotos({
 
   return (
     <div ref={region} tabIndex={-1} role="group" aria-label="Photo review" className="space-y-4 rounded-md focus-outline">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        <div className="min-w-0 sm:flex-1">
           <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold text-ink wrap-anywhere focus:outline-none">
             {title ?? "Photos"}
           </h3>
@@ -875,7 +875,7 @@ function ChecklistPhotos({
           </p>
         </div>
         {!empty && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-nowrap">
             <NeonButton
               type="button"
               variant="primary"
