@@ -379,7 +379,7 @@ function variationNamesDiffer(a: string | undefined, b: string | undefined): boo
 }
 
 /** Both variation names present and the same, as written or by their words. */
-function variationNamesEqual(a: string | undefined, b: string | undefined): boolean {
+export function variationNamesEqual(a: string | undefined, b: string | undefined): boolean {
   const written = nameKey(a ?? "");
   if (written && written === nameKey(b ?? "")) return true;
   const words = variationWords(a);

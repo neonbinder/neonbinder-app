@@ -722,45 +722,58 @@ describe("what still follows the lettered card", () => {
 });
 
 /**
- * A card the parallel holds, built earlier on the letter "b" with one side's
- * link, takes the OTHER side's row of the same variation name before any number
- * is read (rule 7: names first).
+ * A card the parallel holds may carry NB's own letter: BSC prints it 401, NB
+ * saved 401b. The other side's rows are paired against the number BSC printed,
+ * never against NB's letter.
  */
-describe.each<"addNew" | "link">(["addNew", "link"])("a held variation pairs by its name first (%s)", (mode) => {
-  type Side = "bsc" | "sportlots";
-  /** `number variation bsc sportlots` per card, sorted. */
-  const linked = async (t: T, parallel: SO) =>
-    (await made(t, parallel))
-      .map(
-        (c) =>
-          `${c.cardNumber} ${c.cardName} ${c.cardVariation ?? "-"} ${c.platformData.bsc?.ref ?? "-"} ${c.platformData.sportlots?.ref ?? "-"}`,
-      )
-      .sort();
+describe.each<"addNew" | "link">(["addNew", "link"])("a held card on NB's letter (%s)", (mode) => {
+  /** A card the parallel holds: NB's number, and the one BSC prints for it. */
+  type Held = { number: string; printed: string; name: string; ref: string };
+  type Collected = {
+    held: Held[];
+    sl: StubCard[];
+    /** Why BSC's number for the held cards is unknown this run. */
+    bscUnknown?: "paused" | "ref not listed" | "no ref";
+    /** Store each held card under the number BSC prints for it. */
+    asPrinted?: boolean;
+    /** Numbers of "Action Variation" cards the parent set also has. */
+    parentCards?: string[];
+  };
 
-  /**
-   * The parallel holds #401 and its 401b "Image Variation", linked on `held`
-   * only; the other side now lists `rows`.
-   */
-  async function collected(held: Side, rows: StubCard[]) {
+  /** `number variation bsc sportlots` per card, sorted. */
+  async function collected(options: Collected) {
     const t = convexTest(schema, modules);
     const { set, source, parallel } = await seed(t, "addNew", { sportlots: true });
     await addCard(t, source, { number: "401", who: "Aaron Able", ref: "s-1" });
     bsc.source = [listed("s-1", "401", "Aaron Able")];
-    const links = (ref: string) => ({ platformData: { [held]: { ref, src: held === "bsc" ? "b0" : "s0" } } });
-    await addCard(t, parallel, { number: "401", who: "Aaron Able", ...links("h-1") });
-    await addCard(t, parallel, {
-      number: "401b",
-      who: "Aaron Able",
-      cardVariation: "Image Variation",
-      ...links("h-v"),
-    });
-    const holding = [listed("h-1", "401", "Aaron Able"), variation("h-v", "401", "Aaron Able")];
-    if (held === "bsc") {
-      bsc.own = holding;
-      sl.bySlId["sl-par"] = rows;
-    } else {
-      sl.bySlId["sl-par"] = holding;
-      bsc.own = rows;
+    for (const number of options.parentCards ?? []) {
+      await addCard(t, source, {
+        number,
+        who: "Aaron Able",
+        ref: `s-${number}`,
+        cardVariation: "Action Variation",
+      });
+    }
+    await addCard(t, parallel, { number: "401", who: "Aaron Able", ref: "h-1" });
+    for (const held of options.held) {
+      await addCard(t, parallel, {
+        number: options.asPrinted ? held.printed : held.number,
+        who: "Aaron Able",
+        cardVariation: held.name,
+        ...(options.bscUnknown === "no ref" ? {} : { ref: held.ref }),
+      });
+    }
+    bsc.own = [
+      listed("h-1", "401", "Aaron Able"),
+      ...(options.bscUnknown === "ref not listed" || options.bscUnknown === "no ref"
+        ? []
+        : options.held.map((held) =>
+            variation(held.ref, held.printed, "Aaron Able", { cardVariation: held.name }),
+          )),
+    ];
+    sl.bySlId["sl-par"] = options.sl;
+    if (options.bscUnknown === "paused") {
+      vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "buysportscards");
     }
     if (mode === "link") {
       await linking(t, set);
@@ -768,91 +781,220 @@ describe.each<"addNew" | "link">(["addNew", "link"])("a held variation pairs by 
     } else {
       await build(t, parallel);
     }
-    return linked(t, parallel);
+    return (await made(t, parallel))
+      .map(
+        (c) =>
+          `${c.cardNumber} ${c.cardVariation ?? "-"} ${c.platformData.bsc?.ref ?? "-"} ${c.platformData.sportlots?.ref ?? "-"}`,
+      )
+      .sort();
   }
+  /** Without the numbers, to compare against the card stored as printed. */
+  const links = (cards: string[]) => cards.map((c) => c.slice(c.indexOf(" ") + 1)).sort();
 
-  /** `bsc sportlots` refs for a card: `held`'s, and in link mode the other's. */
-  const refs = (held: Side, mine: string | undefined, theirs: string | undefined) => {
-    const bscRef = held === "bsc" ? mine : theirs;
-    const slRef = held === "bsc" ? theirs : mine;
-    return `${bscRef ?? "-"} ${slRef ?? "-"}`;
-  };
-  /** The ref an attach writes: only the link mode writes one onto a held card. */
-  const attached = (ref: string) => (mode === "link" ? ref : undefined);
-  /** A card born from one row of the other side. */
-  const born = (held: Side, ref: string) => refs(held, undefined, ref);
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
 
-  const image = variation("o-v", "401", "Aaron Able");
-  const sepia = variation("o-s", "401b", "Aaron Able", { cardVariation: "Sepia Variation" });
+  /** The SportLots ref the link mode writes onto a held card. */
+  const attached = (ref: string) => (mode === "link" ? ref : "-");
 
-  test.each<[Side, string, StubCard[]]>([
-    ["bsc", "Image first", [image, sepia]],
-    ["bsc", "Sepia first", [sepia, image]],
-    ["sportlots", "Image first", [image, sepia]],
-    ["sportlots", "Sepia first", [sepia, image]],
-  ])("held on %s, %s: Image takes the Image row, Sepia is its own card", async (held, _, rows) => {
-    expect(await collected(held, rows)).toEqual(
+  const held = (number: string, printed: string, name: string, ref: string): Held => ({
+    number,
+    printed,
+    name,
+    ref,
+  });
+  const image = held("401b", "401", "Image Variation", "h-v");
+  const slRow = (ref: string, number: string, name: string | undefined) =>
+    variation(ref, number, "Aaron Able", { cardVariation: name });
+
+  test.each([
+    ["Image first", false],
+    ["Sepia first", true],
+  ])("SportLots prints its own 401b (%s): Image takes 401, Sepia is its own card", async (_, reverse) => {
+    const rows = [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Sepia Variation")];
+
+    expect(await collected({ held: [image], sl: reverse ? rows.reverse() : rows })).toEqual(
       [
-        `401 Aaron Able - ${refs(held, "h-1", undefined)}`,
-        `401b Aaron Able Image Variation ${refs(held, "h-v", attached("o-v"))}`,
-        `401b Aaron Able Sepia Variation ${born(held, "o-s")}`,
+        "401 - h-1 -",
+        `401b Image Variation h-v ${attached("o-i")}`,
+        "401b Sepia Variation - o-s",
       ].sort(),
     );
   });
 
-  test.each<Side>(["bsc", "sportlots"])(
-    "held on %s: a lone row of that name on another card's number is its own card",
-    async (held) => {
-      expect(await collected(held, [variation("o-250", "250", "Aaron Able")])).toEqual(
-        [
-          `250 Aaron Able Image Variation ${born(held, "o-250")}`,
-          `401 Aaron Able - ${refs(held, "h-1", undefined)}`,
-          `401b Aaron Able Image Variation ${refs(held, "h-v", undefined)}`,
-        ].sort(),
-      );
+  test("SportLots' 401b never lands on the card BSC prints 401c", async () => {
+    const options: Collected = {
+      held: [
+        held("401b", "401", "Dugout Variation", "h-d"),
+        held("401c", "401c", "Running Variation", "h-r"),
+      ],
+      sl: [slRow("o-d", "401", "Dugout Variation"), slRow("o-s", "401b", "Sliding Variation")],
+    };
+
+    const cards = await collected(options);
+
+    expect(cards.filter((c) => c.includes("h-r"))).toEqual(["401c Running Variation h-r -"]);
+    expect(links(cards)).toEqual(links(await collected({ ...options, asPrinted: true })));
+  });
+
+  test.each(["In Dugout", undefined])(
+    "a differently named 401 (%j) pairs as it does with the card stored as 401",
+    async (name) => {
+      const options: Collected = {
+        held: [held("401b", "401", "Dugout Shot", "h-v")],
+        sl: [slRow("o-d", "401", name), slRow("o-r", "401b", "Running")],
+      };
+
+      const cards = await collected(options);
+
+      expect(cards).toContain(`401b Dugout Shot h-v ${attached("o-d")}`);
+      expect(links(cards)).toEqual(links(await collected({ ...options, asPrinted: true })));
     },
   );
 
-  test("with another card's row of that name listed too, its own number's row pairs", async () => {
-    const cards = await collected("bsc", [variation("o-250", "250", "Aaron Able"), image]);
+  describe.each(["paused", "ref not listed", "no ref"] as const)("BSC's number unknown (%s)", (bscUnknown) => {
+    const bscRef = bscUnknown === "no ref" ? "-" : "h-v";
 
-    expect(cards).toEqual(
-      [
-        `250 Aaron Able Image Variation ${born("bsc", "o-250")}`,
-        `401 Aaron Able - ${refs("bsc", "h-1", undefined)}`,
-        `401b Aaron Able Image Variation ${refs("bsc", "h-v", attached("o-v"))}`,
-      ].sort(),
-    );
+    test("another name on NB's letter is left for the operator", async () => {
+      const cards = await collected({
+        held: [image],
+        sl: [slRow("o-s", "401b", "Sepia Variation")],
+        bscUnknown,
+      });
+
+      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} -`]);
+    });
+
+    test("the same name on the plain number, beside NB's letter, is not born", async () => {
+      const cards = await collected({
+        held: [image],
+        sl: [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Sepia Variation")],
+        bscUnknown,
+      });
+
+      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} -`]);
+    });
+
+    test("a lone row of that name on the plain number still pairs", async () => {
+      const cards = await collected({
+        held: [image],
+        sl: [slRow("o-i", "401", "Image Variation")],
+        bscUnknown,
+      });
+
+      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} ${attached("o-i")}`]);
+    });
+
+    test("the same name pairs", async () => {
+      const cards = await collected({
+        held: [image],
+        sl: [slRow("o-i", "401b", "Image Variation")],
+        bscUnknown,
+      });
+
+      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} ${attached("o-i")}`]);
+    });
+
+    test("a letter the parent set has is read as printed", async () => {
+      const cards = await collected({
+        held: [held("401b", "401b", "Image Variation", "h-v")],
+        sl: [slRow("o-s", "401b", "Sepia Variation")],
+        parentCards: ["401b"],
+        bscUnknown,
+      });
+
+      expect(cards).toContain(`401b Image Variation ${bscRef} ${attached("o-s")}`);
+    });
   });
 
-  test("a row with no number is not paired by name", async () => {
-    const cards = await collected("bsc", [variation("o-n", "NNO", "Aaron Able")]);
-
-    expect(cards).toContain(`401b Aaron Able Image Variation ${refs("bsc", "h-v", undefined)}`);
-    expect(cards).toContain(`NNO Aaron Able Image Variation ${born("bsc", "o-n")}`);
-  });
-
-  test("two rows with that name fall through to the number", async () => {
-    const cards = await collected("bsc", [
-      image,
-      variation("o-b", "401b", "Aaron Able"),
+  test("a lone row of that name on another card's number is its own card", async () => {
+    expect(await collected({ held: [image], sl: [slRow("o-250", "250", "Image Variation")] })).toEqual([
+      "250 Image Variation - o-250",
+      "401 - h-1 -",
+      "401b Image Variation h-v -",
     ]);
-
-    expect(cards).toContain(
-      `401b Aaron Able Image Variation ${refs("bsc", "h-v", attached("o-b"))}`,
-    );
-    expect(cards).toContain(`401c Aaron Able Image Variation ${born("bsc", "o-v")}`);
-    expect(cards).toHaveLength(3);
   });
 
-  test("another player's row of that name changes nothing", async () => {
-    const cards = await collected("bsc", [variation("o-x", "401", "Bob Baker"), sepia]);
+  test("a printed 38b on both sides pairs as before", async () => {
+    const cards = await collected({
+      held: [held("38b", "38b", "Image Variation", "h-v")],
+      sl: [slRow("o-i", "38b", "Image Variation")],
+      parentCards: ["38b"],
+    });
 
-    expect(cards).toContain(
-      `401b Aaron Able Image Variation ${refs("bsc", "h-v", attached("o-s"))}`,
-    );
-    expect(cards).toContain(`401 Bob Baker Image Variation ${born("bsc", "o-x")}`);
-    expect(cards).toHaveLength(3);
+    expect(cards).toContain(`38b Image Variation h-v ${attached("o-i")}`);
+  });
+});
+
+/**
+ * A letter the parent set prints is the card's own, though SportLots files the
+ * card and its variations under the plain number.
+ */
+describe.each<"addNew" | "link">(["addNew", "link"])("a printed 38b held on SportLots only (%s)", (mode) => {
+  test.each<[string, StubCard[], string[]]>([
+    [
+      "BSC also lists a 38 of another name",
+      [
+        variation("b-x", "38", "Aaron Able", { cardVariation: "Gum" }),
+        variation("b-b", "38b", "Aaron Able", { cardVariation: "Image" }),
+        variation("b-c", "38c", "Aaron Able", { cardVariation: "Sepia" }),
+      ],
+      // The parent has no "Gum": a card of the parallel's own.
+      ["38d Aaron Able Gum b-x"],
+    ],
+    [
+      "BSC names the letters differently",
+      [
+        variation("b-b", "38b", "Aaron Able", { cardVariation: "Photo" }),
+        variation("b-c", "38c", "Aaron Able", { cardVariation: "Toned" }),
+      ],
+      [],
+    ],
+  ])("%s: each card takes its own letter's row", async (_, bscRows, own) => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, "addNew", { sportlots: true });
+    const cards = [
+      { number: "38", ref: "38" },
+      { number: "38b", ref: "38b", cardVariation: "Image" },
+      { number: "38c", ref: "38c", cardVariation: "Sepia" },
+    ];
+    for (const { number, ref, cardVariation } of cards) {
+      const name = cardVariation ? { cardVariation } : {};
+      await addCard(t, source, { number, who: "Aaron Able", ref: `s-${ref}`, ...name });
+      await addCard(t, parallel, {
+        number,
+        who: "Aaron Able",
+        ...name,
+        platformData: { sportlots: { ref: `o-${ref}`, src: "s0" } },
+      });
+    }
+    bsc.source = [
+      listed("s-38", "38", "Aaron Able"),
+      variation("s-38b", "38b", "Aaron Able", { cardVariation: "Image" }),
+      variation("s-38c", "38c", "Aaron Able", { cardVariation: "Sepia" }),
+    ];
+    bsc.own = [listed("b-p", "38", "Aaron Able"), ...bscRows];
+    sl.bySlId["sl-par"] = [
+      listed("o-38", "38", "Aaron Able"),
+      variation("o-38b", "38", "Aaron Able", { cardVariation: "Image" }),
+      variation("o-38c", "38", "Aaron Able", { cardVariation: "Sepia" }),
+    ];
+
+    if (mode === "link") {
+      await linking(t, set);
+      await linkBuild(t, parallel);
+    } else {
+      await build(t, parallel);
+    }
+
+    const bscOf = (ref: string) => (mode === "link" ? ref : "-");
+    expect(await numbered(t, parallel)).toEqual([
+      `38 Aaron Able - ${bscOf("b-p")}`,
+      `38b Aaron Able Image ${bscOf("b-b")}`,
+      `38c Aaron Able Sepia ${bscOf("b-c")}`,
+      ...own,
+    ]);
   });
 });
 

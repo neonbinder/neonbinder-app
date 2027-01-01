@@ -609,34 +609,131 @@ describe("planNewParallelCards — variation names across sources (NEO-1107)", (
   });
 });
 
-describe("planNewParallelCards — a held variation by name needs the same stem (NEO-1107)", () => {
-  const held = onParallel({
-    id: "p1",
-    who: "Aaron Able",
-    cardNumber: "CH-401b",
-    isVariation: true,
-    cardVariation: "Image Variation",
-  });
-  const image = (ref: string, cardNumber: string) =>
-    onMarketplace({
-      ref,
+describe("planNewParallelCards — a held variation's letter may be NB's (NEO-1107)", () => {
+  const variationRow = (ref: string, cardNumber: string, cardVariation = "Image Variation") =>
+    onMarketplace({ ref, who: "Aaron Able", cardNumber, isVariation: true, cardVariation });
+  const held = (cardNumber: string, extra: Partial<ExistingParallelCard> = {}) =>
+    onParallel({
+      id: "p1",
       who: "Aaron Able",
       cardNumber,
       isVariation: true,
       cardVariation: "Image Variation",
+      ...extra,
+    });
+  const parent = (cardNumber: string, extra: Partial<ExistingParallelCard> = {}) =>
+    onParallel({ id: `s-${cardNumber}`, who: "Aaron Able", cardNumber, ...extra });
+
+  test.each([
+    ["sportlots", "bscRef"],
+    ["bsc", "slRef"],
+  ] as const)(
+    "%s is paired against the number the other side printed, prefixes off",
+    (side, refKey) => {
+      const other = side === "bsc" ? "sportlots" : "bsc";
+      const card = held("CH-401b", { [refKey]: "h" });
+      const own = variationRow("new", "CH-401b", "Sepia Variation");
+      const image = variationRow("img", "CH-401");
+      const result = plan({
+        existing: [card],
+        source: [parent("401")],
+        fetched: { [side]: [own, image], [other]: [variationRow("h", "CH-401")] },
+        prefixes: { parallel: "CH-" },
+      });
+
+      expect(result.attach).toEqual([{ cardId: "p1", side, card: image }]);
+      expect(result.alreadyHere[side]).toEqual([image]);
+      expect(card.cardNumber).toBe("CH-401b");
+    },
+  );
+
+  test("one ref listed under two numbers says neither", () => {
+    const result = plan({
+      existing: [held("401b", { bscRef: "h" })],
+      source: [parent("401")],
+      fetched: {
+        bsc: [variationRow("h", "401"), variationRow("h", "402")],
+        sportlots: [variationRow("sl-1", "401b", "Sepia Variation")],
+      },
     });
 
-  test.each(["401", "CH-401", "401c"])("%s, set prefixes off, pairs with CH-401b", (number) => {
-    const fetched = { sportlots: [image("sl-1", number)] };
-    const result = plan({ existing: [held], fetched, prefixes: { parallel: "CH-" } });
-    expect(result.attach).toEqual([{ cardId: "p1", side: "sportlots", card: fetched.sportlots[0] }]);
+    expect(result.attach).toEqual([]);
+    expect(result.ties.sportlots).toHaveLength(1);
+  });
+
+  test.each<[string, Partial<ExistingParallelCard>, ReturnType<typeof parent>[], "tie" | "pair"]>([
+    ["NB's letter could be this one", {}, [parent("401")], "tie"],
+    ["the parent has that number", {}, [parent("401"), parent("401b", { isVariation: true })], "pair"],
+    ["no regular card on the plain number", {}, [parent("402")], "pair"],
+    ["the plain number is a variation's only", {}, [parent("401", { isVariation: true })], "pair"],
+    ["that regular card is another player's", {}, [parent("401", { namesOnCard: ["Bob Baker"], cardName: "Bob Baker" })], "pair"],
+    ["the card is not a variation", { isVariation: false, cardVariation: undefined }, [parent("401")], "pair"],
+  ])("with BSC's number unknown, %s", (_name, extra, source, expected) => {
+    const card = held("401b", extra);
+    const row =
+      card.isVariation
+        ? variationRow("sl-1", "401b", "Sepia Variation")
+        : onMarketplace({ ref: "sl-1", who: "Aaron Able", cardNumber: "401b" });
+    const result = plan({ existing: [card], source, fetched: { sportlots: [row] } });
+
+    expect(result.attach).toHaveLength(expected === "pair" ? 1 : 0);
+    expect(result.alreadyHere.sportlots).toEqual(expected === "pair" ? [row] : []);
+    expect(result.ties.sportlots).toEqual(expected === "tie" ? [row] : []);
     expect(result.born).toEqual([]);
   });
 
-  test.each(["250", "CH-250", "NNO", ""])("%j does not pair with CH-401b", (number) => {
-    const fetched = { sportlots: [image("sl-1", number)] };
-    const result = plan({ existing: [held], fetched, prefixes: { parallel: "CH-" } });
-    expect(result.attach).toEqual([]);
-    expect(result.born).toHaveLength(1);
+  test.each([
+    ["the number tier stops at another name", "401b", "Sepia Variation", 0, ["401", "401b"]],
+    ["the card pairs on its own letter", "401b", "Image Variation", 1, ["401"]],
+  ])(
+    "with BSC's number unknown, a second row of that name on the stem is a tie: %s",
+    (_name, number, name, attaches, ties) => {
+      const result = plan({
+        existing: [held("CH-401b")],
+        source: [parent("401")],
+        fetched: { sportlots: [variationRow("sl-i", "401"), variationRow("sl-s", number, name)] },
+        prefixes: { parallel: "CH-" },
+      });
+
+      expect(result.attach).toHaveLength(attaches);
+      expect(result.ties.sportlots.map((f) => f.cardNumber)).toEqual(ties);
+      expect(result.born).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["another number", variationRow("sl-1", "250")],
+    ["another player", onMarketplace({ ref: "sl-1", who: "Bob Baker", cardNumber: "401", isVariation: true, cardVariation: "Image Variation" })],
+    ["no number", variationRow("sl-1", "NNO")],
+  ])("with BSC's number unknown, a row of that name on %s is still born", (_name, other) => {
+    const result = plan({
+      existing: [held("401b")],
+      source: [parent("401")],
+      fetched: { sportlots: [variationRow("sl-s", "401b", "Sepia Variation"), other] },
+    });
+
+    expect(result.born.map((b) => b.sportlots)).toEqual([other]);
+  });
+
+  test("equal variation names pair, by their words too", () => {
+    const row = variationRow("sl-1", "401b", "Image");
+    const result = plan({ existing: [held("401b")], source: [parent("401")], fetched: { sportlots: [row] } });
+
+    expect(result.attach).toEqual([{ cardId: "p1", side: "sportlots", card: row }]);
+  });
+
+  test("a source card on the printed number is read as on the parallel", () => {
+    // The parent's own variation on 401 by the same player: a row paired with
+    // it is a tie for a card stored as 401, and so for one stored as 401b.
+    const action = parent("401", { id: "s-act", isVariation: true, cardVariation: "Action Variation" });
+    const fetched = {
+      bsc: [variationRow("h", "401")],
+      sportlots: [variationRow("sl-a", "401", "Action Variation")],
+    };
+    const asStored = (cardNumber: string) =>
+      plan({ existing: [held(cardNumber, { bscRef: "h", slRef: "h-sl" })], source: [parent("401"), action], fetched });
+
+    expect(asStored("401b").copies).toEqual([]);
+    expect(asStored("401b").ties).toEqual(asStored("401").ties);
   });
 });

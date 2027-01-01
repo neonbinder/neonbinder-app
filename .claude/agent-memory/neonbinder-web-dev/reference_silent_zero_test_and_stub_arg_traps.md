@@ -5,7 +5,7 @@ metadata:
   type: reference
 ---
 
-Two ways a new convex test lies while it is being written.
+Three ways a new convex test lies while it is being written.
 
 - `describe.each<T>("title %s", fn)` with the `(["a","b"])` table forgotten
   type-checks as far as vitest cares, registers no tests and fails nothing.
@@ -14,6 +14,9 @@ Two ways a new convex test lies while it is being written.
   `waitKey` works for a plain build and fails only under a Set Up run
   (`linkExisting: true`), as a blocked result naming a marketplace that
   "didn't answer". Declare both as optional on every stubbed fetch action.
+- No `unstubEnvs` is configured, so a `vi.stubEnv` (e.g.
+  `NEONBINDER_PAUSED_PLATFORMS`) stays set for every later test in the file
+  and they still pass. Add `afterEach(() => vi.unstubAllEnvs())`.
 
 **How to apply:** read the returned `blockedReason` before suspecting the
 rule under test. Related: [[adapter-mocked-fixtures-hide-gate-divergence]].
