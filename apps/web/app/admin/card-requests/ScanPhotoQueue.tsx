@@ -836,11 +836,15 @@ function ChecklistPhotos({
 
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  // Bumped once a whole-checklist reject lands: after the dialog has handed focus back, the heading takes it.
-  const [rejectedAll, setRejectedAll] = useState(0);
+  // Bumped once a whole checklist is decided: the heading takes the keyboard (after a reject's
+  // dialog has handed it back), unless about to move on, as above.
+  const [decidedAll, setDecidedAll] = useState(0);
+  const holdHeading = useEffectEvent(() => {
+    if (!leaving) heading.current?.focus();
+  });
   useEffect(() => {
-    if (rejectedAll) heading.current?.focus();
-  }, [rejectedAll]);
+    if (decidedAll) holdHeading();
+  }, [decidedAll]);
 
   // How many photos were listed at the last press of "Show more photos".
   const [shownBefore, setShownBefore] = useState<number | null>(null);
@@ -887,7 +891,7 @@ function ChecklistPhotos({
                   // The buttons go once the list empties; a keyboard that has moved off stays put.
                   const active = document.activeElement;
                   const here = !active || active === document.body || region.current?.contains(active);
-                  if (approved && here) heading.current?.focus();
+                  if (approved && here) setDecidedAll((n) => n + 1);
                 })
               }
             >
@@ -922,7 +926,7 @@ function ChecklistPhotos({
             void onRejectAll(checklistId).then((why) => {
               if (why !== null) return setRefusal(why);
               setAsking(false);
-              setRejectedAll((n) => n + 1);
+              setDecidedAll((n) => n + 1);
             })
           }
         />

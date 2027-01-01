@@ -887,16 +887,29 @@ describe("a finished checklist", () => {
   });
 
   it.each([
-    ["one photo's Reject", "Reject front of #13 Player 13", false],
-    ["Reject selected", "Reject selected (1)", true],
-  ])("never puts the keyboard back on the finished heading after %s", async (_, name, selecting) => {
+    ["one photo's Reject", ["Reject front of #13 Player 13"], false],
+    ["Reject selected", ["Reject selected (1)"], true],
+    ["Approve all", ["Approve all (1)"], false],
+    ["Reject all", ["Reject all (1)", "Yes, reject all"], false],
+  ])("never puts the keyboard back on the finished heading after %s", async (_, presses, selecting) => {
+    // The emptied list and the answer land together.
+    const clears = <T,>(answered: T) =>
+      vi.fn(async () => {
+        server.photos = [];
+        server.listeners.forEach((l) => l());
+        return answered;
+      });
+    set_("approveChecklist", clears({ approved: 1, dropped: 0, more: false }));
+    set_("rejectChecklist", clears({ rejected: 1, more: false, rejectedAt: 111 }));
     listed(ROW, NEXT);
     server.photos = [photo("a", 13, "front")];
     await show();
     const focus = vi.spyOn(heading(), "focus");
     if (selecting) fireEvent.click(box("Select all shown"));
-    button(name).focus();
-    await press(name);
+    for (const name of presses) {
+      button(name).focus();
+      await press(name);
+    }
     onNext();
     expect(focus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(heading());
