@@ -1,14 +1,16 @@
-import { useConvex } from "convex/react";
-import { useEffect, useId, useState } from "react";
+import { useConvex, useMutation } from "convex/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
 import { FROM_PARAM, FROM_SETS_TO_BUILD, SPORT_PARAM } from "@/components/SetUp/steps";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
-import { useSetsToBuild } from "@/src/hooks/useSetsToBuild";
+import { useSetsToBuild, type SetsToBuild as SetsToBuildList } from "@/src/hooks/useSetsToBuild";
 
 const HEADING_ID = "admin-sets-to-build-heading";
+const SELECT_CLASS =
+  "min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10";
 
 export type SetsToBuildDoor = "setUp" | "sync";
 
@@ -23,9 +25,10 @@ export function setsToBuildHref(setId: string, door: SetsToBuildDoor, sportId?: 
 }
 
 /**
- * NEO-780 — the Sets to Build page: this year's sets BSC knows that still need
- * building. Each row carries one door: Set up (the wizard) for a set it
- * accepts, Sync (the Set Builder opened on the set) for every other. The door
+ * NEO-780 — the Sets to Build page: the sets BSC knows, from the oldest year
+ * through the current one, that still need building. Each row carries one
+ * door: Set up (the wizard) for a set it accepts, Sync (the Set Builder opened
+ * on the set) for every other. The door
  * is read per row, once on mount (`setsToBuildDoor`, which can probe cards, so
  * it is not part of the list); until it answers the row shows its label and
  * sport with the link's space held empty, and a failed read falls back to Sync
@@ -83,6 +86,73 @@ function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: 
 }
 
 /**
+ * NEO-1159 — the "Oldest year" select's save. The value is stored on the
+ * server (one for every sport), saved on change, then the list is read again.
+ * The latest pick wins: every change is accepted and shown at once (on Windows
+ * and Linux, arrowing through a closed select changes it once per key), so the
+ * select is never disabled. Only one save is ever out; a pick made meanwhile
+ * waits, and only the newest waiting pick is sent. The list is read again once
+ * the last save has settled. If that last save is refused, the select shows the
+ * last year the server stored and `failed` is set.
+ */
+function useOldestYearSave(list: SetsToBuildList | undefined, pending: boolean, reread: () => void) {
+  const setOldestYear = useMutation(api.setsToBuild.setOldestYear);
+  // The newest pick, while saves are out.
+  const [picked, setPicked] = useState<number | undefined>(undefined);
+  // The last year a save stored that no read has answered for yet.
+  const [saved, setSaved] = useState<number | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // Numbered, so picking the same year again still counts as a newer pick.
+  const newest = useRef({ year: 0, n: 0 });
+  const running = useRef(false);
+  // The read made after the last save has answered, so its value is the one to show.
+  // Adjusted during render: `reread` and the last save's end land in the same
+  // render, where `list` is already undefined until that read answers.
+  if (saved !== undefined && !saving && list) setSaved(undefined);
+  const drain = async () => {
+    running.current = true;
+    setSaving(true);
+    let stored = false;
+    let ok: boolean;
+    let sent: { year: number; n: number };
+    do {
+      sent = newest.current;
+      try {
+        await setOldestYear({ year: sent.year });
+        setSaved(sent.year);
+        stored = true;
+        ok = true;
+      } catch (error) {
+        console.warn("sets to build: saving the oldest year failed", error);
+        ok = false;
+      }
+      // Go again for a newer pick, unless the server now holds that year.
+    } while (newest.current.n !== sent.n && !(ok && newest.current.year === sent.year));
+    running.current = false;
+    setSaving(false);
+    setPicked(undefined);
+    setFailed(!ok);
+    if (stored) reread();
+  };
+  const save = (year: number) => {
+    newest.current = { year, n: newest.current.n + 1 };
+    setPicked(year);
+    setFailed(false);
+    if (!running.current) void drain();
+  };
+  return {
+    shown: picked ?? saved,
+    saving,
+    busy: saving || (saved !== undefined && pending),
+    // A stored year has replaced the one whatever list is on hand was read for.
+    superseded: saving && saved !== undefined,
+    failed,
+    save,
+  };
+}
+
+/**
  * NEO-791 — the Sport filter. The sport lives in the URL (`?sport=<sportId>`),
  * so a reload or a pasted link reopens the same list. A change replaces the
  * history entry: it is a filter, not a place, so Back never steps through
@@ -95,7 +165,10 @@ export default function SetsToBuild() {
   const [params, setParams] = useSearchParams();
   const selectId = useId();
   const sportParam = params.get(SPORT_PARAM) ?? "";
-  const { list, shown, pending, sports, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const { list, shown, pending, sports, years, reread, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const oldestYearId = useId();
+  const oldest = useOldestYearSave(list, pending, reread);
+  const dimmed = pending || oldest.saving;
   const known = sports?.some((sport) => sport.sportId === sportParam) ?? false;
   const stale = sportParam !== "" && sports !== undefined && !known;
   useEffect(() => {
@@ -124,7 +197,7 @@ export default function SetsToBuild() {
   // The one polite region: the empty line when nothing is left to build (visible),
   // else "Showing N sets" (screen readers only). Blank while a read is out, so a
   // finished read is always a change of text.
-  const resultText = !list
+  const resultText = !list || oldest.superseded
     ? ""
     : list.sets.length === 0
       ? sportLabel
@@ -141,24 +214,50 @@ export default function SetsToBuild() {
         </span>
         {count && <span className="text-base font-bold text-neon-lime-text">{count}</span>}
       </h2>
-      {sports && (
-        <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">
-          <span className="mb-1 block text-sm font-medium text-ink-2">Sport</span>
-          <select
-            id={selectId}
-            value={known ? sportParam : ""}
-            onChange={(e) => pickSport(e.target.value)}
-            className="min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10"
-          >
-            <option value="">All sports</option>
-            {sports.map((sport) => (
-              <option key={sport.sportId} value={sport.sportId}>
-                {sport.label}
-              </option>
-            ))}
-          </select>
-        </label>
+      {(sports || years) && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {sports && (
+            <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">
+              <span className="mb-1 block text-sm font-medium text-ink-2">Sport</span>
+              <select
+                id={selectId}
+                value={known ? sportParam : ""}
+                onChange={(e) => pickSport(e.target.value)}
+                className={SELECT_CLASS}
+              >
+                <option value="">All sports</option>
+                {sports.map((sport) => (
+                  <option key={sport.sportId} value={sport.sportId}>
+                    {sport.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {years && (
+            <label htmlFor={oldestYearId} className="block w-full min-w-0 sm:w-64">
+              <span className="mb-1 block text-sm font-medium text-ink-2">Oldest year</span>
+              <select
+                id={oldestYearId}
+                value={oldest.shown ?? years.oldest}
+                onChange={(e) => oldest.save(Number(e.target.value))}
+                aria-busy={oldest.busy ? "true" : undefined}
+                className={SELECT_CLASS}
+              >
+                {years.options.map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       )}
+      {/* Always mounted, so a screen reader hears the words arrive; a new pick empties it. */}
+      <p role="status" className={oldest.failed ? "text-sm text-ink-3" : "sr-only"}>
+        {oldest.failed && <>Couldn&rsquo;t save the oldest year. Try again.</>}
+      </p>
       {failed && (
         <p role="status" className="text-sm text-ink-3">
           Couldn&rsquo;t load the list. Refresh to try again.
@@ -172,8 +271,8 @@ export default function SetsToBuild() {
       </p>
       {shown && shown.sets.length > 0 && (
         <ul
-          aria-busy={pending ? "true" : "false"}
-          className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${pending ? "opacity-60" : ""}`}
+          aria-busy={dimmed ? "true" : "false"}
+          className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${dimmed ? "opacity-60" : ""}`}
         >
           {shown.sets.map((set) => (
             <SetRow key={set.setId} set={set} sportId={known ? sportParam : undefined} />

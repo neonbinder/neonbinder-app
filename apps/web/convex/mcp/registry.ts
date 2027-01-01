@@ -507,7 +507,7 @@ const setsToBuild = defineTool({
   name: "sets_to_build",
   title: "Sets to build",
   description:
-    "List this year's sets that still need building (a BSC-linked set whose Base has no BSC-linked card). Optionally narrow to one sport.",
+    "List the sets that still need building (a BSC-linked set whose Base has no BSC-linked card), for every year from the admin's oldest year (`years.oldest`) through the current one (`years.newest`). Optionally narrow to one sport.",
   role: "admin",
   scope: "sets:read",
   writes: false,
@@ -527,10 +527,15 @@ const setsToBuild = defineTool({
     capped: z.boolean(),
     truncated: z.boolean(),
     sports: z.array(z.object({ sportId: z.string(), label: z.string() })),
+    years: z.object({
+      oldest: z.number(),
+      newest: z.number(),
+      options: z.array(z.number()),
+    }),
   },
   run: async (args, ctx) => {
     const convex = await ctx.convex();
-    const result = await convex.query(
+    const result = await convex.action(
       api.setsToBuild.setsToBuild,
       args.sportId ? { sportId: args.sportId } : {},
     );

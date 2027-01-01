@@ -1,11 +1,11 @@
 ---
 name: sets-to-build-round-trip-needs-a-real-bsc-set
-description: A Sets to Build -> Set Up wizard -> Done spec can only use a real current-year BSC set (Tennis 2026 Panini Instant); unknown players hold Done
+description: A Sets to Build -> Set Up wizard -> Done spec can only use a real BSC set in the saved year range (Tennis 2026 Panini Instant); unknown players hold Done
 metadata:
   type: project
 ---
 
-Sets to Build (`convex/setsToBuild.ts`) lists only current-UTC-year sets carrying a BSC id, so a
+Sets to Build (`convex/setsToBuild.ts`) lists only sets carrying a BSC id, from the saved oldest year on (NEO-1159), so a
 hand-made set can never prove a "from Sets to Build" flow; the one fixture is Tennis 2026 Panini
 Instant (sole writer `admin-sets-to-build.spec.ts`, fresh-only). Its wizard build covers Base plus
 three BSC autograph inserts, all Jannik Sinner (no Tennis catalogue player), so every row ends

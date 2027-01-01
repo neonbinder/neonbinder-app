@@ -408,7 +408,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                       renders in the app's header and nav, under the Catalog tabs with
                       Set Builder lit (the tab matches by prefix). */}
                   <Route path="set-builder/set-up" element={<Deferred><SetUp /></Deferred>} />
-                  {/* NEO-780 — this year's sets that still need building. */}
+                  {/* NEO-780 — the sets that still need building. */}
                   <Route path="sets-to-build" element={<Deferred><AdminSetsToBuild /></Deferred>} />
                   <Route path="players" element={<Deferred><AdminPlayers /></Deferred>} />
                   <Route path="teams" element={<Deferred><AdminTeams /></Deferred>} />

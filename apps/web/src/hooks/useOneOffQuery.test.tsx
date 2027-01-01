@@ -1,6 +1,7 @@
 /**
  * NEO-845 — `useOneOffQuery`: a read over plain HTTP with Clerk's "convex"
- * token, one retry on any failure, the token never logged.
+ * token, one retry on any failure, the token never logged. NEO-1159: `action`
+ * is the same lane for a read-only action.
  */
 
 import { act, renderHook } from "@testing-library/react";
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   httpQuery: vi.fn(),
+  httpAction: vi.fn(),
   setAuth: vi.fn(),
   made: [] as string[],
   getToken: vi.fn(),
@@ -29,6 +31,9 @@ vi.mock("convex/browser", () => ({
     query(ref: unknown, args: unknown) {
       return h.httpQuery(ref, args);
     }
+    action(ref: unknown, args: unknown) {
+      return h.httpAction(ref, args);
+    }
   },
 }));
 vi.mock("@clerk/clerk-react", () => ({
@@ -42,6 +47,7 @@ const REF = "dashboard:sales" as never;
 beforeEach(() => {
   vi.useFakeTimers();
   h.httpQuery.mockReset();
+  h.httpAction.mockReset();
   h.setAuth.mockReset();
   h.getToken.mockReset();
   h.made.length = 0;
@@ -176,5 +182,47 @@ describe("useOneOffQuery: query", () => {
     });
     await pending;
     for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain("jwt-secret-1");
+  });
+});
+
+describe("useOneOffQuery: action (NEO-1159)", () => {
+  const ACTION = "setsToBuild:setsToBuild" as never;
+
+  it("sends the action over HTTP with the token, never as a query, and keeps one identity", async () => {
+    h.httpAction.mockResolvedValue("merged");
+    const { result, rerender } = renderHook(() => useOneOffQuery());
+    const first = result.current.action;
+    rerender();
+    expect(result.current.action).toBe(first);
+    await expect(first(ACTION, { sportId: "sp" } as never)).resolves.toBe("merged");
+    expect(h.getToken).toHaveBeenCalledWith({ template: "convex" });
+    expect(h.setAuth).toHaveBeenCalledWith("jwt-secret-1");
+    expect(h.httpAction).toHaveBeenCalledWith(ACTION, { sportId: "sp" });
+    expect(h.httpQuery).not.toHaveBeenCalled();
+  });
+
+  it("goes once more after a failure, with a fresh token, and no more than once", async () => {
+    h.httpAction.mockRejectedValueOnce(new Error("blip")).mockResolvedValueOnce("second");
+    const { result } = renderHook(() => useOneOffQuery());
+    const pending = result.current.action(ACTION);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await expect(pending).resolves.toBe("second");
+    expect(h.httpAction).toHaveBeenCalledTimes(2);
+    expect(h.getToken.mock.calls).toEqual([
+      [{ template: "convex" }],
+      [{ template: "convex", skipCache: true }],
+    ]);
+
+    h.httpAction.mockReset();
+    h.httpAction.mockRejectedValue(new Error("down"));
+    const failing = result.current.action(ACTION);
+    const settled = expect(failing).rejects.toThrow("down");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    await settled;
+    expect(h.httpAction).toHaveBeenCalledTimes(2);
   });
 });

@@ -249,6 +249,21 @@ test("e2e.yml points the preview at the fake MySlabs with a read-back, after the
   assert.doesNotMatch(read("browser.yml").join("\n") + read("browser-deploy.yml").join("\n"), /MYSLABS_ENVIRONMENT/);
 });
 
+// NEO-850: the raised scan batch start limit is a CI preview switch. Production
+// keeps the code default, so no deploy workflow may name the variable.
+test("e2e.yml raises the scan batch start limit on the preview only", () => {
+  const text = read("e2e.yml").join("\n");
+  const count = (re) => (text.match(re) || []).length;
+  assert.equal(count(/env set MAX_JOB_STARTS_PER_WINDOW /g), 1);
+  assert.equal(count(/env set MAX_JOB_STARTS_PER_WINDOW 60 --deployment "\$CONVEX_NAME"/g), 1);
+  assert.equal(count(/env get MAX_JOB_STARTS_PER_WINDOW /g), 1);
+  // Set in `seed`, before its reset and specs.
+  assert.ok(text.indexOf("env set MAX_JOB_STARTS_PER_WINDOW") < text.indexOf("./e2e-seed-reset.sh || rc"));
+  for (const f of ["release.yml", "browser.yml", "browser-deploy.yml", "preprocess.yml", "preprocess-deploy.yml", "fake-bsc-deploy.yml"]) {
+    assert.doesNotMatch(read(f).join("\n"), /MAX_JOB_STARTS_PER_WINDOW/, f);
+  }
+});
+
 // NEO-628: seed-mobile starts right after the desktop seed and waits for the
 // desktop pass by polling, so a revert to a `needs` edge, a dropped wait or a
 // miscounted pattern turns red here instead of in a wiped preview.
