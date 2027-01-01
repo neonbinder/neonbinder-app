@@ -1,8 +1,9 @@
-// NEO-780 (R1) — an admin's way to this year's sets still to build: the "Sets to Build" Catalog tab
+// NEO-780 (R1) — an admin's way to the sets still to build: the "Sets to Build" Catalog tab
 // (`/catalog/sets-to-build`, the first tab in the Catalog sections strip, before Set Builder; also the hub's card
-// and the dashboard's "N sets to build" tile) lists each of this year's BuySportsCards sets whose
-// Base has no BSC-linked card, each with one door that follows the set's own data, and the row
-// leaves the list once the Base holds a BSC-linked card. The /catalog hub no longer draws the list.
+// and the dashboard's "N sets to build" tile) lists each BuySportsCards set, from the saved "Oldest
+// year" through the current one, whose Base has no BSC-linked card, each with one door that follows
+// the set's own data, and the row leaves the list once the Base holds a BSC-linked card. The /catalog
+// hub no longer draws the list.
 //
 // R2, on sets this spec owns (Tennis › 2026, below). The door follows the Set Up wizard (NEO-779):
 // "Set up" whenever the wizard accepts the set (exactly one Base, and either no cards or a side some
@@ -10,6 +11,10 @@
 // - Set up: with no Base cards the row reads "Set up <label>" and opens the Set Up wizard on the set
 //   (`/catalog/set-builder/set-up?set=<id>&from=sets-to-build`, its first step; NEO-872: `from` is how
 //   the wizard's Done knows to return here); Back returns to the tab with the row.
+// - The Oldest year (NEO-1159): one year saved for the whole deployment, picked in the "Oldest year"
+//   select beside Sport (not in the URL). This spec saves 2026 first, which is what lists its 2026 sets
+//   in any later year. Later it picks an older year: the list grows by that stretch of years' sets, a
+//   reload keeps the choice, and 2026 is picked and kept again. See "THE SAVED YEAR IS SHARED" below.
 // - Still Set up with a card: a card added by hand to the Base (no BSC link) leaves the set linkable
 //   on BSC, so the wizard still takes it and the row stays "Set up". The run the first visit started
 //   (before the card) builds, it does not link (`setUp.eligibility`: `linking` follows the run's own
@@ -20,7 +25,7 @@
 //   the filter (`&from=sets-to-build&sport=<id>`, NEO-872) and the wizard opens with both in its URL;
 //   Back from a row's wizard returns to the filtered URL; "All sports" drops the param. Filtered,
 //   the list holds only this spec's sport, so the reads below are never crowded.
-// - Sync: a set of the year with no Variant Types at all (Topps Graphite: the year-wide sync made it,
+// - Sync: a set with no Variant Types at all (Topps Graphite: the year-wide sync made it,
 //   nothing synced its Variant Types) is one the wizard still refuses (NEO-791 accepts a set with no
 //   Base, but not one with no type), so its row reads "Sync <label>", which opens
 //   the Set Builder on the set from the bare `?set=<id>`, rewriting the URL to the full drill (the
@@ -30,6 +35,15 @@
 // - Leaves the list: the Base's checklist fetched from BSC (with the set's checklist pasted first,
 //   GUIDE "Checklist first") saves BSC-linked cards, and the tab reloaded lists the set no more.
 // - A `?set=` link to something that is not a set opens the plain Set Builder with a line saying so.
+//
+// THE SAVED YEAR IS SHARED, and no reset clears it (support/sets-to-build.ts), so what it holds at the
+// start is not this spec's to say: nothing (the current year alone), 2026 from another worker or an
+// earlier run, or an older year from a run that failed mid-proof. The spec never narrows it below
+// 2026: the first step only widens, and the one pick that narrows undoes this spec's own older year.
+// "It widens the list" is proved from 2026 to an older year, which holds on every run; going from the
+// current year to 2026 is checked as well, but only on the run that finds nothing saved. That proof is
+// late on purpose: another worker that read "nothing saved" has long since saved its 2026 by then, so
+// its save cannot land over the older year.
 //
 // THE LIST IS SHARED, NEWEST FIRST AND CUT AT 50 ROWS (NEO-788). It holds every sport's sets, so
 // another shard's year-wide sync (CI saw Football 2026's, hundreds of sets) can land newer sets at
@@ -56,9 +70,6 @@
 // Sinner, a name the Tennis catalogue does not hold: the walk that opens on him is closed with
 // "Save for later", so no player is created (players are global).
 //
-// The list is the CURRENT UTC year's, so the fixture year must be it: on 2027-01-01 this spec fails
-// at its first assert, by name, until a 2027 set is picked, recorded and registered.
-//
 // Every wait is 7 s (R5) except the marketplace steps, which use the helpers' own BSC rule.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
@@ -75,11 +86,18 @@ import {
 import { expectStepWithSportLots } from "../../support/marketplace-wait";
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton } from "../../support/cards";
 import { expectMatchCardsSkipped, savedLine, usePastedChecklist } from "../../support/published-checklist";
+import {
+  coverSetsFrom,
+  oldestYearSelect,
+  oldestYearShown,
+  saveOldestYear,
+  SETS_TO_BUILD,
+  setsToBuildRegion,
+  setsToBuildResult,
+} from "../../support/sets-to-build";
 import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
 
-const CURRENT_YEAR = new Date().getUTCFullYear();
 const SECTION_NAME = /^Sets to Build\s*,\s*\d[\d,]*\+?$/;
-const SETS_TO_BUILD = "/catalog/sets-to-build";
 const ON_THE_TAB = /\/catalog\/sets-to-build$/;
 const GONE_LINE = "That set isn't around anymore. Pick one below.";
 /** The most rows the list shows: `SETS_TO_BUILD_CAP` in convex/setsToBuild.ts (newest first). */
@@ -89,6 +107,11 @@ const LIST_CAP = 50;
 const FIXTURE = { sport: "Tennis", year: "2026", manufacturer: "All Brands", set: "Panini Instant" } as const;
 const BRAND = "Panini";
 const LABEL = `${FIXTURE.year} ${BRAND} ${FIXTURE.set}`;
+const FIXTURE_YEAR = Number(FIXTURE.year);
+/** An older year for the "widens" proof: the seed's year-wide 2024 Baseball sync leaves hundreds of sets to build. */
+const OLDER_YEAR = 2024;
+/** How many sets the older year must add: far more than other workers can add or build between two reads. */
+const WIDER_BY = 50;
 /** A set of the same year with no Variant Types (so no Base): the wizard refuses it, its door is Sync. */
 const NO_BASE = { brand: "Topps", set: "Topps Graphite" } as const;
 const NO_BASE_LABEL = `${FIXTURE.year} ${NO_BASE.brand} ${NO_BASE.set}`;
@@ -156,14 +179,26 @@ test(
   "Admin: Sets to build lists a set by its Base, its door opens the wizard or the Set Builder on it, and it leaves once its Base is built",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
-    expect(
-      CURRENT_YEAR,
-      `Sets to build lists the current UTC year only; this spec's set is ${FIXTURE.year}: pick, record and register a set of ${CURRENT_YEAR}`,
-    ).toBe(Number(FIXTURE.year));
     const HAND_CARD = { cardNumber: "99", playerName: `stb${env.ATTEMPT_TOKEN}` };
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+
+    // ══ NEO-1159: the Oldest year. The list reaches back to this spec's year, in any later year ══
+    await page.goto(SETS_TO_BUILD);
+    const oldestYear = oldestYearSelect(page);
+    const fixtureYearRows = setsToBuildRegion(page).getByRole("listitem").filter({ hasText: new RegExp(`^${FIXTURE.year}`) });
+    const foundYear = await oldestYearShown(page);
+    // Found newer (nothing saved yet): no set of 2026 is listed. Found at 2026 or older: nothing to say yet.
+    if (foundYear > FIXTURE_YEAR) await expect(fixtureYearRows).toHaveCount(0);
+    await coverSetsFrom(page, FIXTURE_YEAR);
+    await expect(fixtureYearRows.first()).toBeVisible();
+    // The choice is the deployment's, not the address's, and a reload keeps it.
+    await expect(page).toHaveURL(ON_THE_TAB);
+    const savedYear = Math.min(foundYear, FIXTURE_YEAR);
+    await page.reload();
+    expect(await oldestYearShown(page), "the reload keeps the oldest year").toBe(savedYear);
+    await expect(fixtureYearRows.first()).toBeVisible();
 
     // ══ The dashboard tile: at least one set to build, a link to the tab ══
     await page.goto("/dashboard");
@@ -230,7 +265,9 @@ test(
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
     }
-    await expectAccessible(page, { label: "Sets to Build with rows" });
+    // The whole page, both selects with it (NEO-1159).
+    await expect(oldestYear).toBeVisible();
+    await expectAccessible(page, { label: "Sets to Build with rows, the Sport and Oldest year selects above" });
 
     // ══ Set up: the wizard on the set, Back to the tab ══
     await setUpDoor.click();
@@ -247,7 +284,7 @@ test(
 
     // ══ The hub: no list any more; its card and the section tab lead to Sets to Build ══
     await page.goto("/catalog");
-    const hubCard = page.getByRole("link", { name: /^Sets to Build This year's sets/ });
+    const hubCard = page.getByRole("link", { name: /^Sets to Build Sets that still need building, each with a link to set it up or sync it\.$/ });
     await expect(hubCard).toBeVisible();
     await expect(hubCard).toHaveAttribute("href", SETS_TO_BUILD);
     // R2: the absence beside the hub's own card above, on the same live page.
@@ -304,9 +341,9 @@ test(
     // rows are that sport's, and the one polite status line says how many ("Showing N sets in Tennis",
     // sr-only) once the read lands; while a read is out the line is blank and the list aria-busy.
     // Readiness is that line (and the list's aria-busy="false"), never the h2's count.
-    const filterRegion = page.getByRole("region", { name: /^Sets to Build\b/ });
+    const filterRegion = setsToBuildRegion(page);
     const sportFilter = filterRegion.getByRole("combobox", { name: /^Sport\b/ });
-    const resultLine = filterRegion.getByRole("status").filter({ hasText: /^(Showing \d|Nothing to build)/ });
+    const resultLine = setsToBuildResult(page);
     const tennisLine = new RegExp(`^Showing (\\d+) sets? in ${FIXTURE.sport}$`);
     const rows = filterRegion.getByRole("listitem");
     const otherSportRows = rows.filter({ hasNot: page.getByText(FIXTURE.sport, { exact: true }) });
@@ -403,6 +440,21 @@ test(
     await expect(resultLine).toHaveText(/^Showing \d+ sets?$/);
     await expect(filterRegion.getByRole("list")).toHaveAttribute("aria-busy", "false");
     await expect(sportFilter.getByRole("option", { selected: true })).toHaveText("All sports");
+
+    // ══ NEO-1159: an older year widens the list, a reload keeps it, and 2026 is picked again ══
+    await saveOldestYear(page, FIXTURE_YEAR);
+    const from2026 = await readList(section);
+    await saveOldestYear(page, OLDER_YEAR);
+    const fromOlder = await readList(section);
+    expect(fromOlder.total, `from ${OLDER_YEAR} the list holds at least ${WIDER_BY} sets more than from ${FIXTURE.year}`).toBeGreaterThanOrEqual(
+      from2026.total + WIDER_BY,
+    );
+    await expect(page).toHaveURL(ON_THE_TAB);
+    await page.reload();
+    expect(await oldestYearShown(page), "the reload keeps the older year").toBe(OLDER_YEAR);
+    await saveOldestYear(page, FIXTURE_YEAR);
+    await page.reload();
+    expect(await oldestYearShown(page), "2026 again, and kept").toBe(FIXTURE_YEAR);
 
     // ══ The Base built from BSC: its cards carry BSC links, and the row leaves the list ══
     await openOneMarketplaceSetBase(page, env, FIXTURE);
