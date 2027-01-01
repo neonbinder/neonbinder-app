@@ -141,6 +141,7 @@ import { leftoversLeftOutOnSource, readParallelSourceList } from "./lib/parallel
 import {
   claimedByAny,
   claimedByCards,
+  ownSectionNumbers,
   pairSectionWithSource,
   sectionRowsAsCards,
   variationNumbersOf,
@@ -5137,10 +5138,25 @@ export const buildParallelChecklist = action({
      * (`bornVariationNumbers`), in place: everything after reads the final
      * number. Called once parents are resolved, which group on the source's.
      */
-    const letterBornVariations = (drafts: readonly BornDraft[], taken: readonly string[]): void => {
+    const letterBornVariations = (
+      drafts: readonly BornDraft[],
+      taken: readonly string[],
+      /** The drafts born from marketplace rows, and the section rows of other cards. */
+      market: readonly BornDraft[],
+      otherRows: ReadonlySet<SectionCard | undefined>,
+    ): void => {
       const numbers = bornVariationNumbers(drafts, {
         parents: linkable,
-        taken,
+        // A number a list or the section prints is spoken for even when its row
+        // was not built (a tie, left out, withheld).
+        taken: [...taken, ...[...allRows, ...section].map((row) => row.cardNumber)],
+        // A card's own checklist row does not take its letter from it.
+        ownRowNumbers: ownSectionNumbers(
+          market,
+          section.filter((row) => !otherRows.has(row)),
+          parallelPrefixes,
+          nameTags,
+        ),
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
         nameTags,
       });
@@ -5333,7 +5349,8 @@ export const buildParallelChecklist = action({
       // no bound on (the commit refuses it at its boundary): such a card is not
       // inserted, and the side(s) that printed it are left for the operator as
       // ties, as for any card this build cannot place.
-      const shaped = await withSectionCards(shapeBornCards(planned.born), ownRows);
+      const marketShaped = shapeBornCards(planned.born);
+      const shaped = await withSectionCards(marketShaped, ownRows);
       const tieSides: Record<PlatformSide, FetchedParallelCard[]> = {
         bsc: [...planned.ties.bsc],
         sportlots: [...planned.ties.sportlots],
@@ -5367,10 +5384,19 @@ export const buildParallelChecklist = action({
           ...(parent.bornKey !== undefined ? { bornKey: parent.bornKey } : {}),
         });
       }
-      letterBornVariations(shaped.drafts, [
-        ...old.cards.map((c) => c.cardNumber),
-        ...newCopies.map((c) => c.cardNumber ?? c.expect.cardNumber),
-      ]);
+      letterBornVariations(
+        shaped.drafts,
+        [
+          ...old.cards.map((c) => c.cardNumber),
+          ...newCopies.map((c) => c.cardNumber ?? c.expect.cardNumber),
+        ],
+        marketShaped.drafts,
+        new Set([
+          ...rowsHere,
+          ...ownRows,
+          ...newCopies.map((c) => sectionPairs.rowBySourceId.get(c.sourceCardId)),
+        ]),
+      );
 
       const addedCards: string[] = [];
       const listPushAdd = (list: string[], label: string) => {
@@ -5560,10 +5586,8 @@ export const buildParallelChecklist = action({
       }
       copies.push(copyOf(card, sectionRow));
     }
-    const bornShaped = await withSectionCards(
-      marketBorn,
-      sectionOwnRows(nothingHere.rows, copies.map(copyFacts)),
-    );
+    const ownRows = sectionOwnRows(nothingHere.rows, copies.map(copyFacts));
+    const bornShaped = await withSectionCards(marketBorn, ownRows);
     const sectionBornCount = bornShaped.drafts.length - marketBorn.drafts.length;
 
     const sourceCardById = new Map(insertCards.cards.map((c) => [c._id as string, c]));
@@ -5645,6 +5669,11 @@ export const buildParallelChecklist = action({
     letterBornVariations(
       bornShaped.drafts,
       copies.map((c) => c.cardNumber ?? c.expect.cardNumber),
+      marketBorn.drafts,
+      new Set([
+        ...ownRows,
+        ...copies.map((c) => sectionPairs.rowBySourceId.get(c.sourceCardId)),
+      ]),
     );
 
     // R2 — a copy keeps the SKU of the old card it clearly replaces: same key

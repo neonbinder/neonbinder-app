@@ -608,3 +608,35 @@ describe("planNewParallelCards — variation names across sources (NEO-1107)", (
     expect(born).toEqual([{ cardNumber: "38b", bsc: bsc[0], sportlots: sportlots[0] }]);
   });
 });
+
+describe("planNewParallelCards — a held variation by name needs the same stem (NEO-1107)", () => {
+  const held = onParallel({
+    id: "p1",
+    who: "Aaron Able",
+    cardNumber: "CH-401b",
+    isVariation: true,
+    cardVariation: "Image Variation",
+  });
+  const image = (ref: string, cardNumber: string) =>
+    onMarketplace({
+      ref,
+      who: "Aaron Able",
+      cardNumber,
+      isVariation: true,
+      cardVariation: "Image Variation",
+    });
+
+  test.each(["401", "CH-401", "401c"])("%s, set prefixes off, pairs with CH-401b", (number) => {
+    const fetched = { sportlots: [image("sl-1", number)] };
+    const result = plan({ existing: [held], fetched, prefixes: { parallel: "CH-" } });
+    expect(result.attach).toEqual([{ cardId: "p1", side: "sportlots", card: fetched.sportlots[0] }]);
+    expect(result.born).toEqual([]);
+  });
+
+  test.each(["250", "CH-250", "NNO", ""])("%j does not pair with CH-401b", (number) => {
+    const fetched = { sportlots: [image("sl-1", number)] };
+    const result = plan({ existing: [held], fetched, prefixes: { parallel: "CH-" } });
+    expect(result.attach).toEqual([]);
+    expect(result.born).toHaveLength(1);
+  });
+});

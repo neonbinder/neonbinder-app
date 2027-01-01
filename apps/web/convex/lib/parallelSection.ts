@@ -138,3 +138,31 @@ export function claimedByCards<T extends FetchedParallelCard>(
   );
   return new Set(targets.filter((t) => !unclaimed.has(t)));
 }
+
+/**
+ * NEO-1107 — per born card, the number on its OWN section row: the one of
+ * `rows` the linker pairs with it and with no other born card. `rows` are the
+ * section rows that are no other card's. That number holds no letter against
+ * the card itself (`bornVariationNumbers`).
+ */
+export function ownSectionNumbers<C extends Omit<FetchedParallelCard, "ref">>(
+  born: readonly C[],
+  rows: readonly SectionCard[],
+  prefixes: Prefixes,
+  nameTags: NameTagSet,
+): Map<C, string> {
+  const out = new Map<C, string>();
+  if (born.length === 0 || rows.length === 0) return out;
+  // The born cards are part of the parallel's list, so no name-only pair.
+  const { outcomes } = linkCardsToSide(
+    born.map((card, i) => rowAsCard({ ...card, ref: "" }, String(i))),
+    rows,
+    prefixes,
+    { nameTags, partialList: true },
+  );
+  born.forEach((card, i) => {
+    const outcome = outcomes.get(String(i));
+    if (outcome?.kind === "linked") out.set(card, outcome.card.cardNumber);
+  });
+  return out;
+}

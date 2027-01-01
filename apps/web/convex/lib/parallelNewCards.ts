@@ -13,13 +13,17 @@
  *
  *   1. A fetched card whose ref a parallel card already holds on that side is
  *      ALREADY HERE.
- *   2. The rest go to `linkCardsToSide` against the parallel's cards that hold
- *      no ref on that side, with the parallel's prefix on both ends (as the
- *      build links the parallel's own cards). A match is ALREADY HERE and
- *      untouched. A card the linker left claimed but unlinked (a rival, an
- *      ambiguity) is a TIE, never given to the first candidate. A card nobody
- *      claimed is NEW. (NEO-779: the linker's `linked` pairs are also returned
- *      as `attach`, for the link mode to put the fetched ref on that card.)
+ *   2. Names first (NEO-1107): a parallel card that is a named variation and
+ *      holds no ref on that side takes the one fetched card of the same
+ *      number stem, player(s) and variation name, exactly one each way
+ *      (`heldVariationsByName`). The rest go to `linkCardsToSide` against the
+ *      parallel's other cards that hold no ref on that side, with the
+ *      parallel's prefix on both ends (as the build links the parallel's own
+ *      cards). A match is ALREADY HERE and untouched. A card the linker left
+ *      claimed but unlinked (a rival, an ambiguity) is a TIE, never given to
+ *      the first candidate. A card nobody claimed is NEW. (NEO-779: every
+ *      pair of this step is also returned as `attach`, for the link mode to
+ *      put the fetched ref on that card.)
  *   3. The NEW cards go to `linkCardsToSide` against the insert's source cards
  *      (the build's own source linking, `buildParallelChecklist` step 4, with
  *      the source's prefix on the NB end and the parallel's on the fetched
@@ -52,17 +56,18 @@ import {
   linkCardsToSide,
   rowClaimants,
   sameWhoFinder,
+  stemKeyOf,
+  variationNameKeys,
   type FetchedParallelCard,
   type LinkableNbCard,
 } from "./parallelCardLink";
 import { leftoversLeftOutOnSource } from "./parallelSourceList";
 import {
+  cardNumberAgreeKeys,
   cardNumberClass,
-  cardNumbersAgree,
   exactChecklistNumber,
   isNoNumber,
   MAX_CARD_NUMBER_LENGTH,
-  normalizeChecklistNumber,
   preferCardNumber,
   strippedCardNumber,
 } from "../../lib/cards/card-number";
@@ -257,6 +262,64 @@ export function pairLeftoverAcrossSides(
   return { born, ties };
 }
 
+/**
+ * NEO-1107 — names first (rule 7), before a held card's number is read: the
+ * number may be the letter NB gave it, which another variation can print.
+ * A held variation with a name takes the row on the same number stem
+ * (`stemKeyOf`: 401 / 401b / 401c, the parallel's prefix off), showing the
+ * same player(s) (`sameWhoFinder`) under the same variation name
+ * (`variationNameKeys`), only when that is exactly one card and one row. A
+ * card or row with no number is never paired here. It is evidence for a pair
+ * and nothing else: anything else is left to the number step.
+ * The answer is row → card id.
+ */
+function heldVariationsByName(
+  held: readonly ExistingParallelCard[],
+  rows: readonly FetchedParallelCard[],
+  prefix: string | undefined,
+  nameTags: NameTagSet,
+): Map<FetchedParallelCard, string> {
+  /** The stem and name keys a card or row is found under. */
+  const keysOf = (cardNumber: string, variation: string | undefined): string[] => {
+    if (isNoNumber(cardNumber)) return [];
+    const stem = stemKeyOf(cardNumber, prefix);
+    return variationNameKeys(variation).map((name) => `${stem}\u0000${name}`);
+  };
+  const out = new Map<FetchedParallelCard, string>();
+  const byKey = new Map<string, ExistingParallelCard[]>();
+  for (const card of held) {
+    for (const key of keysOf(card.cardNumber, card.cardVariation)) {
+      const named = byKey.get(key);
+      if (named) named.push(card);
+      else byKey.set(key, [card]);
+    }
+  }
+  if (byKey.size === 0) return out;
+
+  // Per key, so a row is only compared with the cards that share it.
+  const finders = new Map<string, ReturnType<typeof sameWhoFinder>>();
+  const rowsOfCard = new Map<string, number>();
+  const onlyCardOfRow = new Map<FetchedParallelCard, string>();
+  for (const row of rows) {
+    const hits = new Set<string>();
+    for (const key of keysOf(row.cardNumber, row.cardVariation)) {
+      const named = byKey.get(key);
+      if (!named) continue;
+      let sameWhoAs = finders.get(key);
+      if (!sameWhoAs) finders.set(key, (sameWhoAs = sameWhoFinder(named, nameTags)));
+      for (const positions of sameWhoAs(row)) {
+        for (const i of positions) hits.add(named[i].id);
+      }
+    }
+    for (const id of hits) rowsOfCard.set(id, (rowsOfCard.get(id) ?? 0) + 1);
+    if (hits.size === 1) onlyCardOfRow.set(row, [...hits][0]);
+  }
+  for (const [row, id] of onlyCardOfRow) {
+    if (rowsOfCard.get(id) === 1) out.set(row, id);
+  }
+  return out;
+}
+
 /** A card about to be born, as `bornVariationNumbers` reads it. */
 export type BornNumbered = {
   cardNumber: string;
@@ -265,10 +328,6 @@ export type BornNumbered = {
   isVariation?: boolean;
   cardVariation?: string;
 };
-
-/** The digits a number ends on: two numbers can only agree when these match. */
-const endDigits = (n: string): string =>
-  /(\d+)[A-Z]*$/.exec(normalizeChecklistNumber(n))?.[1] ?? "";
 
 /**
  * NEO-1107 — the lettered numbers for the born variations the parent set does
@@ -284,10 +343,22 @@ const endDigits = (n: string): string =>
  *   - a parent card that is not a variation agrees on that number
  *     (`cardNumbersAgree`, each side's own set prefix off) and shows the same
  *     player(s) (`sameWhoFinder`).
- * The letter is the first from "b" no number here takes: the parent's, `taken`
- * (the parallel's cards and this run's copies) and the born cards' own, in
- * `born`'s order. With none free, or past `MAX_CARD_NUMBER_LENGTH`, the card
- * keeps the source's number. The answer holds only the cards renumbered.
+ * A number here is taken when the parent has it, it is in `taken` (the
+ * parallel's cards, this run's copies, and every row the lists and the
+ * checklist section print, built or not), or a born card has it. A card's own
+ * checklist row (`ownRowNumbers`) is the one thing in `taken` that holds
+ * nothing against it: the row is that card.
+ *
+ * When that row prints the card's number with letters ("401c" for "401"), the
+ * card takes the row's number if nothing else holds it, since NB prefers
+ * letters when sources differ. The row is in `taken`, so no other card can be
+ * given that number first. Every other card takes the first free letter from
+ * "b", in `born`'s order. With none free, or past `MAX_CARD_NUMBER_LENGTH`,
+ * the card keeps the source's number. The answer holds only the cards
+ * renumbered.
+ *
+ * Numbers are looked up by their `cardNumberAgreeKeys`, never compared pair by
+ * pair: a set can put thousands of variations on one number.
  */
 export function bornVariationNumbers<C extends BornNumbered>(
   born: readonly C[],
@@ -295,6 +366,11 @@ export function bornVariationNumbers<C extends BornNumbered>(
     /** Every card of the parent set. */
     parents: readonly LinkableNbCard[];
     taken: readonly string[];
+    /**
+     * Per born card, the number on its own checklist section row
+     * (`ownSectionNumbers`). Each is one of `taken`.
+     */
+    ownRowNumbers?: ReadonlyMap<C, string>;
     prefixes: { source?: string; parallel?: string };
     nameTags: NameTagSet;
   },
@@ -306,33 +382,80 @@ export function bornVariationNumbers<C extends BornNumbered>(
   const ofSource = (n: string) => strippedCardNumber(n, prefixes.source, false);
   const ofParallel = (n: string) => strippedCardNumber(n, prefixes.parallel, false);
 
-  const takenByDigits = new Map<string, string[]>();
+  /** Every number spoken for, counted by the keys an agreeing number seeks. */
+  const takenKeys = new Map<string, number>();
   const take = (number: string) => {
-    const key = endDigits(number);
-    const bucket = takenByDigits.get(key);
-    if (bucket) bucket.push(number);
-    else takenByDigits.set(key, [number]);
+    for (const key of cardNumberAgreeKeys(number).held) {
+      takenKeys.set(key, (takenKeys.get(key) ?? 0) + 1);
+    }
   };
   for (const card of parents) take(ofSource(card.cardNumber));
   for (const number of input.taken) take(ofParallel(number));
   for (const card of born) take(ofParallel(card.cardNumber));
-  const isTaken = (candidate: string): boolean => {
-    const number = ofParallel(candidate);
-    return (takenByDigits.get(endDigits(number)) ?? []).some((n) => cardNumbersAgree(n, number));
+  /** Is the number taken by anything but the one holder of `own`'s keys? */
+  const isTaken = (candidate: string, own?: ReadonlySet<string>): boolean =>
+    cardNumberAgreeKeys(ofParallel(candidate)).sought.some(
+      (key) => (takenKeys.get(key) ?? 0) > (own?.has(key) ? 1 : 0),
+    );
+
+  /** The parent's regular cards, by number. */
+  const regularByKey = new Map<string, LinkableNbCard[]>();
+  for (const card of parents) {
+    if (card.isVariation) continue;
+    for (const key of cardNumberAgreeKeys(ofSource(card.cardNumber)).held) {
+      const on = regularByKey.get(key);
+      if (on) on.push(card);
+      else regularByKey.set(key, [card]);
+    }
+  }
+  const finders = new Map<string, ReturnType<typeof sameWhoFinder>>();
+  /** `sameWhoFinder` over the regular cards on `number` alone, built once. */
+  const sameWhoOn = (number: string): ReturnType<typeof sameWhoFinder> => {
+    let sameWhoAs = finders.get(number);
+    if (!sameWhoAs) {
+      const { sought } = cardNumberAgreeKeys(number);
+      const on = new Set(sought.flatMap((key) => regularByKey.get(key) ?? []));
+      finders.set(number, (sameWhoAs = sameWhoFinder([...on], nameTags)));
+    }
+    return sameWhoAs;
   };
 
-  const regular = parents.filter((c) => !c.isVariation);
-  const sameWhoAs = sameWhoFinder(regular, nameTags);
+  /**
+   * Numbers with no letter left: taken only grows, so none comes free. A card
+   * with its own checklist row is asked for itself.
+   */
+  const full = new Set<string>();
   for (const card of variations) {
     if (!/\d$/.test(exactChecklistNumber(card.cardNumber))) continue;
-    const number = ofParallel(card.cardNumber);
+    const ownRow = input.ownRowNumbers?.get(card);
+    const own =
+      ownRow === undefined
+        ? undefined
+        : new Set(cardNumberAgreeKeys(ofParallel(ownRow)).held);
+    if (!own && full.has(card.cardNumber)) continue;
     const who = { ref: "", cardNumber: card.cardNumber, cardName: card.cardName, players: [...card.players] };
-    const onRegularCard = sameWhoAs(who).some((positions) =>
-      positions.some((i) => cardNumbersAgree(number, ofSource(regular[i].cardNumber))),
-    );
+    const number = ofParallel(card.cardNumber);
+    const onRegularCard = sameWhoOn(number)(who).some((positions) => positions.length > 0);
     if (!onRegularCard) continue;
-    const lettered = nextVariationNumber(card.cardNumber, isTaken);
-    if (lettered === undefined || lettered.length > MAX_CARD_NUMBER_LENGTH) continue;
+    // The card's own row, when it prints this number with letters and no one
+    // else holds it.
+    const printed = ownRow === undefined ? "" : ofParallel(ownRow);
+    const listedLetter =
+      ownRow !== undefined &&
+      ownRow.length <= MAX_CARD_NUMBER_LENGTH &&
+      printed.startsWith(number) &&
+      /^[A-Z]+$/.test(printed.slice(number.length)) &&
+      !isTaken(ownRow, own)
+        ? ownRow
+        : undefined;
+    const lettered =
+      listedLetter ??
+      nextVariationNumber(card.cardNumber, (candidate) => isTaken(candidate, own));
+    if (lettered === undefined) {
+      if (!own) full.add(card.cardNumber);
+      continue;
+    }
+    if (lettered.length > MAX_CARD_NUMBER_LENGTH) continue;
     take(ofParallel(lettered));
     out.set(card, lettered);
   }
@@ -482,14 +605,20 @@ export function planNewParallelCards(
       else rest.push(f);
     }
 
-    // 2. The parallel's own cards that hold no ref here, against the rest.
+    // 2. The parallel's own cards that hold no ref here, against the rest:
+    // its named variations by name first, then the linker on what is left.
     const unlinkedExisting = existing.filter((c) => !refOn(c, side));
+    const named = heldVariationsByName(unlinkedExisting, rest, prefixes.parallel, nameTags);
+    const namedCards = new Set(named.values());
     // Part of each list, and none of these cards is named by this side.
-    const own = linkCardsToSide(unlinkedExisting, rest, {
-      nb: prefixes.parallel,
-      fetched: prefixes.parallel,
-    }, { nameTags, partialList: true, variationNamesFrom: new Set() });
-    const taken = new Set<FetchedParallelCard>();
+    const own = linkCardsToSide(
+      unlinkedExisting.filter((c) => !namedCards.has(c.id)),
+      rest.filter((f) => !named.has(f)),
+      { nb: prefixes.parallel, fetched: prefixes.parallel },
+      { nameTags, partialList: true, variationNamesFrom: new Set() },
+    );
+    const taken = new Set<FetchedParallelCard>(named.keys());
+    for (const [f, cardId] of named) attachBySide[side].set(f, cardId);
     for (const [cardId, outcome] of own.outcomes) {
       if (outcome.kind !== "linked") continue;
       taken.add(outcome.card);

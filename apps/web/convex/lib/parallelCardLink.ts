@@ -386,6 +386,16 @@ function variationNamesEqual(a: string | undefined, b: string | undefined): bool
   return !!words && words === variationWords(b);
 }
 
+/**
+ * `variationNamesEqual` as index keys (keep the two in step): two variation
+ * names are the same exactly when they share one. None for a blank name.
+ */
+export function variationNameKeys(raw: string | undefined): string[] {
+  const written = nameKey(raw ?? "");
+  const words = variationWords(raw);
+  return [...(written ? [`=${written}`] : []), ...(words ? [words] : [])];
+}
+
 /** The letters after a number ("38c" → "c"), "" when there are none. */
 function variationLetters(n: string): string {
   return /^\d+([a-z]+)$/i.exec(n)?.[1].toUpperCase() ?? "";
@@ -653,7 +663,7 @@ function nbTwinNumbers(
 }
 
 /** The stem tier's key for a number, the side's prefix taken off. */
-function stemKeyOf(cardNumber: string, prefix: string | undefined): string {
+export function stemKeyOf(cardNumber: string, prefix: string | undefined): string {
   return cardNumberStem(stripPrefixKeepCase(cardNumber, prefix).toUpperCase()).toUpperCase();
 }
 
