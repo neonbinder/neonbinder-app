@@ -152,6 +152,7 @@ describe("matchChecklistSections: rule 8, ties and twins stay with the operator"
     );
     expect(result.matches).toEqual([]);
     expect(result.unmatchedSectionKeys).toEqual(["gold"]);
+    expect(result.tiedSectionKeys).toEqual(["gold"]);
     expect(result.candidates).toEqual([
       {
         sectionKey: "gold",
@@ -173,6 +174,7 @@ describe("matchChecklistSections: rule 8, ties and twins stay with the operator"
     );
     expect(result.matches).toEqual([]);
     expect(result.unmatchedSectionKeys).toEqual(["rookie autographs"]);
+    expect(result.tiedSectionKeys).toEqual(["rookie autographs"]);
   });
 
   test("a blocked (name-twin) target is offered, never matched", () => {
@@ -182,10 +184,24 @@ describe("matchChecklistSections: rule 8, ties and twins stay with the operator"
     );
     expect(result.matches).toEqual([]);
     expect(result.unmatchedSectionKeys).toEqual(["gold"]);
+    expect(result.tiedSectionKeys).toEqual(["gold"]);
     expect(result.candidates[0].candidates[0]).toEqual({
       target: bscItem("bsc-gold-1"),
       confidence: 1,
     });
+  });
+
+  test("a near-name tie is unmatched but not a tied name", () => {
+    const result = matchChecklistSections(
+      [sec("Rookie Autographs Red")],
+      [
+        { target: bscItem("a"), labels: ["Rookie Autographs Red X"] },
+        { target: bscItem("b"), labels: ["Rookie Autographs Red Y"] },
+      ],
+    );
+    expect(result.matches).toEqual([]);
+    expect(result.unmatchedSectionKeys).toEqual(["rookie autographs red"]);
+    expect(result.tiedSectionKeys).toEqual([]);
   });
 
   test("a near name with no word in common is never matched", () => {

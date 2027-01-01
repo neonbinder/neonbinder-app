@@ -178,6 +178,12 @@ be more trusted than an uploaded checklist."
      Check the pairs the dialog opened with, too: a checklist section can sit in
      the wrong set. DETACH the section, never the marketplace set, before the
      first save.
+   - When the checklist is the only source with lists and no saved set of that
+     step has a checklist link yet, the checklist's lists for the step open
+     already kept, in dialog.sets, not Pending: an empty actions list saves them.
+     DISBAND removes one and it goes back to Pending; a PROMOTE_ move on a list
+     already kept is refused. With two or more sources, lists that didn't match
+     stay Pending and need a keep.
    - For parallels the dialog's Base check is in the answers: each Pending
      marketplace item carries baseCheck (verdict match, mismatch or unverifiable,
      and the reason in the dialog's own words). A mismatch is not listed in
@@ -219,7 +225,8 @@ be more trusted than an uploaded checklist."
    - set_attributes returns the grid's rows (100 a call: follow nextCursor), each
      with its stored values, the Total Cards the step offers (offeredTotal) and
      fieldsOff, the fields that do not apply to that row. catalog lists the
-     attributes a feature change may set.
+     attributes a feature change may set. After the inserts and their parallels
+     come the lists under every other variant type (Mail-In, Promo and so on).
    - set_attributes_save takes at most 100 changes and applies or refuses each on
      its own: read results, one entry per change. Change only what a source
      supports and leave the rest blank. The one exception is an autograph format:
@@ -242,6 +249,17 @@ Fetch and Build It
   return at once; set_setup is how you watch them. Call set_setup no faster than
   once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1 until
   the first ask settles; call set_fetch once, then poll.
+- Every Fetch asks BuySportsCards for all of the set's variant types and adds
+  the ones the set lacks. That sync can take a BuySportsCards link off a variant type BuySportsCards no longer
+  returns; the Variant Types column then shows a notice. The Fetch also stores
+  BuySportsCards' lists under every other variant type (Mail-In, Promo and so
+  on) by itself, when that type has none yet and the set's build isn't
+  finished: there is no Reconcile step for them, the build covers them, and
+  SportLots isn't used for them. When lists of one type share a name, those
+  aren't stored and that type's column says so; the rest are stored. No tool
+  returns either notice. If two bsc fetch lines in set_setup share a label (it
+  doesn't say which type a line is under), ask the admin before you build. In
+  your report, say the Variant Types column may show a removed link.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
   the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the

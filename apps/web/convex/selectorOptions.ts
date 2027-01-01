@@ -14375,6 +14375,7 @@ type EnsureSelectorOptionsResult = {
   reason: string;
   skippedSides: Array<"bsc" | "sportlots">;
   pausedSides: Array<"bsc" | "sportlots">;
+  answeredEmpty?: boolean;
 };
 
 const ensureSelectorOptionsReturns = v.object({
@@ -14395,6 +14396,12 @@ const ensureSelectorOptionsReturns = v.object({
    * reason and coverage subtracts it the same way.
    */
   pausedSides: v.array(platformSideValidator),
+  /**
+   * NEO-1076 — at `variantType` only: `reason` is "error" but every side asked
+   * answered, with no variant types. Absent on a side that failed or a sync
+   * that threw.
+   */
+  answeredEmpty: v.optional(v.boolean()),
 });
 
 /** The arguments of `ensureSelectorOptions` less the validator. */
@@ -14611,6 +14618,7 @@ async function ensureSelectorOptionsFor(
       pausedSides: Array<"bsc" | "sportlots">;
       twinsLeft: TwinLeftEntry[];
       twinsLeftTotal: number;
+      answeredEmpty?: boolean;
     };
     if (level === "setName") {
       if (!yearId) {
@@ -14794,6 +14802,7 @@ async function ensureSelectorOptionsFor(
       reason: res.success ? "synced" : "error",
       skippedSides: res.skippedSides,
       pausedSides: res.pausedSides,
+      ...(level === "variantType" && res.answeredEmpty ? { answeredEmpty: true } : {}),
     };
   } catch (e) {
     // Raw exception detail → logs only; reactive `message` stays generic.
@@ -14906,6 +14915,12 @@ type AggregatedSyncResult = {
    */
   twinsLeft: TwinLeftEntry[];
   twinsLeftTotal: number;
+  /**
+   * NEO-1076 — `success: false` only because nothing came back: every side that
+   * was asked answered. Set at that one return, so a thrown sync (whose
+   * `failedPlatforms` is also empty) never reads as an empty answer.
+   */
+  answeredEmpty?: boolean;
 };
 
 const EMPTY_SYNC_RESULT = {
@@ -15041,6 +15056,8 @@ const fetchAggregatedOptionsReturns = v.object({
   /** NEO-325 — see `AggregatedSyncResult.twinsLeft`. */
   twinsLeft: v.array(twinLeftEntryValidator),
   twinsLeftTotal: v.number(),
+  /** NEO-1076 — see `AggregatedSyncResult.answeredEmpty`. */
+  answeredEmpty: v.optional(v.boolean()),
 });
 
 /** The arguments of `fetchAggregatedOptions` less the validator. */
@@ -15677,6 +15694,7 @@ async function fetchAggregatedOptionsFor(
         failedPlatforms: Object.keys(platformErrors),
         skippedSides,
         pausedSides: pausedList,
+        ...(Object.keys(platformErrors).length === 0 ? { answeredEmpty: true } : {}),
       };
     }
 

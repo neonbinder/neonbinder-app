@@ -9,8 +9,8 @@
 //      Autographs 2 (96 cards), each "NNO only", and "Skipped lines (1)", that one
 //      "Above the column headings" (the title line). Save: "Checklist saved: 3 sections, 96 cards."
 //   2. Name proof: the Inserts column's first visit opens Reconcile Inserts with the
-//      checklist's sections; Player Autographs is made its own set (Back and Forward step
-//      through the pick), and its sync (the stored section, no marketplace: a checklist-only
+//      checklist's two insert sections already kept (NEO-1108) and both are saved as their own
+//      sets; Player Autographs is picked (Back and Forward step through the pick), and its sync (the stored section, no marketplace: a checklist-only
 //      fetch, so no Match Cards) saves the section's 38 cards and opens the Tidy Up walk
 //      (NEO-645), every name being new in the custom sport. The Player Autographs block prints
 //      "Owusu-Asiedu | Avery"; his card in the walk reads "#NNO · Avery Owusu-Asiedu" and asks
@@ -24,7 +24,7 @@
 // under `E2E Test Sport <w>` › 2026 › Topps (drillToCustom, up to the set: the set's own
 // attributes hold its checklist). No marketplace id anywhere beneath it. The custom sport has no
 // players and no Wikidata config, so every name in the section is a new player with no lookup.
-// The set keeps its `Insert` › `Player Autographs` row and that row's 38 saved cards (NEO-645:
+// The set keeps its `Insert` › `Dual Autographs` row (no cards), its `Player Autographs` row and that row's 38 saved cards (NEO-645:
 // the cards save before the walk opens; per attempt, read by no other spec); no player or team
 // is written (the walk is left with Save for later). The checklist is removed.
 //
@@ -55,6 +55,8 @@ import {
 const FILE = "2026-onyx-vintage-baseball.pdf";
 const PDF = new URL(`../../fixtures/checklists/${FILE}`, import.meta.url).pathname;
 const SECTION = "Player Autographs";
+/** The other section Reconcile Inserts keeps; its cards are never fetched. */
+const OTHER_SECTION = "Dual Autographs";
 /** Printed "Owusu-Asiedu" under Last Name and "Avery" under First Name, in Player Autographs. */
 const PLAYER = "Avery Owusu-Asiedu";
 /** Player Autographs' rows: the cards its fetch saves, and the bound on the walk past them. */
@@ -88,7 +90,7 @@ test(
     for (const [name, cards] of [
       ["Base Cards", 56],
       [SECTION, 38],
-      ["Dual Autographs", 2],
+      [OTHER_SECTION, 2],
     ] as const) {
       const row = sections.getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
       await expect(row.getByRole("cell")).toHaveText([String(cards), "NNO only"]);
@@ -111,13 +113,18 @@ test(
     // ══ 2. NAME PROOF: a section the set's sync reads ══
     await selectOrCreate(page, "Variant Types", "Insert", { via: "list" });
     // A hand-made set with a stored checklist: the Inserts column's first visit offers its
-    // sections (Base Cards is the base's, so only the other two are listed).
+    // sections. The checklist is the only source, so the two that are inserts open kept, in Ready
+    // (NEO-1108); Base Cards is the base's, so it is not among them.
     const reconcile = page.getByRole("dialog", { name: "Reconcile Inserts" });
     await expect(reconcile).toBeVisible();
-    await reconcile.getByRole("button", { name: `Make its own set from checklist section: ${SECTION}` }).click();
-    await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${SECTION}` })).toHaveValue(SECTION);
-    await reconcile.getByRole("button", { name: "Save 1 set", exact: true }).click();
+    await expect(reconcile.getByRole("heading", { name: "Ready (2)", exact: true, level: 3 })).toBeVisible();
+    for (const name of [SECTION, OTHER_SECTION]) {
+      await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true })).toHaveValue(name);
+    }
+    await expectAccessible(page, { within: reconcile, label: "Reconcile Inserts dialog with the checklist's lists kept" });
+    await reconcile.getByRole("button", { name: "Save 2 sets", exact: true }).click();
     await expect(reconcile).toBeHidden();
+    await expect(columnOption(page, "Inserts", OTHER_SECTION)).toBeVisible();
     await columnOption(page, "Inserts", SECTION).click();
     await expect(columnSelection(page, "Inserts", SECTION)).toBeVisible();
     // Navigation lives in the URL: Back is the Insert type with nothing picked, Forward the section's set.

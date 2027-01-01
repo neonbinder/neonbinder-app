@@ -5,7 +5,10 @@
  *
  * The rows, in order: the whole set; the Base; the Base's parallels (the Parallel variant type's own
  * parallels, one level down); then each insert A to Z, each with its parallels beneath it in their own
- * order. The chain of a row is root first and ends at the row itself (it feeds the grid's title
+ * order; then (NEO-1104) the lists under every other variant type (Mail-In, Promo, ...), type by type in
+ * set order, each type's lists A to Z. Those lists are insert rows without the Insert type's own
+ * things: no sub-variants (they live only under Insert types), so no "Self Titled Parallels" switch.
+ * The chain of a row is root first and ends at the row itself (it feeds the grid's title
  * placeholders; the server ignores it).
  */
 
@@ -49,10 +52,15 @@ export interface AttributesRowsInput<C> {
   parallelType: Row | null | undefined;
   insertType: Row | null | undefined;
   insertTree: ReadonlyArray<{ insert: Row; parallels: readonly Row[] }> | undefined;
+  /** NEO-1104: the other variant types in set order (`otherVariantTypesOf`), each with its lists. */
+  otherTypes?: ReadonlyArray<{ type: Row; lists: readonly Row[] | undefined }>;
 }
 
+/** The order the grid reads inserts (and the other types' lists) in. */
+const byNameAtoZ = (a: Row, b: Row) => a.value.localeCompare(b.value, undefined, { sensitivity: "base", numeric: true });
+
 export function attributesRowsOf<C>(input: AttributesRowsInput<C>): AttributesRow<C | Row>[] {
-  const { set, setChain, base, baseParallels, parallelType, insertType, insertTree } = input;
+  const { set, setChain, base, baseParallels, parallelType, insertType, insertTree, otherTypes } = input;
   const out: AttributesRow<C | Row>[] = [
     {
       option: set,
@@ -87,9 +95,7 @@ export function attributesRowsOf<C>(input: AttributesRowsInput<C>): AttributesRo
     });
   }
   // Inserts read A to Z in this grid; each keeps its own parallels beneath it, in their own order.
-  const insertsAtoZ = [...(insertTree ?? [])].sort((a, b) =>
-    a.insert.value.localeCompare(b.insert.value, undefined, { sensitivity: "base", numeric: true }),
-  );
+  const insertsAtoZ = [...(insertTree ?? [])].sort((a, b) => byNameAtoZ(a.insert, b.insert));
   for (const { insert, parallels } of insertsAtoZ) {
     // The insert's chain, root first: the set's own, the Insert variant type, the insert.
     const chain: Array<C | Row> = [...(setChain ?? []), ...(insertType ? [insertType] : []), insert];
@@ -111,6 +117,18 @@ export function attributesRowsOf<C>(input: AttributesRowsInput<C>): AttributesRo
         parentId: insert._id,
         parallelCount: 0,
         chain: [...chain, option],
+      });
+    }
+  }
+  for (const { type, lists } of otherTypes ?? []) {
+    for (const option of [...(lists ?? [])].sort(byNameAtoZ)) {
+      out.push({
+        option,
+        depth: 0,
+        parallels: NO_ROWS,
+        role: "insert",
+        parallelCount: 0,
+        chain: [...(setChain ?? []), type, option],
       });
     }
   }

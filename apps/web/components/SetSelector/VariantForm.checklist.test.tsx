@@ -200,11 +200,10 @@ describe("VariantForm — the checklist opens Reconcile", () => {
       fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
     );
     await renderForm();
-    fireEvent.click(
-      await screen.findByLabelText("Make its own set from checklist section: FUTURE STARS"),
-    );
+    // NEO-1108: a checklist alone starts kept, so Save is all it takes.
+    const save = await screen.findByText(/Save 1 set/);
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 set/));
+      fireEvent.click(save);
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
     expect(mockStore.mock.calls[0][0].reconciledItems).toEqual([

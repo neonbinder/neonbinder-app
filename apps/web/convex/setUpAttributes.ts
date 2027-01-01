@@ -5,10 +5,11 @@
  *
  *   grid({ setId, cursor? })      the grid's rows (`attributesRowsOfSet`, PR 1's `attributesRowsOf`:
  *                                 the whole set, the Base, the Base's parallels, then each insert A to
- *                                 Z with its parallels), each with the values the grid's cells show
- *                                 and the Total Cards the Attributes step would offer
- *                                 (`offeredTotalOf`, which `fillOfferedTotals` writes). At most 100
- *                                 rows a call; `nextCursor` says where the next page starts.
+ *                                 Z with its parallels, then the lists under every other variant type,
+ *                                 NEO-1104), each with the values the grid's cells show and the Total
+ *                                 Cards the Attributes step would offer (`offeredTotalOf`, which
+ *                                 `fillOfferedTotals` writes). At most 100 rows a call; `nextCursor`
+ *                                 says where the next page starts.
  *   save({ setId, changes })      at most 100 changes, one existing mutation each, in the order given:
  *                                 `setSelectorOptionListingShortName`,
  *                                 `setSelectorOptionParallelsNameThemselves`, `setAutographFormat`

@@ -14,6 +14,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import ReconciliationModal, { type InsertPlacementOptions } from "./ReconciliationModal";
+import { matchChecklistSections } from "../../convex/setReconciliation";
 import { scopedPendingOf } from "../../convex/lib/reconcile/pendingView";
 import type { Placement } from "../../convex/lib/reconcile/reconcileTypes";
 import {
@@ -74,17 +75,48 @@ const CHECKLIST: ReconcileChecklist = {
   matches: [{ sectionKey: "k-red", target: { kind: "item", side: "bsc", platformValue: GOLD.platformValue }, confidence: 0.8 }],
 };
 
-const CASES: Case[] = [
-  {
-    name: "two sides: a pair, the rest pending, SportLots names of other sets left out",
-    setName: "Topps Chrome",
-    manufacturer: "Topps",
-    initialData: {
-      autoMatched: [PAIR],
-      unmatchedBsc: [GOLD, PURPLE],
-      unmatchedSl: [SL_PURPLE, SL_OTHER],
-    },
+/** Two saved rows the matcher ties "Bomb Squad" on (the set's name comes off a row's front). */
+const TIED_ROWS = ["Bomb Squad", "Topps Chrome Bomb Squad"].map((value, i) => ({
+  existingId: `row-tied-${i}` as Id<"selectorOptions">,
+  value,
+  platformData: {},
+}));
+const TIED_SECTIONS: ReconcileChecklist["sections"] = [
+  { sectionKey: "k-future", name: "Future Stars", kind: "other" },
+  { sectionKey: "k-bomb", name: "Bomb Squad", kind: "other" },
+];
+const TIED: Case = {
+  name: "a section two saved rows tie on is not kept by default",
+  setName: "Topps Chrome",
+  manufacturer: "Topps",
+  existingRows: TIED_ROWS,
+  checklist: {
+    scope: "other",
+    rowLinks: [],
+    sections: TIED_SECTIONS,
+    ...matchChecklistSections(
+      TIED_SECTIONS.map((s) => ({ sectionKey: s.sectionKey, name: s.name, kind: "other" as const })),
+      TIED_ROWS.map((r) => ({ target: { kind: "row" as const, rowId: r.existingId }, labels: [r.value] })),
+      { setNames: ["Topps Chrome"] },
+    ),
   },
+  initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] },
+};
+
+const TWO_SIDED: Case = {
+  name: "two sides: a pair, the rest pending, SportLots names of other sets left out",
+  setName: "Topps Chrome",
+  manufacturer: "Topps",
+  initialData: {
+    autoMatched: [PAIR],
+    unmatchedBsc: [GOLD, PURPLE],
+    unmatchedSl: [SL_PURPLE, SL_OTHER],
+  },
+};
+
+const CASES: Case[] = [
+  TWO_SIDED,
+  TIED,
   {
     name: "SportLots 'show all' open from the start (a name twin opened the dialog)",
     setName: "Topps Chrome",
@@ -120,6 +152,22 @@ const CASES: Case[] = [
     manufacturer: "Topps",
     extraSlPrefixes: ["1999 Pinnacle"],
     initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [SL_PURPLE, SL_OTHER] },
+  },
+  {
+    name: "a checklist that is the only source starts kept (Inserts), the other kind still Pending",
+    setName: "Topps Chrome",
+    manufacturer: "Topps",
+    checklist: { ...CHECKLIST, scope: "other", matches: [], rowLinks: [] },
+    showAllChecklistInitially: true,
+    initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] },
+  },
+  {
+    name: "a checklist that is the only source starts kept (Parallels)",
+    setName: "Topps Chrome",
+    manufacturer: "Topps",
+    checklist: { ...CHECKLIST, matches: [], rowLinks: [] },
+    showAllChecklistInitially: true,
+    initialData: { autoMatched: [], unmatchedBsc: [], unmatchedSl: [] },
   },
   {
     name: "a checklist for Parallels lists only the Base's coloured runs, the matched one pre-joined",
@@ -256,9 +304,24 @@ describe("Save as the dialog opens sends the items the server builds", () => {
   );
 });
 
+describe("a tied section (NEO-1108)", () => {
+  it("stays in Pending in the dialog and on the server", () => {
+    renderDialog(TIED);
+    expect(TIED.checklist!.tiedSectionKeys).toEqual(["k-bomb"]);
+    expect(pendingNamesInDialog().checklist).toEqual(["Bomb Squad"]);
+    expect(serverSide(TIED).scoped.checklist.map((i) => i.value)).toEqual(["Bomb Squad"]);
+  });
+
+  it("is carried from the fetch by the form and by the server", () => {
+    const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
+    expect(read("./VariantForm.tsx")).toContain("tiedSectionKeys: reconciliationData.checklist.tiedSectionKeys,");
+    expect(read("../../convex/setUpReconcile.ts")).toContain("tiedSectionKeys: result.checklist.tiedSectionKeys,");
+  });
+});
+
 describe("a replayed 'Keep all' sends the items the dialog sends", () => {
   it("BSC: PROMOTE_SOLO_MANY over what the column lists, then Save", async () => {
-    const c = CASES[0];
+    const c = TWO_SIDED;
     const { onConfirm } = renderDialog(c);
     const { seed, scoped, itemsOf } = serverSide(c);
     fireEvent.click(screen.getByRole("button", { name: /^Keep all( \d+)?, BSC sets?$/ }));
@@ -271,7 +334,7 @@ describe("a replayed 'Keep all' sends the items the dialog sends", () => {
   });
 
   it("SportLots: the same, over the prefix-filtered list", async () => {
-    const c = CASES[0];
+    const c = TWO_SIDED;
     const { onConfirm } = renderDialog(c);
     const { seed, scoped, itemsOf } = serverSide(c);
     fireEvent.click(screen.getByRole("button", { name: /^Keep all( \d+)?, SportLots sets?$/ }));

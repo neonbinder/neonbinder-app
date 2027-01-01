@@ -50,6 +50,20 @@ export function variantTypeOfKind<T extends VariantKindRow>(
 }
 
 /**
+ * NEO-1104 (Jason: the lists under every variant type BSC has "show up in Attributes"): the set's
+ * variant types that are not Base, Insert or Parallel (Mail-In, Promo, ...), in set order (the set
+ * row's `children`). The Attributes rows of the screen and of `setUpAttributes.grid` both follow it.
+ */
+export function otherVariantTypesOf<T extends VariantKindRow & { _id: string }>(
+  types: readonly T[] | undefined,
+  setChildren: readonly string[] | undefined,
+): T[] {
+  const position = new Map((setChildren ?? []).map((id, i) => [id, i]));
+  const at = (row: T) => position.get(row._id) ?? Number.MAX_SAFE_INTEGER;
+  return (types ?? []).filter((row) => variantTypeKind(row) === undefined).sort((a, b) => at(a) - at(b));
+}
+
+/**
  * A finished build (NEO-940): the set has build rows and every one is built or skipped. The wizard's
  * Attributes step reads it to say Next instead of Build it (and to skip the Total Cards fill), and the
  * MCP's `set_build` reads it to skip the same fill. `statuses` are the rows `setUp.jobs` shows (an
