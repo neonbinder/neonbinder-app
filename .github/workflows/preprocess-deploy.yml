@@ -139,7 +139,7 @@ jobs:
           echo "deploy_tag=sha-$SHORT" >> "$GITHUB_OUTPUT"
 
       - name: Auth to dev
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -168,7 +168,7 @@ jobs:
       # the production registry. The source had no such guard.
       - name: Re-auth to prod
         if: github.event_name == 'push'
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -217,7 +217,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -321,7 +321,7 @@ jobs:
           cache-dependency-path: services/preprocess/requirements*.txt
       - run: pip install -r requirements-dev.txt
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -346,7 +346,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -411,7 +411,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -447,7 +447,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -506,7 +506,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -592,7 +592,7 @@ jobs:
           cache-dependency-path: services/preprocess/requirements*.txt
       - run: pip install -r requirements-dev.txt
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -612,7 +612,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -670,7 +670,7 @@ jobs:
       run:
         working-directory: ${{ github.workspace }}
     steps:
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -758,7 +758,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -876,7 +876,7 @@ jobs:
         working-directory: services/preprocess
         run: pip install -r requirements-dev.txt
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -893,7 +893,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -1012,7 +1012,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -1043,7 +1043,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS_DEV }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER_DEV }}
@@ -1095,7 +1095,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -1204,7 +1204,7 @@ jobs:
         working-directory: services/preprocess
         run: pip install -r requirements-dev.txt
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -1221,7 +1221,7 @@ jobs:
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
 
       - id: probe-token
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
@@ -1328,7 +1328,7 @@ jobs:
       run:
         working-directory: ${{ github.workspace }}
     steps:
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER_PREPROCESS }}
           service_account: ${{ secrets.GCP_SA_PREPROCESS_DEPLOYER }}
