@@ -29,7 +29,7 @@ import { isEditableTarget } from "@/lib/dom/is-editable-target";
  * asks first.
  *
  * One save at a time: a photo's Approve or Reject pressed during one waits its
- * turn. A finished checklist leads on to the next one.
+ * turn. A checklist finished here opens the next one by itself.
  *
  * The checklist list counts many rows, so it is read on demand and again after
  * each action, never subscribed to; while a whole-checklist pass finishes in
@@ -123,6 +123,8 @@ function titleOf(refs: Pick<ChecklistRow, "set" | "variant">): string {
 interface Listing {
   rows: ChecklistRow[];
   next: ListPage["next"];
+  /** Which read this was, in the order asked (`reload` answers the number). */
+  asked: number;
 }
 
 /**
@@ -185,7 +187,7 @@ function useChecklists() {
   const latest = useRef(0);
 
   /** Every page already on screen; a page that came back with none to show is read past. */
-  const read = async (): Promise<Listing> => {
+  const read = async (): Promise<Omit<Listing, "asked">> => {
     const rows: ChecklistRow[] = [];
     let after: ListPage["next"] = null;
     for (let done = 0; done < pages.current || rows.length === 0; done++) {
@@ -198,12 +200,13 @@ function useChecklists() {
   };
 
   // Only the newest read lands: an older one answering late would put stale counts back.
+  // Answers the number of the read it asked for.
   const reload = () => {
     const mine = ++latest.current;
     void read().then(
       (result) => {
         if (mine !== latest.current) return;
-        setListing(result);
+        setListing({ ...result, asked: mine });
         setFailed(false);
         setLoading(false);
       },
@@ -213,10 +216,13 @@ function useChecklists() {
         setLoading(false);
       },
     );
+    return mine;
   };
 
   const first = useEffectEvent(reload);
-  useEffect(() => first(), []);
+  useEffect(() => {
+    first();
+  }, []);
 
   const more = () => {
     if (loading) return;
@@ -256,11 +262,14 @@ function useOpenChecklist(checklistId: string | null, listing: Listing | undefin
 export default function ScanPhotoQueue({
   openId,
   onOpen,
+  onMoveOn,
   onBack,
   listRef,
 }: {
   openId: string | null;
   onOpen: (checklistId: string) => void;
+  /** Opens a checklist in the finished one's place. */
+  onMoveOn: (checklistId: string) => void;
   onBack: () => void;
   /** The list pane: the page sends the keyboard here when a checklist closes. */
   listRef: Ref<HTMLElement>;
@@ -429,17 +438,32 @@ export default function ScanPhotoQueue({
   // Every page read so far, not only each page by itself.
   const rows = waitingFirst(listing?.rows ?? []);
 
-  // The checklists above the open one when it was opened: "Next checklist" is
-  // the first after it that isn't one of those. It may have moved, or gone.
+  // The checklists above the open one when it was opened: the next one is the
+  // first after it that isn't one of those. It may have moved, or gone.
   const [above, setAbove] = useState<{ of: string; ids: string[] } | null>(null);
   if (openId && listing && above?.of !== openId) {
     const at = rows.findIndex((row) => row.checklistId === openId);
     setAbove({ of: openId, ids: rows.slice(0, Math.max(at, 0)).map((row) => row.checklistId) });
   } else if (!openId && above) setAbove(null);
+  const others = rows.filter((row) => row.checklistId !== openId);
+  // The checklists emptied in this visit, each with the read asked as it did. The
+  // list may still hold one until that read, or a later one, lands.
+  const [finished, setFinished] = useState<ReadonlyMap<string, number>>(new Map());
+  const unfinished = others.filter((row) => (finished.get(row.checklistId) ?? 0) <= (listing?.asked ?? 0));
   const nextId =
     above && above.of === openId
-      ? rows.find((row) => row.checklistId !== openId && !above.ids.includes(row.checklistId))?.checklistId
+      ? unfinished.find((row) => !above.ids.includes(row.checklistId))?.checklistId
       : undefined;
+  // A checklist finished here moves on by itself, round to those above once none is below.
+  const onwardId =
+    above && above.of === openId
+      ? (unfinished.find((row) => !above.ids.includes(row.checklistId)) ?? unfinished[0])?.checklistId
+      : undefined;
+  // The checklist just opened by itself, until its review is up.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  // Said when one opens by itself and the keyboard stays where it was; only for that checklist.
+  const [opened, setOpened] = useState<{ of: string; words: string } | null>(null);
+  if (opened && opened.of !== openId) setOpened(null);
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -477,6 +501,7 @@ export default function ScanPhotoQueue({
                   return (
                     <li key={row.checklistId}>
                       <button
+                        ref={listButtonRef}
                         type="button"
                         aria-current={open ? "true" : undefined}
                         onClick={() => onOpen(row.checklistId)}
@@ -512,6 +537,10 @@ export default function ScanPhotoQueue({
         <section aria-label="Review" className="min-w-0">
           {/* Floats at the foot of the page; here in the tab order so Undo is a few Shift+Tabs back. */}
           <NoticeLine notice={notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
+          {/* Always here, outside the keyed review, so what it is given is announced. */}
+          <p role="status" className="sr-only">
+            {opened?.words}
+          </p>
           {openId ? (
             <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
               <ChecklistPhotos
@@ -522,8 +551,25 @@ export default function ScanPhotoQueue({
                 onReject={rejectPhotos}
                 onApproveAll={approveAll}
                 onRejectAll={rejectAll}
-                onEmptied={() => reload()}
+                onEmptied={() => {
+                  const asked = reload();
+                  setFinished((before) => new Map(before).set(openId, asked));
+                }}
                 onNext={nextId ? () => onOpen(nextId) : undefined}
+                onMoveOn={
+                  onwardId
+                    ? () => {
+                        setMovedTo(onwardId);
+                        onMoveOn(onwardId);
+                      }
+                    : undefined
+                }
+                listPending={!listing && !failed}
+                movedOn={movedTo === openId}
+                onArrived={(unfocused) => {
+                  setMovedTo(null);
+                  if (unfocused !== null) setOpened({ of: openId, words: `Opened ${unfocused}.` });
+                }}
                 onBack={onBack}
               />
             </Sentry.ErrorBoundary>
@@ -641,6 +687,10 @@ function ChecklistPhotos({
   onRejectAll,
   onEmptied,
   onNext,
+  onMoveOn,
+  listPending,
+  movedOn,
+  onArrived,
   onBack,
 }: {
   checklistId: Id<"selectorOptions">;
@@ -655,6 +705,14 @@ function ChecklistPhotos({
   onEmptied: () => void;
   /** Opens the checklist after this one; absent when there is none. */
   onNext: (() => void) | undefined;
+  /** Opens the next checklist in this one's place; absent when no other is listed. */
+  onMoveOn: (() => void) | undefined;
+  /** The checklist list hasn't answered yet. */
+  listPending: boolean;
+  /** This one was opened by itself, from a finished checklist. */
+  movedOn: boolean;
+  /** Given its title when it opened by itself and left the keyboard where it was, else null. */
+  onArrived: (unfocused: string | null) => void;
   onBack: () => void;
 }) {
   const { results, status, loadMore } = usePaginatedQuery(
@@ -683,6 +741,15 @@ function ChecklistPhotos({
     if (empty) emptied();
   }, [empty]);
 
+  // Seen with photos here and now empty: the next checklist opens by itself. One
+  // already empty when opened (an old link, a stale row) stays, so two never bounce.
+  const finished = empty && order.length > 0;
+  const leaving = finished && onMoveOn !== undefined;
+  const moveOn = useEffectEvent(() => onMoveOn?.());
+  useEffect(() => {
+    if (leaving) moveOn();
+  }, [leaving]);
+
   // The name outlives the last photo and the list's line, so an emptied checklist still says what it was.
   const named = row ? titleOf(row) : ordered[0] ? titleOf(ordered[0].card) : null;
   const [title, setTitle] = useState(named);
@@ -697,7 +764,16 @@ function ChecklistPhotos({
   });
 
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  const arrive = useEffectEvent(() => {
+    const active = document.activeElement;
+    // Opened by itself: a keyboard that has gone off to something else stays there,
+    // and the title is said instead. Not once the heading has it, so it is never read twice.
+    let unfocused: string | null = null;
+    if (!movedOn || !active || active === document.body) heading.current?.focus();
+    else if (active !== heading.current) unfocused = title;
+    onArrived(unfocused);
+  });
+  useEffect(() => arrive(), []);
 
   // Where the keyboard goes once the photos just decided have left the list:
   // "Select all shown" after several (or after a reject, so Undo is close
@@ -715,12 +791,18 @@ function ChecklistPhotos({
     const left = !active || active === document.body || !active.isConnected;
     if (!left && active !== due.from && active !== region.current) return;
     const next = ordered.find((p) => due.after.includes(p.photoId)) ?? ordered[ordered.length - 1];
-    if (!next) heading.current?.focus();
-    else if (due.toSelectAll) selectAll.current?.focus();
+    // About to move on: the new heading takes the keyboard, so this one is not read first.
+    if (!next) {
+      if (!leaving) heading.current?.focus();
+    } else if (due.toSelectAll) selectAll.current?.focus();
     else boxes.current.get(next.photoId)?.focus();
   });
 
   const off = saving.length > 0;
+  // A whole checklist is decided only once its photos are on screen: one opened by
+  // itself puts these buttons where the last one's were pressed.
+  const unseen = ordered.length === 0;
+  const allOff = off || unseen;
   const busy = saving[0]?.key ?? null;
   const queued = new Set(saving.map((entry) => entry.key));
   /** This photo is being decided, or is about to be. */
@@ -754,11 +836,15 @@ function ChecklistPhotos({
 
   const [asking, setAsking] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  // Bumped once a whole-checklist reject lands: after the dialog has handed focus back, the heading takes it.
-  const [rejectedAll, setRejectedAll] = useState(0);
+  // Bumped once a whole checklist is decided: the heading takes the keyboard (after a reject's
+  // dialog has handed it back), unless about to move on, as above.
+  const [decidedAll, setDecidedAll] = useState(0);
+  const holdHeading = useEffectEvent(() => {
+    if (!leaving) heading.current?.focus();
+  });
   useEffect(() => {
-    if (rejectedAll) heading.current?.focus();
-  }, [rejectedAll]);
+    if (decidedAll) holdHeading();
+  }, [decidedAll]);
 
   // How many photos were listed at the last press of "Show more photos".
   const [shownBefore, setShownBefore] = useState<number | null>(null);
@@ -783,8 +869,8 @@ function ChecklistPhotos({
 
   return (
     <div ref={region} tabIndex={-1} role="group" aria-label="Photo review" className="space-y-4 rounded-md focus-outline">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        <div className="min-w-0 sm:flex-1">
           <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold text-ink wrap-anywhere focus:outline-none">
             {title ?? "Photos"}
           </h3>
@@ -793,19 +879,19 @@ function ChecklistPhotos({
           </p>
         </div>
         {!empty && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-nowrap">
             <NeonButton
               type="button"
               variant="primary"
               className="max-sm:min-h-11"
-              aria-disabled={off || undefined}
+              aria-disabled={allOff || undefined}
               onClick={() =>
-                !off &&
+                !allOff &&
                 void onApproveAll(checklistId).then((approved) => {
                   // The buttons go once the list empties; a keyboard that has moved off stays put.
                   const active = document.activeElement;
                   const here = !active || active === document.body || region.current?.contains(active);
-                  if (approved && here) heading.current?.focus();
+                  if (approved && here) setDecidedAll((n) => n + 1);
                 })
               }
             >
@@ -816,9 +902,9 @@ function ChecklistPhotos({
               variant="negative"
               outline
               className="max-sm:min-h-11"
-              aria-disabled={off || undefined}
+              aria-disabled={allOff || undefined}
               onClick={() => {
-                if (off) return;
+                if (allOff) return;
                 setRefusal(null);
                 setAsking(true);
               }}
@@ -840,13 +926,14 @@ function ChecklistPhotos({
             void onRejectAll(checklistId).then((why) => {
               if (why !== null) return setRefusal(why);
               setAsking(false);
-              setRejectedAll((n) => n + 1);
+              setDecidedAll((n) => n + 1);
             })
           }
         />
       )}
 
-      {empty ? (
+      {/* Nothing while the next one is on its way, or may be: no box to flash by. */}
+      {leaving || (finished && listPending) ? null : empty ? (
         <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-rule-strong p-4">
           <p className="text-sm text-ink-2">Nothing left to review here. Nice.</p>
           <div className="flex flex-wrap gap-2">
