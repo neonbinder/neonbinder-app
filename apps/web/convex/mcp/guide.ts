@@ -249,10 +249,9 @@ Fetch and Build It
   return at once; set_setup is how you watch them. Call set_setup no faster than
   once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1 until
   the first ask settles; call set_fetch once, then poll.
-- The Fetch asks BuySportsCards again for the set's variant types while Inserts
-  or Parallels are missing or have no BuySportsCards link. That sync can take a
-  BuySportsCards link off a variant type BuySportsCards no longer returns; the
-  Variant Types column then shows a notice. The Fetch also stores
+- Every Fetch asks BuySportsCards for all of the set's variant types. That sync
+  can take a BuySportsCards link off a variant type BuySportsCards no longer
+  returns; the Variant Types column then shows a notice. The Fetch also stores
   BuySportsCards' lists under every other variant type (Mail-In, Promo and so
   on) by itself, when that type has none yet and the set's build isn't
   finished: there is no Reconcile step for them, the build covers them, and

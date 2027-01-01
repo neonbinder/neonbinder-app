@@ -292,8 +292,8 @@ describe("fetchOptions", () => {
       "Chrome",
     ]);
     expect(lines.filter((l) => l.variantTypeId === parallelType)).toHaveLength(2);
-    // The lists were asked for; no card list was.
-    expect(wire.options).toHaveLength(2);
+    // The variant types and each type's lists were asked for; no card list was.
+    expect(wire.options.map((filters) => filters.variant)).toEqual([undefined, ["insert"], ["parallel"]]);
     expect(wire.checklist).toHaveLength(0);
   });
 
@@ -326,7 +326,7 @@ describe("fetchOptions", () => {
     expect(await headers(t)).toHaveLength(300);
   });
 
-  test("starts the set's run, and a second call asks nothing new and adds no line", async () => {
+  test("starts the set's run, and a second call asks only the variant types again and adds no line", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedSet(t);
     expect(await t.run(async (ctx) => ctx.db.query("setUpRuns").collect())).toHaveLength(0);
@@ -336,8 +336,9 @@ describe("fetchOptions", () => {
     await fetchOptions(t, set);
 
     expect(await t.run(async (ctx) => ctx.db.query("setUpRuns").collect())).toHaveLength(1);
-    // The lists are kept under the run: once per variant type.
-    expect(wire.options).toHaveLength(optionsAsked);
+    // The lists are kept under the run: once per variant type. The variant types are not.
+    expect(wire.options).toHaveLength(optionsAsked + 1);
+    expect(wire.options[optionsAsked].variant).toBeUndefined();
     expect((await status(t, set)).lines).toHaveLength(4);
   });
 
@@ -394,11 +395,11 @@ describe("fetchOptions", () => {
 });
 
 /**
- * NEO-779 R-B1 — a linking run's Base that BSC never tagged `variant` gets it from
- * production's own variant-type sync, run by Fetch; R-B2 — that sync leaves the Base's
- * `setName` slot (Map Base's set id) exactly as it is.
+ * NEO-779 R-B1 — a Base that BSC never tagged `variant` gets it from production's own
+ * variant-type sync, which Fetch runs on every call (NEO-1108); R-B2 — that sync leaves
+ * the Base's `setName` slot (Map Base's set id) exactly as it is.
  */
-describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () => {
+describe("fetchOptions: the Base's BSC variant (NEO-779)", () => {
   /** The variant-type sync's own entry point (production's `fetchAggregatedOptions` at level variantType). */
   let aggregated: { mock: { calls: unknown[][] } };
   const variantSyncCalls = () =>
@@ -436,12 +437,12 @@ describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () =
     );
   });
 
-  test("runs the sync once: the Base gets its variant in its own slot and keeps its setName slot", async () => {
+  test("the Base gets its variant in its own slot and keeps its setName slot", async () => {
     const t = convexTest(schema, modules);
     const { set, base } = await seedSet(t);
     await mapBaseOnly(t, base);
     await startLinkingRun(t, set);
-    // Insert and Parallel stay listed, so their links stay and nothing else asks for the sync.
+    // Insert and Parallel stay listed, so their links stay.
     wire.variants = [
       { label: "Base", slug: "base" },
       { label: "Insert", slug: "insert" },
@@ -462,30 +463,43 @@ describe("fetchOptions: the Base's BSC variant in a linking run (NEO-779)", () =
     expect(row?.platformLabels?.bsc?.b0).toBe("2024 Bowman");
     expect(row?.primaryPlatformId?.bsc).toBe("b1");
 
-    // The Base now carries the tag: a second call (Map Base's askAgain) asks nothing more.
+    // A second call (Map Base's askAgain) asks again and leaves the Base as it is.
     await fetchOptions(t, set);
-    expect(variantSyncCalls()).toHaveLength(1);
+    expect(variantSyncCalls()).toHaveLength(2);
+    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman", b1: "base" });
   });
 
-  test("does not run on a brand-new run (the checklist builds the set)", async () => {
+  test("runs on a brand-new run too", async () => {
     const t = convexTest(schema, modules);
     const { set, base } = await seedSet(t);
     await mapBaseOnly(t, base);
+    wire.variants = [
+      { label: "Base", slug: "base" },
+      { label: "Insert", slug: "insert" },
+      { label: "Parallel", slug: "parallel" },
+    ];
 
     await fetchOptions(t, set);
 
-    expect(variantSyncCalls()).toHaveLength(0);
-    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman" });
+    expect(variantSyncCalls()).toHaveLength(1);
+    expect((await rowOf(t, base))?.platformData.bsc).toEqual({ b0: "2024-bowman", b1: "base" });
   });
 
-  test("does not run when the Base already carries a variant tag", async () => {
+  test("runs when every type is already linked, and changes no link", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedSet(t);
     await startLinkingRun(t, set);
+    wire.variants = [
+      { label: "Base", slug: "base" },
+      { label: "Insert", slug: "insert" },
+      { label: "Parallel", slug: "parallel" },
+    ];
+    const before = (await rowsUnder(t, "variantType", set)).map((row) => row.platformData);
 
     await fetchOptions(t, set);
 
-    expect(variantSyncCalls()).toHaveLength(0);
+    expect(variantSyncCalls()).toHaveLength(1);
+    expect((await rowsUnder(t, "variantType", set)).map((row) => row.platformData)).toEqual(before);
   });
 
   test("does not run while BSC is paused", async () => {
@@ -652,7 +666,7 @@ describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO
     expect(await labelsUnder(t, set, insert._id)).toEqual(["bsc:Anime", "bsc:Chrome"]);
   });
 
-  test("is asked on every call while a type is missing, and no more once both are linked", async () => {
+  test("is asked on every call, before and after every type is linked", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedTypes(t, [{ value: "Parallel", bsc: "parallel" }]);
     wire.variants = EVERY_TYPE.filter((v) => v.slug !== "insert");
@@ -661,12 +675,12 @@ describe("fetchOptions: Insert and Parallel types BSC was never asked about (NEO
     await fetchOptions(t, set);
     expect(variantSyncCalls()).toHaveLength(2);
 
-    // BSC fills Insert in later: the next call picks it up, and the one after asks nothing.
+    // BSC fills Insert in later: the next call picks it up, and the one after still asks.
     wire.variants = EVERY_TYPE;
     await fetchOptions(t, set);
     await fetchOptions(t, set);
 
-    expect(variantSyncCalls()).toHaveLength(3);
+    expect(variantSyncCalls()).toHaveLength(4);
     expect((await rowsUnder(t, "variantType", set)).map((r) => r.value).sort()).toEqual([
       "Base",
       "Insert",
@@ -895,6 +909,38 @@ describe("fetchOptions: variant types that are not Base, Insert or Parallel (NEO
     expect(await labelsUnder(t, set, types.Insert)).toContain("sportlots:Brand Thing");
     expect(await stored(t, types.Insert)).toEqual([]);
     expect(await stored(t, types.Parallel)).toEqual([]);
+  });
+
+  test("types the set lacks are added with their lists by one fetch, though Insert and Parallel are linked", async () => {
+    const t = convexTest(schema, modules);
+    const { set, types } = await seedTypes(t, [
+      { value: "Insert", bsc: "insert" },
+      { value: "Parallel", bsc: "parallel" },
+    ]);
+    wire.variants = [
+      { label: "Base", slug: "base" },
+      { label: "Insert", slug: "insert" },
+      { label: "Parallel", slug: "parallel" },
+      { label: "Mail-In", slug: "mail-in" },
+      { label: "Zebra Crossing", slug: "zebra-crossing" },
+    ];
+    wire.listsByVariant["zebra-crossing"] = [{ label: "Stripes", slug: "stripes" }];
+
+    await fetchOptions(t, set);
+
+    const rows = await rowsUnder(t, "variantType", set);
+    expect(rows.map((r) => r.value).sort()).toEqual(["Base", "Insert", "Mail-In", "Parallel", "Zebra Crossing"]);
+    for (const [title, slug, lists] of [
+      ["Mail-In", "mail-in", ["Box Topper", "Wrapper Redemption"]],
+      ["Zebra Crossing", "zebra-crossing", ["Stripes"]],
+    ] as const) {
+      const row = rows.find((r) => r.value === title)!;
+      expect(Object.values(row.platformData.bsc ?? {})).toEqual([slug]);
+      expect(Object.values(row.platformFacets?.bsc ?? {})).toEqual(["variant"]);
+      expect((await stored(t, row._id)).map((list) => list.value)).toEqual([...lists]);
+      expect(await labelsUnder(t, set, row._id)).toEqual(lists.map((name) => `bsc:${name}`));
+    }
+    expect(await labelsUnder(t, set, types.Insert)).toEqual(["bsc:Anime", "bsc:Chrome"]);
   });
 
   test("SportLots failing for a kindless type leaves the fetch answered", async () => {
@@ -1534,7 +1580,7 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
       });
     const base = await linked("Base", "base");
     const parallelType = await linked("Parallel", "parallel");
-    // What BSC lists for this set: with no Insert type, Fetch asks BSC for the types (NEO-1076).
+    // What BSC lists for this set: Fetch asks BSC for the types on every call (NEO-1108).
     wire.variants = [
       { label: "Base", slug: "base" },
       { label: "Parallel", slug: "parallel" },

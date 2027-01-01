@@ -6,8 +6,8 @@
  * open (every marketplace token read is bound to the caller's identity, so no
  * scheduled function can do this):
  *
- *   fetchOptions  asks BSC for the set's variant types again while Inserts or
- *                 Parallels are missing or have no BSC link (NEO-1076), then
+ *   fetchOptions  asks BSC for all of the set's variant types (every call,
+ *                 unless BSC is paused), then
  *                 asks for the lists under every variant type but the Base
  *                 (through the cached `fetchRawOptions` path), and writes one
  *                 LABELLED line per request that will be made: one per option
@@ -66,7 +66,7 @@ import { selectorValueKey } from "./selectorSyncMatch";
 import { buildIsFinished } from "./lib/setUpFacts";
 import type { RawOptionsResult } from "./lib/reconcile/reconcileTypes";
 import { pausedSides } from "./marketplacePause";
-import { slotEntries, slotFacet, slotIds } from "./platformSlots";
+import { slotIds } from "./platformSlots";
 import { bscLineFilters, bscRequestFilterSets } from "./lib/bscChecklistRequests";
 import { fetchCacheKey, type FetchCacheSide } from "./lib/fetchCacheKey";
 import { baseRequestsOf } from "./lib/setUpBaseRequests";
@@ -108,8 +108,6 @@ type LineContext = {
     kind: "base" | "insert" | "parallel" | null;
   }>;
   baseId?: Id<"selectorOptions">;
-  baseHasBscVariant?: boolean;
-  insertAndParallelHaveBscVariant?: boolean;
 };
 
 /**
@@ -180,10 +178,6 @@ export const lineContext = internalQuery({
     ),
     /** Exactly one Base, by the production reader; absent otherwise. */
     baseId: v.optional(v.id("selectorOptions")),
-    /** NEO-779: the Base holds a BSC slot tagged `variant` (only the variant-type sync writes one). */
-    baseHasBscVariant: v.optional(v.boolean()),
-    /** NEO-1076: the set has an Insert type AND a Parallel type, each holding a `variant`-tagged BSC slot. */
-    insertAndParallelHaveBscVariant: v.optional(v.boolean()),
   }),
   handler: async (ctx, args): Promise<LineContext> => {
     const set = await ctx.db.get(args.setId);
@@ -202,23 +196,13 @@ export const lineContext = internalQuery({
         (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
     );
     const picked = pickBaseVariantType(types);
-    const hasBscVariant = (type: Doc<"selectorOptions">) =>
-      slotEntries(type, "bsc").some((entry) => slotFacet(type, "bsc", entry.slot) === "variant");
     return {
-      insertAndParallelHaveBscVariant: (["insert", "parallel"] as const).every((kind) =>
-        types.some((type) => variantTypeKind(type) === kind && hasBscVariant(type)),
-      ),
       variantTypes: types.map((type) => ({
         id: type._id,
         title: type.value,
         kind: variantTypeKind(type) ?? null,
       })),
-      ...("base" in picked
-        ? {
-            baseId: picked.base._id,
-            baseHasBscVariant: hasBscVariant(picked.base),
-          }
-        : {}),
+      ...("base" in picked ? { baseId: picked.base._id } : {}),
     };
   },
 });
@@ -442,11 +426,11 @@ async function noticeTwinLists(
 
 /**
  * The variant-type sync as Fetch asks it: production's own call, which clears
- * the column's status after a clean sync. Fetch asks on every call while a link
- * is missing, so that would wipe the "no longer listed" notice an earlier ask
- * wrote (invariant 5). That notice goes back when the sync had nothing new to
- * say (clean, no BSC id, or BSC listed no types), or when it failed. No other
- * status goes back: an old failure must not outlive the ask that answered.
+ * the column's status after a clean sync. Fetch asks on every call, so that
+ * would wipe the "no longer listed" notice an earlier ask wrote (invariant 5).
+ * That notice goes back when the sync had nothing new to say (clean, no BSC
+ * id, or BSC listed no types), or when it failed. No other status goes back:
+ * an old failure must not outlive the ask that answered.
  */
 async function syncVariantTypesKeepingNotice(ctx: ActionCtx, setId: Id<"selectorOptions">) {
   const column = { level: "variantType" as const, parentId: setId };
@@ -474,35 +458,27 @@ export const fetchOptions = action({
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const userId = await requireAdmin(ctx);
-    const { linking } = await ctx.runMutation(internal.setUpFetch.startRun, {
+    await ctx.runMutation(internal.setUpFetch.startRun, {
       setId: args.setId,
       userId,
     });
     const paused = pausedSides();
     let unanswered = false;
 
-    // NEO-779 (R-B1): a linking run's Base was built before BSC had its variant
-    // (an operator added it by hand, BSC was paused, or the set row was linked
-    // later). NEO-1076: and an Insert or Parallel type that is missing, or has no
-    // BSC link (made from a checklist), is never asked of BSC below. Only the
-    // variant-type sync writes a BSC `variant`, so run production's own call
-    // (SetVariantForm's, level variantType from the set) before anything reads
-    // the lists: at most once per call, and on every call while either holds, so
-    // a type BSC fills in later is still picked up. A set with no BSC id is
-    // refused inside that call before anything is sent.
+    // Every call asks BSC for all of the set's variant types, whatever they are
+    // called (NEO-1108). Only the variant-type sync writes a BSC `variant`, so run
+    // production's own call (SetVariantForm's, level variantType from the set)
+    // before anything reads the lists: it adds a type the set lacks and links one
+    // that has no BSC id. A set with no BSC id is refused inside that call before
+    // anything is sent.
     if (!paused.has("bsc")) {
-      const before = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
-      const baseUntagged =
-        linking && before.baseId !== undefined && before.baseHasBscVariant !== true;
-      if (baseUntagged || before.insertAndParallelHaveBscVariant === false) {
-        // Production's own door: it runs the same variant-type sync and stores
-        // its outcome in the column's sync status, so a link the sync detaches
-        // (that side fetched fine, no longer returns it) leaves the notice the
-        // Variant Types column shows.
-        const synced = await syncVariantTypesKeepingNotice(ctx, args.setId);
-        // BSC answering with no variant types at all is an answer, not a failure.
-        if (synced.reason === "error" && synced.answeredEmpty !== true) unanswered = true;
-      }
+      // Production's own door: it runs the same variant-type sync and stores
+      // its outcome in the column's sync status, so a link the sync detaches
+      // (that side fetched fine, no longer returns it) leaves the notice the
+      // Variant Types column shows.
+      const synced = await syncVariantTypesKeepingNotice(ctx, args.setId);
+      // BSC answering with no variant types at all is an answer, not a failure.
+      if (synced.reason === "error" && synced.answeredEmpty !== true) unanswered = true;
     }
     // NEO-718: a checklist that became ready after the variant types were
     // synced adds the kinds it calls for (the sync's own rule), so their lines
