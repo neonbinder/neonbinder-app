@@ -339,8 +339,9 @@ crons.daily(
 );
 
 /**
- * NEO-780 — the nightly BuySportsCards new-set check: for this year, Sync
- * Years (only when the year is missing), Sync Sets and Sync Variant Types
+ * NEO-780 — the nightly BuySportsCards new-set check: for every year from the
+ * admin's oldest year through the current one (NEO-1159), Sync Years (only when
+ * a year is missing), Sync Sets and Sync Variant Types
  * through the Set Builder's own sync, as the configured owner, BSC only.
  * Daily at 12:00 UTC (after the MLB and football nights). A no-op unless
  * `BSC_NEW_SET_CHECK_ENABLED` is "true" and `BSC_NEW_SET_CHECK_OWNER` names a

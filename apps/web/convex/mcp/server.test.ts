@@ -105,6 +105,7 @@ const SETS_RESULT = {
   capped: false,
   truncated: false,
   sports: [{ sportId: "s1", label: "Baseball" }],
+  years: { oldest: 2026, newest: 2027, options: [2027, 2026] },
 };
 
 /** Every body posted to Clerk's feedback endpoint, in order. */
@@ -593,8 +594,8 @@ describe("tools/call", () => {
     expect(json?.result.isError).toBeUndefined();
     expect(json?.result.structuredContent).toEqual(SETS_RESULT);
     expect(deps.clients).toEqual([JWT]);
-    expect(deps.query).toHaveBeenCalledTimes(1);
-    expect(deps.query.mock.calls[0][1]).toEqual({ sportId: "s1" });
+    expect(deps.action).toHaveBeenCalledTimes(1);
+    expect(deps.action.mock.calls[0][1]).toEqual({ sportId: "s1" });
     expect(calls.map((c) => c.replace(/^(\w+) https:\/\/[^/]+/, "$1 ")).sort()).toEqual(
       [
         "POST /v1/api_keys/verify",
@@ -1466,8 +1467,10 @@ describe("a caller who is not an admin", () => {
     stubClerk();
     const deps = fakeDeps();
     await callTool("sets_to_build", {}, deps);
-    expect(deps.query).toHaveBeenCalledTimes(1);
-    expect(getFunctionName(deps.query.mock.calls[0][0] as never)).toBe("setsToBuild:setsToBuild");
+    // The list is an action (NEO-1159); no query, so no admin probe either.
+    expect(deps.query).not.toHaveBeenCalled();
+    expect(deps.action).toHaveBeenCalledTimes(1);
+    expect(getFunctionName(deps.action.mock.calls[0][0] as never)).toBe("setsToBuild:setsToBuild");
   });
 });
 

@@ -36,7 +36,7 @@ import { NavCountBadge, navCountDescription, navCountText, withReview } from "@/
  */
 
 export const CATALOG_SECTIONS = [
-  // NEO-780. This year's sets that still need building; it leads to the Set
+  // NEO-780. The sets that still need building; it leads to the Set
   // Builder and the Set Up wizard, so it comes first and the Set Builder next
   // (Jason, 2026-12-10).
   { label: "Sets to Build", path: "/catalog/sets-to-build" },

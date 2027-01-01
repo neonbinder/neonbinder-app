@@ -6,13 +6,21 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), action: vi.fn() }));
 
 // The layout around the page reads the open-request count (NEO-916); it never answers here.
-vi.mock("convex/react", () => ({ useConvex: () => ({ query: mocks.query }), useQuery: () => undefined }));
+vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: mocks.query, action: mocks.action }),
+  useQuery: () => undefined,
+  useMutation: () => () => Promise.resolve(null),
+}));
 vi.mock("@/convex/_generated/api", () => ({
   api: {
-    setsToBuild: { setsToBuild: "setsToBuild:setsToBuild", setsToBuildDoor: "setsToBuild:setsToBuildDoor" },
+    setsToBuild: {
+      setsToBuild: "setsToBuild:setsToBuild",
+      setsToBuildDoor: "setsToBuild:setsToBuildDoor",
+      setOldestYear: "setsToBuild:setOldestYear",
+    },
     requests: { crewOpenCounts: "requests:crewOpenCounts" },
   },
 }));
@@ -37,18 +45,14 @@ function draw() {
 
 describe("the Sets to Build catalog page", () => {
   it("sits under the Catalog h1 with its own tab current and the list as the h2", async () => {
-    mocks.query.mockImplementation((ref: string) =>
-      Promise.resolve(
-        ref === "setsToBuild:setsToBuildDoor"
-          ? "setUp"
-          : {
-              sets: [{ setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball" }],
-              total: 1,
-              capped: false,
-              truncated: false,
-            },
-      ),
-    );
+    // The list is an action (NEO-1159), a row's door a query.
+    mocks.action.mockResolvedValue({
+      sets: [{ setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball" }],
+      total: 1,
+      capped: false,
+      truncated: false,
+    });
+    mocks.query.mockResolvedValue("setUp");
     draw();
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Catalog"]);
     expect(screen.getByRole("link", { name: "Sets to Build" }).getAttribute("aria-current")).toBe("page");
@@ -57,7 +61,7 @@ describe("the Sets to Build catalog page", () => {
   });
 
   it("says nothing is left to build when the list is empty", async () => {
-    mocks.query.mockResolvedValue({ sets: [], total: 0, capped: false, truncated: false });
+    mocks.action.mockResolvedValue({ sets: [], total: 0, capped: false, truncated: false });
     draw();
     expect(await screen.findByText("Nothing to build. Totally caught up.")).toBeTruthy();
   });

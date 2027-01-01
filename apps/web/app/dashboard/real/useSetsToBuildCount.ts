@@ -1,8 +1,8 @@
 /**
  * NEO-780 — the signed-in dashboard's "sets to build" count
  * (`../screen/setsToBuild`): `convex/setsToBuild.ts`, admin-only, read once on
- * mount (it walks the catalogue). Anyone else reads nothing. Kept apart from
- * the screen so the demo never loads Convex.
+ * mount (an action that walks the catalogue, NEO-1159). Anyone else reads
+ * nothing. Kept apart from the screen so the demo never loads Convex.
  *
  * NEO-845: the read goes over the one-off lane (`useOneOffQuery`), not the
  * shared socket, so its walk holds nothing else on the page back; the tile
@@ -20,8 +20,8 @@ const LOADING: SetsToBuildLoading = { loading: true };
 
 export function useRealSetsToBuildCount(): SetsToBuildCount | SetsToBuildLoading | null {
   const { isAdmin } = useIsAdmin();
-  const { query, ready } = useOneOffQuery();
-  const read = useCallback<ReadSetsToBuild>((args) => query(api.setsToBuild.setsToBuild, args), [query]);
+  const { action, ready } = useOneOffQuery();
+  const read = useCallback<ReadSetsToBuild>((args) => action(api.setsToBuild.setsToBuild, args), [action]);
   const { list, failed } = useSetsToBuildWith(read, isAdmin && ready);
   return useMemo(() => {
     if (!isAdmin || failed) return null;
