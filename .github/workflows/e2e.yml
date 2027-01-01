@@ -648,6 +648,27 @@ jobs:
             echo "- Convex preview \`NEONBINDER_ENRICHMENT_FIXTURES\` = \`${got}\`";
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # NEO-850: the limit counts batch starts in an hour, not open batches, and one
+      # shard is one account, so the photo specs pass the default of 12. CI preview
+      # only; production keeps the default.
+      - name: Raise the scan batch start limit on the Convex preview
+        working-directory: apps/web
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
+          CONVEX_NAME: ${{ needs.setup.outputs.convex_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CONVEX_DEPLOY_KEY:-}" ]; then
+            echo "::error::CONVEX_PREVIEW_DEPLOY_KEY is not set. Add a Convex *preview* deploy key for the monorepo project as a repo secret."
+            exit 1
+          fi
+          "$GITHUB_WORKSPACE/.github/scripts/convex-env-retry.sh" env set MAX_JOB_STARTS_PER_WINDOW 60 --deployment "$CONVEX_NAME"
+          got=$(npx --yes convex@1.39.1 env get MAX_JOB_STARTS_PER_WINDOW --deployment "$CONVEX_NAME")
+          if [ "$got" != "60" ]; then
+            echo "::error::read-back mismatch for MAX_JOB_STARTS_PER_WINDOW: expected 60, got '$got'"; exit 1
+          fi
+          echo "Convex preview MAX_JOB_STARTS_PER_WINDOW set to 60 (read-back ok)"
+
       # NEO-330 (D3/D7): every pass's seed loads a private reference-seed bundle
       # (a production-shaped catalogue of teams, players, leagues and
       # franchises) from a DEV-project bucket. Fail loudly when any input is

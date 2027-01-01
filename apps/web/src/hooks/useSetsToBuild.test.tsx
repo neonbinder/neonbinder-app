@@ -8,8 +8,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  const query = vi.fn();
-  return { query, client: { query } };
+  const action = vi.fn();
+  return { action, client: { action } };
 });
 
 vi.mock("convex/react", () => ({ useConvex: () => mocks.client }));
@@ -25,16 +25,17 @@ const answerFor = (label: string) => ({
   capped: false,
   truncated: false,
   sports: [{ sportId: "sp-a", label: "A" }],
+  years: { oldest: 2026, newest: 2027, options: [2027, 2026] },
 });
 
 beforeEach(() => {
-  mocks.query.mockReset();
+  mocks.action.mockReset();
 });
 
 describe("useSetsToBuild", () => {
   it("never puts the previous answer in `list`, but keeps it in `shown` while the re-read is out", async () => {
     let finish: (value: ReturnType<typeof answerFor>) => void = () => {};
-    mocks.query.mockImplementation((_ref: string, args: { sportId?: string }) =>
+    mocks.action.mockImplementation((_ref: string, args: { sportId?: string }) =>
       args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(answerFor("all")),
     );
     const { result, rerender } = renderHook(({ sportId }: { sportId?: string }) => useSetsToBuild(true, sportId), {
@@ -60,7 +61,7 @@ describe("useSetsToBuild", () => {
 
   it("shows nothing for a failed read, and nothing is kept for the next one", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.query.mockImplementation((_ref: string, args: { sportId?: string }) =>
+    mocks.action.mockImplementation((_ref: string, args: { sportId?: string }) =>
       args.sportId ? Promise.reject(new Error("boom")) : Promise.resolve(answerFor("all")),
     );
     const { result, rerender } = renderHook(({ sportId }: { sportId?: string }) => useSetsToBuild(true, sportId), {
@@ -79,7 +80,35 @@ describe("useSetsToBuild", () => {
 
   it("reads nothing when not enabled", () => {
     const { result } = renderHook(() => useSetsToBuild(false));
-    expect(mocks.query).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ list: undefined, shown: undefined, pending: false, sports: undefined, failed: false });
+    expect(mocks.action).not.toHaveBeenCalled();
+    expect(result.current).toEqual({
+      list: undefined,
+      shown: undefined,
+      pending: false,
+      sports: undefined,
+      years: undefined,
+      reread: expect.any(Function),
+      failed: false,
+    });
+  });
+
+  it("reread reads the same filter again, keeping the previous answer and years while it is out (NEO-1159)", async () => {
+    let finish: (value: ReturnType<typeof answerFor>) => void = () => {};
+    mocks.action.mockResolvedValueOnce(answerFor("before")).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const { result } = renderHook(() => useSetsToBuild(true, "sp-a"));
+    await waitFor(() => expect(result.current.list?.sets[0].label).toBe("before"));
+    expect(result.current.years?.oldest).toBe(2026);
+
+    act(() => result.current.reread());
+    expect(mocks.action).toHaveBeenCalledTimes(2);
+    expect(mocks.action).toHaveBeenLastCalledWith("setsToBuild:setsToBuild", { sportId: "sp-a" });
+    expect(result.current.list).toBeUndefined();
+    expect(result.current.pending).toBe(true);
+    expect(result.current.shown?.sets[0].label).toBe("before");
+    expect(result.current.years?.oldest).toBe(2026);
+
+    await act(async () => finish(answerFor("after")));
+    expect(result.current.list?.sets[0].label).toBe("after");
+    expect(result.current.pending).toBe(false);
   });
 });

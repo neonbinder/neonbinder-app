@@ -290,7 +290,7 @@
 - [NEO-772 CFBD specs](patterns_neo772_cfbd_suggestion_specs.md) — custom sport reads "manager"; note order sorted (CFBD and nflverse); reload/weeks plants
 - [Column highlight](patterns_column_highlight_is_aria_activedescendant.md) — NEO-781 aria-activedescendant proof; collector box names; insert-with-parallels focus
 - [Fast reopen flicker](patterns_fast_reopen_resubscribe_flicker_steals_focus.md) — skip/resubscribe skeleton remounts a focused box; two ids in the call log
-- [Sets to Build tab, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780 /admin/sets-to-build tab; 50 newest; never follow a seed row; ?set= on 2024 Topps Chrome; NEO-779 hand card stays Set up, Sync on Topps Graphite
+- [Sets to Build tab, set deep link](patterns_sets_to_build_list_and_set_deep_link.md) — NEO-780 tab; empty in 2027+ until `coverSetsFrom` saves 2026 (NEO-1159, global, only widen); 50 newest; never follow a seed row; ?set= on 2024 Topps Chrome; NEO-779 hand card stays Set up, Sync on Topps Graphite
 - [Sync plants need a cold column](patterns_selector_sync_plants_need_a_cold_column.md) — warm/no-ids paths skip the fork; covering specs per branch; convex logs on macOS
 - [Set Up link-mode fixture](patterns_set_up_wizard_link_mode_fixture.md) — refused sync + Custom Base; first build parks; relink footer; Base line needs an SL slot
 - [NEO-774/819 lost create](patterns_neo774_myslabs_lost_create_and_held_panel.md) — fault before listable; adopt vs vacation hold (needs a live link); vacation off after List it

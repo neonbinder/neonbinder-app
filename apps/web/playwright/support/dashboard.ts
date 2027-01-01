@@ -49,7 +49,9 @@ export interface OneOffReadsHold {
  * Holds the dashboard's one-off reads: the plain HTTP requests
  * (`POST <convex>/api/query`, `src/hooks/useOneOffQuery.ts`) that its heavier
  * sections wait on. The live subscriptions (the shelf's) go over the socket
- * and are not touched. Nothing is faked: a released read goes to the server as
+ * and are not touched, and neither is an admin's sets-to-build count, which is
+ * an action (`POST /api/action`, NEO-1159): its tile can land while these are
+ * held. Nothing is faked: a released read goes to the server as
  * the page sent it. Install it before the page that is to load slowly opens.
  */
 export async function holdOneOffReads(page: Page): Promise<OneOffReadsHold> {

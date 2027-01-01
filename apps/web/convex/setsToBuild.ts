@@ -1,21 +1,34 @@
 /**
- * NEO-780 — "Sets to build": the live list of this year's sets that carry a BSC
- * id whose Base has no BSC-linked card.
+ * NEO-780 — "Sets to build": the live list of the sets, from the admin's oldest
+ * year through the current one, that carry a BSC id whose Base has no
+ * BSC-linked card.
  *
  * Jason, verbatim: "For every set that is already linked check to see if the
  * first card in Base is linked to BSC, if it is not then add it to the list."
  *
  * ## Live, nothing stored
  *
- * Read from the catalogue every time (the admin screens read it once on mount,
- * they do not subscribe). A set leaves the list the moment its Base's first
- * card carries a BSC ref, so no flag, queue or answer is kept (invariant 9).
+ * Read from the catalogue every time (the admin screens and the MCP call the
+ * `setsToBuild` action once on demand; nothing subscribes). A set leaves the
+ * list the moment its Base's first card carries a BSC ref, so no flag, queue or
+ * answer is kept (invariant 9).
+ *
+ * ## The years (NEO-1159)
+ *
+ * Jason, 2027-01-01: "instead [of current year] be whatever years the admin
+ * sets as the oldest loaded". One stored value for every sport
+ * (`setsToBuildSettings`, `setOldestYear`); the newest year is always the
+ * current UTC year. No stored value, or one after the current year, is the
+ * current year only. The nightly new-set check covers the same range
+ * (`yearRange`, `bscNewSetCheck.ts`).
  *
  * ## The rule
  *
- *   - Scope: `setName` rows under a `year` row of the CURRENT UTC year (the
- *     year row's value is read with `parseYear`, so "2026-27" counts as 2026),
- *     under a `sport` row that carries a BSC id.
+ *   - Scope: `setName` rows under a `year` row in that range (the year row's
+ *     value is read by its first four digits, so "2026-27" counts as 2026; a
+ *     value that does not start with exactly four, from 1000 to 2999, is no
+ *     year), under a `sport`
+ *     row that carries a BSC id.
  *   - A set is listed when it carries a BSC id AND the one Base card probed
  *     has no BSC link. Jason, 2026-12-10: "any one card" from the Base is
  *     enough, so the probe is whichever Base card `by_selector_option` returns
@@ -37,19 +50,47 @@
  *     eligibility can probe up to `LINK_PROBE_CARD_BUDGET` cards per set and
  *     fifty of those in one query would blow Convex's per-query read limit.
  *
+ * ## One query per year (NEO-1159)
+ *
+ * Convex bounds ONE query at 4,096 index ranges read (each `db.query` and
+ * `db.get` is one), 32,000 documents scanned and 16 MiB read
+ * (docs.convex.dev/production/state/limits). A full year can hold around 14
+ * sports, 115 brands and 1,050 sets. A year costs one range per sport's year
+ * row, one per brand and two per BSC set (variant types, card probe), so about
+ * 2,200 ranges: two such years do not fit in one query.
+ *
+ * So `setsToBuild` is an action:
+ *
+ *   - `listPlan` (one query): the range, the sports, the "Oldest year" options
+ *     and the year rows of each calendar year to read.
+ *   - `setsInYear` (one query per calendar year, its own limits): that year's
+ *     sets, at most `SETS_TO_BUILD_CAP` of them plus the year's total.
+ *   - the action merges them (`newestSets`), so every client still gets one
+ *     answer and none holds the rule.
+ *
+ * The years are read in separate transactions, so a write landing between them
+ * shows in the years read after it. Nothing is stored, and the next read is
+ * current. A year whose query fails lists nothing and marks the answer
+ * `truncated`; the other years keep their rows. When that leaves no row at all
+ * the whole read fails, so an unread year never reads as nothing to build.
+ *
  * ## Read cost
  *
  * Every read goes through `by_level` / `by_level_and_parent` /
- * `by_selector_option` (no new index). Rough shape per call: sports (a dozen)
- * + that sport's years (~30 each) + the current year's brands (~40 each) +
- * those brands' sets (a few hundred rows) + each BSC-carrying set's variant
- * types (~3-5) + one card probe per set. Nothing is unbounded. `setsToBuildDoor`
- * is one set per call: its variant types, and for a set with cards the wizard's
- * link probe (`LINK_PROBE_CARD_BUDGET` card reads at most, plus the rows from
- * the set down).
+ * `by_selector_option` (no new index). `listPlan` reads the settings row, the
+ * sports (a dozen) and their year rows (~30 each). `setsInYear` reads that
+ * year's brands, their sets, each BSC set's variant types (~4) and one card a
+ * set: about 6,400 documents at 2026's size above, plus the no-Base probes
+ * (`NO_BASE_PROBE_BUDGET`). Nothing is unbounded: a year that outgrows
+ * `WALK_RANGE_BUDGET` stops there and the answer says `truncated`, without
+ * costing any other year its rows. `setsToBuildDoor` is one set per call: its
+ * variant types, and for a set with cards the wizard's link probe
+ * (`LINK_PROBE_CARD_BUDGET` card reads at most, plus the rows from the set
+ * down).
  */
-import { v } from "convex/values";
-import { query, type QueryCtx } from "./_generated/server";
+import { ConvexError, v, type Infer } from "convex/values";
+import { internal } from "./_generated/api";
+import { action, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
@@ -74,15 +115,15 @@ const MAX_SPORTS = 100;
 const NO_BASE_PROBE_INSERTS = 200;
 const NO_BASE_PROBE_PARALLELS = 50;
 /**
- * Rows plus cards one `setsToBuild` call may read, across ALL no-Base
- * candidates together, to find their probe cards (NEO-791). Each candidate is
- * bounded by the two caps above, but a hundred of them are not; this keeps the
- * whole query under Convex's read limit. Spent, the remaining no-Base sets stay
- * listed and the answer says `truncated`.
+ * Rows plus cards one year's query may read, across ALL of that year's no-Base
+ * candidates together, to find their probe cards (NEO-791; per year since
+ * NEO-1159). Each candidate is bounded by the two caps above, but a hundred of
+ * them are not; this keeps the query under Convex's read limit. Spent, that
+ * year's remaining no-Base sets stay listed and the answer says `truncated`.
  */
 export const NO_BASE_PROBE_BUDGET = 3000;
 
-/** The budget a call starts with. Test seam only: see `setNoBaseProbeBudgetForTest`. */
+/** The budget a year's query starts with. Test seam only: see `setNoBaseProbeBudgetForTest`. */
 let noBaseProbeBudget = NO_BASE_PROBE_BUDGET;
 
 /** Test seam: shrink the shared probe budget so a test need not seed 3000 rows. Call with no argument to restore. */
@@ -90,7 +131,72 @@ export function setNoBaseProbeBudgetForTest(budget: number = NO_BASE_PROBE_BUDGE
   noBaseProbeBudget = budget;
 }
 
+/**
+ * NEO-1159 — the index ranges one year's query (`setsInYear`) may read, of
+ * Convex's 4,096. At 115 brands a year that is about 1,800 BSC sets. Past it the
+ * rest of that year is not read and the answer says `truncated`.
+ */
+export const WALK_RANGE_BUDGET = 3800;
+
+let walkRangeBudget = WALK_RANGE_BUDGET;
+
+/** Test seam: shrink the walk budget so a test need not seed thousands of rows. Call with no argument to restore. */
+export function setWalkBudgetForTest(ranges: number = WALK_RANGE_BUDGET): void {
+  walkRangeBudget = ranges;
+}
+
+/** What is left of one year query's walk budget. */
+type WalkBudget = {
+  ranges: number;
+  /** The budget cut the walk short, so `total` is a floor. */
+  truncated: boolean;
+};
+
 type Row = Doc<"selectorOptions">;
+
+/** The years Sets to Build and the nightly new-set check cover, both ends included. */
+export type YearRange = { oldest: number; newest: number };
+
+/**
+ * The range in effect: the stored oldest year through the current UTC year. No
+ * stored year, or one after the current year, is the current year only.
+ */
+export async function readYearRange(ctx: Pick<QueryCtx, "db">): Promise<YearRange> {
+  const newest = new Date().getUTCFullYear();
+  const stored = await ctx.db.query("setsToBuildSettings").first();
+  const oldest = stored && stored.oldestYear <= newest ? stored.oldestYear : newest;
+  return { oldest, newest };
+}
+
+/**
+ * A year row's year: `parseYear` on a value that starts with exactly four
+ * digits, from 1000 to 2999 ("2026-27" is 2026). Any other value ("198",
+ * "0198", "-20000") is no year.
+ */
+function yearOfRow(value: string): number | undefined {
+  return /^[12]\d{3}(?!\d)/.test(value) ? parseYear(value) : undefined;
+}
+
+/** A year row's year when it is in the range. */
+export function yearInRange(value: string, range: YearRange): number | undefined {
+  const year = yearOfRow(value);
+  return year !== undefined && year >= range.oldest && year <= range.newest ? year : undefined;
+}
+
+/**
+ * The years an admin can pick as the oldest: newest first, down to the earliest
+ * year row, and always as far as the value in effect.
+ */
+function yearOptions(yearRows: readonly Row[], range: YearRange): number[] {
+  let earliest = range.oldest;
+  for (const row of yearRows) {
+    const year = yearOfRow(row.value);
+    if (year !== undefined && year < earliest) earliest = year;
+  }
+  const options: number[] = [];
+  for (let year = range.newest; year >= earliest; year -= 1) options.push(year);
+  return options;
+}
 
 type Candidate = {
   set: Row;
@@ -106,121 +212,112 @@ function cardIsBscLinked(card: Doc<"cardChecklist">): boolean {
   return !!card.platformData?.bsc?.ref;
 }
 
-/**
- * The BSC-carrying sets of the current year, under BSC-carrying sports, each
- * with its Set Builder label ("2026 Topps Chrome"). `truncated` is true when a
- * walk hit one of its bounds.
- */
-async function currentYearBscSets(
-  ctx: Pick<QueryCtx, "db">,
-  currentYear: number,
-  /**
-   * NEO-791: walk this sport only (`null`: no sport, an id that names none);
-   * `undefined` walks them all. Every BSC-carrying sport is named in `sports`
-   * either way.
-   */
-  onlySportId: Id<"selectorOptions"> | null | undefined,
-): Promise<{
-  candidates: Candidate[];
-  sports: { sportId: Id<"selectorOptions">; label: string }[];
+/** Every BSC-carrying sport with its year rows, in the order the index gives them. */
+async function readBscSportYears(ctx: Pick<QueryCtx, "db">): Promise<{
+  sports: { sport: Row; years: Row[]; truncated: boolean }[];
+  /** There are more sport rows than were read. */
   truncated: boolean;
 }> {
-  let truncated = false;
-  const sportList: { sportId: Id<"selectorOptions">; label: string }[] = [];
-
   const sports = await ctx.db
     .query("selectorOptions")
     .withIndex("by_level", (q) => q.eq("level", "sport"))
     .take(MAX_SPORTS + 1);
-  if (sports.length > MAX_SPORTS) truncated = true;
+  const withYears = await Promise.all(
+    sports
+      .slice(0, MAX_SPORTS)
+      .filter(carriesBscId)
+      .map(async (sport) => {
+        const years = await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "year").eq("parentId", sport._id),
+          )
+          .take(MAX_YEARS_PER_SPORT + 1);
+        return {
+          sport,
+          years: years.slice(0, MAX_YEARS_PER_SPORT),
+          truncated: years.length > MAX_YEARS_PER_SPORT,
+        };
+      }),
+  );
+  return { sports: withYears, truncated: sports.length > MAX_SPORTS };
+}
 
-  // NEO-845: every read below is the one the walk always made; they run
-  // together (per sport, per year, per brand) instead of one await at a time.
-  // Each level's results are joined in the walk's own order (sport, year,
-  // brand, set), so `candidates` comes out exactly as the sequential walk
-  // listed it.
-  const walked: Row[] = [];
-  for (const sport of sports.slice(0, MAX_SPORTS)) {
-    if (!carriesBscId(sport)) continue;
-    sportList.push({ sportId: sport._id, label: sport.value });
-    if (onlySportId !== undefined && sport._id !== onlySportId) continue;
-    walked.push(sport);
-  }
+/** A year row to walk, with what its sets' labels need. */
+const yearRowValidator = v.object({
+  yearId: v.id("selectorOptions"),
+  yearValue: v.string(),
+  sportLabel: v.string(),
+});
+type YearRow = Infer<typeof yearRowValidator>;
 
-  const walkYear = async (
-    sport: Row,
-    year: Row,
-  ): Promise<{ candidates: Candidate[]; truncated: boolean }> => {
-    let yearTruncated = false;
-    const found: Candidate[] = [];
+/** As many of `items` as the range budget pays for, one range each. */
+function afford<T>(walk: WalkBudget, items: readonly T[], room: number = walk.ranges): T[] {
+  const paid = items.slice(0, Math.max(0, room));
+  walk.ranges -= paid.length;
+  if (paid.length < items.length) walk.truncated = true;
+  return paid;
+}
+
+/**
+ * The BSC-carrying sets under one calendar year's rows, each with its Set
+ * Builder label ("2026 Topps Chrome"). `truncated` is true when a walk hit one
+ * of its bounds.
+ */
+async function bscSetsInYear(
+  ctx: Pick<QueryCtx, "db">,
+  yearRows: readonly YearRow[],
+  walk: WalkBudget,
+): Promise<{ candidates: Candidate[]; truncated: boolean }> {
+  let truncated = false;
+
+  // NEO-845: the reads of one level run together (brands, then sets) instead of
+  // one await at a time. Results are joined in the walk's own order (sport,
+  // year row, brand, set), and the budget is charged in that order before the
+  // reads go out, so what a spent budget drops never depends on which read
+  // finished first.
+  const brandsPerYear = await mapBounded(afford(walk, yearRows), async (yearRow) => {
     const brands = await ctx.db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "manufacturer").eq("parentId", year._id),
+        q.eq("level", "manufacturer").eq("parentId", yearRow.yearId),
       )
       .take(MAX_BRANDS_PER_YEAR + 1);
-    if (brands.length > MAX_BRANDS_PER_YEAR) yearTruncated = true;
+    return { yearRow, brands };
+  });
+  const allBrands = brandsPerYear.flatMap(({ yearRow, brands }) => {
+    if (brands.length > MAX_BRANDS_PER_YEAR) truncated = true;
+    return brands.slice(0, MAX_BRANDS_PER_YEAR).map((brand) => ({ yearRow, brand }));
+  });
 
-    const setsByBrand = await mapBounded(
-      brands.slice(0, MAX_BRANDS_PER_YEAR),
-      async (brand) => {
-        const sets = await ctx.db
-          .query("selectorOptions")
-          .withIndex("by_level_and_parent", (q) =>
-            q.eq("level", "setName").eq("parentId", brand._id),
-          )
-          .take(MAX_SETS_PER_BRAND + 1);
-        return { brand, sets };
-      },
-    );
-    for (const { brand, sets } of setsByBrand) {
-      if (sets.length > MAX_SETS_PER_BRAND) yearTruncated = true;
-      for (const set of sets.slice(0, MAX_SETS_PER_BRAND)) {
-        if (!carriesBscId(set)) continue;
-        found.push({
-          set,
-          // The Set Builder's own label: year, brand, set name, space-joined
-          // (`buildSetLabel` in selectorOptions.ts, which is module-private).
-          label: [year.value, brand.value, set.value].filter(Boolean).join(" "),
-          sportLabel: sport.value,
-        });
-      }
-    }
-    return { candidates: found, truncated: yearTruncated };
-  };
-
-  const walkSport = async (
-    sport: Row,
-  ): Promise<{ candidates: Candidate[]; truncated: boolean }> => {
-    const years = await ctx.db
+  const setsPerBrand = await mapBounded(afford(walk, allBrands), async (entry) => {
+    const sets = await ctx.db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "year").eq("parentId", sport._id),
+        q.eq("level", "setName").eq("parentId", entry.brand._id),
       )
-      .take(MAX_YEARS_PER_SPORT + 1);
-    const sportTruncated = years.length > MAX_YEARS_PER_SPORT;
-    const perYear = await Promise.all(
-      years
-        .slice(0, MAX_YEARS_PER_SPORT)
-        .filter((year) => parseYear(year.value) === currentYear)
-        .map((year) => walkYear(sport, year)),
-    );
-    return {
-      candidates: perYear.flatMap((entry) => entry.candidates),
-      truncated: sportTruncated || perYear.some((entry) => entry.truncated),
-    };
-  };
+      .take(MAX_SETS_PER_BRAND + 1);
+    return { ...entry, sets };
+  });
 
-  const perSport = await Promise.all(walked.map((sport) => walkSport(sport)));
-  const candidates: Candidate[] = perSport.flatMap((entry) => entry.candidates);
-  if (perSport.some((entry) => entry.truncated)) truncated = true;
-  sportList.sort((a, b) =>
-    a.label.localeCompare(b.label, "en", { sensitivity: "base" }),
-  );
-  return { candidates, sports: sportList, truncated };
+  const candidates: Candidate[] = [];
+  for (const { yearRow, brand, sets } of setsPerBrand) {
+    if (sets.length > MAX_SETS_PER_BRAND) truncated = true;
+    for (const set of sets.slice(0, MAX_SETS_PER_BRAND)) {
+      if (!carriesBscId(set)) continue;
+      candidates.push({
+        set,
+        // The Set Builder's own label: year, brand, set name, space-joined
+        // (`buildSetLabel` in selectorOptions.ts, which is module-private).
+        label: [yearRow.yearValue, brand.value, set.value].filter(Boolean).join(" "),
+        sportLabel: yearRow.sportLabel,
+      });
+    }
+  }
+  return { candidates, truncated };
 }
 
-/** The shared read budget of one `setsToBuild` call's no-Base probes. */
+/** The shared read budget of one year query's no-Base probes. */
 type ProbeBudget = {
   left: number;
   /** The budget is spent: no further probe reads anything. */
@@ -235,28 +332,32 @@ type ProbeBudget = {
  * Jason: "any one card"), found through the rows' own counts so an empty row is
  * not read. Bounded: `NO_BASE_PROBE_INSERTS` insert rows per type and
  * `NO_BASE_PROBE_PARALLELS` parallel rows per insert, and every row or card read
- * is charged to `budget`, shared by every candidate in the query. Past a cap or
- * the budget no card was found, so the set stays listed and `budget.truncated`
- * says so.
+ * is charged to `budget`, shared by every candidate in the year's query. Each
+ * read is also one of the walk's index ranges (NEO-1159). Past a cap or either
+ * budget no card was found, so the set stays listed and `budget.truncated` says
+ * so.
  */
 async function noBaseHasLinkedCard(
   ctx: Pick<QueryCtx, "db">,
   variantTypes: readonly Row[],
   budget: ProbeBudget,
+  walk: WalkBudget,
 ): Promise<boolean> {
   if (budget.exhausted) return false;
   // One card read, or false once the budget cannot pay for it.
   const firstCard = async (rowId: Id<"selectorOptions">) => {
-    if (budget.left <= 0) {
+    if (budget.left <= 0 || walk.ranges <= 0) {
       budget.exhausted = true;
       budget.truncated = true;
       return undefined;
     }
     budget.left -= 1;
-    return ctx.db
+    walk.ranges -= 1;
+    const card = await ctx.db
       .query("cardChecklist")
       .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", rowId))
       .first();
+    return card;
   };
   // Up to `cap` child rows, as many as the budget pays for; one more is peeked
   // to learn whether the cap or the budget cut the read short.
@@ -265,6 +366,12 @@ async function noBaseHasLinkedCard(
     parentId: Id<"selectorOptions">,
     cap: number,
   ) => {
+    if (walk.ranges <= 0) {
+      budget.exhausted = true;
+      budget.truncated = true;
+      return [];
+    }
+    walk.ranges -= 1;
     const room = Math.min(cap, budget.left);
     const rows = await ctx.db
       .query("selectorOptions")
@@ -301,117 +408,287 @@ async function noBaseHasLinkedCard(
   return false;
 }
 
-export const setsToBuild = query({
-  args: {
-    // NEO-791: one sport's sets. A string, not `v.id`, so an id from a stale or
-    // pasted link answers with an empty list instead of a validator throw.
-    sportId: v.optional(v.string()),
-  },
-  returns: v.object({
-    sets: v.array(
-      v.object({
-        setId: v.id("selectorOptions"),
-        label: v.string(),
-        sportLabel: v.string(),
-      }),
-    ),
-    total: v.number(),
-    // More sets are listed than the rows returned (the cap).
-    capped: v.boolean(),
-    // A walk bound stopped the read early, so `total` is a floor.
-    truncated: v.boolean(),
-    // Every BSC-carrying sport, A-Z, whatever the filter (NEO-791).
-    sports: v.array(
-      v.object({ sportId: v.id("selectorOptions"), label: v.string() }),
-    ),
-  }),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+/**
+ * The sets of `candidates` that still need building, in their own order,
+ * reading as many as the walk budget pays for.
+ */
+async function stillToBuild(
+  ctx: Pick<QueryCtx, "db">,
+  candidates: readonly Candidate[],
+  probeBudget: ProbeBudget,
+  walk: WalkBudget,
+): Promise<Candidate[]> {
+  // One read per set: its Base's variant types, then one card probe, so a set
+  // is taken only when the budget pays for both.
+  // NEO-845: the variant-type reads run together, then the Base card probes
+  // run together; the no-Base probes share `probeBudget`, so they stay one
+  // after another in candidate order (which sets get probed before the budget
+  // runs out depends on it). `isListed` is read in candidate order, so the
+  // result is exactly what a sequential loop would build.
+  const paid = afford(walk, candidates, Math.floor(walk.ranges / 2));
+  const variantTypesOf = await mapBounded(paid, (candidate) =>
+    ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "variantType").eq("parentId", candidate.set._id),
+      )
+      .take(MAX_VARIANT_TYPES_PER_SET + 1),
+  );
 
-    const currentYear = new Date().getUTCFullYear();
+  const isListed: boolean[] = paid.map(() => false);
+  const baseProbes: { index: number; baseId: Id<"selectorOptions"> }[] = [];
+  const noBase: { index: number; variantTypes: Row[] }[] = [];
+  paid.forEach((_candidate, index) => {
+    const variantTypes = variantTypesOf[index];
+    // Too many variant types to tell whether there is exactly one Base.
+    if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) return;
+
+    const picked = pickBaseVariantType(variantTypes);
+    if (!("base" in picked)) {
+      // No Base: listed unless any one card under the set is BSC-linked (Q1).
+      // Several Bases: no single Base to read, so it is not listed.
+      if (picked.blockedReason === BLOCKED_NO_BASE) noBase.push({ index, variantTypes });
+      return;
+    }
+    // Jason, 2026-12-10: any one card from the Base is enough.
+    baseProbes.push({ index, baseId: picked.base._id });
+  });
+  walk.ranges -= baseProbes.length;
+  await settleAll([
+    mapBounded(baseProbes, async ({ index, baseId }) => {
+      const probe = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", baseId))
+        .first();
+      isListed[index] = probe === null || !cardIsBscLinked(probe);
+    }),
+    (async () => {
+      for (const { index, variantTypes } of noBase) {
+        isListed[index] = !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget, walk));
+      }
+    })(),
+  ]);
+  return paid.filter((_candidate, index) => isListed[index]);
+}
+
+const listedSetFields = {
+  setId: v.id("selectorOptions"),
+  label: v.string(),
+  sportLabel: v.string(),
+};
+
+/** A listed set with its creation time, which the merge orders by and the answer drops. */
+const datedSetValidator = v.object({ ...listedSetFields, createdAt: v.number() });
+
+/**
+ * The list's order and cap: the newest-created set first, across every year, at
+ * most `SETS_TO_BUILD_CAP` rows. A year's query applies it to its own rows, so
+ * it sends no more than could ever be listed, and the action to the merge. Rows
+ * created at the same instant keep the order they came in.
+ */
+function newestSets<T extends { createdAt: number }>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => b.createdAt - a.createdAt).slice(0, SETS_TO_BUILD_CAP);
+}
+
+const sportsValidator = v.array(
+  v.object({ sportId: v.id("selectorOptions"), label: v.string() }),
+);
+const yearsValidator = v.object({
+  oldest: v.number(),
+  newest: v.number(),
+  options: v.array(v.number()),
+});
+
+const listPlanValidator = v.object({
+  sports: sportsValidator,
+  years: yearsValidator,
+  /** The year rows to read, one entry per calendar year that has any, newest first. */
+  calendarYears: v.array(v.array(yearRowValidator)),
+  /** A sport or year read stopped at its bound. */
+  truncated: v.boolean(),
+});
+type ListPlan = Infer<typeof listPlanValidator>;
+
+/** `setsToBuild`'s first read: everything but the sets themselves. */
+export const listPlan = internalQuery({
+  args: { sportId: v.optional(v.string()) },
+  returns: listPlanValidator,
+  handler: async (ctx, args): Promise<ListPlan> => {
     // An id that is not a selectorOptions id lists nothing; one that is but is
     // not a BSC-carrying sport is never reached by the walk, so lists nothing.
     const onlySportId =
       args.sportId === undefined
         ? undefined
         : ctx.db.normalizeId("selectorOptions", args.sportId);
-    const { candidates, sports, truncated } = await currentYearBscSets(
-      ctx,
-      currentYear,
-      onlySportId,
-    );
+    const range = await readYearRange(ctx);
+    const bsc = await readBscSportYears(ctx);
 
-    const listed: Candidate[] = [];
+    let truncated = bsc.truncated;
+    // NEO-791: walk this sport only (`null`: no sport, an id that names none);
+    // `undefined` walks them all.
+    const yearsInRange = new Map<number, YearRow[]>();
+    for (const { sport, years, truncated: yearsTruncated } of bsc.sports) {
+      if (onlySportId !== undefined && sport._id !== onlySportId) continue;
+      if (yearsTruncated) truncated = true;
+      for (const year of years) {
+        const value = yearInRange(year.value, range);
+        if (value === undefined) continue;
+        const yearRow = { yearId: year._id, yearValue: year.value, sportLabel: sport.value };
+        const rows = yearsInRange.get(value);
+        if (rows) rows.push(yearRow);
+        else yearsInRange.set(value, [yearRow]);
+      }
+    }
+
+    return {
+      sports: bsc.sports
+        .map(({ sport }) => ({ sportId: sport._id, label: sport.value }))
+        .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" })),
+      years: {
+        ...range,
+        options: yearOptions(bsc.sports.flatMap((entry) => entry.years), range),
+      },
+      calendarYears: [...yearsInRange].sort(([a], [b]) => b - a).map(([, rows]) => rows),
+      truncated,
+    };
+  },
+});
+
+const yearSetsValidator = v.object({
+  /** The year's newest sets, at most `SETS_TO_BUILD_CAP`. */
+  sets: v.array(datedSetValidator),
+  /** Every set of the year found, listed or not. */
+  total: v.number(),
+  truncated: v.boolean(),
+});
+type YearSets = Infer<typeof yearSetsValidator>;
+
+/** One calendar year's sets still to build, under its own query limits (NEO-1159). */
+export const setsInYear = internalQuery({
+  args: { yearRows: v.array(yearRowValidator) },
+  returns: yearSetsValidator,
+  handler: async (ctx, args): Promise<YearSets> => {
+    const walk: WalkBudget = { ranges: walkRangeBudget, truncated: false };
     const probeBudget: ProbeBudget = {
       left: noBaseProbeBudget,
       exhausted: false,
       truncated: false,
     };
-
-    // One read per set: its Base's variant types, then one card probe.
-    // NEO-845: the variant-type reads run together, then the Base card probes
-    // run together; the no-Base probes share `probeBudget`, so they stay one
-    // after another in candidate order (which sets get probed before the budget
-    // runs out depends on it). `isListed` is read in candidate order, so
-    // `listed` is exactly what the sequential loop built.
-    const variantTypesOf = await mapBounded(candidates, (candidate) =>
-      ctx.db
-        .query("selectorOptions")
-        .withIndex("by_level_and_parent", (q) =>
-          q.eq("level", "variantType").eq("parentId", candidate.set._id),
-        )
-        .take(MAX_VARIANT_TYPES_PER_SET + 1),
-    );
-
-    const isListed: boolean[] = candidates.map(() => false);
-    const baseProbes: { index: number; baseId: Id<"selectorOptions"> }[] = [];
-    const noBase: { index: number; variantTypes: Row[] }[] = [];
-    candidates.forEach((candidate, index) => {
-      const variantTypes = variantTypesOf[index];
-      // Too many variant types to tell whether there is exactly one Base.
-      if (variantTypes.length > MAX_VARIANT_TYPES_PER_SET) return;
-
-      const picked = pickBaseVariantType(variantTypes);
-      if (!("base" in picked)) {
-        // No Base: listed unless any one card under the set is BSC-linked (Q1).
-        // Several Bases: no single Base to read, so it is not listed.
-        if (picked.blockedReason === BLOCKED_NO_BASE) noBase.push({ index, variantTypes });
-        return;
-      }
-      // Jason, 2026-12-10: any one card from the Base is enough.
-      baseProbes.push({ index, baseId: picked.base._id });
-    });
-    await settleAll([
-      mapBounded(baseProbes, async ({ index, baseId }) => {
-        const probe = await ctx.db
-          .query("cardChecklist")
-          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", baseId))
-          .first();
-        isListed[index] = probe === null || !cardIsBscLinked(probe);
-      }),
-      (async () => {
-        for (const { index, variantTypes } of noBase) {
-          isListed[index] = !(await noBaseHasLinkedCard(ctx, variantTypes, probeBudget));
-        }
-      })(),
-    ]);
-    candidates.forEach((candidate, index) => {
-      if (isListed[index]) listed.push(candidate);
-    });
-
-    listed.sort((a, b) => b.set._creationTime - a.set._creationTime);
+    const found = await bscSetsInYear(ctx, args.yearRows, walk);
+    const listed = await stillToBuild(ctx, found.candidates, probeBudget, walk);
     return {
-      sets: listed.slice(0, SETS_TO_BUILD_CAP).map((entry) => ({
-        setId: entry.set._id,
-        label: entry.label,
-        sportLabel: entry.sportLabel,
-      })),
+      sets: newestSets(
+        listed.map((entry) => ({
+          setId: entry.set._id,
+          label: entry.label,
+          sportLabel: entry.sportLabel,
+          createdAt: entry.set._creationTime,
+        })),
+      ),
       total: listed.length,
-      capped: listed.length > SETS_TO_BUILD_CAP,
-      truncated: truncated || probeBudget.truncated,
-      sports,
+      truncated: found.truncated || walk.truncated || probeBudget.truncated,
     };
   },
+});
+
+const setsToBuildValidator = v.object({
+  sets: v.array(v.object(listedSetFields)),
+  total: v.number(),
+  // More sets are listed than the rows returned (the cap).
+  capped: v.boolean(),
+  // A walk bound stopped the read early, so `total` is a floor.
+  truncated: v.boolean(),
+  // Every BSC-carrying sport, A-Z, whatever the filter (NEO-791).
+  sports: sportsValidator,
+  // NEO-1159: the range listed, and what the "Oldest year" select offers
+  // (newest first, the same whatever the Sport filter).
+  years: yearsValidator,
+});
+
+/** The list (the rule is in the file header). An action so each year is its own query (NEO-1159). */
+export const setsToBuild = action({
+  args: {
+    // NEO-791: one sport's sets. A string, not `v.id`, so an id from a stale or
+    // pasted link answers with an empty list instead of a validator throw.
+    sportId: v.optional(v.string()),
+  },
+  returns: setsToBuildValidator,
+  handler: async (ctx, args): Promise<Infer<typeof setsToBuildValidator>> => {
+    await requireAdmin(ctx);
+
+    const plan: ListPlan = await ctx.runQuery(internal.setsToBuild.listPlan, args);
+    // `mapBounded` keeps the plan's order (newest year first), whatever order the queries finish in.
+    const failures: unknown[] = [];
+    const parts: YearSets[] = await mapBounded(plan.calendarYears, async (yearRows) => {
+      try {
+        return await ctx.runQuery(internal.setsToBuild.setsInYear, { yearRows });
+      } catch (e) {
+        // One year that cannot be read does not cost the others their rows.
+        // The year and the error's name only: Convex's message names rows.
+        console.warn(
+          JSON.stringify({
+            msg: "sets_to_build_year_failed",
+            year: yearOfRow(yearRows[0].yearValue),
+            error: e instanceof Error ? e.name : "unknown",
+          }),
+        );
+        failures.push(e);
+        return { sets: [], total: 0, truncated: true };
+      }
+    });
+    const total = parts.reduce((sum, part) => sum + part.total, 0);
+    // An empty list means "nothing to build", which an unread year cannot say.
+    if (total === 0 && failures.length > 0) throw failures[0];
+    return {
+      sets: newestSets(parts.flatMap((part) => part.sets)).map(
+        ({ setId, label, sportLabel }) => ({ setId, label, sportLabel }),
+      ),
+      total,
+      capped: total > SETS_TO_BUILD_CAP,
+      truncated: plan.truncated || parts.some((part) => part.truncated),
+      sports: plan.sports,
+      years: plan.years,
+    };
+  },
+});
+
+/**
+ * NEO-1159 — set the oldest year Sets to Build and the nightly new-set check
+ * cover. One value for every sport, upserted on the one settings row. It must
+ * be one of the years the list offers (`yearOptions`), none of them after the
+ * current UTC year.
+ */
+export const setOldestYear = mutation({
+  args: { year: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    if (!Number.isInteger(args.year)) {
+      throw new ConvexError("The oldest year has to be a whole year.");
+    }
+    const range = await readYearRange(ctx);
+    if (args.year > range.newest) {
+      throw new ConvexError("The oldest year can't be after this year.");
+    }
+    const bsc = await readBscSportYears(ctx);
+    const options = yearOptions(bsc.sports.flatMap((entry) => entry.years), range);
+    if (args.year < options[options.length - 1]) {
+      throw new ConvexError("NeonBinder has no year that old.");
+    }
+
+    const value = { oldestYear: args.year, updatedAt: Date.now(), updatedBy: userId };
+    const row = await ctx.db.query("setsToBuildSettings").first();
+    if (row) await ctx.db.patch(row._id, value);
+    else await ctx.db.insert("setsToBuildSettings", value);
+    return null;
+  },
+});
+
+/** The range in effect, for the nightly new-set check. */
+export const yearRange = internalQuery({
+  args: {},
+  returns: v.object({ oldest: v.number(), newest: v.number() }),
+  handler: async (ctx) => readYearRange(ctx),
 });
 
 /**

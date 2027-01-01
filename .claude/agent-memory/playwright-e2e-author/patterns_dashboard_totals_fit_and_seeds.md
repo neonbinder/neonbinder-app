@@ -21,7 +21,8 @@ Widget text is `"$5.00 1 order this week"` in `toHaveText`. The off-flow probe p
 text and no listitem to a locator.
 
 Three admin tiles at once: the Teams MLB spec plus one `playerName` suggestion on its own player (settle it at the end);
-the seed always leaves sets to build.
+the sets tile needs `coverSetsFrom(page, SEEDED_SETS_YEAR)` first (NEO-1159: the seed's sets are 2026's, and the list is the
+current year's alone until an oldest year is saved).
 
 Plant: `stats.slice(0, fit)` to `stats.slice(0, 4)` in ShippingBand.tsx reddens the demo spec and real-sections-fill-in.
 

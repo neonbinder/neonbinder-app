@@ -136,3 +136,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [New sync source slot: silent edits](pattern_new_sync_source_slot_silent_edits.md) — teams validator, stint-facts copy, world condition, sweep flag, held/take-back/raise: no compiler, test each
 - [Debounced scheduled run: due-time mark](pattern_debounced_scheduled_run_due_time_mark.md) — a put-off run compares against max(now, dueAt); step the chain with fake timers
 - [Server logs leave the platform](pattern_server_logs_leave_the_platform.md) — errorForLog or err.name, pick validator fields from external payloads, convex-test quotes only the failing value
+- [Query walks hit index ranges first](reference_query_walks_hit_index_ranges_first.md) — 4,096 db.get/db.query calls per query binds before 32k docs; charge a budget before parallel reads

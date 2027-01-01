@@ -8176,4 +8176,30 @@ export default defineSchema({
     everyone: usageViewValidator,
     withoutAdmins: usageViewValidator,
   }),
+
+  /**
+   * ── NEO-1159: the admin's "Oldest year" for building sets ──────────────
+   *
+   * ONE row, kept by upsert (`setsToBuild.setOldestYear`). `oldestYear` is the
+   * first year Sets to Build lists and the nightly new-set check walks; both
+   * run from it through the current UTC year. One value for every sport. No
+   * row means the current year only. Admin configuration, not NB card data.
+   */
+  setsToBuildSettings: defineTable({
+    oldestYear: v.number(),
+    updatedAt: v.number(),
+    // The Clerk user id of the admin who saved it.
+    updatedBy: v.string(),
+  }),
+
+  /**
+   * ── NEO-1159: the nightly BSC new-set check's run lease ────────────────
+   *
+   * ONE row (`bscNewSetCheck.takeLease`), so a night still running keeps the
+   * next cron or `runNow` from starting a second one. `lease` is absent between
+   * runs. Internal only; it holds no NB-catalogue data.
+   */
+  bscNewSetCheckState: defineTable({
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  }),
 });

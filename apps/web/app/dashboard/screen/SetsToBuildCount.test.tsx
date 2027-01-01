@@ -1,22 +1,22 @@
 /**
  * NEO-780 — the count behind an admin's "N sets to build" tile on the dashboard
  * (the tile is drawn by `AdminTiles`, tested in `AdminTiles.test.tsx`). The real hook reads
- * once, only for an admin, and over the one-off lane, never the socket's `useConvex().query`.
+ * once, only for an admin, and over the one-off lane, never the socket's `useConvex()` client.
  */
 
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
-  const query = vi.fn();
+  const socket = vi.fn();
   const oneOff = vi.fn();
-  return { admin: true, ready: true, query, oneOff, client: { query } };
+  return { admin: true, ready: true, socket, oneOff, client: { query: socket, action: socket } };
 });
 
 vi.mock("convex/react", () => ({ useConvex: () => mocks.client }));
 vi.mock("@/src/hooks/useOneOffQuery", () => {
   const lane = {
-    query: (...args: unknown[]) => mocks.oneOff(...args),
+    action: (...args: unknown[]) => mocks.oneOff(...args),
     get ready() {
       return mocks.ready;
     },
@@ -31,7 +31,7 @@ import { useRealSetsToBuildCount } from "../real/useSetsToBuildCount";
 beforeEach(() => {
   mocks.admin = true;
   mocks.ready = true;
-  mocks.query.mockReset();
+  mocks.socket.mockReset();
   mocks.oneOff.mockReset();
 });
 afterEach(cleanup);
@@ -44,7 +44,7 @@ describe("the real sets-to-build count", () => {
     await waitFor(() => expect(result.current).toEqual({ count: 357, truncated: false }));
     expect(mocks.oneOff).toHaveBeenCalledTimes(1);
     // The walk is heavy: it never goes over the shared socket, where it would hold every subscription back.
-    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.socket).not.toHaveBeenCalled();
   });
 
   it("holds an admin's read until the lane is ready: nothing read, still loading, then exactly one read", async () => {
@@ -72,7 +72,7 @@ describe("the real sets-to-build count", () => {
     mocks.admin = false;
     const { result } = renderHook(() => useRealSetsToBuildCount());
     expect(result.current).toBeNull();
-    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.socket).not.toHaveBeenCalled();
     expect(mocks.oneOff).not.toHaveBeenCalled();
   });
 });
