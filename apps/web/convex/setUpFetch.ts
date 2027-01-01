@@ -601,7 +601,7 @@ export const fetchOptions = action({
     const otherTypes = paused.has("bsc")
       ? []
       : context.variantTypes.filter((type) => type.kind === null);
-    // A finished set gains no rows from a Fetch.
+    // A finished set gains no lists here (the sync above can still add a type).
     const finished =
       otherTypes.length > 0 &&
       buildIsFinished(
