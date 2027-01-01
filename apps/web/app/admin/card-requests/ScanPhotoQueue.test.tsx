@@ -20,6 +20,8 @@ const server = vi.hoisted(() => ({
   /** Photos of other checklists, by id; any other reads `photos`. */
   others: new Map<string, unknown[]>(),
   status: "Exhausted" as string,
+  /** A checklist's own read status, by id; any other reads `status`. */
+  statuses: new Map<string, string>(),
   listeners: new Set<() => void>(),
   loadMore: vi.fn(),
   reads: [] as unknown[],
@@ -55,7 +57,7 @@ vi.mock("convex/react", async () => {
         return () => void server.listeners.delete(listener);
       }, []);
       const results = server.others.get(checklistId) ?? server.photos;
-      return { results, status: server.status, loadMore: server.loadMore };
+      return { results, status: server.statuses.get(checklistId) ?? server.status, loadMore: server.loadMore };
     },
   };
 });
@@ -135,6 +137,7 @@ beforeEach(() => {
     queue: [],
   });
   server.others.clear();
+  server.statuses.clear();
   server.loadMore.mockReset();
   server.read.mockReset().mockResolvedValue({ checklists: [ROW], next: null });
   server.one.mockReset().mockResolvedValue({ ...ROW, liveCount: 0, waitingCount: 0 });
@@ -161,7 +164,7 @@ function Probe() {
   );
 }
 
-const show = async (entry = "/admin/card-requests?kind=photos&open=v1") => {
+const show = async (entry = "/admin/card-requests?kind=photos&open=v1", reactStrictMode = false) => {
   const view = render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
@@ -176,6 +179,7 @@ const show = async (entry = "/admin/card-requests?kind=photos&open=v1") => {
         />
       </Routes>
     </MemoryRouter>,
+    { reactStrictMode },
   );
   await act(async () => {});
   return view;
@@ -598,6 +602,8 @@ describe("a finished checklist", () => {
   };
   const unlisted = (...rows: (typeof ROW)[]) => server.read.mockResolvedValue({ checklists: rows, next: null });
   const heading = () => screen.getByRole("heading", { level: 3 });
+  /** What was said of a checklist opening by itself. */
+  const announced = () => screen.queryByText(/^Opened /);
   const onNext = (id = "v3") => {
     expect(url()).toBe(`/admin/card-requests?kind=photos&open=${id}`);
     expect(heading().textContent).toBe(NEXT_NAME);
@@ -613,6 +619,7 @@ describe("a finished checklist", () => {
     // v1 was first of the waiting ones: v3 is next, ahead of the live-only v2.
     onNext();
     expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
   });
 
   it("goes round to one above when none is below", async () => {
@@ -709,6 +716,7 @@ describe("a finished checklist", () => {
       onNext();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(document.activeElement).toBe(heading());
+      expect(announced()).toBeNull();
       await said(words);
       expect(button("Approve all (1)").getAttribute("aria-disabled")).toBeNull();
       cleanup();
@@ -723,6 +731,129 @@ describe("a finished checklist", () => {
     await change([]);
     onNext();
     expect(document.activeElement).toBe(row);
+    expect(announced()?.textContent).toBe(`Opened ${NEXT_NAME}.`);
+  });
+
+  it("says which one opened when the keyboard stays where it was, and says it again next time", async () => {
+    // Reads the same as NEXT, so the second move says the same words.
+    const LAST = { ...NEXT, checklistId: "v4" };
+    listed(ROW, NEXT, LAST);
+    await show();
+    button("Browser Back").focus();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(button("Browser Back"));
+    const status = screen.getByText(`Opened ${NEXT_NAME}.`);
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.className).toContain("sr-only");
+
+    const added: (string | null)[] = [];
+    const watch = new MutationObserver((records) => {
+      for (const record of records) record.addedNodes.forEach((node) => added.push(node.textContent));
+    });
+    watch.observe(status, { childList: true });
+    server.others.set("v3", []);
+    await change([]);
+    watch.disconnect();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v4");
+    expect(added).toEqual([`Opened ${NEXT_NAME}.`]);
+
+    // Another one picked by hand: what was said of the last is gone.
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    expect(announced()).toBeNull();
+  });
+
+  // The app runs in StrictMode, which runs a new review's effects twice.
+  it("says nothing when the heading takes the keyboard, in StrictMode too", async () => {
+    listed(ROW, NEXT);
+    await show(undefined, true);
+    (document.activeElement as HTMLElement).blur();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("does not say an earlier move again when the heading takes the keyboard on a later one", async () => {
+    listed(ROW, NEXT);
+    await show();
+    button("Browser Back").focus();
+    await change([]);
+    expect(announced()?.textContent).toBe(`Opened ${NEXT_NAME}.`);
+
+    server.photos = [photo("a", 13, "front")];
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    (document.activeElement as HTMLElement).blur();
+    await change([]);
+    onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("holds Approve all and Reject all until the one it opened has its photos", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.others.set("v3", []);
+    server.statuses.set("v3", "LoadingFirstPage");
+    await change([]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(screen.getByText("Loading photos…")).toBeTruthy();
+    for (const name of ["Approve all (3)", "Reject all (3)"]) {
+      expect(button(name).getAttribute("aria-disabled")).toBe("true");
+      await press(name);
+    }
+    expect(mutation("approveChecklist")).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    server.statuses.clear();
+    server.others.set("v3", [photo("z", 5, "front")]);
+    await change([]);
+    expect(button("Reject all (1)").getAttribute("aria-disabled")).toBeNull();
+    await press("Approve all (1)");
+    expect(mutation("approveChecklist")).toHaveBeenCalledWith({ checklistId: "v3" });
+  });
+
+  it("does not go round to one finished here while the list still holds it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    onNext();
+    server.others.set("v3", []);
+    await change([]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
+    expect(screen.getByText(DONE)).toBeTruthy();
+  });
+
+  it("goes round to one finished here once Undo has put its photos back and a later reading lists it", async () => {
+    listed(ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    fireEvent.click(box("Select all shown"));
+    await press("Reject selected (3)");
+    onNext();
+    unlisted(ROW, NEXT);
+    await press("Undo");
+    server.others.set("v3", []);
+    await change([photo("a", 13, "front")]);
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    expect(heading().textContent).toBe("2024 Topps Chrome Gold Refractor");
+  });
+
+  it.each([
+    ["one photo's Reject", "Reject front of #13 Player 13", false],
+    ["Reject selected", "Reject selected (1)", true],
+  ])("never puts the keyboard back on the finished heading after %s", async (_, name, selecting) => {
+    listed(ROW, NEXT);
+    server.photos = [photo("a", 13, "front")];
+    await show();
+    const focus = vi.spyOn(heading(), "focus");
+    if (selecting) fireEvent.click(box("Select all shown"));
+    button(name).focus();
+    await press(name);
+    onNext();
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading());
   });
 
   it("keeps the keyboard in the list when the row it was on goes", async () => {

@@ -123,6 +123,8 @@ function titleOf(refs: Pick<ChecklistRow, "set" | "variant">): string {
 interface Listing {
   rows: ChecklistRow[];
   next: ListPage["next"];
+  /** Which read this was, in the order asked (`reload` answers the number). */
+  asked: number;
 }
 
 /**
@@ -185,7 +187,7 @@ function useChecklists() {
   const latest = useRef(0);
 
   /** Every page already on screen; a page that came back with none to show is read past. */
-  const read = async (): Promise<Listing> => {
+  const read = async (): Promise<Omit<Listing, "asked">> => {
     const rows: ChecklistRow[] = [];
     let after: ListPage["next"] = null;
     for (let done = 0; done < pages.current || rows.length === 0; done++) {
@@ -198,12 +200,13 @@ function useChecklists() {
   };
 
   // Only the newest read lands: an older one answering late would put stale counts back.
+  // Answers the number of the read it asked for.
   const reload = () => {
     const mine = ++latest.current;
     void read().then(
       (result) => {
         if (mine !== latest.current) return;
-        setListing(result);
+        setListing({ ...result, asked: mine });
         setFailed(false);
         setLoading(false);
       },
@@ -213,10 +216,13 @@ function useChecklists() {
         setLoading(false);
       },
     );
+    return mine;
   };
 
   const first = useEffectEvent(reload);
-  useEffect(() => first(), []);
+  useEffect(() => {
+    first();
+  }, []);
 
   const more = () => {
     if (loading) return;
@@ -444,10 +450,19 @@ export default function ScanPhotoQueue({
     above && above.of === openId
       ? others.find((row) => !above.ids.includes(row.checklistId))?.checklistId
       : undefined;
+  // The checklists emptied in this visit, each with the read asked as it did. The
+  // list may still hold one until that read, or a later one, lands.
+  const [finished, setFinished] = useState<ReadonlyMap<string, number>>(new Map());
+  const unfinished = others.filter((row) => (finished.get(row.checklistId) ?? 0) <= (listing?.asked ?? 0));
   // A checklist finished here moves on by itself, round to those above once none is below.
-  const onwardId = above && above.of === openId ? (nextId ?? others[0]?.checklistId) : undefined;
+  const onwardId =
+    above && above.of === openId
+      ? (unfinished.find((row) => !above.ids.includes(row.checklistId)) ?? unfinished[0])?.checklistId
+      : undefined;
   // The checklist just opened by itself, until its review is up.
   const [movedTo, setMovedTo] = useState<string | null>(null);
+  // Said when one opens by itself and the keyboard stays where it was; only for that checklist.
+  const [opened, setOpened] = useState<{ of: string; words: string } | null>(null);
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -521,6 +536,10 @@ export default function ScanPhotoQueue({
         <section aria-label="Review" className="min-w-0">
           {/* Floats at the foot of the page; here in the tab order so Undo is a few Shift+Tabs back. */}
           <NoticeLine notice={notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
+          {/* Always here, outside the keyed review, so what it is given is announced. */}
+          <p role="status" className="sr-only">
+            {opened && opened.of === openId ? opened.words : ""}
+          </p>
           {openId ? (
             <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
               <ChecklistPhotos
@@ -531,11 +550,15 @@ export default function ScanPhotoQueue({
                 onReject={rejectPhotos}
                 onApproveAll={approveAll}
                 onRejectAll={rejectAll}
-                onEmptied={() => reload()}
+                onEmptied={() => {
+                  const asked = reload();
+                  setFinished((before) => new Map(before).set(openId, asked));
+                }}
                 onNext={nextId ? () => onOpen(nextId) : undefined}
                 onMoveOn={
                   onwardId
                     ? () => {
+                        setOpened(null);
                         setMovedTo(onwardId);
                         onMoveOn(onwardId);
                       }
@@ -543,7 +566,10 @@ export default function ScanPhotoQueue({
                 }
                 listPending={!listing && !failed}
                 movedOn={movedTo === openId}
-                onArrived={() => setMovedTo(null)}
+                onArrived={(unfocused) => {
+                  setMovedTo(null);
+                  if (unfocused !== null) setOpened({ of: openId, words: `Opened ${unfocused}.` });
+                }}
                 onBack={onBack}
               />
             </Sentry.ErrorBoundary>
@@ -685,7 +711,8 @@ function ChecklistPhotos({
   listPending: boolean;
   /** This one was opened by itself, from a finished checklist. */
   movedOn: boolean;
-  onArrived: () => void;
+  /** Given its title when it opened by itself and left the keyboard where it was, else null. */
+  onArrived: (unfocused: string | null) => void;
   onBack: () => void;
 }) {
   const { results, status, loadMore } = usePaginatedQuery(
@@ -739,9 +766,12 @@ function ChecklistPhotos({
   const heading = useRef<HTMLHeadingElement>(null);
   const arrive = useEffectEvent(() => {
     const active = document.activeElement;
-    // Opened by itself: a keyboard that has gone off to something else stays there.
+    // Opened by itself: a keyboard that has gone off to something else stays there,
+    // and the title is said instead. Not once the heading has it, so it is never read twice.
+    let unfocused: string | null = null;
     if (!movedOn || !active || active === document.body) heading.current?.focus();
-    onArrived();
+    else if (active !== heading.current) unfocused = title;
+    onArrived(unfocused);
   });
   useEffect(() => arrive(), []);
 
@@ -761,12 +791,18 @@ function ChecklistPhotos({
     const left = !active || active === document.body || !active.isConnected;
     if (!left && active !== due.from && active !== region.current) return;
     const next = ordered.find((p) => due.after.includes(p.photoId)) ?? ordered[ordered.length - 1];
-    if (!next) heading.current?.focus();
-    else if (due.toSelectAll) selectAll.current?.focus();
+    // About to move on: the new heading takes the keyboard, so this one is not read first.
+    if (!next) {
+      if (!leaving) heading.current?.focus();
+    } else if (due.toSelectAll) selectAll.current?.focus();
     else boxes.current.get(next.photoId)?.focus();
   });
 
   const off = saving.length > 0;
+  // A whole checklist is decided only once its photos are on screen: one opened by
+  // itself puts these buttons where the last one's were pressed.
+  const unseen = ordered.length === 0;
+  const allOff = off || unseen;
   const busy = saving[0]?.key ?? null;
   const queued = new Set(saving.map((entry) => entry.key));
   /** This photo is being decided, or is about to be. */
@@ -844,9 +880,9 @@ function ChecklistPhotos({
               type="button"
               variant="primary"
               className="max-sm:min-h-11"
-              aria-disabled={off || undefined}
+              aria-disabled={allOff || undefined}
               onClick={() =>
-                !off &&
+                !allOff &&
                 void onApproveAll(checklistId).then((approved) => {
                   // The buttons go once the list empties; a keyboard that has moved off stays put.
                   const active = document.activeElement;
@@ -862,9 +898,9 @@ function ChecklistPhotos({
               variant="negative"
               outline
               className="max-sm:min-h-11"
-              aria-disabled={off || undefined}
+              aria-disabled={allOff || undefined}
               onClick={() => {
-                if (off) return;
+                if (allOff) return;
                 setRefusal(null);
                 setAsking(true);
               }}

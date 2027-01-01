@@ -331,8 +331,10 @@ export default function AdminCollectorRequestsPage() {
     next.set("open", id);
     setParams(next, { state: { fromList: openId === null } satisfies OpenState });
   };
-  // A finished checklist gives its place to the next one, so Back never lands
-  // on it; how it was opened stays true.
+  // A finished checklist gives its place to the next one: its entry is replaced,
+  // not added to, and how it was opened stays true. An earlier entry for it stays
+  // (a row clicked while another checklist was open pushed one), so Back can
+  // still land on it, on its finished box.
   const moveOnTo = (id: string) => {
     const next = new URLSearchParams(params);
     next.set("open", id);
