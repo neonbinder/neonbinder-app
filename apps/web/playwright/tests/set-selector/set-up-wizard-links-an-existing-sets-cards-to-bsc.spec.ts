@@ -50,8 +50,8 @@
 // (`asked = undecided`: every part asked on every side again) reds after Match Cards is confirmed,
 // at the Build footer's held Done: the footer reads "Link remaining cards" beside "Some cards still
 // need linking.".
-// Planted break (NEO-1076, Fetch asks BSC again for missing or unlinked Insert/Parallel types): in
-// `convex/setUpFetch.ts`, `|| before.insertAndParallelHaveBscVariant === false` removed reds in the
+// Planted break (NEO-1108, every Fetch asks BSC for all of the set's variant types): in
+// `convex/setUpFetch.ts`, `fetchOptions` without its `syncVariantTypesKeepingNotice` call reds in the
 // first run at the "The marketplaces didn't answer." alert: nothing is asked, so nothing fails.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Hockey → 1995 → Unknown (via the All Brands view) → Tulsa Oilers
@@ -60,9 +60,8 @@
 // by name at the Variant Types precondition below (rerun with --fresh). Jason approved (2026-12-10)
 // the one "+ Custom" Base under this real set, for this spec only (production's own recovery after
 // a failed sync). The Variant Types column syncs from BSC on its first visit and would link the
-// Base it stores, and since NEO-1108 (NEO-1076's rule) the wizard's Fetch asks for the set's
-// variant types on every ask while Inserts or Parallels are missing or unlinked, which would link a
-// hand-made Base too. So the spec has BSC down for the whole first set up, with one `bscFake` rule
+// Base it stores, and since NEO-1108 every ask the wizard's Fetch makes syncs all of the set's
+// variant types, which would link a hand-made Base too. So the spec has BSC down for the whole first set up, with one `bscFake` rule
 // (`answersUnavailable` on the catalogue's filters read, this worker's own account and call gate):
 // the column's sync fails (its alert asserted), "Base" is added through "+ Custom", and every ask
 // the wizard makes (on open, at Fetch, after Map Base) fails too, so nothing links the Base before

@@ -5,10 +5,14 @@
 // reconciling them; the Attributes step lists them after the inserts; and Build saves their cards.
 //
 // R2, in order:
-// - Before: the set is brand new ("Set up this set", never "Continue set up": no run has asked for
-//   anything) and its Variant Types are exactly BSC's `Base` and `Mail-In`.
-// - Fetch: the ledger's line for the Mail-In list, by BSC's own name for it, ends "4 cards" and Next
-//   opens. The rail has no step for Mail-In (its eight steps, by name), and the wizard's Reconcile
+// - Before (NEO-1108): BSC refuses the column's first Variant Types sync (`bscFake`, its alert
+//   asserted), so the set holds one variant type, a `Base` added with "+ Custom" that BSC never linked,
+//   and no Mail-In. BSC is back before the wizard opens, because the wizard asks the marketplaces as it
+//   opens. The set is brand new ("Set up this set", never "Continue set up"), so nothing but the
+//   wizard's Fetch can link that Base or add Mail-In: the column syncs by itself only while it is empty.
+// - Fetch (NEO-1108: it asks BSC for all of the set's variant types, every time) adds the Mail-In the
+//   set lacked: the ledger's line for the Mail-In list, by BSC's own name for it, ends "4 cards" and
+//   Next opens. The rail has no step for Mail-In (its eight steps, by name), and the wizard's Reconcile
 //   inserts keeps only the checklist's three sections (`Ready (3)`), never a fourth for the Mail-In list.
 // - Attributes: the grid's row names in order, read as one list: Whole set, Base, the checklist's own
 //   insert `Mail Away Autographs`, `Zenith Legends`, then BSC's `Mail Away Autographs`. `Zenith
@@ -22,11 +26,18 @@
 // - Build: "Mail Away Autographs: Built 4 cards" twice, the insert's and the Mail-In list's (clean, so
 //   the format set on the row reached its cards) and every other row built. Browser Back reopens
 //   Attributes, where the drawer's Total Cards now reads 4 (Build it's fill reaches the row).
+// - The Set Builder, the hand-made Base: Fetch LINKED it and added no second one. There is exactly one
+//   `Base`, and its `Cards (4)` each wear the BSC tag ("Listable on BuySportsCards"). Build asks BSC for a Base's cards only when the
+//   Base has its BSC variant (links-an-existing builds an unlinked one from its checklist alone), so a
+//   Base left unlinked has no BSC tag on any card. The column's failed-sync alert is gone too.
 // - The Set Builder: Mail-In > Mail Away Autographs holds `Cards (4)`, each of BSC's four by number
 //   and player, wearing its BSC source. The pasted section of the same name numbers its cards
 //   MA-1 to MA-4, so BSC is the only place cards 1 to 4 can have come from. The set's Variant Types
 //   are BSC's `Base` and `Mail-In`, and the checklist's `Inserts`.
 //
+// Planted break (NEO-1108): in `convex/setUpFetch.ts`, `fetchOptions` without its
+// `syncVariantTypesKeepingNotice` call reds at the Mail-In list's Fetch line, which never appears: nothing
+// adds the type the set lacks.
 // It can fail: with the lists left out of Attributes (`otherTypes` not passed to AttributesGrid) the
 // row-order assertion goes red, one row short; with Fetch skipping the type, the ledger line never
 // appears; with `collides` always false in AttributesGrid's `controlNames`, the last row's button
@@ -36,21 +47,26 @@
 // All-Time Greats"): a REAL set, because only a marketplace lists a Mail-In type. BSC has 8 cards in
 // it: 4 Base and 4 under Mail-In › Mail Away Autographs, all catalogue players. This spec is its SOLE
 // WRITER and FRESH-ONLY: the build is permanent for the seed, so a rerun on the same seed fails by
-// name at the Variant Types count or "Set up this set" (rerun with --fresh). BSC lists no insert
-// here, so the pasted checklist brings three sections of the same four players: `ZENITH LEGENDS` (kept as an insert),
-// `ZENITH LEGENDS GOLD` (its parallel, suggested by Group Parallels: the name extends it, the counts
+// name at the refused Variant Types sync (the column already lists its types, so nothing syncs; rerun
+// with --fresh). Jason approved (2027-01-01) the one "+ Custom" row, `Base`, under this real set, for
+// this spec only (an exception to R7a; production's own recovery after a failed sync). BSC lists no
+// insert here, so the pasted checklist brings three sections of the same four players: `ZENITH LEGENDS`
+// (kept as an insert), `ZENITH LEGENDS GOLD` (its parallel, suggested by Group Parallels: the name extends it, the counts
 // agree) and `MAIL AWAY AUTOGRAPHS`, an insert with the Mail-In list's own name.
 // It also carries BASE CARDS with every team, so BSC is asked per card only for the four Mail-In cards.
 //
 // Every wait is 7 s (R5) except the BSC steps, which follow the BSC rule (`expectAfterMarketplace`,
 // the "Waiting on BuySportsCards" line).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { BSC_PATH, bscFault } from "../../support/bscFake";
 import { editCardButton } from "../../support/cards";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import { setChecklistPanel } from "../../support/published-checklist";
 import {
+  addCustomEntry,
   columnOption,
   columnSearch,
+  columnSyncError,
   drillToColdManufacturer,
   setBuilderReady,
 } from "../../support/set-builder";
@@ -95,28 +111,35 @@ const STEPS = [
 const GRID = "Attributes by insert and parallel";
 
 test(
-  "Set Up wizard — Fetch gets the lists of a variant type that is not Base, Insert or Parallel, Attributes shows them after the inserts, and Build saves their BuySportsCards cards (NEO-1104)",
+  "Set Up wizard — Fetch asks BuySportsCards for every variant type: it links the set's hand-made Base and adds the Mail-In type the set lacks, whose lists Attributes shows after the inserts and whose cards Build saves (NEO-1104, NEO-1108)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env, isMobile }) => {
+  async ({ page, signIn, env, bscFake, isMobile }) => {
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ══ THE SET: brand new, with a Mail-In type BSC lists ══
+    // ══ THE SET: brand new, its Variant Types sync refused, one hand-made Base BSC never linked ══
     await drillToColdManufacturer(page, env, ANCESTORS);
     await expectAfterMarketplace(page, page.getByRole("listbox", { name: "Sets" }), {
       platform: "BuySportsCards",
       what: "the Sets list",
     });
     await columnSearch(page, "Sets").fill(SET);
+    await expect(columnOption(page, "Sets", SET)).toBeVisible();
+    await bscFake.setFaults([bscFault.answersUnavailable(BSC_PATH.filters, { ttlS: 600 })]);
     await columnOption(page, "Sets", SET).click();
-    await expectAfterMarketplace(page, columnOption(page, "Variant Types", OTHER_TYPE), {
+    // Fresh-only: on its first visit the column syncs and the refused read fails it. A rerun on the same
+    // seed finds the types already listed and no sync runs (rerun with --fresh).
+    await expectAfterMarketplace(page, columnSyncError(page, "Variant Types"), {
       platform: "BuySportsCards",
-      what: `the Variant Types sync (${OTHER_TYPE})`,
+      what: "the Variant Types sync refused (fresh-only: rerun with --fresh if types are already listed)",
     });
+    await addCustomEntry(page, "Variant Types", "Base", { confirm: "required" });
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    // BSC is back before the wizard opens: the wizard asks the marketplaces as it opens, not only at Fetch.
+    await bscFake.clear();
+    // Still only that Base: the column syncs by itself only while empty, so Mail-In is Fetch's to add.
     const variantTypes = page.getByRole("listbox", { name: "Variant Types" }).getByRole("option");
-    await expect(variantTypes).toHaveCount(2);
-    // Fresh-only: a run on this seed already set the set up (rerun with --fresh).
+    await expect(variantTypes).toHaveCount(1);
     const door = page.getByRole("link", { name: "Set up this set", exact: true });
     await expect(door).toBeVisible();
     await door.click();
@@ -139,7 +162,7 @@ test(
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
     await setUpNext(page).click();
 
-    // ══ FETCH: the Mail-In list is asked for and answered, with nobody reconciling it ══
+    // ══ FETCH: BSC's Mail-In type is added, its list asked for and answered, with nobody reconciling it ══
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
     const fetchLine = page
       .getByRole("list", { name: "Fetch results" })
@@ -251,16 +274,39 @@ test(
     await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
 
-    // ══ THE SET BUILDER: the four cards, under Mail-In, from BSC ══
+    // ══ THE SET BUILDER: BSC's types, the hand-made Base linked, and no second Base ══
     await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
     await expect(setBuilderReady(page)).toBeVisible();
     for (const type of ["Base", OTHER_TYPE, "Inserts"]) {
       await expect(columnOption(page, "Variant Types", type)).toBeVisible();
     }
     await expect(variantTypes).toHaveCount(3);
+    await expect(columnOption(page, "Variant Types", "Base")).toHaveCount(1);
+    await expect(columnSyncError(page, "Variant Types")).toHaveCount(0);
+    const fourCards = page.getByRole("heading", { name: "Cards (4)", exact: true, level: 2 });
+    // The Base's cards come from BSC: only a Base with its BSC variant is asked of BSC by Build.
+    await columnOption(page, "Variant Types", "Base").click();
+    // Production's Set Builder offers the Base picker on any Base with no SportLots set, as this one
+    // (its BSC variant does not count as a mapping there). Cancel writes nothing.
+    const picker = page.getByRole("dialog", { name: "Select Base Set", exact: true });
+    await expect(picker).toBeVisible();
+    await picker.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(fourCards).toBeVisible();
+    for (const card of PLAYERS) {
+      await expect(editCardButton(page, card.number)).toHaveAccessibleName(`Edit card ${card.number}, ${card.player}`);
+    }
+    // A Base's BSC link is a variant type, not one of BSC's sets, so the tag names no source.
+    await expect(page.getByTitle("Listable on BuySportsCards", { exact: true })).toHaveCount(PLAYERS.length);
+    // Back steps through the URL: the set's own row, no card list open.
+    await page.goBack();
+    await expect(columnOption(page, "Variant Types", OTHER_TYPE)).toBeVisible();
+    await expect(fourCards).toHaveCount(0);
+
+    // ══ THE SET BUILDER: the four cards, under Mail-In, from BSC ══
     await columnOption(page, "Variant Types", OTHER_TYPE).click();
     await page.getByRole("option", { name: OTHER_LIST }).click();
-    await expect(page.getByRole("heading", { name: "Cards (4)", exact: true, level: 2 })).toBeVisible();
+    await expect(fourCards).toBeVisible();
     for (const card of PLAYERS) {
       await expect(editCardButton(page, card.number)).toHaveAccessibleName(`Edit card ${card.number}, ${card.player}`);
     }
