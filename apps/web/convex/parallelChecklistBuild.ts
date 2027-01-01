@@ -188,6 +188,7 @@ import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveVariationParents } from "../lib/cards/variations";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import {
+  bornVariationNumbers,
   cardsAcrossSides,
   pairLeftoverAcrossSides,
   planNewParallelCards,
@@ -5131,6 +5132,20 @@ export const buildParallelChecklist = action({
         newBorn: variationsLast(drafts),
       };
     };
+    /**
+     * NEO-1107 — letters the born variations the parent set lacks
+     * (`bornVariationNumbers`), in place: everything after reads the final
+     * number. Called once parents are resolved, which group on the source's.
+     */
+    const letterBornVariations = (drafts: readonly BornDraft[], taken: readonly string[]): void => {
+      const numbers = bornVariationNumbers(drafts, {
+        parents: linkable,
+        taken,
+        prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
+        nameTags,
+      });
+      for (const [draft, cardNumber] of numbers) draft.cardNumber = cardNumber;
+    };
     const rowsOfBorn = (born: readonly PlannedBorn[]): FetchedParallelCard[] =>
       born.flatMap((b) => [...(b.bsc ? [b.bsc] : []), ...(b.sportlots ? [b.sportlots] : [])]);
     const countLeftOut = (bySide: Record<PlatformSide, readonly FetchedParallelCard[]>) => {
@@ -5352,6 +5367,10 @@ export const buildParallelChecklist = action({
           ...(parent.bornKey !== undefined ? { bornKey: parent.bornKey } : {}),
         });
       }
+      letterBornVariations(shaped.drafts, [
+        ...old.cards.map((c) => c.cardNumber),
+        ...newCopies.map((c) => c.cardNumber ?? c.expect.cardNumber),
+      ]);
 
       const addedCards: string[] = [];
       const listPushAdd = (list: string[], label: string) => {
@@ -5622,6 +5641,11 @@ export const buildParallelChecklist = action({
         ...(parent.bornKey !== undefined ? { bornKey: parent.bornKey } : {}),
       });
     }
+    // The old cards are replaced, so their numbers are not taken.
+    letterBornVariations(
+      bornShaped.drafts,
+      copies.map((c) => c.cardNumber ?? c.expect.cardNumber),
+    );
 
     // R2 — a copy keeps the SKU of the old card it clearly replaces: same key
     // (so the same insert card) AND the same marketplace ref on a side.

@@ -58,10 +58,15 @@ import {
 import { leftoversLeftOutOnSource } from "./parallelSourceList";
 import {
   cardNumberClass,
+  cardNumbersAgree,
   exactChecklistNumber,
   isNoNumber,
+  MAX_CARD_NUMBER_LENGTH,
+  normalizeChecklistNumber,
   preferCardNumber,
+  strippedCardNumber,
 } from "../../lib/cards/card-number";
+import { nextVariationNumber } from "../../lib/cards/variations";
 import type { NameTagSet } from "../../lib/cards/staff-code-tokens";
 import type { PlatformSide } from "../platformSlots";
 
@@ -250,6 +255,88 @@ export function pairLeftoverAcrossSides(
     if (!paired.has(s)) born.push({ cardNumber: strip(s), sportlots: s });
   }
   return { born, ties };
+}
+
+/** A card about to be born, as `bornVariationNumbers` reads it. */
+export type BornNumbered = {
+  cardNumber: string;
+  cardName: string;
+  players: readonly string[];
+  isVariation?: boolean;
+  cardVariation?: string;
+};
+
+/** The digits a number ends on: two numbers can only agree when these match. */
+const endDigits = (n: string): string =>
+  /(\d+)[A-Z]*$/.exec(normalizeChecklistNumber(n))?.[1] ?? "";
+
+/**
+ * NEO-1107 — the lettered numbers for the born variations the parent set does
+ * not have. Jason, 2027-01-01: "when a parallel has a variation that its parent
+ * set doesn't, and its plain number belongs to that player's regular card in
+ * the parent, NB gives it the next free letter, starting at 'b'. The BSC link
+ * isn't affected." "The 'b' rule would only apply to cards BSC marks, or that
+ * the checklist names as a variation."
+ *
+ * A born card takes a letter when all of these hold:
+ *   - its row marks it a variation (the flag, or a variation name);
+ *   - its number ends in a digit (no letter of its own, not NNO);
+ *   - a parent card that is not a variation agrees on that number
+ *     (`cardNumbersAgree`, each side's own set prefix off) and shows the same
+ *     player(s) (`sameWhoFinder`).
+ * The letter is the first from "b" no number here takes: the parent's, `taken`
+ * (the parallel's cards and this run's copies) and the born cards' own, in
+ * `born`'s order. With none free, or past `MAX_CARD_NUMBER_LENGTH`, the card
+ * keeps the source's number. The answer holds only the cards renumbered.
+ */
+export function bornVariationNumbers<C extends BornNumbered>(
+  born: readonly C[],
+  input: {
+    /** Every card of the parent set. */
+    parents: readonly LinkableNbCard[];
+    taken: readonly string[];
+    prefixes: { source?: string; parallel?: string };
+    nameTags: NameTagSet;
+  },
+): Map<C, string> {
+  const out = new Map<C, string>();
+  const variations = born.filter(fetchedIsVariation);
+  if (variations.length === 0) return out;
+  const { parents, prefixes, nameTags } = input;
+  const ofSource = (n: string) => strippedCardNumber(n, prefixes.source, false);
+  const ofParallel = (n: string) => strippedCardNumber(n, prefixes.parallel, false);
+
+  const takenByDigits = new Map<string, string[]>();
+  const take = (number: string) => {
+    const key = endDigits(number);
+    const bucket = takenByDigits.get(key);
+    if (bucket) bucket.push(number);
+    else takenByDigits.set(key, [number]);
+  };
+  for (const card of parents) take(ofSource(card.cardNumber));
+  for (const number of input.taken) take(ofParallel(number));
+  for (const card of born) take(ofParallel(card.cardNumber));
+  const isTaken = (candidate: string): boolean => {
+    const number = ofParallel(candidate);
+    return (takenByDigits.get(endDigits(number)) ?? []).some((n) => cardNumbersAgree(n, number));
+  };
+
+  const regular = parents.filter((c) => !c.isVariation);
+  const sameWhoAs = sameWhoFinder(regular, nameTags);
+  for (const card of variations) {
+    if (!/\d$/.test(exactChecklistNumber(card.cardNumber))) continue;
+    const number = ofParallel(card.cardNumber);
+    const who = { ref: "", cardNumber: card.cardNumber, cardName: card.cardName, players: [...card.players] };
+    const onRegularCard = sameWhoAs(who).some((positions) =>
+      positions.some((i) => cardNumbersAgree(number, ofSource(regular[i].cardNumber))),
+    );
+    if (!onRegularCard) continue;
+    const lettered = nextVariationNumber(card.cardNumber, isTaken);
+    if (lettered === undefined || lettered.length > MAX_CARD_NUMBER_LENGTH) continue;
+    take(ofParallel(lettered));
+    out.set(card, lettered);
+  }
+  return out;
 }
 
 /** One copy of a rebuild, reduced to what `withholdLeftoverSeenOnACopy` reads. */

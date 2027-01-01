@@ -143,6 +143,7 @@ import {
 } from "./lib/marketplaceFetchFailure";
 import {
   cardNumberStem,
+  nextVariationNumber,
   resolveVariationParents,
   suggestVariationPairings,
   VARIATION_LABEL_CONFIDENCE,
@@ -17981,9 +17982,6 @@ function rowCardName(row: object): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** NEO-591 (variations) — the letters a minted variation number may take, in order. */
-const MINT_LETTERS = "bcdefghijklmnopqrstuvwxyz";
-
 /** NEO-591 — a printed number held to `MAX_SOURCE_NUMBER_LENGTH` for the wire. */
 export function clipSourceNumber(printed: string): string {
   return printed.length > MAX_SOURCE_NUMBER_LENGTH
@@ -20297,17 +20295,17 @@ export const fetchCardChecklist = action({
             if (tiedCards.has(card) || contended(card, stem)) continue;
             // Only a SportLots-only card is renumbered; BSC already suffixes.
             if (card.unmatched === "bsc" && card.cardNumber.trim() === stem) {
-              const letter = [...MINT_LETTERS].find((l) => !used.has(`${stem}${l}`));
+              const minted = nextVariationNumber(stem, (n) => used.has(n));
               // b through z all taken: no number to mint, so no pre-keep.
-              if (letter === undefined) continue;
-              used.add(`${stem}${letter}`);
+              if (minted === undefined) continue;
+              used.add(minted);
               // The printed number rides along so Match Cards can offer it
               // against the minted one (the minted letter is preselected).
               card.sourceNumbers = {
                 ...(card.sourceNumbers ?? {}),
                 sportlots: clipSourceNumber(card.cardNumber.trim()),
               };
-              card.cardNumber = `${stem}${letter}`;
+              card.cardNumber = minted;
               card.numberMinted = true;
             }
             card.preKept = true;
