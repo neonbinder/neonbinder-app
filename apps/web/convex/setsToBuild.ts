@@ -25,8 +25,9 @@
  * ## The rule
  *
  *   - Scope: `setName` rows under a `year` row in that range (the year row's
- *     value is read with `parseYear`, so "2026-27" counts as 2026), under a
- *     `sport` row that carries a BSC id.
+ *     value is read by its first four digits, so "2026-27" counts as 2026; a
+ *     value that does not start with exactly four is no year), under a `sport`
+ *     row that carries a BSC id.
  *   - A set is listed when it carries a BSC id AND the one Base card probed
  *     has no BSC link. Jason, 2026-12-10: "any one card" from the Base is
  *     enough, so the probe is whichever Base card `by_selector_option` returns
@@ -68,7 +69,9 @@
  *
  * The years are read in separate transactions, so a write landing between them
  * shows in the years read after it. Nothing is stored, and the next read is
- * current.
+ * current. A year whose query fails lists nothing and marks the answer
+ * `truncated`; the other years keep their rows. When that leaves no row at all
+ * the whole read fails, so an unread year never reads as nothing to build.
  *
  * ## Read cost
  *
@@ -164,9 +167,17 @@ export async function readYearRange(ctx: Pick<QueryCtx, "db">): Promise<YearRang
   return { oldest, newest };
 }
 
-/** A year row's year (`parseYear`: "2026-27" is 2026) when it is in the range. */
+/**
+ * A year row's year: `parseYear` on a value that starts with exactly four
+ * digits ("2026-27" is 2026). Any other value ("198", "-20000") is no year.
+ */
+function yearOfRow(value: string): number | undefined {
+  return /^\d{4}(?!\d)/.test(value) ? parseYear(value) : undefined;
+}
+
+/** A year row's year when it is in the range. */
 export function yearInRange(value: string, range: YearRange): number | undefined {
-  const year = parseYear(value);
+  const year = yearOfRow(value);
   return year !== undefined && year >= range.oldest && year <= range.newest ? year : undefined;
 }
 
@@ -177,7 +188,7 @@ export function yearInRange(value: string, range: YearRange): number | undefined
 function yearOptions(yearRows: readonly Row[], range: YearRange): number[] {
   let earliest = range.oldest;
   for (const row of yearRows) {
-    const year = parseYear(row.value);
+    const year = yearOfRow(row.value);
     if (year !== undefined && year < earliest) earliest = year;
   }
   const options: number[] = [];
@@ -605,10 +616,27 @@ export const setsToBuild = action({
 
     const plan: ListPlan = await ctx.runQuery(internal.setsToBuild.listPlan, args);
     // `mapBounded` keeps the plan's order (newest year first), whatever order the queries finish in.
-    const parts: YearSets[] = await mapBounded(plan.calendarYears, (yearRows) =>
-      ctx.runQuery(internal.setsToBuild.setsInYear, { yearRows }),
-    );
+    const failures: unknown[] = [];
+    const parts: YearSets[] = await mapBounded(plan.calendarYears, async (yearRows) => {
+      try {
+        return await ctx.runQuery(internal.setsToBuild.setsInYear, { yearRows });
+      } catch (e) {
+        // One year that cannot be read does not cost the others their rows.
+        // The year and the error's name only: Convex's message names rows.
+        console.warn(
+          JSON.stringify({
+            msg: "sets_to_build_year_failed",
+            year: yearOfRow(yearRows[0].yearValue),
+            error: e instanceof Error ? e.name : "unknown",
+          }),
+        );
+        failures.push(e);
+        return { sets: [], total: 0, truncated: true };
+      }
+    });
     const total = parts.reduce((sum, part) => sum + part.total, 0);
+    // An empty list means "nothing to build", which an unread year cannot say.
+    if (total === 0 && failures.length > 0) throw failures[0];
     return {
       sets: newestSets(parts.flatMap((part) => part.sets)).map(
         ({ setId, label, sportLabel }) => ({ setId, label, sportLabel }),

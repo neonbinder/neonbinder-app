@@ -1,5 +1,5 @@
 import { useConvex, useMutation } from "convex/react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -10,7 +10,7 @@ import { useSetsToBuild, type SetsToBuild as SetsToBuildList } from "@/src/hooks
 
 const HEADING_ID = "admin-sets-to-build-heading";
 const SELECT_CLASS =
-  "min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10 aria-disabled:cursor-not-allowed aria-disabled:bg-button-neutral aria-disabled:text-ink-2";
+  "min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10";
 
 export type SetsToBuildDoor = "setUp" | "sync";
 
@@ -88,36 +88,68 @@ function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: 
 /**
  * NEO-1159 — the "Oldest year" select's save. The value is stored on the
  * server (one for every sport), saved on change, then the list is read again.
- * Until that read answers the select shows the picked year and ignores further
- * changes; it is `aria-disabled`, never `disabled`, so keyboard focus stays on
- * it. A refused save falls back to the saved year and sets `failed`.
+ * The latest pick wins: every change is accepted and shown at once (on Windows
+ * and Linux, arrowing through a closed select changes it once per key), so the
+ * select is never disabled. Only one save is ever out; a pick made meanwhile
+ * waits, and only the newest waiting pick is sent. The list is read again once
+ * the last save has settled. If that last save is refused, the select shows the
+ * last year the server stored and `failed` is set.
  */
 function useOldestYearSave(list: SetsToBuildList | undefined, pending: boolean, reread: () => void) {
   const setOldestYear = useMutation(api.setsToBuild.setOldestYear);
-  const [picked, setPicked] = useState<{ year: number; saving: boolean } | undefined>(undefined);
+  // The newest pick, while saves are out.
+  const [picked, setPicked] = useState<number | undefined>(undefined);
+  // The last year a save stored that no read has answered for yet.
+  const [saved, setSaved] = useState<number | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  // The read made after the save has answered, so its value is the one to show.
-  // Adjusted during render: `reread` and the save's end land in the same
+  // Numbered, so picking the same year again still counts as a newer pick.
+  const newest = useRef({ year: 0, n: 0 });
+  const running = useRef(false);
+  // The read made after the last save has answered, so its value is the one to show.
+  // Adjusted during render: `reread` and the last save's end land in the same
   // render, where `list` is already undefined until that read answers.
-  if (picked && !picked.saving && list) setPicked(undefined);
-  const busy = picked !== undefined && (picked.saving || pending);
-  const save = (year: number) => {
-    if (busy) return;
-    setFailed(false);
-    setPicked({ year, saving: true });
-    setOldestYear({ year }).then(
-      () => {
-        setPicked({ year, saving: false });
-        reread();
-      },
-      (error: unknown) => {
+  if (saved !== undefined && !saving && list) setSaved(undefined);
+  const drain = async () => {
+    running.current = true;
+    setSaving(true);
+    let stored = false;
+    let ok: boolean;
+    let sent: { year: number; n: number };
+    do {
+      sent = newest.current;
+      try {
+        await setOldestYear({ year: sent.year });
+        setSaved(sent.year);
+        stored = true;
+        ok = true;
+      } catch (error) {
         console.warn("sets to build: saving the oldest year failed", error);
-        setPicked(undefined);
-        setFailed(true);
-      },
-    );
+        ok = false;
+      }
+      // Go again for a newer pick, unless the server now holds that year.
+    } while (newest.current.n !== sent.n && !(ok && newest.current.year === sent.year));
+    running.current = false;
+    setSaving(false);
+    setPicked(undefined);
+    setFailed(!ok);
+    if (stored) reread();
   };
-  return { picked: picked?.year, saving: picked?.saving === true, busy, failed, save };
+  const save = (year: number) => {
+    newest.current = { year, n: newest.current.n + 1 };
+    setPicked(year);
+    setFailed(false);
+    if (!running.current) void drain();
+  };
+  return {
+    shown: picked ?? saved,
+    saving,
+    busy: saving || (saved !== undefined && pending),
+    // A stored year has replaced the one whatever list is on hand was read for.
+    superseded: saving && saved !== undefined,
+    failed,
+    save,
+  };
 }
 
 /**
@@ -165,7 +197,7 @@ export default function SetsToBuild() {
   // The one polite region: the empty line when nothing is left to build (visible),
   // else "Showing N sets" (screen readers only). Blank while a read is out, so a
   // finished read is always a change of text.
-  const resultText = !list
+  const resultText = !list || oldest.superseded
     ? ""
     : list.sets.length === 0
       ? sportLabel
@@ -207,10 +239,9 @@ export default function SetsToBuild() {
               <span className="mb-1 block text-sm font-medium text-ink-2">Oldest year</span>
               <select
                 id={oldestYearId}
-                value={oldest.picked ?? years.oldest}
+                value={oldest.shown ?? years.oldest}
                 onChange={(e) => oldest.save(Number(e.target.value))}
                 aria-busy={oldest.busy ? "true" : undefined}
-                aria-disabled={oldest.busy ? "true" : undefined}
                 className={SELECT_CLASS}
               >
                 {years.options.map((year) => (
@@ -223,11 +254,10 @@ export default function SetsToBuild() {
           )}
         </div>
       )}
-      {oldest.failed && (
-        <p role="status" className="text-sm text-ink-3">
-          Couldn&rsquo;t save the oldest year. Try again.
-        </p>
-      )}
+      {/* Always mounted, so a screen reader hears the words arrive; a new pick empties it. */}
+      <p role="status" className={oldest.failed ? "text-sm text-ink-3" : "sr-only"}>
+        {oldest.failed && <>Couldn&rsquo;t save the oldest year. Try again.</>}
+      </p>
       {failed && (
         <p role="status" className="text-sm text-ink-3">
           Couldn&rsquo;t load the list. Refresh to try again.

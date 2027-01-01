@@ -37,6 +37,14 @@ with none saved, the current year only). A year row such as "2026-27" counts as
 - **Never:** reads SportLots, stores an answer or a queue, deletes or renames an
   NB row, or touches a year outside the range. The before/after set of sets
   lives only in the run (the scheduled steps' args).
+- **The range can change mid-night:** the range is set when the night starts,
+  and the oldest year is read again before each year's and each set's task, so
+  a year the admin has since dropped is skipped (not counted). A year added
+  mid-night waits for the next night.
+- **One night at a time:** the night holds a lease (one `bscNewSetCheckState`
+  row). Every step renews it, and finishing or stopping releases it. While it is
+  held, the cron and `runNow` start nothing. A step that dies leaves it to
+  expire, 30 minutes after its last renewal.
 
 "Sets to build" (a linked set whose Base's first card has no BSC link) needs
 nothing from the night: the admin screens read it live from `setsToBuild`.
@@ -71,9 +79,10 @@ its own.
 npx convex run bscNewSetCheck:runNow '{}'
 ```
 
-Same checks as the cron (flag, owner, BSC not paused) and the same chain. It
-answers `{ started: true }` once the first step is scheduled; the result is in
-the logs (section 3). The first night asks Sync Variant Types for every
+Same checks as the cron (flag, owner, BSC not paused, no night already
+running) and the same chain. It answers `{ started: true }` once the first step
+is scheduled, or `{ started: false, reason: "Another new-set check is
+running." }` while one holds the lease; the result is in the logs (section 3). The first night asks Sync Variant Types for every
 BSC-linked set of those years that has none yet, so it is the longest one: expect
 many steps. `runNow` needs the flag on (section 1), like the cron; read the log
 lines below.
@@ -85,13 +94,14 @@ Structured JSON lines, ids and counts only (no names, no labels), found with
 
 | `msg` | Meaning |
 |---|---|
-| `bsc_new_set_check_skipped` | Not started: BSC is paused. (Flag off or no owner logs nothing.) |
+| `bsc_new_set_check_skipped` | Not started. `reason` is `paused` (BSC is paused) or `already_running` (another night holds the lease). (Flag off or no owner logs nothing.) |
 | `bsc_new_set_check_started` | `oldest`, `newest`, `sports` (the BSC sports to walk). |
 | `bsc_new_set_check_step` | A step used its four minutes; `remaining` tasks carried to the next. Counts so far. |
 | `bsc_new_set_check_sync_failed` | One production sync answered `error` while the gate was closed and the token present. Counted in `failed`; the night goes on. |
 | `bsc_new_set_check_sync_threw` | A sync threw (error name only); handled as a failed sync. |
 | `bsc_new_set_check_finished` | The night walked every task. Counts: `sports`, `yearSyncs`, `setSyncs`, `newSets` (created or linked tonight), `variantSyncs`, `failed`, `skipped`. |
 | `bsc_new_set_check_stopped` | Ended early. `reason` is `rate_limited`, `no_token`, `paused` or `disabled`; `remaining` is the tasks left, plus the counts. |
+| `bsc_new_set_check_lease_lost` | A step found the lease no longer its own (it expired and a later start took it) and did nothing more. `remaining` and the counts. |
 
 ## 4. Rate limits and stopping
 
@@ -104,7 +114,8 @@ is stored: the next night finds the same work by the same live conditions
 (sets still without variant types, years still unlinked), so a stopped night
 costs nothing but time. The owner's token is read at the start of every step;
 a missing one ends the night (`no_token`) and a lost one mid-night is read the
-same way after a failed sync.
+same way after a failed sync. Every stop releases the lease, so a `runNow` can
+follow at once.
 
 ## 5. Calls per night
 
@@ -113,24 +124,37 @@ same way after a failed sync.
   sport with a year missing (every night, if BSC does not list that year for
   it), plus about one BSC call per set that is new, newly linked or still
   without variant types. A quiet night is about one call per BSC sport and year.
-- **First night:** one per BSC-linked set in the range, because each starts with
-  no variant types. The gate's bucket is 60 calls a minute, so the first night
-  is minutes of work, chained in four-minute steps.
+- **First night, and the night after the range is widened:** about one call for
+  each linked sport-year (a sport's year row with a BSC id) plus one for each
+  BSC-linked set in the range with no variant types yet. The gate's bucket is 60
+  calls a minute, so it takes at least (linked sport-years + sets without
+  variant types) / 60 minutes, and longer when BSC or the syncs are slow. It is
+  chained in four-minute steps. A wide range can run past a day; the lease keeps
+  the next night from starting beside it.
+- **A wide range writes a lot:** Sync Sets creates an NB set for every BSC set
+  in those years that NB does not have, and turning the flag off undoes none of
+  it. Widen the range a few years at a time and check the night before going
+  further back.
 - A BSC-linked set that BSC genuinely lists no variants for stays "without
   variant types" and is asked again each night (one call).
 
 ## 6. Rollout
 
 1. Merge with the flag unset: the cron fires at 12:00 UTC and returns at once.
-2. Set `BSC_NEW_SET_CHECK_OWNER` (a user with a saved BSC sign-in).
-3. With Jason's go, set `BSC_NEW_SET_CHECK_ENABLED true` and `runNow`; read the
+2. After release, set **Oldest year** to 2026 on Sets to Build (NEO-1159).
+   Until then only the current year is covered.
+3. Set `BSC_NEW_SET_CHECK_OWNER` (a user with a saved BSC sign-in).
+4. With Jason's go, set `BSC_NEW_SET_CHECK_ENABLED true` and `runNow`; read the
    log lines.
-4. Check the next night: `finished`, small counts.
+5. Check the next night: `finished`, small counts.
 
 ## 7. When it goes wrong
 
 - **`stopped` / `rate_limited` every night:** BSC is blocking the egress; read
   `bsc_gate_opened` lines. Nothing to fix here; the night resumes on its own.
+- **`skipped` / `already_running`:** a night is still going (look for recent
+  `step` lines). With none, its last step died: the lease expires within 30
+  minutes and the next start takes it.
 - **`stopped` / `no_token`:** the owner's BSC sign-in is missing or needs
   re-auth: reconnect it in Profile.
 - **`failed` counts every night:** read the `sync_failed` ids; run that Sync by

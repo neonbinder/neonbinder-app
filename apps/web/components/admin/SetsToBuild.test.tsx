@@ -71,6 +71,11 @@ function draw() {
   );
 }
 
+// The page always holds two status lines: the save failure's (first) and the result's (last).
+const statusLines = () => screen.getAllByRole("status").filter((el) => el.tagName === "P");
+const saveLine = () => statusLines()[0];
+const resultLine = () => statusLines()[statusLines().length - 1];
+
 beforeEach(() => {
   mocks.admin = true;
   mocks.call.mockReset();
@@ -149,7 +154,7 @@ describe("the Sets to Build page", () => {
     expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
     expect(screen.getByText("Baseball")).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
+    expect(resultLine().textContent).toBe("Showing 1 set");
     // The row is drawn before its effect asks for the door: answer only once it has been asked.
     await waitFor(() => expect(mocks.call).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" }));
     await act(async () => resolveDoor("setUp"));
@@ -193,7 +198,7 @@ describe("the Sets to Build page", () => {
     mocks.call.mockReturnValue(new Promise(() => {}));
     draw();
     expect(screen.getByRole("heading", { name: "Sets to Build" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(resultLine().textContent).toBe("");
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
@@ -201,11 +206,11 @@ describe("the Sets to Build page", () => {
   it("announces the result in one always-mounted polite region, screen-reader only while sets are listed", async () => {
     answer(list());
     draw();
-    const region = screen.getByRole("status");
+    const region = resultLine();
     expect(region.textContent).toBe("");
     await waitFor(() => expect(region.textContent).toBe("Showing 2 sets"));
     // The same element the whole time, hidden from sight while rows are drawn.
-    expect(screen.getByRole("status")).toBe(region);
+    expect(resultLine()).toBe(region);
     expect(region.className).toContain("sr-only");
   });
 
@@ -214,9 +219,9 @@ describe("the Sets to Build page", () => {
       Promise.resolve(ref === "setsToBuild:setsToBuild" ? list({ sets: [], total: 0 }) : "sync"),
     );
     draw();
-    const region = screen.getByRole("status");
+    const region = resultLine();
     await waitFor(() => expect(region.textContent).toBe("Nothing to build. Totally caught up."));
-    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getAllByRole("status")).toHaveLength(2);
     expect(region.className).not.toContain("sr-only");
   });
 
@@ -236,7 +241,7 @@ describe("the Sets to Build page", () => {
     mocks.admin = false;
     draw();
     expect(mocks.call).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(statusLines().map((el) => el.textContent)).toEqual(["", ""]);
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
@@ -265,8 +270,6 @@ describe("the Sport filter (NEO-791)", () => {
       </MemoryRouter>,
     );
   }
-  // The page's polite region (the `where` output is a status role too).
-  const region = () => screen.getAllByRole("status").find((el) => el.tagName === "P")!;
   const where = () => screen.getByLabelText("where").textContent;
   /** The list answers by the sport it is asked for. */
   function answerBySport(bySport: Record<string, Answer>, all: Answer) {
@@ -333,7 +336,7 @@ describe("the Sport filter (NEO-791)", () => {
     expect(busy.getAttribute("aria-busy")).toBe("true");
     expect(busy.className).toContain("opacity-60");
     // The region says nothing about a sport it has not read yet.
-    expect(region().textContent).toBe("");
+    expect(resultLine().textContent).toBe("");
     expect((await select()).options).toHaveLength(3);
     await act(async () => finish(BASEBALL));
     expect(await screen.findByText("2026 Topps Chrome")).toBeTruthy();
@@ -342,7 +345,7 @@ describe("the Sport filter (NEO-791)", () => {
     const done = screen.getByRole("list");
     expect(done.getAttribute("aria-busy")).toBe("false");
     expect(done.className).not.toContain("opacity-60");
-    expect(region().textContent).toBe("Showing 1 set in Baseball");
+    expect(resultLine().textContent).toBe("Showing 1 set in Baseball");
   });
 
   it("drops the kept rows when the re-read fails, never leaving the old sport's rows under the new one", async () => {
@@ -370,9 +373,9 @@ describe("the Sport filter (NEO-791)", () => {
     await screen.findByText("Nothing to build. Totally caught up.");
     fireEvent.change(await select(), { target: { value: "sp-bb" } });
     await waitFor(() => expect(listReads()).toHaveLength(2));
-    expect(region().textContent).toBe("");
+    expect(resultLine().textContent).toBe("");
     await act(async () => finish(BASEBALL));
-    await waitFor(() => expect(region().textContent).toBe("Showing 1 set in Baseball"));
+    await waitFor(() => expect(resultLine().textContent).toBe("Showing 1 set in Baseball"));
   });
 
   it("choosing All sports drops the param and reads unfiltered again", async () => {
@@ -458,13 +461,16 @@ describe("the Sport filter (NEO-791)", () => {
   });
 });
 
-// NEO-1159 — the "Oldest year" select: saved on change, then the list is read again.
+// NEO-1159 — the "Oldest year" select: saved on change (latest pick wins), then the list is read again.
 describe("the Oldest year select (NEO-1159)", () => {
-  const years = (oldest: number) => ({ oldest, newest: 2027, options: [2027, 2026, 2025] });
+  const FAILED = "Couldn\u2019t save the oldest year. Try again.";
+  const years = (oldest: number) => ({ oldest, newest: 2027, options: [2027, 2026, 2025, 2024] });
   const ONE = { setId: "s1", label: "2027 Topps Chrome", sportLabel: "Baseball" };
   const TWO = { setId: "s2", label: "2026 Prizm Draft Picks", sportLabel: "Football" };
+  const THREE = { setId: "s3", label: "2025 Bowman", sportLabel: "Baseball" };
   const THIS_YEAR_ONLY = list({ sets: [ONE], total: 1, sports: [], years: years(2027) });
   const FROM_2026 = list({ sets: [ONE, TWO], total: 2, sports: [], years: years(2026) });
+  const FROM_2025 = list({ sets: [ONE, TWO, THREE], total: 3, sports: [], years: years(2025) });
 
   /** The list answers `answers` in order, one per read; the last one repeats. */
   function reads(...answers: Array<Answer | Promise<Answer>>) {
@@ -475,9 +481,38 @@ describe("the Oldest year select (NEO-1159)", () => {
         : Promise.resolve("setUp"),
     );
   }
+  /** Each save stays out until the test accepts or refuses it. */
+  function saves() {
+    const out: Array<{ ok: () => Promise<void>; refuse: () => Promise<void> }> = [];
+    mocks.mutate.mockImplementation(
+      () =>
+        new Promise((resolve, reject) =>
+          out.push({
+            ok: () => act(async () => resolve(null)),
+            refuse: () => act(async () => reject(new Error("boom"))),
+          }),
+        ),
+    );
+    return out;
+  }
+  const sent = () => mocks.mutate.mock.calls.map(([args]) => (args as { year: number }).year);
   const listReads = () => mocks.call.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
   const select = async () => (await screen.findByRole("combobox", { name: "Oldest year" })) as HTMLSelectElement;
-  const region = () => screen.getAllByRole("status").find((el) => el.textContent?.startsWith("Showing") || el.textContent === "")!;
+  const pick = (el: HTMLSelectElement, year: number) => fireEvent.change(el, { target: { value: String(year) } });
+  /** The page drawn from `THIS_YEAR_ONLY` (or the first of `answers`), with the select focused. */
+  async function ready(...answers: Array<Answer | Promise<Answer>>) {
+    reads(...(answers.length ? answers : [THIS_YEAR_ONLY]));
+    draw();
+    const el = await select();
+    await screen.findByText("2027 Topps Chrome");
+    el.focus();
+    return el;
+  }
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
 
   it("offers the years the server names, newest first, with the one in effect picked", async () => {
     reads(FROM_2026);
@@ -487,48 +522,40 @@ describe("the Oldest year select (NEO-1159)", () => {
       ["2027", "2027"],
       ["2026", "2026"],
       ["2025", "2025"],
+      ["2024", "2024"],
     ]);
     expect(el.value).toBe("2026");
-    expect(el.getAttribute("aria-disabled")).toBeNull();
+    expect(el.getAttribute("aria-busy")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Sport" })).toBeTruthy();
+    expect(saveLine().textContent).toBe("");
+    expect(saveLine().className).toBe("sr-only");
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
   it("saves on change, holds the picked year busy over dimmed rows, then re-reads and announces", async () => {
-    let saved: (v: null) => void = () => {};
+    const out = saves();
     let finish: (a: Answer) => void = () => {};
-    mocks.mutate.mockReturnValue(new Promise((resolve) => (saved = resolve)));
-    reads(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
-    draw();
-    const el = await select();
-    await screen.findByText("2027 Topps Chrome");
-    const line = region();
+    const el = await ready(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
+    const line = resultLine();
     expect(line.textContent).toBe("Showing 1 set");
-    el.focus();
 
-    fireEvent.change(el, { target: { value: "2026" } });
-    expect(mocks.mutate).toHaveBeenCalledWith({ year: 2026 });
+    pick(el, 2026);
+    expect(sent()).toEqual([2026]);
     expect(el.value).toBe("2026");
-    expect(el.getAttribute("aria-disabled")).toBe("true");
     expect(el.getAttribute("aria-busy")).toBe("true");
-    // Not natively disabled, so keyboard focus stays on it.
+    expect(el.getAttribute("aria-disabled")).toBeNull();
     expect(el.disabled).toBe(false);
     expect(document.activeElement).toBe(el);
     const rows = screen.getByRole("list");
     expect(rows.getAttribute("aria-busy")).toBe("true");
     expect(rows.className).toContain("opacity-60");
-
-    // A second change while the save is out is ignored.
-    fireEvent.change(el, { target: { value: "2025" } });
-    expect(mocks.mutate).toHaveBeenCalledTimes(1);
-    expect(el.value).toBe("2026");
     expect(listReads()).toHaveLength(1);
 
-    await act(async () => saved(null));
+    await out[0].ok();
     await waitFor(() => expect(listReads()).toHaveLength(2));
     // Still busy until the new list answers, the old rows dimmed and the line blank.
     expect(el.value).toBe("2026");
-    expect(el.getAttribute("aria-disabled")).toBe("true");
+    expect(el.getAttribute("aria-busy")).toBe("true");
     expect(screen.getByText("2027 Topps Chrome")).toBeTruthy();
     expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("true");
     expect(line.textContent).toBe("");
@@ -536,34 +563,168 @@ describe("the Oldest year select (NEO-1159)", () => {
     await act(async () => finish(FROM_2026));
     await waitFor(() => expect(line.textContent).toBe("Showing 2 sets"));
     expect(el.value).toBe("2026");
-    expect(el.getAttribute("aria-disabled")).toBeNull();
+    expect(el.getAttribute("aria-busy")).toBeNull();
     expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("false");
     expect(await select()).toBe(el);
+    expect(document.activeElement).toBe(el);
   });
 
-  it("goes back to the saved year and says so when the save is refused", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.mutate.mockRejectedValueOnce(new Error("boom")).mockReturnValue(new Promise(() => {}));
-    reads(THIS_YEAR_ONLY);
-    draw();
-    const el = await select();
-    await screen.findByText("2027 Topps Chrome");
-    fireEvent.change(el, { target: { value: "2025" } });
-    const failure = await screen.findByText("Couldn\u2019t save the oldest year. Try again.");
-    expect(failure.getAttribute("role")).toBe("status");
-    expect(el.value).toBe("2027");
-    expect(el.getAttribute("aria-disabled")).toBeNull();
-    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("false");
+  it("takes every pick, sends one save at a time and only the newest waiting one, then reads once", async () => {
+    const out = saves();
+    let finish: (a: Answer) => void = () => {};
+    const el = await ready(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
+    const busyNotDisabled = () => {
+      expect(el.getAttribute("aria-busy")).toBe("true");
+      expect(el.getAttribute("aria-disabled")).toBeNull();
+      expect(el.disabled).toBe(false);
+      expect(document.activeElement).toBe(el);
+    };
+
+    for (const year of [2026, 2025, 2024]) {
+      pick(el, year);
+      expect(el.value).toBe(String(year));
+      busyNotDisabled();
+    }
+    expect(sent()).toEqual([2026]);
+
+    await out[0].ok();
+    expect(sent()).toEqual([2026, 2024]);
+    expect(el.value).toBe("2024");
+    busyNotDisabled();
+    // No read between the two saves, and no count for a year already replaced.
     expect(listReads()).toHaveLength(1);
+    expect(resultLine().textContent).toBe("");
+
+    await out[1].ok();
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    busyNotDisabled();
+    await act(async () => finish(list({ sets: [ONE, TWO, THREE], total: 3, sports: [], years: years(2024) })));
+    await waitFor(() => expect(resultLine().textContent).toBe("Showing 3 sets"));
+    expect(el.value).toBe("2024");
+    expect(el.getAttribute("aria-busy")).toBeNull();
+    expect(sent()).toEqual([2026, 2024]);
+    expect(listReads()).toHaveLength(2);
+    expect(saveLine().textContent).toBe("");
+  });
+
+  it("saves the newer pick when the save before it is refused, with no failure line", async () => {
+    const out = saves();
+    const el = await ready(THIS_YEAR_ONLY, FROM_2025);
+    pick(el, 2026);
+    pick(el, 2025);
+    await out[0].refuse();
+    expect(sent()).toEqual([2026, 2025]);
+    expect(saveLine().textContent).toBe("");
+    expect(el.value).toBe("2025");
+    await out[1].ok();
+    await waitFor(() => expect(resultLine().textContent).toBe("Showing 3 sets"));
+    expect(el.value).toBe("2025");
+    expect(saveLine().textContent).toBe("");
+  });
+
+  it("counts the same year picked again as newer than the save that was refused", async () => {
+    const out = saves();
+    const el = await ready();
+    pick(el, 2026);
+    pick(el, 2025);
+    pick(el, 2026);
+    await out[0].refuse();
+    expect(sent()).toEqual([2026, 2026]);
+  });
+
+  it("goes back to the saved year, fills the mounted line, and says it again on a second failure", async () => {
+    const out = saves();
+    const el = await ready();
+    const line = saveLine();
+    expect(line.textContent).toBe("");
+
+    pick(el, 2025);
+    await out[0].refuse();
+    expect(saveLine()).toBe(line);
+    expect(line.textContent).toBe(FAILED);
+    expect(line.className).not.toContain("sr-only");
+    expect(el.value).toBe("2027");
+    expect(el.getAttribute("aria-busy")).toBeNull();
+    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("false");
+    expect(resultLine().textContent).toBe("Showing 1 set");
+    expect(listReads()).toHaveLength(1);
+    expect(document.activeElement).toBe(el);
     expect(warn).toHaveBeenCalled();
-    // The next try takes the line away.
-    fireEvent.change(el, { target: { value: "2026" } });
-    expect(screen.queryByText(/Couldn.t save the oldest year/)).toBeNull();
-    warn.mockRestore();
+
+    // The next try empties the line, so the same words arrive again.
+    pick(el, 2026);
+    expect(line.textContent).toBe("");
+    await out[1].refuse();
+    expect(saveLine()).toBe(line);
+    expect(line.textContent).toBe(FAILED);
+    expect(el.value).toBe("2027");
+  });
+
+  it("after a final refusal shows the year an earlier save stored, and reads its list", async () => {
+    const out = saves();
+    let finish: (a: Answer) => void = () => {};
+    const el = await ready(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
+    pick(el, 2026);
+    pick(el, 2025);
+    await out[0].ok();
+    await out[1].refuse();
+    expect(el.value).toBe("2026");
+    expect(saveLine().textContent).toBe(FAILED);
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    await act(async () => finish(FROM_2026));
+    await waitFor(() => expect(resultLine().textContent).toBe("Showing 2 sets"));
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("keeps the newer pick on screen when the re-read before it answers late", async () => {
+    const out = saves();
+    let first: (a: Answer) => void = () => {};
+    let second: (a: Answer) => void = () => {};
+    const el = await ready(
+      THIS_YEAR_ONLY,
+      new Promise<Answer>((resolve) => (first = resolve)),
+      new Promise<Answer>((resolve) => (second = resolve)),
+    );
+    pick(el, 2026);
+    await out[0].ok();
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    pick(el, 2025);
+    await act(async () => first(FROM_2026));
+    expect(el.value).toBe("2025");
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("true");
+    expect(resultLine().textContent).toBe("");
+    await out[1].ok();
+    await waitFor(() => expect(listReads()).toHaveLength(3));
+    expect(el.value).toBe("2025");
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    await act(async () => second(FROM_2025));
+    await waitFor(() => expect(resultLine().textContent).toBe("Showing 3 sets"));
+    expect(el.value).toBe("2025");
+    expect(el.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("shows the stored year when a pick is refused while the read for it is still out", async () => {
+    const out = saves();
+    let finish: (a: Answer) => void = () => {};
+    const el = await ready(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
+    pick(el, 2026);
+    await out[0].ok();
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    pick(el, 2025);
+    await out[1].refuse();
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    expect(saveLine().textContent).toBe(FAILED);
+    await act(async () => finish(FROM_2026));
+    await waitFor(() => expect(el.getAttribute("aria-busy")).toBeNull());
+    expect(el.value).toBe("2026");
+    expect(listReads()).toHaveLength(2);
   });
 
   it("keeps the saved year shown, and usable, when the re-read after it fails", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mocks.mutate.mockResolvedValue(null);
     let n = 0;
     mocks.call.mockImplementation((ref: string) => {
@@ -572,10 +733,10 @@ describe("the Oldest year select (NEO-1159)", () => {
     });
     draw();
     const el = await select();
-    fireEvent.change(el, { target: { value: "2026" } });
+    pick(el, 2026);
     expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
     expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-busy")).toBeNull();
     expect(el.getAttribute("aria-disabled")).toBeNull();
-    warn.mockRestore();
   });
 });

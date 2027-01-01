@@ -434,6 +434,77 @@ describe("setsToBuild: past the bounded read width (NEO-845)", () => {
   });
 });
 
+describe("setsToBuild: a year that cannot be read (NEO-1159)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // Convex's own per-query read limit, set low, fails the year with many sets.
+  test("the other years keep their rows and the answer says truncated", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 30 } }) as unknown as T;
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    const seeded: Record<string, Id<"selectorOptions">> = {};
+    for (const [value, count] of [["2026", 1], ["2027", 40]] as const) {
+      const year = await row(t, "year", value, sport);
+      const brand = await row(t, "manufacturer", "Topps", year);
+      for (let i = 0; i < count; i++) {
+        seeded[value] = (await seedSet(t, brand, `${value} ${i}`, { cards: [] })).setId;
+      }
+    }
+    await storeOldest(t, 2026);
+    pinClock();
+
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([seeded["2026"]]);
+    expect(out).toMatchObject({ total: 1, capped: false, truncated: true });
+    expect(out.years.options).toEqual([2027, 2026]);
+    // The year and the error's name, nothing else.
+    expect(warn.mock.calls).toEqual([
+      [JSON.stringify({ msg: "sets_to_build_year_failed", year: 2027, error: "Error" })],
+    ]);
+  });
+
+  test("with no row left to list, an unread year fails the read: it never reads as nothing to build", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 30 } }) as unknown as T;
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    await row(t, "year", "2027", sport);
+    const year = await row(t, "year", "2026", sport);
+    const brand = await row(t, "manufacturer", "Topps", year);
+    for (let i = 0; i < 40; i++) await seedSet(t, brand, `2026 ${i}`, { cards: [] });
+    await storeOldest(t, 2026);
+    pinClock();
+    await expect(readList(t)).rejects.toThrow(/limit/);
+  });
+
+  test("a failed plan read still fails the list", async () => {
+    const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 1 } }) as unknown as T;
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    await row(t, "year", String(THIS_YEAR), sport);
+    await expect(readList(t)).rejects.toThrow(/limit/);
+  });
+});
+
+describe("setsToBuild: a year row that is no year (NEO-1159)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("\"198\", \"-20000\" and \"20260\" are ignored; \"2026-27\" still counts", async () => {
+    const t = makeT();
+    const { sets } = await sportWithYears(t, ["198", "-20000", "20260", "2026-27", "2027"]);
+    await storeOldest(t, 2026);
+    pinClock();
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([sets["2027"], sets["2026-27"]]);
+    expect(out.years.options).toEqual([2027, 2026]);
+    expect(out.truncated).toBe(false);
+    await expect(asAdmin(t).mutation(api.setsToBuild.setOldestYear, { year: 198 })).rejects.toThrow(
+      /no year that old/,
+    );
+  });
+});
+
 describe("setsToBuild: access", () => {
   test.each([
     ["no identity", undefined, /Not authenticated/],

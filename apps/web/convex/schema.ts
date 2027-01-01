@@ -8178,4 +8178,15 @@ export default defineSchema({
     // The Clerk user id of the admin who saved it.
     updatedBy: v.string(),
   }),
+
+  /**
+   * ── NEO-1159: the nightly BSC new-set check's run lease ────────────────
+   *
+   * ONE row (`bscNewSetCheck.takeLease`), so a night still running keeps the
+   * next cron or `runNow` from starting a second one. `lease` is absent between
+   * runs. Internal only; it holds no NB-catalogue data.
+   */
+  bscNewSetCheckState: defineTable({
+    lease: v.optional(v.object({ runId: v.string(), expiresAt: v.number() })),
+  }),
 });

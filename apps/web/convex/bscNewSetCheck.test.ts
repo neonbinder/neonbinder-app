@@ -14,7 +14,7 @@ import type { Id } from "./_generated/dataModel";
 import { PAUSED_PLATFORMS_ENV } from "./lib/marketplacePause";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import * as bscNewSetCheckModule from "./bscNewSetCheck";
-import { STEP_BUDGET_MS, bscNewSetCheckIo } from "./bscNewSetCheck";
+import { LEASE_MS, STEP_BUDGET_MS, bscNewSetCheckIo } from "./bscNewSetCheck";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -124,6 +124,12 @@ async function night(t: T, entry: "nightly" | "runNow" = "nightly") {
   await settle(t);
   return res;
 }
+
+const ZERO = { sports: 0, yearSyncs: 0, setSyncs: 0, newSets: 0, variantSyncs: 0, failed: 0, skipped: 0 };
+
+const leaseRows = (t: T) => t.run(async (ctx) => ctx.db.query("bscNewSetCheckState").collect());
+const leaseHeld = async (t: T) => (await leaseRows(t))[0]?.lease;
+const take = (t: T, runId: string) => t.mutation(internal.bscNewSetCheck.takeLease, { runId });
 
 const lastLog = (msg: string) => logs.filter((l) => l.msg === `bsc_new_set_check_${msg}`).at(-1);
 const levelsOf = (...levels: string[]) => calls.filter((c) => levels.includes(c.level));
@@ -353,6 +359,74 @@ describe("bscNewSetCheck: every year from the admin's oldest (NEO-1159)", () => 
     ]);
   });
 
+  /** A sport with a linked row, brand and variant-less BSC set in each of `years`. */
+  async function setsPerYear(t: T, years: string[]) {
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    const out: Record<string, { year: Id<"selectorOptions">; set: Id<"selectorOptions"> }> = {};
+    for (const value of years) {
+      const year = await yearRow(t, sport, value, `y${value}`);
+      const brand = await row(t, "manufacturer", "Topps", year);
+      out[value] = { year, set: await seedSet(t, brand, `Chrome ${value}`, `c${value}`) };
+    }
+    return out;
+  }
+
+  const moveOldest = (t: T, oldestYear: number) =>
+    t.run(async (ctx) => {
+      const stored = await ctx.db.query("setsToBuildSettings").first();
+      await ctx.db.patch(stored!._id, { oldestYear });
+    });
+
+  test("narrowing mid-night skips the dropped years' tasks", async () => {
+    const t = convexTest(schema, modules);
+    const y = await setsPerYear(t, ["2025", "2026", "2027"]);
+    await storeOldest(t, 2025);
+    behave = async (tt, args) => {
+      if (args.level === "setName") await moveOldest(tt, 2027);
+      return SYNCED;
+    };
+    await night(t);
+    expect(asked()).toEqual([
+      ["setName", y["2027"].year],
+      ["variantType", y["2027"].set],
+    ]);
+    // Dropped tasks are not counted, and the night still finishes.
+    expect(lastLog("finished")).toMatchObject({ setSyncs: 1, variantSyncs: 1, skipped: 0 });
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
+  test("a queued variants task of a dropped year is skipped", async () => {
+    const t = convexTest(schema, modules);
+    const y = await setsPerYear(t, ["2026"]);
+    await storeOldest(t, 2027);
+    install(t);
+    await take(t, "run");
+    await t.action(internal.bscNewSetCheck.step, {
+      oldest: 2026,
+      newest: 2027,
+      runId: "run",
+      queue: [{ kind: "variants", id: y["2026"].set, year: 2026 }],
+      counts: ZERO,
+    });
+    expect(calls).toEqual([]);
+    expect(lastLog("finished")).toMatchObject({ variantSyncs: 0 });
+  });
+
+  test("a year added mid-night waits for the next night", async () => {
+    const t = convexTest(schema, modules);
+    const y = await setsPerYear(t, ["2026", "2027"]);
+    await storeOldest(t, 2027);
+    behave = async (tt, args) => {
+      if (args.level === "setName") await moveOldest(tt, 2026);
+      return SYNCED;
+    };
+    await night(t);
+    expect(asked()).toEqual([
+      ["setName", y["2027"].year],
+      ["variantType", y["2027"].set],
+    ]);
+  });
+
   test("a set of the older year with no variant types gets them", async () => {
     const t = convexTest(schema, modules);
     const sport = await row(t, "sport", "Baseball", undefined, "bb");
@@ -533,23 +607,163 @@ describe("bscNewSetCheck: stopping the night", () => {
     const t = convexTest(schema, modules);
     const { year } = await world(t);
     install(t);
-    await t.action(internal.bscNewSetCheck.step, {
+    const args = {
       oldest: THIS_YEAR,
       newest: THIS_YEAR,
-      queue: [{ kind: "sets", id: year }],
-      counts: { sports: 0, yearSyncs: 0, setSyncs: 0, newSets: 0, variantSyncs: 0, failed: 0, skipped: 0 },
-    });
+      runId: "run",
+      queue: [{ kind: "sets" as const, id: year, year: THIS_YEAR }],
+      counts: ZERO,
+    };
+    await take(t, "run");
+    await t.action(internal.bscNewSetCheck.step, args);
     expect(calls).toHaveLength(1);
     calls = [];
+    // The first step finished and let go: this one takes it again.
+    await take(t, "run");
     vi.stubEnv("BSC_NEW_SET_CHECK_ENABLED", "false");
+    await t.action(internal.bscNewSetCheck.step, args);
+    expect(calls).toEqual([]);
+    expect(lastLog("stopped")).toMatchObject({ reason: "disabled" });
+  });
+});
+
+describe("bscNewSetCheck: one night at a time (NEO-1159)", () => {
+  /** Only the clock is faked, from the real now, so the UTC year holds. */
+  function pinNow() {
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    return now;
+  }
+
+  test("a start while a night is running is refused and starts no second chain", async () => {
+    const t = convexTest(schema, modules);
+    await world(t);
+    let finishSync!: () => void;
+    const held = new Promise<void>((resolve) => (finishSync = resolve));
+    behave = async () => {
+      await held;
+      return SYNCED;
+    };
+    install(t);
+    expect((await t.action(internal.bscNewSetCheck.nightly, {})).started).toBe(true);
+    for (const entry of ["runNow", "nightly"] as const) {
+      expect(await t.action(internal.bscNewSetCheck[entry], {})).toEqual({
+        started: false,
+        reason: "Another new-set check is running.",
+      });
+    }
+    expect(lastLog("skipped")).toEqual({ msg: "bsc_new_set_check_skipped", reason: "already_running" });
+    finishSync();
+    await settle(t);
+    expect(calls).toHaveLength(1);
+    expect(logs.filter((l) => l.msg === "bsc_new_set_check_started")).toHaveLength(1);
+    // Finished, so the next start is taken.
+    expect((await night(t)).started).toBe(true);
+  });
+
+  test("a held lease refuses until it expires; an expired one is taken", async () => {
+    const t = convexTest(schema, modules);
+    await world(t);
+    const now = pinNow();
+    expect(await take(t, "dead")).toBe(true);
+    vi.setSystemTime(now + LEASE_MS - 1);
+    expect((await night(t)).started).toBe(false);
+    expect(calls).toEqual([]);
+    expect((await leaseHeld(t))?.runId).toBe("dead");
+    vi.setSystemTime(now + LEASE_MS);
+    expect((await night(t)).started).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(await leaseRows(t)).toHaveLength(1);
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
+  test("each step renews the lease", async () => {
+    const t = convexTest(schema, modules);
+    const { brand } = await world(t);
+    await seedSet(t, brand, "A", "a");
+    await seedSet(t, brand, "B", "b");
+    const start = pinNow();
+    const heldUntil: number[] = [];
+    behave = async (tt, args) => {
+      if (args.level === "variantType") {
+        heldUntil.push((await leaseHeld(tt))!.expiresAt);
+        await row(tt, "variantType", "Base", args.parentId);
+        vi.setSystemTime(Date.now() + STEP_BUDGET_MS);
+      }
+      return SYNCED;
+    };
+    await night(t);
+    expect(heldUntil).toEqual([start + LEASE_MS, start + STEP_BUDGET_MS + LEASE_MS]);
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
+  test("a lease taken by another run stops the chain, and is left to it", async () => {
+    const t = convexTest(schema, modules);
+    const { brand } = await world(t);
+    await seedSet(t, brand, "A", "a");
+    await seedSet(t, brand, "B", "b");
+    pinNow();
+    behave = async (tt, args) => {
+      if (args.level === "variantType") {
+        await row(tt, "variantType", "Base", args.parentId);
+        vi.setSystemTime(Date.now() + LEASE_MS);
+        expect(await take(tt, "other")).toBe(true);
+      }
+      return SYNCED;
+    };
+    await night(t);
+    expect(levelsOf("variantType")).toHaveLength(1);
+    expect(lastLog("lease_lost")).toMatchObject({ remaining: 1, setSyncs: 1, variantSyncs: 1 });
+    expect(lastLog("finished")).toBeUndefined();
+    expect((await leaseHeld(t))?.runId).toBe("other");
+  });
+
+  test.each([
+    ["a finished night", "finished", async (_t: T) => {}],
+    ["an open BSC gate", "rate_limited", async (t: T) => open429(t)],
+    ["a missing token", "no_token", async (_t: T) => void (hasToken = false)],
+    [
+      "production answering paused",
+      "paused",
+      async (_t: T) => void (behave = async () => ({ ran: false, reason: "paused", skippedSides: ["bsc"], pausedSides: ["bsc"] })),
+    ],
+  ])("%s releases the lease", async (_why, outcome, arrange) => {
+    const t = convexTest(schema, modules);
+    await world(t);
+    await arrange(t);
+    await night(t);
+    expect(logs.some((l) => l.reason === outcome || l.msg === `bsc_new_set_check_${outcome}`)).toBe(true);
+    expect(await leaseRows(t)).toHaveLength(1);
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
+  test.each([
+    ["the flag turned off", "disabled", "BSC_NEW_SET_CHECK_ENABLED", "false"],
+    ["BSC paused in env", "paused", PAUSED_PLATFORMS_ENV, "buysportscards"],
+  ])("%s before a step releases the lease", async (_why, reason, name, value) => {
+    const t = convexTest(schema, modules);
+    const { year } = await world(t);
+    install(t);
+    await take(t, "run");
+    vi.stubEnv(name, value);
     await t.action(internal.bscNewSetCheck.step, {
       oldest: THIS_YEAR,
       newest: THIS_YEAR,
-      queue: [{ kind: "sets", id: year }],
-      counts: { sports: 0, yearSyncs: 0, setSyncs: 0, newSets: 0, variantSyncs: 0, failed: 0, skipped: 0 },
+      runId: "run",
+      queue: [{ kind: "sets", id: year, year: THIS_YEAR }],
+      counts: ZERO,
     });
-    expect(calls).toEqual([]);
-    expect(lastLog("stopped")).toMatchObject({ reason: "disabled" });
+    expect(lastLog("stopped")).toMatchObject({ reason });
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
+  test("a night with no BSC sport releases it at once", async () => {
+    const t = convexTest(schema, modules);
+    expect((await night(t)).started).toBe(true);
+    expect(lastLog("finished")).toBeDefined();
+    expect(await leaseRows(t)).toHaveLength(1);
+    expect(await leaseHeld(t)).toBeUndefined();
   });
 });
 
@@ -619,6 +833,9 @@ describe("bscNewSetCheck registration", () => {
       bscNewSetCheckModule.bscSportIds,
       bscNewSetCheckModule.yearRowsInRange,
       bscNewSetCheckModule.bscSetsUnderYear,
+      bscNewSetCheckModule.takeLease,
+      bscNewSetCheckModule.renewLease,
+      bscNewSetCheckModule.releaseLease,
     ];
     for (const fn of fns) {
       expect(reg(fn).isInternal).toBe(true);
