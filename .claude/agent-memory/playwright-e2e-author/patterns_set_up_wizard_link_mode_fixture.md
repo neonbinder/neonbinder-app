@@ -63,7 +63,7 @@ in `linkableSides`; reds at the post-confirm Done (footer "Link remaining cards"
 fresh-only spec needs `--fresh` with `--expect` (else no reseed and a precondition red).
 
 **NEO-1108 (Fetch links a hand-made Base):** the wizard's Fetch now runs the Variant Types sync on every
-ask while Inserts or Parallels are missing or unlinked (a first run too), so `bscFake.clear()` right after
+ask (a first run too), so `bscFake.clear()` right after
 the refused column sync no longer leaves the Base unlinked. Keep the one `answersUnavailable(filters)` rule
 on through the whole first run, `clear()` just before pressing "Link remaining cards". With BSC down the
 Fetch footer is "Retry all" (no Next); the way on is the rail link `Map Base, not done` (on a phone open the
