@@ -6183,7 +6183,24 @@ describe("NEO-780: setsToBuild is admin-gated", () => {
     const body = src.slice(src.indexOf("export const setsToBuild = query("));
     expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
     expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
-    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("currentYearBscSets("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("bscSetsInRange("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("readYearRange("));
+  });
+
+  // NEO-1159: the admin's oldest year. Behaviour and refusals: setsToBuild.test.ts.
+  test("setOldestYear gates with requireAdmin ahead of any read or write", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    const body = src.slice(src.indexOf("export const setOldestYear = mutation("));
+    const gate = body.indexOf("await requireAdmin(ctx)");
+    expect(gate).toBeGreaterThan(-1);
+    for (const read of ["ctx.db", "readYearRange(", "readBscSportYears("]) {
+      expect(gate).toBeLessThan(body.indexOf(read));
+    }
+  });
+
+  test("the nightly check's range read stays internal", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    expect(src).toContain("export const yearRange = internalQuery({");
   });
 
   test("setsToBuildDoor gates with requireAdmin ahead of any read", () => {

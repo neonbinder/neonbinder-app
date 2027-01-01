@@ -45,7 +45,7 @@ const TOOL_DETAILS: Record<
   },
   "/catalog/sets-to-build": {
     description:
-      "This year's sets that still need building, each with a link to set it up or sync it.",
+      "Sets that still need building, each with a link to set it up or sync it.",
     icon: ClipboardDocumentListIcon,
     accent: "text-neon-green-text hover:border-neon-green-text",
   },

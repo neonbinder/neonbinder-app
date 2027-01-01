@@ -8163,4 +8163,19 @@ export default defineSchema({
     everyone: usageViewValidator,
     withoutAdmins: usageViewValidator,
   }),
+
+  /**
+   * ── NEO-1159: the admin's "Oldest year" for building sets ──────────────
+   *
+   * ONE row, kept by upsert (`setsToBuild.setOldestYear`). `oldestYear` is the
+   * first year Sets to Build lists and the nightly new-set check walks; both
+   * run from it through the current UTC year. One value for every sport. No
+   * row means the current year only. Admin configuration, not NB card data.
+   */
+  setsToBuildSettings: defineTable({
+    oldestYear: v.number(),
+    updatedAt: v.number(),
+    // The Clerk user id of the admin who saved it.
+    updatedBy: v.string(),
+  }),
 });

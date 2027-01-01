@@ -105,6 +105,7 @@ const SETS_RESULT = {
   capped: false,
   truncated: false,
   sports: [{ sportId: "s1", label: "Baseball" }],
+  years: { oldest: 2026, newest: 2027, options: [2027, 2026] },
 };
 
 /** Every body posted to Clerk's feedback endpoint, in order. */

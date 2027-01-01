@@ -9,10 +9,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ query: vi.fn() }));
 
 // The layout around the page reads the open-request count (NEO-916); it never answers here.
-vi.mock("convex/react", () => ({ useConvex: () => ({ query: mocks.query }), useQuery: () => undefined }));
+vi.mock("convex/react", () => ({
+  useConvex: () => ({ query: mocks.query }),
+  useQuery: () => undefined,
+  useMutation: () => () => Promise.resolve(null),
+}));
 vi.mock("@/convex/_generated/api", () => ({
   api: {
-    setsToBuild: { setsToBuild: "setsToBuild:setsToBuild", setsToBuildDoor: "setsToBuild:setsToBuildDoor" },
+    setsToBuild: {
+      setsToBuild: "setsToBuild:setsToBuild",
+      setsToBuildDoor: "setsToBuild:setsToBuildDoor",
+      setOldestYear: "setsToBuild:setOldestYear",
+    },
     requests: { crewOpenCounts: "requests:crewOpenCounts" },
   },
 }));

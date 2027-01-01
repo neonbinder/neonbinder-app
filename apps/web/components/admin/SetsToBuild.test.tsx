@@ -9,16 +9,29 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Answer = { sets: Array<{ setId: string; label: string; sportLabel: string }>; total: number; capped: boolean; truncated: boolean; sports?: Array<{ sportId: string; label: string }> };
+type Answer = {
+  sets: Array<{ setId: string; label: string; sportLabel: string }>;
+  total: number;
+  capped: boolean;
+  truncated: boolean;
+  sports?: Array<{ sportId: string; label: string }>;
+  years?: { oldest: number; newest: number; options: number[] };
+};
 
 const mocks = vi.hoisted(() => {
   const query = vi.fn();
-  return { admin: true, query, client: { query } };
+  return { admin: true, query, client: { query }, mutate: vi.fn() };
 });
 
-vi.mock("convex/react", () => ({ useConvex: () => mocks.client }));
+vi.mock("convex/react", () => ({ useConvex: () => mocks.client, useMutation: () => mocks.mutate }));
 vi.mock("@/convex/_generated/api", () => ({
-  api: { setsToBuild: { setsToBuild: "setsToBuild:setsToBuild", setsToBuildDoor: "setsToBuild:setsToBuildDoor" } },
+  api: {
+    setsToBuild: {
+      setsToBuild: "setsToBuild:setsToBuild",
+      setsToBuildDoor: "setsToBuild:setsToBuildDoor",
+      setOldestYear: "setsToBuild:setOldestYear",
+    },
+  },
 }));
 vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: mocks.admin, isLoaded: true }) }));
 
@@ -55,6 +68,7 @@ function draw() {
 beforeEach(() => {
   mocks.admin = true;
   mocks.query.mockReset();
+  mocks.mutate.mockReset();
 });
 afterEach(cleanup);
 
@@ -435,5 +449,127 @@ describe("the Sport filter (NEO-791)", () => {
     drawAt("/catalog/sets-to-build?sport=sp-bb");
     expect(mocks.query).not.toHaveBeenCalled();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
+// NEO-1159 — the "Oldest year" select: saved on change, then the list is read again.
+describe("the Oldest year select (NEO-1159)", () => {
+  const years = (oldest: number) => ({ oldest, newest: 2027, options: [2027, 2026, 2025] });
+  const ONE = { setId: "s1", label: "2027 Topps Chrome", sportLabel: "Baseball" };
+  const TWO = { setId: "s2", label: "2026 Prizm Draft Picks", sportLabel: "Football" };
+  const THIS_YEAR_ONLY = list({ sets: [ONE], total: 1, sports: [], years: years(2027) });
+  const FROM_2026 = list({ sets: [ONE, TWO], total: 2, sports: [], years: years(2026) });
+
+  /** The list answers `answers` in order, one per read; the last one repeats. */
+  function reads(...answers: Array<Answer | Promise<Answer>>) {
+    let n = 0;
+    mocks.query.mockImplementation((ref: string) =>
+      ref === "setsToBuild:setsToBuild"
+        ? Promise.resolve(answers[Math.min(n++, answers.length - 1)])
+        : Promise.resolve("setUp"),
+    );
+  }
+  const listReads = () => mocks.query.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
+  const select = async () => (await screen.findByRole("combobox", { name: "Oldest year" })) as HTMLSelectElement;
+  const region = () => screen.getAllByRole("status").find((el) => el.textContent?.startsWith("Showing") || el.textContent === "")!;
+
+  it("offers the years the server names, newest first, with the one in effect picked", async () => {
+    reads(FROM_2026);
+    draw();
+    const el = await select();
+    expect(Array.from(el.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["2027", "2027"],
+      ["2026", "2026"],
+      ["2025", "2025"],
+    ]);
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Sport" })).toBeTruthy();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+
+  it("saves on change, holds the picked year busy over dimmed rows, then re-reads and announces", async () => {
+    let saved: (v: null) => void = () => {};
+    let finish: (a: Answer) => void = () => {};
+    mocks.mutate.mockReturnValue(new Promise((resolve) => (saved = resolve)));
+    reads(THIS_YEAR_ONLY, new Promise<Answer>((resolve) => (finish = resolve)));
+    draw();
+    const el = await select();
+    await screen.findByText("2027 Topps Chrome");
+    const line = region();
+    expect(line.textContent).toBe("Showing 1 set");
+    el.focus();
+
+    fireEvent.change(el, { target: { value: "2026" } });
+    expect(mocks.mutate).toHaveBeenCalledWith({ year: 2026 });
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-disabled")).toBe("true");
+    expect(el.getAttribute("aria-busy")).toBe("true");
+    // Not natively disabled, so keyboard focus stays on it.
+    expect(el.disabled).toBe(false);
+    expect(document.activeElement).toBe(el);
+    const rows = screen.getByRole("list");
+    expect(rows.getAttribute("aria-busy")).toBe("true");
+    expect(rows.className).toContain("opacity-60");
+
+    // A second change while the save is out is ignored.
+    fireEvent.change(el, { target: { value: "2025" } });
+    expect(mocks.mutate).toHaveBeenCalledTimes(1);
+    expect(el.value).toBe("2026");
+    expect(listReads()).toHaveLength(1);
+
+    await act(async () => saved(null));
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    // Still busy until the new list answers, the old rows dimmed and the line blank.
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("2027 Topps Chrome")).toBeTruthy();
+    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("true");
+    expect(line.textContent).toBe("");
+
+    await act(async () => finish(FROM_2026));
+    await waitFor(() => expect(line.textContent).toBe("Showing 2 sets"));
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("false");
+    expect(await select()).toBe(el);
+  });
+
+  it("goes back to the saved year and says so when the save is refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.mutate.mockRejectedValueOnce(new Error("boom")).mockReturnValue(new Promise(() => {}));
+    reads(THIS_YEAR_ONLY);
+    draw();
+    const el = await select();
+    await screen.findByText("2027 Topps Chrome");
+    fireEvent.change(el, { target: { value: "2025" } });
+    const failure = await screen.findByText("Couldn\u2019t save the oldest year. Try again.");
+    expect(failure.getAttribute("role")).toBe("status");
+    expect(el.value).toBe("2027");
+    expect(el.getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByRole("list").getAttribute("aria-busy")).toBe("false");
+    expect(listReads()).toHaveLength(1);
+    expect(warn).toHaveBeenCalled();
+    // The next try takes the line away.
+    fireEvent.change(el, { target: { value: "2026" } });
+    expect(screen.queryByText(/Couldn.t save the oldest year/)).toBeNull();
+    warn.mockRestore();
+  });
+
+  it("keeps the saved year shown, and usable, when the re-read after it fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.mutate.mockResolvedValue(null);
+    let n = 0;
+    mocks.query.mockImplementation((ref: string) => {
+      if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
+      return n++ === 0 ? Promise.resolve(THIS_YEAR_ONLY) : Promise.reject(new Error("boom"));
+    });
+    draw();
+    const el = await select();
+    fireEvent.change(el, { target: { value: "2026" } });
+    expect(await screen.findByText(/Couldn.t load the list/)).toBeTruthy();
+    expect(el.value).toBe("2026");
+    expect(el.getAttribute("aria-disabled")).toBeNull();
+    warn.mockRestore();
   });
 });

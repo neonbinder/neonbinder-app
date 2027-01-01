@@ -278,6 +278,94 @@ describe("bscNewSetCheck: which rows it asks about", () => {
   });
 });
 
+describe("bscNewSetCheck: every year from the admin's oldest (NEO-1159)", () => {
+  // Only the clock is faked, so every `new Date()` in the night reads 2027.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-02T12:00:00Z"));
+  });
+
+  const storeOldest = (t: T, oldestYear: number) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("setsToBuildSettings", { oldestYear, updatedAt: NOW, updatedBy: "admin" }),
+    );
+  const yearRow = (t: T, sport: Id<"selectorOptions">, value: string, bsc: string | undefined) =>
+    row(t, "year", value, sport, bsc);
+  const asked = () => calls.map((c) => [c.level, c.parentId]);
+
+  test("each linked year in the range gets Sync Sets, newest first; no Sync Years, none outside", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    // Inserted oldest first, so the order asked is not the row order.
+    await yearRow(t, sport, "2025", "y25");
+    const y26 = await yearRow(t, sport, "2026", "y26");
+    const y27 = await yearRow(t, sport, "2027", "y27");
+    await yearRow(t, sport, "2028", "y28");
+    await storeOldest(t, 2026);
+    await night(t);
+    expect(asked()).toEqual([
+      ["setName", y27],
+      ["setName", y26],
+    ]);
+    expect(lastLog("started")).toMatchObject({ oldest: 2026, newest: 2027 });
+    expect(lastLog("finished")).toMatchObject({ oldest: 2026, newest: 2027, setSyncs: 2, yearSyncs: 0 });
+  });
+
+  test("with no year stored, only the current year", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    await yearRow(t, sport, "2026", "y26");
+    const y27 = await yearRow(t, sport, "2027", "y27");
+    await night(t);
+    expect(asked()).toEqual([["setName", y27]]);
+    expect(lastLog("finished")).toMatchObject({ oldest: 2027, newest: 2027 });
+  });
+
+  test("one of the two years missing: Sync Years once, then both years", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    const y26 = await yearRow(t, sport, "2026", "y26");
+    await storeOldest(t, 2026);
+    let made: Id<"selectorOptions"> | undefined;
+    behave = async (tt, args) => {
+      if (args.level === "year") made = await yearRow(tt, args.parentId, "2027", "y27");
+      return SYNCED;
+    };
+    await night(t);
+    expect(asked()).toEqual([
+      ["year", sport],
+      ["setName", made],
+      ["setName", y26],
+    ]);
+    expect(lastLog("finished")).toMatchObject({ yearSyncs: 1, setSyncs: 2 });
+  });
+
+  test("several years missing or unlinked: still one Sync Years, and only linked years are synced", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    await yearRow(t, sport, "2026", undefined);
+    const y27 = await yearRow(t, sport, "2027", "y27");
+    await storeOldest(t, 2024);
+    await night(t);
+    expect(asked()).toEqual([
+      ["year", sport],
+      ["setName", y27],
+    ]);
+  });
+
+  test("a set of the older year with no variant types gets them", async () => {
+    const t = convexTest(schema, modules);
+    const sport = await row(t, "sport", "Baseball", undefined, "bb");
+    const y26 = await yearRow(t, sport, "2026", "y26");
+    await yearRow(t, sport, "2027", "y27");
+    const brand = await row(t, "manufacturer", "Topps", y26);
+    const missing = await seedSet(t, brand, "Chrome", "c");
+    await storeOldest(t, 2026);
+    await night(t);
+    expect(levelsOf("variantType").map((c) => c.parentId)).toEqual([missing]);
+  });
+});
+
 describe("bscNewSetCheck: which sets get Sync Variant Types", () => {
   test("a set created tonight, a set linked tonight, and a set with no variant types do; a linked set with them does not", async () => {
     const t = convexTest(schema, modules);
@@ -446,7 +534,8 @@ describe("bscNewSetCheck: stopping the night", () => {
     const { year } = await world(t);
     install(t);
     await t.action(internal.bscNewSetCheck.step, {
-      year: THIS_YEAR,
+      oldest: THIS_YEAR,
+      newest: THIS_YEAR,
       queue: [{ kind: "sets", id: year }],
       counts: { sports: 0, yearSyncs: 0, setSyncs: 0, newSets: 0, variantSyncs: 0, failed: 0, skipped: 0 },
     });
@@ -454,7 +543,8 @@ describe("bscNewSetCheck: stopping the night", () => {
     calls = [];
     vi.stubEnv("BSC_NEW_SET_CHECK_ENABLED", "false");
     await t.action(internal.bscNewSetCheck.step, {
-      year: THIS_YEAR,
+      oldest: THIS_YEAR,
+      newest: THIS_YEAR,
       queue: [{ kind: "sets", id: year }],
       counts: { sports: 0, yearSyncs: 0, setSyncs: 0, newSets: 0, variantSyncs: 0, failed: 0, skipped: 0 },
     });
@@ -527,7 +617,7 @@ describe("bscNewSetCheck registration", () => {
       bscNewSetCheckModule.runNow,
       bscNewSetCheckModule.step,
       bscNewSetCheckModule.bscSportIds,
-      bscNewSetCheckModule.currentYearRows,
+      bscNewSetCheckModule.yearRowsInRange,
       bscNewSetCheckModule.bscSetsUnderYear,
     ];
     for (const fn of fns) {

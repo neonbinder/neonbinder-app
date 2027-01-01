@@ -1,4 +1,4 @@
-import { useConvex } from "convex/react";
+import { useConvex, useMutation } from "convex/react";
 import { useEffect, useId, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "@/convex/_generated/api";
@@ -6,9 +6,11 @@ import type { Id } from "@/convex/_generated/dataModel";
 import NeonButton from "@/components/modules/NeonButton";
 import { FROM_PARAM, FROM_SETS_TO_BUILD, SPORT_PARAM } from "@/components/SetUp/steps";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
-import { useSetsToBuild } from "@/src/hooks/useSetsToBuild";
+import { useSetsToBuild, type SetsToBuild as SetsToBuildList } from "@/src/hooks/useSetsToBuild";
 
 const HEADING_ID = "admin-sets-to-build-heading";
+const SELECT_CLASS =
+  "min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10 aria-disabled:cursor-not-allowed aria-disabled:bg-button-neutral aria-disabled:text-ink-2";
 
 export type SetsToBuildDoor = "setUp" | "sync";
 
@@ -23,9 +25,10 @@ export function setsToBuildHref(setId: string, door: SetsToBuildDoor, sportId?: 
 }
 
 /**
- * NEO-780 — the Sets to Build page: this year's sets BSC knows that still need
- * building. Each row carries one door: Set up (the wizard) for a set it
- * accepts, Sync (the Set Builder opened on the set) for every other. The door
+ * NEO-780 — the Sets to Build page: the sets BSC knows, from the oldest year
+ * through the current one, that still need building. Each row carries one
+ * door: Set up (the wizard) for a set it accepts, Sync (the Set Builder opened
+ * on the set) for every other. The door
  * is read per row, once on mount (`setsToBuildDoor`, which can probe cards, so
  * it is not part of the list); until it answers the row shows its label and
  * sport with the link's space held empty, and a failed read falls back to Sync
@@ -83,6 +86,41 @@ function SetRow({ set, sportId }: { set: { setId: Id<"selectorOptions">; label: 
 }
 
 /**
+ * NEO-1159 — the "Oldest year" select's save. The value is stored on the
+ * server (one for every sport), saved on change, then the list is read again.
+ * Until that read answers the select shows the picked year and ignores further
+ * changes; it is `aria-disabled`, never `disabled`, so keyboard focus stays on
+ * it. A refused save falls back to the saved year and sets `failed`.
+ */
+function useOldestYearSave(list: SetsToBuildList | undefined, pending: boolean, reread: () => void) {
+  const setOldestYear = useMutation(api.setsToBuild.setOldestYear);
+  const [picked, setPicked] = useState<{ year: number; saving: boolean } | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  // The read made after the save has answered, so its value is the one to show.
+  // Adjusted during render: `reread` and the save's end land in the same
+  // render, where `list` is already undefined until that read answers.
+  if (picked && !picked.saving && list) setPicked(undefined);
+  const busy = picked !== undefined && (picked.saving || pending);
+  const save = (year: number) => {
+    if (busy) return;
+    setFailed(false);
+    setPicked({ year, saving: true });
+    setOldestYear({ year }).then(
+      () => {
+        setPicked({ year, saving: false });
+        reread();
+      },
+      (error: unknown) => {
+        console.warn("sets to build: saving the oldest year failed", error);
+        setPicked(undefined);
+        setFailed(true);
+      },
+    );
+  };
+  return { picked: picked?.year, saving: picked?.saving === true, busy, failed, save };
+}
+
+/**
  * NEO-791 — the Sport filter. The sport lives in the URL (`?sport=<sportId>`),
  * so a reload or a pasted link reopens the same list. A change replaces the
  * history entry: it is a filter, not a place, so Back never steps through
@@ -95,7 +133,10 @@ export default function SetsToBuild() {
   const [params, setParams] = useSearchParams();
   const selectId = useId();
   const sportParam = params.get(SPORT_PARAM) ?? "";
-  const { list, shown, pending, sports, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const { list, shown, pending, sports, years, reread, failed } = useSetsToBuild(isAdmin, sportParam || undefined);
+  const oldestYearId = useId();
+  const oldest = useOldestYearSave(list, pending, reread);
+  const dimmed = pending || oldest.saving;
   const known = sports?.some((sport) => sport.sportId === sportParam) ?? false;
   const stale = sportParam !== "" && sports !== undefined && !known;
   useEffect(() => {
@@ -141,23 +182,51 @@ export default function SetsToBuild() {
         </span>
         {count && <span className="text-base font-bold text-neon-lime-text">{count}</span>}
       </h2>
-      {sports && (
-        <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">
-          <span className="mb-1 block text-sm font-medium text-ink-2">Sport</span>
-          <select
-            id={selectId}
-            value={known ? sportParam : ""}
-            onChange={(e) => pickSport(e.target.value)}
-            className="min-h-11 w-full rounded-md border border-field-rule bg-field px-3 text-base text-ink focus-outline sm:min-h-10"
-          >
-            <option value="">All sports</option>
-            {sports.map((sport) => (
-              <option key={sport.sportId} value={sport.sportId}>
-                {sport.label}
-              </option>
-            ))}
-          </select>
-        </label>
+      {(sports || years) && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {sports && (
+            <label htmlFor={selectId} className="block w-full min-w-0 sm:w-64">
+              <span className="mb-1 block text-sm font-medium text-ink-2">Sport</span>
+              <select
+                id={selectId}
+                value={known ? sportParam : ""}
+                onChange={(e) => pickSport(e.target.value)}
+                className={SELECT_CLASS}
+              >
+                <option value="">All sports</option>
+                {sports.map((sport) => (
+                  <option key={sport.sportId} value={sport.sportId}>
+                    {sport.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {years && (
+            <label htmlFor={oldestYearId} className="block w-full min-w-0 sm:w-64">
+              <span className="mb-1 block text-sm font-medium text-ink-2">Oldest year</span>
+              <select
+                id={oldestYearId}
+                value={oldest.picked ?? years.oldest}
+                onChange={(e) => oldest.save(Number(e.target.value))}
+                aria-busy={oldest.busy ? "true" : undefined}
+                aria-disabled={oldest.busy ? "true" : undefined}
+                className={SELECT_CLASS}
+              >
+                {years.options.map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {oldest.failed && (
+        <p role="status" className="text-sm text-ink-3">
+          Couldn&rsquo;t save the oldest year. Try again.
+        </p>
       )}
       {failed && (
         <p role="status" className="text-sm text-ink-3">
@@ -172,8 +241,8 @@ export default function SetsToBuild() {
       </p>
       {shown && shown.sets.length > 0 && (
         <ul
-          aria-busy={pending ? "true" : "false"}
-          className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${pending ? "opacity-60" : ""}`}
+          aria-busy={dimmed ? "true" : "false"}
+          className={`divide-y divide-rule-strong rounded-lg border border-rule-strong bg-raised-deep/40 ${dimmed ? "opacity-60" : ""}`}
         >
           {shown.sets.map((set) => (
             <SetRow key={set.setId} set={set} sportId={known ? sportParam : undefined} />

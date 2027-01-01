@@ -25,6 +25,7 @@ const answerFor = (label: string) => ({
   capped: false,
   truncated: false,
   sports: [{ sportId: "sp-a", label: "A" }],
+  years: { oldest: 2026, newest: 2027, options: [2027, 2026] },
 });
 
 beforeEach(() => {
@@ -80,6 +81,34 @@ describe("useSetsToBuild", () => {
   it("reads nothing when not enabled", () => {
     const { result } = renderHook(() => useSetsToBuild(false));
     expect(mocks.query).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ list: undefined, shown: undefined, pending: false, sports: undefined, failed: false });
+    expect(result.current).toEqual({
+      list: undefined,
+      shown: undefined,
+      pending: false,
+      sports: undefined,
+      years: undefined,
+      reread: expect.any(Function),
+      failed: false,
+    });
+  });
+
+  it("reread reads the same filter again, keeping the previous answer and years while it is out (NEO-1159)", async () => {
+    let finish: (value: ReturnType<typeof answerFor>) => void = () => {};
+    mocks.query.mockResolvedValueOnce(answerFor("before")).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const { result } = renderHook(() => useSetsToBuild(true, "sp-a"));
+    await waitFor(() => expect(result.current.list?.sets[0].label).toBe("before"));
+    expect(result.current.years?.oldest).toBe(2026);
+
+    act(() => result.current.reread());
+    expect(mocks.query).toHaveBeenCalledTimes(2);
+    expect(mocks.query).toHaveBeenLastCalledWith("setsToBuild:setsToBuild", { sportId: "sp-a" });
+    expect(result.current.list).toBeUndefined();
+    expect(result.current.pending).toBe(true);
+    expect(result.current.shown?.sets[0].label).toBe("before");
+    expect(result.current.years?.oldest).toBe(2026);
+
+    await act(async () => finish(answerFor("after")));
+    expect(result.current.list?.sets[0].label).toBe("after");
+    expect(result.current.pending).toBe(false);
   });
 });

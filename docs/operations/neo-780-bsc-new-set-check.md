@@ -15,23 +15,27 @@ Nothing in this document names a deployment or an account.
 
 ## 0. What a night does and does not do
 
-For the **current UTC year only** (a year row such as "2026-27" counts as 2026):
+For **every year from the admin's oldest year through the current UTC year**
+(NEO-1159: the "Oldest year" select on Sets to Build, one value for all sports;
+with none saved, the current year only). A year row such as "2026-27" counts as
+2026:
 
 - **Sports:** each sport row that carries a BSC id. A sport without one is
   skipped; nothing is matched by name.
-- **Year:** the sport's current-year row with a BSC id. If there is none (no
-  row, or a row with no BSC id), the night runs production's **Sync Years** for
-  that sport first so the year can be found and linked.
-- **Sets:** production's **Sync Sets** on that year, BSC only. A BSC set NB does
+- **Years:** the sport's rows for those years with a BSC id. If any year has
+  none (no row, or a row with no BSC id), the night runs production's **Sync
+  Years** for that sport first, once, so the year can be found and linked.
+- **Sets:** production's **Sync Sets** on each of those years, newest first,
+  BSC only. A BSC set NB does
   not have becomes an NB set; an NB set with no BSC link is linked when exactly
   one name matches within its brand. Both are Sync Sets' own rules; the night
   adds no matching of its own.
 - **Variant types:** production's **Sync Variant Types** on every set that
   carries a BSC id after the sync and did not before it (created or linked
-  tonight), and on any BSC-linked set of the year that has no variant-type row
-  yet. A set with its variant types already is left alone.
+  tonight), and on any BSC-linked set of those years that has no variant-type
+  row yet. A set with its variant types already is left alone.
 - **Never:** reads SportLots, stores an answer or a queue, deletes or renames an
-  NB row, or touches a year other than this one. The before/after set of sets
+  NB row, or touches a year outside the range. The before/after set of sets
   lives only in the run (the scheduled steps' args).
 
 "Sets to build" (a linked set whose Base's first card has no BSC link) needs
@@ -70,7 +74,7 @@ npx convex run bscNewSetCheck:runNow '{}'
 Same checks as the cron (flag, owner, BSC not paused) and the same chain. It
 answers `{ started: true }` once the first step is scheduled; the result is in
 the logs (section 3). The first night asks Sync Variant Types for every
-BSC-linked set of the year that has none yet, so it is the longest one: expect
+BSC-linked set of those years that has none yet, so it is the longest one: expect
 many steps. `runNow` needs the flag on (section 1), like the cron; read the log
 lines below.
 
@@ -82,7 +86,7 @@ Structured JSON lines, ids and counts only (no names, no labels), found with
 | `msg` | Meaning |
 |---|---|
 | `bsc_new_set_check_skipped` | Not started: BSC is paused. (Flag off or no owner logs nothing.) |
-| `bsc_new_set_check_started` | `year`, `sports` (the BSC sports to walk). |
+| `bsc_new_set_check_started` | `oldest`, `newest`, `sports` (the BSC sports to walk). |
 | `bsc_new_set_check_step` | A step used its four minutes; `remaining` tasks carried to the next. Counts so far. |
 | `bsc_new_set_check_sync_failed` | One production sync answered `error` while the gate was closed and the token present. Counted in `failed`; the night goes on. |
 | `bsc_new_set_check_sync_threw` | A sync threw (error name only); handled as a failed sync. |
@@ -105,10 +109,11 @@ same way after a failed sync.
 ## 5. Calls per night
 
 - **Steady state:** one Sync Sets (one BSC set-list call for the year) per
-  BSC sport with a current-year row, plus Sync Years only for a sport whose year
-  is missing, plus about one BSC call per set that is new, newly linked or still
-  without variant types. A quiet night is about one call per BSC sport.
-- **First night:** one per BSC-linked current-year set, because each starts with
+  BSC sport and year in the range with a linked row, plus Sync Years only for a
+  sport with a year missing (every night, if BSC does not list that year for
+  it), plus about one BSC call per set that is new, newly linked or still
+  without variant types. A quiet night is about one call per BSC sport and year.
+- **First night:** one per BSC-linked set in the range, because each starts with
   no variant types. The gate's bucket is 60 calls a minute, so the first night
   is minutes of work, chained in four-minute steps.
 - A BSC-linked set that BSC genuinely lists no variants for stays "without

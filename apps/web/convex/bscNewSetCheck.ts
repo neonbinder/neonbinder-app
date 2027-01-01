@@ -1,8 +1,10 @@
 /**
  * NEO-780 — the nightly BuySportsCards new-set check.
  *
- * Jason's cascade (the Rules in the ticket), for the CURRENT year only:
- *   1. For each NB sport that carries a BSC id, get BSC's set list for the year.
+ * Jason's cascade (the Rules in the ticket), for every year from the admin's
+ * oldest year through the current UTC year (NEO-1159, `setsToBuild.yearRange`;
+ * with no year stored, the current year only):
+ *   1. For each NB sport that carries a BSC id, get BSC's set list for each year.
  *   2. A BSC set NB doesn't have becomes an NB set (Sync Sets), gets Sync
  *      Variant Types, and is listed.
  *   3. An NB set with no BSC link gets linked by Sync Sets' own rule (an
@@ -22,7 +24,7 @@
  * The before/after set of BSC-linked sets lives only in the run, passed through
  * the scheduled steps' args (invariant 9). A set that gets no variant types
  * tonight (a stopped night, a failed call) is found again tomorrow by the same
- * live condition: a BSC-linked set of the year with no variant-type rows.
+ * live condition: a BSC-linked set of those years with no variant-type rows.
  *
  * ## The owner
  *
@@ -53,7 +55,7 @@ import type { Id } from "./_generated/dataModel";
 import { bscCallDomainFor } from "./bscCallGate";
 import { pausedSides } from "./marketplacePause";
 import { slotIds } from "./platformSlots";
-import { parseYear } from "./lib/selectorAncestry";
+import { yearInRange, type YearRange } from "./setsToBuild";
 
 /** One step runs tasks for about this long, then schedules the rest. */
 export const STEP_BUDGET_MS = 4 * 60 * 1000;
@@ -68,7 +70,7 @@ const LOG = "bsc_new_set_check";
 
 /**
  * What a night works through, in order. `sport`: find (or sync) the sport's
- * current-year row. `sets`: Sync Sets under a year row. `variants`: Sync
+ * year rows in the range. `sets`: Sync Sets under a year row. `variants`: Sync
  * Variant Types under a set. Ids only.
  */
 const taskValidator = v.object({
@@ -173,10 +175,15 @@ export const bscSportIds = internalQuery({
   },
 });
 
-/** The sport's year rows whose value reads as `year` (`parseYear`: "2026-27" is 2026). */
-export const currentYearRows = internalQuery({
-  args: { sportId: v.id("selectorOptions"), year: v.number() },
-  returns: v.array(v.object({ yearId: v.id("selectorOptions"), hasBsc: v.boolean() })),
+/**
+ * The sport's year rows in the range (`yearInRange`: "2026-27" is 2026),
+ * newest first.
+ */
+export const yearRowsInRange = internalQuery({
+  args: { sportId: v.id("selectorOptions"), oldest: v.number(), newest: v.number() },
+  returns: v.array(
+    v.object({ yearId: v.id("selectorOptions"), year: v.number(), hasBsc: v.boolean() }),
+  ),
   handler: async (ctx, args) => {
     const years = await ctx.db
       .query("selectorOptions")
@@ -185,8 +192,13 @@ export const currentYearRows = internalQuery({
       )
       .take(MAX_YEARS_PER_SPORT);
     return years
-      .filter((y) => parseYear(y.value) === args.year)
-      .map((y) => ({ yearId: y._id, hasBsc: slotIds(y, "bsc").length > 0 }));
+      .flatMap((row) => {
+        const year = yearInRange(row.value, args);
+        return year === undefined
+          ? []
+          : [{ yearId: row._id, year, hasBsc: slotIds(row, "bsc").length > 0 }];
+      })
+      .sort((a, b) => b.year - a.year);
   },
 });
 
@@ -257,16 +269,16 @@ async function begin(ctx: ActionCtx): Promise<StartResult> {
     log("skipped", { reason: "paused" });
     return { started: false, reason: "BuySportsCards is paused." };
   }
-  const year = new Date().getUTCFullYear();
+  const range: YearRange = await ctx.runQuery(internal.setsToBuild.yearRange, {});
   const sportIds = await ctx.runQuery(internal.bscNewSetCheck.bscSportIds, {});
-  log("started", { year, sports: sportIds.length });
+  log("started", { ...range, sports: sportIds.length });
   if (sportIds.length === 0) {
-    log("finished", { year, ...emptyCounts() });
+    log("finished", { ...range, ...emptyCounts() });
     return { started: true };
   }
   const queue: Task[] = sportIds.map((id) => ({ kind: "sport", id }));
   await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
-    year,
+    ...range,
     queue,
     counts: emptyCounts(),
   });
@@ -359,26 +371,23 @@ const isStop = (o: SyncOutcome): o is StopReason =>
 async function runTask(
   ctx: ActionCtx,
   ownerId: string,
-  year: number,
+  range: YearRange,
   task: Task,
   counts: Counts,
 ): Promise<{ next: Task[] } | { stop: StopReason }> {
   if (task.kind === "sport") {
     counts.sports += 1;
-    let years = await ctx.runQuery(internal.bscNewSetCheck.currentYearRows, {
-      sportId: task.id,
-      year,
-    });
-    // The year must be found and linked: none, or none with a BSC id, runs
-    // production's Sync Years for the sport first.
-    if (!years.some((y) => y.hasBsc)) {
+    const args = { sportId: task.id, ...range };
+    let years = await ctx.runQuery(internal.bscNewSetCheck.yearRowsInRange, args);
+    // Every year of the range must be found and linked: one with no row, or
+    // none with a BSC id, runs production's Sync Years for the sport first
+    // (once, however many years are missing).
+    const linked = new Set(years.filter((y) => y.hasBsc).map((y) => y.year));
+    if (linked.size < range.newest - range.oldest + 1) {
       const outcome = await syncOne(ctx, ownerId, "year", task.id);
       if (isStop(outcome)) return { stop: outcome };
       bump(counts, outcome, "yearSyncs");
-      years = await ctx.runQuery(internal.bscNewSetCheck.currentYearRows, {
-        sportId: task.id,
-        year,
-      });
+      years = await ctx.runQuery(internal.bscNewSetCheck.yearRowsInRange, args);
     }
     return {
       next: years.filter((y) => y.hasBsc).map((y) => ({ kind: "sets" as const, id: y.yearId })),
@@ -418,11 +427,17 @@ async function runTask(
  * schedules the rest. Not for callers: `nightly` and `runNow` start it.
  */
 export const step = internalAction({
-  args: { year: v.number(), queue: v.array(taskValidator), counts: countsValidator },
+  args: {
+    oldest: v.number(),
+    newest: v.number(),
+    queue: v.array(taskValidator),
+    counts: countsValidator,
+  },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
+    const range: YearRange = { oldest: args.oldest, newest: args.newest };
     const stopNight = (reason: string, queue: Task[], counts: Counts) =>
-      log("stopped", { reason, year: args.year, remaining: queue.length, ...counts });
+      log("stopped", { reason, ...range, remaining: queue.length, ...counts });
 
     // The flag and owner are read again on every step: unsetting either ends a night.
     const open = gateOpen();
@@ -445,9 +460,9 @@ export const step = internalAction({
     const counts: Counts = { ...args.counts };
     while (queue.length > 0) {
       if (Date.now() - started >= STEP_BUDGET_MS) {
-        log("step", { year: args.year, remaining: queue.length, ...counts });
+        log("step", { ...range, remaining: queue.length, ...counts });
         await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
-          year: args.year,
+          ...range,
           queue,
           counts,
         });
@@ -458,7 +473,7 @@ export const step = internalAction({
         return null;
       }
       const task = queue.shift()!;
-      const outcome = await runTask(ctx, ownerId, args.year, task, counts);
+      const outcome = await runTask(ctx, ownerId, range, task, counts);
       if ("stop" in outcome) {
         // The task that hit the stop is still unfinished: it counts as remaining.
         stopNight(outcome.stop, [task, ...queue], counts);
@@ -466,7 +481,7 @@ export const step = internalAction({
       }
       queue.unshift(...outcome.next);
     }
-    log("finished", { year: args.year, ...counts });
+    log("finished", { ...range, ...counts });
     return null;
   },
 });
