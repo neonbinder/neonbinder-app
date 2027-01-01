@@ -758,6 +758,39 @@ describe("bscNewSetCheck: one night at a time (NEO-1159)", () => {
     expect(await leaseHeld(t)).toBeUndefined();
   });
 
+  // The first line each logs is made to throw: any uncaught error takes the same way out.
+  test("a start or a step that throws releases the lease, says so, and still throws", async () => {
+    const t = convexTest(schema, modules);
+    await world(t);
+    install(t);
+    const boom = () => {
+      throw new TypeError("a message that names rows");
+    };
+    vi.mocked(console.log).mockImplementationOnce(boom);
+    await expect(t.action(internal.bscNewSetCheck.nightly, {})).rejects.toThrow(TypeError);
+    expect(lastLog("stopped")).toEqual({
+      msg: "bsc_new_set_check_stopped",
+      reason: "error",
+      error: "TypeError",
+    });
+    expect(await leaseHeld(t)).toBeUndefined();
+
+    logs.length = 0;
+    await take(t, "run");
+    vi.mocked(console.log).mockImplementationOnce(boom);
+    await expect(
+      t.action(internal.bscNewSetCheck.step, {
+        oldest: THIS_YEAR,
+        newest: THIS_YEAR,
+        runId: "run",
+        queue: [],
+        counts: ZERO,
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(lastLog("stopped")).toMatchObject({ reason: "error", error: "TypeError" });
+    expect(await leaseHeld(t)).toBeUndefined();
+  });
+
   test("a night with no BSC sport releases it at once", async () => {
     const t = convexTest(schema, modules);
     expect((await night(t)).started).toBe(true);

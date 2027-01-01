@@ -100,7 +100,7 @@ Structured JSON lines, ids and counts only (no names, no labels), found with
 | `bsc_new_set_check_sync_failed` | One production sync answered `error` while the gate was closed and the token present. Counted in `failed`; the night goes on. |
 | `bsc_new_set_check_sync_threw` | A sync threw (error name only); handled as a failed sync. |
 | `bsc_new_set_check_finished` | The night walked every task. Counts: `sports`, `yearSyncs`, `setSyncs`, `newSets` (created or linked tonight), `variantSyncs`, `failed`, `skipped`. |
-| `bsc_new_set_check_stopped` | Ended early. `reason` is `rate_limited`, `no_token`, `paused` or `disabled`; `remaining` is the tasks left, plus the counts. |
+| `bsc_new_set_check_stopped` | Ended early. `reason` is `rate_limited`, `no_token`, `paused` or `disabled`; `remaining` is the tasks left, plus the counts. Or `error` with the error's name only: a step threw, the lease was freed, and the next night (or `runNow`) starts again. |
 | `bsc_new_set_check_lease_lost` | A step found the lease no longer its own (it expired and a later start took it) and did nothing more. `remaining` and the counts. |
 
 ## 4. Rate limits and stopping

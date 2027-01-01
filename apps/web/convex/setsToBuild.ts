@@ -26,7 +26,8 @@
  *
  *   - Scope: `setName` rows under a `year` row in that range (the year row's
  *     value is read by its first four digits, so "2026-27" counts as 2026; a
- *     value that does not start with exactly four is no year), under a `sport`
+ *     value that does not start with exactly four, from 1000 to 2999, is no
+ *     year), under a `sport`
  *     row that carries a BSC id.
  *   - A set is listed when it carries a BSC id AND the one Base card probed
  *     has no BSC link. Jason, 2026-12-10: "any one card" from the Base is
@@ -169,10 +170,11 @@ export async function readYearRange(ctx: Pick<QueryCtx, "db">): Promise<YearRang
 
 /**
  * A year row's year: `parseYear` on a value that starts with exactly four
- * digits ("2026-27" is 2026). Any other value ("198", "-20000") is no year.
+ * digits, from 1000 to 2999 ("2026-27" is 2026). Any other value ("198",
+ * "0198", "-20000") is no year.
  */
 function yearOfRow(value: string): number | undefined {
-  return /^\d{4}(?!\d)/.test(value) ? parseYear(value) : undefined;
+  return /^[12]\d{3}(?!\d)/.test(value) ? parseYear(value) : undefined;
 }
 
 /** A year row's year when it is in the range. */

@@ -56,7 +56,7 @@
  * and stops when it is no longer its own, finishing or stopping releases it,
  * and after a dead step it expires (`LEASE_MS`).
  */
-import { v, type Infer } from "convex/values";
+import { v, type Infer, type ObjectType } from "convex/values";
 import { internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -338,6 +338,29 @@ async function begin(ctx: ActionCtx): Promise<StartResult> {
     log("skipped", { reason: "already_running" });
     return { started: false, reason: "Another new-set check is running." };
   }
+  return releasedOnThrow(ctx, runId, () => startNight(ctx, runId));
+}
+
+/**
+ * Runs `work`; a throw frees the lease at once (a dead run would otherwise hold
+ * it until it expires), is logged by name only, and is thrown on.
+ */
+async function releasedOnThrow<T>(
+  ctx: ActionCtx,
+  runId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (e) {
+    log("stopped", { reason: "error", error: e instanceof Error ? e.name : "unknown" });
+    await ctx.runMutation(internal.bscNewSetCheck.releaseLease, { runId });
+    throw e;
+  }
+}
+
+/** The lease is held: read the range and the sports, and schedule the first step. */
+async function startNight(ctx: ActionCtx, runId: string): Promise<StartResult> {
   const range: YearRange = await ctx.runQuery(internal.setsToBuild.yearRange, {});
   const sportIds = await ctx.runQuery(internal.bscNewSetCheck.bscSportIds, {});
   log("started", { ...range, sports: sportIds.length });
@@ -499,84 +522,90 @@ async function runTask(
   return { next: [] };
 }
 
+const stepArgs = {
+  oldest: v.number(),
+  newest: v.number(),
+  runId: v.string(),
+  queue: v.array(taskValidator),
+  counts: countsValidator,
+};
+type StepArgs = ObjectType<typeof stepArgs>;
+
 /**
  * One link of the chain: runs queued tasks for about `STEP_BUDGET_MS`, then
  * schedules the rest. Not for callers: `nightly` and `runNow` start it.
  */
 export const step = internalAction({
-  args: {
-    oldest: v.number(),
-    newest: v.number(),
-    runId: v.string(),
-    queue: v.array(taskValidator),
-    counts: countsValidator,
-  },
+  args: stepArgs,
   returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    const range: YearRange = { oldest: args.oldest, newest: args.newest };
-    const { runId } = args;
-    if (!(await ctx.runMutation(internal.bscNewSetCheck.renewLease, { runId }))) {
-      // Another run took an expired lease: this chain ends without a sync.
-      log("lease_lost", { ...range, remaining: args.queue.length, ...args.counts });
-      return null;
-    }
-    const release = () => ctx.runMutation(internal.bscNewSetCheck.releaseLease, { runId });
-    const stopNight = async (reason: string, queue: Task[], counts: Counts) => {
-      log("stopped", { reason, ...range, remaining: queue.length, ...counts });
-      await release();
-    };
-
-    // The flag and owner are read again on every step: unsetting either ends a night.
-    const open = gateOpen();
-    if ("reason" in open) {
-      await stopNight("disabled", args.queue, args.counts);
-      return null;
-    }
-    const { ownerId } = open;
-    if (pausedSides().has("bsc")) {
-      await stopNight("paused", args.queue, args.counts);
-      return null;
-    }
-    if (!(await readHasToken(ctx, ownerId))) {
-      await stopNight("no_token", args.queue, args.counts);
-      return null;
-    }
-
-    const started = Date.now();
-    const queue: Task[] = [...args.queue];
-    const counts: Counts = { ...args.counts };
-    while (queue.length > 0) {
-      if (Date.now() - started >= STEP_BUDGET_MS) {
-        log("step", { ...range, remaining: queue.length, ...counts });
-        await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
-          ...range,
-          runId,
-          queue,
-          counts,
-        });
-        return null;
-      }
-      if (await gateBlocked(ctx, ownerId)) {
-        await stopNight("rate_limited", queue, counts);
-        return null;
-      }
-      const task = queue.shift()!;
-      if (task.kind !== "sport") {
-        // Read again: the admin may have moved the oldest year since the night
-        // began. A year added since waits for the next night, as it has no task.
-        const current: YearRange = await ctx.runQuery(internal.setsToBuild.yearRange, {});
-        if (task.year < current.oldest || task.year > current.newest) continue;
-      }
-      const outcome = await runTask(ctx, ownerId, range, task, counts);
-      if ("stop" in outcome) {
-        // The task that hit the stop is still unfinished: it counts as remaining.
-        await stopNight(outcome.stop, [task, ...queue], counts);
-        return null;
-      }
-      queue.unshift(...outcome.next);
-    }
-    log("finished", { ...range, ...counts });
-    await release();
-    return null;
-  },
+  handler: (ctx, args): Promise<null> =>
+    releasedOnThrow(ctx, args.runId, () => runStep(ctx, args)),
 });
+
+async function runStep(ctx: ActionCtx, args: StepArgs): Promise<null> {
+  const range: YearRange = { oldest: args.oldest, newest: args.newest };
+  const { runId } = args;
+  if (!(await ctx.runMutation(internal.bscNewSetCheck.renewLease, { runId }))) {
+    // Another run took an expired lease: this chain ends without a sync.
+    log("lease_lost", { ...range, remaining: args.queue.length, ...args.counts });
+    return null;
+  }
+  const release = () => ctx.runMutation(internal.bscNewSetCheck.releaseLease, { runId });
+  const stopNight = async (reason: string, queue: Task[], counts: Counts) => {
+    log("stopped", { reason, ...range, remaining: queue.length, ...counts });
+    await release();
+  };
+
+  // The flag and owner are read again on every step: unsetting either ends a night.
+  const open = gateOpen();
+  if ("reason" in open) {
+    await stopNight("disabled", args.queue, args.counts);
+    return null;
+  }
+  const { ownerId } = open;
+  if (pausedSides().has("bsc")) {
+    await stopNight("paused", args.queue, args.counts);
+    return null;
+  }
+  if (!(await readHasToken(ctx, ownerId))) {
+    await stopNight("no_token", args.queue, args.counts);
+    return null;
+  }
+
+  const started = Date.now();
+  const queue: Task[] = [...args.queue];
+  const counts: Counts = { ...args.counts };
+  while (queue.length > 0) {
+    if (Date.now() - started >= STEP_BUDGET_MS) {
+      log("step", { ...range, remaining: queue.length, ...counts });
+      await ctx.scheduler.runAfter(0, internal.bscNewSetCheck.step, {
+        ...range,
+        runId,
+        queue,
+        counts,
+      });
+      return null;
+    }
+    if (await gateBlocked(ctx, ownerId)) {
+      await stopNight("rate_limited", queue, counts);
+      return null;
+    }
+    const task = queue.shift()!;
+    if (task.kind !== "sport") {
+      // Read again: the admin may have moved the oldest year since the night
+      // began. A year added since waits for the next night, as it has no task.
+      const current: YearRange = await ctx.runQuery(internal.setsToBuild.yearRange, {});
+      if (task.year < current.oldest || task.year > current.newest) continue;
+    }
+    const outcome = await runTask(ctx, ownerId, range, task, counts);
+    if ("stop" in outcome) {
+      // The task that hit the stop is still unfinished: it counts as remaining.
+      await stopNight(outcome.stop, [task, ...queue], counts);
+      return null;
+    }
+    queue.unshift(...outcome.next);
+  }
+  log("finished", { ...range, ...counts });
+  await release();
+  return null;
+}

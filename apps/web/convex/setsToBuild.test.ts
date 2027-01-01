@@ -490,9 +490,9 @@ describe("setsToBuild: a year that cannot be read (NEO-1159)", () => {
 describe("setsToBuild: a year row that is no year (NEO-1159)", () => {
   afterEach(() => vi.useRealTimers());
 
-  test("\"198\", \"-20000\" and \"20260\" are ignored; \"2026-27\" still counts", async () => {
+  test("\"198\", \"0198\", \"-20000\" and \"20260\" are ignored; \"2026-27\" still counts", async () => {
     const t = makeT();
-    const { sets } = await sportWithYears(t, ["198", "-20000", "20260", "2026-27", "2027"]);
+    const { sets } = await sportWithYears(t, ["198", "0198", "-20000", "20260", "2026-27", "2027"]);
     await storeOldest(t, 2026);
     pinClock();
     const out = await readList(t);
