@@ -17,7 +17,7 @@
  * (`ensureSelectorOptionsAs`, the owner twin of the Set Builder's own action)
  * and nothing else. It matches nothing, creates nothing and links nothing by
  * hand: rules 2 and 3 are Sync Sets' own. Rule 4 needs nothing from the night:
- * the live `setsToBuild` query lists it.
+ * the live `setsToBuild` list shows it.
  *
  * ## Nothing is stored
  *

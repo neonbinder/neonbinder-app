@@ -3,9 +3,9 @@
  * oldest year through the current one, whose Base has no linked card
  * (`convex/setsToBuild.ts`).
  *
- * Read through `useConvex().query`, never `useQuery`: the query walks the
- * catalogue, so a subscription would re-run it on every write under it (the
- * `useDashboardServer` rule). It reads once on mount and again only when
+ * `setsToBuild` is an action (NEO-1159: it reads each year in a query of its
+ * own), so it is called once through `useConvex().action` and nothing
+ * subscribes to the catalogue walk. It reads once on mount and again only when
  * `sportId` changes (NEO-791, the page's Sport filter) or the screen calls
  * `reread` (NEO-1159, after saving the oldest year); no `sportId` is the
  * unfiltered read the dashboard tile uses. A read that fails answers nothing,
@@ -64,7 +64,7 @@ export type ReadSetsToBuild = (args: { sportId?: string }) => Promise<SetsToBuil
 
 export function useSetsToBuild(enabled: boolean, sportId?: string): SetsToBuildRead {
   const convex = useConvex();
-  const read = useCallback<ReadSetsToBuild>((args) => convex.query(api.setsToBuild.setsToBuild, args), [convex]);
+  const read = useCallback<ReadSetsToBuild>((args) => convex.action(api.setsToBuild.setsToBuild, args), [convex]);
   return useSetsToBuildWith(read, enabled, sportId);
 }
 

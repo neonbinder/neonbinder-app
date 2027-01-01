@@ -22,6 +22,9 @@
  * failure the read waits about a second and goes once more, and the retry asks
  * Clerk with `skipCache: true` (both token paths), so a stale cached token is
  * not sent twice. A second failure rejects, as a single attempt always did.
+ *
+ * `action` is the same lane for a read that is a Convex action (NEO-1159:
+ * `setsToBuild`), with the same token and the same one retry.
  */
 
 import { useAuth } from "@clerk/clerk-react";
@@ -34,16 +37,28 @@ export type OneOffQuery = <Q extends FunctionReference<"query">>(
   ...args: OptionalRestArgs<Q>
 ) => Promise<FunctionReturnType<Q>>;
 
+/**
+ * NEO-1159 — a READ-ONLY action on the one-off lane. The lane sends a failed
+ * call a second time, which is safe only because such an action writes nothing
+ * (`setsToBuild.setsToBuild` reads and merges). Never put an action that writes,
+ * or calls anything outside, through here: its first attempt may have done its
+ * work before the failure.
+ */
+export type OneOffAction = <A extends FunctionReference<"action">>(
+  action: A,
+  ...args: OptionalRestArgs<A>
+) => Promise<FunctionReturnType<A>>;
+
 /** How long a failed read waits before its one retry. */
 const RETRY_DELAY_MS = 1000;
 
-export function useOneOffQuery(): { query: OneOffQuery; ready: boolean } {
+export function useOneOffQuery(): { query: OneOffQuery; action: OneOffAction; ready: boolean } {
   const { isLoaded, isSignedIn, getToken, sessionClaims } = useAuth();
-  // Read through a ref, so `query` keeps one identity and a caller's effect does not start over on a render.
+  // Read through a ref, so `query` and `action` keep one identity and a caller's effect does not start over on a render.
   const auth = useRef({ getToken, sessionClaims });
   auth.current = { getToken, sessionClaims };
 
-  const query = useCallback(async (ref: FunctionReference<"query">, ...args: unknown[]) => {
+  const read = useCallback(async <T>(send: (client: ConvexHttpClient) => Promise<T>): Promise<T> => {
     const attempt = async (skipCache: boolean) => {
       const { getToken: token, sessionClaims: claims } = auth.current;
       // The same choice the provider makes: the session's own token when it is already the convex one.
@@ -54,7 +69,7 @@ export function useOneOffQuery(): { query: OneOffQuery; ready: boolean } {
       if (!jwt) throw new Error("No sign-in token for a one-off read.");
       const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
       client.setAuth(jwt);
-      return client.query(ref, ...(args as [Record<string, unknown>]));
+      return send(client);
     };
     try {
       return await attempt(false);
@@ -62,7 +77,18 @@ export function useOneOffQuery(): { query: OneOffQuery; ready: boolean } {
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
       return attempt(true);
     }
-  }, []) as OneOffQuery;
+  }, []);
 
-  return { query, ready: isLoaded && isSignedIn === true };
+  const query = useCallback(
+    (ref: FunctionReference<"query">, ...args: unknown[]) =>
+      read((client) => client.query(ref, ...(args as [Record<string, unknown>]))),
+    [read],
+  ) as OneOffQuery;
+  const action = useCallback(
+    (ref: FunctionReference<"action">, ...args: unknown[]) =>
+      read((client) => client.action(ref, ...(args as [Record<string, unknown>]))),
+    [read],
+  ) as OneOffAction;
+
+  return { query, action, ready: isLoaded && isSignedIn === true };
 }

@@ -535,7 +535,7 @@ const setsToBuild = defineTool({
   },
   run: async (args, ctx) => {
     const convex = await ctx.convex();
-    const result = await convex.query(
+    const result = await convex.action(
       api.setsToBuild.setsToBuild,
       args.sportId ? { sportId: args.sportId } : {},
     );

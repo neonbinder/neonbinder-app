@@ -111,7 +111,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 0 });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out).toEqual({
       sets: [
         {
@@ -133,7 +133,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -142,7 +142,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Chrome", { cards: [], subtreeCardCount: 40 });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -151,7 +151,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t);
     const { setId } = await seedSet(t, brand, "Fresh", { cards: null, subtreeCardCount: 0 });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -161,7 +161,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { setId } = await seedSet(t, brand, "Twice", { cards: [] });
     await row(t, "variantType", "Bases", setId);
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
   });
 
@@ -172,7 +172,7 @@ describe("setsToBuild: which sets are listed", () => {
       cards: [{ number: "1" }, { number: "2", bsc: "c2" }],
     });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -184,7 +184,7 @@ describe("setsToBuild: which sets are listed", () => {
     });
     await makeWizardLinkable(t, year, setId, baseId!, 2);
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -200,7 +200,7 @@ describe("setsToBuild: which sets are listed", () => {
       await ctx.db.patch(baseId!, { cardCount: 2, subtreeCardCount: 2 });
     });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -211,7 +211,7 @@ describe("setsToBuild: which sets are listed", () => {
     await makeWizardLinkable(t, year, setId, baseId!, 1);
     await row(t, "variantType", "Bases", setId);
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
   });
 
@@ -222,7 +222,7 @@ describe("setsToBuild: which sets are listed", () => {
       cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
     });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array), years: expect.any(Object) });
   });
 
@@ -231,7 +231,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t);
     await seedSet(t, brand, "No Id", { bsc: null, cards: [] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
   });
 
@@ -242,7 +242,7 @@ describe("setsToBuild: which sets are listed", () => {
     const brand = await row(t, "manufacturer", "Topps", lastYear);
     await seedSet(t, brand, "Old", { cards: [] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
   });
 
@@ -253,7 +253,7 @@ describe("setsToBuild: which sets are listed", () => {
     const brand = await row(t, "manufacturer", "Upper Deck", year);
     const { setId } = await seedSet(t, brand, "Series 1", { cards: [] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => [s.setId, s.sportLabel])).toEqual([[setId, "Hockey"]]);
   });
 
@@ -262,7 +262,7 @@ describe("setsToBuild: which sets are listed", () => {
     const { brand } = await world(t, null);
     await seedSet(t, brand, "Chrome", { cards: [] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
   });
 
@@ -273,7 +273,7 @@ describe("setsToBuild: which sets are listed", () => {
     const b = await seedSet(t, brand, "B", { cards: [] });
     const c = await seedSet(t, brand, "C", { cards: [{ number: "1" }] });
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([c.setId, b.setId, a.setId]);
     expect(out.total).toBe(3);
   });
@@ -282,7 +282,7 @@ describe("setsToBuild: which sets are listed", () => {
     const t = makeT();
     const { brand } = await world(t);
     const { baseId } = await seedSet(t, brand, "Chrome", { cards: [{ number: "1" }] });
-    expect((await asAdmin(t).query(api.setsToBuild.setsToBuild, {})).total).toBe(1);
+    expect((await asAdmin(t).action(api.setsToBuild.setsToBuild, {})).total).toBe(1);
 
     await t.run(async (ctx) => {
       const card = await ctx.db
@@ -291,7 +291,7 @@ describe("setsToBuild: which sets are listed", () => {
         .first();
       await ctx.db.patch(card!._id, { platformData: { bsc: { ref: "c1" } } });
     });
-    expect((await asAdmin(t).query(api.setsToBuild.setsToBuild, {})).total).toBe(0);
+    expect((await asAdmin(t).action(api.setsToBuild.setsToBuild, {})).total).toBe(0);
   });
 });
 
@@ -381,7 +381,7 @@ describe("setsToBuild: the cap", () => {
       ids.push((await seedSet(t, brand, `Set ${i}`, { cards: [] })).setId);
     }
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
     expect(out.total).toBe(SETS_TO_BUILD_CAP + 3);
     expect(out.capped).toBe(true);
@@ -395,7 +395,7 @@ describe("setsToBuild: the cap", () => {
     for (let i = 0; i < SETS_TO_BUILD_CAP; i++) {
       await seedSet(t, brand, `Set ${i}`, { cards: [] });
     }
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toHaveLength(SETS_TO_BUILD_CAP);
     expect(out.capped).toBe(false);
     expect(out.truncated).toBe(false);
@@ -423,7 +423,7 @@ describe("setsToBuild: past the bounded read width (NEO-845)", () => {
       if (kind !== 0) listed.push({ setId, label: `${THIS_YEAR} ${brandName} ${name}` });
     }
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual(
       listed.reverse().map(({ setId, label }) => ({ setId, label, sportLabel: "Baseball" })),
     );
@@ -443,9 +443,9 @@ describe("setsToBuild: access", () => {
     const { sport, brand } = await world(t);
     await seedSet(t, brand, "Chrome", { cards: [] });
     const caller = identity ? t.withIdentity(identity) : t;
-    await expect(caller.query(api.setsToBuild.setsToBuild, {})).rejects.toThrow(message);
+    await expect(caller.action(api.setsToBuild.setsToBuild, {})).rejects.toThrow(message);
     // The same refusal with the sport filter set (NEO-791).
-    await expect(caller.query(api.setsToBuild.setsToBuild, { sportId: sport })).rejects.toThrow(message);
+    await expect(caller.action(api.setsToBuild.setsToBuild, { sportId: sport })).rejects.toThrow(message);
   });
 });
 
@@ -512,12 +512,12 @@ describe("setsToBuild: truncated when a walk bound stops the read", () => {
     // fillers, so n rows sit at that level; sets seed n set rows.
     const atBound = makeT();
     await fill(atBound, limit);
-    const at = await asAdmin(atBound).query(api.setsToBuild.setsToBuild, {});
+    const at = await asAdmin(atBound).action(api.setsToBuild.setsToBuild, {});
     expect(at).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array), years: expect.any(Object) });
 
     const over = makeT();
     await fill(over, limit + 1);
-    const out = await asAdmin(over).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(over).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets).toEqual([]);
     expect(out.total).toBe(0);
     expect(out.truncated).toBe(true);
@@ -534,7 +534,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
     const { setId } = await seedSet(t, brand, "Chrome", {
       cards: [{ number: "1" }, { number: "2", bsc: "c2" }],
     });
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([setId]);
   });
 
@@ -544,7 +544,7 @@ describe("setsToBuild: a Base with two cards probes the index-first one", () => 
     await seedSet(t, brand, "Chrome", {
       cards: [{ number: "1", bsc: "c1" }, { number: "2" }],
     });
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out).toEqual({ sets: [], total: 0, capped: false, truncated: false, sports: expect.any(Array), years: expect.any(Object) });
   });
 });
@@ -574,7 +574,7 @@ describe("setsToBuild: the year boundary is UTC", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(instant));
 
-    const out = await asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+    const out = await asAdmin(t).action(api.setsToBuild.setsToBuild, {});
     expect(out.sets.map((s) => s.setId)).toEqual([sets[year]]);
   });
 });
@@ -622,7 +622,7 @@ async function noBaseSet(t: T, brandId: Id<"selectorOptions">, name: string) {
 
 describe("setsToBuild: sport filter (NEO-791)", () => {
   const list = (t: T, sportId?: string) =>
-    asAdmin(t).query(api.setsToBuild.setsToBuild, sportId === undefined ? {} : { sportId });
+    asAdmin(t).action(api.setsToBuild.setsToBuild, sportId === undefined ? {} : { sportId });
 
   async function twoSports(t: T) {
     const base = await world(t);
@@ -715,7 +715,7 @@ describe("setsToBuild: sport filter (NEO-791)", () => {
 
 describe("setsToBuild: a set with no Base (NEO-791)", () => {
   const listed = async (t: T) =>
-    (await asAdmin(t).query(api.setsToBuild.setsToBuild, {})).sets.map((s) => s.setId);
+    (await asAdmin(t).action(api.setsToBuild.setsToBuild, {})).sets.map((s) => s.setId);
 
   test("a no-Base set whose insert holds only unlinked cards is listed", async () => {
     const t = makeT();
@@ -817,12 +817,12 @@ describe("setsToBuild: a set with no Base (NEO-791)", () => {
 });
 
 // The no-Base probe's bounds (NEO-791): per-level caps (private in setsToBuild.ts,
-// mirrored here) and one read budget shared by every candidate in the query.
+// mirrored here) and one read budget shared by every candidate of a year's query.
 // A probe a cap or the budget stops finds no card, so its set stays listed and
 // `truncated` says the total is a floor.
 describe("setsToBuild: the no-Base probe is bounded (NEO-791)", () => {
   const PROBE = { inserts: 200, parallels: 50 };
-  const read = (t: T) => asAdmin(t).query(api.setsToBuild.setsToBuild, {});
+  const read = (t: T) => asAdmin(t).action(api.setsToBuild.setsToBuild, {});
   afterEach(() => setNoBaseProbeBudgetForTest());
 
   /** A no-Base set whose Inserts type holds `n` card-less inserts: the probe reads n rows and no cards. */
@@ -969,7 +969,7 @@ const storeOldest = (t: T, oldestYear: number) =>
 
 const storedRows = (t: T) => t.run(async (ctx) => ctx.db.query("setsToBuildSettings").collect());
 const readList = (t: T, sportId?: string) =>
-  asAdmin(t).query(api.setsToBuild.setsToBuild, sportId === undefined ? {} : { sportId });
+  asAdmin(t).action(api.setsToBuild.setsToBuild, sportId === undefined ? {} : { sportId });
 const setIds = (out: { sets: { setId: Id<"selectorOptions"> }[] }) => out.sets.map((s) => s.setId);
 
 describe("setsToBuild: the oldest year (NEO-1159)", () => {
@@ -1102,9 +1102,13 @@ describe("setOldestYear (NEO-1159)", () => {
   });
 });
 
-describe("setsToBuild: the walk budget over the years (NEO-1159)", () => {
+// Each calendar year is read by its own query (NEO-1159), so the walk budget and
+// the no-Base probe budget are each per year. Sets in one year cost nothing to
+// another.
+describe("setsToBuild: one query per year (NEO-1159)", () => {
   afterEach(() => {
     setWalkBudgetForTest();
+    setNoBaseProbeBudgetForTest();
     vi.useRealTimers();
   });
 
@@ -1116,18 +1120,71 @@ describe("setsToBuild: the walk budget over the years (NEO-1159)", () => {
     return out;
   }
 
-  // Ranges: the settings row, the sports and one sport's years (3), then per
-  // year its year row, its brand and two for its one set (4).
+  /** A BSC sport with a brand under each of `years`, the settings row at 2026 and the clock in 2027. */
+  async function yearBrands(t: T, years = ["2026", "2027"]) {
+    const sport = await row(t, "sport", "Baseball", undefined, "baseball-bsc");
+    const brands: Record<string, Id<"selectorOptions">> = {};
+    for (const value of years) {
+      const year = await row(t, "year", value, sport);
+      brands[value] = await row(t, "manufacturer", "Topps", year);
+    }
+    await storeOldest(t, 2026);
+    pinClock();
+    return brands;
+  }
+
+  const addSets = async (t: T, brand: Id<"selectorOptions">, name: string, count: number) => {
+    const ids: Id<"selectorOptions">[] = [];
+    for (let i = 0; i < count; i++) {
+      ids.push((await seedSet(t, brand, `${name} ${i}`, { cards: [] })).setId);
+    }
+    return ids;
+  };
+
+  test("rows from two years merge newest-created first", async () => {
+    const t = makeT();
+    const brands = await yearBrands(t);
+    const ids: Id<"selectorOptions">[] = [];
+    for (const [i, year] of ["2026", "2027", "2027", "2026", "2027", "2026"].entries()) {
+      ids.push(...(await addSets(t, brands[year], `Set ${i}`, 1)));
+    }
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([...ids].reverse());
+    expect(out.sets[0]).toEqual({ setId: ids[5], label: "2026 Topps Set 5 0", sportLabel: "Baseball" });
+    expect(out).toMatchObject({ total: 6, capped: false, truncated: false });
+  });
+
+  test("the cap and the total count across years: 30 and 30 list the newest 50 of 60", async () => {
+    const t = makeT();
+    const brands = await yearBrands(t);
+    const older = await addSets(t, brands["2026"], "Old", 30);
+    const newer = await addSets(t, brands["2027"], "New", 30);
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([...older, ...newer].reverse().slice(0, SETS_TO_BUILD_CAP));
+    expect(out).toMatchObject({ total: 60, capped: true, truncated: false });
+  });
+
+  test("a year holding more than the cap sends its newest and still counts every set", async () => {
+    const t = makeT();
+    const brands = await yearBrands(t);
+    const newer = await addSets(t, brands["2027"], "New", SETS_TO_BUILD_CAP + 3);
+    const older = await addSets(t, brands["2026"], "Old", 1);
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([...newer, ...older].reverse().slice(0, SETS_TO_BUILD_CAP));
+    expect(out).toMatchObject({ total: SETS_TO_BUILD_CAP + 4, capped: true });
+  });
+
+  // A year with one brand and one set costs four ranges: its year row, the brand,
+  // and two for the set.
   test.each([
-    [11, ["2027", "2026"], false],
-    [10, ["2027"], true],
-    [7, ["2027"], true],
-    [6, [], true],
+    [4, ["2027", "2026"], false],
     [3, [], true],
-  ])("a budget of %i index ranges lists %j", async (ranges, years, truncated) => {
+    [1, [], true],
+    [0, [], true],
+  ])("a budget of %i index ranges a year lists %j", async (ranges, years, truncated) => {
     const t = makeT();
     const { sets } = await twoYears(t);
-    setWalkBudgetForTest({ ranges });
+    setWalkBudgetForTest(ranges);
     const out = await readList(t);
     expect(setIds(out)).toEqual(years.map((y) => sets[y]));
     expect(out.total).toBe(years.length);
@@ -1136,14 +1193,43 @@ describe("setsToBuild: the walk budget over the years (NEO-1159)", () => {
     expect(out.years.options).toEqual([2027, 2026]);
   });
 
-  test("once the documents are spent no older year is started, and the year under way is finished", async () => {
+  test.each([
+    ["the newer", "2027", "2026"],
+    ["the older", "2026", "2027"],
+  ])("%s year over its budget does not cost the other its rows", async (_which, big, small) => {
     const t = makeT();
-    const { sets } = await twoYears(t);
-    // The sport and its two year rows take 3, which leaves 1: enough to start 2027.
-    setWalkBudgetForTest({ documents: 4 });
+    const brands = await yearBrands(t);
+    const bigIds = await addSets(t, brands[big], "Big", 3);
+    const [smallId] = await addSets(t, brands[small], "Small", 1);
+    // Enough for one set a year.
+    setWalkBudgetForTest(4);
     const out = await readList(t);
-    expect(setIds(out)).toEqual([sets["2027"]]);
-    expect(out.truncated).toBe(true);
+    expect(setIds(out)).toEqual([smallId, bigIds[0]]);
+    expect(out).toMatchObject({ total: 2, capped: false, truncated: true });
+  });
+
+  test("one year past a walk bound marks the whole answer", async () => {
+    const t = makeT();
+    const brands = await yearBrands(t);
+    // One insert over the probe's cap, in 2026 only.
+    const { setId, typeId } = await noBaseSet(t, brands["2026"], "Deep");
+    await insertMany(t, 201, (i) => ({ level: "insert", value: `Insert ${i}`, parentId: typeId }));
+    const [newer] = await addSets(t, brands["2027"], "New", 1);
+    const out = await readList(t);
+    expect(setIds(out)).toEqual([newer, setId]);
+    expect(out).toMatchObject({ total: 2, truncated: true });
+  });
+
+  test("each year has its own no-Base probe budget", async () => {
+    const t = makeT();
+    const brands = await yearBrands(t);
+    // Ten card-less inserts a set: one year's set spends the whole budget.
+    setNoBaseProbeBudgetForTest(10);
+    for (const year of ["2026", "2027"]) {
+      const { typeId } = await noBaseSet(t, brands[year], `Deep ${year}`);
+      await insertMany(t, 10, (i) => ({ level: "insert", value: `Insert ${i}`, parentId: typeId }));
+    }
+    expect(await readList(t)).toMatchObject({ total: 2, truncated: false });
   });
 
   test("a no-Base probe's reads come out of the same ranges", async () => {
@@ -1152,25 +1238,25 @@ describe("setsToBuild: the walk budget over the years (NEO-1159)", () => {
     const { setId, typeId } = await noBaseSet(t, brand, "Linked");
     const insert = await countedRow(t, "insert", "Aces", typeId, { cardCount: 1, subtreeCardCount: 1 });
     await cardsOn(t, insert, [{ number: "1", bsc: "c1" }]);
-    // 3 up front, the year row, the brand, the variant types, then the insert rows and one card.
-    setWalkBudgetForTest({ ranges: 8 });
+    // The year row, the brand, the variant types, then the insert rows and one card.
+    setWalkBudgetForTest(5);
     expect(await readList(t)).toMatchObject({ sets: [], truncated: false });
-    setWalkBudgetForTest({ ranges: 7 });
+    setWalkBudgetForTest(4);
     const cut = await readList(t);
     expect(setIds(cut)).toEqual([setId]);
     expect(cut.truncated).toBe(true);
   });
 
-  test("twenty years of sets past the budget answer with the newest ones, never a throw", async () => {
+  test("twenty years are all listed, whatever one year's budget", async () => {
     const t = makeT();
     const values = Array.from({ length: 20 }, (_, i) => String(2008 + i));
     const { sets } = await sportWithYears(t, values);
     await storeOldest(t, 2008);
     pinClock();
-    // 3 up front, then 4 a year: twelve whole years.
-    setWalkBudgetForTest({ ranges: 3 + 4 * 12 });
+    // What one year needs, not what twenty need.
+    setWalkBudgetForTest(4);
     const out = await readList(t);
-    expect(setIds(out)).toEqual(values.slice(8).reverse().map((y) => sets[y]));
-    expect(out.truncated).toBe(true);
+    expect(setIds(out)).toEqual([...values].reverse().map((y) => sets[y]));
+    expect(out).toMatchObject({ total: 20, truncated: false });
   });
 });

@@ -6173,18 +6173,24 @@ describe("NEO-771: chooseColorSource (the Team Management colour pick) is admin-
 /**
  * NEO-780 — `setsToBuild.setsToBuild`, the admin screens' "Sets to build" list,
  * and `setsToBuild.setsToBuildDoor`, one row's door.
- * A public `query` over the catalogue tree and a Base's cards; admin only.
+ * The list is a public `action` over internal queries (NEO-1159), the door a
+ * public `query`; both read the catalogue tree and a Base's cards; admin only.
  * (Its behaviour and the refusal for no identity / a non-admin are covered in
  * setsToBuild.test.ts.)
  */
 describe("NEO-780: setsToBuild is admin-gated", () => {
   test("the gate is requireAdmin ahead of any read", () => {
     const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
-    const body = src.slice(src.indexOf("export const setsToBuild = query("));
+    const body = src.slice(src.indexOf("export const setsToBuild = action("));
     expect(body.indexOf("await requireAdmin(ctx)")).toBeGreaterThan(-1);
-    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.db"));
-    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("bscSetsInRange("));
-    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("readYearRange("));
+    expect(body.indexOf("await requireAdmin(ctx)")).toBeLessThan(body.indexOf("ctx.runQuery"));
+  });
+
+  test("the list's reads stay internal, so only the gated action reaches them", () => {
+    const src = readFileSync(join(__dirname, "setsToBuild.ts"), "utf8");
+    for (const fn of ["listPlan", "setsInYear"]) {
+      expect(src).toContain(`export const ${fn} = internalQuery({`);
+    }
   });
 
   // NEO-1159: the admin's oldest year. Behaviour and refusals: setsToBuild.test.ts.

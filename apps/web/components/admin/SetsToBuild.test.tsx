@@ -19,8 +19,14 @@ type Answer = {
 };
 
 const mocks = vi.hoisted(() => {
-  const query = vi.fn();
-  return { admin: true, query, client: { query }, mutate: vi.fn() };
+  const call = vi.fn();
+  // The list is an action (NEO-1159) and a row's door a query: one fake answers both by ref, and fails
+  // a ref sent the other way.
+  const send = (method: "query" | "action") => (ref: string, args: unknown) =>
+    (ref === "setsToBuild:setsToBuild") === (method === "action")
+      ? call(ref, args)
+      : Promise.reject(new Error(`${ref} sent as a ${method}`));
+  return { admin: true, call, client: { query: send("query"), action: send("action") }, mutate: vi.fn() };
 });
 
 vi.mock("convex/react", () => ({ useConvex: () => mocks.client, useMutation: () => mocks.mutate }));
@@ -50,7 +56,7 @@ const list = (over: Partial<Answer> = {}): Answer => ({
 
 /** The list answers `answer`; each row's door answers from `doors` (default: s1 setUp, everything else sync). */
 function answer(value: Answer, doors: Record<string, "setUp" | "sync" | Error> = { s1: "setUp", s2: "sync" }) {
-  mocks.query.mockImplementation((ref: string, args: { setId?: string }) => {
+  mocks.call.mockImplementation((ref: string, args: { setId?: string }) => {
     if (ref === "setsToBuild:setsToBuild") return Promise.resolve(value);
     const door = doors[args.setId ?? ""] ?? "sync";
     return door instanceof Error ? Promise.reject(door) : Promise.resolve(door);
@@ -67,7 +73,7 @@ function draw() {
 
 beforeEach(() => {
   mocks.admin = true;
-  mocks.query.mockReset();
+  mocks.call.mockReset();
   mocks.mutate.mockReset();
 });
 afterEach(cleanup);
@@ -124,15 +130,15 @@ describe("the Sets to Build page", () => {
         <SetsToBuild />
       </MemoryRouter>,
     );
-    expect(mocks.query).toHaveBeenCalledTimes(3);
-    expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuild", {});
-    expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" });
-    expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s2" });
+    expect(mocks.call).toHaveBeenCalledTimes(3);
+    expect(mocks.call).toHaveBeenCalledWith("setsToBuild:setsToBuild", {});
+    expect(mocks.call).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" });
+    expect(mocks.call).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s2" });
   });
 
   it("shows each row's label and sport with no link until its door answers, then the link", async () => {
     let resolveDoor: (door: "setUp" | "sync") => void = () => {};
-    mocks.query.mockImplementation((ref: string) =>
+    mocks.call.mockImplementation((ref: string) =>
       ref === "setsToBuild:setsToBuild"
         ? Promise.resolve(list({ sets: [{ setId: "s1", label: "2026 Topps Chrome", sportLabel: "Baseball" }], total: 1 }))
         : new Promise((resolve) => {
@@ -145,7 +151,7 @@ describe("the Sets to Build page", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Showing 1 set");
     // The row is drawn before its effect asks for the door: answer only once it has been asked.
-    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" }));
+    await waitFor(() => expect(mocks.call).toHaveBeenCalledWith("setsToBuild:setsToBuildDoor", { setId: "s1" }));
     await act(async () => resolveDoor("setUp"));
     const link = await screen.findByRole("link", { name: "Set up 2026 Topps Chrome" });
     expect(link.getAttribute("href")).toBe("/catalog/set-builder/set-up?set=s1&from=sets-to-build");
@@ -184,7 +190,7 @@ describe("the Sets to Build page", () => {
   });
 
   it("draws only the heading, and an empty status region, while the read is out", () => {
-    mocks.query.mockReturnValue(new Promise(() => {}));
+    mocks.call.mockReturnValue(new Promise(() => {}));
     draw();
     expect(screen.getByRole("heading", { name: "Sets to Build" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("");
@@ -204,7 +210,7 @@ describe("the Sets to Build page", () => {
   });
 
   it("turns the same region into the visible empty line when nothing is left to build", async () => {
-    mocks.query.mockImplementation((ref: string) =>
+    mocks.call.mockImplementation((ref: string) =>
       Promise.resolve(ref === "setsToBuild:setsToBuild" ? list({ sets: [], total: 0 }) : "sync"),
     );
     draw();
@@ -216,7 +222,7 @@ describe("the Sets to Build page", () => {
 
   it("says the list did not load in one line, naming no marketplace, and warns to the console", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.query.mockRejectedValue(new Error("boom"));
+    mocks.call.mockRejectedValue(new Error("boom"));
     draw();
     const line = await screen.findByText("Couldn\u2019t load the list. Refresh to try again.");
     expect(line.getAttribute("role")).toBe("status");
@@ -229,7 +235,7 @@ describe("the Sets to Build page", () => {
   it("does not read for anyone who is not an admin", () => {
     mocks.admin = false;
     draw();
-    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.call).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.queryByRole("link")).toBeNull();
   });
@@ -264,13 +270,13 @@ describe("the Sport filter (NEO-791)", () => {
   const where = () => screen.getByLabelText("where").textContent;
   /** The list answers by the sport it is asked for. */
   function answerBySport(bySport: Record<string, Answer>, all: Answer) {
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string; setId?: string }) => {
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string; setId?: string }) => {
       if (ref === "setsToBuild:setsToBuild") return Promise.resolve(args.sportId ? bySport[args.sportId] : all);
       return Promise.resolve("setUp");
     });
   }
   const select = async () => (await screen.findByRole("combobox", { name: "Sport" })) as HTMLSelectElement;
-  const listReads = () => mocks.query.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
+  const listReads = () => mocks.call.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
 
   it("offers All sports then each sport, and starts on All sports with an unfiltered read", async () => {
     answer(list({ sports: SPORTS }));
@@ -286,7 +292,7 @@ describe("the Sport filter (NEO-791)", () => {
   });
 
   it("draws no select until an answer has named the sports", () => {
-    mocks.query.mockReturnValue(new Promise(() => {}));
+    mocks.call.mockReturnValue(new Promise(() => {}));
     drawAt("/catalog/sets-to-build");
     expect(screen.queryByRole("combobox")).toBeNull();
   });
@@ -310,7 +316,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("choosing a sport writes ?sport=, re-reads for it, and keeps the select and the previous rows meanwhile", async () => {
     let finish: (a: Answer) => void = () => {};
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string }) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sports: SPORTS }));
     });
@@ -341,7 +347,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("drops the kept rows when the re-read fails, never leaving the old sport's rows under the new one", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string }) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId === "sp-fb" ? Promise.reject(new Error("boom")) : Promise.resolve(list({ sports: SPORTS }));
     });
@@ -356,7 +362,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("does not keep an empty answer's line while the next read is out", async () => {
     let finish: (a: Answer) => void = () => {};
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string }) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return args.sportId ? new Promise((resolve) => (finish = resolve)) : Promise.resolve(list({ sets: [], total: 0, sports: SPORTS }));
     });
@@ -407,7 +413,7 @@ describe("the Sport filter (NEO-791)", () => {
   });
 
   it("strips an id the sports list does not carry, once the list is known, and reads unfiltered", async () => {
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) =>
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string }) =>
       ref === "setsToBuild:setsToBuild"
         ? Promise.resolve(args.sportId ? list({ sets: [], total: 0, sports: SPORTS }) : list({ sports: SPORTS }))
         : Promise.resolve("setUp"),
@@ -429,7 +435,7 @@ describe("the Sport filter (NEO-791)", () => {
 
   it("a failed filtered read says so, and picking another sport reads again", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.query.mockImplementation((ref: string, args: { sportId?: string }) => {
+    mocks.call.mockImplementation((ref: string, args: { sportId?: string }) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       if (args.sportId === "sp-fb") return Promise.reject(new Error("boom"));
       return Promise.resolve(list({ sports: SPORTS }));
@@ -447,7 +453,7 @@ describe("the Sport filter (NEO-791)", () => {
   it("reads nothing, and draws no select, for a non-admin with a sport in the URL", () => {
     mocks.admin = false;
     drawAt("/catalog/sets-to-build?sport=sp-bb");
-    expect(mocks.query).not.toHaveBeenCalled();
+    expect(mocks.call).not.toHaveBeenCalled();
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 });
@@ -463,13 +469,13 @@ describe("the Oldest year select (NEO-1159)", () => {
   /** The list answers `answers` in order, one per read; the last one repeats. */
   function reads(...answers: Array<Answer | Promise<Answer>>) {
     let n = 0;
-    mocks.query.mockImplementation((ref: string) =>
+    mocks.call.mockImplementation((ref: string) =>
       ref === "setsToBuild:setsToBuild"
         ? Promise.resolve(answers[Math.min(n++, answers.length - 1)])
         : Promise.resolve("setUp"),
     );
   }
-  const listReads = () => mocks.query.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
+  const listReads = () => mocks.call.mock.calls.filter(([ref]) => ref === "setsToBuild:setsToBuild");
   const select = async () => (await screen.findByRole("combobox", { name: "Oldest year" })) as HTMLSelectElement;
   const region = () => screen.getAllByRole("status").find((el) => el.textContent?.startsWith("Showing") || el.textContent === "")!;
 
@@ -560,7 +566,7 @@ describe("the Oldest year select (NEO-1159)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mocks.mutate.mockResolvedValue(null);
     let n = 0;
-    mocks.query.mockImplementation((ref: string) => {
+    mocks.call.mockImplementation((ref: string) => {
       if (ref !== "setsToBuild:setsToBuild") return Promise.resolve("setUp");
       return n++ === 0 ? Promise.resolve(THIS_YEAR_ONLY) : Promise.reject(new Error("boom"));
     });
