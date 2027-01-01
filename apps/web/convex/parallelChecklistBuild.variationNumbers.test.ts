@@ -680,7 +680,7 @@ describe("what still follows the lettered card", () => {
     },
   );
 
-  test("both marketplaces: one lettered card with both links and no numbers note", async () => {
+  test("both marketplaces: one lettered card with both links and both printed numbers", async () => {
     const t = convexTest(schema, modules);
     const { source, parallel } = await seed(t, "rebuild", { sportlots: true });
     await addCard(t, source, { number: "401", who: "Aaron Able", ref: "s-1" });
@@ -701,7 +701,7 @@ describe("what still follows the lettered card", () => {
         c.platformData.sportlots?.ref,
         c.sourceNumbers,
       ]),
-    ).toEqual([["401b", "p-v", "sp-v", undefined]]);
+    ).toEqual([["401b", "p-v", "sp-v", { bsc: "401", sportlots: "401" }]]);
   });
 
   test("a second rebuild gives the same letter", async () => {
@@ -732,7 +732,7 @@ describe.each<"addNew" | "link">(["addNew", "link"])("a held card on NB's letter
   type Collected = {
     held: Held[];
     sl: StubCard[];
-    /** Why BSC's number for the held cards is unknown this run. */
+    /** Why BSC's list says nothing about the held cards this run. */
     bscUnknown?: "paused" | "ref not listed" | "no ref";
     /** Store each held card under the number BSC prints for it. */
     asPrinted?: boolean;
@@ -760,6 +760,10 @@ describe.each<"addNew" | "link">(["addNew", "link"])("a held card on NB's letter
         number: options.asPrinted ? held.printed : held.number,
         who: "Aaron Able",
         cardVariation: held.name,
+        // A lettered card holds what its source printed.
+        ...(!options.asPrinted && held.number !== held.printed
+          ? { sourceNumbers: { bsc: held.printed } }
+          : {}),
         ...(options.bscUnknown === "no ref" ? {} : { ref: held.ref }),
       });
     }
@@ -853,59 +857,51 @@ describe.each<"addNew" | "link">(["addNew", "link"])("a held card on NB's letter
     },
   );
 
-  describe.each(["paused", "ref not listed", "no ref"] as const)("BSC's number unknown (%s)", (bscUnknown) => {
+  // BSC's list need not be read: the card says what BSC printed.
+  describe.each(["paused", "ref not listed", "no ref"] as const)("BSC unread (%s)", (bscUnknown) => {
     const bscRef = bscUnknown === "no ref" ? "-" : "h-v";
 
-    test("another name on NB's letter is left for the operator", async () => {
-      const cards = await collected({
-        held: [image],
-        sl: [slRow("o-s", "401b", "Sepia Variation")],
-        bscUnknown,
-      });
+    /** The held card takes `onHeld`'s ref in link mode; `others` are cards of their own. */
+    test.each<[string, StubCard[], string | undefined, string[]]>([
+      [
+        "SportLots' 401 Image and 401b Image",
+        [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Image Variation")],
+        "o-i",
+        ["401b Image Variation - o-s"],
+      ],
+      [
+        "SportLots' 401 Image and 401b Sepia",
+        [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Sepia Variation")],
+        "o-i",
+        ["401b Sepia Variation - o-s"],
+      ],
+      // The held card has no SportLots name, so the number alone pairs it.
+      ["SportLots' 401b Sepia alone", [slRow("o-s", "401b", "Sepia Variation")], "o-s", []],
+    ])("%s, as with the card stored as 401", async (_, rows, onHeld, others) => {
+      const options: Collected = { held: [image], sl: rows, bscUnknown };
 
-      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} -`]);
+      const cards = await collected(options);
+
+      expect(cards).toEqual(
+        [
+          "401 - h-1 -",
+          `401b Image Variation ${bscRef} ${onHeld ? attached(onHeld) : "-"}`,
+          ...others,
+        ].sort(),
+      );
+      expect(links(cards)).toEqual(links(await collected({ ...options, asPrinted: true })));
+    });
+  });
+
+  test("a letter the parent set has is read as stored", async () => {
+    const cards = await collected({
+      held: [held("401b", "401", "Image Variation", "h-v")],
+      sl: [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Sepia Variation")],
+      parentCards: ["401b"],
+      bscUnknown: "paused",
     });
 
-    test("the same name on the plain number, beside NB's letter, is not born", async () => {
-      const cards = await collected({
-        held: [image],
-        sl: [slRow("o-i", "401", "Image Variation"), slRow("o-s", "401b", "Sepia Variation")],
-        bscUnknown,
-      });
-
-      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} -`]);
-    });
-
-    test("a lone row of that name on the plain number still pairs", async () => {
-      const cards = await collected({
-        held: [image],
-        sl: [slRow("o-i", "401", "Image Variation")],
-        bscUnknown,
-      });
-
-      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} ${attached("o-i")}`]);
-    });
-
-    test("the same name pairs", async () => {
-      const cards = await collected({
-        held: [image],
-        sl: [slRow("o-i", "401b", "Image Variation")],
-        bscUnknown,
-      });
-
-      expect(cards).toEqual(["401 - h-1 -", `401b Image Variation ${bscRef} ${attached("o-i")}`]);
-    });
-
-    test("a letter the parent set has is read as printed", async () => {
-      const cards = await collected({
-        held: [held("401b", "401b", "Image Variation", "h-v")],
-        sl: [slRow("o-s", "401b", "Sepia Variation")],
-        parentCards: ["401b"],
-        bscUnknown,
-      });
-
-      expect(cards).toContain(`401b Image Variation ${bscRef} ${attached("o-s")}`);
-    });
+    expect(cards).toContain(`401b Image Variation h-v ${attached("o-s")}`);
   });
 
   test("a lone row of that name on another card's number is its own card", async () => {
@@ -924,6 +920,118 @@ describe.each<"addNew" | "link">(["addNew", "link"])("a held card on NB's letter
     });
 
     expect(cards).toContain(`38b Image Variation h-v ${attached("o-i")}`);
+  });
+});
+
+/**
+ * A lettered card keeps what its sources printed (`sourceNumbers`), so a later
+ * run reads it by that number, whatever its shape: nothing is cut off a number.
+ */
+describe.each<"addNew" | "link">(["addNew", "link"])("a lettered card, run again (%s)", (mode) => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const NUMBERS: Array<[string, string, string | undefined]> = [
+    ["plain", "12", undefined],
+    ["the parallel's own prefix", "CH-12", "CH-"],
+    ["an unconfigured prefix", "CH-12", undefined],
+    ["BCP-12", "BCP-12", undefined],
+    ["US12", "US12", undefined],
+    ["T88-12", "T88-12", undefined],
+  ];
+
+  /** The parent's regular card on `number`, listed by the parallel. */
+  async function parent(t: T, number: string, prefix: string | undefined) {
+    const seeded = await seed(t, "addNew", {
+      sportlots: true,
+      ...(prefix ? { parallel: { metadata: { cardNumberPrefix: prefix } } } : {}),
+    });
+    await addCard(t, seeded.source, { number, who: "Aaron Able", ref: "s-1" });
+    bsc.source = [listed("s-1", number, "Aaron Able")];
+    bsc.own = [listed("p-1", number, "Aaron Able")];
+    if (mode === "link") await linking(t, seeded.set);
+    const run = () => (mode === "link" ? linkBuild : build)(t, seeded.parallel);
+    return { ...seeded, run };
+  }
+  const state = async (t: T, parallel: SO) =>
+    (await made(t, parallel))
+      .map(
+        (c) =>
+          `${c.cardNumber} ${c.cardVariation ?? "-"} ${c.platformData.bsc?.ref ?? "-"} ${c.platformData.sportlots?.ref ?? "-"}`,
+      )
+      .sort();
+
+  test.each(NUMBERS)(
+    "%s: SportLots' row of that number is the card BSC's was born as",
+    async (_, number, prefix) => {
+      const t = convexTest(schema, modules);
+      const { parallel, run } = await parent(t, number, prefix);
+      bsc.own.push(variation("p-v", number, "Aaron Able"));
+      await run();
+      const first = await made(t, parallel);
+      expect(first.find((c) => c.platformData.bsc?.ref === "p-v")?.sourceNumbers).toEqual({
+        bsc: number,
+      });
+
+      vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "buysportscards");
+      sl.bySlId["sl-par"] = [variation("o-v", number, "Aaron Able")];
+      const second = await run();
+      const third = await run();
+
+      expect([second.added?.count, third.added?.count]).toEqual([0, 0]);
+      expect(await state(t, parallel)).toEqual(
+        [
+          `${number} - p-1 -`,
+          `${number}b Image Variation p-v ${mode === "link" ? "o-v" : "-"}`,
+        ].sort(),
+      );
+    },
+  );
+
+  test.each(NUMBERS)(
+    "%s: the checklist's own variations are added once",
+    async (_, number, prefix) => {
+      const t = convexTest(schema, modules);
+      const { set, parallel, run } = await parent(t, number, prefix);
+      await section(t, set, parallel, [
+        row(number, "Aaron Able"),
+        row(number, "Aaron Able", { variationName: "Image Variation" }),
+        row(number, "Aaron Able", { variationName: "Sepia" }),
+      ]);
+
+      await run();
+      const again = await run();
+
+      expect(again.added?.count).toBe(0);
+      expect(await state(t, parallel)).toEqual(
+        [
+          `${number} - p-1 -`,
+          `${number}b Image Variation - -`,
+          `${number}c Sepia - -`,
+        ].sort(),
+      );
+      expect(
+        (await made(t, parallel)).filter((c) => c.cardVariation).map((c) => c.sourceNumbers),
+      ).toEqual([{ checklist: number }, { checklist: number }]);
+    },
+  );
+
+  test("the checklist's own letter keeps both printed numbers", async () => {
+    const t = convexTest(schema, modules);
+    const { set, parallel, run } = await parent(t, "12", undefined);
+    bsc.own.push(variation("p-v", "12", "Aaron Able"));
+    await section(t, set, parallel, [
+      row("12", "Aaron Able"),
+      row("12c", "Aaron Able", { variationName: "Image Variation" }),
+    ]);
+
+    await run();
+    const again = await run();
+
+    expect(again.added?.count).toBe(0);
+    expect((await made(t, parallel)).filter((c) => c.cardVariation).map((c) => c.sourceNumbers))
+      .toEqual([{ bsc: "12", checklist: "12c" }]);
   });
 });
 

@@ -190,6 +190,7 @@ import { resolveVariationParents } from "../lib/cards/variations";
 import { listingNamesAPlayer } from "./lib/cardPlayerDefaults";
 import {
   bornVariationNumbers,
+  heldAsPrinted,
   cardsAcrossSides,
   pairLeftoverAcrossSides,
   planNewParallelCards,
@@ -226,6 +227,7 @@ import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 import { planCardFill, type StoredTeamEvidence } from "./features/teamFillOnCommit";
 import { createSportNoTeamReader } from "./sportTeamless";
 import { sourceNumbersValidator } from "./schema";
+import type { SourceNumbers } from "./lib/setUp/checklistMatchApply";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
 import {
@@ -2015,6 +2017,8 @@ export const loadParallelCardsForLink = internalQuery({
         ...linkableCardFields,
         ...linkedCardFields,
         sku: v.optional(v.string()),
+        /** NEO-1107 — what each source printed (`heldAsPrinted`). */
+        sourceNumbers: v.optional(sourceNumbersValidator),
         /**
          * NEO-752 — the marketplace set the card's link came from (BSC's, else
          * SportLots'), read off its stored `src` slot on the parallel. A born
@@ -2044,6 +2048,7 @@ export const loadParallelCardsForLink = internalQuery({
           ...(bscRef ? { bscRef } : {}),
           ...(slRef ? { slRef } : {}),
           ...(row.sku ? { sku: row.sku } : {}),
+          ...(row.sourceNumbers ? { sourceNumbers: row.sourceNumbers } : {}),
           ...(setId ? { setId } : {}),
         };
       }),
@@ -4062,7 +4067,7 @@ type BornDraft = {
   cardName: string;
   players: string[];
   teams?: string[];
-  sourceNumbers?: { bsc: string; sportlots: string };
+  sourceNumbers?: SourceNumbers;
   bsc?: { ref: string; setId?: string };
   sportlots?: { ref: string; setId?: string };
   printRun?: number;
@@ -4813,7 +4818,7 @@ export const buildParallelChecklist = action({
       ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
       ...(c.attributes ? { attributes: c.attributes } : {}),
     }));
-    const oldLinkable = old.cards.map((c) => ({
+    const storedLinkable = old.cards.map((c) => ({
       id: c._id as string,
       cardNumber: c.cardNumber,
       cardName: c.cardName,
@@ -4824,7 +4829,17 @@ export const buildParallelChecklist = action({
       ...(c.attributes ? { attributes: c.attributes } : {}),
       ...(c.bscRef ? { bscRef: c.bscRef } : {}),
       ...(c.slRef ? { slRef: c.slRef } : {}),
+      ...(c.sourceNumbers ? { sourceNumbers: c.sourceNumbers } : {}),
     }));
+    // NEO-1107 — an add-only run keeps these cards, so it reads a lettered one
+    // under the number its source printed: to pair, to say it is already here
+    // and to withhold. A rebuild replaces them and reads them as stored.
+    const oldLinkable = addOnly
+      ? heldAsPrinted(storedLinkable, linkable, {
+          source: plan.sourcePrefix,
+          parallel: plan.parallelPrefix,
+        })
+      : storedLinkable;
     // Each old card's key, once — every lookup below goes through it.
     const oldKeys = oldLinkable.map((c) => cardKey(c, nameTags));
     const sourceRefOf = (
@@ -5136,31 +5151,47 @@ export const buildParallelChecklist = action({
     /**
      * NEO-1107 — letters the born variations the parent set lacks
      * (`bornVariationNumbers`), in place: everything after reads the final
-     * number. Called once parents are resolved, which group on the source's.
+     * number. A lettered card keeps what each source printed in
+     * `sourceNumbers`, which is what a later run reads it by (`heldAsPrinted`).
+     * Called once parents are resolved, which group on the source's.
      */
     const letterBornVariations = (
       drafts: readonly BornDraft[],
       taken: readonly string[],
-      /** The drafts born from marketplace rows, and the section rows of other cards. */
-      market: readonly BornDraft[],
+      /** The cards born from marketplace rows, and the section rows of other cards. */
+      market: ReturnType<typeof shapeBornCards>,
       otherRows: ReadonlySet<SectionCard | undefined>,
     ): void => {
+      // A card's own checklist row does not take its letter from it.
+      const ownRowNumbers = ownSectionNumbers(
+        market.drafts,
+        section.filter((row) => !otherRows.has(row)),
+        parallelPrefixes,
+        nameTags,
+      );
       const numbers = bornVariationNumbers(drafts, {
         parents: linkable,
         // A number a list or the section prints is spoken for even when its row
         // was not built (a tie, left out, withheld).
         taken: [...taken, ...[...allRows, ...section].map((row) => row.cardNumber)],
-        // A card's own checklist row does not take its letter from it.
-        ownRowNumbers: ownSectionNumbers(
-          market,
-          section.filter((row) => !otherRows.has(row)),
-          parallelPrefixes,
-          nameTags,
-        ),
+        ownRowNumbers,
         prefixes: { source: plan.sourcePrefix, parallel: plan.parallelPrefix },
         nameTags,
       });
-      for (const [draft, cardNumber] of numbers) draft.cardNumber = cardNumber;
+      // `planned` and `drafts` line up by index.
+      const rowsOfDraft = new Map(market.drafts.map((d, i) => [d, market.planned[i]]));
+      const printed = (number: string) => clipSourceNumber(number.trim());
+      for (const [draft, cardNumber] of numbers) {
+        const born = rowsOfDraft.get(draft);
+        // A draft of no marketplace row is its section row's own.
+        const checklist = born ? ownRowNumbers.get(draft) : draft.cardNumber;
+        draft.sourceNumbers = {
+          ...(born?.bsc ? { bsc: printed(born.bsc.cardNumber) } : {}),
+          ...(born?.sportlots ? { sportlots: printed(born.sportlots.cardNumber) } : {}),
+          ...(checklist !== undefined ? { checklist: printed(checklist) } : {}),
+        };
+        draft.cardNumber = cardNumber;
+      }
     };
     const rowsOfBorn = (born: readonly PlannedBorn[]): FetchedParallelCard[] =>
       born.flatMap((b) => [...(b.bsc ? [b.bsc] : []), ...(b.sportlots ? [b.sportlots] : [])]);
@@ -5390,7 +5421,7 @@ export const buildParallelChecklist = action({
           ...old.cards.map((c) => c.cardNumber),
           ...newCopies.map((c) => c.cardNumber ?? c.expect.cardNumber),
         ],
-        marketShaped.drafts,
+        marketShaped,
         new Set([
           ...rowsHere,
           ...ownRows,
@@ -5669,7 +5700,7 @@ export const buildParallelChecklist = action({
     letterBornVariations(
       bornShaped.drafts,
       copies.map((c) => c.cardNumber ?? c.expect.cardNumber),
-      marketBorn.drafts,
+      marketBorn,
       new Set([
         ...ownRows,
         ...copies.map((c) => sectionPairs.rowBySourceId.get(c.sourceCardId)),
