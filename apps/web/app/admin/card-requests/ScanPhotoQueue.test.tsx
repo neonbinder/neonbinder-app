@@ -657,8 +657,36 @@ describe("a finished checklist", () => {
     await show();
     expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
     expect(screen.getByText(DONE)).toBeTruthy();
-    expect(button("Back to the list")).toBeTruthy();
+    const next = button("Next checklist");
+    expect(next.compareDocumentPosition(button("Back to the list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await press("Next checklist");
+    onNext();
+  });
+
+  it("does not offer one finished here as the next while the list still holds it", async () => {
+    listed(ABOVE, ROW, NEXT);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    onNext();
+    // One above, already empty as it opens: the first below it in the stale list is the emptied one.
+    server.others.set("v0", []);
+    await act(async () => void fireEvent.click(within(list()).getAllByRole("button", { name: /Bowman/ })[0]));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v0");
+    await press("Next checklist");
+    onNext();
+  });
+
+  it("opens another that a later reading lists while the finished box is showing", async () => {
+    listed(ROW);
+    await show();
+    server.read.mockRejectedValue(new Error("no"));
+    await change([]);
+    expect(screen.getByText(DONE)).toBeTruthy();
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v1");
+    server.others.set("v3", [photo("z", 5, "front")]);
+    unlisted(NEXT);
+    await press("Try again");
     onNext();
   });
 
@@ -761,6 +789,10 @@ describe("a finished checklist", () => {
     // Another one picked by hand: what was said of the last is gone.
     await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
     expect(announced()).toBeNull();
+    // The last one picked again by hand: it isn't said as opened by itself a second time.
+    await act(async () => void fireEvent.click(within(list()).getAllByRole("button", { name: /Bowman/ })[1]));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v4");
+    expect(announced()).toBeNull();
   });
 
   // The app runs in StrictMode, which runs a new review's effects twice.
@@ -786,6 +818,20 @@ describe("a finished checklist", () => {
     (document.activeElement as HTMLElement).blur();
     await change([]);
     onNext();
+    expect(document.activeElement).toBe(heading());
+    expect(announced()).toBeNull();
+  });
+
+  it("treats one it had opened as picked by hand when it is picked again", async () => {
+    listed(ROW, NEXT);
+    await show();
+    await change([]);
+    onNext();
+    await act(async () => void fireEvent.click(within(list()).getByRole("button", { name: /Topps Chrome/ })));
+    const row = within(list()).getByRole("button", { name: /Bowman/ });
+    row.focus();
+    await act(async () => void fireEvent.click(row));
+    expect(url()).toBe("/admin/card-requests?kind=photos&open=v3");
     expect(document.activeElement).toBe(heading());
     expect(announced()).toBeNull();
   });

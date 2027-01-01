@@ -446,14 +446,14 @@ export default function ScanPhotoQueue({
     setAbove({ of: openId, ids: rows.slice(0, Math.max(at, 0)).map((row) => row.checklistId) });
   } else if (!openId && above) setAbove(null);
   const others = rows.filter((row) => row.checklistId !== openId);
-  const nextId =
-    above && above.of === openId
-      ? others.find((row) => !above.ids.includes(row.checklistId))?.checklistId
-      : undefined;
   // The checklists emptied in this visit, each with the read asked as it did. The
   // list may still hold one until that read, or a later one, lands.
   const [finished, setFinished] = useState<ReadonlyMap<string, number>>(new Map());
   const unfinished = others.filter((row) => (finished.get(row.checklistId) ?? 0) <= (listing?.asked ?? 0));
+  const nextId =
+    above && above.of === openId
+      ? unfinished.find((row) => !above.ids.includes(row.checklistId))?.checklistId
+      : undefined;
   // A checklist finished here moves on by itself, round to those above once none is below.
   const onwardId =
     above && above.of === openId
@@ -463,6 +463,7 @@ export default function ScanPhotoQueue({
   const [movedTo, setMovedTo] = useState<string | null>(null);
   // Said when one opens by itself and the keyboard stays where it was; only for that checklist.
   const [opened, setOpened] = useState<{ of: string; words: string } | null>(null);
+  if (opened && opened.of !== openId) setOpened(null);
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
@@ -538,7 +539,7 @@ export default function ScanPhotoQueue({
           <NoticeLine notice={notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
           {/* Always here, outside the keyed review, so what it is given is announced. */}
           <p role="status" className="sr-only">
-            {opened && opened.of === openId ? opened.words : ""}
+            {opened?.words}
           </p>
           {openId ? (
             <Sentry.ErrorBoundary key={openId} fallback={({ resetError }) => <LoadFailed onRetry={resetError} />}>
@@ -558,7 +559,6 @@ export default function ScanPhotoQueue({
                 onMoveOn={
                   onwardId
                     ? () => {
-                        setOpened(null);
                         setMovedTo(onwardId);
                         onMoveOn(onwardId);
                       }

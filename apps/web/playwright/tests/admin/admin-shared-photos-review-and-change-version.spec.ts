@@ -61,7 +61,7 @@ const GOLD = "Gold";
 const HAND_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "07-bowe-again-front.jpg");
 
 test(
-  "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, a finished checklist opens the next, and Change version sends a photo to wait on the new card (NEO-976)",
+  "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, a finished checklist opens the next, and Change version sends a photo to wait on the new card (NEO-976, NEO-1172)",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
