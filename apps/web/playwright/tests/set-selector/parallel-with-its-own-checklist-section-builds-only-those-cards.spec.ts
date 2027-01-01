@@ -5,20 +5,22 @@
 //
 // The operator meets it like this:
 //   1. The set's checklist holds the section "Sol Ice Red": #1 /25, #2 /10, its Bat Variation
-//      #2b /10 and #9 /5.
+//      #2b /10, #9 /5 and Aaron Judge's Bat Variation /15, printed on the plain #3.
 //   2. The insert "Arc" saves four cards: #1, #2 (RC), #3 and #4. None is numbered.
-//   3. Grouped under Arc, the parallel offers "Build from Arc". The notice says 4 cards built, 2 left
-//      off because its checklist doesn't list them, and 2 of the 4 added; "See which cards" names those
-//      two and the two left off, #2b with its variation's name.
-//   4. The parallel holds #1, #2, #2b and #9 and nothing else, each numbered with its own run. #9 has the
-//      team and the RC its row prints. #2b's row prints no RC: it is a rookie card because #2, its plain
-//      card, is one and pictures the same player. Back returns to Arc's four.
+//   3. Grouped under Arc, the parallel offers "Build from Arc". The notice says 5 cards built, 2 left
+//      off because its checklist doesn't list them, and 3 of the 5 added; "See which cards" names those
+//      three and the two left off, each variation with its name.
+//   4. The parallel holds #1, #2, #2b, #3b and #9 and nothing else, each numbered with its own run. #9 has
+//      the team and the RC its row prints. #2b's row prints no RC: it is a rookie card because #2, its
+//      plain card, is one and pictures the same player. Arc's plain #3 is Aaron Judge's regular card, so
+//      the variation printed on that number is #3b and no #3 is here (Jason, 2027-01-01: "NB gives it the
+//      next free letter, starting at 'b'"). Back returns to Arc's four.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `pow`): ONE hand-made set per attempt, `pow<token>`, under the
 // REAL Baseball > 2024 > Topps (the cards link catalogue players, read only), no marketplace id anywhere
 // beneath it, so nothing is asked of BSC. The set's checklist is a foil x colour file, the one layout
 // that prints a run per card; Arc's is pasted on its own leaf. Every row claims No Team or the
-// player's own club, so no card needs a person. All eight cards are DELETED at the end, so no catalogue
+// player's own club, so no card needs a person. All nine cards are DELETED at the end, so no catalogue
 // player keeps a card here; the set, its rows and its checklist stand. Re-runnable without a re-seed.
 //
 // Every wait is 7 s (R5): nothing here reaches a marketplace.
@@ -52,12 +54,16 @@ const ARC = [
 const SUBSET = "Sol";
 /** The foil layout's own name for the section: subset, foil, colour. */
 const PARALLEL = `${SUBSET} Ice Red`;
-/** The section's cards. Arc has neither #9 nor #2b (a variation is built after the plain cards). */
+/**
+ * The section's cards, each under the number NB gives it; `printed` is the file's, when that differs.
+ * Arc has neither #9 nor the variations, which are built after the plain cards.
+ */
 const SECTION = [
   { number: "1", player: "Gunnar Henderson", cell: "Gunnar Henderson", team: "No Team", run: 25 },
   { number: "2", player: "Colt Keith", cell: "Colt Keith", team: "No Team", run: 10 },
   { number: "9", player: "Jackson Chourio", cell: "Jackson Chourio RC", team: "Milwaukee Brewers", run: 5 },
   { number: "2b", player: "Colt Keith", cell: "Colt Keith (Bat Variation)", team: "No Team", run: 10, variation: "Bat Variation" },
+  { number: "3b", printed: "3", player: "Aaron Judge", cell: "Aaron Judge (Bat Variation)", team: "No Team", run: 15, variation: "Bat Variation" },
 ] as const;
 const ADDED = SECTION.filter((row) => !ARC.some((card) => card.number === row.number));
 const LEFT_OFF = ARC.filter((card) => !SECTION.some((row) => row.number === card.number));
@@ -110,12 +116,12 @@ test(
       mimeType: "text/csv",
       buffer: buildProSetCsv({
         set: SET,
-        cards: SECTION.map(({ number, cell, team, run }) => ({
+        cards: SECTION.map((row) => ({
           subset: SUBSET,
-          number,
-          name: cell,
-          city: team,
-          foils: [{ foil: "Ice", runs: { Red: run } }],
+          number: "printed" in row ? row.printed : row.number,
+          name: row.cell,
+          city: row.team,
+          foils: [{ foil: "Ice", runs: { Red: row.run } }],
         })),
       }),
     });
@@ -192,10 +198,14 @@ test(
     for (const { number, player } of SECTION) {
       await expect(page.getByRole("button", { name: `Edit card ${number}, ${player}`, exact: true })).toBeVisible();
     }
+    // The variation printed on #3 took the letter: nothing here is a plain #3 (Arc's is seen after Back).
+    const plainThree = page.getByRole("button", { name: /^Edit card 3, / });
+    await expect(plainThree).toHaveCount(0);
     await expectCard(page, "1", { player: "Gunnar Henderson", numbered: true, rookie: false, run: "25" });
     await expectCard(page, "2", { player: "Colt Keith", numbered: true, rookie: true, run: "10" });
     // Its row says nothing of a rookie; the plain card of the same player does.
     await expectCard(page, "2b", { player: "Colt Keith", numbered: true, rookie: true, run: "10" });
+    await expectCard(page, "3b", { player: "Aaron Judge", numbered: true, rookie: false, run: "15" });
     await expectCard(page, "9", { player: "Jackson Chourio", numbered: true, rookie: true, run: "5" }, async (drawer) => {
       await expect(drawer.getByRole("button", { name: /^Remove team Milwaukee Brewers( · .*)?$/ })).toBeVisible();
     });
@@ -204,12 +214,13 @@ test(
     await page.goBack();
     await expect(columnSelection(page, "Parallels", PARALLEL)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: `Cards (${ARC.length})`, exact: true })).toBeVisible();
+    await expect(plainThree).toBeVisible();
 
     // ══ TIDY: the cards name catalogue players, so they go ══
     await columnOption(page, "Parallels", PARALLEL).click();
     await expect(page.getByRole("heading", { name: `Cards (${SECTION.length})`, exact: true })).toBeVisible();
-    // The variation first (card 2 is still open from above), then its plain card.
-    await deleteCards(page, ["2b", "2", "1", "9"]);
+    // #2's variation first (card 2 is still open from above), then its plain card.
+    await deleteCards(page, ["2b", "2", "1", "3b", "9"]);
     await page.goBack();
     await expect(page.getByRole("heading", { name: `Cards (${ARC.length})`, exact: true })).toBeVisible();
     await deleteCards(page, ARC.map((card) => card.number));

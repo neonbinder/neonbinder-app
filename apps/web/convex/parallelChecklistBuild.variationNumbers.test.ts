@@ -513,6 +513,24 @@ describe.each<Mode>(["rebuild", "addNew"])("a variation only the parallel has (%
       "401b Aaron Able Image Variation -",
     ]);
   });
+
+  test("with no marketplace ids, the checklist's variation takes 'b'", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, mode, { linked: false });
+    await addCard(t, source, { number: "401", who: "Aaron Able" });
+    await section(t, set, parallel, [
+      row("401", "Aaron Able"),
+      row("401", "Aaron Able", { variationName: "Image Variation" }),
+    ]);
+
+    await build(t, parallel);
+
+    expect(await numbered(t, parallel)).toEqual([
+      "401 Aaron Able - -",
+      "401b Aaron Able Image Variation -",
+    ]);
+    expect(bsc.calls).toEqual([]);
+  });
 });
 
 describe("check for new cards, run again", () => {
@@ -720,6 +738,20 @@ describe("bornVariationNumbers", () => {
   test("keeps a number no regular card of the parent has", () => {
     expect(run("401", [], [parent("1", "402")])).toEqual([]);
     expect(run("401", [], [{ ...parent("1", "401"), isVariation: true }])).toEqual([]);
+  });
+
+  test.each([
+    ["on the parent's plain number it takes 'b'", ["BC-12"], "BCV-12b"],
+    ["the parent's own 'b' under its prefix is skipped", ["BC-12", "BC-12b"], "BCV-12c"],
+  ])("with differing set prefixes, %s", (_name, numbers, expected) => {
+    const lettered = bornVariationNumbers([born("BCV-12")], {
+      parents: numbers.map((n, i) => parent(String(i), n)),
+      taken: [],
+      prefixes: { source: "BC-", parallel: "BCV-" },
+      nameTags: new Set(),
+    });
+
+    expect([...lettered.values()]).toEqual([expected]);
   });
 
   test("keeps a number that has its own letter", () => {
