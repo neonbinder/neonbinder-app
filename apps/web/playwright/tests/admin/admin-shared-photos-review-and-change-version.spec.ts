@@ -1,6 +1,6 @@
 // NEO-976 (R1): an admin reviews the photos collectors shared as stock photos, on Collector
 // Requests' Shared photos: one photo at a time, several at once, or a whole checklist, with
-// Undo for a reject.
+// Undo for a reject. A finished checklist opens the next one by itself.
 // When the collector then files the copy under another version, its photo comes off the old
 // card and waits for the admin on the new one.
 //
@@ -14,9 +14,16 @@
 // #1's front is approved; #1's back is rejected and put back by Undo; #3's two are rejected
 // together. The collector then adds a front to #3 by hand, on a side with no stock photo: it
 // waits, and is on no card. Turning sharing off takes it out of the review and leaves the live
-// ones, which are approved together. #2's copy is then moved to Gold: its approved photo leaves
-// Base's Stock Photos and waits on Gold, where "Reject all" and its Undo leave it waiting, and
-// "Approve all" puts it up.
+// ones: #2's two are approved together, and #1's back is left for later. #2's copy is then moved
+// to Gold: its approved photo leaves Base's Stock Photos and waits on Gold, where "Reject all"
+// and its Undo leave it waiting, and "Approve all" puts it up.
+//
+// NEO-1172: a finished checklist opens the next one by itself. #1's back keeps Base in the list
+// both times Gold is finished, so there is always a next one. WHICH one opens is not asserted:
+// other runs' checklists are in the same list, and may sort between these two. Base is finished
+// last, when nothing says whether another is listed, so only what holds both ways is asserted
+// there. The finished box is checked by opening Base once it is empty, which always keeps it;
+// "nothing else listed" itself is ScanPhotoQueue.test.tsx's.
 //
 // Not here: the question that starts sharing and the "Not reviewed yet" mark
 // (collection/add-cards-asks-once-to-share-photos-as-stock-photos), so sharing is turned on in
@@ -28,8 +35,8 @@
 // R7/R7a: writes only its OWN per-attempt sport (`rvs<ATTEMPT_TOKEN>`, SET-REGISTRY.md) with
 // one hand-made set and no marketplace id anywhere, one intake run (closed with "Done adding
 // photos") and three copies in Main (removed through the drawer). It reviews only its own two
-// checklists, never another's row in the list. The account ends not sharing, as the reset
-// leaves it. Self-cleaning on any path (the finally).
+// checklists: another's may open by itself after one of them, and is only looked at. The account
+// ends not sharing, as the reset leaves it. Self-cleaning on any path (the finally).
 //
 // R5: the upload and the reads are the placeholder pipeline's exception (PIPELINE); a stock
 // photo turning up is a background render (STOCK_PHOTO_LANDS); every action runs at 7 s.
@@ -51,7 +58,7 @@ const GOLD = "Gold";
 const HAND_PHOTO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "fixtures", "intake", "07-bowe-again-front.jpg");
 
 test(
-  "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, and Change version sends a photo to wait on the new card (NEO-976)",
+  "Admin reviews shared card photos: approve, reject and Undo one, decide several or a whole checklist at once, a finished checklist opens the next, and Change version sends a photo to wait on the new card (NEO-976)",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -101,6 +108,16 @@ test(
     const selected = review.getByRole("group", { name: "Selected photos", exact: true });
     const selectAll = selected.getByRole("checkbox", { name: "Select all shown", exact: true });
     const undo = page.getByRole("button", { name: "Undo", exact: true });
+    const openedName = review.getByRole("heading", { level: 3 });
+    /**
+     * `id` ("name") is no longer the open checklist: another one is, its name showing. "Photos" is
+     * what a checklist with no name yet reads.
+     */
+    const expectAnotherOpen = async (id: string, name: string) => {
+      await expect(page).toHaveURL(new RegExp(`[?&]open=(?!${id}(?:&|$))[^&]+`));
+      await expect(openedName).toBeVisible();
+      await expect(openedName).not.toHaveText(new RegExp(`^(?:${name}|Photos)$`));
+    };
 
     try {
       // --- A set of our own: #1 on Base, #2 and #3 on Base and Gold ---------------------------------
@@ -274,18 +291,14 @@ test(
         await expect(box).toHaveAccessibleDescription("Live now");
       }
 
-      // --- Everything left approved together ------------------------------------------------------------------
+      // --- Two approved together, all but #1's back: Base keeps one to review ---------------------------------
       await selectAll.check();
-      await selected.getByRole("button", { name: "Approve selected (3)", exact: true }).click();
-      await expect(said("Approved 3 photos.")).toBeVisible();
-      await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
-      await expect(boxes).toHaveCount(0);
-      // "Next checklist" shows only when the list holds one below, which another run's rows decide.
-      await expectAccessible(page, { label: "Collector Requests, Shared photos: a checklist with nothing left" });
-      await review.getByRole("button", { name: "Back to the list", exact: true }).click();
-      await expect(review).toHaveCount(0);
-      await expect(page.getByText("Pick a checklist to review its photos.", { exact: true })).toBeVisible();
-      await expect(ours).toHaveCount(0);
+      await expect(selected.getByRole("button", { name: "Approve selected (3)", exact: true })).toBeEnabled();
+      await photo("back", abe).box.uncheck();
+      await selected.getByRole("button", { name: "Approve selected (2)", exact: true }).click();
+      await expect(said("Approved 2 photos.")).toBeVisible();
+      await expect(boxes).toHaveCount(1);
+      await expect(photo("back", abe).box).toHaveAccessibleDescription("Live now");
 
       // --- Base's Stock Photos: the approved two, reviewed; the rejected one never up ---------------------------
       await page.goto(`/catalog/reference-scans?checklist=${baseId}`);
@@ -323,7 +336,7 @@ test(
       await expect(boxes).toHaveCount(2);
       await expectAccessible(page, { within: review, label: "Collector Requests, Shared photos: a moved copy's photos waiting" });
 
-      // --- The whole checklist rejected, after a confirm, and put back --------------------------------------------------
+      // --- The whole checklist rejected, after a confirm: the next one opens by itself (NEO-1172) -----------------------
       await review.getByRole("button", { name: "Reject all (2)", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: "Reject every photo in this checklist?", exact: true });
       await expect(confirm).toContainText("Live photos come down and waiting ones never go up.");
@@ -332,21 +345,66 @@ test(
       await expect(confirm.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
       await expectAccessible(page, { within: confirm, label: "Collector Requests, Shared photos: the Reject all confirm" });
       await confirm.getByRole("button", { name: "Yes, reject all", exact: true }).click();
-      await expect(said("Rejected 2 photos.")).toBeVisible();
+      await expectAnotherOpen(goldId, goldName);
+      await expect(openedName).toBeFocused();
       await expect(confirm).toHaveCount(0);
-      await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
-      await expect(boxes).toHaveCount(0);
+      await expect(said("Rejected 2 photos.")).toBeVisible();
+
+      // --- Its Undo, from there: the photos are back on Gold, and nothing is opened -------------------------------------
       await undo.click();
       await expect(said("Put back 2 photos.")).toBeVisible();
+      const goldRow = queue.getByRole("button", { name: new RegExp(`^${goldName} `) });
+      await expect(goldRow).toContainText("0 live, 2 waiting");
+      await expectAnotherOpen(goldId, goldName);
+      await goldRow.click();
+      await expect(openedName).toHaveText(goldName);
       await expect(boxes).toHaveCount(2);
       for (const side of ["front", "back"] as const) {
         await expect(photo(side, ben).box).toHaveAccessibleDescription("Waiting");
       }
 
-      // --- Approved together: up on Gold --------------------------------------------------------------------------------
+      // --- Opened from the list and approved together: the next one opens in its place, so Back is the list ----------------
+      await page.goto("/admin/card-requests?kind=photos");
+      await goldRow.click({ timeout: LAUNCH_GATE });
+      await expect(openedName).toHaveText(goldName);
       await review.getByRole("button", { name: "Approve all (2)", exact: true }).click();
+      await expectAnotherOpen(goldId, goldName);
+      await expect(openedName).toBeFocused();
       await expect(said("Approved 2 photos.")).toBeVisible();
+      await expectAccessible(page, { label: "Collector Requests, Shared photos: the next checklist, opened by itself" });
+      await page.goBack();
+      await expect(page).toHaveURL(/\?kind=photos$/);
+      await expect(review).toHaveCount(0);
+      await expect(page.getByText("Pick a checklist to review its photos.", { exact: true })).toBeVisible();
+      await expect(goldRow).toHaveCount(0);
+
+      // --- Base's last photo, by "Select all shown" ------------------------------------------------------------------------
+      await expect(ours).toContainText("1 live, 0 waiting");
+      await ours.click();
+      await expect(openedName).toHaveText(baseName);
+      await expect(boxes).toHaveCount(1);
+      await selectAll.check();
+      await selected.getByRole("button", { name: "Approve selected (1)", exact: true }).click();
+      await expect(said("Approved 1 photo.")).toBeVisible();
+      await expect(photo("back", abe).box).toHaveCount(0);
+      await expect(ours).toHaveCount(0);
+      // The finished box or another run's checklist: either way the keyboard is on the open one's name.
+      await expect(openedName).toBeFocused();
+
+      // --- Opened with nothing left: it stays, says so, and leads back to the list -------------------------------------------
+      await page.goto(`/admin/card-requests?kind=photos&open=${baseId}`);
+      await expect(review.getByRole("heading", { level: 3, name: baseName, exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(review.getByText("Nothing left to review here. Nice.", { exact: true })).toBeVisible();
+      await expect(boxes).toHaveCount(0);
+      // "Next checklist" shows only when the list holds another, which other runs' rows decide.
+      await expectAccessible(page, { label: "Collector Requests, Shared photos: a checklist with nothing left" });
+      await expect(page).toHaveURL(new RegExp(`[?&]open=${baseId}$`));
+      await review.getByRole("button", { name: "Back to the list", exact: true }).click();
+      await expect(review).toHaveCount(0);
+      await expect(page.getByText("Pick a checklist to review its photos.", { exact: true })).toBeVisible();
+      await expect(ours).toHaveCount(0);
+
+      // --- #2 is up on Gold ---------------------------------------------------------------------------------------------------
       await page.goto(`/catalog/reference-scans?checklist=${goldId}`);
       await expect(stock.using(1)).toBeVisible({ timeout: LAUNCH_GATE });
       await expect(stock.front(label(ben)).getByText("Reviewed", { exact: true })).toBeVisible();
