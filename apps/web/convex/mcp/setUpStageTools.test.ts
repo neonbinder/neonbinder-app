@@ -13,7 +13,7 @@
  */
 import { convexTest } from "convex-test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -50,6 +50,8 @@ import {
   type WriteClient,
   type WriteToolContext,
 } from "./registry";
+
+import { MAX_SET_LEAGUES } from "../leagues";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -390,6 +392,7 @@ describe("the zod inputs and the Convex validators agree", () => {
       { rowId: w.aces, field: "autographFormat", value: "Sticker/Label" },
       { rowId: w.aces, field: "feature", key: "isRelic", value: "true" },
       { rowId: w.set, field: "teams", teamIds: [team], noTeam: false },
+      { rowId: w.set, field: "leagues", leagueIds: [] },
     ];
     const row = toolByName("set_attributes_save")!;
     for (const change of changes) {
@@ -402,6 +405,8 @@ describe("the zod inputs and the Convex validators agree", () => {
       { rowId: w.aces, field: "autographFormat", value: "Printed" },
       { rowId: w.aces, field: "parallelTitles", value: "yes" },
       { rowId: w.aces, field: "feature", value: "true" },
+      { rowId: w.set, field: "leagues" },
+      { rowId: w.set, field: "leagues", leagueIds: "NCAA" },
     ];
     for (const change of bad) {
       const args = { setId: w.set as string, changes: [change] };
@@ -488,6 +493,9 @@ describe("the zod inputs and the Convex validators agree", () => {
     expect(attributes.safeParse({ setId, changes: Array(100).fill(change) }).success).toBe(true);
     expect(attributes.safeParse({ setId, changes: Array(101).fill(change) }).success).toBe(false);
     expect(attributes.safeParse({ setId, changes: [] }).success).toBe(false);
+    const leagues = (n: number) => ({ setId, changes: [{ rowId: row, field: "leagues", leagueIds: Array(n).fill(row) }] });
+    expect(attributes.safeParse(leagues(MAX_SET_LEAGUES)).success).toBe(true);
+    expect(attributes.safeParse(leagues(MAX_SET_LEAGUES + 1)).success).toBe(false);
     const group = z.object(toolByName("set_group_save")!.inputSchema);
     const place = { rowId: row, parentRowId: null };
     expect(group.safeParse({ setId, placements: Array(200).fill(place) }).success).toBe(true);
@@ -621,6 +629,43 @@ describe("the stage tools on the real functions", () => {
     // An id that is not a set is answered by sentence, not thrown.
     expect((await runTool(t, "set_attributes", { setId: w.aces })).structured).toMatchObject({ ok: false });
     expect((await runTool(t, "set_group_options", { setId: w.aces })).structured).toMatchObject({ ok: false });
+  });
+
+  test("set_attributes lists the set's leagues, set_attributes_save changes them, and a second change waits", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = newT();
+      const w = await seed(t);
+      const league = await t.run(async (ctx) =>
+        ctx.db.insert("leagues", { name: "NCAA", nameNormalized: "ncaa", sportId: w.sport, level: "college", lastUpdated: NOW }),
+      );
+      const setRow = async () =>
+        ((await runTool(t, "set_attributes", { setId: w.set })).structured.rows as Array<Record<string, unknown>>)[0];
+      expect(await setRow()).toMatchObject({ rowId: w.set, leagues: [] });
+
+      const change = { rowId: w.set, field: "leagues", leagueIds: [league] };
+      expect(
+        (await runTool(t, "set_attributes_save", { setId: w.set, changes: [change] })).structured,
+      ).toMatchObject({ ok: true, applied: 1 });
+      expect(await setRow()).toMatchObject({ leagues: [{ leagueId: league, name: "NCAA" }] });
+
+      // The first change is still being applied to the cards.
+      const clear = { rowId: w.set, field: "leagues", leagueIds: [] };
+      expect(
+        (await runTool(t, "set_attributes_save", { setId: w.set, changes: [clear] })).structured,
+      ).toMatchObject({
+        applied: 0,
+        results: [{ index: 0, ok: false, message: "Still applying the last league change. Try again in a moment." }],
+      });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(
+        (await runTool(t, "set_attributes_save", { setId: w.set, changes: [clear] })).structured,
+      ).toMatchObject({ ok: true, applied: 1 });
+      expect(await setRow()).toMatchObject({ leagues: [] });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("set_attributes returns a Mail-In list after the inserts (NEO-1108)", async () => {
@@ -847,6 +892,8 @@ describe("the guide covers every Set Up stage before Build", () => {
 
   test("League is checked before the build, and built counts after it", () => {
     expect(guide).toMatch(/7\. Build: check the set's League first/);
+    expect(guide).toMatch(/set_attributes_save with field leagues changes them: leagueIds is the full list/);
+    expect(guide).toMatch(/before or after the build; a second change is refused while the first is being applied/);
     expect(guide).toMatch(/set_questions with limit 0, and again with continueCursor until complete is true: leaves\[\]\.total is the cards each row holds/);
     expect(guide).toMatch(/Report a short row; do not build it again/);
   });
@@ -906,6 +953,27 @@ describe("the guide covers every Set Up stage before Build", () => {
     expect(PICK_A_SET_MESSAGE).toBe("Pick a set to go on.");
     expect(ONLY_PROMOTIONS_MESSAGE).toContain("Moving those is for the operator");
     expect(DOES_NOT_APPLY_MESSAGE).toContain("doesn't apply to that row");
+  });
+
+  test("the Fetch notices are read from set_setup, not guessed (NEO-1176)", () => {
+    expect(guide).toMatch(/set_setup's fetch\.notices says what happened: removedLinks .* and sameNameLists/);
+    expect(guide).toMatch(/ask the admin about sameNameLists before you build/);
+    expect(guide).not.toMatch(/share a label|No tool returns either notice|may show a removed link/);
+  });
+
+  test("a built set is not left for the admin: new rows build, and linking is its own ask (NEO-1048)", () => {
+    expect(guide).toMatch(/builds only rows never built, those added since the first build included/);
+    expect(guide).toMatch(/then set_build with linkRemaining true/);
+    expect(guide).toMatch(/It never takes a link off/);
+    expect(guide).not.toMatch(/already built: leave the rest/);
+    expect(guide).toContain("Poll it with compact true");
+  });
+
+  test("names the new tools and the cursor (NEO-997, NEO-1142)", () => {
+    expect(guide).toMatch(/pass nextCursor back as cursor/);
+    expect(guide).toContain("set_search");
+    expect(guide).toMatch(/set_variant_type_add adds base, insert or parallel, and refuses one the set has/);
+    expect(guide).toMatch(/Add one only when a source shows the set has it/);
   });
 
   test("never replace, re-map, detach or ungroup: the guide says so and no tool offers it", () => {

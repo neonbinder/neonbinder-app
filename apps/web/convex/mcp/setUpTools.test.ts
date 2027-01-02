@@ -249,6 +249,65 @@ describe("what the Set Up tools hand an agent", () => {
   });
 });
 
+describe("the tools that find a set and add a variant type, on the real functions", () => {
+  /** A BSC-linked set under a sport, year and brand, whose rows all carry marketplace ids. */
+  async function seedCatalog(t: T) {
+    return t.run(async (ctx) => {
+      const row = (
+        level: "sport" | "year" | "manufacturer" | "setName" | "variantType",
+        value: string,
+        parentId?: SO,
+      ) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: { bsc: { b1: PLATFORM_SENTINEL }, sportlots: { s1: PLATFORM_SENTINEL } },
+          children: [],
+          lastUpdated: NOW,
+        });
+      const sport = await row("sport", "Baseball");
+      const year = await row("year", String(new Date().getUTCFullYear()), sport);
+      const brand = await row("manufacturer", "Topps", year);
+      const set = await row("setName", "Chrome", brand);
+      await row("variantType", "Inserts", set);
+      return { sport, set };
+    });
+  }
+
+  test("set_search and sets_to_build find the set by NB id and label; set_variant_type_add adds a Base once", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedCatalog(t);
+    const label = `${new Date().getUTCFullYear()} Topps Chrome`;
+    const listed = { setId: w.set, label, sportLabel: "Baseball" };
+
+    const search = await runTool(t, "set_search", { query: "topps chrome" });
+    expect(search.structured).toEqual({ sets: [listed], truncated: false });
+    const toBuild = await runTool(t, "sets_to_build", {});
+    expect(toBuild.structured).toMatchObject({ sets: [listed], total: 1 });
+
+    const added = await runTool(t, "set_variant_type_add", { setId: w.set, type: "base" });
+    expect(added.structured).toMatchObject({ ok: true, variantTypeId: expect.any(String) });
+    const again = await runTool(t, "set_variant_type_add", { setId: w.set, type: "base" });
+    expect(again.structured).toEqual({ ok: false, message: "This set already has a Base." });
+    const status = await runTool(t, "set_setup", { setId: w.set, compact: true });
+    expect(status.structured).toMatchObject({
+      setup: {
+        facts: { hasBase: true },
+        fetch: {
+          lineCounts: { waiting: 0, fetching: 0, ok: 0, failed: 0 },
+          notices: { removedLinks: [], removedLinksTotal: 0, sameNameLists: [] },
+        },
+      },
+    });
+
+    for (const out of [search, toBuild, added, again, status]) {
+      expect(out.text).not.toContain(PLATFORM_SENTINEL);
+      expect(out.text).not.toMatch(/platformData|platformValue/);
+    }
+  });
+});
+
 describe("the registry's rows", () => {
   test("a write row is exactly a sets:build row with no readOnlyHint; a read row is sets:read with it", () => {
     for (const tool of MCP_TOOLS) {

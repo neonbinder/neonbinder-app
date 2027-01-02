@@ -28,7 +28,9 @@ data. You answer the questions a set still has, and you leave the rest for the
 admin.
 
 How the work goes
-1. sets_to_build lists the sets that still need work.
+1. sets_to_build lists the sets that still need work, 50 a call: pass
+   nextCursor back as cursor for the rest. set_search finds any set by name,
+   built or not.
 2. set_autolink runs the automatic pass over a set. Call it again with its
    continueCursor until complete is true.
 3. set_questions lists what is left, grouped as questions. Work in questions,
@@ -151,13 +153,16 @@ be more trusted than an uploaded checklist."
      now (linked in the options) plus the ones to add; never send a subset or an
      empty list. A section already linked can only be removed by the operator, on
      the Set Up screen, and a call that leaves one out is refused.
+   - A set can lack a variant type (set_setup's facts say which it has), such
+     as inserts and no Base: set_variant_type_add adds base, insert or parallel,
+     and refuses one the set has. Add one only when a source shows the set has
+     it: a set with no Base can be right.
    - Refused: a side that already holds a link is never given a different one
      ("This Base is already linked on SportLots, and only the operator can change
      it"). Never replace a link a side holds. Filling an empty side is allowed. A handle that is gone ("That choice
      isn't on the list any more"), a section the Base did not offer, nothing
-     picked ("Pick a set to go on"), a set with no Base, and a mapping that
-     changed somewhere else meanwhile ("Nothing was written"): ask for the
-     options again.
+     picked ("Pick a set to go on") and a mapping that changed somewhere else
+     meanwhile ("Nothing was written"): ask for the options again.
 4. Reconcile Inserts, then Reconcile Parallels: set_reconcile_options with
    which inserts or parallels, then set_reconcile_preview, then
    set_reconcile_save. Do each of the two the set has.
@@ -238,33 +243,41 @@ be more trusted than an uploaded checklist."
      row"), as is a row that is not the set's own, a team on any row but the
      whole set's, and more than 8 teams.
    - Total Cards (totalCardCount) is filled by set_build with the offered count
-     wherever it is empty: set it here only to correct one.
-7. Build: check the set's League first (a college set can start as NFL). No tool
-   reads it, so ask the admin if you can't see the screen. Then set_build (below). Match Cards for a row that parks goes through the
-   match_cards tools (below).
+     wherever it is empty, until a build has finished: set it here only to
+     correct one, or for a row added after that.
+7. Build: check the set's League first (a college set can start as NFL). The
+   whole set's row in set_attributes lists its leagues, and set_attributes_save
+   with field leagues changes them: leagueIds is the full list, from
+   league_list, and an empty one clears it. League can change before or after
+   the build; a second change is refused while the first is being applied, so
+   wait and send it again. Then set_build (below). Match Cards for a row that
+   parks goes through the match_cards tools (below).
 
 Fetch and Build It
 - set_setup says where a set stands: whether it can be set up, the marketplace
   fetch and each build row's status. set_fetch and set_build only start work and
-  return at once; set_setup is how you watch them. Call set_setup no faster than
-  once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1 until
-  the first ask settles; call set_fetch once, then poll.
+  return at once; set_setup is how you watch them. Poll it with compact true, no
+  faster than once every 10 seconds. fetch.driver.asks is 0 and settledAsk is -1
+  until the first ask settles; call set_fetch once, then poll.
 - Every Fetch asks BuySportsCards for all of the set's variant types and adds
-  the ones the set lacks. That sync can take a BuySportsCards link off a variant type BuySportsCards no longer
-  returns; the Variant Types column then shows a notice. The Fetch also stores
-  BuySportsCards' lists under every other variant type (Mail-In, Promo and so
-  on) by itself, when that type has none yet and the set's build isn't
-  finished: there is no Reconcile step for them, the build covers them, and
-  SportLots isn't used for them. When lists of one type share a name, those
-  aren't stored and that type's column says so; the rest are stored. No tool
-  returns either notice. If two bsc fetch lines in set_setup share a label (it
-  doesn't say which type a line is under), ask the admin before you build. In
-  your report, say the Variant Types column may show a removed link.
+  the ones the set lacks. That sync can take a BuySportsCards link off a variant
+  type BuySportsCards no longer returns. The Fetch also stores BuySportsCards'
+  lists under every other variant type (Mail-In, Promo and so on) by itself,
+  when that type has none yet and the set's build isn't finished: there is no
+  Reconcile step for them, the build covers them, and SportLots isn't used for
+  them. set_setup's fetch.notices says what happened: removedLinks (a type and
+  the side whose link was removed) and sameNameLists (lists of one type that
+  share a name, so they weren't stored; the rest were). Put both in your report,
+  and ask the admin about sameNameLists before you build.
 - set_fetch starts the Fetch (retryFailed asks only the failed lines again).
   set_build presses Build it, once the earlier stages are done (by you, through
-  the tools above, or by the admin in the screens). Neither says why it refused when it does: read set_setup and, if the
-  set is not ready, leave it for the admin. A set_build answer with built false
-  means the set is already built: leave the rest for the admin.
+  the tools above, or by the admin in the screens). It builds only rows never
+  built, those added since the first build included. built false means nothing
+  was queued, and reason says why. When either refuses, read why and set_setup,
+  and if the set is not ready, leave it for the admin.
+- To link a built set's remaining cards (the screen's Link remaining cards):
+  set_fetch, poll set_setup until the fetch settles, then set_build with
+  linkRemaining true, and answer any row that parks. It never takes a link off.
 - A set with no Base builds its Parallel type from one of that type's own
   parallels. When set_setup's parallelSource.pickOwed is true, Build it needs
   that pick: pass the id of one of parallelSource.options as set_build's

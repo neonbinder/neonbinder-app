@@ -16,7 +16,7 @@ import schema from "../schema";
 import { MAX_PRESENTED_KEY_CHARS } from "../lib/clerkMachine";
 import { mcpGuide } from "./guide";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import { MCP_TOOLS } from "./registry";
+import { MCP_TOOLS, NOT_A_PARALLEL_REASON, PARALLEL_NOT_OFFERED_REASON } from "./registry";
 import { handleMcpPost, productionDeps, type McpDeps, type McpUsageEvent } from "./server";
 import {
   REPORT_WAIT_CAP_MS,
@@ -24,7 +24,14 @@ import {
   type ClerkReportBatch,
 } from "./reporting";
 import { ConvexError } from "convex/values";
-import { NOTHING_TO_BUILD } from "../setUp";
+import {
+  EVERY_ROW_BUILT,
+  FETCH_STILL_RUNNING,
+  NOTHING_LEFT_TO_LINK,
+  NOTHING_TO_BUILD,
+  STILL_BUILDING,
+} from "../setUp";
+import { ALREADY_HAS_TYPE_MESSAGES } from "../setUpVariantType";
 import { NOT_ADMIN_TEXT, TIMED_OUT_TEXT, TOOL_FAILED_TEXT, TOO_LARGE_TEXT } from "./toolError";
 
 const modules = (import.meta as unknown as {
@@ -72,6 +79,7 @@ const WRITE_TOOLS = [
   "set_fetch",
   "set_build",
   "set_build_job",
+  "set_variant_type_add",
   ...STAGE_WRITES,
   "match_cards_confirm",
   "set_autolink",
@@ -81,10 +89,12 @@ const ALL_TOOLS = [
   "guide",
   "set_builder_skill",
   "sets_to_build",
+  "set_search",
   "set_setup",
   "set_fetch",
   "set_build",
   "set_build_job",
+  "set_variant_type_add",
   ...STAGE_READS,
   ...STAGE_WRITES,
   "match_cards_questions",
@@ -891,6 +901,20 @@ const HAPPY: Array<{
   result: Record<string, unknown>;
 }> = [
   {
+    tool: "set_search",
+    args: { query: "2026 Topps", sportId: "k1sport" },
+    fn: "setsToBuild:search",
+    expectArgs: { query: "2026 Topps", sportId: "k1sport" },
+    result: { sets: [{ setId: SET, label: "2026 Topps", sportLabel: "Baseball" }], truncated: false },
+  },
+  {
+    tool: "set_variant_type_add",
+    args: { setId: SET, type: "base" },
+    fn: "setUpVariantType:add",
+    expectArgs: { setId: SET, type: "base" },
+    result: { ok: true, variantTypeId: ROW },
+  },
+  {
     tool: "set_setup",
     args: { setId: SET },
     fn: "setUpStatus:forSet",
@@ -911,7 +935,7 @@ const HAPPY: Array<{
     expectArgs: { setId: SET },
     after: [
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
-      ["setUp:go", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
     ],
     result: { runId: "k1run0000000000000000000000000", created: 3, hasMore: false },
   },
@@ -1193,16 +1217,18 @@ describe("the Set Up tools (NEO-940)", () => {
       ["setUpStatus:forSet", { setId: SET }],
       ["parallelTypeSource:setParallelTypeSource", { parallelTypeId: PARALLEL_TYPE, sourceId: SOURCE }],
       ["setUpTotals:fillOfferedTotals", { setId: SET }],
-      ["setUp:go", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
     ]);
     expect(json?.result.structuredContent).toEqual({ built: true, runId: "r1", created: 2, hasMore: false });
   });
 
-  test("set_build with a parallel that is gone writes nothing and answers the constant tool error", async () => {
+  test("set_build with a parallel that is gone writes nothing and says which ids to pass", async () => {
     stubClerk();
     const deps = fakeDeps(async () => null);
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
-    expect(json?.result.isError).toBe(true);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: NOT_A_PARALLEL_REASON });
+    expect(deps.mutation).not.toHaveBeenCalled();
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "selectorOptions:getSelectorOptionById"]);
   });
 
@@ -1219,7 +1245,8 @@ describe("the Set Up tools (NEO-940)", () => {
       return null;
     });
     const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
-    expect(json?.result.isError).toBe(true);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: PARALLEL_NOT_OFFERED_REASON });
     expect(deps.mutation).not.toHaveBeenCalled();
     expect(deps.ran.map(([name]) => name)).toEqual([
       "setUp:jobs",
@@ -1255,21 +1282,68 @@ describe("the Set Up tools (NEO-940)", () => {
     expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs", "setUpTotals:fillOfferedTotals", "setUp:go"]);
   });
 
-  test("set_build on a finished build calls neither the totals fill nor go and hands the fixed sentence back as data, even with a pick", async () => {
+  test("set_build on a finished build skips the totals fill and lets go decide, and hands its reason back as data", async () => {
     stubClerk();
     const deps = fakeDeps(async (name) => {
       if (name === "setUp:jobs") return [{ status: "built" }, { status: "skipped" }];
-      return null;
+      return { runId: "r1", created: 0, hasMore: false, reason: EVERY_ROW_BUILT };
     });
-    const { json } = await callTool("set_build", { setId: SET, parallelSourceId: SOURCE }, deps);
+    const { json } = await callTool("set_build", { setId: SET }, deps);
     expect(json?.result.isError).toBeUndefined();
-    expect(json?.result.structuredContent).toEqual({
-      built: false,
-      reason: "This set is already built. Linking the remaining cards is done in the Build step by the admin.",
-    });
-    expect(deps.ran.map(([name]) => name)).toEqual(["setUp:jobs"]);
-    expect(deps.mutation).not.toHaveBeenCalled();
+    expect(json?.result.structuredContent).toEqual({ built: false, reason: EVERY_ROW_BUILT });
+    expect(deps.ran).toEqual([
+      ["setUp:jobs", { setId: SET }],
+      ["setUp:go", { setId: SET, onlyNew: true }],
+    ]);
   });
+
+  test.each([
+    ["no flag", {}],
+    ["linkRemaining false", { linkRemaining: false }],
+    ["a pick as well", { parallelSourceId: SOURCE }],
+  ])("a plain set_build never sends a linking call, finished or not: %s", async (_label, extra) => {
+    for (const rows of [[], [{ status: "built" }], [{ status: "queued" }]]) {
+      stubClerk();
+      const deps = fakeDeps(async (name) => {
+        if (name === "setUp:jobs") return rows;
+        if (name === "selectorOptions:getSelectorOptionById") return { _id: SOURCE, parentId: PARALLEL_TYPE };
+        if (name === "setUpStatus:forSet") return offering([SOURCE]);
+        return { runId: "r1", created: 0, hasMore: false };
+      });
+      await callTool("set_build", { setId: SET, ...extra }, deps);
+      expect(deps.ran.filter(([name]) => name === "setUp:go")).toEqual([
+        ["setUp:go", { setId: SET, onlyNew: true }],
+      ]);
+    }
+  });
+
+  test("set_build with linkRemaining true sends linkRemaining alone, and fills no totals on a finished build", async () => {
+    stubClerk();
+    const deps = fakeDeps(async (name) => {
+      if (name === "setUp:jobs") return [{ status: "built" }];
+      return { runId: "r1", created: 0, hasMore: false };
+    });
+    const { json } = await callTool("set_build", { setId: SET, linkRemaining: true }, deps);
+    expect(deps.ran).toEqual([
+      ["setUp:jobs", { setId: SET }],
+      ["setUp:go", { setId: SET, linkRemaining: true }],
+    ]);
+    expect(json?.result.structuredContent).toEqual({ built: true, runId: "r1", created: 0, hasMore: false });
+  });
+
+  test.each([NOTHING_LEFT_TO_LINK, FETCH_STILL_RUNNING, STILL_BUILDING])(
+    "a linking ask go turns down comes back as built false with its sentence: %s",
+    async (reason) => {
+      stubClerk();
+      const deps = fakeDeps(async (name) => {
+        if (name === "setUp:go") return { created: 0, hasMore: false, reason };
+        return [];
+      });
+      const { json } = await callTool("set_build", { setId: SET, linkRemaining: true }, deps);
+      expect(json?.result.isError).toBeUndefined();
+      expect(json?.result.structuredContent).toEqual({ built: false, reason });
+    },
+  );
 
   test("set_build fills the totals when the job rows cannot be read, as a step still loading would", async () => {
     stubClerk();
@@ -1338,6 +1412,44 @@ describe("the Set Up tools (NEO-940)", () => {
     const preview = fakeDeps(async () => ({ dryRun: true, results: [] }));
     await callTool("set_answer_preview", { setId: SET, answers: [NAME_ANSWER] }, preview);
     expect(preview.ran.map(([name]) => name)).toEqual(["tidyAnswers:answer"]);
+  });
+
+  test("set_setup sends compact only when it is true", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => null);
+    await callTool("set_setup", { setId: SET, compact: true }, deps);
+    await callTool("set_setup", { setId: SET, compact: false }, deps);
+    expect(deps.ran).toEqual([
+      ["setUpStatus:forSet", { setId: SET, compact: true }],
+      ["setUpStatus:forSet", { setId: SET }],
+    ]);
+  });
+
+  test("sets_to_build passes the cursor on, hands nextCursor back and says in its schema that it can", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ ...SETS_RESULT, capped: true, nextCursor: "1700000000000|k1" }));
+    const { json } = await callTool("sets_to_build", { sportId: "s1", cursor: "1700000000001|k2" }, deps);
+    expect(deps.ran).toEqual([["setsToBuild:setsToBuild", { sportId: "s1", cursor: "1700000000001|k2" }]]);
+    expect(json?.result.structuredContent).toMatchObject({ nextCursor: "1700000000000|k1" });
+    const listed = await call(rpc("tools/list"));
+    const tool = (listed.json?.result.tools as Array<Record<string, any>>).find((t) => t.name === "sets_to_build");
+    expect(Object.keys(tool?.outputSchema.properties)).toContain("nextCursor");
+    expect(tool?.outputSchema.required).not.toContain("nextCursor");
+  });
+
+  test("set_search sends no sportId it was not given", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ sets: [], truncated: false }));
+    await callTool("set_search", { query: "Topps" }, deps);
+    expect(deps.ran).toEqual([["setsToBuild:search", { query: "Topps" }]]);
+  });
+
+  test("set_variant_type_add hands a refusal back as data", async () => {
+    stubClerk();
+    const deps = fakeDeps(async () => ({ ok: false, message: ALREADY_HAS_TYPE_MESSAGES.base }));
+    const { json } = await callTool("set_variant_type_add", { setId: SET, type: "base" }, deps);
+    expect(json?.result.isError).toBeUndefined();
+    expect(json?.result.structuredContent).toEqual({ ok: false, message: ALREADY_HAS_TYPE_MESSAGES.base });
   });
 
   test("set_setup answers null for an id that is not a set", async () => {
@@ -2006,6 +2118,12 @@ describe("tool inputs are capped", () => {
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, cardIds: Array.from({ length: 201 }, () => CARD) }] }],
     ["set_answer", { setId: SET, answers: [{ ...NAME_ANSWER, printed: "x".repeat(301) }] }],
     ["set_answer", { setId: SET, answers: [{ kind: "notAKind", key: "k", cardIds: [CARD] }] }],
+    ["sets_to_build", { cursor: "x".repeat(201) }],
+    ["set_search", { query: "x".repeat(201) }],
+    ["set_search", { query: "" }],
+    ["set_variant_type_add", { setId: SET, type: "promo" }],
+    ["set_build", { setId: SET, linkRemaining: "yes" }],
+    ["set_setup", { setId: SET, compact: "yes" }],
   ])("%s refuses an oversize or malformed input before any call", async (tool, args) => {
     stubClerk();
     const deps = fakeDeps();
