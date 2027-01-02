@@ -4231,9 +4231,9 @@ type BornParentId = {
 };
 
 /**
- * NEO-1107 — where regular cards share a variation's number in different
- * capitals ("SA-JD" Jo Dane, "SA-Jd" Jim Dodd): the only one naming the
- * variation's player(s). Any other several ("11", "11a") are left to
+ * NEO-1107 — a variation's regular card by number, capitals aside, and name.
+ * Two people's numbers can differ only in capitals ("SA-JD" Jo Dane, "SA-Jd" Jim
+ * Dodd), so it is the only one naming the variation's player(s). Any other several ("11", "11a") are left to
  * `resolveVariationParents`. Takes and returns positions in `rows`.
  */
 function ownRegularCards(
@@ -4259,7 +4259,9 @@ function ownRegularCards(
     const stem = stemOf(rows[variation]);
     const on = regular.get(stem) ?? [];
     const spelled = new Set(on.map((i) => rows[i].cardNumber.trim()));
-    if (spelled.size === new Set([...spelled].map((n) => n.toUpperCase())).size) return undefined;
+    if (on.length > 1 && spelled.size === new Set([...spelled].map((n) => n.toUpperCase())).size) {
+      return undefined;
+    }
     let sameWho = finders.get(stem);
     if (!sameWho) {
       sameWho = sameWhoFinder(on.map((i) => rowAsCard(asRow(rows[i]), String(i))), nameTags);
@@ -4320,14 +4322,19 @@ function bornParentsOf(
           variationLabel: rows[i].variationLabel,
         })),
       ).parentByIndex;
-    // Capitals aside: a copy may have taken the checklist's (NEO-1109). Then, on
-    // a number with several regular cards, the one spelled the same.
+    // The one regular card on the number. Where capitals differ (a copy may have
+    // taken the checklist's, NEO-1109), the player's own, else the one spelled
+    // the same.
     const folded = resolve((number) => number.toUpperCase());
     const asSpelled = resolve((number) => number);
     const ownRegularCard = ownRegularCards(indices.map((i) => rows[i]), nameTags);
     indices.forEach((i, at) => {
       if (!rows[i].isVariation) return;
-      const parent = folded.get(at) ?? ownRegularCard(at) ?? asSpelled.get(at);
+      const only = folded.get(at);
+      const parent =
+        only !== undefined && only === asSpelled.get(at)
+          ? only
+          : (ownRegularCard(at) ?? asSpelled.get(at));
       if (parent !== undefined) parentByIndex.set(i, indices[parent]);
     });
   }

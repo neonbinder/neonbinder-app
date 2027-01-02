@@ -1714,6 +1714,17 @@ describe.each<"rebuild" | "addNew" | "link">(["rebuild", "addNew", "link"])(
       expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBe(jim._id);
     });
 
+    test("a variation never hangs under another player's card in other capitals", async () => {
+      const { first } = await thenSportLots({
+        parentCards: [{ number: "SA-JD", who: "Jo Dane" }],
+        rows: [row("Ab-401", "Aaron Able"), row("SA-JD", "Jo Dane")],
+        own: [dane("p-2"), variation("p-v", "SA-Jd", "Jim Dodd")],
+        sl: [],
+      });
+
+      expect(first.find((c) => c.cardVariation)!.variationOfCardId).toBeUndefined();
+    });
+
     test("several regular cards on a number for another reason still give no parent", async () => {
       const { first } = await thenSportLots({
         rows: [row("Ab-401", "Aaron Able")],
