@@ -17,6 +17,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import {
   EVERY_ROW_BUILT,
+  FETCH_BEFORE_LINKING,
   FETCH_STILL_RUNNING,
   GO_JOBS_PER_PAGE,
   NOTHING_LEFT_TO_LINK,
@@ -149,6 +150,25 @@ const cards = (t: T) =>
   t.run(async (ctx) => (await ctx.db.query("cardChecklist").collect()).map((c) => [c._id, c.platformData]));
 const scheduledNames = (t: T) =>
   t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).map((j) => j.name));
+/** What `set_fetch` calls. The server fetch itself never runs here (timers are faked). */
+const startFetch = (t: T, w: World) => asAdmin(t).mutation(api.setUpFetch.start, { setId: w.set });
+
+/** The lists ask `set_fetch` made answers, as the server fetch reports it. */
+async function answerFetch(t: T, w: World, ok = true) {
+  const run = (await runOf(t, w))!;
+  await t.mutation(internal.setUpFetchDriver.listsSettled, {
+    runId: run._id,
+    gen: run.fetchDriverGen!,
+    ask: run.fetchAsks!,
+    ok,
+  });
+}
+
+async function fetched(t: T, w: World) {
+  await startFetch(t, w);
+  await answerFetch(t, w);
+}
+
 const addInsert = (t: T, w: World, value: string) =>
   t.run(async (ctx) =>
     ctx.db.insert("selectorOptions", {
@@ -298,6 +318,7 @@ describe("linkRemaining: the screen's Link remaining cards", () => {
     await addCards(t, w, [w.aces], { linked: true });
     await addCards(t, w, [w.base]);
     await finishedRun(t, w);
+    await fetched(t, w);
     const before = await cards(t);
 
     const res = await go(t, w, { linkRemaining: true });
@@ -307,10 +328,17 @@ describe("linkRemaining: the screen's Link remaining cards", () => {
     expect(await cards(t)).toEqual(before);
   });
 
-  test("a purged run: a linking run is made over every row", async () => {
+  test("a purged run: a linking run is made over every row, after a fetch", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     await addCards(t, w, [w.base, w.aces]);
+    expect(await go(t, w, { linkRemaining: true })).toEqual({
+      created: 0,
+      hasMore: false,
+      reason: FETCH_BEFORE_LINKING,
+    });
+    expect(await runOf(t, w)).toBeNull();
+    await fetched(t, w);
     expect(await go(t, w, { linkRemaining: true })).toMatchObject({ created: 6 });
     expect((await runOf(t, w))!.linking).toBe(true);
   });
@@ -320,6 +348,8 @@ describe("linkRemaining: the screen's Link remaining cards", () => {
     const w = await seedWorld(t);
     await addCards(t, w, [w.base, w.aces]);
     await finishedRun(t, w, []);
+    expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_BEFORE_LINKING });
+    await fetched(t, w);
     expect(await go(t, w, { linkRemaining: true })).toMatchObject({ created: 6 });
     expect((await runOf(t, w))!.linking).toBe(true);
   });
@@ -384,5 +414,53 @@ describe("linkRemaining: the screen's Link remaining cards", () => {
     });
     expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_STILL_RUNNING });
     expect((await jobs(t)).map((job) => job.status)).toEqual(Array(6).fill("built"));
+  });
+
+  test("a finished run whose fetch answered before the build ended asks for a new one", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addCards(t, w, [w.base, w.aces]);
+    const runId = await finishedRun(t, w);
+    await t.run(async (ctx) =>
+      ctx.db.patch(runId, { fetchAsks: 0, fetchSettledAsk: 0, fetchListsState: "done" }),
+    );
+    const before = await jobs(t);
+    expect(await go(t, w, { linkRemaining: true })).toMatchObject({
+      created: 0,
+      reason: FETCH_BEFORE_LINKING,
+    });
+    expect(await jobs(t)).toEqual(before);
+
+    await fetched(t, w);
+    expect((await go(t, w, { linkRemaining: true })).reason).toBeUndefined();
+    expect((await jobs(t)).map((job) => job.status)).toEqual(Array(6).fill("queued"));
+  });
+
+  test("the new fetch counts only once its lists have answered", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addCards(t, w, [w.base, w.aces]);
+    await finishedRun(t, w);
+    await startFetch(t, w);
+    expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_STILL_RUNNING });
+    await answerFetch(t, w, false);
+    expect(await go(t, w, { linkRemaining: true })).toMatchObject({ reason: FETCH_BEFORE_LINKING });
+    expect((await jobs(t)).map((job) => job.status)).toEqual(Array(6).fill("built"));
+  });
+
+  test("a run touched minutes ago still records the fetch", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await addCards(t, w, [w.base, w.aces]);
+    const runId = await finishedRun(t, w);
+    const builtAt = Date.now() - 60_000;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(runId, { lastActivityAt: builtAt });
+      for (const job of await ctx.db.query("setUpJobs").collect()) {
+        await ctx.db.patch(job._id, { updatedAt: builtAt });
+      }
+    });
+    await fetched(t, w);
+    expect((await go(t, w, { linkRemaining: true })).reason).toBeUndefined();
   });
 });

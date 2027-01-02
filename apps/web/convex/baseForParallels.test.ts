@@ -139,6 +139,20 @@ describe("baseCountsForParallels", () => {
     expect(await counts(t, w)).toBe(true);
   });
 
+  test("an unlinked Base counts when the set row holds the SportLots link its fetch walks", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { built: ["gold"] });
+    await t.run(async (ctx) => ctx.db.patch(w.set, { platformData: { sportlots: { s0: "x" } } }));
+    expect(await counts(t, w)).toBe(true);
+  });
+
+  test("the set row's BSC link does not: BSC needs the Base's own", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seed(t, { built: ["gold"] });
+    await t.run(async (ctx) => ctx.db.patch(w.set, { platformData: { bsc: { b0: "x" } } }));
+    expect(await counts(t, w)).toBe(false);
+  });
+
   test("a Base with cards counts, whether or not its count says so", async () => {
     const t = convexTest(schema, modules);
     const w = await seed(t, { built: ["gold"] });

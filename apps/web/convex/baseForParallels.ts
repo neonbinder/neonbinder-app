@@ -6,7 +6,8 @@
  * operator from picking which parallel the others copy from (NEO-673).
  *
  * Only an empty Base with nothing to build from, beside a Parallel type that already holds a list
- * with cards, is passed over. An empty Base that can still fill itself counts, and so does an empty
+ * with cards, is passed over. An empty Base that can still fill itself counts (the Base's checklist
+ * fetch also walks the SET row's SportLots link, so that link counts for it), and so does an empty
  * Base on a set where no parallel is built yet. Whether the Base ROW exists (Set Up eligibility, the
  * variant-type kinds a set has) is a different question and is not answered here.
  */
@@ -81,6 +82,16 @@ async function hasChecklistSection(ctx: ReadCtx, base: Row): Promise<boolean> {
 }
 
 /**
+ * The set row carries a SportLots id. A Base with none of its own is fetched with it
+ * (`fetchSportLotsChecklist`'s precedence: the deepest of variantType, then setName). BSC has no
+ * such fallback: it needs the Base's own `variant` id.
+ */
+async function setHasSportlotsLink(ctx: ReadCtx, base: Row): Promise<boolean> {
+  const set = base.parentId ? await ctx.db.get(base.parentId) : null;
+  return set !== null && slotIds(set, "sportlots").length > 0;
+}
+
+/**
  * A build job for this row that is queued or building. A failed or parked one is not: with no
  * marketplace link and no checklist section, the Base's own job has nothing to fetch and fails, and
  * counting it would keep the empty Base in the way for good.
@@ -96,8 +107,8 @@ async function hasJobUnderWay(ctx: ReadCtx, base: Row): Promise<boolean> {
 /**
  * `base` is the set's one Base row, `variantTypes` every variant-type row of the same set. False
  * only when all three hold: it has no cards; it has nothing to build from (no marketplace link on
- * either side, no linked checklist section, no job queued or building); and a Parallel type of the set holds a
- * list with cards.
+ * either side, no SportLots link on the set row, no linked checklist section, no job queued or
+ * building); and a Parallel type of the set holds a list with cards.
  *
  * The cheapest answers come first, so a set with a built Base, or with no built parallel, costs no
  * read.
@@ -111,6 +122,7 @@ export async function baseCountsForParallels(
   if (!(await parallelTypeHoldsCards(ctx, variantTypes))) return true;
   if (slotIds(base, "bsc").length > 0 || slotIds(base, "sportlots").length > 0) return true;
   if (await rowHoldsCards(ctx, base)) return true;
+  if (await setHasSportlotsLink(ctx, base)) return true;
   if (await hasChecklistSection(ctx, base)) return true;
   return await hasJobUnderWay(ctx, base);
 }

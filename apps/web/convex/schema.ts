@@ -7784,7 +7784,7 @@ export default defineSchema({
     setId: v.id("selectorOptions"), // one run per set
     startedByUserId: v.string(),
     startedAt: v.number(),
-    lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
+    lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h), and by a fetch asked for on a finished run that can still link
     purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
     linking: v.optional(v.literal(true)), // NEO-779: run links an existing set's NB cards (stamped by ensureRun); absent = build
     // ── NEO-940: the server executor (builds and the fetch run as the admin who started them) ──

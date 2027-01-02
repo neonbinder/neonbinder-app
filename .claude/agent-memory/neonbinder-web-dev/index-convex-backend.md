@@ -140,3 +140,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [ConvexError data is not proof of NB wording](reference_convexerror_data_is_not_proof_of_nb_wording.md) — commit-phase wrapper and postage forward caught/upstream text; screen before a public caller
 - [Unlinked leaf job fails](reference_unlinked_leaf_checklist_job_fails.md) — no slot + no section still asks SportLots and fails; a failed job is not "something to build from"
 - [Paged dry run aggregates in the action](reference_paged_dry_run_aggregates_in_the_action.md) — a rolled-back preview page sees no earlier page's writes; combine cross-row answers in the action
+- [Set Up fetch leaves no proof in the cache](reference_set_up_fetch_headers_are_not_proof_of_an_ask.md) — Base-only sets write no header; no ask times on the run; old fixture times hide a missing stamp

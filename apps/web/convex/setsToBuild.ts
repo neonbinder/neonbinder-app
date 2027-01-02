@@ -160,9 +160,9 @@ export function setNoBaseProbeBudgetForTest(budget: number = NO_BASE_PROBE_BUDGE
 
 /**
  * NEO-1138 — the index ranges `baseCountsForParallels` costs for one empty Base:
- * its card, its checklist links, the ready checklist, the section and its job.
+ * its card, its checklist links, the ready checklist, the section, its job and the set row.
  */
-const EMPTY_BASE_CHECK_RANGES = 5;
+const EMPTY_BASE_CHECK_RANGES = 6;
 
 /**
  * NEO-1159 — the index ranges one year's query (`setsInYear`) may read, of

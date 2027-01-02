@@ -169,6 +169,9 @@ export const NOTHING_TO_BUILD =
 export const EVERY_ROW_BUILT = "Every row in this set is already built.";
 /** NEO-1176 — why a `linkRemaining` go did nothing. */
 export const NOTHING_LEFT_TO_LINK = "This set has no cards left to link.";
+/** NEO-1176 — a `linkRemaining` go with no fetch answered since the set was built. */
+export const FETCH_BEFORE_LINKING =
+  "Run set_fetch first and wait for it to settle, then ask to link the remaining cards.";
 /** NEO-1176 — the Fetch step's held reason: the marketplace fetch is still running. */
 export const FETCH_STILL_RUNNING = "Fetching from the marketplaces…";
 /** NEO-1176 — the Build step's held reasons for a run that has not finished. */
@@ -843,7 +846,11 @@ export async function ensureRun(
   userId: string,
   now: number,
 ): Promise<Doc<"setUpRuns">> {
-  return (await ensureRunState(ctx, set, userId, now)).run;
+  const { run, rearm } = await ensureRunState(ctx, set, userId, now);
+  // NEO-1176: only the fetch comes through here, so on a finished run with cards left to link this
+  // is when a fetch was last asked for (`fetchSettledSinceBuilt`).
+  if (rearm) await ctx.db.patch(run._id, { lastActivityAt: now });
+  return run;
 }
 
 /**
@@ -934,9 +941,30 @@ async function fetchUnderWay(ctx: QueryCtx, run: Doc<"setUpRuns">, now: number):
 }
 
 /**
+ * NEO-1176 — the Build step's `fetchSettled`, read off the run: the latest lists ask answered, and
+ * on a built run it was asked after the last job finished (`ensureRun` stamps `lastActivityAt`;
+ * the finished run's cache is gone). A run with no job yet has built nothing, so any answered ask
+ * counts. A retry or a card line still out is `fetchUnderWay`'s.
+ */
+async function fetchSettledSinceBuilt(ctx: QueryCtx, run: Doc<"setUpRuns">): Promise<boolean> {
+  const fetch = fetchDriverStateOf(run);
+  if (fetch.listsState !== "done" || fetch.settledAsk < fetch.asks) return false;
+  let builtAt = 0;
+  for (const status of ["built", "skipped"] as const) {
+    const jobs = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+      .take(MAX_JOBS_PER_RUN);
+    for (const job of jobs) builtAt = Math.max(builtAt, job.updatedAt);
+  }
+  return builtAt === 0 || run.lastActivityAt > builtAt;
+}
+
+/**
  * NEO-1176 — why the set's remaining cards cannot be linked now, or null. The Build step's own
  * gate for "Link remaining cards": a marketplace still has a part of the set to link
- * (`setUpStateOf`), the fetch has settled, and a run that was building has finished.
+ * (`setUpStateOf`), the fetch has settled, a run that was building has finished, and with no job
+ * open the fetch was asked after the build (`fetchSettledSinceBuilt`).
  */
 async function linkRefusalOf(
   ctx: QueryCtx,
@@ -946,11 +974,16 @@ async function linkRefusalOf(
 ): Promise<string | null> {
   if (run && (await fetchUnderWay(ctx, run, now))) return FETCH_STILL_RUNNING;
   if (!(await setUpStateOf(ctx, set)).linking) return NOTHING_LEFT_TO_LINK;
-  if (run && run.linking !== true) {
-    const open = await openJobCounts(ctx, run);
-    const needYou = open.parked + open.failed;
+  if (!run) return FETCH_BEFORE_LINKING;
+  const open = await openJobCounts(ctx, run);
+  const needYou = open.parked + open.failed;
+  if (run.linking !== true) {
     if (needYou > 0) return stillNeedYou(needYou);
     if (open.queued + open.building > 0) return STILL_BUILDING;
+  }
+  // A linking run with rows still open keeps its cache; the ask it needs is a finished run's.
+  if (needYou + open.queued + open.building === 0 && !(await fetchSettledSinceBuilt(ctx, run))) {
+    return FETCH_BEFORE_LINKING;
   }
   return null;
 }
